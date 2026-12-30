@@ -11,11 +11,13 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronUp } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SettingsCard } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
+import { localizeProviderAuthDetail } from "@/features/providers/status/localizeProviderProbe";
 import {
   AUTO_FOLD_MODEL_THRESHOLD,
   buildDeletedModelPatch,
@@ -37,6 +39,7 @@ interface ProviderModelsCardViewProps {
   isLoadingCatalog: boolean;
   isRefreshingCatalog: boolean;
   canRefreshCatalog: boolean;
+  catalogError?: string | null;
   saving: boolean;
   onRefreshCatalog: () => void;
   onUpdate: (
@@ -51,6 +54,7 @@ export function ProviderModelsCardView({
   isLoadingCatalog,
   isRefreshingCatalog,
   canRefreshCatalog,
+  catalogError = null,
   saving,
   onRefreshCatalog,
   onUpdate,
@@ -169,6 +173,17 @@ export function ProviderModelsCardView({
             setAddError(null);
           }}
         />
+      )}
+      {catalogError && (
+        <div className="border-b border-border-subtle px-4 py-3">
+          <StatusAlert
+            tone="destructive"
+            density="compact"
+            data-testid="provider-models-error"
+            icon={<AlertCircle />}
+            description={localizeProviderAuthDetail(catalogError, t)}
+          />
+        </div>
       )}
       <ProviderModelsList
         allRows={allRows}

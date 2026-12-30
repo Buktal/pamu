@@ -6,7 +6,10 @@
 
 import type { ModelInfo, ProviderInstanceConfig } from "@pamu/contracts";
 import { extractErrorMessage } from "@/i18n";
-import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
+import {
+  buildInstanceProviderSettings,
+  computeInstanceEnvironmentFingerprint,
+} from "@/lib/providerDescriptors";
 import { useProviderCatalogQuery } from "@/state";
 
 export interface UseInstanceModelCatalogParams {
@@ -33,6 +36,9 @@ export function useInstanceModelCatalog({
     settings: buildInstanceProviderSettings(instance),
     workspacePath,
     enabled,
+    environmentFingerprint: computeInstanceEnvironmentFingerprint(
+      instance.environment,
+    ),
     allowNullWorkspace: true,
     formatError: (error) =>
       extractErrorMessage(error) || "Catalog refresh failed",

@@ -169,6 +169,24 @@ export const providersLocale = defineLocaleBundle({
       authDetailAgyAdcVerify: "已配置 GCP 项目和区域，请确认本机登录凭据有效。",
       authDetailOpenCodeRejected:
         "远程 OpenCode 拒绝了访问密码，请检查密码设置。",
+      authDetailApiInvalidBaseUrl:
+        "API 地址无效，请填写以 http:// 或 https:// 开头的有效地址。",
+      authDetailApiMissingKey: "请先填写 API 密钥。",
+      authDetailApiUnauthorized:
+        "API 认证失败（HTTP {{code}}），请检查 API 密钥和地址。",
+      authDetailApiHttpStatus: "API 接口返回异常状态（HTTP {{code}}）。",
+      authDetailApiTimeout: "连接 API 接口超时，请检查地址或网络代理设置。",
+      authDetailApiConnectFailed: "无法连接到 API 接口，请检查地址是否可达。",
+      authDetailApiUnexpectedResponse:
+        "API 接口返回了无法识别的响应格式，请确认接口地址正确。",
+      authDetailApiResponseTooLarge: "API 接口返回的响应体积超出限制。",
+      testConnectionLabel: "连接测试",
+      testConnectionAction: "测试连接",
+      testingConnection: "正在测试…",
+      testConnectionHint: "保存并验证当前 API 密钥与接口地址是否可用。",
+      apiValidationMissingKey: "请先填写 API 密钥再测试连接。",
+      apiValidationInvalidBaseUrl:
+        "API 地址无效，请填写以 http:// 或 https:// 开头的完整地址。",
       authLabelGoogleAccount: "Google 账号",
       authLabelGeminiEnterprise: "企业 Google 账号",
       authLabelGeminiApiKey: "Gemini API 密钥",
@@ -501,6 +519,29 @@ export const providersLocale = defineLocaleBundle({
         "GCP project and region are set; verify your local Google credentials.",
       authDetailOpenCodeRejected:
         "The OpenCode server rejected the password. Check your password setting.",
+      authDetailApiInvalidBaseUrl:
+        "Invalid API address. Enter a valid URL starting with http:// or https://.",
+      authDetailApiMissingKey: "API key is required.",
+      authDetailApiUnauthorized:
+        "API authentication failed (HTTP {{code}}). Check your API key and address.",
+      authDetailApiHttpStatus: "API endpoint returned HTTP {{code}}.",
+      authDetailApiTimeout:
+        "Timed out connecting to the API endpoint. Check the address or network proxy.",
+      authDetailApiConnectFailed:
+        "Could not connect to the API endpoint. Check whether the address is reachable.",
+      authDetailApiUnexpectedResponse:
+        "The API endpoint returned an unexpected response. Verify the API address.",
+      authDetailApiResponseTooLarge:
+        "The API endpoint response exceeded the maximum size limit.",
+      testConnectionLabel: "Connection test",
+      testConnectionAction: "Test connection",
+      testingConnection: "Testing…",
+      testConnectionHint:
+        "Save and verify the current API key and endpoint address.",
+      apiValidationMissingKey:
+        "Enter an API key before testing the connection.",
+      apiValidationInvalidBaseUrl:
+        "Invalid API address. Enter a full URL starting with http:// or https://.",
       authLabelGoogleAccount: "Google account",
       authLabelGeminiEnterprise: "Google enterprise",
       authLabelGeminiApiKey: "Gemini API key",

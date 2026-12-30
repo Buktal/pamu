@@ -73,13 +73,30 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
     }
 }
 
-/// Probes Codex authentication state using `app-server` first, then `codex login status`,
-/// falling back to configured `OPENAI_API_KEY` ONLY when both probes return `Unknown`.
+/// Probes Codex authentication state directly against the configured OpenAI-compatible API endpoint
+/// in API Key mode, or via `app-server` / `codex login status` in official ChatGPT login mode.
 async fn probe_auth(
     executable_path: &Path,
     launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> ProviderAuthStatus {
+    if let Some(endpoint_result) =
+        pamu_adapter_support::auth::resolve_codex_api_endpoint(&launch.runtime.environment)
+    {
+        return match endpoint_result {
+            Ok(endpoint) => {
+                pamu_adapter_support::auth::probe_api_endpoint_auth(
+                    &endpoint,
+                    &launch.runtime.secret_values,
+                )
+                .await
+            }
+            Err(error) => ProviderAuthStatus::Unauthenticated {
+                detail: Some(error.to_string()),
+            },
+        };
+    }
+
     let app_status = probe_auth_via_app_server(executable_path, launch, resolved_home).await;
     if let Some(status) = app_status
         && !matches!(status, ProviderAuthStatus::Unknown { .. })

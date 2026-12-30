@@ -92,6 +92,7 @@ function computeProviderConfigKey(
 export function providerCatalogQueryKey(
   settings: ProviderLaunchSpec,
   workspacePath: string | null,
+  environmentFingerprint = "",
 ) {
   const provider = settings.provider.trim().toLowerCase();
   const instanceId = settings.instanceId?.trim().toLowerCase() || provider;
@@ -111,6 +112,7 @@ export function providerCatalogQueryKey(
     url,
     fingerprint,
     ws,
+    environmentFingerprint,
   ] as const;
 }
 

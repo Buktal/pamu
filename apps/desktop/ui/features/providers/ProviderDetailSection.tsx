@@ -13,7 +13,7 @@ import type {
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { RotateCcw, Save } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
@@ -23,15 +23,8 @@ import {
   useProviderRuntimeQuota,
 } from "@/state";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
-import {
-  createInstanceFormDraft,
-  validateEditInstanceDraft,
-} from "./config/providerFieldSchema";
-import {
-  clearManagedApiCredentials,
-  hasAnyManagedApiCredential,
-  PROVIDER_API_CREDENTIAL_BINDINGS,
-} from "./config/providerPresets";
+import { validateEditInstanceDraft } from "./config/providerFieldSchema";
+import { useProviderConnectionMode } from "./config/useProviderConnectionMode";
 import { useProviderInstanceForm } from "./config/useProviderInstanceForm";
 import { ProviderModelsCardView, useInstanceModelCatalog } from "./models";
 import { ProviderDetailHeader } from "./ProviderDetailHeader";
@@ -143,43 +136,26 @@ export function ProviderDetailSection({
   const effectiveRuntimeStatus =
     runtimeStatus !== undefined ? runtimeStatus : queriedRuntimeStatus;
   const form = useProviderInstanceForm({ instance, onUpdate, onRecheck });
-  const supportsApiKeySwitch = Boolean(
-    PROVIDER_API_CREDENTIAL_BINDINGS[instance.providerKind],
-  );
-  const persistedConnectionMode = useMemo<"account" | "api-key">(
-    () =>
-      supportsApiKeySwitch &&
-      hasAnyManagedApiCredential(
-        instance.providerKind,
-        createInstanceFormDraft(instance).environment,
-      )
-        ? "api-key"
-        : "account",
-    [instance, supportsApiKeySwitch],
-  );
-  const [connectionMode, setConnectionMode] = useState<"account" | "api-key">(
-    persistedConnectionMode,
-  );
-  const prevPersistedModeRef = useRef(persistedConnectionMode);
+  const workspacePath = useProviderWorkspacePath(terminalRoot);
+  const modelCatalog = useInstanceModelCatalog({
+    instance,
+    workspacePath,
+    enabled:
+      instance.enabled &&
+      readiness.cliAvailable &&
+      active.capabilities.modelCatalog,
+  });
+  const connection = useProviderConnectionMode({
+    instance,
+    form,
+    onRecheck,
+    onRefreshCatalog: modelCatalog.refresh,
+  });
 
   useEffect(() => {
-    if (prevPersistedModeRef.current === persistedConnectionMode) {
-      return;
-    }
-    prevPersistedModeRef.current = persistedConnectionMode;
-    if (!form.isDirty) {
-      setConnectionMode(persistedConnectionMode);
-    }
-  }, [form.isDirty, persistedConnectionMode]);
-
-  const effectiveDirty =
-    form.isDirty ||
-    (supportsApiKeySwitch && connectionMode !== persistedConnectionMode);
-
-  useEffect(() => {
-    onDirtyChange?.(effectiveDirty);
+    onDirtyChange?.(connection.effectiveDirty);
     return () => onDirtyChange?.(false);
-  }, [effectiveDirty, onDirtyChange]);
+  }, [connection.effectiveDirty, onDirtyChange]);
 
   const guidance = useProviderCliGuidance({
     providerKind: instance.providerKind,
@@ -204,35 +180,6 @@ export function ProviderDetailSection({
     startLogin: () => void form.runWithSavedDraft(agyAuth.startLogin),
     cancelLogin: () => void agyAuth.cancelLogin(),
     logout: () => void agyAuth.logout(),
-  };
-  const workspacePath = useProviderWorkspacePath(terminalRoot);
-  const modelCatalog = useInstanceModelCatalog({
-    instance,
-    workspacePath,
-    enabled:
-      instance.enabled &&
-      readiness.cliAvailable &&
-      active.capabilities.modelCatalog,
-  });
-
-  // Clears managed API credentials strictly at save time when returning to account sign-in mode.
-  const handleSave = () =>
-    form.handleSave(
-      supportsApiKeySwitch && connectionMode === "account"
-        ? (current) => ({
-            ...current,
-            environment: clearManagedApiCredentials(
-              instance.providerKind,
-              current.environment,
-            ),
-          })
-        : undefined,
-    );
-
-  // Discards unsaved edits and restores connection mode from the persisted instance snapshot.
-  const handleResetDraft = () => {
-    form.handleResetDraft();
-    setConnectionMode(persistedConnectionMode);
   };
 
   const acpSource =
@@ -278,14 +225,20 @@ export function ProviderDetailSection({
             hostActionsAvailable={hostActionsAvailable}
             cliGuidance={guidance}
             connection={{
-              supportsApiKeySwitch,
-              mode: connectionMode,
-              persistedMode: persistedConnectionMode,
-              onModeChange: setConnectionMode,
+              supportsApiKeySwitch: connection.supportsApiKeySwitch,
+              mode: connection.connectionMode,
+              persistedMode: connection.persistedConnectionMode,
+              onModeChange: connection.setConnectionMode,
+            }}
+            apiConnectionTest={{
+              canTest: instance.enabled && readiness.cliAvailable,
+              isTesting: connection.isTestingConnection || active.isProbing,
+              validationError: connection.apiValidationError,
+              onTest: () => void connection.handleTestConnection(),
             }}
             form={{
               draft: form.draft,
-              isDirty: effectiveDirty,
+              isDirty: connection.effectiveDirty,
               saving: form.saving,
               onDraftChange: form.setDraft,
             }}
@@ -306,15 +259,16 @@ export function ProviderDetailSection({
               readiness.cliAvailable &&
               active.capabilities.modelCatalog
             }
+            catalogError={modelCatalog.error}
             saving={form.saving}
-            onRefreshCatalog={() => void modelCatalog.refresh()}
+            onRefreshCatalog={() => void connection.handleRefreshCatalog()}
             onUpdate={onUpdate}
           />
 
           <ProviderConfigForm
             active={active}
             draft={form.draft}
-            isDirty={effectiveDirty}
+            isDirty={connection.effectiveDirty}
             hostActionsAvailable={hostActionsAvailable}
             saving={form.saving}
             onDraftChange={form.setDraft}
@@ -324,12 +278,12 @@ export function ProviderDetailSection({
         </div>
       </div>
 
-      {effectiveDirty && (
+      {connection.effectiveDirty && (
         <ProviderSaveBar
           saving={form.saving}
           canSave={validationError === null}
-          onSave={handleSave}
-          onResetDraft={handleResetDraft}
+          onSave={connection.handleSave}
+          onResetDraft={connection.handleResetDraft}
         />
       )}
     </div>

@@ -29,11 +29,16 @@ const PROVIDER_CATALOG_STALE_MS = 5 * 60 * 1000;
 /** Bounded React Query garbage-collection window for inactive catalog entries (15 minutes). */
 const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
 
-// Merges a fresh catalog snapshot with any previous non-empty snapshot so transient empty/error refreshes never wipe lists.
+// Merges a fresh catalog snapshot with any previous non-empty snapshot so passive transient
+// failures never wipe lists, while explicit forceRefresh failures clear stale models.
 function mergeCatalogSnapshots(
   previous: ProviderCatalogSnapshot | undefined,
   next: ProviderCatalogSnapshot,
+  forceRefresh: boolean,
 ): ProviderCatalogSnapshot {
+  if (forceRefresh && next.error !== null && next.models.length === 0) {
+    return next;
+  }
   return {
     models:
       next.models.length > 0 ? next.models : (previous?.models ?? next.models),
@@ -51,6 +56,8 @@ interface UseProviderCatalogQueryParams {
   settings: ProviderLaunchSpec;
   workspacePath: string | null;
   enabled: boolean;
+  /** Optional non-secret fingerprint of instance environment (e.g. API key / Base URL mode). */
+  environmentFingerprint?: string;
   /** When true, allows probing with `workspacePath: null` (Settings falls back to data directory). */
   allowNullWorkspace?: boolean;
   /** Formats thrown transport errors into user-facing copy (kept injected to avoid importing i18n in `ui/state/`). */
@@ -70,13 +77,18 @@ export function useProviderCatalogQuery({
   settings,
   workspacePath,
   enabled,
+  environmentFingerprint = "",
   allowNullWorkspace = false,
   formatError,
 }: UseProviderCatalogQueryParams): UseProviderCatalogQueryResult {
   const queryClient = useSafeQueryClient();
   const targetWorkspace = workspacePath?.trim() ?? "";
   const canQuery = allowNullWorkspace || targetWorkspace.length > 0;
-  const queryKey = providerCatalogQueryKey(settings, workspacePath);
+  const queryKey = providerCatalogQueryKey(
+    settings,
+    workspacePath,
+    environmentFingerprint,
+  );
   const forceRefreshRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -103,9 +115,11 @@ export function useProviderCatalogQuery({
             workspacePath: targetWorkspace || null,
             forceRefresh,
           });
-          return mergeCatalogSnapshots(previous, next);
+          return mergeCatalogSnapshots(previous, next, forceRefresh);
         } catch (error) {
-          const base = previous ?? EMPTY_CATALOG_SNAPSHOT;
+          const base = forceRefresh
+            ? EMPTY_CATALOG_SNAPSHOT
+            : (previous ?? EMPTY_CATALOG_SNAPSHOT);
           const message = formatError
             ? formatError(error)
             : error instanceof Error && error.message

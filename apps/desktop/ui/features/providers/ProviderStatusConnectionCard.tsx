@@ -21,6 +21,7 @@ import { AppSpinner } from "@/components/Spinner";
 import { AntigravityAuthFields } from "./config/AntigravityAuthFields";
 import { ProviderApiCredentialsPanel } from "./config/ProviderApiCredentialsPanel";
 import type { ProviderInstanceFormDraft } from "./config/providerFieldSchema";
+import type { ApiCredentialsValidationError } from "./config/providerPresets";
 import { ProviderQuotaAndFailureRows } from "./ProviderQuotaAndFailureRows";
 import {
   AcpAuthMethodsPanel,
@@ -52,6 +53,12 @@ export interface ProviderStatusConnectionCardProps {
     mode: "account" | "api-key";
     persistedMode: "account" | "api-key";
     onModeChange: (mode: "account" | "api-key") => void;
+  };
+  apiConnectionTest?: {
+    canTest: boolean;
+    isTesting: boolean;
+    validationError: ApiCredentialsValidationError | null;
+    onTest: () => void;
   };
   form: {
     draft: ProviderInstanceFormDraft;
@@ -109,6 +116,7 @@ export function ProviderStatusConnectionCard({
   hostActionsAvailable,
   cliGuidance,
   connection,
+  apiConnectionTest,
   form,
   runtimeStatus,
   agyController,
@@ -214,6 +222,10 @@ export function ProviderStatusConnectionCard({
               rows={form.draft.environment}
               disabled={form.saving}
               isDirty={form.isDirty}
+              canTestConnection={apiConnectionTest?.canTest}
+              isTestingConnection={apiConnectionTest?.isTesting}
+              validationError={apiConnectionTest?.validationError}
+              onTestConnection={apiConnectionTest?.onTest}
               onChange={(nextEnv) =>
                 form.onDraftChange((prev) => ({
                   ...prev,

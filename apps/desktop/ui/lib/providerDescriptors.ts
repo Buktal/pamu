@@ -219,6 +219,23 @@ export function buildInstanceProviderSettings(
   };
 }
 
+// Computes a deterministic, secret-free fingerprint of an instance's environment entries
+// so React Query catalog caches isolate Official Login vs API Key mode and Base URL edits.
+export function computeInstanceEnvironmentFingerprint(
+  environment: readonly ProviderInstanceConfig["environment"][number][],
+): string {
+  return [...environment]
+    .map((entry) => {
+      const name = entry.name.trim();
+      if (entry.sensitive) {
+        return `${name}:secret:${entry.secretRef ?? ""}`;
+      }
+      return `${name}:plain:${(entry.value ?? "").trim()}`;
+    })
+    .sort()
+    .join("|");
+}
+
 export interface InstanceSwitcherLabel {
   label: string;
   showAccentDot: boolean;

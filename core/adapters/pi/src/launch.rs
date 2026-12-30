@@ -52,7 +52,26 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
     .await;
     match result {
         Ok((executable_path, version)) => {
-            let auth = inspect_local_auth(&launch, &launch_args);
+            let auth = if let Some(endpoint_result) =
+                pamu_adapter_support::auth::resolve_multi_provider_api_endpoint(
+                    &launch.runtime.environment,
+                    true,
+                ) {
+                match endpoint_result {
+                    Ok(endpoint) => {
+                        pamu_adapter_support::auth::probe_api_endpoint_auth(
+                            &endpoint,
+                            &launch.runtime.secret_values,
+                        )
+                        .await
+                    }
+                    Err(error) => pamu_provider_api::ProviderAuthStatus::Unauthenticated {
+                        detail: Some(error.to_string()),
+                    },
+                }
+            } else {
+                inspect_local_auth(&launch, &launch_args)
+            };
             ProviderStatus::available(version, Some(executable_path), auth)
         }
         Err(error) => ProviderStatus::unavailable_kind(error.kind, error.message),

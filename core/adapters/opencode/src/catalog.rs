@@ -33,6 +33,30 @@ pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
+    if crate::http::effective_server_url(&launch.spec).is_none()
+        && let Some(endpoint_result) =
+            pamu_adapter_support::auth::resolve_multi_provider_api_endpoint(
+                &launch.runtime.environment,
+                false,
+            )
+    {
+        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
+        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
+            &endpoint,
+            &launch.runtime.secret_values,
+        )
+        .await
+        .map_err(|err| err.into_provider_error())?;
+        pamu_adapter_support::models::merge_custom_models(
+            &mut models,
+            custom_models_from(&launch.spec),
+        );
+        return Ok(ProviderCatalog {
+            models,
+            slash_commands: Vec::new(),
+        });
+    }
+
     let (api, _owned_server) =
         local_server::acquire_auxiliary_endpoint(servers, &workspace, &launch)
             .await

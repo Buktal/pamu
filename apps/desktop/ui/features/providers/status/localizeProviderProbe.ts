@@ -39,6 +39,15 @@ const AUTH_DETAIL_KEYS: Readonly<Record<string, TranslationKey>> = {
     "provider.authDetailAgyAdcVerify",
   "OpenCode server rejected the authentication password; check the server password setting":
     "provider.authDetailOpenCodeRejected",
+  "Invalid API Base URL: must start with http:// or https:// and include a valid host":
+    "provider.authDetailApiInvalidBaseUrl",
+  "API key is required": "provider.authDetailApiMissingKey",
+  "Timed out connecting to API endpoint": "provider.authDetailApiTimeout",
+  "Could not connect to API endpoint": "provider.authDetailApiConnectFailed",
+  "API endpoint returned an unexpected response":
+    "provider.authDetailApiUnexpectedResponse",
+  "API endpoint response exceeded size limit":
+    "provider.authDetailApiResponseTooLarge",
 };
 
 const AUTH_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -286,14 +295,24 @@ export function localizeProviderDiagnostic(
   }
 }
 
-// Localizes a backend ProviderAuthStatus detail message when it matches a known English pattern.
+// Localizes a backend ProviderAuthStatus detail or API catalog error when it matches a known English pattern.
 export function localizeProviderAuthDetail(
   detail: string | null | undefined,
   t: TFunction,
 ): string | null {
   if (!detail) return null;
-  const key = AUTH_DETAIL_KEYS[detail.trim()];
-  return key ? t(key) : stripWindowsVerbatimPrefix(detail);
+  const trimmed = detail.trim();
+  const key = AUTH_DETAIL_KEYS[trimmed];
+  if (key) return t(key);
+  const apiUnauth = trimmed.match(/^API authentication failed \(HTTP (\d+)\)$/);
+  if (apiUnauth?.[1]) {
+    return t("provider.authDetailApiUnauthorized", { code: apiUnauth[1] });
+  }
+  const apiStatus = trimmed.match(/^API endpoint returned HTTP (\d+)$/);
+  if (apiStatus?.[1]) {
+    return t("provider.authDetailApiHttpStatus", { code: apiStatus[1] });
+  }
+  return stripWindowsVerbatimPrefix(detail);
 }
 
 // Localizes generic English auth labels while preserving brand/plan identifiers verbatim.
