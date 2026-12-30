@@ -50,15 +50,30 @@ pub(in crate::storage) fn interrupted_failure_detail_json(
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
 }
 
-/// Reconciles all non-terminal turns, checkpoints, subagents, and scheduled task runs.
+/// Reconciles all non-terminal turns, checkpoints, subagents, queued follow-ups, and scheduled task runs.
 pub(super) fn reconcile_unfinished_state(
     tx: &Transaction<'_>,
 ) -> Result<Vec<ReconciledTurn>, rusqlite::Error> {
     let reconciled = reconcile_interrupted_turns(tx)?;
     reconcile_unfinished_checkpoints(tx)?;
     reconcile_interrupted_subagents(tx)?;
+    reconcile_queued_followups_on_startup(tx)?;
     reconcile_interrupted_scheduled_task_runs(tx)?;
     Ok(reconciled)
+}
+
+/// Pauses threads carrying persisted follow-up queues after restart so leftover mutating prompts
+/// never auto-dispatch without explicit user confirmation.
+fn reconcile_queued_followups_on_startup(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    tx.execute(
+        "UPDATE threads
+         SET followup_pause_reason = 'restarted',
+             seq = seq + 1
+         WHERE id IN (SELECT DISTINCT thread_id FROM thread_queued_followups)
+           AND followup_pause_reason IS NULL",
+        [],
+    )?;
+    Ok(())
 }
 
 /// Settles any `scheduled_task_runs` left in `running` across an unclean restart into `interrupted`.

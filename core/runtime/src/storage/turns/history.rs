@@ -135,6 +135,7 @@ impl Store {
         let seq = self.thread_seq(thread_id)?;
         let plan = self.thread_plan(thread_id)?;
         let total_turn_count = self.count_turns(thread_id)?;
+        let (queued_followups, followup_pause_reason) = self.list_thread_followups(thread_id)?;
 
         let max_turns = policy.max_turns.max(1);
         let limit = (max_turns + 1) as i64;
@@ -161,6 +162,10 @@ impl Store {
             plan,
             capabilities: None,
             notices: Vec::new(),
+            compaction_starting: false,
+            queued_followups,
+            followup_pause_reason,
+            pending_immediate_followup_id: None,
             older_cursor,
             has_more_history,
             total_turn_count,

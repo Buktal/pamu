@@ -36,6 +36,7 @@ pub(crate) struct StoredTurnCheckpoint {
     pub deletion_count: u32,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    pub concurrent_sibling_turn: bool,
     pub restored_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -71,6 +72,7 @@ impl StoredTurnCheckpoint {
             head_changed,
             error_code: self.error_code.clone(),
             error_message: self.error_message.clone(),
+            concurrent_sibling_turn: self.concurrent_sibling_turn,
             restored_at: self.restored_at,
             updated_at: self.updated_at,
         }
@@ -85,7 +87,7 @@ pub(crate) struct StoredCheckpointRef {
 }
 
 /// Shared joined column projection for `turn_checkpoints tc JOIN turns tu ON tu.id = tc.turn_id`.
-const TURN_CHECKPOINT_COLUMNS: &str = "tc.turn_id, tu.thread_id, tc.execution_root_path, tc.repo_root_path, tc.status, tc.before_ref, tc.before_commit, tc.before_head, tc.after_ref, tc.after_commit, tc.after_head, tc.files_json, tc.file_count, tc.addition_count, tc.deletion_count, tc.error_code, tc.error_message, tc.restored_at, tc.created_at, tc.updated_at";
+const TURN_CHECKPOINT_COLUMNS: &str = "tc.turn_id, tu.thread_id, tc.execution_root_path, tc.repo_root_path, tc.status, tc.before_ref, tc.before_commit, tc.before_head, tc.after_ref, tc.after_commit, tc.after_head, tc.files_json, tc.file_count, tc.addition_count, tc.deletion_count, tc.error_code, tc.error_message, tc.concurrent_sibling_turn, tc.restored_at, tc.created_at, tc.updated_at";
 
 impl Store {
     /// Inserts or replaces one turn checkpoint record in `turn_checkpoints`.
@@ -101,8 +103,8 @@ impl Store {
                  turn_id, execution_root_path, repo_root_path, status,
                  before_ref, before_commit, before_head, after_ref, after_commit, after_head,
                  files_json, file_count, addition_count, deletion_count,
-                 error_code, error_message, restored_at, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 error_code, error_message, concurrent_sibling_turn, restored_at, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(turn_id) DO UPDATE SET
                  execution_root_path = excluded.execution_root_path,
                  repo_root_path = excluded.repo_root_path,
@@ -119,6 +121,7 @@ impl Store {
                  deletion_count = excluded.deletion_count,
                  error_code = excluded.error_code,
                  error_message = excluded.error_message,
+                 concurrent_sibling_turn = excluded.concurrent_sibling_turn,
                  restored_at = excluded.restored_at,
                  updated_at = excluded.updated_at",
         )?
@@ -139,6 +142,7 @@ impl Store {
             i64::from(record.deletion_count),
             record.error_code.as_deref(),
             record.error_message.as_deref(),
+            i64::from(record.concurrent_sibling_turn),
             record.restored_at,
             record.created_at,
             record.updated_at,
@@ -373,6 +377,7 @@ fn read_turn_checkpoint(row: &Row<'_>) -> rusqlite::Result<StoredTurnCheckpoint>
         deletion_count: row.get::<_, i64>("deletion_count")?.max(0) as u32,
         error_code: row.get("error_code")?,
         error_message: row.get("error_message")?,
+        concurrent_sibling_turn: row.get::<_, i64>("concurrent_sibling_turn")? != 0,
         restored_at: row.get("restored_at")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,

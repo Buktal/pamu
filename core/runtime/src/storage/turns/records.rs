@@ -7,7 +7,7 @@ use pamu_provider_api::{
     ExecutionPlan, FailureDetail, PermissionMode, PlanStep, SkillReference, TurnAttachmentMeta,
     TurnStatus, WorkspaceReference,
 };
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
@@ -28,6 +28,32 @@ use crate::{
 
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
 pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider_id, model_id, prompt, status, permission_mode, attachments_json, references_json, skills_json, started_at, completed_at, failure_json";
+
+/// Deletes one `status = 'starting'` turn row inside `tx` and clears any unlocked auto-title on empty threads.
+pub(in crate::storage) fn delete_unstarted_turn_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    turn_id: Uuid,
+) -> Result<usize, RuntimeError> {
+    let deleted = tx
+        .prepare_cached("DELETE FROM turns WHERE thread_id = ? AND id = ? AND status = 'starting'")?
+        .execute(params![thread_id, turn_id])?;
+    if deleted > 0 {
+        let cleared_title = tx
+            .prepare_cached(
+                "UPDATE threads
+                 SET title = NULL
+                 WHERE id = ?
+                   AND is_title_locked = 0
+                   AND NOT EXISTS (SELECT 1 FROM turns WHERE thread_id = ?)",
+            )?
+            .execute(params![thread_id, thread_id])?;
+        if cleared_title > 0 {
+            upsert_title_index(tx, thread_id, None)?;
+        }
+    }
+    Ok(deleted)
+}
 
 /// Serializes turn skill references for SQLite persistence, stripping ephemeral `resolved_path`.
 pub(in crate::storage) fn serialize_persisted_skills(
@@ -276,95 +302,7 @@ impl Store {
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
         let tx = self.write_tx()?;
-        let attachments_json = serde_json::to_string(&turn.attachments)
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let references_json = serde_json::to_string(&turn.references)
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let skills_json = serialize_persisted_skills(&turn.skills)?;
-        let ordinal: i64 = if turn.ordinal > 0 {
-            i64::from(turn.ordinal)
-        } else {
-            let max_ordinal: i64 = tx
-                .prepare_cached("SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?")?
-                .query_row([thread_id], |row| row.get(0))?;
-            max_ordinal + 1
-        };
-        let thread_meta: Option<(String, String, Option<i64>)> = tx
-            .prepare_cached(
-                "SELECT instance_id, provider_id, archived_at FROM threads WHERE id = ?",
-            )?
-            .query_row([thread_id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .optional()?;
-        let Some((fallback_instance, fallback_provider, archived_at)) = thread_meta else {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ThreadNotFound,
-            ));
-        };
-        if archived_at.is_some() {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
-            ));
-        }
-        let instance_id = turn
-            .instance_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&fallback_instance);
-        let provider_id = turn
-            .provider
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&fallback_provider);
-        tx.prepare_cached(
-            "INSERT INTO turns (
-                 id, thread_id, ordinal, kind, provider_id, instance_id, model_id,
-                 permission_mode, prompt, attachments_json, references_json, skills_json, status, started_at
-             )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )?
-        .execute(params![
-            turn.id,
-            thread_id,
-            ordinal,
-            turn.kind.as_str(),
-            provider_id,
-            instance_id,
-            turn.model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty()),
-            turn.permission_mode.as_str(),
-            turn.prompt,
-            attachments_json,
-            references_json,
-            skills_json,
-            turn.status.as_str(),
-            turn.started_at,
-        ])?;
-        let auto_title = if turn.prompt.trim().is_empty() {
-            turn.attachments
-                .first()
-                .map(|attachment| derive_auto_title(&attachment.file_name))
-                .unwrap_or_default()
-        } else {
-            derive_auto_title(&turn.prompt)
-        };
-        if !auto_title.is_empty() {
-            let auto_titled = tx
-                .prepare_cached(
-                    "UPDATE threads SET title = ? WHERE id = ? AND is_title_locked = 0 AND title IS NULL",
-                )?
-                .execute(params![&auto_title, thread_id])?;
-            if auto_titled > 0 {
-                upsert_title_index(&tx, thread_id, Some(&auto_title))?;
-            }
-        }
-        upsert_turn_doc_index(&tx, thread_id, turn.id, DOC_KIND_PROMPT, &turn.prompt)?;
-        advance_thread_seq(&tx, thread_id, seq, now_ms)?;
+        insert_turn_in_tx(&tx, thread_id, turn, seq, now_ms)?;
         tx.commit()?;
         Ok(())
     }
@@ -376,25 +314,7 @@ impl Store {
         turn_id: Uuid,
     ) -> Result<(), RuntimeError> {
         let tx = self.write_tx()?;
-        let deleted = tx
-            .prepare_cached(
-                "DELETE FROM turns WHERE thread_id = ? AND id = ? AND status = 'starting'",
-            )?
-            .execute(params![thread_id, turn_id])?;
-        if deleted > 0 {
-            let cleared_title = tx
-                .prepare_cached(
-                    "UPDATE threads
-                     SET title = NULL
-                     WHERE id = ?
-                       AND is_title_locked = 0
-                       AND NOT EXISTS (SELECT 1 FROM turns WHERE thread_id = ?)",
-                )?
-                .execute(params![thread_id, thread_id])?;
-            if cleared_title > 0 {
-                upsert_title_index(&tx, thread_id, None)?;
-            }
-        }
+        delete_unstarted_turn_in_tx(&tx, thread_id, turn_id)?;
         tx.commit()?;
         Ok(())
     }
@@ -661,4 +581,102 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         started_at: row.get("started_at")?,
         completed_at: row.get("completed_at")?,
     })
+}
+
+/// Inserts a turn row, updates unlocked auto-title and FTS5 index, and advances `seq` inside `tx`.
+pub(in crate::storage) fn insert_turn_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    turn: &Turn,
+    seq: i64,
+    now_ms: i64,
+) -> Result<(), RuntimeError> {
+    let attachments_json = serde_json::to_string(&turn.attachments)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+    let references_json = serde_json::to_string(&turn.references)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+    let skills_json = serialize_persisted_skills(&turn.skills)?;
+    let ordinal: i64 = if turn.ordinal > 0 {
+        i64::from(turn.ordinal)
+    } else {
+        let max_ordinal: i64 = tx
+            .prepare_cached("SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?")?
+            .query_row([thread_id], |row| row.get(0))?;
+        max_ordinal + 1
+    };
+    let thread_meta: Option<(String, String, Option<i64>)> = tx
+        .prepare_cached("SELECT instance_id, provider_id, archived_at FROM threads WHERE id = ?")?
+        .query_row([thread_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    let Some((fallback_instance, fallback_provider, archived_at)) = thread_meta else {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::ThreadNotFound,
+        ));
+    };
+    if archived_at.is_some() {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
+        ));
+    }
+    let instance_id = turn
+        .instance_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fallback_instance);
+    let provider_id = turn
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&fallback_provider);
+    tx.prepare_cached(
+        "INSERT INTO turns (
+             id, thread_id, ordinal, kind, provider_id, instance_id, model_id,
+             permission_mode, prompt, attachments_json, references_json, skills_json, status, started_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )?
+    .execute(params![
+        turn.id,
+        thread_id,
+        ordinal,
+        turn.kind.as_str(),
+        provider_id,
+        instance_id,
+        turn.model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        turn.permission_mode.as_str(),
+        turn.prompt,
+        attachments_json,
+        references_json,
+        skills_json,
+        turn.status.as_str(),
+        turn.started_at,
+    ])?;
+    let auto_title = if turn.prompt.trim().is_empty() {
+        turn.attachments
+            .first()
+            .map(|attachment| derive_auto_title(&attachment.file_name))
+            .unwrap_or_default()
+    } else {
+        derive_auto_title(&turn.prompt)
+    };
+    if !auto_title.is_empty() {
+        let auto_titled = tx
+            .prepare_cached(
+                "UPDATE threads SET title = ? WHERE id = ? AND is_title_locked = 0 AND title IS NULL",
+            )?
+            .execute(params![&auto_title, thread_id])?;
+        if auto_titled > 0 {
+            upsert_title_index(tx, thread_id, Some(&auto_title))?;
+        }
+    }
+    upsert_turn_doc_index(tx, thread_id, turn.id, DOC_KIND_PROMPT, &turn.prompt)?;
+    advance_thread_seq(tx, thread_id, seq, now_ms)?;
+    Ok(())
 }
