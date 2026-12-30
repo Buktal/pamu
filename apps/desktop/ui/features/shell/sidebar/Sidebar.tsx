@@ -62,6 +62,7 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
+import { useRelativeTimeNow } from "./relativeTimeClock";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
 const ThreadDeleteDialog = lazy(() =>
@@ -192,6 +193,7 @@ function SidebarWorkspaceList({
   forkingThreadId,
   exportingThreadId,
   locale,
+  nowMs,
   platform,
   logFilePath,
   hostActionsAvailable,
@@ -214,6 +216,7 @@ function SidebarWorkspaceList({
   forkingThreadId: string | null;
   exportingThreadId: string | null;
   locale: string;
+  nowMs: number;
   platform: HostPlatform;
   logFilePath: string | null;
   hostActionsAvailable: boolean;
@@ -241,6 +244,7 @@ function SidebarWorkspaceList({
           }
           isCollapsed={Boolean(collapsedIds[workspace.id])}
           locale={locale}
+          nowMs={nowMs}
           platform={platform}
           logFilePath={logFilePath}
           hostActionsAvailable={hostActionsAvailable}
@@ -333,6 +337,7 @@ export function Sidebar({
   );
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
+  const nowMs = useRelativeTimeNow();
   const hostActionsAvailable = isDesktopHost();
   useScheduledTasksSubscription(hostActionsAvailable);
 
@@ -514,6 +519,7 @@ export function Sidebar({
               forkingThreadId={forkingThreadId}
               exportingThreadId={exportingThreadId}
               locale={i18n.language}
+              nowMs={nowMs}
               platform={platform}
               logFilePath={logFilePath}
               hostActionsAvailable={hostActionsAvailable}

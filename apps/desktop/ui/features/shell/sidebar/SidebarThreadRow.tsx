@@ -40,6 +40,7 @@ import {
   type ThreadLiveStatus,
   useThreadActivityStore,
 } from "@/state";
+import { resolveSidebarThreadTimestamp } from "./relativeTimeClock";
 
 const LIVE_STATUS_INDICATOR: Record<
   Exclude<ThreadLiveStatus, "idle">,
@@ -83,6 +84,7 @@ interface SidebarThreadRowProps {
   isForking?: boolean;
   isExporting?: boolean;
   locale: string;
+  nowMs?: number;
   onSelect: () => void;
   onRename: (thread: Thread, title: string) => Promise<boolean>;
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
@@ -163,11 +165,13 @@ function SidebarThreadLeadingIcon({
 function SidebarThreadTrailingSlot({
   updatedAt,
   locale,
+  nowMs,
   archiveBlocked,
   onArchive,
 }: {
   updatedAt: number;
   locale: string;
+  nowMs: number;
   archiveBlocked: boolean;
   onArchive: () => void;
 }) {
@@ -182,7 +186,7 @@ function SidebarThreadTrailingSlot({
         data-testid="sidebar-thread-timestamp"
         className="mr-1 font-sans text-sm text-subtle-foreground tabular-nums transition-opacity group-hover/thread:pointer-events-none group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:pointer-events-none group-has-[:focus-visible]/thread:opacity-0"
       >
-        {formatRelativeTime(updatedAt, locale)}
+        {formatRelativeTime(updatedAt, locale, nowMs)}
       </span>
 
       <Tooltip>
@@ -233,6 +237,7 @@ export function SidebarThreadRow({
   isForking = false,
   isExporting = false,
   locale,
+  nowMs,
   onSelect,
   onRename,
   onFork,
@@ -274,6 +279,12 @@ export function SidebarThreadRow({
     );
   }
 
+  const effectiveNowMs = nowMs ?? Date.now();
+  const effectiveUpdatedAt = resolveSidebarThreadTimestamp(
+    thread.updatedAt,
+    liveStatus,
+    effectiveNowMs,
+  );
   const executionPath = resolveThreadExecutionPath(thread);
   const sharedMenuCallbacks = buildSharedThreadMenuCallbacks({
     thread,
@@ -320,8 +331,9 @@ export function SidebarThreadRow({
       <SidebarWorktreeIndicator thread={thread} />
 
       <SidebarThreadTrailingSlot
-        updatedAt={thread.updatedAt}
+        updatedAt={effectiveUpdatedAt}
         locale={locale}
+        nowMs={effectiveNowMs}
         archiveBlocked={archiveBlocked}
         onArchive={() => void onArchive(thread)}
       />
