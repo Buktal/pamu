@@ -8,7 +8,7 @@ import {
   type CustomModelConfig,
   MAX_CUSTOM_MODELS_PER_INSTANCE,
 } from "@pamu/contracts";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -45,6 +45,7 @@ export function CustomModelInlineEditor({
   onCancel,
 }: CustomModelInlineEditorProps) {
   const { t } = useTranslation();
+  const errorId = useId();
   const [draft, setDraft] = useState<CustomModelConfig>(() => ({
     ...entry,
     effortLevels: [...entry.effortLevels],
@@ -124,7 +125,10 @@ export function CustomModelInlineEditor({
           />
         </FormField>
 
-        <FormField className="gap-1">
+        <FormField
+          className="gap-1"
+          data-invalid={Boolean(errorCode) || undefined}
+        >
           <FormFieldLabel
             htmlFor={`model-id-${entry.id}`}
             className="text-xs text-muted-foreground"
@@ -136,6 +140,8 @@ export function CustomModelInlineEditor({
             data-testid="custom-model-id-input"
             type="text"
             disabled={saving}
+            aria-invalid={Boolean(errorCode) || undefined}
+            aria-describedby={errorCode ? errorId : undefined}
             value={draft.id}
             onChange={(event) => {
               setDraft((prev) => ({ ...prev, id: event.target.value }));
@@ -157,7 +163,12 @@ export function CustomModelInlineEditor({
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
         <div className="min-w-0 flex-1">
           {errorCode && (
-            <FormFieldError data-testid="custom-model-editor-error">
+            <FormFieldError
+              id={errorId}
+              role="status"
+              aria-live="polite"
+              data-testid="custom-model-editor-error"
+            >
               {t(CUSTOM_MODEL_ERROR_KEYS[errorCode], {
                 max: MAX_CUSTOM_MODELS_PER_INSTANCE,
               })}

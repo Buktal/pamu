@@ -130,6 +130,7 @@ export function PptxElementActionBar({
       <Input
         ref={noteInputRef}
         value={noteDraft}
+        aria-label={t("documentPreview.noteInputLabel")}
         placeholder={t("documentPreview.notePlaceholder")}
         onChange={(e) => onNoteChange(e.target.value)}
         onKeyDown={(e) => {

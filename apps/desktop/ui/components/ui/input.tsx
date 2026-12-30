@@ -1,8 +1,21 @@
 import * as React from "react"
 import { Input as InputPrimitive } from "@base-ui/react/input"
+import { useFormFieldA11y } from "@/lib/formFieldContext"
 import { cn } from "@/lib/utils"
 
-function Input({ className, type, ...props }: React.ComponentProps<"input">) {
+function Input({
+  className,
+  type,
+  id,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
+  ...props
+}: React.ComponentProps<"input">) {
+  const fieldA11y = useFormFieldA11y({
+    id,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+  })
   return (
     <InputPrimitive
       type={type}
@@ -12,6 +25,7 @@ function Input({ className, type, ...props }: React.ComponentProps<"input">) {
         className
       )}
       {...props}
+      {...fieldA11y}
     />
   )
 }

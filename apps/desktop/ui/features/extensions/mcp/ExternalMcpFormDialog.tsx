@@ -11,7 +11,7 @@ import type {
   UpdateExternalMcpServerInput,
 } from "@pamu/contracts";
 import { FolderSearch, Plus, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost, pickProviderExecutable } from "@/agent/shell";
 import { Button } from "@/components/Button";
@@ -65,6 +65,8 @@ export interface ExternalMcpFormDialogProps {
 function KeyValueRowsEditor({
   label,
   rows,
+  keyLabel,
+  valueLabel,
   keyPlaceholder,
   valuePlaceholder,
   addLabel,
@@ -73,6 +75,8 @@ function KeyValueRowsEditor({
 }: {
   label: string;
   rows: readonly EditableKeyValueRow[];
+  keyLabel: string;
+  valueLabel: string;
   keyPlaceholder: string;
   valuePlaceholder: string;
   addLabel: string;
@@ -119,6 +123,14 @@ function KeyValueRowsEditor({
 
       {rows.length > 0 && (
         <div className="flex flex-col gap-2">
+          <div
+            aria-hidden="true"
+            className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex"
+          >
+            <span className="min-w-32 flex-1">{keyLabel}</span>
+            <span className="min-w-44 flex-1">{valueLabel}</span>
+            <span className="w-24 shrink-0" />
+          </div>
           {rows.map((row) => {
             const secretDraft: SecretFieldDraft = {
               hasStoredSecret: row.hasStoredSecret,
@@ -133,6 +145,7 @@ function KeyValueRowsEditor({
               >
                 <Input
                   value={row.name}
+                  aria-label={keyLabel}
                   placeholder={keyPlaceholder}
                   onChange={(event) =>
                     updateRow(row.rowId, { name: event.target.value })
@@ -143,6 +156,7 @@ function KeyValueRowsEditor({
                   <SecretField
                     compact
                     draft={secretDraft}
+                    ariaLabel={valueLabel}
                     placeholder={valuePlaceholder}
                     maskedBadgeTestId={`${testIdPrefix}-stored-placeholder`}
                     onChange={(next) =>
@@ -158,6 +172,7 @@ function KeyValueRowsEditor({
                   <Input
                     type="text"
                     value={row.value}
+                    aria-label={valueLabel}
                     placeholder={valuePlaceholder}
                     onChange={(event) =>
                       updateRow(row.rowId, {
@@ -211,11 +226,13 @@ function KeyValueRowsEditor({
 // Renders stdio transport inputs (command, literal args, and environment variables).
 function StdioTransportFields({
   draft,
+  commandErrorId,
   hostActionsAvailable,
   onBrowseExecutable,
   onPatch,
 }: {
   draft: ExternalMcpFormDraft;
+  commandErrorId?: string;
   hostActionsAvailable: boolean;
   onBrowseExecutable?: () => Promise<string | null>;
   onPatch: (patch: Partial<ExternalMcpFormDraft>) => void;
@@ -232,6 +249,8 @@ function StdioTransportFields({
           <Input
             id="mcp-form-command"
             data-testid="mcp-form-command"
+            aria-invalid={Boolean(commandErrorId) || undefined}
+            aria-describedby={commandErrorId}
             value={draft.command}
             placeholder={t("extensions.mcp.form.commandPlaceholder")}
             className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
@@ -276,6 +295,8 @@ function StdioTransportFields({
       <KeyValueRowsEditor
         label={t("extensions.mcp.form.envLabel")}
         rows={draft.envRows}
+        keyLabel={t("extensions.mcp.form.envKeyLabel")}
+        valueLabel={t("extensions.mcp.form.envValueLabel")}
         keyPlaceholder={t("extensions.mcp.form.envKeyPlaceholder")}
         valuePlaceholder={t("extensions.mcp.form.envValuePlaceholder")}
         addLabel={t("extensions.mcp.form.addEnv")}
@@ -289,9 +310,11 @@ function StdioTransportFields({
 // Renders remote HTTP/SSE transport inputs (URL, auth mode, bearer token, and conditional custom headers).
 function RemoteTransportFields({
   draft,
+  urlErrorId,
   onPatch,
 }: {
   draft: ExternalMcpFormDraft;
+  urlErrorId?: string;
   onPatch: (patch: Partial<ExternalMcpFormDraft>) => void;
 }) {
   const { t } = useTranslation();
@@ -305,6 +328,8 @@ function RemoteTransportFields({
         <Input
           id="mcp-form-url"
           data-testid="mcp-form-url"
+          aria-invalid={Boolean(urlErrorId) || undefined}
+          aria-describedby={urlErrorId}
           value={draft.url}
           placeholder={t("extensions.mcp.form.urlPlaceholder")}
           className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
@@ -355,6 +380,8 @@ function RemoteTransportFields({
         <KeyValueRowsEditor
           label={t("extensions.mcp.form.headersLabel")}
           rows={draft.headerRows}
+          keyLabel={t("extensions.mcp.form.headerKeyLabel")}
+          valueLabel={t("extensions.mcp.form.headerValueLabel")}
           keyPlaceholder={t("extensions.mcp.form.headerKeyPlaceholder")}
           valuePlaceholder={t("extensions.mcp.form.headerValuePlaceholder")}
           addLabel={t("extensions.mcp.form.addHeader")}
@@ -379,8 +406,13 @@ export function ExternalMcpFormDialogBody({
   onCancel,
 }: ExternalMcpFormDialogBodyProps) {
   const { t } = useTranslation();
+  const validationErrorId = useId();
   const [draft, setDraft] = useState<ExternalMcpFormDraft>(initialDraft);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationErrorKey, setValidationErrorKey] =
+    useState<ReturnType<typeof validateExternalMcpDraft>>(null);
+  const validationError = validationErrorKey
+    ? t(`extensions.mcp.form.${validationErrorKey}`)
+    : null;
 
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(initialDraft),
@@ -390,7 +422,7 @@ export function ExternalMcpFormDialogBody({
   const canClickSubmit = !submitting && (mode !== "edit" || isDirty);
 
   const patchDraft = (patch: Partial<ExternalMcpFormDraft>) => {
-    setValidationError(null);
+    setValidationErrorKey(null);
     setDraft((prev) => ({ ...prev, ...patch }));
   };
 
@@ -398,16 +430,29 @@ export function ExternalMcpFormDialogBody({
     event.preventDefault();
     const errKey = validateExternalMcpDraft(draft);
     if (errKey) {
-      setValidationError(t(`extensions.mcp.form.${errKey}`));
+      setValidationErrorKey(errKey);
       return;
     }
-    setValidationError(null);
+    setValidationErrorKey(null);
     if (mode === "edit" && editingServerId && onSubmitUpdate) {
       onSubmitUpdate(buildUpdateExternalMcpInput(editingServerId, draft));
     } else if (onSubmitCreate) {
       onSubmitCreate(buildCreateExternalMcpInput(draft));
     }
   };
+
+  const nameErrorId =
+    validationErrorKey === "validationNameRequired"
+      ? validationErrorId
+      : undefined;
+  const commandErrorId =
+    validationErrorKey === "validationCommandRequired"
+      ? validationErrorId
+      : undefined;
+  const urlErrorId =
+    validationErrorKey === "validationUrlRequired"
+      ? validationErrorId
+      : undefined;
 
   return (
     <form
@@ -431,6 +476,8 @@ export function ExternalMcpFormDialogBody({
           <Input
             id="mcp-form-name"
             data-testid="mcp-form-name"
+            aria-invalid={Boolean(nameErrorId) || undefined}
+            aria-describedby={nameErrorId}
             value={draft.name}
             placeholder={t("extensions.mcp.form.namePlaceholder")}
             className="h-8 border-input-border bg-input text-base text-foreground placeholder:text-subtle-foreground"
@@ -468,17 +515,27 @@ export function ExternalMcpFormDialogBody({
           {draft.transportKind === "stdio" ? (
             <StdioTransportFields
               draft={draft}
+              commandErrorId={commandErrorId}
               hostActionsAvailable={hostActionsAvailable}
               onBrowseExecutable={onBrowseExecutable}
               onPatch={patchDraft}
             />
           ) : (
-            <RemoteTransportFields draft={draft} onPatch={patchDraft} />
+            <RemoteTransportFields
+              draft={draft}
+              urlErrorId={urlErrorId}
+              onPatch={patchDraft}
+            />
           )}
         </div>
 
         {validationError && (
-          <FormFieldError data-testid="mcp-form-validation-error">
+          <FormFieldError
+            id={validationErrorId}
+            role="status"
+            aria-live="polite"
+            data-testid="mcp-form-validation-error"
+          >
             {validationError}
           </FormFieldError>
         )}
