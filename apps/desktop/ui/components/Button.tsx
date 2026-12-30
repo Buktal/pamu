@@ -16,7 +16,7 @@ export const appButtonVariants = cva(
         default:
           "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
         outline:
-          "border-control-border bg-transparent text-foreground hover:border-input-border-hover hover:bg-hover aria-expanded:bg-hover",
+          "border-border bg-transparent text-foreground hover:border-border-hover hover:bg-hover aria-expanded:bg-hover",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
         ghost:
