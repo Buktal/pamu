@@ -494,15 +494,26 @@ export function handleToolUseSummary(
   });
 }
 
-// Extracts background agent launch metadata when an Agent/Task tool_result acknowledges async launch.
+// Extracts background agent launch metadata when an Agent/Task tool_result acknowledges async or remote launch.
 function extractAsyncAgentLaunch(
   toolUseResult: unknown,
 ): { agentId?: string; description?: string } | null {
   const rec = asRecord(toolUseResult);
   if (!rec) return null;
-  if (rec.status !== "async_launched" && rec.isAsync !== true) return null;
+  if (
+    rec.status !== "async_launched" &&
+    rec.status !== "remote_launched" &&
+    rec.isAsync !== true
+  ) {
+    return null;
+  }
   return {
-    agentId: typeof rec.agentId === "string" ? rec.agentId : undefined,
+    agentId:
+      typeof rec.agentId === "string"
+        ? rec.agentId
+        : typeof rec.taskId === "string"
+          ? rec.taskId
+          : undefined,
     description:
       typeof rec.description === "string" ? rec.description : undefined,
   };

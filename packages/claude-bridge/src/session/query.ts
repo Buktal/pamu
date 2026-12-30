@@ -356,6 +356,19 @@ async function consume(ctx: BridgeSessionState, run: QueryRun) {
         }
       }
     }
+    if (
+      run.boundTurnId !== undefined &&
+      ctx.active?.id === run.boundTurnId &&
+      !ctx.active.stopping &&
+      !ctx.closing &&
+      ctx.active.deferredResult !== null
+    ) {
+      const settled = settleDeferredResult(ctx, run, ctx.active);
+      if (settled) {
+        await ctx.subagents.settlePendingHydrations();
+        outcome = settled;
+      }
+    }
   } catch (error) {
     const message = errorText(error);
     outcome = {
