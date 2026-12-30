@@ -610,4 +610,64 @@ describe("Call Trace components SSR", () => {
     expect(bounded.turns).toHaveLength(MAX_THREAD_TRACE_TURNS);
     expect(bounded.trimmedCount).toBe(3);
   });
+
+  test("renders full-width reasoning content without max-w-prose, step navigation, and collapsible tool sections", () => {
+    const trace = makeRichTraceSnapshot();
+    const model = buildTraceModel({
+      turns: trace.turns,
+      turnUsage: trace.turnUsage,
+      usageSummary: trace.usageSummary,
+      nowMs: 620_000,
+    });
+    const waterfall = buildTraceWaterfallLayout(model.groups);
+    const reasoningStep = model.steps.find(
+      (step) => step.id === "turn:turn-1:item:r-1",
+    );
+    const toolStep = model.steps.find(
+      (step) => step.id === "turn:turn-1:item:tool-1",
+    );
+    if (!reasoningStep || !toolStep) {
+      throw new Error("expected reasoning and tool steps");
+    }
+
+    const reasoningHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepInspector
+            thread={trace.thread}
+            step={reasoningStep}
+            totalActiveMs={waterfall.totalActiveMs}
+            totalTurnCount={2}
+            stepPosition={{ index: 2, total: 6 }}
+            onSelectPreviousStep={() => {}}
+            onSelectNextStep={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(reasoningHtml).toContain('data-testid="trace-reasoning-content"');
+    expect(reasoningHtml).toContain('data-testid="trace-inspector-specs"');
+    expect(reasoningHtml).toContain('data-testid="trace-inspector-prev"');
+    expect(reasoningHtml).toContain('data-testid="trace-inspector-next"');
+    expect(reasoningHtml).toContain("2/6");
+    expect(reasoningHtml).not.toContain("max-w-prose");
+    expect(reasoningHtml).not.toContain(">内容<");
+
+    const toolHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepInspector
+            thread={trace.thread}
+            step={toolStep}
+            totalActiveMs={waterfall.totalActiveMs}
+            totalTurnCount={2}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(toolHtml).toContain('data-testid="trace-section-copy"');
+    expect(toolHtml).toContain('aria-expanded="true"');
+  });
 });
