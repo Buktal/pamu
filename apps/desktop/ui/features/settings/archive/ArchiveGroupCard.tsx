@@ -1,7 +1,7 @@
 /**
- * Renders one collapsible workspace group inside Settings -> Archive Management.
- * Lazy-mounts inner `SettingsCard` rows only when expanded, displays clean 2-line clickable rows
- * (title + `timestamp · provider` text) without decorative pills, and keeps strictly 2 row actions.
+ * Renders one collapsible workspace group inside Settings -> Archive Management's unified card.
+ * Uses an integrated full-width header bar, lazy-mounts clean 2-line clickable rows only when
+ * expanded, reserves a warning badge strictly for unavailable workspace paths, and keeps 2 row actions.
  */
 import type { ArchivedThreadSort, Thread } from "@pamu/contracts";
 import { cn } from "cn";
@@ -27,8 +27,8 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { SettingsCard } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -63,7 +63,7 @@ export interface ArchiveGroupCardProps {
   actions: ArchiveGroupActions;
 }
 
-// Renders one clean 2-line archived chat row with strictly delete and restore actions.
+// Renders one clean 2-line archived chat row aligned under the workspace folder rail.
 function ArchiveThreadRow({
   thread,
   sort,
@@ -92,7 +92,7 @@ function ArchiveThreadRow({
     <div
       data-testid="archive-thread-row"
       data-thread-id={thread.id}
-      className="flex min-w-0 items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-hover"
+      className="group/row flex min-w-0 items-center justify-between gap-3 py-2.5 pr-4 pl-9 transition-colors hover:bg-hover"
     >
       <Pressable
         type="button"
@@ -117,25 +117,25 @@ function ArchiveThreadRow({
         </span>
       </Pressable>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5">
         <Tooltip>
           <TooltipTrigger
             render={
               <Button
                 type="button"
                 data-testid="archive-row-delete"
-                size="icon-sm"
+                size="icon-md"
                 variant="ghost"
                 disabled={rowDisabled}
                 aria-label={t("archive.deleteSingleAria", {
                   title: displayTitle,
                 })}
                 onClick={() => actions.onRequestDeleteThread(thread)}
-                className="text-muted-foreground hover:text-destructive-surface-foreground"
+                className="text-subtle-foreground hover:bg-destructive-surface hover:text-destructive-surface-foreground"
               />
             }
           >
-            <Trash2 className="size-4" />
+            <Trash2 className="size-3.5" />
           </TooltipTrigger>
           <AppTooltipContent>
             {t("archive.deleteSingleAria", { title: displayTitle })}
@@ -144,15 +144,19 @@ function ArchiveThreadRow({
         <Button
           type="button"
           data-testid="archive-row-restore"
-          size="sm"
+          size="default"
           variant="outline"
           disabled={rowDisabled}
           onClick={() => void actions.onRestoreThread(thread)}
+          className="text-muted-foreground group-hover/row:text-foreground"
         >
           {rowPending ? (
             <AppSpinner className="size-3.5" />
           ) : (
-            t("archive.restoreAction")
+            <>
+              <RotateCcw data-icon="inline-start" className="size-3.5" />
+              {t("archive.restoreAction")}
+            </>
           )}
         </Button>
       </div>
@@ -160,7 +164,7 @@ function ArchiveThreadRow({
   );
 }
 
-// Collapsible workspace archive section lazy-mounting clean 2-line rows when expanded.
+// Collapsible workspace archive section with an integrated header bar and lazy-mounted rows.
 export function ArchiveGroupCard({
   group,
   sort,
@@ -175,10 +179,6 @@ export function ArchiveGroupCard({
   const [limit, setLimit] = useState(ARCHIVE_GROUP_PAGE_SIZE);
   const groupMenuDisabled = busy || pendingThreadIds.size > 0;
 
-  const groupLabel = group.workspaceAvailable
-    ? group.workspaceName
-    : `${group.workspaceName} · ${t("archive.workspaceUnavailableSuffix")}`;
-
   return (
     <section
       data-testid="archive-group"
@@ -186,38 +186,48 @@ export function ArchiveGroupCard({
       className="min-w-0"
     >
       <Collapsible open={expanded} onOpenChange={onExpandedChange}>
-        <div className="flex min-w-0 items-center gap-2">
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-2 px-4 py-2.5 transition-colors",
+            expanded
+              ? "border-b border-border-subtle bg-surface"
+              : "bg-card hover:bg-hover",
+          )}
+        >
           <h3 className="min-w-0 flex-1">
             <CollapsibleTrigger
               render={
-                <Button
+                <Pressable
                   type="button"
-                  variant="ghost"
-                  size="lg"
                   data-testid="archive-group-toggle"
-                  className="w-full min-w-0 justify-start gap-2 px-1 text-left font-medium text-foreground"
+                  className="flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-sm font-medium text-foreground"
                 />
               }
             >
-              <Folder
-                aria-hidden="true"
-                className="shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 truncate" title={group.workspacePath}>
-                {groupLabel}
-              </span>
               <ChevronRight
                 aria-hidden="true"
                 className={cn(
-                  "size-3.5 shrink-0 text-subtle-foreground transition-transform",
+                  "size-3.5 shrink-0 text-subtle-foreground transition-transform duration-150",
                   expanded && "rotate-90",
                 )}
               />
+              <Folder
+                aria-hidden="true"
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 truncate" title={group.workspacePath}>
+                {group.workspaceName}
+              </span>
+              {!group.workspaceAvailable && (
+                <StatusBadge tone="warning" className="shrink-0">
+                  {t("archive.workspaceUnavailableSuffix")}
+                </StatusBadge>
+              )}
             </CollapsibleTrigger>
           </h3>
 
-          <span className="shrink-0 text-sm tabular-nums text-subtle-foreground">
-            {t("archive.groupCount", { count: group.threads.length })}
+          <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
+            {group.threads.length}
           </span>
 
           <DropdownMenu>
@@ -232,7 +242,7 @@ export function ArchiveGroupCard({
                   aria-label={t("archive.groupActions", {
                     name: group.workspaceName,
                   })}
-                  className="text-muted-foreground"
+                  className="text-muted-foreground hover:text-foreground"
                 />
               }
             >
@@ -267,9 +277,9 @@ export function ArchiveGroupCard({
           </DropdownMenu>
         </div>
 
-        <SmoothCollapsibleContent className="pt-2">
+        <SmoothCollapsibleContent>
           {expanded ? (
-            <SettingsCard className="divide-border/50">
+            <div className="divide-y divide-border-subtle bg-card">
               {group.threads.slice(0, limit).map((thread) => {
                 const rowPending = pendingThreadIds.has(thread.id);
                 return (
@@ -286,7 +296,7 @@ export function ArchiveGroupCard({
               })}
 
               {group.threads.length > limit && (
-                <div className="px-4 py-2">
+                <div className="py-2 pr-4 pl-9">
                   <Button
                     type="button"
                     data-testid="archive-show-more"
@@ -301,7 +311,7 @@ export function ArchiveGroupCard({
                   </Button>
                 </div>
               )}
-            </SettingsCard>
+            </div>
           ) : null}
         </SmoothCollapsibleContent>
       </Collapsible>
