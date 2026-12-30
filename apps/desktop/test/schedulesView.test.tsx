@@ -8,6 +8,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   MAX_RICH_PROMPT_SCAN_DEPTH,
+  type ProviderCapabilities,
+  type ProviderCatalogSnapshot,
+  type ProviderInstanceConfig,
   SCHEDULED_TASKS_CHANGED_EVENT,
   type ScheduledTask,
   type ScheduledTaskRun,
@@ -28,6 +31,7 @@ import {
   updateScheduledTask,
 } from "@/agent/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { buildInstanceProviderSettings } from "@/features/providers/providerDescriptorUi";
 import { SchedulesView } from "@/features/schedules";
 import { ScheduleEditorSection } from "@/features/schedules/ScheduleEditorSection";
 import { ScheduleRunHistoryCard } from "@/features/schedules/ScheduleRunHistoryCard";
@@ -52,9 +56,25 @@ import {
   MAX_CACHED_TIMEZONE_CATALOGS,
   SYSTEM_TIMEZONE_OPTION,
 } from "@/features/schedules/scheduleTimezones";
+import {
+  buildInitialScheduleDraft,
+  saveScheduleDraft,
+} from "@/features/schedules/useScheduleEditorState";
+import {
+  applyScheduleWorkspaceSwitch,
+  resolveScheduleWorkspaceDefaults,
+  type ScheduleProviderInstanceEntry,
+} from "@/features/shell/schedules/useScheduleComposerController";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
 import i18n from "@/i18n";
-import { hasRichDraftTokens, useNavigationStore } from "@/state";
+import {
+  hasRichDraftTokens,
+  providerCatalogQueryKey,
+  useNavigationStore,
+  useSettingsStore,
+  WORKSPACES_QUERY_KEY,
+} from "@/state";
+import { DEFAULT_DESKTOP_SETTINGS } from "@/state/settings/desktopSettingsModel";
 
 const SAMPLE_WORKSPACE: Workspace = {
   id: "ws-1",
@@ -685,5 +705,369 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
         wrapAtDepth(MAX_RICH_PROMPT_SCAN_DEPTH + 1),
       ),
     ).toEqual([]);
+  });
+
+  test("remembers permission mode and model per workspace across scheduled task creations, switches, edits, and retired models", async () => {
+    const baseCapabilities: Pick<ProviderCapabilities, "modelCatalog"> = {
+      modelCatalog: true,
+    };
+    const makeProviderEntry = (
+      id: "claude" | "codex",
+      capabilities: Pick<
+        ProviderCapabilities,
+        "modelCatalog"
+      > = baseCapabilities,
+    ): ScheduleProviderInstanceEntry => {
+      const baseInstance = DEFAULT_DESKTOP_SETTINGS.providerInstances[id];
+      if (!baseInstance) {
+        throw new Error(`Missing default provider instance: ${id}`);
+      }
+      const instance: ProviderInstanceConfig = {
+        ...baseInstance,
+        enabled: true,
+        lastPermissionMode: null,
+        lastModelId: null,
+        lastReasoningEffort: null,
+      };
+      return { instance, capabilities };
+    };
+
+    const claudeEntry = makeProviderEntry("claude");
+    const codexEntry = makeProviderEntry("codex");
+    const enabledInstances = [claudeEntry, codexEntry];
+
+    const wsA: Workspace = {
+      ...SAMPLE_WORKSPACE,
+      id: "ws-a",
+      name: "alpha",
+      path: "/repo/alpha",
+      defaultInstanceId: null,
+      defaultModelId: null,
+      defaultPermissionMode: null,
+    };
+    const wsB: Workspace = {
+      ...SAMPLE_WORKSPACE,
+      id: "ws-b",
+      name: "beta",
+      path: "/repo/beta",
+      defaultInstanceId: "codex",
+      defaultModelId: "gpt-5.4",
+      defaultPermissionMode: "auto_edit",
+    };
+    const wsC: Workspace = {
+      ...SAMPLE_WORKSPACE,
+      id: "ws-c",
+      name: "gamma",
+      path: "/repo/gamma",
+      defaultInstanceId: null,
+      defaultModelId: null,
+      defaultPermissionMode: null,
+    };
+
+    const prevSettings = useSettingsStore.getState().settings;
+    useSettingsStore.setState({
+      settings: {
+        ...DEFAULT_DESKTOP_SETTINGS,
+        providerInstances: {
+          claude: claudeEntry.instance,
+          codex: codexEntry.instance,
+        },
+        workspaceReasoningEfforts: {},
+      },
+    });
+
+    const fake = installFakeTauriBridge({
+      handlers: {
+        agent_update_workspace_defaults: () => null,
+        shell_update_settings: () => useSettingsStore.getState().settings,
+      },
+    });
+    restoreBridge = () => {
+      fake.restore();
+      useSettingsStore.setState({ settings: prevSettings });
+    };
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, [
+      wsA,
+      wsB,
+      wsC,
+    ]);
+
+    const resolveDefaultsFromCache = (workspaceId: string | null) => {
+      const cachedWorkspaces =
+        queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY) ?? [];
+      const ws = workspaceId
+        ? (cachedWorkspaces.find((item) => item.id === workspaceId) ?? null)
+        : null;
+      return resolveScheduleWorkspaceDefaults({
+        workspace: ws,
+        fallbackInstance: claudeEntry,
+        enabledInstances,
+        settings: useSettingsStore.getState().settings,
+        queryClient,
+      });
+    };
+
+    // 1. Initial creation in unconfigured ws-a starts with safe fallback defaults.
+    const firstDraft = buildInitialScheduleDraft(
+      {
+        defaultWorkspaceId: "ws-a",
+        defaultInstanceId: "claude",
+        defaultModelId: null,
+        defaultReasoningEffort: null,
+        resolveWorkspaceDefaults: resolveDefaultsFromCache,
+      },
+      undefined,
+      i18n.t,
+    );
+    expect(firstDraft.composer.permissionMode).toBe("ask");
+    expect(firstDraft.composer.modelId).toBeNull();
+
+    // User selects Full Access + claude-opus-4-6 + high effort and creates the scheduled task.
+    const createdTask: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-created-1",
+      workspaceId: "ws-a",
+      workspaceName: "alpha",
+      workspacePath: "/repo/alpha",
+      title: "Nightly audit",
+      prompt: "Audit repository",
+      instanceId: "claude",
+      permissionMode: "full_access",
+      modelId: "claude-opus-4-6",
+      reasoningEffort: "high",
+    };
+    const fakeMutations = {
+      createMutation: {
+        isPending: false,
+        mutateAsync: async () => createdTask,
+      },
+      updateMutation: {
+        isPending: false,
+        mutateAsync: async () => createdTask,
+      },
+      toggleMutation: {
+        isPending: false,
+        mutateAsync: async () => createdTask,
+      },
+      deleteMutation: { isPending: false, mutateAsync: async () => {} },
+      runNowMutation: {
+        isPending: false,
+        variables: undefined,
+        mutateAsync: async () => "run-1",
+      },
+    } as unknown as Parameters<typeof saveScheduleDraft>[0]["mutations"];
+
+    const createResult = await saveScheduleDraft({
+      editorDraft: {
+        ...firstDraft,
+        title: "Nightly audit",
+        composer: {
+          ...firstDraft.composer,
+          prompt: "Audit repository",
+          permissionMode: "full_access",
+          modelId: "claude-opus-4-6",
+          reasoningEffort: "high",
+        },
+      },
+      mutations: fakeMutations,
+      queryClient,
+      t: i18n.t,
+    });
+    expect(createResult.ok).toBe(true);
+
+    // Persisted workspace defaults via IPC and updated React Query cache immediately.
+    const defaultsInvokes = fake.invokes.filter(
+      (entry) => entry.command === "agent_update_workspace_defaults",
+    );
+    expect(defaultsInvokes).toHaveLength(1);
+    expect(defaultsInvokes[0]?.args).toEqual({
+      workspaceId: "ws-a",
+      defaultInstanceId: "claude",
+      defaultModelId: "claude-opus-4-6",
+      defaultPermissionMode: "full_access",
+    });
+
+    // Opening a subsequent new scheduled task in ws-a prefills Full Access + claude-opus-4-6 + high.
+    const secondDraft = buildInitialScheduleDraft(
+      {
+        defaultWorkspaceId: "ws-a",
+        defaultInstanceId: "claude",
+        defaultModelId: null,
+        defaultReasoningEffort: null,
+        resolveWorkspaceDefaults: resolveDefaultsFromCache,
+      },
+      undefined,
+      i18n.t,
+    );
+    expect(secondDraft.composer.permissionMode).toBe("full_access");
+    expect(secondDraft.composer.modelId).toBe("claude-opus-4-6");
+    expect(secondDraft.composer.reasoningEffort).toBe("high");
+
+    // 2. Switching working directories during creation updates defaults to that directory's preferences
+    //    or safe fallback defaults (never leaking full_access into unconfigured workspaces).
+    const cachedAfterCreate =
+      queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY) ?? [];
+    const switchedToB = applyScheduleWorkspaceSwitch({
+      value: secondDraft.composer,
+      isEditing: false,
+      workspaceId: "ws-b",
+      workspaces: cachedAfterCreate,
+      fallbackInstance: claudeEntry,
+      enabledInstances,
+      settings: useSettingsStore.getState().settings,
+      queryClient,
+    });
+    expect(switchedToB.workspaceId).toBe("ws-b");
+    expect(switchedToB.instanceId).toBe("codex");
+    expect(switchedToB.permissionMode).toBe("auto_edit");
+    expect(switchedToB.modelId).toBe("gpt-5.4");
+
+    const switchedToC = applyScheduleWorkspaceSwitch({
+      value: secondDraft.composer,
+      isEditing: false,
+      workspaceId: "ws-c",
+      workspaces: cachedAfterCreate,
+      fallbackInstance: claudeEntry,
+      enabledInstances,
+      settings: useSettingsStore.getState().settings,
+      queryClient,
+    });
+    expect(switchedToC.workspaceId).toBe("ws-c");
+    expect(switchedToC.permissionMode).toBe("ask");
+
+    const switchedBackToA = applyScheduleWorkspaceSwitch({
+      value: switchedToB,
+      isEditing: false,
+      workspaceId: "ws-a",
+      workspaces: cachedAfterCreate,
+      fallbackInstance: codexEntry,
+      enabledInstances,
+      settings: useSettingsStore.getState().settings,
+      queryClient,
+    });
+    expect(switchedBackToA.workspaceId).toBe("ws-a");
+    expect(switchedBackToA.instanceId).toBe("claude");
+    expect(switchedBackToA.permissionMode).toBe("full_access");
+    expect(switchedBackToA.modelId).toBe("claude-opus-4-6");
+
+    // 3. Editing an existing scheduled task preserves its own saved permission mode and model,
+    //    even across workspace switches, and saving edits does not overwrite workspace defaults.
+    const existingTask: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-existing",
+      workspaceId: "ws-a",
+      instanceId: "claude",
+      permissionMode: "read_only",
+      modelId: "claude-haiku-4-5",
+      reasoningEffort: "low",
+    };
+    const editDraft = taskToEditorDraft(existingTask);
+    expect(editDraft.composer.permissionMode).toBe("read_only");
+    expect(editDraft.composer.modelId).toBe("claude-haiku-4-5");
+    expect(editDraft.composer.reasoningEffort).toBe("low");
+
+    const editSwitchedWorkspace = applyScheduleWorkspaceSwitch({
+      value: editDraft.composer,
+      isEditing: true,
+      workspaceId: "ws-b",
+      workspaces: cachedAfterCreate,
+      fallbackInstance: claudeEntry,
+      enabledInstances,
+      settings: useSettingsStore.getState().settings,
+      queryClient,
+    });
+    expect(editSwitchedWorkspace.workspaceId).toBe("ws-b");
+    expect(editSwitchedWorkspace.instanceId).toBe("claude");
+    expect(editSwitchedWorkspace.permissionMode).toBe("read_only");
+    expect(editSwitchedWorkspace.modelId).toBe("claude-haiku-4-5");
+    expect(editSwitchedWorkspace.reasoningEffort).toBe("low");
+
+    const invokeCountBeforeEditSave = fake.invokes.filter(
+      (entry) => entry.command === "agent_update_workspace_defaults",
+    ).length;
+    const editSaveResult = await saveScheduleDraft({
+      editorDraft: { ...editDraft, title: "Updated existing task" },
+      mutations: fakeMutations,
+      queryClient,
+      t: i18n.t,
+    });
+    expect(editSaveResult.ok).toBe(true);
+    expect(
+      fake.invokes.filter(
+        (entry) => entry.command === "agent_update_workspace_defaults",
+      ).length,
+    ).toBe(invokeCountBeforeEditSave);
+
+    // 4. Previously saved model that is no longer in the provider's model list falls back cleanly to default.
+    const wsRetired: Workspace = {
+      ...wsA,
+      id: "ws-retired",
+      path: "/repo/retired",
+      defaultInstanceId: "claude",
+      defaultModelId: "claude-3-5-retired",
+      defaultPermissionMode: "full_access",
+    };
+    const claudeLaunchSpec = buildInstanceProviderSettings(
+      claudeEntry.instance,
+    );
+    queryClient.setQueryData<ProviderCatalogSnapshot>(
+      providerCatalogQueryKey(claudeLaunchSpec, wsRetired.path),
+      {
+        models: [
+          {
+            id: "claude-sonnet-4-5",
+            displayName: "Claude Sonnet 4.5",
+            description: null,
+            effortLevels: ["low", "medium", "high"],
+            defaultEffort: "medium",
+            supportsVision: false,
+            contextWindow: null,
+          },
+        ],
+        slashCommands: [],
+        fetchedAt: Date.now(),
+        stale: false,
+        error: null,
+      },
+    );
+    const retiredPreset = resolveScheduleWorkspaceDefaults({
+      workspace: wsRetired,
+      fallbackInstance: claudeEntry,
+      enabledInstances,
+      settings: {
+        ...useSettingsStore.getState().settings,
+        providerInstances: {
+          claude: { ...claudeEntry.instance, lastModelId: "also-retired" },
+          codex: codexEntry.instance,
+        },
+        workspaceReasoningEfforts: {
+          "ws-retired:claude": "high",
+        },
+      },
+      queryClient,
+    });
+    expect(retiredPreset.permissionMode).toBe("full_access");
+    expect(retiredPreset.modelId).toBeNull();
+    expect(retiredPreset.reasoningEffort).toBeNull();
+
+    // Provider without model catalog support also falls back cleanly to null model/effort.
+    const noCatalogEntry = makeProviderEntry("claude", {
+      ...baseCapabilities,
+      modelCatalog: false,
+    });
+    const noCatalogPreset = resolveScheduleWorkspaceDefaults({
+      workspace: wsRetired,
+      fallbackInstance: noCatalogEntry,
+      enabledInstances: [noCatalogEntry],
+      settings: useSettingsStore.getState().settings,
+      queryClient,
+    });
+    expect(noCatalogPreset.permissionMode).toBe("full_access");
+    expect(noCatalogPreset.modelId).toBeNull();
+    expect(noCatalogPreset.reasoningEffort).toBeNull();
   });
 });

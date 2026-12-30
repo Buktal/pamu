@@ -347,6 +347,7 @@ export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
 
           {props.renderPromptComposer({
             editorKey: `schedule-composer-${draft.id ?? "new"}-${props.editorNonce}`,
+            isEditing: draft.id !== null,
             value: draft.composer,
             placeholder: t("schedules.composerPlaceholder"),
             ariaLabel: t("schedules.composerAriaLabel"),

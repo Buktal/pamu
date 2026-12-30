@@ -5,6 +5,7 @@
 
 import type {
   DesktopSettings,
+  ModelInfo,
   PermissionMode,
   Workspace,
 } from "@pamu/contracts";
@@ -155,13 +156,14 @@ export function resolveProviderSeedExecutionSettings(
   };
 }
 
-// Resolves effective workspace execution presets with instance-match guards and unscoped full_access preservation.
+// Resolves effective workspace execution presets with instance-match guards, catalog availability checks, and unscoped full_access preservation.
 export function resolveWorkspaceExecutionPreset(params: {
   workspace: Workspace | null | undefined;
   fallbackInstanceId: string;
   enabledInstanceIds: ReadonlySet<string>;
   targetInstanceId?: string | null;
   settings?: DesktopSettings;
+  availableModels?: readonly Pick<ModelInfo, "id">[];
 }): {
   instanceId: string;
   permissionMode: PermissionMode;
@@ -174,6 +176,7 @@ export function resolveWorkspaceExecutionPreset(params: {
     enabledInstanceIds,
     targetInstanceId,
     settings,
+    availableModels,
   } = params;
   const preferredInstanceId = workspace?.defaultInstanceId ?? null;
   const baselineInstanceId =
@@ -192,16 +195,32 @@ export function resolveWorkspaceExecutionPreset(params: {
     : { permissionMode: "ask", modelId: null, reasoningEffort: null };
   const permissionMode =
     workspace?.defaultPermissionMode ?? seed.permissionMode;
-  const modelId =
-    (workspaceMatchesInstance && workspace?.defaultModelId
+  const availableModelIds =
+    availableModels && availableModels.length > 0
+      ? new Set(availableModels.map((model) => model.id.trim().toLowerCase()))
+      : null;
+  const isModelAvailable = (candidate: string | null): boolean => {
+    if (!candidate) return false;
+    if (!availableModelIds) return true;
+    return availableModelIds.has(candidate.trim().toLowerCase());
+  };
+  const workspaceModelId =
+    workspaceMatchesInstance && workspace?.defaultModelId
       ? workspace.defaultModelId
-      : null) ?? seed.modelId;
-  const reasoningEffort =
+      : null;
+  const modelId = isModelAvailable(workspaceModelId)
+    ? workspaceModelId
+    : isModelAvailable(seed.modelId)
+      ? seed.modelId
+      : null;
+  const rawReasoningEffort =
     (workspace
       ? settings?.workspaceReasoningEfforts?.[
           buildWorkspaceInstanceScopeKey(workspace.id, instanceId)
         ]
       : undefined) ?? seed.reasoningEffort;
+  const reasoningEffort =
+    availableModelIds && modelId === null ? null : rawReasoningEffort;
   return { instanceId, permissionMode, modelId, reasoningEffort };
 }
 
@@ -260,9 +279,9 @@ export interface StickyExecutionPresetsParams {
 }
 
 // Persists sticky workspace, scoped reasoning effort, and safe global provider presets consistently.
-export function persistStickyWorkspaceAndProviderPresets(
+export async function persistStickyWorkspaceAndProviderPresets(
   params: StickyExecutionPresetsParams,
-): void {
+): Promise<void> {
   const {
     workspaceId,
     instanceId,
@@ -274,27 +293,49 @@ export function persistStickyWorkspaceAndProviderPresets(
     updateProviderModelAndEffort = false,
     queryClient,
   } = params;
+  const tasks: Promise<unknown>[] = [];
   if (workspaceId) {
     if (updateWorkspace) {
-      void persistWorkspaceDefaultsSerialized({
-        workspaceId,
-        defaultInstanceId: instanceId,
-        defaultModelId: modelId,
-        defaultPermissionMode: permissionMode,
-        onSuccess: () =>
-          queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-      });
+      tasks.push(
+        persistWorkspaceDefaultsSerialized({
+          workspaceId,
+          defaultInstanceId: instanceId,
+          defaultModelId: modelId,
+          defaultPermissionMode: permissionMode,
+          onSuccess: () => {
+            queryClient.setQueryData<Workspace[]>(
+              WORKSPACES_QUERY_KEY,
+              (prev) =>
+                prev?.map((ws) =>
+                  ws.id === workspaceId
+                    ? {
+                        ...ws,
+                        defaultInstanceId: instanceId,
+                        defaultModelId: modelId,
+                        defaultPermissionMode: permissionMode,
+                      }
+                    : ws,
+                ),
+            );
+            return queryClient.invalidateQueries({
+              queryKey: WORKSPACES_QUERY_KEY,
+            });
+          },
+        }),
+      );
     }
     if (reasoningEffort !== undefined) {
-      void useSettingsStore
-        .getState()
-        .setWorkspaceReasoningEffort(
-          buildWorkspaceInstanceScopeKey(workspaceId, instanceId),
-          reasoningEffort,
-        )
-        .catch((error) => {
-          appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-        });
+      tasks.push(
+        useSettingsStore
+          .getState()
+          .setWorkspaceReasoningEffort(
+            buildWorkspaceInstanceScopeKey(workspaceId, instanceId),
+            reasoningEffort,
+          )
+          .catch((error) => {
+            appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+          }),
+      );
     }
   }
   const providerPatch: {
@@ -311,11 +352,14 @@ export function persistStickyWorkspaceAndProviderPresets(
     providerPatch.lastReasoningEffort = reasoningEffort ?? null;
   }
   if (Object.keys(providerPatch).length > 0) {
-    void useSettingsStore
-      .getState()
-      .setProviderExecutionDefaults(instanceId, providerPatch)
-      .catch((error) => {
-        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      });
+    tasks.push(
+      useSettingsStore
+        .getState()
+        .setProviderExecutionDefaults(instanceId, providerPatch)
+        .catch((error) => {
+          appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        }),
+    );
   }
+  await Promise.all(tasks);
 }

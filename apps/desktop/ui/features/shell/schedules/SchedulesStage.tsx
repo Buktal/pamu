@@ -3,6 +3,7 @@
  * to the exact shared `HomeHeaderControls` + `ComposerTray` prompt editor from `HomeView`.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
@@ -33,11 +34,13 @@ import {
 } from "@/features/workspace/workspaceCommands";
 import {
   hasRichDraftTokens,
-  resolveWorkspaceExecutionPreset,
+  persistStickyWorkspaceAndProviderPresets,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
 import {
+  applyScheduleWorkspaceSwitch,
+  resolveScheduleWorkspaceDefaults,
   selectionToWorktreeConfig,
   validateScheduleComposerDraft,
   worktreeConfigToSelection,
@@ -57,7 +60,8 @@ function ScheduleSharedComposerSlot(
   },
 ) {
   const { t } = useTranslation();
-  const { value, onChange } = slotProps;
+  const queryClient = useQueryClient();
+  const { value, isEditing, onChange } = slotProps;
   const activeWorkspace =
     slotProps.workspaces.find((ws) => ws.id === value.workspaceId) ?? null;
   const workspaceMissing =
@@ -68,7 +72,6 @@ function ScheduleSharedComposerSlot(
     ) ?? slotProps.fallbackInstance;
   const settings = useSettingsStore((state) => state.settings);
   const allEnabled = slotProps.enabledInstances.map((entry) => entry.instance);
-  const enabledInstanceIds = new Set(allEnabled.map((item) => item.id));
   const activeShortName =
     resolvedEntry.instance.displayName.trim() ||
     resolveInstanceSwitcherLabel(
@@ -82,15 +85,18 @@ function ScheduleSharedComposerSlot(
     value.worktreeConfig.mode === "existing_worktree"
       ? value.worktreeConfig.worktreePath
       : null;
+  const shouldPersistCreatePresets =
+    !isEditing && slotProps.hostActionsAvailable;
   const providerSwitcher: ProviderInstanceSwitchControl = {
     currentInstanceId: resolvedEntry.instance.id,
     options: slotProps.enabledInstances.map((entry) => {
-      const preset = resolveWorkspaceExecutionPreset({
+      const preset = resolveScheduleWorkspaceDefaults({
         workspace: activeWorkspace,
-        fallbackInstanceId: entry.instance.id,
-        enabledInstanceIds,
+        fallbackInstance: entry,
+        enabledInstances: slotProps.enabledInstances,
         targetInstanceId: entry.instance.id,
         settings,
+        queryClient,
       });
       return {
         instanceId: entry.instance.id,
@@ -111,12 +117,26 @@ function ScheduleSharedComposerSlot(
     }),
     disabled: slotProps.disabled,
     onSelectInstance: (option) => {
+      const nextModelId = option.defaultModelId ?? null;
+      const nextReasoningEffort = option.defaultReasoningEffort ?? null;
       onChange({
         ...value,
         instanceId: option.instanceId,
-        modelId: option.defaultModelId ?? null,
-        reasoningEffort: option.defaultReasoningEffort ?? null,
+        modelId: nextModelId,
+        reasoningEffort: nextReasoningEffort,
       });
+      if (shouldPersistCreatePresets) {
+        void persistStickyWorkspaceAndProviderPresets({
+          workspaceId: value.workspaceId,
+          instanceId: option.instanceId,
+          modelId: nextModelId,
+          permissionMode: value.permissionMode,
+          reasoningEffort: nextReasoningEffort,
+          updateWorkspace: true,
+          updateProviderModelAndEffort: true,
+          queryClient,
+        });
+      }
     },
   };
 
@@ -141,23 +161,18 @@ function ScheduleSharedComposerSlot(
           });
         }}
         onSelectWorkspace={(workspaceId) => {
-          const targetWs =
-            slotProps.workspaces.find((ws) => ws.id === workspaceId) ?? null;
-          const preset = resolveWorkspaceExecutionPreset({
-            workspace: targetWs,
-            fallbackInstanceId: resolvedEntry.instance.id,
-            enabledInstanceIds,
-            settings: useSettingsStore.getState().settings,
-          });
-          onChange({
-            ...value,
-            workspaceId,
-            worktreeConfig: { mode: "workspace_root" },
-            instanceId: preset.instanceId,
-            permissionMode: preset.permissionMode,
-            modelId: preset.modelId,
-            reasoningEffort: preset.reasoningEffort,
-          });
+          onChange(
+            applyScheduleWorkspaceSwitch({
+              value,
+              isEditing,
+              workspaceId,
+              workspaces: slotProps.workspaces,
+              fallbackInstance: resolvedEntry,
+              enabledInstances: slotProps.enabledInstances,
+              settings: useSettingsStore.getState().settings,
+              queryClient,
+            }),
+          );
         }}
         onOpenWorkspacePicker={() => void openWorkspaceWithPicker()}
         onRelocateWorkspace={(id) => void relocateWorkspaceWithPicker(id)}
@@ -216,6 +231,17 @@ function ScheduleSharedComposerSlot(
         onSubmit={() => {}}
         onPermissionModeChange={(permissionMode) => {
           onChange({ ...value, permissionMode });
+          if (shouldPersistCreatePresets) {
+            void persistStickyWorkspaceAndProviderPresets({
+              workspaceId: value.workspaceId,
+              instanceId: resolvedEntry.instance.id,
+              modelId: value.modelId,
+              permissionMode,
+              updateWorkspace: true,
+              updateProviderPermission: true,
+              queryClient,
+            });
+          }
         }}
         onExecutionSettingsChange={(next) => {
           onChange({
@@ -223,6 +249,18 @@ function ScheduleSharedComposerSlot(
             modelId: next.modelId,
             reasoningEffort: next.reasoningEffort,
           });
+          if (shouldPersistCreatePresets) {
+            void persistStickyWorkspaceAndProviderPresets({
+              workspaceId: value.workspaceId,
+              instanceId: resolvedEntry.instance.id,
+              modelId: next.modelId,
+              permissionMode: value.permissionMode,
+              reasoningEffort: next.reasoningEffort,
+              updateWorkspace: next.modelId !== value.modelId,
+              updateProviderModelAndEffort: true,
+              queryClient,
+            });
+          }
         }}
         onOpenProviderSettings={() =>
           slotProps.onOpenProviderSettings(resolvedEntry.instance.id)
@@ -242,6 +280,7 @@ export function SchedulesStage({
   ) => void;
 }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { workspaces } = useWorkspacesQuery();
   const { enabledInstances, activeInstance } = useProviderInstances();
   const activeWorkspaceId = useNavigationStore(
@@ -274,22 +313,15 @@ export function SchedulesStage({
       const ws = workspaceId
         ? (workspaces.find((item) => item.id === workspaceId) ?? null)
         : null;
-      const preset = resolveWorkspaceExecutionPreset({
+      return resolveScheduleWorkspaceDefaults({
         workspace: ws,
-        fallbackInstanceId: activeInstance.instance.id,
-        enabledInstanceIds: new Set(
-          enabledInstances.map((entry) => entry.instance.id),
-        ),
+        fallbackInstance: activeInstance,
+        enabledInstances,
         settings: useSettingsStore.getState().settings,
+        queryClient,
       });
-      return {
-        instanceId: preset.instanceId,
-        permissionMode: preset.permissionMode,
-        modelId: preset.modelId,
-        reasoningEffort: preset.reasoningEffort,
-      };
     },
-    [activeInstance, enabledInstances, workspaces],
+    [activeInstance, enabledInstances, queryClient, workspaces],
   );
 
   return (
