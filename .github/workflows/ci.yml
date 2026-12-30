@@ -136,6 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -148,7 +149,7 @@ jobs:
         timeout-minutes: 3
         run: mise run automation-lint
       - name: Restore Bun package cache
-        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
+        if: github.event_name == 'pull_request' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -156,8 +157,14 @@ jobs:
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
-        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
+        if: github.event_name == 'pull_request' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
         run: bun install --frozen-lockfile
+      - name: Lint pull request commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ./node_modules/.bin/commitlint --from "$PR_BASE_SHA" --to "$PR_HEAD_SHA" --verbose
       - name: Run docs checks
         if: needs.changes.outputs.docs_only == 'true' || (needs.changes.outputs.docs == 'true' && needs.changes.outputs.frontend != 'true')
         env:

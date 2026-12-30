@@ -75,8 +75,8 @@
 
 ## 门禁与提交
 
-- **验证命令**（`.config/mise.toml` 单源编排，`.config/lefthook.yml` 挂钩本地钩子并在 `pre-commit` 对暂存的 `.github/` 与 `scripts/**/*.sh` 同步运行 `actionlint`、离线 `zizmor`、`shellcheck`；部分任务在 `package.json` 提供 `bun run` 别名）：
+- **验证命令**（`.config/mise.toml` 单源编排，`.config/lefthook.yml` 挂钩本地钩子并在 `pre-commit` 对暂存的 `.github/` 与 `scripts/**/*.sh` 同步运行 `actionlint`、离线 `zizmor`、`shellcheck`；`bun install` 通过 `prepare` 在本地 Git 仓库自动安装钩子，CI 与非 Git 目录跳过，手动重装用 `bun run hooks:install`；部分任务在 `package.json` 提供 `bun run` 别名）：
   - 日常迭代：`mise run check:fast`（秒级静态门禁）；仅改文档：`mise run check:docs`；工作流与脚本：`mise run automation-lint`；分支增量：`mise run check:affected`。
   - 推送或合入 `main` 前：必须通过 `mise run check:all`。
 - **新增门禁原则**：可静态判定的约束优先固化到编译器（Rust/TS）或现有标准工具（Biome、`ast-grep`、`gitleaks`、`knip`、`cargo-deny`/`cargo-shear`）；仅确认生态无标准件的极简元约束才以 `scripts/check-repo-invariants.ts` 或 `xtask` 承载并接入 CI。
-- **提交信息**：单行正式英文 Conventional Commits（`type: <summary>`，≤ 100 字符，零正文与页脚，由 `commitlint` 强校验）。
+- **提交信息**：单行正式英文 Conventional Commits（`type: <summary>`，≤ 100 字符，零正文与页脚，由本地 `commit-msg` 钩子与 PR CI `commitlint` 强校验；本地手动校验可执行 `./node_modules/.bin/commitlint --from origin/main --to HEAD`）。
