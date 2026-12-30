@@ -371,7 +371,7 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
                 return Some(PathBuf::from(&path_norm[root_norm.len() + 1..]));
             }
         }
-        return None;
+        None
     }
     #[cfg(windows)]
     {
