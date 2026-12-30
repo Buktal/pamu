@@ -1140,3 +1140,403 @@ fn idle_server_pool_enforces_cap_expiry_and_exited_removal() {
     assert_eq!(remaining.len(), 2);
     assert!(pool.is_empty());
 }
+
+/// Verifies MCP registration and disconnect run concurrently with bounded concurrency,
+/// reducing 8 x 100 ms per-request phases well below sequential runtime and capping peak in-flight requests.
+#[tokio::test]
+async fn mcp_sync_parallelizes_registration_and_disconnect_with_bounded_concurrency() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use pamu_provider_api::{
+        HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, PermissionMode,
+        ProviderLaunchSpec, ResolvedExternalMcpServer, ResolvedProviderLaunch, SessionContext,
+        SessionMcpPolicy,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
+    use crate::session::mcp::MAX_CONCURRENT_MCP_HTTP_REQUESTS;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let register_in_flight = Arc::new(AtomicUsize::new(0));
+    let register_peak = Arc::new(AtomicUsize::new(0));
+    let disconnect_in_flight = Arc::new(AtomicUsize::new(0));
+    let disconnect_peak = Arc::new(AtomicUsize::new(0));
+
+    let reg_cur_srv = Arc::clone(&register_in_flight);
+    let reg_peak_srv = Arc::clone(&register_peak);
+    let disc_cur_srv = Arc::clone(&disconnect_in_flight);
+    let disc_peak_srv = Arc::clone(&disconnect_peak);
+
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let reg_cur = Arc::clone(&reg_cur_srv);
+            let reg_peak = Arc::clone(&reg_peak_srv);
+            let disc_cur = Arc::clone(&disc_cur_srv);
+            let disc_peak = Arc::clone(&disc_peak_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("");
+                let (cur, peak) = if path.ends_with("/disconnect") {
+                    (&disc_cur, &disc_peak)
+                } else {
+                    (&reg_cur, &reg_peak)
+                };
+                let active = cur.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(active, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                cur.fetch_sub(1, Ordering::SeqCst);
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                    .await;
+            });
+        }
+    });
+
+    let make_ctx = |count: usize, prefix: &str| {
+        let servers = (0..count)
+            .map(|idx| {
+                let name = format!("{prefix}-{idx:02}");
+                ResolvedExternalMcpServer {
+                    id: format!("id-{name}"),
+                    name: name.clone(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        HydratedExternalMcpRemoteTransport {
+                            url: format!("https://mcp.example.com/{name}"),
+                            headers: vec![],
+                            bearer_token: None,
+                        },
+                    ),
+                    secret_values: vec![],
+                }
+            })
+            .collect();
+        SessionContext {
+            workspace: std::path::PathBuf::from("/workspace"),
+            native_session_id: None,
+            permission_mode: PermissionMode::default(),
+            model_id: None,
+            reasoning_effort: None,
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+                provider: "opencode".into(),
+                ..Default::default()
+            }),
+            workspace_trust: SessionMcpPolicy {
+                external_mcp_servers: servers,
+                ..Default::default()
+            },
+        }
+    };
+
+    let endpoint = crate::http::Endpoint::external(&format!("http://{addr}"), None, &[]).unwrap();
+    let registry = Arc::new(crate::RemoteMcpRegistry::default());
+    let (ev_tx, _ev_rx) = mpsc::channel(32);
+
+    // Phase 1: Register 8 servers with 100 ms artificial delay each.
+    let reg_start = Instant::now();
+    let lease_8 = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(8, "srv"),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap()
+    .expect("external endpoint returns lease");
+    let reg_elapsed = reg_start.elapsed();
+    let reg_peak_8 = register_peak.load(Ordering::SeqCst);
+
+    // Phase 2: Drop lease and sync empty set so all 8 servers disconnect with 100 ms delay each.
+    drop(lease_8);
+    let disc_start = Instant::now();
+    let lease_empty = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(0, "srv"),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap()
+    .expect("external endpoint returns lease");
+    let disc_elapsed = disc_start.elapsed();
+    let disc_peak_8 = disconnect_peak.load(Ordering::SeqCst);
+    drop(lease_empty);
+
+    assert!(
+        reg_elapsed < Duration::from_millis(250),
+        "expected concurrent registration of 8x100ms servers under 250ms, got {reg_elapsed:?}"
+    );
+    assert!(
+        disc_elapsed < Duration::from_millis(250),
+        "expected concurrent disconnect of 8x100ms servers under 250ms, got {disc_elapsed:?}"
+    );
+    assert!(
+        reg_peak_8 > 1 && reg_peak_8 <= MAX_CONCURRENT_MCP_HTTP_REQUESTS,
+        "expected registration peak concurrency in 2..={MAX_CONCURRENT_MCP_HTTP_REQUESTS}, got {reg_peak_8}"
+    );
+    assert!(
+        disc_peak_8 > 1 && disc_peak_8 <= MAX_CONCURRENT_MCP_HTTP_REQUESTS,
+        "expected disconnect peak concurrency in 2..={MAX_CONCURRENT_MCP_HTTP_REQUESTS}, got {disc_peak_8}"
+    );
+
+    // Phase 3: Exceed the concurrency cap (12 servers) to verify peak never exceeds MAX_CONCURRENT_MCP_HTTP_REQUESTS.
+    register_peak.store(0, Ordering::SeqCst);
+    disconnect_peak.store(0, Ordering::SeqCst);
+    let lease_12 = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(MAX_CONCURRENT_MCP_HTTP_REQUESTS + 4, "cap"),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap()
+    .expect("external endpoint returns lease");
+    let reg_peak_12 = register_peak.load(Ordering::SeqCst);
+    drop(lease_12);
+    let _lease_done = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(0, "cap"),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap();
+    let disc_peak_12 = disconnect_peak.load(Ordering::SeqCst);
+
+    assert!(
+        reg_peak_12 > 1 && reg_peak_12 <= MAX_CONCURRENT_MCP_HTTP_REQUESTS,
+        "expected 12-server registration peak concurrency in 2..={MAX_CONCURRENT_MCP_HTTP_REQUESTS}, got {reg_peak_12}"
+    );
+    assert!(
+        disc_peak_12 > 1 && disc_peak_12 <= MAX_CONCURRENT_MCP_HTTP_REQUESTS,
+        "expected 12-server disconnect peak concurrency in 2..={MAX_CONCURRENT_MCP_HTTP_REQUESTS}, got {disc_peak_12}"
+    );
+
+    server_task.abort();
+}
+
+/// Verifies concurrent MCP registration and disconnect preserve deterministic notice ordering,
+/// redact secrets from failure details, and stop immediately when the events channel closes.
+#[tokio::test]
+async fn mcp_sync_preserves_failure_order_redacts_secrets_and_stops_on_closed_events_channel() {
+    use std::{sync::Arc, time::Duration};
+
+    use pamu_provider_api::{
+        HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, PermissionMode,
+        ProviderEvent, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
+        ResolvedProviderLaunch, SessionContext, SessionMcpPolicy,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    // Intentionally return slower responses for earlier servers so out-of-order completion
+    // would scramble notices if results were not yielded in original configuration order.
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 8192];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let path = first_line.split_whitespace().nth(1).unwrap_or("");
+
+                let response = if path.starts_with("/api/mcp/") && path.ends_with("/disconnect") {
+                    if path.contains("srv-a") {
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 23\r\nConnection: close\r\n\r\ndisconnect secret-tok-a"
+                    } else if path.contains("srv-b") {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 23\r\nConnection: close\r\n\r\ndisconnect secret-tok-b"
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                    }
+                } else if req.contains("\"name\":\"fail-first\"") {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 21\r\nConnection: close\r\n\r\nfailed secret-token-1"
+                } else if req.contains("\"name\":\"fail-second\"") {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 21\r\nConnection: close\r\n\r\nfailed secret-token-2"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+                };
+
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+
+    let make_server = |name: &str, secret: &str| ResolvedExternalMcpServer {
+        id: format!("id-{name}"),
+        name: name.to_string(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: format!("https://mcp.example.com/{name}"),
+                headers: vec![],
+                bearer_token: Some(secret.to_string()),
+            },
+        ),
+        secret_values: vec![secret.to_string()],
+    };
+    let make_ctx = |servers: Vec<ResolvedExternalMcpServer>| SessionContext {
+        workspace: std::path::PathBuf::from("/workspace"),
+        native_session_id: None,
+        permission_mode: PermissionMode::default(),
+        model_id: None,
+        reasoning_effort: None,
+        launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "opencode".into(),
+            ..Default::default()
+        }),
+        workspace_trust: SessionMcpPolicy {
+            external_mcp_servers: servers,
+            ..Default::default()
+        },
+    };
+
+    let endpoint = crate::http::Endpoint::external(&format!("http://{addr}"), None, &[]).unwrap();
+    let registry = Arc::new(crate::RemoteMcpRegistry::default());
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+
+    // 1. Failing registrations complete out of order (fail-second finishes before fail-first),
+    //    yet notices are emitted in original configuration order with secrets redacted.
+    let lease_1 = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(vec![
+            make_server("fail-first", "secret-token-1"),
+            make_server("srv-b", "secret-tok-b"),
+            make_server("fail-second", "secret-token-2"),
+            make_server("srv-a", "secret-tok-a"),
+        ]),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap()
+    .expect("external endpoint returns lease");
+
+    let ev1 = ev_rx.recv().await.unwrap();
+    let ev2 = ev_rx.recv().await.unwrap();
+    let ev3 = ev_rx.recv().await.unwrap();
+    match ev1 {
+        ProviderEvent::Notice {
+            notice:
+                ProviderNotice::ExternalMcpRegistrationFailed {
+                    server_name,
+                    detail,
+                },
+            ..
+        } => {
+            assert_eq!(server_name, "fail-first");
+            assert!(
+                !detail.contains("secret-token-1"),
+                "secret leaked: {detail}"
+            );
+        }
+        other => panic!("expected first registration failure notice, got {other:?}"),
+    }
+    match ev2 {
+        ProviderEvent::Notice {
+            notice:
+                ProviderNotice::ExternalMcpRegistrationFailed {
+                    server_name,
+                    detail,
+                },
+            ..
+        } => {
+            assert_eq!(server_name, "fail-second");
+            assert!(
+                !detail.contains("secret-token-2"),
+                "secret leaked: {detail}"
+            );
+        }
+        other => panic!("expected second registration failure notice, got {other:?}"),
+    }
+    assert!(matches!(
+        ev3,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::RemoteMcpIsolationNotice { ref unsynced_servers, .. },
+            ..
+        } if unsynced_servers.is_empty()
+    ));
+
+    // 2. Disconnecting srv-a (80ms fail) and srv-b (10ms fail) preserves sorted removed_names order.
+    drop(lease_1);
+    let _lease_2 = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(vec![]),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap();
+    let ev4 = ev_rx.recv().await.unwrap();
+    match ev4 {
+        ProviderEvent::Notice {
+            notice:
+                ProviderNotice::RemoteMcpIsolationNotice {
+                    unsynced_servers, ..
+                },
+            ..
+        } => {
+            assert_eq!(
+                unsynced_servers,
+                vec!["srv-a".to_string(), "srv-b".to_string()]
+            );
+        }
+        other => panic!("expected RemoteMcpIsolationNotice, got {other:?}"),
+    }
+
+    // 3. If events channel closes while emitting a registration failure notice, sync returns Err.
+    let (closed_tx, closed_rx) = mpsc::channel(1);
+    drop(closed_rx);
+    let err = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(vec![
+            make_server("fail-first", "secret-token-1"),
+            make_server("fail-second", "secret-token-2"),
+        ]),
+        &closed_tx,
+        &registry,
+    )
+    .await
+    .err()
+    .expect("expected channel-closed error");
+    assert!(!err.is_empty());
+
+    server_task.abort();
+}
