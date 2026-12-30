@@ -2,6 +2,7 @@
 //! streaming bounded output capture, shared blocking/pathspec helpers, and cached repo resolution.
 
 use std::{
+    fmt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -163,12 +164,27 @@ pub enum GitBinaryPolicy {
     Disabled,
 }
 
+/// Thread-safe callback type invoked with `git` argument slices before spawning a subprocess.
+pub(super) type InvocationCallback = Arc<dyn Fn(&[&str]) + Send + Sync>;
+
+/// Optional callback invoked with argument slices right before spawning a `git` subprocess.
+#[derive(Clone)]
+pub(super) struct InvocationObserver(pub(super) InvocationCallback);
+
+impl fmt::Debug for InvocationObserver {
+    /// Formats the observer without exposing internal closure state.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("InvocationObserver(..)")
+    }
+}
+
 /// Host `git` CLI runner configured with binary discovery policy, process guardrails, and bounded repo geometry caching.
 #[derive(Debug, Default)]
 pub(crate) struct GitCli {
     policy: GitBinaryPolicy,
     cached_binary: Mutex<Option<PathBuf>>,
     pub(super) repo_cache: Mutex<RepoResolutionCache>,
+    pub(super) invocation_observer: Option<InvocationObserver>,
 }
 
 /// Resolved repository geometry for a local workspace directory (including subdirectories and linked worktrees).
@@ -246,6 +262,7 @@ impl GitCli {
             policy,
             cached_binary: Mutex::new(None),
             repo_cache: Mutex::new(RepoResolutionCache::default()),
+            invocation_observer: None,
         }
     }
 
@@ -490,6 +507,9 @@ impl GitCli {
             opts.extra_env,
             opts.stdin.is_some(),
         );
+        if let Some(observer) = &self.invocation_observer {
+            observer.0(opts.args);
+        }
         let mut child = ManagedChild::spawn(command).map_err(map_managed_spawn_error)?;
 
         let stdin_pipe = if opts.stdin.is_some() {

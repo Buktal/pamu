@@ -3,7 +3,7 @@
 //! from local refs (`refs/remotes/<primary>/HEAD` falling back to `main`/`master`), and estimates
 //! `ahead_count` without any network I/O when no upstream tracking branch is configured.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use crate::{
     RuntimeError,
@@ -16,7 +16,7 @@ use super::{
         count_commits_on_head, count_commits_range, is_alias_of_upstream_head,
         read_outgoing_commits, read_porcelain_branch_status, read_remote_url, split_upstream_ref,
     },
-    status::{ParsedPorcelainStatus, read_optional_git_config},
+    status::{GitConfigSnapshot, ParsedPorcelainStatus, read_optional_git_config},
 };
 
 /// Maximum commit summaries collected when pre-filling a pull request title and body.
@@ -46,12 +46,32 @@ pub(crate) struct LocalRemoteStatus {
 pub(crate) fn collect_local_remote_status(
     cli: &GitCli,
     repo_root: &Path,
+    git_common_dir: &Path,
     parsed: &ParsedPorcelainStatus,
+    config: &GitConfigSnapshot,
 ) -> LocalRemoteStatus {
-    let remotes = read_local_remotes(cli, repo_root);
+    let remotes = if has_legacy_remote_dirs(git_common_dir) {
+        read_local_remotes(cli, repo_root)
+    } else {
+        config.configured_remotes()
+    };
     let primary_remote =
-        resolve_primary_remote(cli, repo_root, parsed.branch_name.as_deref(), &remotes);
-    let default_branch = read_default_branch(cli, repo_root, primary_remote.as_deref());
+        resolve_primary_remote_from_config(config, parsed.branch_name.as_deref(), &remotes);
+    let needs_local_ahead =
+        parsed.upstream_branch.is_none() && !parsed.detached_head && parsed.head_oid.is_some();
+    let pamu_merge_base = if needs_local_ahead {
+        parsed
+            .branch_name
+            .as_deref()
+            .and_then(|branch| config.get_non_empty(&format!("branch.{branch}.pamu-merge-base")))
+    } else {
+        None
+    };
+
+    let patterns =
+        collect_ref_probe_patterns(primary_remote.as_deref(), pamu_merge_base.as_deref());
+    let refs = query_ref_candidates(cli, repo_root, &patterns);
+    let default_branch = resolve_default_branch_from_refs(&refs, primary_remote.as_deref());
 
     let ahead_count = if parsed.upstream_branch.is_some() {
         parsed.ahead_count
@@ -63,6 +83,8 @@ pub(crate) fn collect_local_remote_status(
             primary_remote.as_deref(),
             default_branch.as_deref(),
             parsed.head_oid.as_deref(),
+            pamu_merge_base.as_deref(),
+            &refs,
             &remotes,
         )
     } else {
@@ -76,6 +98,150 @@ pub(crate) fn collect_local_remote_status(
         default_branch,
         remotes,
     }
+}
+
+/// Returns whether legacy `.git/remotes` or `.git/branches` directories exist, requiring `git remote` fallback.
+fn has_legacy_remote_dirs(git_common_dir: &Path) -> bool {
+    git_common_dir.join("remotes").exists() || git_common_dir.join("branches").exists()
+}
+
+/// Resolves the primary local remote from a pre-fetched `GitConfigSnapshot` without spawning subprocesses.
+pub(crate) fn resolve_primary_remote_from_config(
+    config: &GitConfigSnapshot,
+    current_branch: Option<&str>,
+    remotes: &[String],
+) -> Option<String> {
+    if remotes.is_empty() {
+        return None;
+    }
+    if let Some(branch) = current_branch
+        && let Some(push_remote) = config.get_non_empty(&format!("branch.{branch}.pushRemote"))
+        && remotes.iter().any(|r| r == &push_remote)
+    {
+        return Some(push_remote);
+    }
+    if let Some(push_default) = config.get_non_empty("remote.pushDefault")
+        && remotes.iter().any(|r| r == &push_default)
+    {
+        return Some(push_default);
+    }
+    if let Some(branch) = current_branch
+        && let Some(branch_remote) = config.get_non_empty(&format!("branch.{branch}.remote"))
+        && remotes.iter().any(|r| r == &branch_remote)
+    {
+        return Some(branch_remote);
+    }
+    if remotes.iter().any(|r| r == "origin") {
+        return Some("origin".to_string());
+    }
+    remotes.first().cloned()
+}
+
+/// Builds deduplicated ref patterns for a single batched `git for-each-ref` probe.
+fn collect_ref_probe_patterns(
+    primary_remote: Option<&str>,
+    pamu_merge_base: Option<&str>,
+) -> Vec<String> {
+    let mut patterns = Vec::with_capacity(8);
+    let mut push_unique = |pattern: String| {
+        if !patterns.iter().any(|existing| existing == &pattern) {
+            patterns.push(pattern);
+        }
+    };
+    if let Some(remote) = primary_remote {
+        push_unique(format!("refs/remotes/{remote}/HEAD"));
+        push_unique(format!("refs/remotes/{remote}/main"));
+        push_unique(format!("refs/remotes/{remote}/master"));
+    }
+    push_unique("refs/heads/main".to_string());
+    push_unique("refs/heads/master".to_string());
+    if let Some(merge_base) = pamu_merge_base {
+        if merge_base.starts_with("refs/") {
+            push_unique(merge_base.to_string());
+        } else {
+            push_unique(format!("refs/heads/{merge_base}"));
+            push_unique(format!("refs/remotes/{merge_base}"));
+            push_unique(format!("refs/tags/{merge_base}"));
+        }
+    }
+    patterns
+}
+
+/// Runs a single scoped `git for-each-ref --format=%(refname)%00%(symref:short)` call for `patterns`.
+pub(crate) fn query_ref_candidates(
+    cli: &GitCli,
+    repo_root: &Path,
+    patterns: &[String],
+) -> HashMap<String, Option<String>> {
+    if patterns.is_empty() {
+        return HashMap::new();
+    }
+    let mut args = Vec::with_capacity(patterns.len() + 2);
+    args.push("for-each-ref");
+    args.push("--format=%(refname)%00%(symref:short)");
+    for pattern in patterns {
+        args.push(pattern.as_str());
+    }
+    let Ok(output) = cli.run(repo_root, &args, &[], 64 * 1024, None) else {
+        return HashMap::new();
+    };
+    if !output.succeeded() {
+        return HashMap::new();
+    }
+    parse_for_each_ref_snapshot(&output.stdout_lossy())
+}
+
+/// Parses `git for-each-ref --format=%(refname)%00%(symref:short)` output into an exact ref map.
+pub(crate) fn parse_for_each_ref_snapshot(stdout: &str) -> HashMap<String, Option<String>> {
+    let mut refs = HashMap::new();
+    for line in stdout.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        let (refname, symref) = match line.split_once('\0') {
+            Some((name, sym)) => {
+                let trimmed = sym.trim();
+                (
+                    name.trim(),
+                    (!trimmed.is_empty()).then(|| trimmed.to_string()),
+                )
+            }
+            None => (line.trim(), None),
+        };
+        if !refname.is_empty() {
+            refs.insert(refname.to_string(), symref);
+        }
+    }
+    refs
+}
+
+/// Resolves the repository default branch from a pre-fetched `for-each-ref` map.
+pub(crate) fn resolve_default_branch_from_refs(
+    refs: &HashMap<String, Option<String>>,
+    primary_remote: Option<&str>,
+) -> Option<String> {
+    if let Some(remote) = primary_remote {
+        let head_ref = format!("refs/remotes/{remote}/HEAD");
+        if let Some(Some(symref_short)) = refs.get(&head_ref) {
+            let prefix = format!("{remote}/");
+            if let Some(branch) = symref_short.strip_prefix(&prefix)
+                && !branch.is_empty()
+            {
+                return Some(branch.to_string());
+            }
+        }
+        for candidate in ["main", "master"] {
+            if refs.contains_key(&format!("refs/remotes/{remote}/{candidate}")) {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    for candidate in ["main", "master"] {
+        if refs.contains_key(&format!("refs/heads/{candidate}")) {
+            return Some(candidate.to_string());
+        }
+    }
+    None
 }
 
 /// Lists configured local Git remote names via `git remote` without contacting any remote server.
@@ -137,44 +303,17 @@ pub(crate) fn read_default_branch(
     repo_root: &Path,
     primary_remote: Option<&str>,
 ) -> Option<String> {
-    if let Some(remote) = primary_remote {
-        let head_ref = format!("refs/remotes/{remote}/HEAD");
-        if let Ok(output) = cli.run(
-            repo_root,
-            &["symbolic-ref", "--quiet", "--short", &head_ref],
-            &[],
-            64 * 1024,
-            None,
-        ) && output.succeeded()
-        {
-            let trimmed = output.stdout_lossy().trim().to_string();
-            let prefix = format!("{remote}/");
-            if let Some(branch) = trimmed.strip_prefix(&prefix)
-                && !branch.is_empty()
-            {
-                return Some(branch.to_string());
-            }
-        }
-        for candidate in ["main", "master"] {
-            if git_ref_exists(
-                cli,
-                repo_root,
-                &format!("refs/remotes/{remote}/{candidate}"),
-            ) {
-                return Some(candidate.to_string());
-            }
-        }
-    }
-    for candidate in ["main", "master"] {
-        if git_ref_exists(cli, repo_root, &format!("refs/heads/{candidate}")) {
-            return Some(candidate.to_string());
-        }
-    }
-    None
+    let patterns = collect_ref_probe_patterns(primary_remote, None);
+    let refs = query_ref_candidates(cli, repo_root, &patterns);
+    resolve_default_branch_from_refs(&refs, primary_remote)
 }
 
 /// Estimates unpushed local commits relative to `pamu-merge-base`, remote default branch, or local default branch
 /// when the current branch does not yet have an upstream tracking reference.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares pre-fetched ref snapshot and parsed status inputs across local ahead fallbacks"
+)]
 fn compute_local_ahead_without_upstream(
     cli: &GitCli,
     repo_root: &Path,
@@ -182,21 +321,34 @@ fn compute_local_ahead_without_upstream(
     primary_remote: Option<&str>,
     default_branch: Option<&str>,
     head_oid: Option<&str>,
+    pamu_merge_base: Option<&str>,
+    refs: &HashMap<String, Option<String>>,
     remotes: &[String],
 ) -> u32 {
     if head_oid.is_none() {
         return 0;
     }
-    if let Some(branch) = current_branch
-        && let Some(merge_base_ref) =
-            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
-        && let Some(count) = count_commits_since_ref(cli, repo_root, &merge_base_ref)
-    {
-        return count;
+    if let Some(merge_base_ref) = pamu_merge_base {
+        let resolved_in_refs = if merge_base_ref.starts_with("refs/") {
+            refs.contains_key(merge_base_ref)
+        } else {
+            refs.contains_key(&format!("refs/heads/{merge_base_ref}"))
+                || refs.contains_key(&format!("refs/remotes/{merge_base_ref}"))
+                || refs.contains_key(&format!("refs/tags/{merge_base_ref}"))
+        };
+        if (resolved_in_refs || !merge_base_ref.starts_with("refs/"))
+            && let Some(count) = count_commits_since_ref_unchecked(cli, repo_root, merge_base_ref)
+        {
+            return count;
+        }
     }
     if let (Some(remote), Some(def_branch)) = (primary_remote, default_branch) {
         let remote_ref = format!("refs/remotes/{remote}/{def_branch}");
-        if let Some(count) = count_commits_since_ref(cli, repo_root, &remote_ref) {
+        let known_missing =
+            matches!(def_branch, "main" | "master") && !refs.contains_key(&remote_ref);
+        if !known_missing
+            && let Some(count) = count_commits_since_ref_unchecked(cli, repo_root, &remote_ref)
+        {
             return count;
         }
     }
@@ -204,7 +356,11 @@ fn compute_local_ahead_without_upstream(
         && current_branch != Some(def_branch)
     {
         let local_ref = format!("refs/heads/{def_branch}");
-        if let Some(count) = count_commits_since_ref(cli, repo_root, &local_ref) {
+        let known_missing =
+            matches!(def_branch, "main" | "master") && !refs.contains_key(&local_ref);
+        if !known_missing
+            && let Some(count) = count_commits_since_ref_unchecked(cli, repo_root, &local_ref)
+        {
             return count;
         }
     }
@@ -226,11 +382,12 @@ pub(crate) fn git_ref_exists(cli: &GitCli, repo_root: &Path, ref_name: &str) -> 
     .is_ok_and(|out| out.succeeded())
 }
 
-/// Counts commits reachable from `HEAD` but not from `base_ref` (`<base_ref>..HEAD`).
-fn count_commits_since_ref(cli: &GitCli, repo_root: &Path, base_ref: &str) -> Option<u32> {
-    if !git_ref_exists(cli, repo_root, base_ref) {
-        return None;
-    }
+/// Counts commits reachable from `HEAD` but not from `base_ref` (`<base_ref>..HEAD`) without a separate `rev-parse`.
+fn count_commits_since_ref_unchecked(
+    cli: &GitCli,
+    repo_root: &Path,
+    base_ref: &str,
+) -> Option<u32> {
     let range = format!("{base_ref}..HEAD");
     let output = cli
         .run(repo_root, &["rev-list", "--count", &range], &[], 4096, None)
