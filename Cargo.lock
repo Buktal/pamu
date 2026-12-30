@@ -3668,7 +3668,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
- "url",
  "uuid",
 ]
 
@@ -3685,7 +3684,6 @@ dependencies = [
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
- "shlex",
  "tempfile",
  "tokio",
  "uuid",
@@ -3708,6 +3706,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-util",
+ "url",
  "uuid",
 ]
 
@@ -3782,8 +3781,10 @@ dependencies = [
  "dunce",
  "junction",
  "libc",
+ "percent-encoding",
  "process-wrap",
  "reqwest",
+ "same-file",
  "semver",
  "serde",
  "tempfile",
@@ -3792,6 +3793,7 @@ dependencies = [
  "tokio-util",
  "which",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

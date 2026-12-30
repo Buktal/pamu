@@ -4,7 +4,11 @@
 //! outbound HTTP/proxy client pooling (`http`), atomic filesystem I/O and transient lock retry
 //! (`fs_atomic`), and canonical/directory path resolution (`paths`).
 
+#[cfg(feature = "runtime-primitives")]
+mod command_resolve;
 pub mod diagnostics;
+#[cfg(feature = "runtime-primitives")]
+pub use command_resolve::{resolve_command_for_spawn, tokenize_cli_args};
 #[cfg(feature = "runtime-primitives")]
 pub mod fs_atomic;
 #[cfg(feature = "runtime-primitives")]

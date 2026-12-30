@@ -14,6 +14,7 @@ use std::{
 use tokio::process::Command;
 use tokio::{io::AsyncReadExt, time::timeout};
 
+pub use crate::command_resolve::{resolve_command_for_spawn, tokenize_cli_args};
 pub use crate::process_tree::{
     MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, ManagedSpawnError, is_pamu_owned_pid,
     is_process_alive, reclaim_all_managed_processes,
@@ -278,49 +279,9 @@ fn read_cmd_shim_text(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Extracts quoted `%dp0%`/`%~dp0` relative targets and static absolute `.exe` paths from a Windows shim,
-/// skipping interpreter wrappers (`node`/`node.exe`/`cmd`/`cmd.exe`).
+/// Extracts quoted/variable-tracked targets from a Windows `.cmd`/`.bat` shim, skipping wrapper interpreters.
 pub(crate) fn extract_cmd_shim_candidates(text: &str, shim: &Path) -> Vec<PathBuf> {
-    let Some(base) = shim.parent() else {
-        return Vec::new();
-    };
-    let mut candidates = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find('"') {
-        rest = &rest[start + 1..];
-        let Some(end) = rest.find('"') else { break };
-        let token = rest[..end].trim();
-        rest = &rest[end + 1..];
-        let target = if let Some(relative) = token
-            .strip_prefix("%dp0%\\")
-            .or_else(|| token.strip_prefix("%~dp0\\"))
-            .or_else(|| token.strip_prefix("%dp0%/"))
-            .or_else(|| token.strip_prefix("%~dp0/"))
-            .or_else(|| token.strip_prefix("%~dp0"))
-            .filter(|value| !value.is_empty() && !value.contains('%'))
-        {
-            base.join(relative)
-        } else if !token.contains('%')
-            && token.to_ascii_lowercase().ends_with(".exe")
-            && Path::new(token).is_absolute()
-        {
-            PathBuf::from(token)
-        } else {
-            continue;
-        };
-        let is_wrapper = target
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                ["node", "node.exe", "cmd", "cmd.exe"]
-                    .iter()
-                    .any(|wrapper| name.eq_ignore_ascii_case(wrapper))
-            });
-        if !is_wrapper {
-            candidates.push(target);
-        }
-    }
-    candidates
+    crate::command_resolve::extract_cmd_shim_candidates_with_vars(text, shim)
 }
 
 /// Resolves a Windows `.cmd`/`.bat` shim to the last runnable native binary or Node script it invokes.
@@ -380,7 +341,7 @@ pub fn cli_command(path: &Path) -> Result<Command, String> {
 
 /// Applies configured global outbound proxy environment overrides (`Direct` / `Custom`) onto a Tokio command.
 fn apply_outbound_proxy_tokio_env(command: &mut Command) {
-    for (key, value) in crate::http::current_outbound_proxy().child_env_overrides() {
+    for (key, value) in crate::http::current_outbound_proxy_child_env_overrides() {
         match value {
             Some(val) => {
                 command.env(key, val);
@@ -394,7 +355,7 @@ fn apply_outbound_proxy_tokio_env(command: &mut Command) {
 
 /// Applies configured global outbound proxy environment overrides (`Direct` / `Custom`) onto a std command.
 fn apply_outbound_proxy_std_env(command: &mut std::process::Command) {
-    for (key, value) in crate::http::current_outbound_proxy().child_env_overrides() {
+    for (key, value) in crate::http::current_outbound_proxy_child_env_overrides() {
         match value {
             Some(val) => {
                 command.env(key, val);
@@ -406,18 +367,35 @@ fn apply_outbound_proxy_std_env(command: &mut std::process::Command) {
     }
 }
 
-/// Constructs the single sanctioned `tokio::process::Command` with Pamu's non-interactive defaults.
+/// Constructs the single sanctioned `tokio::process::Command` with Pamu's non-interactive defaults
+/// without injecting probe-only flags like `MISE_OFFLINE=1` into live Agent/MCP subprocesses.
 #[expect(
     clippy::disallowed_methods,
     reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
 )]
 pub fn command(path: &Path) -> Command {
     let mut command = Command::new(path);
-    command.kill_on_drop(true).env("MISE_OFFLINE", "1");
+    command.kill_on_drop(true);
     apply_outbound_proxy_tokio_env(&mut command);
     #[cfg(windows)]
     command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
     command
+}
+
+/// Constructs a background health/version probe command that additionally sets `MISE_OFFLINE=1`
+/// so shims never stall probes on network toolchain downloads.
+pub fn probe_command(path: &Path) -> Command {
+    let mut cmd = command(path);
+    cmd.env("MISE_OFFLINE", "1");
+    cmd
+}
+
+/// Constructs a CLI probe command (wrapping `.js`/`.cmd` shims via `cli_command`) with
+/// `MISE_OFFLINE=1` so shims never stall probes on network toolchain downloads.
+pub fn cli_probe_command(path: &Path) -> Result<Command, String> {
+    let mut cmd = cli_command(path)?;
+    cmd.env("MISE_OFFLINE", "1");
+    Ok(cmd)
 }
 
 /// Constructs a sanitized `std::process::Command` with Windows hidden-console defaults.
@@ -444,9 +422,31 @@ pub fn create_windows_junction(link: &Path, target: &Path) -> Result<(), String>
         .map_err(|err| format!("Failed to create directory junction: {err}"))
 }
 
-/// Runs `--version` against a CLI command with the default 6-second probe timeout.
+/// Upper bound in seconds for any env-overridable background probe or handshake timeout.
+pub const MAX_PROBE_TIMEOUT_SECS: u64 = 180;
+
+/// Resolves a background probe/handshake timeout from `var_name` (positive integer seconds),
+/// clamped to `1s..=max` and falling back to `default` when unset or invalid.
+pub fn bounded_timeout_from_env(var_name: &str, default: Duration, max: Duration) -> Duration {
+    let max_secs = max.as_secs().max(1);
+    let parsed = env::var(var_name)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|&secs| secs > 0);
+    match parsed {
+        Some(secs) => Duration::from_secs(secs.clamp(1, max_secs)),
+        None => default.clamp(Duration::from_secs(1), Duration::from_secs(max_secs)),
+    }
+}
+
+/// Runs `--version` against a CLI command with an env-overridable 15-second default probe timeout.
 pub async fn read_version(command: Command, name: &str) -> Result<String, ProcessProbeError> {
-    read_version_within(command, name, Duration::from_secs(6)).await
+    let timeout = bounded_timeout_from_env(
+        "PAMU_PROBE_VERSION_TIMEOUT_SECS",
+        Duration::from_secs(15),
+        Duration::from_secs(MAX_PROBE_TIMEOUT_SECS),
+    );
+    read_version_within(command, name, timeout).await
 }
 
 /// Bounded post-exit pipe drain timeout preventing orphaned grandchildren from hanging callers.

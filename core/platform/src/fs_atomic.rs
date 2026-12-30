@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use crate::paths::is_symlink_or_reparse_point;
+use crate::paths::is_symlink_or_name_surrogate;
 
 /// Bounded exponential retry backoff delays (ms) absorbing transient OS file locks on rename.
 pub const DEFAULT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 400];
@@ -182,7 +182,7 @@ pub fn has_symlink_or_reparse_ancestor(root: &Path, rel: &Path) -> bool {
         current.push(component.as_os_str());
         match fs::symlink_metadata(&current) {
             Ok(meta) => {
-                if is_symlink_or_reparse_point(&meta) {
+                if is_symlink_or_name_surrogate(&current, &meta).unwrap_or(true) {
                     return true;
                 }
             }

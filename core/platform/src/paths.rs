@@ -126,20 +126,87 @@ pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool
     }
 }
 
-/// Returns whether `meta` (obtained via `symlink_metadata`) represents a POSIX symlink or Windows
-/// NTFS reparse point.
-pub fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
+/// Returns whether `path` (with `meta` obtained via `symlink_metadata`) represents a POSIX symlink
+/// or a Windows name-surrogate reparse point (`IsReparseTagNameSurrogate`, covering symlinks,
+/// NTFS junctions, and WSL symlinks without triggering OneDrive cloud-file hydration).
+/// Non-surrogate transparent filters (OneDrive Cloud Files, WOF/CompactOS, ProjFS, Dedup) return `Ok(false)`.
+pub fn is_symlink_or_name_surrogate(path: &Path, meta: &fs::Metadata) -> io::Result<bool> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_type().is_symlink()
-            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        if meta.file_type().is_symlink() {
+            return Ok(true);
+        }
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0 {
+            return Ok(false);
+        }
+        query_windows_reparse_is_name_surrogate(path)
     }
     #[cfg(not(windows))]
     {
-        meta.file_type().is_symlink()
+        let _ = path;
+        Ok(meta.file_type().is_symlink())
     }
+}
+
+/// Queries the Windows reparse tag for `path` with zero read access so cloud-backed placeholders
+/// are never hydrated, returning whether `IsReparseTagNameSurrogate(tag)` is set.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 CreateFileW/GetFileInformationByHandleEx reads ReparseTag without hydrating cloud placeholders"
+)]
+fn query_windows_reparse_is_name_surrogate(path: &Path) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{
+            CreateFileW, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            FileAttributeTagInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
+        },
+    };
+    const IS_REPARSE_TAG_NAME_SURROGATE_BIT: u32 = 0x2000_0000;
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` is null-terminated UTF-16; `desired_access = 0` queries metadata without hydration.
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let mut info = FILE_ATTRIBUTE_TAG_INFO {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    // SAFETY: `handle` is open and `info` matches `FileAttributeTagInfo` layout and byte size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    let err = io::Error::last_os_error();
+    // SAFETY: Close the owned metadata handle unconditionally before returning.
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok((info.ReparseTag & IS_REPARSE_TAG_NAME_SURROGATE_BIT) != 0)
 }
 
 /// Returns whether `path` targets a network/UNC/SMB share or non-disk device namespace.
@@ -188,6 +255,21 @@ pub fn resolve_local_canonical_path(path: &Path) -> Result<(PathBuf, bool), Loca
     };
     let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
     resolve_steps_iterative(PathBuf::new(), queue, false, true)
+}
+
+/// Resolves an existing or not-yet-created local path without crossing into network/UNC paths,
+/// returning `(resolved_path, traversed_link_or_reparse)`.
+pub fn resolve_local_future_path(path: &Path) -> Result<(PathBuf, bool), LocalPathError> {
+    if is_network_path(path) {
+        return Err(LocalPathError::NetworkPath);
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(path).map_err(LocalPathError::Io)?
+    };
+    let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
+    resolve_steps_iterative(PathBuf::new(), queue, true, true)
 }
 
 /// Resolves an existing `relative_path` starting from an already-canonicalized local `canonical_base`
@@ -323,10 +405,10 @@ fn resolve_existing_segment(state: &mut StepResolveState) -> Result<(), LocalPat
                 for next in next_steps.into_iter().rev() {
                     state.queue.push_front(next);
                 }
-            } else if is_symlink_or_reparse_point(&meta) {
+            } else if is_symlink_or_name_surrogate(&state.resolved, &meta).unwrap_or(true) {
                 return Err(LocalPathError::Io(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "unreadable symlink or reparse point while canonicalizing path",
+                    "unreadable symlink or name-surrogate reparse point while canonicalizing path",
                 )));
             } else {
                 state.resolved =
@@ -442,4 +524,92 @@ fn remove_existing_dir_link(link: &Path) -> Result<(), String> {
         fs::remove_file(link)
             .map_err(|err| format!("Failed to replace existing link {}: {err}", link.display()))
     }
+}
+
+/// Ensures `link` mirrors the regular file `target` via symlink (Unix, or Windows with privilege)
+/// with same-volume hard-link fallback on Windows when symlink creation returns
+/// `ERROR_PRIVILEGE_NOT_HELD` (1314) or `PermissionDenied`.
+pub fn ensure_file_link(link: &Path, target: &Path) -> Result<(), String> {
+    let target_meta = fs::metadata(target)
+        .map_err(|err| format!("Failed to inspect link target {}: {err}", target.display()))?;
+    if !target_meta.is_file() {
+        return Err(format!(
+            "File link target is not a regular file: {}",
+            target.display()
+        ));
+    }
+
+    if let Ok(existing_target) = fs::read_link(link) {
+        let resolved_existing = if existing_target.is_relative() {
+            link.parent()
+                .map(|parent| parent.join(&existing_target))
+                .unwrap_or(existing_target)
+        } else {
+            existing_target
+        };
+        if same_physical_path(&resolved_existing, target) {
+            return Ok(());
+        }
+        fs::remove_file(link)
+            .map_err(|err| format!("Failed to replace file link {}: {err}", link.display()))?;
+    } else if fs::symlink_metadata(link).is_ok() {
+        #[cfg(windows)]
+        {
+            if files_share_identity(link, target) {
+                return Ok(());
+            }
+            // Refresh stale hard-link copy if `target` was atomically replaced by an editor.
+            fs::remove_file(link).map_err(|err| {
+                format!(
+                    "Failed to refresh stale file link {}: {err}",
+                    link.display()
+                )
+            })?;
+        }
+        #[cfg(unix)]
+        {
+            // Preserve existing real non-symlink file untouched on Unix.
+            return Ok(());
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).map_err(|err| {
+            format!(
+                "Failed to create file symlink {} -> {}: {err}",
+                link.display(),
+                target.display()
+            )
+        })
+    }
+    #[cfg(windows)]
+    {
+        match std::os::windows::fs::symlink_file(target, link) {
+            Ok(()) => Ok(()),
+            Err(err)
+                if err.raw_os_error() == Some(1314)
+                    || err.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                fs::hard_link(target, link).map_err(|hl_err| {
+                    format!(
+                        "Failed to link file {} -> {} (symlink denied: {err}; hard_link failed: {hl_err})",
+                        link.display(),
+                        target.display()
+                    )
+                })
+            }
+            Err(err) => Err(format!(
+                "Failed to create file symlink {} -> {}: {err}",
+                link.display(),
+                target.display()
+            )),
+        }
+    }
+}
+
+/// Returns whether two Windows files refer to the same physical file identity.
+#[cfg(windows)]
+fn files_share_identity(a: &Path, b: &Path) -> bool {
+    same_file::is_same_file(a, b).unwrap_or(false)
 }
