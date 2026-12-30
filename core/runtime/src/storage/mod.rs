@@ -52,7 +52,9 @@ pub(in crate::storage) use self::store::{
     StoreOrigin, advance_thread_seq, advance_thread_seq_preserving_recency,
 };
 pub use self::threads::MAX_THREAD_TITLE_CHARS;
-pub(crate) use self::threads::{THREAD_SELECT, normalize_and_validate_title, read_thread};
+pub(crate) use self::threads::{
+    THREAD_SELECT, normalize_and_validate_title, read_thread, worktree_lookup_keys,
+};
 pub(crate) use self::turns::{FullThreadExportRecord, LiveTurnOverlay, TurnFlushBatch};
 pub use self::turns::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome};

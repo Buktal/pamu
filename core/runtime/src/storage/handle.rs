@@ -13,7 +13,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex as StdMutex, RwLock as StdRwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc as std_mpsc,
     },
     task::{Context, Poll},
@@ -211,6 +211,7 @@ pub(crate) struct StoreHandle {
     writer: Arc<StoreWriterInner>,
     closed: Arc<AtomicBool>,
     pending_seq_advances: Arc<StdMutex<HashMap<Uuid, i64>>>,
+    read_count: Arc<AtomicU64>,
 }
 
 impl StoreHandle {
@@ -248,9 +249,15 @@ impl StoreHandle {
                 readers: Arc::new(StdRwLock::new(pool)),
                 closed: Arc::new(AtomicBool::new(false)),
                 pending_seq_advances: Arc::new(StdMutex::new(HashMap::new())),
+                read_count: Arc::new(AtomicU64::new(0)),
             },
             reconciled,
         ))
+    }
+
+    /// Returns the total number of SQLite read transactions dispatched through this handle.
+    pub(crate) fn read_count(&self) -> u64 {
+        self.read_count.load(Ordering::Relaxed)
     }
 
     /// Executes a read-only closure on a pooled WAL connection via `spawn_blocking`,
@@ -261,6 +268,7 @@ impl StoreHandle {
         R: Send + 'static,
     {
         self.ensure_open()?;
+        self.read_count.fetch_add(1, Ordering::Relaxed);
         let has_pool = self.readers.read().expect("lock poisoned").is_some();
         if !has_pool {
             return self.write(move |store| f(store)).await;

@@ -10,5 +10,7 @@ pub(in crate::storage) use self::lifecycle::{
     DEFAULT_INCREMENTAL_VACUUM_PAGES, MAX_VACUUM_BATCHES_PER_BATCH_DELETE, derive_auto_title,
     reconcile_bound_scheduled_tasks_on_thread_inactive_tx,
 };
-pub(crate) use self::records::{THREAD_SELECT, compute_worktree_identity_key, read_thread};
+pub(crate) use self::records::{
+    THREAD_SELECT, compute_worktree_identity_key, read_thread, worktree_lookup_keys,
+};
 pub(in crate::storage) use self::records::{normalize_stored_title, trim_non_empty};

@@ -3,7 +3,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -169,6 +172,8 @@ pub(crate) struct GitCli {
     policy: GitBinaryPolicy,
     cached_binary: Mutex<Option<PathBuf>>,
     pub(super) repo_cache: Mutex<RepoResolutionCache>,
+    spawn_count: AtomicU64,
+    ls_files_count: AtomicU64,
 }
 
 /// Resolved repository geometry for a local workspace directory (including subdirectories and linked worktrees).
@@ -246,7 +251,19 @@ impl GitCli {
             policy,
             cached_binary: Mutex::new(None),
             repo_cache: Mutex::new(RepoResolutionCache::default()),
+            spawn_count: AtomicU64::new(0),
+            ls_files_count: AtomicU64::new(0),
         }
+    }
+
+    /// Returns the total number of `git` subprocesses spawned through this `GitCli`.
+    pub(crate) fn spawn_count(&self) -> u64 {
+        self.spawn_count.load(Ordering::Relaxed)
+    }
+
+    /// Returns the number of `git ls-files` subprocesses spawned through this `GitCli`.
+    pub(crate) fn ls_files_count(&self) -> u64 {
+        self.ls_files_count.load(Ordering::Relaxed)
     }
 
     /// Resolves and caches an existing local `git` executable without permanently caching missing probes.
@@ -491,6 +508,10 @@ impl GitCli {
             opts.stdin.is_some(),
         );
         let mut child = ManagedChild::spawn(command).map_err(map_managed_spawn_error)?;
+        self.spawn_count.fetch_add(1, Ordering::Relaxed);
+        if opts.args.contains(&"ls-files") {
+            self.ls_files_count.fetch_add(1, Ordering::Relaxed);
+        }
 
         let stdin_pipe = if opts.stdin.is_some() {
             child.take_stdin()

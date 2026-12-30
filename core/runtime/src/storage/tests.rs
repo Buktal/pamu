@@ -4329,3 +4329,116 @@ async fn advance_thread_seq_coalesced_survives_cancellation() {
     assert_eq!(stored_seq, 9);
     handle.release_handles().await.unwrap();
 }
+
+/// Verifies `list_worktree_threads_for_workspace` scopes by workspace, skips null worktree keys,
+/// includes active and archived threads ordered by `updated_at DESC, id DESC`, and uses
+/// `idx_threads_workspace_updated` without a full table scan.
+#[test]
+fn list_worktree_threads_for_workspace_uses_workspace_updated_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("batch-wt-threads.sqlite3")).unwrap();
+
+    let ws_a = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/ws-a"),
+        path_str: "/virtual/ws-a".into(),
+        identity_key: "/virtual/ws-a".into(),
+        name: "ws-a".into(),
+    };
+    let ws_b = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/ws-b"),
+        path_str: "/virtual/ws-b".into(),
+        identity_key: "/virtual/ws-b".into(),
+        name: "ws-b".into(),
+    };
+
+    let wt_1 = PathBuf::from("/virtual/wt/1");
+    let wt_2 = PathBuf::from("/virtual/wt/2");
+
+    // Insert two threads with identical updated_at to verify `id DESC` tie-breaking.
+    let mut t_tie_low = sample_thread(ws_a.path.clone(), "codex");
+    t_tie_low.id = Uuid::from_u128(1);
+    t_tie_low.worktree_path = Some(wt_1.clone());
+    t_tie_low.title = Some("Tie Low".into());
+    t_tie_low.updated_at = 200;
+    store
+        .insert_thread_with_workspace(Some(&ws_a), &mut t_tie_low, 100)
+        .unwrap();
+    let ws_a_id = t_tie_low.workspace_id.unwrap();
+
+    let mut t_tie_high = sample_thread(ws_a.path.clone(), "codex");
+    t_tie_high.id = Uuid::from_u128(2);
+    t_tie_high.worktree_path = Some(wt_1.clone());
+    t_tie_high.title = Some("Tie High".into());
+    t_tie_high.updated_at = 200;
+    store
+        .insert_thread_with_workspace(Some(&ws_a), &mut t_tie_high, 100)
+        .unwrap();
+
+    // Archived worktree thread with the newest updated_at must still be returned first.
+    let mut t_archived = sample_thread(ws_a.path.clone(), "codex");
+    t_archived.id = Uuid::from_u128(3);
+    t_archived.worktree_path = Some(wt_2.clone());
+    t_archived.title = Some("Archived WT".into());
+    t_archived.updated_at = 300;
+    store
+        .insert_thread_with_workspace(Some(&ws_a), &mut t_archived, 100)
+        .unwrap();
+    store.archive_thread(t_archived.id, 300, 1).unwrap();
+
+    // Non-worktree thread in ws_a must be excluded.
+    let mut t_no_wt = sample_thread(ws_a.path.clone(), "codex");
+    t_no_wt.worktree_path = None;
+    t_no_wt.updated_at = 400;
+    store
+        .insert_thread_with_workspace(Some(&ws_a), &mut t_no_wt, 100)
+        .unwrap();
+
+    // Worktree thread in ws_b must be excluded when querying ws_a.
+    let mut t_other_ws = sample_thread(ws_b.path.clone(), "codex");
+    t_other_ws.worktree_path = Some(wt_1.clone());
+    t_other_ws.updated_at = 500;
+    store
+        .insert_thread_with_workspace(Some(&ws_b), &mut t_other_ws, 100)
+        .unwrap();
+
+    let rows = store.list_worktree_threads_for_workspace(ws_a_id).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].id, t_archived.id);
+    assert_eq!(rows[0].title.as_deref(), Some("Archived WT"));
+    assert!(rows[0].archived_at.is_some());
+    assert_eq!(rows[1].id, t_tie_high.id);
+    assert_eq!(rows[1].title.as_deref(), Some("Tie High"));
+    assert!(rows[1].archived_at.is_none());
+    assert_eq!(rows[2].id, t_tie_low.id);
+    assert_eq!(rows[2].title.as_deref(), Some("Tie Low"));
+    assert!(rows[2].archived_at.is_none());
+
+    let plan_lines: Vec<String> = store
+        .connection
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT id, worktree_identity_key, title, archived_at, updated_at
+               FROM threads
+              WHERE workspace_id = ?1
+                AND worktree_identity_key IS NOT NULL
+              ORDER BY updated_at DESC, id DESC",
+        )
+        .unwrap()
+        .query_map(rusqlite::params![ws_a_id], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let plan = plan_lines.join("\n");
+    assert!(
+        plan.contains("idx_threads_workspace_updated"),
+        "expected query plan to use idx_threads_workspace_updated, got:\n{plan}"
+    );
+    assert!(
+        !plan.contains("SCAN"),
+        "expected no full table scan in query plan, got:\n{plan}"
+    );
+    assert!(
+        !plan.contains("TEMP B-TREE"),
+        "expected index order to avoid temp B-tree sort, got:\n{plan}"
+    );
+}

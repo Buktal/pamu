@@ -1071,3 +1071,226 @@ fn derive_repo_dir_name_handles_non_ascii_leaf_names_without_panicking() {
         "我的仓库"
     );
 }
+
+/// Verifies fast submodule detection checks `<admin_dir>/modules` and `.gitmodules`-declared paths
+/// without spawning `git ls-files`, while strict removal detection still catches bare `160000` gitlinks.
+#[test]
+fn detect_initialized_submodules_fast_and_strict_modes() {
+    use std::path::Path;
+    use std::process::Command;
+
+    use crate::git::cli::{GitBinaryPolicy, GitCli};
+
+    use super::git_ops::{detect_initialized_submodules, detect_initialized_submodules_strict};
+
+    let dir = tempfile::tempdir().unwrap();
+    let wt_root = dir.path().join("wt");
+    let admin_dir = dir.path().join("admin");
+    fs::create_dir_all(&wt_root).unwrap();
+    fs::create_dir_all(&admin_dir).unwrap();
+
+    // 1. Neither admin_dir/modules nor .gitmodules exists.
+    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 2. `.gitmodules` declares submodules, but none have `.git` initialized yet.
+    fs::write(
+        wt_root.join(".gitmodules"),
+        "[submodule \"libs/alpha\"]\n\tpath = libs/alpha # inline comment\n\turl = https://example.com/a.git\n\
+         [submodule \"vendor/with space\"]\n\tpath = \"vendor/with space\"\n\turl = https://example.com/b.git\n",
+    )
+    .unwrap();
+    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 3. Initializing a quoted submodule checkout makes fast detection return true.
+    let quoted_sub = wt_root.join("vendor/with space");
+    fs::create_dir_all(&quoted_sub).unwrap();
+    fs::write(quoted_sub.join(".git"), "gitdir: ../../.git/modules/b\n").unwrap();
+    assert!(detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 4. Removing `.gitmodules` returns false unless `<admin_dir>/modules` exists.
+    fs::remove_file(wt_root.join(".gitmodules")).unwrap();
+    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+    fs::create_dir_all(admin_dir.join("modules")).unwrap();
+    assert!(detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 5. Strict mode catches a bare `160000` gitlink in the Git index even without `.gitmodules`.
+    let bare_repo = dir.path().join("bare-gitlink-repo");
+    let nested_repo = bare_repo.join("nested");
+    let run_git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    fs::create_dir_all(&bare_repo).unwrap();
+    run_git(&bare_repo, &["init", "-b", "main"]);
+    run_git(&bare_repo, &["config", "user.name", "Test"]);
+    run_git(&bare_repo, &["config", "user.email", "test@example.com"]);
+    fs::create_dir_all(&nested_repo).unwrap();
+    run_git(&nested_repo, &["init", "-b", "main"]);
+    run_git(&nested_repo, &["config", "user.name", "Test"]);
+    run_git(&nested_repo, &["config", "user.email", "test@example.com"]);
+    fs::write(nested_repo.join("README.md"), "nested\n").unwrap();
+    run_git(&nested_repo, &["add", "."]);
+    run_git(&nested_repo, &["commit", "-q", "-m", "nested init"]);
+    let nested_oid = String::from_utf8(
+        Command::new("git")
+            .current_dir(&nested_repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let cacheinfo = format!("160000,{},nested", nested_oid.trim());
+    run_git(
+        &bare_repo,
+        &["update-index", "--add", "--cacheinfo", &cacheinfo],
+    );
+
+    let bare_admin = dir.path().join("bare-admin");
+    fs::create_dir_all(&bare_admin).unwrap();
+    assert!(!detect_initialized_submodules(&bare_repo, &bare_admin));
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    assert!(detect_initialized_submodules_strict(
+        &cli,
+        &bare_repo,
+        &bare_admin
+    ));
+}
+
+/// Regression test verifying `ManagedWorktreeService::list` executes one batched SQLite thread
+/// query (O(1) reads regardless of worktree count) and zero `git ls-files` invocations on a
+/// multi-worktree repository without `.gitmodules`, while preserving deterministic order, dirty
+/// counts, and associated thread refs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn list_batches_sqlite_thread_queries_and_skips_git_ls_files_without_gitmodules() {
+    use std::path::Path;
+    use std::process::Command;
+
+    use crate::{
+        RuntimeBuilder, workspace::StaticManagedWorktreeRoots,
+        worktrees::CreateManagedWorktreeRequest,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("repo");
+    let wt_root = dir.path().join("managed-wt");
+    let db_path = dir.path().join("agent.sqlite3");
+    fs::create_dir_all(&repo_dir).unwrap();
+
+    let run_git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&repo_dir, &["init", "-b", "main"]);
+    run_git(&repo_dir, &["config", "user.name", "Test"]);
+    run_git(&repo_dir, &["config", "user.email", "test@example.com"]);
+    fs::write(repo_dir.join("README.md"), "hello\n").unwrap();
+    run_git(&repo_dir, &["add", "."]);
+    run_git(&repo_dir, &["commit", "-q", "-m", "initial"]);
+
+    let services = RuntimeBuilder::new(&db_path, [])
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+        .build_services()
+        .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo_dir.clone())
+        .await
+        .unwrap();
+
+    let mut created_paths = Vec::new();
+    for idx in 0..4 {
+        let created = services
+            .worktrees
+            .create(CreateManagedWorktreeRequest {
+                workspace_id: ws.id,
+                operation_id: None,
+                start_ref: Some("main".into()),
+                branch_name: Some(format!("feat/wt-{idx}")),
+            })
+            .await
+            .unwrap();
+        if idx % 2 == 0 {
+            fs::write(
+                PathBuf::from(&created.worktree.path).join("dirty.txt"),
+                format!("dirty {idx}\n"),
+            )
+            .unwrap();
+        }
+        created_paths.push(created.worktree.path);
+    }
+
+    // Warm up repo resolution cache so the measured list call reflects steady-state listing.
+    let warmup = services.worktrees.list(ws.id).await.unwrap();
+    assert_eq!(warmup.worktrees.len(), 4);
+
+    let git_before = services.worktrees.inner.cli.spawn_count();
+    let ls_before = services.worktrees.inner.cli.ls_files_count();
+    let sql_before = services.runtime.store_read_count();
+    let listed_4 = services.worktrees.list(ws.id).await.unwrap();
+    let git_delta_4 = services.worktrees.inner.cli.spawn_count() - git_before;
+    let ls_delta_4 = services.worktrees.inner.cli.ls_files_count() - ls_before;
+    let sql_delta_4 = services.runtime.store_read_count() - sql_before;
+
+    assert_eq!(listed_4.worktrees.len(), 4);
+    assert_eq!(
+        sql_delta_4, 2,
+        "expected 1 workspace_path read + 1 batched thread read (not N+1), got {sql_delta_4}"
+    );
+    assert_eq!(
+        ls_delta_4, 0,
+        "expected zero git ls-files invocations without .gitmodules, got {ls_delta_4}"
+    );
+    assert_eq!(
+        git_delta_4, 6,
+        "expected 2 repo-level git calls + 4 per-worktree status calls, got {git_delta_4}"
+    );
+    assert_eq!(listed_4.worktrees, warmup.worktrees);
+
+    // Add 2 more worktrees and prove SQLite read count stays constant at 2 (1 thread query).
+    for idx in 4..6 {
+        services
+            .worktrees
+            .create(CreateManagedWorktreeRequest {
+                workspace_id: ws.id,
+                operation_id: None,
+                start_ref: Some("main".into()),
+                branch_name: Some(format!("feat/wt-{idx}")),
+            })
+            .await
+            .unwrap();
+    }
+
+    let ls_before_6 = services.worktrees.inner.cli.ls_files_count();
+    let sql_before_6 = services.runtime.store_read_count();
+    let listed_6 = services.worktrees.list(ws.id).await.unwrap();
+    let ls_delta_6 = services.worktrees.inner.cli.ls_files_count() - ls_before_6;
+    let sql_delta_6 = services.runtime.store_read_count() - sql_before_6;
+
+    assert_eq!(listed_6.worktrees.len(), 6);
+    assert_eq!(
+        sql_delta_6, 2,
+        "SQLite read count must remain constant (1 workspace + 1 thread batch) as worktree count grows"
+    );
+    assert_eq!(ls_delta_6, 0);
+
+    services.runtime.shutdown().await;
+}

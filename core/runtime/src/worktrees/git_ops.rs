@@ -564,48 +564,9 @@ pub(crate) fn parse_porcelain_v1_z_dirty(raw: &[u8]) -> WorktreeDirtySummary {
     }
 }
 
-/// Detects whether a linked worktree contains any initialized submodule (`<admin_dir>/modules`
-/// or a gitlink `160000` entry with a populated `.git` entry inside the checkout).
-pub(crate) fn detect_initialized_submodules(
-    cli: &GitCli,
-    worktree_root: &Path,
-    admin_dir: &Path,
-) -> bool {
-    if admin_dir.join("modules").exists() {
-        return true;
-    }
-    let dot_git = worktree_root.join(".git");
-    let git_dir_str = dot_git.to_string_lossy().into_owned();
-    let work_tree_str = worktree_root.to_string_lossy().into_owned();
-    let extra_env = [
-        ("GIT_DIR", git_dir_str.as_str()),
-        ("GIT_WORK_TREE", work_tree_str.as_str()),
-    ];
-    let Ok(output) = cli.run(
-        worktree_root,
-        &["ls-files", "--stage", "-z"],
-        &extra_env,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
-    ) else {
-        return false;
-    };
-    if !output.succeeded() {
-        return false;
-    }
-    for record in output.stdout.split(|&b| b == 0) {
-        if !record.starts_with(b"160000 ") {
-            continue;
-        }
-        if let Some(tab_pos) = record.iter().position(|&b| b == b'\t') {
-            let rel = String::from_utf8_lossy(&record[tab_pos + 1..]);
-            if worktree_root.join(rel.as_ref()).join(".git").exists() {
-                return true;
-            }
-        }
-    }
-    false
-}
+pub(crate) use super::submodules::{
+    detect_initialized_submodules, detect_initialized_submodules_strict,
+};
 
 /// Persists `branch.<branch_name>.pamu-merge-base` inside the shared repository Git config.
 pub(crate) fn set_merge_base_config(

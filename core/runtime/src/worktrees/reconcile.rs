@@ -2,16 +2,20 @@
 //! and removal blocker collection on `ManagedWorktreeService`.
 
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use futures_util::stream::{self, StreamExt};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::GitError,
+    storage::worktree_lookup_keys,
     workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
 
@@ -28,6 +32,12 @@ use super::{
     },
 };
 
+/// Minimum concurrent per-worktree Git probes during `ManagedWorktreeService::list`.
+const MIN_LIST_PROBE_CONCURRENCY: usize = 2;
+
+/// Maximum concurrent per-worktree Git probes during `ManagedWorktreeService::list`.
+const MAX_LIST_PROBE_CONCURRENCY: usize = 6;
+
 /// Shared immutable context passed while reconciling porcelain worktree entries for one workspace.
 struct ReconcileContext<'a> {
     workspace_id: Uuid,
@@ -36,6 +46,7 @@ struct ReconcileContext<'a> {
     managed_roots: &'a [PathBuf],
     merge_bases: &'a HashMap<String, String>,
     active_creations: &'a [WorktreeCreationRecord],
+    threads_by_key: &'a HashMap<String, Vec<ManagedWorktreeThreadRef>>,
 }
 
 /// Disk-verified geometry and dirty/submodule snapshot for a single porcelain worktree entry.
@@ -77,6 +88,9 @@ impl ManagedWorktreeService {
         &self,
         workspace_id: Uuid,
     ) -> Result<ManagedWorktreeListResult, RuntimeError> {
+        let git_spawns_before = self.inner.cli.spawn_count();
+        let ls_files_before = self.inner.cli.ls_files_count();
+        let sqlite_reads_before = self.inner.runtime.store_read_count();
         let workspace_path = self.inner.runtime.workspace_path(workspace_id).await?;
         let managed_roots = self.inner.runtime.managed_worktree_roots();
         let active_creations = self.inner.creations.active_records(Some(workspace_id));
@@ -88,7 +102,12 @@ impl ManagedWorktreeService {
             });
         };
 
-        let (entries, merge_bases) = self.load_porcelain_and_merge_bases(&source).await?;
+        let ((entries, merge_bases), threads_by_key) = tokio::try_join!(
+            self.load_porcelain_and_merge_bases(&source),
+            self.inner
+                .runtime
+                .list_worktree_thread_refs_by_workspace(workspace_id),
+        )?;
         let ctx = ReconcileContext {
             workspace_id,
             workspace_path: &workspace_path,
@@ -96,12 +115,16 @@ impl ManagedWorktreeService {
             managed_roots: &managed_roots,
             merge_bases: &merge_bases,
             active_creations: &active_creations,
+            threads_by_key: &threads_by_key,
         };
 
+        let mut reconciled = stream::iter(entries.into_iter().filter(|entry| !entry.bare))
+            .map(|entry| self.reconcile_porcelain_entry(&ctx, entry))
+            .buffered(list_probe_concurrency());
         let mut worktrees = Vec::new();
         let mut seen_keys = HashSet::new();
-        for entry in entries.into_iter().filter(|entry| !entry.bare) {
-            if let Some(info) = self.reconcile_porcelain_entry(&ctx, &entry).await? {
+        while let Some(result) = reconciled.next().await {
+            if let Some(info) = result? {
                 seen_keys.insert(normalize_identity_key(&info.path));
                 worktrees.push(info);
             }
@@ -112,6 +135,16 @@ impl ManagedWorktreeService {
             &managed_roots,
             &mut seen_keys,
             &mut worktrees,
+        );
+
+        log::debug!(
+            target: "pamu::worktrees",
+            workspace_id:% = workspace_id,
+            worktrees = worktrees.len(),
+            git_spawns = self.inner.cli.spawn_count().saturating_sub(git_spawns_before),
+            git_ls_files = self.inner.cli.ls_files_count().saturating_sub(ls_files_before),
+            sqlite_reads = self.inner.runtime.store_read_count().saturating_sub(sqlite_reads_before);
+            "reconciled managed worktree listing"
         );
 
         Ok(ManagedWorktreeListResult {
@@ -160,7 +193,7 @@ impl ManagedWorktreeService {
     async fn reconcile_porcelain_entry(
         &self,
         ctx: &ReconcileContext<'_>,
-        entry: &PorcelainWorktree,
+        entry: PorcelainWorktree,
     ) -> Result<Option<ManagedWorktreeInfo>, RuntimeError> {
         let exists_on_disk = !entry.prunable && entry.path.is_dir();
         let canonical_candidate = if exists_on_disk {
@@ -180,9 +213,7 @@ impl ManagedWorktreeService {
             return Ok(None);
         };
 
-        let thread_refs = self
-            .associated_thread_refs(ctx.workspace_id, &disk.verified_path)
-            .await?;
+        let thread_refs = resolve_worktree_thread_refs(ctx.threads_by_key, &disk.verified_path);
         let path_str = disk.verified_path.to_string_lossy().into_owned();
         let path_key = normalize_identity_key(&path_str);
         let active_op_id = ctx
@@ -195,7 +226,7 @@ impl ManagedWorktreeService {
             })
             .map(|rec| rec.operation_id);
 
-        let health = classify_worktree_health(entry, exists_on_disk, active_op_id, &thread_refs);
+        let health = classify_worktree_health(&entry, exists_on_disk, active_op_id, &thread_refs);
         let merge_base = entry
             .branch
             .as_deref()
@@ -262,7 +293,7 @@ impl ManagedWorktreeService {
             };
             let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel).ok();
             let has_submodules =
-                detect_initialized_submodules(&cli, &verified.worktree_toplevel, &verified.git_dir);
+                detect_initialized_submodules(&verified.worktree_toplevel, &verified.git_dir);
             Ok(Some(InspectedDiskWorktree {
                 verified_path: verified.worktree_toplevel,
                 execution_path: verified.execution_path,
@@ -359,6 +390,47 @@ impl ManagedWorktreeService {
             }))
         })
         .await
+    }
+}
+
+/// Returns the bounded per-worktree probe concurrency clamped between 2 and 6 workers.
+fn list_probe_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map(NonZeroUsize::get)
+        .unwrap_or(MIN_LIST_PROBE_CONCURRENCY)
+        .clamp(MIN_LIST_PROBE_CONCURRENCY, MAX_LIST_PROBE_CONCURRENCY)
+}
+
+/// Resolves compact thread references for `worktree_path` from a workspace batch map using both
+/// raw and canonicalized identity keys, preserving `updated_at DESC, id DESC` ordering.
+fn resolve_worktree_thread_refs(
+    threads_by_key: &HashMap<String, Vec<ManagedWorktreeThreadRef>>,
+    worktree_path: &Path,
+) -> Vec<ManagedWorktreeThreadRef> {
+    let Some((raw_key, canonical_key)) = worktree_lookup_keys(worktree_path) else {
+        return Vec::new();
+    };
+    if raw_key == canonical_key {
+        return threads_by_key.get(&raw_key).cloned().unwrap_or_default();
+    }
+    match (
+        threads_by_key.get(&raw_key),
+        threads_by_key.get(&canonical_key),
+    ) {
+        (Some(raw_refs), None) => raw_refs.clone(),
+        (None, Some(canon_refs)) => canon_refs.clone(),
+        (None, None) => Vec::new(),
+        (Some(raw_refs), Some(canon_refs)) => {
+            let mut seen = HashSet::with_capacity(raw_refs.len() + canon_refs.len());
+            let mut merged = Vec::with_capacity(raw_refs.len() + canon_refs.len());
+            for item in raw_refs.iter().chain(canon_refs.iter()) {
+                if seen.insert(item.thread_id) {
+                    merged.push(item.clone());
+                }
+            }
+            merged.sort_by_key(|item| (Reverse(item.updated_at), Reverse(item.thread_id)));
+            merged
+        }
     }
 }
 

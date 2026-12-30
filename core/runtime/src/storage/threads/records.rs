@@ -50,8 +50,18 @@ pub(crate) fn compute_worktree_identity_key(worktree_path: Option<&Path>) -> Opt
     Some(normalize_identity_key(&resolved.to_string_lossy()))
 }
 
+/// Lightweight projection of a persisted thread bound to a worktree within a workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkspaceWorktreeThreadRow {
+    pub id: Uuid,
+    pub worktree_identity_key: String,
+    pub title: Option<String>,
+    pub archived_at: Option<i64>,
+    pub updated_at: i64,
+}
+
 /// Computes raw and canonicalized identity keys for indexed `worktree_identity_key` lookups.
-fn worktree_lookup_keys(target: &Path) -> Option<(String, String)> {
+pub(crate) fn worktree_lookup_keys(target: &Path) -> Option<(String, String)> {
     let raw_str = target.to_string_lossy();
     let trimmed = trim_non_empty(Some(&raw_str))?;
     let raw_key = normalize_identity_key(trimmed);
@@ -178,6 +188,33 @@ impl Store {
         crate::storage::search::upsert_title_index(&tx, thread.id, normalized_title.as_deref())?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Batch-loads compact thread references for all worktree-bound threads in `workspace_id`,
+    /// ordered by `updated_at DESC, id DESC` via `idx_threads_workspace_updated`.
+    pub fn list_worktree_threads_for_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<WorkspaceWorktreeThreadRow>, RuntimeError> {
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT id, worktree_identity_key, title, archived_at, updated_at
+               FROM threads
+              WHERE workspace_id = ?1
+                AND worktree_identity_key IS NOT NULL
+              ORDER BY updated_at DESC, id DESC",
+        )?;
+        let rows = stmt
+            .query_map(params![workspace_id], |row| {
+                Ok(WorkspaceWorktreeThreadRow {
+                    id: row.get(0)?,
+                    worktree_identity_key: row.get(1)?,
+                    title: row.get(2)?,
+                    archived_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Finds all threads (active and archived) whose indexed `worktree_identity_key` matches `worktree_path`.
