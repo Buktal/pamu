@@ -99,6 +99,7 @@ export function SchedulesView(props: SchedulesViewProps) {
             workspaceFilter={ctrl.workspaceFilter}
             statusFilter={ctrl.statusFilter}
             runningTaskId={ctrl.runningTaskId}
+            togglingTaskIds={ctrl.togglingTaskIds}
             onSearchChange={ctrl.setSearchQuery}
             onWorkspaceFilterChange={ctrl.setWorkspaceFilter}
             onStatusFilterChange={ctrl.setStatusFilter}
@@ -106,8 +107,8 @@ export function SchedulesView(props: SchedulesViewProps) {
             onCreate={() => ctrl.openCreate()}
             onCreateFromTemplate={(tpl) => ctrl.openCreate(tpl)}
             onEdit={ctrl.openEdit}
-            onToggle={(task, enabled) => void ctrl.handleToggle(task, enabled)}
-            onRunNow={(task) => void ctrl.handleRunNow(task)}
+            onToggle={ctrl.handleToggle}
+            onRunNow={ctrl.handleRunNow}
             onRequestDelete={ctrl.setPendingDelete}
             onEnableCloseToTray={() => void ctrl.handleEnableCloseToTray()}
           />

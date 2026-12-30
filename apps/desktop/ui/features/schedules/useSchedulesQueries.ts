@@ -86,6 +86,39 @@ export function useScheduledTasksSubscription(enabled = true): void {
   }, [enabled, queryClient]);
 }
 
+// Replaces one scheduled task in place while preserving object references and order for all other tasks.
+export function patchScheduledTaskInList(
+  tasks: readonly ScheduledTask[] | undefined,
+  updated: ScheduledTask,
+): ScheduledTask[] | undefined {
+  if (!tasks) return tasks;
+  let changed = false;
+  const next = tasks.map((task) => {
+    if (task.id !== updated.id) return task;
+    changed = true;
+    return updated;
+  });
+  return changed ? next : [...tasks];
+}
+
+// Overlays in-flight per-item toggle intents onto query data without disturbing untouched task references.
+export function reconcilePendingToggles(
+  tasks: readonly ScheduledTask[],
+  pendingToggles: ReadonlyMap<string, boolean>,
+): readonly ScheduledTask[] {
+  if (pendingToggles.size === 0 || tasks.length === 0) return tasks;
+  let changed = false;
+  const next = tasks.map((task) => {
+    const pendingEnabled = pendingToggles.get(task.id);
+    if (pendingEnabled === undefined || task.enabled === pendingEnabled) {
+      return task;
+    }
+    changed = true;
+    return { ...task, enabled: pendingEnabled };
+  });
+  return changed ? next : tasks;
+}
+
 // Exposes create, update, enable/pause, delete, and manual run mutations with query invalidation.
 export function useScheduledTaskMutations() {
   const queryClient = useQueryClient();
@@ -112,7 +145,20 @@ export function useScheduledTaskMutations() {
     toggleMutation: useMutation({
       mutationFn: (params: { taskId: string; enabled: boolean }) =>
         setScheduledTaskEnabled(params),
-      onSuccess: (updated) => invalidateAll(updated.id),
+      onSuccess: (updated) => {
+        queryClient.setQueryData<ScheduledTask[]>(
+          SCHEDULED_TASKS_QUERY_KEY,
+          (prev) => patchScheduledTaskInList(prev, updated),
+        );
+        void queryClient.invalidateQueries({
+          queryKey: scheduledTaskRunsQueryKey(updated.id),
+        });
+      },
+      onError: () => {
+        void queryClient.invalidateQueries({
+          queryKey: SCHEDULED_TASKS_QUERY_KEY,
+        });
+      },
     }),
     deleteMutation: useMutation({
       mutationFn: (taskId: string) => deleteScheduledTask(taskId),

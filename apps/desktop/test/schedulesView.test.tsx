@@ -61,6 +61,8 @@ import {
   saveScheduleDraft,
 } from "@/features/schedules/useScheduleEditorState";
 import {
+  patchScheduledTaskInList,
+  reconcilePendingToggles,
   scheduledTaskRunsQueryKey,
   subscribeScheduledTasksInvalidation,
 } from "@/features/schedules/useSchedulesQueries";
@@ -1193,5 +1195,123 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     } finally {
       dispose();
     }
+  });
+
+  test("patches and reconciles per-item toggles without disturbing sibling task references, order, or switch state", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const taskA: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-a",
+      title: "Task A",
+      enabled: true,
+    };
+    const taskB: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-b",
+      title: "Task B",
+      enabled: true,
+    };
+    const taskC: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-c",
+      title: "Task C",
+      enabled: false,
+    };
+    const initial = [taskA, taskB, taskC];
+
+    // Optimistic per-item toggle updates only the targeted item and preserves exact references for siblings.
+    const pendingAB = new Map<string, boolean>([
+      ["task-a", false],
+      ["task-b", false],
+    ]);
+    const reconciled = reconcilePendingToggles(initial, pendingAB);
+    expect(reconciled.map((task) => task.id)).toEqual([
+      "task-a",
+      "task-b",
+      "task-c",
+    ]);
+    expect(reconciled[0]?.enabled).toBe(false);
+    expect(reconciled[1]?.enabled).toBe(false);
+    expect(reconciled[2]).toBe(taskC);
+
+    // When task-a completes and a concurrent refetch returns stale enabled=true for task-b,
+    // task-b retains its in-flight enabled=false intent without flickering back to true.
+    const serverTaskA: ScheduledTask = {
+      ...taskA,
+      enabled: false,
+      nextRunAt: null,
+      updatedAt: 1_700_005_000_000,
+    };
+    const patchedAfterA = patchScheduledTaskInList(initial, serverTaskA);
+    expect(patchedAfterA?.map((task) => task.id)).toEqual([
+      "task-a",
+      "task-b",
+      "task-c",
+    ]);
+    expect(patchedAfterA?.[0]).toBe(serverTaskA);
+    expect(patchedAfterA?.[1]).toBe(taskB);
+    expect(patchedAfterA?.[2]).toBe(taskC);
+
+    const pendingOnlyB = new Map<string, boolean>([["task-b", false]]);
+    const afterStaleRefetch = reconcilePendingToggles(
+      [serverTaskA, taskB, taskC],
+      pendingOnlyB,
+    );
+    expect(afterStaleRefetch[0]).toBe(serverTaskA);
+    expect(afterStaleRefetch[1]?.enabled).toBe(false);
+    expect(afterStaleRefetch[2]).toBe(taskC);
+
+    // Clearing task-b's pending intent on error rolls back only task-b while keeping task-a's settled state.
+    const afterRollbackB = reconcilePendingToggles(
+      [serverTaskA, taskB, taskC],
+      new Map(),
+    );
+    expect(afterRollbackB[0]).toBe(serverTaskA);
+    expect(afterRollbackB[1]).toBe(taskB);
+    expect(afterRollbackB[1]?.enabled).toBe(true);
+    expect(afterRollbackB[2]).toBe(taskC);
+
+    // Per-item togglingTaskIds disables only the targeted row's switch while sibling switches stay interactive.
+    const listHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <SchedulesListSection
+            tasks={reconciled}
+            filteredTasks={reconciled}
+            enabledCount={0}
+            workspaces={[SAMPLE_WORKSPACE]}
+            loading={false}
+            refreshing={false}
+            showCloseToTrayWarning={false}
+            searchQuery=""
+            workspaceFilter="all"
+            statusFilter="all"
+            runningTaskId={null}
+            togglingTaskIds={new Set(["task-a"])}
+            onSearchChange={() => {}}
+            onWorkspaceFilterChange={() => {}}
+            onStatusFilterChange={() => {}}
+            onRefresh={() => {}}
+            onCreate={() => {}}
+            onCreateFromTemplate={() => {}}
+            onEdit={() => {}}
+            onToggle={() => {}}
+            onRunNow={() => {}}
+            onRequestDelete={() => {}}
+            onEnableCloseToTray={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    const switchTags =
+      listHtml.match(/<span[^>]*data-testid="schedule-toggle-switch"[^>]*>/g) ??
+      listHtml.match(
+        /<button[^>]*data-testid="schedule-toggle-switch"[^>]*>/g,
+      ) ??
+      [];
+    expect(switchTags.length).toBe(3);
+    expect(switchTags[0]).toContain('data-disabled=""');
+    expect(switchTags[1]).not.toContain('data-disabled=""');
+    expect(switchTags[2]).not.toContain('data-disabled=""');
   });
 });

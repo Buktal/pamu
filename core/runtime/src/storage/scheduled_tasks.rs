@@ -228,7 +228,7 @@ fn prune_task_runs_tx(
 }
 
 impl Store {
-    /// Lists scheduled tasks ordered by enabled state, next scheduled slot, and recency.
+    /// Lists scheduled tasks in stable creation-recency order so toggling or editing never reorders rows.
     pub(crate) fn list_scheduled_tasks(
         &self,
         workspace_id: Option<Uuid>,
@@ -237,7 +237,7 @@ impl Store {
             let sql = format!(
                 "{SCHEDULED_TASK_SELECT}
                  WHERE s.workspace_id = ?1
-                 ORDER BY s.is_enabled DESC, COALESCE(s.next_run_at, 9223372036854775807) ASC, s.updated_at DESC"
+                 ORDER BY s.created_at DESC, s.id DESC"
             );
             let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([ws_id], read_scheduled_task)?
@@ -245,7 +245,7 @@ impl Store {
         } else {
             let sql = format!(
                 "{SCHEDULED_TASK_SELECT}
-                 ORDER BY s.is_enabled DESC, COALESCE(s.next_run_at, 9223372036854775807) ASC, s.updated_at DESC"
+                 ORDER BY s.created_at DESC, s.id DESC"
             );
             let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([], read_scheduled_task)?
