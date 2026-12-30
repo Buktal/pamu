@@ -54,6 +54,8 @@ function ChangesSplitLayout({
   listSection: ReactNode;
   diffSection: ReactNode;
 }) {
+  const { t } = useTranslation();
+
   if (isWideLayout && totalChangeCount > 0) {
     return (
       <ResizablePanelGroup
@@ -70,7 +72,10 @@ function ChangesSplitLayout({
         >
           {listSection}
         </ResizablePanel>
-        <ResizableHandle className="w-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
+        <ResizableHandle
+          aria-label={t("git.changesResizeHorizontalLabel")}
+          className="w-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring"
+        />
         <ResizablePanel
           id="changes-diff"
           defaultSize="62%"
@@ -97,7 +102,10 @@ function ChangesSplitLayout({
         >
           {listSection}
         </ResizablePanel>
-        <ResizableHandle className="h-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
+        <ResizableHandle
+          aria-label={t("git.changesResizeVerticalLabel")}
+          className="h-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring"
+        />
         <ResizablePanel
           id="changes-diff-stack"
           defaultSize="60%"

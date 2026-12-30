@@ -9,6 +9,8 @@ export const terminalLocale = defineLocaleBundle({
     terminal: {
       drawerLabel: "集成终端",
       resizeHandleLabel: "调整主工作区与底部终端高度",
+      splitResizeHorizontalLabel: "调整分屏终端窗格宽度",
+      splitResizeVerticalLabel: "调整分屏终端窗格高度",
       tabListLabel: "终端标签列表",
       newTab: "新建终端标签",
       closeTab: "关闭终端标签 {{label}}",
@@ -76,6 +78,8 @@ export const terminalLocale = defineLocaleBundle({
     terminal: {
       drawerLabel: "Integrated Terminal",
       resizeHandleLabel: "Resize workspace and bottom terminal height",
+      splitResizeHorizontalLabel: "Resize split terminal panes width",
+      splitResizeVerticalLabel: "Resize split terminal panes height",
       tabListLabel: "Terminal tabs",
       newTab: "New terminal tab",
       closeTab: "Close terminal tab {{label}}",

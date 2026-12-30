@@ -394,6 +394,8 @@ function TerminalDrawerBody({
   onStartSplitResize,
   paneCallbacks,
 }: TerminalDrawerBodyProps) {
+  const { t } = useTranslation();
+
   if (!executionRoot || tabsCount === 0 || visiblePanes.length === 0) {
     return (
       <TerminalEmptyBody
@@ -417,6 +419,11 @@ function TerminalDrawerBody({
           <Fragment key={pane.terminalId}>
             {idx > 0 && (
               <ResizableHandle
+                aria-label={
+                  splitLayout.orientation === "horizontal"
+                    ? t("terminal.splitResizeHorizontalLabel")
+                    : t("terminal.splitResizeVerticalLabel")
+                }
                 onPointerDown={onStartSplitResize}
                 className="bg-border-subtle transition-colors hover:bg-border-hover data-[separator=active]:bg-ring"
               />
