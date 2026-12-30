@@ -182,13 +182,13 @@ pub(super) fn index_isolation_args() -> &'static [&'static str] {
     ]
 }
 
-/// Returns Git durability flags flushing newly written checkpoint objects and refs before publication.
-pub(super) fn durable_write_args() -> &'static [&'static str] {
+/// Returns Git durability and hook-bypass flags for hidden checkpoint ref updates and deletes.
+pub(super) fn durable_ref_write_args() -> &'static [&'static str] {
     &[
         "-c",
-        "core.fsync=objects,reference",
+        "core.fsync=reference",
         "-c",
-        "core.fsyncMethod=fsync",
+        "core.hooksPath=/dev/null",
     ]
 }
 
@@ -480,7 +480,6 @@ fn run_git_add(
 ) -> Result<GitOutput, RuntimeError> {
     let mut args: Vec<String> = index_isolation_args()
         .iter()
-        .chain(durable_write_args().iter())
         .map(|s| (*s).to_string())
         .collect();
     args.push("add".to_string());
@@ -552,7 +551,6 @@ fn write_tree(
     timeout: Duration,
 ) -> Result<String, RuntimeError> {
     let mut args: Vec<&str> = index_isolation_args().to_vec();
-    args.extend(durable_write_args());
     args.push("write-tree");
     let out = ctx.run_timed(&args, commit_env, timeout, 4_096)?;
     if !out.succeeded() {
@@ -579,7 +577,7 @@ fn commit_tree(
     timeout: Duration,
 ) -> Result<String, RuntimeError> {
     let message = format!("pamu checkpoint ref={checkpoint_ref}");
-    let mut args: Vec<&str> = durable_write_args().to_vec();
+    let mut args: Vec<&str> = Vec::with_capacity(6);
     args.push("commit-tree");
     args.push(tree_oid);
     if let Some(head) = head_oid {
@@ -604,14 +602,14 @@ fn commit_tree(
     Ok(commit_oid)
 }
 
-/// Atomically publishes `commit_oid` to hidden `checkpoint_ref` with durable fsync flags.
+/// Atomically publishes `commit_oid` to hidden `checkpoint_ref` with reference fsync and hooks disabled.
 fn update_hidden_ref(
     ctx: CaptureCtx<'_>,
     checkpoint_ref: &str,
     commit_oid: &str,
     timeout: Duration,
 ) -> Result<(), RuntimeError> {
-    let mut args: Vec<&str> = durable_write_args().to_vec();
+    let mut args: Vec<&str> = durable_ref_write_args().to_vec();
     args.extend(["update-ref", checkpoint_ref, commit_oid]);
     let out = ctx.run_timed(&args, &[], timeout, 4_096)?;
     if !out.succeeded() {

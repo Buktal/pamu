@@ -1,36 +1,23 @@
-//! Automatic pre-turn (`before`) and post-turn (`after`) checkpoint capture lifecycle,
-//! consecutive baseline timeout backoff, 64-checkpoint FIFO pruning, and thread/workspace
-//! hidden Git ref cleanup.
+//! Automatic pre-turn (`before`) and post-turn (`after`) checkpoint capture lifecycle.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
-    error::CheckpointError,
-    storage::{StoredCheckpointRef, StoredTurnCheckpoint},
-    support::now_epoch_millis,
+    RuntimeError, error::CheckpointError, storage::StoredTurnCheckpoint, support::now_epoch_millis,
     workspace::normalize_identity_key,
 };
 
 use super::{
-    diff_ops::{
-        ComputedTurnChanges, compute_turn_changes_cancellable, delete_checkpoint_refs,
-        list_checkpoint_refs,
-    },
+    backoff::spawn_due_recovery_probe,
+    diff_ops::{ComputedTurnChanges, compute_turn_changes_cancellable, delete_checkpoint_refs},
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
     },
-    service::{CheckpointService, collect_fifo_prune_batches},
-    types::{
-        CheckpointStatus, TurnCheckpointSummary, after_ref_name, before_ref_name, thread_ref_prefix,
-    },
+    service::CheckpointService,
+    types::{CheckpointStatus, TurnCheckpointSummary, after_ref_name, before_ref_name},
 };
 
 /// Context carried while persisting a pre-turn `before` checkpoint capture outcome.
@@ -39,6 +26,7 @@ struct BeforeCaptureContext {
     turn_id: Uuid,
     execution_root: String,
     root_key: String,
+    concurrent_sibling_turn: bool,
     now_ms: i64,
 }
 
@@ -74,6 +62,7 @@ impl StatusCheckpointInput {
             deletion_count: 0,
             error_code: self.error_code,
             error_message: self.error_message,
+            concurrent_sibling_turn: false,
             restored_at: None,
             created_at: self.now_ms,
             updated_at: self.now_ms,
@@ -89,11 +78,16 @@ impl CheckpointService {
         turn_id: Uuid,
         execution_root: PathBuf,
     ) {
+        self.wait_for_in_flight_after(thread_id).await;
         let exec_str = execution_root.to_string_lossy().into_owned();
         let root_key = normalize_identity_key(&exec_str);
         let now_ms = now_epoch_millis();
 
-        if self.is_in_timeout_backoff(&root_key) {
+        if self
+            .inner
+            .timeout_backoff
+            .is_cooling_down(&root_key, now_ms)
+        {
             self.persist_status_checkpoint(StatusCheckpointInput {
                 thread_id,
                 turn_id,
@@ -109,19 +103,43 @@ impl CheckpointService {
             .await;
             return;
         }
+        if self.is_in_timeout_backoff(&root_key) {
+            spawn_due_recovery_probe(
+                self,
+                exec_str.clone(),
+                root_key.clone(),
+                thread_id,
+                self.inner.policy.baseline_timeout,
+            );
+            self.persist_status_checkpoint(StatusCheckpointInput {
+                thread_id,
+                turn_id,
+                execution_root: exec_str,
+                status: CheckpointStatus::SkippedTimeout,
+                error_code: Some("checkpoint_baseline_timeout_backoff".into()),
+                error_message: Some(
+                    "Consecutive baseline captures timed out for this execution root; checkpoint recovery probe running."
+                        .into(),
+                ),
+                now_ms,
+            })
+            .await;
+            return;
+        }
 
+        let concurrent_sibling_turn = self
+            .inner
+            .runtime
+            .inspect_thread_checkpoint_guards(thread_id)
+            .await
+            .is_ok_and(|guards| guards.other_active_thread_count > 0);
         let request = CaptureSnapshotRequest {
             cwd: execution_root,
             checkpoint_ref: before_ref_name(thread_id, turn_id),
             timeout: self.inner.policy.baseline_timeout,
             cancel: None,
         };
-        let cli = Arc::clone(&self.inner.cli);
-        let capture_result = self
-            .run_blocking("checkpoint before capture failed", move || {
-                capture_checkpoint_snapshot(&cli, &request)
-            })
-            .await;
+        let capture_result = self.run_bounded_before_capture(&root_key, request).await;
 
         self.record_before_capture_outcome(
             BeforeCaptureContext {
@@ -129,11 +147,54 @@ impl CheckpointService {
                 turn_id,
                 execution_root: exec_str,
                 root_key,
+                concurrent_sibling_turn,
                 now_ms,
             },
             capture_result,
         )
         .await;
+    }
+
+    /// Acquires the checkpoint-capture lock and executes the `before` snapshot within `baseline_timeout`.
+    async fn run_bounded_before_capture(
+        &self,
+        root_key: &str,
+        mut request: CaptureSnapshotRequest,
+    ) -> Result<CaptureOutcome, RuntimeError> {
+        let deadline = tokio::time::Instant::now() + self.inner.policy.baseline_timeout;
+        let git_dir_key = tokio::time::timeout_at(
+            deadline,
+            self.inner.cli.resolve_repository_async(&request.cwd),
+        )
+        .await
+        .map_err(|_| {
+            RuntimeError::Checkpoint(CheckpointError::Timeout(
+                "checkpoint baseline repository resolution timed out".into(),
+            ))
+        })?
+        .map(|repo| normalize_identity_key(&repo.git_dir.to_string_lossy()))
+        .unwrap_or_else(|_| root_key.to_string());
+        let cli = Arc::clone(&self.inner.cli);
+        match tokio::time::timeout_at(
+            deadline,
+            self.inner.locks.lock_checkpoint_capture(&git_dir_key),
+        )
+        .await
+        {
+            Err(_) => Err(RuntimeError::Checkpoint(CheckpointError::Timeout(
+                "checkpoint baseline lock wait timed out".into(),
+            ))),
+            Ok(dir_lock) => {
+                request.timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let res = self
+                    .run_blocking("checkpoint before capture failed", move || {
+                        capture_checkpoint_snapshot(&cli, &request)
+                    })
+                    .await;
+                drop(dir_lock);
+                res
+            }
+        }
     }
 
     /// Persists the `before` snapshot outcome (`capturing`, `non_git`, `skipped_timeout`, or `error`).
@@ -211,6 +272,7 @@ impl CheckpointService {
             deletion_count: 0,
             error_code: None,
             error_message: None,
+            concurrent_sibling_turn: ctx.concurrent_sibling_turn,
             restored_at: None,
             created_at: ctx.now_ms,
             updated_at: ctx.now_ms,
@@ -296,9 +358,14 @@ impl CheckpointService {
         let root_key = normalize_identity_key(&existing.execution_root);
 
         if existing.status == CheckpointStatus::SkippedTimeout {
-            if !cancel.is_cancelled() {
-                self.probe_timeout_backoff_recovery(&existing.execution_root, &root_key, thread_id)
-                    .await;
+            if !cancel.is_cancelled() && self.is_in_timeout_backoff(&root_key) {
+                spawn_due_recovery_probe(
+                    self,
+                    existing.execution_root,
+                    root_key,
+                    thread_id,
+                    self.inner.policy.baseline_timeout,
+                );
             }
             return Vec::new();
         }
@@ -308,9 +375,23 @@ impl CheckpointService {
         let Some(before_commit) = existing.before_commit.clone() else {
             return Vec::new();
         };
+        let other_active_now = self
+            .inner
+            .runtime
+            .inspect_thread_checkpoint_guards(thread_id)
+            .await
+            .is_ok_and(|guards| guards.other_active_thread_count > 0);
+        let mut existing = existing;
+        existing.concurrent_sibling_turn |= other_active_now;
         let after_ref = after_ref_name(thread_id, turn_id);
         let outcome = self
-            .capture_after_and_diff(&existing, &before_commit, &after_ref, cancel.clone())
+            .capture_after_and_diff(
+                &existing,
+                &root_key,
+                &before_commit,
+                &after_ref,
+                cancel.clone(),
+            )
             .await;
         self.apply_after_capture_outcome(
             existing,
@@ -326,6 +407,7 @@ impl CheckpointService {
     async fn capture_after_and_diff(
         &self,
         existing: &StoredTurnCheckpoint,
+        root_key: &str,
         before_commit: &str,
         after_ref: &str,
         cancel: tokio_util::sync::CancellationToken,
@@ -336,8 +418,16 @@ impl CheckpointService {
             timeout: self.inner.policy.git_op_timeout,
             cancel: Some(cancel.clone()),
         };
+        let git_dir_key = self
+            .inner
+            .cli
+            .resolve_repository_async(&request.cwd)
+            .await
+            .map(|repo| normalize_identity_key(&repo.git_dir.to_string_lossy()))
+            .unwrap_or_else(|_| root_key.to_string());
         let cli = Arc::clone(&self.inner.cli);
         let before_commit = before_commit.to_string();
+        let _dir_lock = self.inner.locks.lock_checkpoint_capture(&git_dir_key).await;
 
         self.run_blocking("checkpoint after capture failed", move || {
             match capture_checkpoint_snapshot(&cli, &request)? {
@@ -519,42 +609,6 @@ impl CheckpointService {
         record.error_message = None;
     }
 
-    /// Probes whether an execution root in consecutive-timeout backoff has recovered on terminal turn settle.
-    async fn probe_timeout_backoff_recovery(
-        &self,
-        execution_root: &str,
-        root_key: &str,
-        thread_id: Uuid,
-    ) {
-        let probe_ref = format!(
-            "{}/probe-{}",
-            thread_ref_prefix(thread_id).trim_end_matches('/'),
-            Uuid::new_v4()
-        );
-        let request = CaptureSnapshotRequest {
-            cwd: PathBuf::from(execution_root),
-            checkpoint_ref: probe_ref.clone(),
-            timeout: self.inner.policy.baseline_timeout,
-            cancel: None,
-        };
-        let cli = Arc::clone(&self.inner.cli);
-        let ok = self
-            .run_blocking("checkpoint timeout recovery probe", move || {
-                match capture_checkpoint_snapshot(&cli, &request)? {
-                    CaptureOutcome::Captured(snap) => {
-                        let _ = delete_checkpoint_refs(&cli, &snap.repo_root, &[probe_ref]);
-                        Ok(true)
-                    }
-                    CaptureOutcome::NonGit => Ok(true),
-                }
-            })
-            .await
-            .unwrap_or(false);
-        if ok {
-            self.record_timeout_reset(root_key);
-        }
-    }
-
     /// Cleans up an orphaned `before` snapshot when a turn was cancelled before provider dispatch.
     pub(super) async fn handle_abort_before(&self, thread_id: Uuid, turn_id: Uuid) {
         let Ok(Some(mut existing)) = self.inner.runtime.turn_checkpoint(thread_id, turn_id).await
@@ -601,194 +655,6 @@ impl CheckpointService {
                 turn_id
             );
         }
-    }
-
-    /// Enforces FIFO checkpoint pruning per repository so SQLite only marks pruned those turns
-    /// whose Git hidden refs actually succeeded in deleting (avoiding multi-repo DB/Git desync).
-    async fn prune_thread_checkpoints_if_needed(
-        &self,
-        thread_id: Uuid,
-    ) -> Vec<(Uuid, TurnCheckpointSummary)> {
-        let all_rows = match self.inner.runtime.list_thread_checkpoints(thread_id).await {
-            Ok(rows) => rows,
-            Err(err) => {
-                log::warn!(target: "pamu::checkpoints", "checkpoint FIFO list failed: {err}");
-                return Vec::new();
-            }
-        };
-        let plan =
-            collect_fifo_prune_batches(&all_rows, self.inner.policy.max_checkpoints_per_thread);
-        if plan.db_only_turn_ids.is_empty() && plan.repo_batches.is_empty() {
-            return Vec::new();
-        }
-
-        let mut prunable_turn_ids = plan.db_only_turn_ids;
-        let fallback_workspaces = self
-            .resolve_fallback_workspaces_if_missing(
-                plan.repo_batches.keys().any(|repo| !repo.is_dir()),
-            )
-            .await;
-        let cli = Arc::clone(&self.inner.cli);
-        let repo_batches = plan.repo_batches;
-        let deleted_repo_turn_ids = match self
-            .run_blocking("checkpoint fifo prune refs", move || {
-                let mut deleted_turn_ids = Vec::new();
-                for (repo_root, batch) in repo_batches {
-                    if repo_root.is_dir() {
-                        match delete_checkpoint_refs(&cli, &repo_root, &batch.refs) {
-                            Ok(_) => deleted_turn_ids.extend_from_slice(&batch.turn_ids),
-                            Err(err) => log::warn!(
-                                target: "pamu::checkpoints",
-                                "checkpoint FIFO ref delete failed for {}: {err}",
-                                repo_root.display()
-                            ),
-                        }
-                    } else {
-                        let mut all_ok = true;
-                        for ws_path in &fallback_workspaces {
-                            if !ws_path.join(".git").exists() {
-                                continue;
-                            }
-                            if let Err(err) = delete_checkpoint_refs(&cli, ws_path, &batch.refs) {
-                                log::warn!(
-                                    target: "pamu::checkpoints",
-                                    "checkpoint FIFO fallback ref delete failed for {}: {err}",
-                                    ws_path.display()
-                                );
-                                all_ok = false;
-                            }
-                        }
-                        if all_ok {
-                            deleted_turn_ids.extend_from_slice(&batch.turn_ids);
-                        }
-                    }
-                }
-                Ok(deleted_turn_ids)
-            })
-            .await
-        {
-            Ok(ids) => ids,
-            Err(err) => {
-                log::warn!(target: "pamu::checkpoints", "checkpoint FIFO prune task failed: {err}");
-                return Vec::new();
-            }
-        };
-
-        prunable_turn_ids.extend(deleted_repo_turn_ids);
-        if prunable_turn_ids.is_empty() {
-            return Vec::new();
-        }
-        match self
-            .inner
-            .runtime
-            .mark_turn_checkpoints_pruned(thread_id, &prunable_turn_ids, now_epoch_millis())
-            .await
-        {
-            Ok(summaries) => summaries,
-            Err(err) => {
-                log::warn!(target: "pamu::checkpoints", "checkpoint FIFO DB prune update failed: {err}");
-                Vec::new()
-            }
-        }
-    }
-
-    /// Lists live workspace paths as fallback Git roots when a linked worktree directory was deleted.
-    async fn resolve_fallback_workspaces_if_missing(&self, has_missing_repo: bool) -> Vec<PathBuf> {
-        if !has_missing_repo {
-            return Vec::new();
-        }
-        self.inner
-            .runtime
-            .workspaces()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|ws| ws.path)
-            .filter(|path| path.is_dir())
-            .collect()
-    }
-
-    /// Batch-deletes all hidden Git refs owned by `thread_ids`.
-    pub(super) async fn handle_cleanup_threads(
-        &self,
-        thread_ids: Vec<Uuid>,
-        collected_refs: Vec<StoredCheckpointRef>,
-    ) {
-        let fallback_workspaces = self
-            .resolve_fallback_workspaces_if_missing(
-                collected_refs
-                    .iter()
-                    .any(|item| !std::path::Path::new(&item.repo_root).is_dir()),
-            )
-            .await;
-        let cli = Arc::clone(&self.inner.cli);
-        let _ = self
-            .run_blocking("checkpoint thread cleanup", move || {
-                let mut refs_by_repo: HashMap<PathBuf, HashSet<String>> = HashMap::new();
-                for item in collected_refs {
-                    let repo = PathBuf::from(item.repo_root);
-                    if repo.is_dir() {
-                        refs_by_repo.entry(repo).or_default().insert(item.ref_name);
-                    } else {
-                        for ws in &fallback_workspaces {
-                            refs_by_repo
-                                .entry(ws.clone())
-                                .or_default()
-                                .insert(item.ref_name.clone());
-                        }
-                    }
-                }
-                for (repo_root, mut refs) in refs_by_repo {
-                    for &thread_id in &thread_ids {
-                        if let Ok(extra) =
-                            list_checkpoint_refs(&cli, &repo_root, &thread_ref_prefix(thread_id))
-                        {
-                            refs.extend(extra);
-                        }
-                    }
-                    let ref_list: Vec<String> = refs.into_iter().collect();
-                    let _ = delete_checkpoint_refs(&cli, &repo_root, &ref_list);
-                }
-                Ok(())
-            })
-            .await;
-    }
-
-    /// Clears timeout backoff entries and batch-deletes any hidden Git refs owned by a removed workspace.
-    pub(super) async fn handle_cleanup_workspace(
-        &self,
-        workspace_path: PathBuf,
-        collected_refs: Vec<StoredCheckpointRef>,
-    ) {
-        let workspace_key = normalize_identity_key(&workspace_path.to_string_lossy());
-        self.clear_timeout_backoff_for_root_key(&workspace_key);
-        if collected_refs.is_empty() {
-            return;
-        }
-        let cli = Arc::clone(&self.inner.cli);
-        let _ = self
-            .run_blocking("checkpoint workspace cleanup", move || {
-                let mut refs_by_repo: HashMap<PathBuf, Vec<String>> = HashMap::new();
-                for item in collected_refs {
-                    let target = PathBuf::from(item.repo_root);
-                    let resolved = if target.is_dir() {
-                        target
-                    } else if workspace_path.is_dir() {
-                        workspace_path.clone()
-                    } else {
-                        continue;
-                    };
-                    refs_by_repo
-                        .entry(resolved)
-                        .or_default()
-                        .push(item.ref_name);
-                }
-                for (repo_root, refs) in refs_by_repo {
-                    let _ = delete_checkpoint_refs(&cli, &repo_root, &refs);
-                }
-                Ok(())
-            })
-            .await;
     }
 }
 

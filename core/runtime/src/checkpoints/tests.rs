@@ -559,10 +559,12 @@ mod service_tests {
     }
 
     type TurnMutationFn = Box<dyn FnOnce(&Path) + Send + 'static>;
+    type TurnPauseGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
     /// Scripted fake provider that executes a caller-supplied workspace mutation closure during each turn.
     struct ScriptedCheckpointProvider {
         actions: Arc<Mutex<HashMap<Uuid, TurnMutationFn>>>,
+        gates: Arc<Mutex<HashMap<Uuid, TurnPauseGate>>>,
     }
 
     impl ScriptedCheckpointProvider {
@@ -570,7 +572,19 @@ mod service_tests {
         fn new() -> Arc<Self> {
             Arc::new(Self {
                 actions: Arc::new(Mutex::new(HashMap::new())),
+                gates: Arc::new(Mutex::new(HashMap::new())),
             })
+        }
+
+        /// Registers an async `(entered, release)` gate suspending `turn_id` mid-turn until released.
+        fn pause_turn(&self, turn_id: Uuid) -> TurnPauseGate {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let release = Arc::new(tokio::sync::Notify::new());
+            self.gates
+                .lock()
+                .unwrap()
+                .insert(turn_id, (Arc::clone(&entered), Arc::clone(&release)));
+            (entered, release)
         }
 
         /// Registers a filesystem mutation closure to execute when `turn_id` runs.
@@ -614,6 +628,7 @@ mod service_tests {
             context: SessionContext,
         ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let actions = Arc::clone(&self.actions);
+            let gates = Arc::clone(&self.gates);
             let workspace = context.workspace;
             Box::pin(async move {
                 let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
@@ -623,6 +638,11 @@ mod service_tests {
                         match command {
                             ProviderCommand::Start { turn_id, .. } => {
                                 let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let gate = gates.lock().unwrap().remove(&turn_id);
+                                if let Some((entered, release)) = gate {
+                                    entered.notify_one();
+                                    release.notified().await;
+                                }
                                 let action = actions.lock().unwrap().remove(&turn_id);
                                 if let Some(run) = action {
                                     run(&workspace);
@@ -2055,6 +2075,7 @@ mod service_tests {
             deletion_count: 0,
             error_code: None,
             error_message: None,
+            concurrent_sibling_turn: false,
             restored_at: None,
             created_at: now_ms,
             updated_at: now_ms,
@@ -2564,7 +2585,7 @@ mod service_tests {
         assert!(!remaining_refs.contains(&before_ref_name(thread_id, turn_ids[0])));
     }
 
-    /// Verifies `CheckpointService::consecutive_timeouts` enforces its LRU cap
+    /// Verifies `CheckpointService::timeout_backoff` enforces its LRU cap
     /// (`MAX_CONSECUTIVE_TIMEOUT_ROOTS`) and clears keys on workspace cleanup and worktree teardown.
     #[tokio::test]
     async fn consecutive_timeouts_lru_bounds_entries_and_clears_on_workspace_or_worktree_cleanup() {
@@ -2591,7 +2612,8 @@ mod service_tests {
             services
                 .checkpoints
                 .inner
-                .consecutive_timeouts
+                .timeout_backoff
+                .entries
                 .lock()
                 .unwrap()
                 .len(),
@@ -2608,7 +2630,8 @@ mod service_tests {
             services
                 .checkpoints
                 .inner
-                .consecutive_timeouts
+                .timeout_backoff
+                .entries
                 .lock()
                 .unwrap()
                 .len(),
@@ -2658,5 +2681,564 @@ mod service_tests {
             services.checkpoints.is_in_timeout_backoff(&parent_key),
             "removing a nested worktree must preserve timeout backoff on its ancestor workspace"
         );
+    }
+
+    /// Verifies `durable_ref_write_args` avoids per-blob fsync and disables hooks, and
+    /// `InFlightAfterRegistry` blocks waiters until its RAII guard drops or cancels.
+    #[tokio::test]
+    async fn durable_ref_write_args_and_in_flight_after_barrier_semantics() {
+        let args = super::super::git_capture::durable_ref_write_args();
+        assert!(args.contains(&"core.fsync=reference"));
+        assert!(args.contains(&"core.hooksPath=/dev/null"));
+        assert!(!args.contains(&"core.fsync=objects,reference"));
+        assert!(!args.contains(&"core.fsyncMethod=fsync"));
+
+        let registry = Arc::new(super::super::service::InFlightAfterRegistry::default());
+        let thread_id = Uuid::new_v4();
+        let guard = registry.begin(thread_id);
+        let waiter_reg = Arc::clone(&registry);
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            waiter_reg.wait_for_thread(thread_id).await;
+            let _ = done_tx.send(());
+        });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let mut done_rx = done_rx;
+        assert!(
+            done_rx.try_recv().is_err(),
+            "wait_for_thread must block while PostTurnAfterGuard is held"
+        );
+        drop(guard);
+        tokio::time::timeout(Duration::from_secs(2), &mut done_rx)
+            .await
+            .expect("wait_for_thread must wake on guard drop")
+            .unwrap();
+
+        let guard_cancel = registry.begin(thread_id);
+        let cancel_token = guard_cancel.cancel_token();
+        let cancel_reg = Arc::clone(&registry);
+        let task = tokio::spawn(async move {
+            cancel_reg
+                .cancel_and_wait_threads(&[thread_id], Duration::from_secs(2))
+                .await;
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(cancel_token.is_cancelled());
+        drop(guard_cancel);
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Verifies `TimeoutBackoffTracker` escalates `60s -> 120s -> 300s`, skips in cooldown,
+    /// triggers a singleflight async recovery probe after expiry, and clears on success/cleanup.
+    #[tokio::test]
+    async fn cooldown_backoff_escalates_skips_in_cooldown_and_recovers_via_singleflight_probe() {
+        use super::super::backoff::{TimeoutBackoffTracker, spawn_due_recovery_probe};
+
+        let tracker = TimeoutBackoffTracker::new();
+        let key = "/repo/backoff-test";
+        tracker.record_timeout(key, 0);
+        assert!(!tracker.is_in_backoff(key));
+        tracker.record_timeout(key, 1_000);
+        assert!(tracker.is_cooling_down(key, 1_000));
+        assert!(tracker.is_cooling_down(key, 60_999));
+        assert!(!tracker.is_cooling_down(key, 61_000));
+
+        let epoch = tracker
+            .claim_due_probe(key, 61_000)
+            .expect("due probe must claim");
+        assert!(
+            tracker.claim_due_probe(key, 61_000).is_none(),
+            "singleflight probe must reject concurrent claimant"
+        );
+        tracker.finish_probe_failure(key, epoch, 61_000);
+        assert!(tracker.is_cooling_down(key, 180_999));
+        assert!(!tracker.is_cooling_down(key, 181_000));
+
+        let epoch2 = tracker
+            .claim_due_probe(key, 181_000)
+            .expect("second probe must claim");
+        tracker.finish_probe_failure(key, epoch2, 181_000);
+        assert!(tracker.is_cooling_down(key, 480_999));
+        tracker.reset(key);
+        assert!(!tracker.is_in_backoff(key));
+
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            ScriptedCheckpointProvider::new(),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let exec_str = repo_dir.path().to_string_lossy().into_owned();
+        let root_key = crate::workspace::normalize_identity_key(&exec_str);
+        services.checkpoints.record_timeout_increment(&root_key);
+        services.checkpoints.record_timeout_increment(&root_key);
+        assert!(services.checkpoints.is_in_timeout_backoff(&root_key));
+
+        services
+            .checkpoints
+            .inner
+            .timeout_backoff
+            .entries
+            .lock()
+            .unwrap()
+            .get_mut(&root_key)
+            .unwrap()
+            .backoff_until_ms = 0;
+        spawn_due_recovery_probe(
+            &services.checkpoints,
+            exec_str,
+            root_key.clone(),
+            thread_id,
+            Duration::from_secs(5),
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while services.checkpoints.is_in_timeout_backoff(&root_key) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("async recovery probe must clear timeout backoff on healthy repo");
+    }
+
+    /// Verifies `concurrent_sibling_turn` is recorded when a second thread runs on the same root.
+    #[tokio::test]
+    async fn concurrent_sibling_turn_flagged_when_another_thread_active_on_same_root() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let t1 = create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let t2 = create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub1 = services.runtime.subscribe(t1).await.unwrap();
+        let mut sub2 = services.runtime.subscribe(t2).await.unwrap();
+
+        let turn1 = Uuid::new_v4();
+        let (entered, release) = provider.pause_turn(turn1);
+        services
+            .runtime
+            .send(t1, turn1, "hold turn 1".into())
+            .await
+            .unwrap();
+        entered.notified().await;
+
+        let turn2 = Uuid::new_v4();
+        provider.on_turn(turn2, |ws| {
+            fs::write(ws.join("sibling.txt"), "from thread 2\n").unwrap();
+        });
+        services
+            .runtime
+            .send(t2, turn2, "turn 2".into())
+            .await
+            .unwrap();
+        wait_for_turn_terminal(&mut sub2.events, turn2).await;
+        let cp2 = wait_for_checkpoint_event(&mut sub2.events, turn2).await;
+        assert!(
+            cp2.concurrent_sibling_turn,
+            "checkpoint captured while sibling thread is active must record concurrent_sibling_turn"
+        );
+
+        release.notify_one();
+        wait_for_turn_terminal(&mut sub1.events, turn1).await;
+    }
+
+    /// Verifies cumulative chained renames (`a.txt -> b.txt -> c.txt`) preserve original `old_path`
+    /// while isolating unrelated inter-turn external edits.
+    #[tokio::test]
+    async fn cumulative_chained_rename_a_to_b_to_c_isolates_external_edits() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        fs::write(repo_dir.path().join("a.txt"), "chain content\n").unwrap();
+        fs::write(repo_dir.path().join("other.txt"), "initial other\n").unwrap();
+        git(repo_dir.path(), &["add", "a.txt", "other.txt"]);
+        git(repo_dir.path(), &["commit", "-m", "seed chain"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |ws| {
+            fs::rename(ws.join("a.txt"), ws.join("b.txt")).unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "rename a to b".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        fs::write(repo_dir.path().join("other.txt"), "external edit\n").unwrap();
+
+        let turn_2 = Uuid::new_v4();
+        provider.on_turn(turn_2, |ws| {
+            fs::rename(ws.join("b.txt"), ws.join("c.txt")).unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_2, "rename b to c".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+            })
+            .await
+            .unwrap();
+        assert!(preview.can_apply);
+        let entry = preview
+            .files
+            .iter()
+            .find(|f| f.path == "c.txt")
+            .expect("chained rename target c.txt must be present");
+        assert_eq!(entry.old_path.as_deref(), Some("a.txt"));
+        assert_eq!(
+            entry.classification,
+            CheckpointRestoreFileClassification::Safe
+        );
+
+        let restored = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+                selected_paths: vec!["c.txt".into()],
+                allow_overwrite_conflicts: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(restored.status, CheckpointStatus::Restored);
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("a.txt")).unwrap(),
+            "chain content\n"
+        );
+        assert!(!repo_dir.path().join("c.txt").exists());
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("other.txt")).unwrap(),
+            "external edit\n"
+        );
+    }
+
+    /// Verifies a `Restored` checkpoint remains previewable with `AlreadyAtBaseline` entries
+    /// and can be re-restored after subsequent disk edits.
+    #[tokio::test]
+    async fn restored_checkpoint_remains_previewable_as_already_at_baseline_and_rerestorable() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |ws| {
+            fs::write(ws.join("base.txt"), "turn 1 edit\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "edit base".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        let original = fs::read_to_string(repo_dir.path().join("base.txt")).unwrap();
+        assert_eq!(original, "turn 1 edit\n");
+
+        let first = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["base.txt".into()],
+                allow_overwrite_conflicts: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(first.status, CheckpointStatus::Restored);
+        let baseline = fs::read_to_string(repo_dir.path().join("base.txt")).unwrap();
+
+        let after_restore = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Turn,
+            })
+            .await
+            .unwrap();
+        assert!(after_restore.can_apply);
+        let base_entry = after_restore
+            .files
+            .iter()
+            .find(|f| f.path == "base.txt")
+            .expect("base.txt must remain in preview");
+        assert_eq!(
+            base_entry.classification,
+            CheckpointRestoreFileClassification::AlreadyAtBaseline
+        );
+        assert!(!base_entry.default_selected);
+
+        fs::write(repo_dir.path().join("base.txt"), "re-edited later\n").unwrap();
+        let after_reedit = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Turn,
+            })
+            .await
+            .unwrap();
+        assert!(after_reedit.can_apply);
+        let reedit_entry = after_reedit
+            .files
+            .iter()
+            .find(|f| f.path == "base.txt")
+            .unwrap();
+        assert_eq!(
+            reedit_entry.classification,
+            CheckpointRestoreFileClassification::ExternalModified
+        );
+
+        let second = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["base.txt".into()],
+                allow_overwrite_conflicts: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(second.status, CheckpointStatus::Restored);
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
+            baseline
+        );
+    }
+
+    /// Verifies restoring a multi-file checkpoint where one file is `AlreadyAtBaseline` marks the
+    /// turn `Restored` with empty `skipped_paths` and disjoint `restored_paths`.
+    #[tokio::test]
+    async fn partial_already_at_baseline_restore_keeps_turn_restored_with_disjoint_paths() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        fs::write(repo_dir.path().join("a.txt"), "orig a\n").unwrap();
+        fs::write(repo_dir.path().join("b.txt"), "orig b\n").unwrap();
+        git(repo_dir.path(), &["add", "a.txt", "b.txt"]);
+        git(repo_dir.path(), &["commit", "-m", "add a and b"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |ws| {
+            fs::write(ws.join("a.txt"), "edited a\n").unwrap();
+            fs::write(ws.join("b.txt"), "edited b\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "edit both".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        // Restore `a.txt` manually back to baseline so it classifies as `AlreadyAtBaseline`.
+        fs::write(repo_dir.path().join("a.txt"), "orig a\n").unwrap();
+        let restored = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["a.txt".into(), "b.txt".into()],
+                allow_overwrite_conflicts: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(restored.status, CheckpointStatus::Restored);
+        assert_eq!(restored.restored_paths, vec!["b.txt"]);
+        assert!(restored.skipped_paths.is_empty());
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("b.txt")).unwrap(),
+            "orig b\n"
+        );
+    }
+
+    /// Verifies releasing or cancelling a due recovery probe clears `probing = false` and never
+    /// blocks per-thread `wait_for_in_flight_after`.
+    #[tokio::test]
+    async fn recovery_probe_release_prevents_wedging_and_decouples_in_flight_after() {
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            provider,
+            CheckpointPolicy::default(),
+        );
+        let root_key = "probe-root-key";
+        let tracker = &services.checkpoints.inner.timeout_backoff;
+        for _ in 0..crate::checkpoints::service::BASELINE_TIMEOUT_BACKOFF_THRESHOLD {
+            tracker.record_timeout(root_key, 0);
+        }
+        let epoch = tracker
+            .claim_due_probe(root_key, 120_000)
+            .expect("due probe must claim");
+        assert!(tracker.claim_due_probe(root_key, 120_000).is_none());
+
+        let cancel = tokio_util::sync::CancellationToken::new();
+        tracker.register_probe_cancel(root_key, epoch, cancel.clone());
+        let tid = Uuid::new_v4();
+        tokio::time::timeout(
+            Duration::from_millis(200),
+            services.checkpoints.wait_for_in_flight_after(tid),
+        )
+        .await
+        .expect("root-wide probe must not block per-thread in_flight_after");
+
+        // A stale epoch drop must NOT evict a newer probe's cancel token.
+        let newer_cancel = tokio_util::sync::CancellationToken::new();
+        tracker.register_probe_cancel(root_key, epoch + 1, newer_cancel.clone());
+        assert!(
+            cancel.is_cancelled(),
+            "registering newer epoch cancels prior probe token"
+        );
+        tracker.remove_probe_cancel(root_key, epoch);
+        tracker.cancel_all_probes();
+        assert!(
+            newer_cancel.is_cancelled(),
+            "cancel_all_probes must cancel active probe not evicted by stale epoch"
+        );
+
+        tracker.release_probe(root_key, epoch);
+        assert!(
+            tracker.claim_due_probe(root_key, 120_000).is_some(),
+            "released probe must allow subsequent due probes to run"
+        );
+        tracker.clear_for_root_key(root_key);
+    }
+
+    /// Verifies cumulative restore marks a baseline-only included turn as `Restored` in SQLite.
+    #[tokio::test]
+    async fn cumulative_restore_marks_baseline_only_turn_restored_in_db() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        fs::write(repo_dir.path().join("only.txt"), "v0\n").unwrap();
+        git(repo_dir.path(), &["add", "only.txt"]);
+        git(repo_dir.path(), &["commit", "-m", "add only.txt"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |ws| {
+            fs::write(ws.join("only.txt"), "v1\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "turn 1".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        let turn_2 = Uuid::new_v4();
+        provider.on_turn(turn_2, |ws| {
+            fs::write(ws.join("only.txt"), "v0\n").unwrap();
+            fs::write(ws.join("other.txt"), "other\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_2, "turn 2".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+
+        let restored = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+                selected_paths: vec!["only.txt".into(), "other.txt".into()],
+                allow_overwrite_conflicts: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(restored.status, CheckpointStatus::Restored);
+        let snap = services.runtime.snapshot(thread_id).await.unwrap();
+        let cp1 = snap
+            .turns
+            .iter()
+            .find(|t| t.id == turn_1)
+            .and_then(|t| t.checkpoint.as_ref())
+            .expect("turn 1 checkpoint");
+        assert_eq!(cp1.status, CheckpointStatus::Restored);
+    }
+
+    /// Verifies `cancel_all_and_wait_probes` closes the tracker, cancels active probes, and drains them.
+    #[tokio::test]
+    async fn timeout_backoff_cancel_all_and_wait_probes_drains_and_closes() {
+        let tracker = crate::checkpoints::backoff::TimeoutBackoffTracker::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cancel_task = cancel.clone();
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let finished_task = Arc::clone(&finished);
+        tracker.register_probe_cancel("/repo", 1, cancel);
+        tracker.probe_tasks.spawn(async move {
+            cancel_task.cancelled().await;
+            finished_task.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        tracker
+            .cancel_all_and_wait_probes(std::time::Duration::from_secs(2))
+            .await;
+        assert!(tracker.probe_tasks.is_closed());
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

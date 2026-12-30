@@ -4,14 +4,12 @@
 use std::{
     collections::HashMap,
     future::Future,
-    num::NonZeroUsize,
     path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex as StdMutex, Weak},
     time::Duration,
 };
 
-use lru::LruCache;
 use pamu_provider_api::TurnStatus;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -19,23 +17,29 @@ use uuid::Uuid;
 use crate::{
     AgentRuntime, RuntimeError,
     error::CheckpointError,
-    git::cli::{GitCli, run_git_blocking},
+    git::{
+        cli::{GitCli, run_git_blocking},
+        locks::GitLockCoordinator,
+    },
     model::{ExitBlockerSource, RuntimeExitSummary},
-    runtime::{CheckpointHookFuture, CheckpointLifecycleHook},
+    runtime::{CheckpointHookFuture, CheckpointLifecycleHook, PostTurnAfterGuard},
     storage::StoredCheckpointRef,
     workspace::normalize_identity_key,
     worktrees::WorktreeRemovalGate,
 };
 
-use super::types::{
-    ActiveCheckpointRestoreSummary, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES,
-    CHECKPOINT_GIT_OP_TIMEOUT_MS, MAX_CHECKPOINTS_PER_THREAD,
+use super::{
+    backoff::TimeoutBackoffTracker,
+    types::{
+        ActiveCheckpointRestoreSummary, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES,
+        CHECKPOINT_GIT_OP_TIMEOUT_MS, MAX_CHECKPOINTS_PER_THREAD,
+    },
 };
 
 /// Number of consecutive pre-turn baseline timeouts on one execution root before temporary backoff triggers.
 pub(super) const BASELINE_TIMEOUT_BACKOFF_THRESHOLD: u32 = 2;
 
-/// Upper bound on distinct execution roots tracked in `consecutive_timeouts` LRU cache.
+/// Upper bound on distinct execution roots tracked in `timeout_backoff` LRU cache.
 pub(super) const MAX_CONSECUTIVE_TIMEOUT_ROOTS: usize = 128;
 
 /// Maximum bounded wait for an in-flight checkpoint restore to finish during runtime shutdown.
@@ -178,14 +182,145 @@ impl ActiveRestoreRegistry {
     }
 }
 
+/// Active in-flight post-turn `after` checkpoint capture slot for one thread.
+struct InFlightAfterSlot {
+    id: Uuid,
+    cancel: tokio_util::sync::CancellationToken,
+    done: Arc<Notify>,
+}
+
+/// Per-thread barrier registry coordinating async post-turn `after` captures against
+/// subsequent `capture_before`, restore preview/apply, thread deletion, and shutdown.
+#[derive(Default)]
+pub(super) struct InFlightAfterRegistry {
+    slots: StdMutex<HashMap<Uuid, Vec<InFlightAfterSlot>>>,
+    drained: Notify,
+}
+
+impl InFlightAfterRegistry {
+    /// Synchronously registers one post-turn capture slot with a caller-owned cancellation token.
+    pub(super) fn begin_with_cancel(
+        self: &Arc<Self>,
+        thread_id: Uuid,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> PostTurnAfterGuard {
+        let id = Uuid::new_v4();
+        let done = Arc::new(Notify::new());
+        {
+            let mut guard = self.slots.lock().expect("lock poisoned");
+            guard.entry(thread_id).or_default().push(InFlightAfterSlot {
+                id,
+                cancel: cancel.clone(),
+                done: Arc::clone(&done),
+            });
+        }
+        let registry = Arc::clone(self);
+        PostTurnAfterGuard::new(cancel, move || {
+            let empty = {
+                let mut guard = registry.slots.lock().expect("lock poisoned");
+                if let Some(entries) = guard.get_mut(&thread_id) {
+                    entries.retain(|slot| slot.id != id);
+                    if entries.is_empty() {
+                        guard.remove(&thread_id);
+                    }
+                }
+                guard.is_empty()
+            };
+            done.notify_waiters();
+            if empty {
+                registry.drained.notify_waiters();
+            }
+        })
+    }
+
+    /// Synchronously registers one post-turn capture slot and returns its RAII release guard.
+    pub(super) fn begin(self: &Arc<Self>, thread_id: Uuid) -> PostTurnAfterGuard {
+        self.begin_with_cancel(thread_id, tokio_util::sync::CancellationToken::new())
+    }
+
+    /// Awaits completion of every currently registered post-turn capture on `thread_id`.
+    pub(super) async fn wait_for_thread(&self, thread_id: Uuid) {
+        loop {
+            let done = {
+                let guard = self.slots.lock().expect("lock poisoned");
+                guard
+                    .get(&thread_id)
+                    .and_then(|entries| entries.first())
+                    .map(|slot| Arc::clone(&slot.done))
+            };
+            let Some(done) = done else {
+                return;
+            };
+            let notified = done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let still_present = self
+                .slots
+                .lock()
+                .expect("lock poisoned")
+                .get(&thread_id)
+                .is_some_and(|entries| entries.iter().any(|slot| Arc::ptr_eq(&slot.done, &done)));
+            if still_present {
+                notified.await;
+            }
+        }
+    }
+
+    /// Cancels all in-flight post-turn captures for `thread_ids` and waits up to `budget` for exit.
+    pub(super) async fn cancel_and_wait_threads(&self, thread_ids: &[Uuid], budget: Duration) {
+        {
+            let guard = self.slots.lock().expect("lock poisoned");
+            for thread_id in thread_ids {
+                if let Some(entries) = guard.get(thread_id) {
+                    for slot in entries {
+                        slot.cancel.cancel();
+                    }
+                }
+            }
+        }
+        let _ = tokio::time::timeout(budget, async {
+            for &thread_id in thread_ids {
+                self.wait_for_thread(thread_id).await;
+            }
+        })
+        .await;
+    }
+
+    /// Cancels all in-flight post-turn captures across all threads and waits up to `budget`.
+    pub(super) async fn cancel_all_and_wait(&self, budget: Duration) {
+        {
+            let guard = self.slots.lock().expect("lock poisoned");
+            for entries in guard.values() {
+                for slot in entries {
+                    slot.cancel.cancel();
+                }
+            }
+        }
+        let _ = tokio::time::timeout(budget, async {
+            loop {
+                let notified = self.drained.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if self.slots.lock().expect("lock poisoned").is_empty() {
+                    return;
+                }
+                notified.await;
+            }
+        })
+        .await;
+    }
+}
+
 /// Shared interior state backing cloned `CheckpointService` handles.
 pub(crate) struct CheckpointServiceInner {
     pub(super) policy: CheckpointPolicy,
     pub(crate) cli: Arc<GitCli>,
+    pub(crate) locks: Arc<GitLockCoordinator>,
     pub(super) runtime: AgentRuntime,
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
     pub(super) active_restores: Arc<ActiveRestoreRegistry>,
-    pub(super) consecutive_timeouts: StdMutex<LruCache<String, u32>>,
+    pub(super) in_flight_after: Arc<InFlightAfterRegistry>,
+    pub(super) timeout_backoff: TimeoutBackoffTracker,
 }
 
 /// Host-independent sibling service owning automatic workspace checkpoint capture,
@@ -218,6 +353,14 @@ struct ServiceLifecycleHook {
 }
 
 impl CheckpointLifecycleHook for ServiceLifecycleHook {
+    /// Synchronously registers an in-flight post-turn `after` barrier slot for `thread_id`.
+    fn begin_post_turn_after(&self, thread_id: Uuid, _turn_id: Uuid) -> PostTurnAfterGuard {
+        match self.weak.upgrade() {
+            Some(inner) => inner.in_flight_after.begin(thread_id),
+            None => PostTurnAfterGuard::new(tokio_util::sync::CancellationToken::new(), || {}),
+        }
+    }
+
     /// Captures the pre-turn baseline snapshot for a mutating turn.
     fn capture_before(
         &self,
@@ -306,14 +449,7 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
             return false;
         };
         let key = normalize_identity_key(execution_root);
-        inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned")
-            .peek(&key)
-            .copied()
-            .unwrap_or(0)
-            >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
+        inner.timeout_backoff.is_in_backoff(&key)
     }
 
     /// Reports whether any active checkpoint restore currently targets `execution_root_key`.
@@ -328,10 +464,11 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
 }
 
 impl CheckpointService {
-    /// Creates a `CheckpointService` wired to shared `cli`, `runtime`, and `removal_gate`.
+    /// Creates a `CheckpointService` wired to shared `cli`, `locks`, `runtime`, and `removal_gate`.
     pub(crate) fn new(
         policy: CheckpointPolicy,
         cli: Arc<GitCli>,
+        locks: Arc<GitLockCoordinator>,
         runtime: AgentRuntime,
         removal_gate: Arc<WorktreeRemovalGate>,
     ) -> Self {
@@ -339,13 +476,12 @@ impl CheckpointService {
             inner: Arc::new(CheckpointServiceInner {
                 policy,
                 cli,
+                locks,
                 runtime,
                 removal_gate,
                 active_restores: Arc::new(ActiveRestoreRegistry::default()),
-                consecutive_timeouts: StdMutex::new(LruCache::new(
-                    NonZeroUsize::new(MAX_CONSECUTIVE_TIMEOUT_ROOTS)
-                        .expect("non-zero consecutive timeout root cap"),
-                )),
+                in_flight_after: Arc::new(InFlightAfterRegistry::default()),
+                timeout_backoff: TimeoutBackoffTracker::new(),
             }),
         }
     }
@@ -364,7 +500,7 @@ impl CheckpointService {
         })
     }
 
-    /// Returns a weak async shutdown hook waiting briefly for active restores to finish cleanly.
+    /// Returns a weak async shutdown hook cancelling in-flight captures and waiting for restores/captures to drain.
     pub(crate) fn weak_shutdown_callback(
         &self,
     ) -> impl Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static {
@@ -373,6 +509,14 @@ impl CheckpointService {
             let upgraded = weak.upgrade();
             Box::pin(async move {
                 if let Some(inner) = upgraded {
+                    tokio::join!(
+                        inner
+                            .timeout_backoff
+                            .cancel_all_and_wait_probes(SHUTDOWN_RESTORE_DRAIN_BUDGET),
+                        inner
+                            .in_flight_after
+                            .cancel_all_and_wait(SHUTDOWN_RESTORE_DRAIN_BUDGET),
+                    );
                     inner
                         .active_restores
                         .wait_until_drained(SHUTDOWN_RESTORE_DRAIN_BUDGET)
@@ -382,53 +526,39 @@ impl CheckpointService {
         }
     }
 
+    /// Awaits any in-flight post-turn `after` checkpoint capture for `thread_id`.
+    pub(super) async fn wait_for_in_flight_after(&self, thread_id: Uuid) {
+        self.inner.in_flight_after.wait_for_thread(thread_id).await;
+    }
+
+    /// Cancels and awaits any in-flight post-turn `after` captures for `thread_ids`.
+    pub(super) async fn cancel_and_wait_in_flight_after(&self, thread_ids: &[Uuid]) {
+        self.inner
+            .in_flight_after
+            .cancel_and_wait_threads(thread_ids, SHUTDOWN_RESTORE_DRAIN_BUDGET)
+            .await;
+    }
+
     /// Removes any consecutive-timeout backoff entries matching or nested under normalized `root_key`.
     pub(crate) fn clear_timeout_backoff_for_root_key(&self, root_key: &str) {
-        let mut map = self
-            .inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned");
-        let matching: Vec<String> = map
-            .iter()
-            .filter(|(existing, _)| pamu_platform::paths::identity_key_contains(root_key, existing))
-            .map(|(existing, _)| existing.clone())
-            .collect();
-        for key in matching {
-            map.pop(&key);
-        }
+        self.inner.timeout_backoff.clear_for_root_key(root_key);
     }
 
     /// Returns whether `root_key` has hit the consecutive baseline timeout backoff threshold.
     pub(super) fn is_in_timeout_backoff(&self, root_key: &str) -> bool {
-        self.inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned")
-            .peek(root_key)
-            .copied()
-            .unwrap_or(0)
-            >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
+        self.inner.timeout_backoff.is_in_backoff(root_key)
     }
 
     /// Increments the consecutive baseline timeout count for `root_key` under the bounded LRU cap.
     pub(super) fn record_timeout_increment(&self, root_key: &str) {
-        let mut map = self
-            .inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned");
-        let next = map.peek(root_key).copied().unwrap_or(0).saturating_add(1);
-        map.put(root_key.to_string(), next);
+        self.inner
+            .timeout_backoff
+            .record_timeout(root_key, crate::support::now_epoch_millis());
     }
 
     /// Resets the consecutive baseline timeout backoff counter for `root_key`.
     pub(super) fn record_timeout_reset(&self, root_key: &str) {
-        self.inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned")
-            .pop(root_key);
+        self.inner.timeout_backoff.reset(root_key);
     }
 
     /// Runs a blocking Git/filesystem closure on Tokio's blocking thread pool with unified error mapping.

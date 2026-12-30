@@ -2,12 +2,15 @@
 //! lightweight hidden Git ref capture, direct `before -> after` diffs, conflict-classified
 //! restore previews, single-call worktree-only restore with `pre-restore` rollback, and DTOs.
 
+mod backoff;
 mod capture_lifecycle;
 mod classify;
+mod cleanup;
 pub(crate) mod diff_ops;
 pub(crate) mod git_capture;
 mod preview;
 mod restore;
+mod scope_aggregate;
 mod service;
 pub mod types;
 mod worktree_apply;

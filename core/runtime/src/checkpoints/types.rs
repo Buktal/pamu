@@ -146,6 +146,8 @@ pub struct TurnCheckpointSummary {
     pub files_truncated: bool,
     #[serde(default)]
     pub head_changed: bool,
+    #[serde(default)]
+    pub concurrent_sibling_turn: bool,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
     pub restored_at: Option<i64>,
@@ -185,6 +187,7 @@ impl CheckpointRestoreScope {
 #[serde(rename_all = "snake_case")]
 pub enum CheckpointRestoreFileClassification {
     Safe,
+    AlreadyAtBaseline,
     ExternalModified,
     Unavailable,
 }
