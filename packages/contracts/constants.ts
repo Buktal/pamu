@@ -8,14 +8,15 @@ import type {
 
 export const CURRENT_SETTINGS_VERSION = 1;
 export const DEFAULT_UI_ZOOM_PERCENT = 100;
-export const MIN_UI_ZOOM_PERCENT = 80;
-export const MAX_UI_ZOOM_PERCENT = 150;
+export const MIN_UI_ZOOM_PERCENT = 50;
+export const MAX_UI_ZOOM_PERCENT = 250;
 export const DEFAULT_UI_FONT_SIZE = 14;
-export const MIN_UI_FONT_SIZE = 12;
-export const MAX_UI_FONT_SIZE = 20;
+export const MIN_UI_FONT_SIZE = 10;
+export const MAX_UI_FONT_SIZE = 36;
 export const DEFAULT_CODE_FONT_SIZE = 13;
-export const MIN_CODE_FONT_SIZE = 12;
-export const MAX_CODE_FONT_SIZE = 20;
+export const MIN_CODE_FONT_SIZE = 10;
+export const MAX_CODE_FONT_SIZE = 36;
+export const MAX_IPC_ERROR_DETAIL_BYTES = 1024;
 export const MAX_DISABLED_USER_SKILLS = 256;
 export const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES = 256;
 export const MAX_EXTERNAL_EDITOR_CHARS = 512;
@@ -54,9 +55,12 @@ export const SEARCH_MAX_QUERY_CHARS = 200;
 export const SEARCH_FTS_MIN_CHARS = 3;
 export const SEARCH_MAX_RESULTS = 50;
 export const SEARCH_SNIPPET_MAX_CHARS = 240;
-export const MAX_TURN_ATTACHMENTS = 8;
+export const MAX_TURN_ATTACHMENTS = 32;
 export const MAX_TURN_ATTACHMENTS_TOTAL_BYTES = 52428800;
-export const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES = 15360;
+export const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES = 32768;
+export const MAX_INLINE_EXPAND_TEXT_BYTES = 131072;
+export const MAX_EDITING_FOLLOWUP_THREADS = 64;
+export const MAX_QUEUED_FOLLOWUPS_PER_THREAD = 64;
 export const MAX_THREAD_DRAFT_BYTES = 262144;
 export const MAX_THREAD_DRAFTS = 64;
 export const MAX_STAGING_CONCURRENCY_PER_SCOPE = 2;
@@ -76,6 +80,9 @@ export const WORKSPACE_PREVIEW_MAX_BYTES = 8388608;
 export const WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES = 26214400;
 export const MAX_WATCHED_DIRS = 64;
 export const WORKTREE_CREATE_TIMEOUT_SECS = 120;
+export const MAX_WORKTREE_INCLUDE_FILES = 64;
+export const MAX_WORKTREE_INCLUDE_BYTES = 16777216;
+export const MAX_WORKTREE_SETUP_COMMAND_CHARS = 8192;
 export const MAX_PREVIOUS_WORKTREE_DIRS = 16;
 export const MAX_WORKTREE_DIRECTORY_CHARS = 1024;
 export const CHECKPOINT_BASELINE_TIMEOUT_MS = 5000;
@@ -85,6 +92,7 @@ export const MAX_CHECKPOINT_FILES_SUMMARY = 500;
 export const CHECKPOINT_DIFF_MAX_BYTES = 8388608;
 export const CHECKPOINT_DIFF_TRUNCATED_MARKER = "\n\n[truncated]";
 export const GIT_PUSH_TIMEOUT_MS = 300000;
+export const GIT_REMOTE_SYNC_TIMEOUT_MS = 120000;
 export const GIT_PUSH_MAX_OUTPUT_BYTES = 2097152;
 export const GIT_PUSH_PREVIEW_MAX_COMMITS = 50;
 export const GH_CLI_TIMEOUT_MS = 30000;
@@ -95,6 +103,8 @@ export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 10485760;
 export const AUTO_UPDATE_STARTUP_DELAY_MS = 15000;
 export const AUTO_UPDATE_CHECK_INTERVAL_MS = 21600000;
 export const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS = 30;
+export const MIN_AUTO_ARCHIVE_AFTER_DAYS = 1;
+export const MAX_AUTO_ARCHIVE_AFTER_DAYS = 365;
 export const AUTO_ARCHIVE_STARTUP_DELAY_MS = 10000;
 export const AUTO_ARCHIVE_SCAN_INTERVAL_MS = 300000;
 export const AUTO_ARCHIVE_MAX_BATCH_THREADS = 256;
@@ -181,12 +191,12 @@ export const THREADS_AUTO_ARCHIVED_EVENT = "pamu://threads-auto-archived";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";
-export const AUTO_ARCHIVE_ALLOWED_DAYS = [3, 7, 14, 30] as const;
+export const AUTO_ARCHIVE_ALLOWED_DAYS = [3, 7, 14, 30, 60, 90] as const;
 export const DESKTOP_SETTINGS_KEYS = [
   "autoArchiveAfterDays",
   "autoArchiveEnabled",
   "autoCheckUpdates",
-  "autoDownloadAndInstallUpdates",
+  "autoDownloadUpdates",
   "closeToTray",
   "codeFontSize",
   "defaultProviderInstanceId",
@@ -232,6 +242,9 @@ export const COMMAND_FAILURE_CODES = [
   "request_closed",
   "invalid_reply",
   "empty_message",
+  "followup_queue_full",
+  "followup_not_found",
+  "invalid_followup_payload",
   "empty_thread_title",
   "thread_title_too_long",
   "archived_thread_cannot_pin",
@@ -256,6 +269,7 @@ export const COMMAND_FAILURE_CODES = [
   "worktree_dirty",
   "worktree_locked",
   "worktree_has_submodules",
+  "worktree_setup_unavailable",
   "worktree_removal_failed",
   "disk_full",
   "corrupt_database",
