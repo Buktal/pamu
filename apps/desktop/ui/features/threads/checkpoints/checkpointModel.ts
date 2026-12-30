@@ -30,7 +30,6 @@ export interface CheckpointStatusBadgeMeta {
 }
 
 export type CheckpointRestoreDisabledReason =
-  | "already_restored"
   | "pruned"
   | "skipped_timeout"
   | "capture_error"
@@ -106,7 +105,6 @@ const VISIBLE_CHECKPOINT_STATUSES = new Set<CheckpointStatus>([
 const DISABLED_TOOLTIP_KEYS: Readonly<
   Record<CheckpointRestoreDisabledReason, TranslationKey>
 > = {
-  already_restored: "checkpoints.disabledAlreadyRestored",
   pruned: "checkpoints.disabledPruned",
   skipped_timeout: "checkpoints.disabledSkippedTimeout",
   capture_error: "checkpoints.disabledCaptureError",
@@ -206,8 +204,6 @@ export function resolveCheckpointRestoreAvailability(
   context: CheckpointRestoreContext,
 ): CheckpointRestoreAvailability {
   switch (checkpoint.status) {
-    case "restored":
-      return blockedAvailability("already_restored");
     case "pruned":
       return blockedAvailability("pruned");
     case "skipped_timeout":
@@ -215,6 +211,7 @@ export function resolveCheckpointRestoreAvailability(
     case "error":
       return blockedAvailability("capture_error");
     case "ready":
+    case "restored":
     case "partially_restored":
       break;
     default:

@@ -341,21 +341,36 @@ describe("Edit & resend draft safety, references, and attachments", () => {
 
   test("protects active queued follow-up edits even when empty and tears down edit scope on confirm", async () => {
     const cancelledIds: string[] = [];
+    const editingFlags: boolean[] = [];
     installTestTransports({
       agent: {
         cancelStagedAttachment: async (id) => {
           cancelledIds.push(id);
         },
+        setThreadFollowupEditing: async ({ editing }) => {
+          editingFlags.push(editing);
+          return {
+            seq: 0,
+            items: [],
+            pauseReason: null,
+            pendingImmediateItemId: null,
+          };
+        },
       },
     });
 
     const queue = useFollowupQueueStore.getState();
-    queue.enqueue(THREAD_ID, "Queued followup", [], {});
-    const itemId =
-      useFollowupQueueStore.getState().queuesByThread[THREAD_ID]?.[0]?.id;
-    expect(itemId).toBeDefined();
     useDraftStore.getState().setThreadDraft(THREAD_ID, "Parked real draft");
-    queue.startEditing(THREAD_ID, itemId ?? "");
+    queue.startEditing(THREAD_ID, {
+      id: "fq-1",
+      prompt: "Queued followup",
+      richPromptJson: null,
+      references: [],
+      skills: [],
+      attachments: [],
+      createdAt: 1,
+      updatedAt: 1,
+    });
     queue.updateEditingDraft(THREAD_ID, "", null);
     const editScope = followupEditAttachmentScope(THREAD_ID);
     useComposerAttachmentStore.setState({
@@ -395,6 +410,7 @@ describe("Edit & resend draft safety, references, and attachments", () => {
     expect(
       useFollowupQueueStore.getState().editingByThread[THREAD_ID],
     ).toBeUndefined();
+    expect(editingFlags).toEqual([false]);
     expect(
       useComposerAttachmentStore.getState().scopes[editScope] ?? [],
     ).toHaveLength(0);

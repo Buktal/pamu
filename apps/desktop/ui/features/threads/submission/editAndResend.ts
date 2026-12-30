@@ -116,7 +116,7 @@ export async function applyEditAndResendToComposer(
   // Cancel any active queued follow-up edit session first so its isolated edit scope is torn down
   // and the historical turn replaces the parked thread draft cleanly instead of the edit buffer.
   if (useFollowupQueueStore.getState().editingByThread[threadId]) {
-    finishQueuedFollowupEditInComposer({
+    await finishQueuedFollowupEditInComposer({
       threadId,
       mode: "cancel",
       editorHandle,

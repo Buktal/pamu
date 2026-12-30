@@ -189,7 +189,9 @@ export function RestorePreviewFileRow({
   onInlineDiffModeChange,
   onRetryInlineDiff,
 }: RestorePreviewFileRowProps) {
-  const unavailable = file.classification === "unavailable";
+  const nonSelectable =
+    file.classification === "unavailable" ||
+    file.classification === "already_at_baseline";
   const conflict = isConflictClassification(file.classification);
   const diffCacheKey = buildInlineDiffCacheKey(
     scope,
@@ -207,15 +209,15 @@ export function RestorePreviewFileRow({
       <div
         className={cn(
           "flex min-w-0 items-start gap-2.5 px-3 py-2 transition-colors",
-          !unavailable && "hover:bg-hover",
+          !nonSelectable && "hover:bg-hover",
           expanded && "bg-hover",
         )}
       >
         <div className="pt-0.5">
           <AppCheckbox
             data-testid={`checkpoint-restore-checkbox-${file.path}`}
-            checked={unavailable ? false : checked}
-            disabled={unavailable || submitting}
+            checked={nonSelectable ? false : checked}
+            disabled={nonSelectable || submitting}
             aria-label={file.path}
             onCheckedChange={() => onToggleFile(file.path)}
           />
@@ -225,12 +227,12 @@ export function RestorePreviewFileRow({
           file={file}
           expanded={expanded}
           conflict={conflict}
-          unavailable={unavailable}
+          unavailable={nonSelectable}
           onToggleExpandedDiff={onToggleExpandedDiff}
         />
       </div>
 
-      {expanded && !unavailable && (
+      {expanded && !nonSelectable && (
         <CheckpointRestoreInlineDiff
           file={file}
           mode={inlineDiffMode}

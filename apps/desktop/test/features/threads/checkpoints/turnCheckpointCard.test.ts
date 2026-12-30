@@ -68,6 +68,7 @@ function makeCheckpoint(
     deletionCount: 3,
     filesTruncated: false,
     headChanged: false,
+    concurrentSiblingTurn: false,
     errorCode: null,
     errorMessage: null,
     restoredAt: null,
@@ -240,10 +241,29 @@ describe("TurnCheckpointCard", () => {
       'data-testid="turn-checkpoint-status-badge"',
     );
     expect(restoredHtml).toContain("已恢复");
-    expect(restoredHtml).toContain('data-disabled-reason="already_restored"');
+    expect(restoredHtml).not.toContain(
+      'data-disabled-reason="already_restored"',
+    );
     expect(
       extractButtonTag(restoredHtml, "turn-checkpoint-restore-button"),
-    ).toContain('disabled=""');
+    ).not.toContain('disabled=""');
+
+    const concurrentHtml = await renderInLocale(
+      "en-US",
+      createElement(TurnCheckpointCard, {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        turnStatus: "completed",
+        defaultOpen: true,
+        checkpoint: makeCheckpoint({ concurrentSiblingTurn: true }),
+      }),
+    );
+    expect(concurrentHtml).toContain(
+      'data-testid="turn-checkpoint-concurrent-badge"',
+    );
+    expect(concurrentHtml).toContain(
+      'data-testid="turn-checkpoint-concurrent-notice"',
+    );
 
     const partialHtml = await renderInLocale(
       "zh-CN",

@@ -1,7 +1,7 @@
 /**
  * Frontend unit & static-render tests for managed turn attachments:
- * image-before-file sorting, >= 15 KiB oversized paste conversion, concurrency-2 staging,
- * mid-flight cancellation, failure retry, 8-file / 50 MiB guards, provider inline-cap warnings,
+ * image-before-file sorting, >= 32 KiB oversized paste conversion, concurrency-2 staging,
+ * mid-flight cancellation, failure retry, 32-file / 50 MiB guards, provider inline-cap warnings,
  * OS drag-drop & picker parity, AttachmentStrip, ComposerDropOverlay, and UserMessageRow rendering.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -74,17 +74,23 @@ describe("attachmentModel sorting, thresholds, limits, and provider warnings", (
     ]);
   });
 
-  test("triggers auto-attachment conversion at exact 15 KiB UTF-8 threshold (including CJK)", () => {
+  test("triggers auto-attachment conversion at exact 32 KiB UTF-8 threshold (including CJK)", () => {
     const below = "a".repeat(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES - 1);
     const exact = "a".repeat(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES);
-    // Each CJK character is 3 UTF-8 bytes; 5120 chars = 15,360 bytes = 15 KiB.
-    const exactCjk = "汉".repeat(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES / 3);
+    // Each CJK character is 3 UTF-8 bytes.
+    const belowCjk = "汉".repeat(
+      Math.floor((OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES - 1) / 3),
+    );
+    const exactCjk = "汉".repeat(
+      Math.ceil(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES / 3),
+    );
     expect(shouldConvertPastedTextToAttachment(below)).toBe(false);
+    expect(shouldConvertPastedTextToAttachment(belowCjk)).toBe(false);
     expect(shouldConvertPastedTextToAttachment(exact)).toBe(true);
     expect(shouldConvertPastedTextToAttachment(exactCjk)).toBe(true);
   });
 
-  test("enforces exact 8-file and 50 MiB submission guard boundaries", () => {
+  test("enforces exact 32-file and 50 MiB submission guard boundaries", () => {
     const makeReady = (
       id: string,
       sizeBytes: number,
@@ -102,17 +108,21 @@ describe("attachmentModel sorting, thresholds, limits, and provider warnings", (
       order: 1,
     });
 
-    // Exact 8 items and exact 50 MiB pass.
-    const eightExact = Array.from({ length: MAX_TURN_ATTACHMENTS }, (_, i) =>
-      makeReady(`f-${i}`, i === 0 ? MAX_TURN_ATTACHMENTS_TOTAL_BYTES : 0),
+    // Exact 32 items and exact 50 MiB pass.
+    const thirtyTwoExact = Array.from(
+      { length: MAX_TURN_ATTACHMENTS },
+      (_, i) =>
+        makeReady(`f-${i}`, i === 0 ? MAX_TURN_ATTACHMENTS_TOTAL_BYTES : 0),
     );
-    expect(evaluateAttachmentSubmissionGuard(eightExact).canSubmit).toBe(true);
+    expect(evaluateAttachmentSubmissionGuard(thirtyTwoExact).canSubmit).toBe(
+      true,
+    );
 
-    // 9 items fail count guard.
-    const nine = [...eightExact, makeReady("f-9", 10)];
-    const nineGuard = evaluateAttachmentSubmissionGuard(nine);
-    expect(nineGuard.canSubmit).toBe(false);
-    expect(nineGuard.exceedsCount).toBe(true);
+    // 33 items fail count guard.
+    const thirtyThree = [...thirtyTwoExact, makeReady("f-33", 10)];
+    const thirtyThreeGuard = evaluateAttachmentSubmissionGuard(thirtyThree);
+    expect(thirtyThreeGuard.canSubmit).toBe(false);
+    expect(thirtyThreeGuard.exceedsCount).toBe(true);
 
     // 50 MiB + 1 byte fails size guard.
     const overSize = [makeReady("big", MAX_TURN_ATTACHMENTS_TOTAL_BYTES + 1)];
@@ -275,7 +285,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
     expect(toTurnAttachmentMetas(afterRetry).length).toBe(3);
   });
 
-  test("converts >= 15 KiB pasted text to .txt attachment, rejects >8 files, and supports Home-to-Thread handoff", async () => {
+  test("converts >= 32 KiB pasted text to .txt attachment, rejects >32 files, and supports Home-to-Thread handoff", async () => {
     installTestTransports({
       agent: {
         stageAttachment: async ({ input, stagingId }) => ({
@@ -288,7 +298,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
             input.kind === "inlineBytes"
               ? (input.mimeType ?? "text/plain")
               : "text/plain",
-          sizeBytes: 16_384,
+          sizeBytes: 39_000,
           source: input.source ?? "picker",
           thumbnailDataUrl: null,
         }),
@@ -296,7 +306,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
       },
     });
 
-    const bigText = "line-of-logs\n".repeat(1500);
+    const bigText = "line-of-logs\n".repeat(3000);
     expect(shouldConvertPastedTextToAttachment(bigText)).toBe(true);
 
     useComposerAttachmentStore
@@ -311,10 +321,13 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
     expect(homeItems[0].status).toBe("ready");
     expect(homeItems[0].source).toBe("oversized_text");
 
-    // Enqueuing 8 more paths fills up to 8 total and reports count limit exceeded.
+    // Enqueuing 32 more paths fills up to 32 total and reports count limit exceeded.
     useComposerAttachmentStore.getState().enqueueLocalPaths(
       HOME_ATTACHMENT_SCOPE,
-      Array.from({ length: 8 }, (_, i) => `/tmp/extra-${i}.txt`),
+      Array.from(
+        { length: MAX_TURN_ATTACHMENTS },
+        (_, i) => `/tmp/extra-${i}.txt`,
+      ),
       "drop",
     );
     await flushAsync();
@@ -770,5 +783,78 @@ describe("AttachmentStrip, ComposerDropOverlay, and UserMessageRow rendering", (
     expect(fileIdx).toBeGreaterThan(imgIdx);
     expect(html).toContain("crash.log");
     expect(html).toContain("Please inspect these");
+  });
+
+  test("expands ready oversized_text attachments within 128 KiB back into text and rejects larger payloads", async () => {
+    const { expandOversizedTextAttachmentInScope } = await import(
+      "@/features/threads/composer-attachments/useComposerAttachments"
+    );
+    const { MAX_INLINE_EXPAND_TEXT_BYTES } = await import("@pamu/contracts");
+    const inserted: string[] = [];
+    const removed: string[] = [];
+    const editorRef = {
+      current: {
+        insertText: (text: string) => inserted.push(text),
+      },
+    } as never;
+    const scopeKey = "t-expand";
+    const smallText = "x".repeat(128);
+    const tooLargeText = "y".repeat(MAX_INLINE_EXPAND_TEXT_BYTES + 1);
+    useComposerAttachmentStore.getState().replaceScopeItems(scopeKey, [
+      {
+        id: "ov-small",
+        stagedId: "st-small",
+        fileName: "paste-small.txt",
+        mimeType: "text/plain",
+        sizeBytes: smallText.length,
+        source: "oversized_text",
+        status: "ready",
+        error: null,
+        thumbnailDataUrl: null,
+        retryInput: {
+          kind: "text",
+          text: smallText,
+          fileName: "paste-small.txt",
+          source: "oversized_text",
+        },
+        order: 1,
+      },
+      {
+        id: "ov-large",
+        stagedId: "st-large",
+        fileName: "paste-large.txt",
+        mimeType: "text/plain",
+        sizeBytes: tooLargeText.length,
+        source: "oversized_text",
+        status: "ready",
+        error: null,
+        thumbnailDataUrl: null,
+        retryInput: {
+          kind: "text",
+          text: tooLargeText,
+          fileName: "paste-large.txt",
+          source: "oversized_text",
+        },
+        order: 2,
+      },
+    ]);
+
+    expandOversizedTextAttachmentInScope(
+      scopeKey,
+      "ov-large",
+      editorRef,
+      (_scope, id) => removed.push(id),
+    );
+    expect(inserted).toEqual([]);
+    expect(removed).toEqual([]);
+
+    expandOversizedTextAttachmentInScope(
+      scopeKey,
+      "ov-small",
+      editorRef,
+      (_scope, id) => removed.push(id),
+    );
+    expect(inserted).toEqual([smallText]);
+    expect(removed).toEqual(["ov-small"]);
   });
 });

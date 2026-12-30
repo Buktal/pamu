@@ -8,6 +8,7 @@ import type {
   ForkThreadResult,
   ForkThreadTarget,
   Thread,
+  Workspace,
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import { forkThread } from "@/agent/client";
@@ -16,6 +17,7 @@ import {
   appToast,
   THREADS_QUERY_KEY,
   useNavigationStore,
+  useWorkbenchSyncStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
 
@@ -67,6 +69,27 @@ export async function executeForkThread(
     useNavigationStore
       .getState()
       .selectThread(result.thread.id, result.thread.workspaceId);
+
+    if (
+      result.thread.workspaceId &&
+      result.createdWorktree &&
+      result.worktreeBootstrap &&
+      result.thread.worktreePath
+    ) {
+      const workspaceId = result.thread.workspaceId;
+      const workspaces =
+        queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
+      const workspaceName =
+        workspaces?.find((ws) => ws.id === workspaceId)?.name ??
+        result.thread.workspace.split(/[\\/]/).filter(Boolean).pop() ??
+        workspaceId;
+      useWorkbenchSyncStore.getState().requestWorktreeBootstrap({
+        workspaceId,
+        workspaceName,
+        worktreePath: result.thread.worktreePath,
+        bootstrap: result.worktreeBootstrap,
+      });
+    }
 
     return result;
   } catch (error) {

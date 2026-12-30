@@ -646,6 +646,10 @@ describe("provider switch & transparent handoff UI", () => {
       olderCursor: null,
       totalTurnCount: 0,
       hasMoreHistory: false,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
     };
 
     const instanceCaps: Record<string, ProviderCapabilities> = {

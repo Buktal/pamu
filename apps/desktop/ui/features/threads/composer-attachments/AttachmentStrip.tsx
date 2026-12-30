@@ -8,6 +8,7 @@ import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
+  FileText,
   Image as ImageIcon,
   Info,
   RotateCcw,
@@ -45,6 +46,7 @@ interface AttachmentStripProps {
   providerLabel: string;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
+  onExpandToText?: (id: string) => void;
   onDismissError: () => void;
 }
 
@@ -53,10 +55,12 @@ function AttachmentCard({
   item,
   onRemove,
   onRetry,
+  onExpandToText,
 }: {
   item: ComposerAttachmentItem;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
+  onExpandToText?: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
@@ -217,6 +221,32 @@ function AttachmentCard({
           </>
         )}
 
+        {item.source === "oversized_text" &&
+          !isPending &&
+          !isFailed &&
+          onExpandToText && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Pressable
+                    type="button"
+                    data-testid={`attachment-expand-${item.id}`}
+                    aria-label={t("attachments.expandToTextAction")}
+                    onClick={() => onExpandToText(item.id)}
+                    className="relative flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                }
+              >
+                <FileText className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="top">
+                <span className="text-sm">
+                  {t("attachments.expandToTextAction")}
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
+          )}
+
         {isFailed && (
           <Tooltip>
             <TooltipTrigger
@@ -284,6 +314,7 @@ export function AttachmentStrip({
   providerLabel,
   onRemove,
   onRetry,
+  onExpandToText,
   onDismissError,
 }: AttachmentStripProps) {
   const { t } = useTranslation();
@@ -304,6 +335,7 @@ export function AttachmentStrip({
               item={item}
               onRemove={onRemove}
               onRetry={onRetry}
+              onExpandToText={onExpandToText}
             />
           ))}
         </div>

@@ -452,3 +452,48 @@ describe("shouldEscapeTriggerStop", () => {
     );
   });
 });
+
+describe("InteractionDock compact layout", () => {
+  test("uses compact padding when mounted inside right-pane SideChat", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const { InteractionDock } = await import(
+      "@/features/threads/interactions/InteractionDock"
+    );
+    const req = {
+      id: "req-compact-1",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      title: "Run check",
+      detail: "echo ok",
+      options: [{ id: "allow", label: "Allow", description: null }],
+    };
+    const compactHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(InteractionDock, {
+          threadId: "side-1",
+          requests: [req],
+          snapshotHydrated: true,
+          compact: true,
+        }),
+      ),
+    );
+    const defaultHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(InteractionDock, {
+          threadId: "main-1",
+          requests: [req],
+          snapshotHydrated: true,
+        }),
+      ),
+    );
+    expect(compactHtml).toContain("px-2.5 pb-2.5");
+    expect(defaultHtml).toContain("px-6 pb-4");
+  });
+});

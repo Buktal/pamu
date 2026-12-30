@@ -96,6 +96,13 @@ function makeFullPreview(
       reason: "modified_on_disk",
     }),
     makeFile({
+      path: "src/at-baseline.ts",
+      kind: "modified",
+      classification: "already_at_baseline",
+      defaultSelected: false,
+      reason: null,
+    }),
+    makeFile({
       path: "sub/module",
       kind: "modified",
       classification: "unavailable",
@@ -190,6 +197,9 @@ describe("CheckpointRestoreDialogBody", () => {
     expect(zhHtml).toContain('data-testid="checkpoint-restore-group-safe"');
     expect(zhHtml).toContain(
       'data-testid="checkpoint-restore-group-conflicts"',
+    );
+    expect(zhHtml).toContain(
+      'data-testid="checkpoint-restore-group-unchanged"',
     );
     expect(zhHtml).toContain(
       'data-testid="checkpoint-restore-group-unavailable"',
@@ -402,6 +412,7 @@ describe("CheckpointRestoreDialogBody", () => {
         deletionCount: 0,
         filesTruncated: false,
         headChanged: false,
+        concurrentSiblingTurn: false,
         errorCode: null,
         errorMessage: null,
         restoredAt: null,

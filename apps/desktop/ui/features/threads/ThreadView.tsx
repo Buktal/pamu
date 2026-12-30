@@ -596,7 +596,6 @@ export function ThreadView(props: ThreadViewProps) {
     workspaceId: workspace?.id ?? thread.workspaceId ?? null,
     worktreePath: thread.worktreePath ?? null,
     turns,
-    snapshotHydrated: snapshot !== null,
     activeTurnRunning: actions.activity.activeTurnRunning,
     canInterrupt: actions.activity.canInterrupt,
     isArchived: summary.isArchived,
@@ -606,8 +605,6 @@ export function ThreadView(props: ThreadViewProps) {
     hasUnsentDraft: session.hasUnsentDraft,
     composerEditorRef,
     onCompact: actions.handleCompact,
-    onInterrupt: actions.handleInterrupt,
-    onSendDirectPrompt: actions.handleSendDirectPrompt,
   });
   const streamError =
     projectionState.projection?.status === "error"

@@ -121,7 +121,7 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
     expect(clampGlobalSeedPermissionMode("read_only")).toBe("read_only");
   });
 
-  test("persistTurnExecutionDefaults skips writing full_access onto global provider defaults", async () => {
+  test("persistTurnExecutionDefaults clamps full_access to ask on global provider defaults", async () => {
     const prev = useSettingsStore.getState().settings;
     const seenPatches: unknown[] = [];
     installTestTransports({
@@ -139,7 +139,7 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
       settings: applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
         providerDefaults: {
           instanceId: "codex",
-          lastPermissionMode: "auto_edit",
+          lastPermissionMode: "read_only",
         },
       }),
     });
@@ -154,6 +154,7 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
         {
           providerDefaults: {
             instanceId: "codex",
+            lastPermissionMode: "ask",
             lastModelId: "gpt-5.4",
             lastReasoningEffort: "high",
           },
@@ -161,7 +162,7 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
       ]);
       const codex =
         useSettingsStore.getState().settings.providerInstances.codex;
-      expect(codex?.lastPermissionMode).toBe("auto_edit");
+      expect(codex?.lastPermissionMode).toBe("ask");
       expect(codex?.lastModelId).toBe("gpt-5.4");
       expect(codex?.lastReasoningEffort).toBe("high");
     } finally {
@@ -219,6 +220,10 @@ describe("starting turn status, projection, and per-thread permission isolation"
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 0,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
     };
 
     const metaUpdated = applyStreamMessage(initial, {
@@ -318,8 +323,12 @@ describe("starting turn status, projection, and per-thread permission isolation"
             olderCursor: null,
             hasMoreHistory: false,
             totalTurnCount: 0,
+            compactionStarting: false,
+            queuedFollowups: [],
+            followupPauseReason: null,
+            pendingImmediateFollowupId: null,
           });
-          return thread;
+          return { thread, worktreeBootstrap: null };
         },
         setThreadExecutionSettings: async ({ threadId, permissionMode }) => {
           const snap = snapshots.get(threadId);
@@ -369,12 +378,12 @@ describe("starting turn status, projection, and per-thread permission isolation"
       executablePath: null,
       serverUrl: null,
     };
-    const threadA = await createThread({
+    const { thread: threadA } = await createThread({
       workspace: "/repo",
       provider,
       permissionMode: "read_only",
     });
-    const threadB = await createThread({
+    const { thread: threadB } = await createThread({
       workspace: "/repo",
       provider,
       permissionMode: "read_only",
@@ -454,5 +463,105 @@ describe("PermissionModeSelector rendering", () => {
       cyclePermissionMode("auto_edit", false, [], (mode) => changes.push(mode)),
     ).toBe(true);
     expect(changes).toEqual(["full_access", "full_access"]);
+  });
+
+  test("keeps permission selector enabled while an active turn is streaming", async () => {
+    const { ThreadComposerArea } = await import(
+      "@/features/threads/ThreadComposerArea"
+    );
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ThreadComposerArea, {
+          thread: {
+            id: "t-stream-perm",
+            workspaceId: "ws-1",
+            workspace: "/repo",
+            worktreePath: null,
+            worktreeBranch: null,
+            executionRootAvailable: true,
+            provider: {
+              provider: "claude",
+              instanceId: "claude",
+              executablePath: null,
+              serverUrl: null,
+            },
+            instanceId: "claude",
+            instanceDisplayName: "Claude",
+            instanceAccentColor: null,
+            instanceDeleted: false,
+            title: "Streaming",
+            isTitleLocked: false,
+            nativeSessionId: null,
+            forkedFromThreadId: null,
+            forkedFromTurnId: null,
+            forkedFromTurnOrdinal: null,
+            importSourceProviderId: null,
+            isImportHistoryTruncated: false,
+            importedAt: null,
+            contextUsage: null,
+            isContextUsagePending: false,
+            permissionMode: "ask",
+            modelId: null,
+            reasoningEffort: null,
+            pinnedAt: null,
+            archivedAt: null,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          workspace: { path: "/repo" },
+          provider: { label: "Claude" },
+          activity: {
+            phase: "streaming",
+            composerMode: "interactive",
+            activeTurnRunning: true,
+            activeTurnStopping: false,
+            activeTurnInterruptible: true,
+            composerEditable: true,
+            composerPlusDisabled: false,
+            attachmentsDisabled: false,
+            canAcceptTurnSubmission: true,
+            canInterrupt: true,
+            isStopping: false,
+            sendDisabled: true,
+            showInteractionDock: false,
+            showRecoveryBanner: false,
+            canConfirmRecovery: false,
+            canRetryLatestFailedTurn: false,
+            retryDisabled: true,
+            isArchived: false,
+            isInstanceDeleted: false,
+          },
+          draftState: {
+            draft: "",
+            truncated: false,
+            sendError: null,
+            onChange: () => {},
+            onDismissTruncated: () => {},
+            onDismissSendError: () => {},
+          },
+          execution: {
+            exitSettling: false,
+            isSubmitting: false,
+            permissionModeUpdating: false,
+            onPermissionModeChange: () => {},
+            onInterrupt: () => {},
+            onSend: () => {},
+          },
+          lifecycle: {
+            canRestoreArchived: false,
+            isRestoringArchive: false,
+            onRestoreArchived: () => {},
+          },
+        }),
+      ),
+    );
+    expect(html).toContain('data-testid="permission-mode-trigger"');
+    expect(html).not.toMatch(
+      /<button[^>]*data-testid="permission-mode-trigger"[^>]*disabled=""|<button[^>]*disabled=""[^>]*data-testid="permission-mode-trigger"/,
+    );
   });
 });

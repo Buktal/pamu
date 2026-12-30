@@ -8,6 +8,7 @@ import type {
   PermissionMode,
   ProviderCapabilities,
   Thread,
+  ThreadSnapshot,
 } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -27,9 +28,13 @@ import {
   type ComposerEditorHandle,
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer";
+import { toTurnAttachmentMetas } from "@/features/threads/composer-attachments/attachmentModel";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useComposerAttachments } from "@/features/threads/composer-attachments/useComposerAttachments";
 import {
   readComposerSubmissionSnapshot,
   submitComposerTurn,
+  submitRetryTurn,
   type TurnSubmitGuard,
   threadSubmitRegistry,
 } from "@/features/threads/submission";
@@ -47,6 +52,7 @@ import {
   type ComposerRichDraftPayload,
   hasRichDraftTokens,
   type SideChatSidePaneTab,
+  useDraftStore,
   useLayoutStore,
   useSelectionQuoteStore,
 } from "@/state";
@@ -94,7 +100,7 @@ async function ensureSideChatChildThread(params: {
   if (params.tab.childThreadId) {
     return { threadId: params.tab.childThreadId, createdNew: false };
   }
-  const created = await createThread({
+  const { thread: created } = await createThread({
     workspace: params.parentThread.workspace,
     worktreePath: params.parentThread.worktreePath,
     worktreeBranch: params.parentThread.worktreeBranch,
@@ -105,8 +111,11 @@ async function ensureSideChatChildThread(params: {
     reasoningEffort: params.reasoningEffort,
     sideChatParentThreadId: params.parentThread.id,
   });
-  // Migrate draft quotes into the child scope before binding so failed sends retain them there.
+  // Migrate draft quotes and staged attachments into the child scope before binding so failed sends retain them.
   useSelectionQuoteStore.getState().moveQuotes(params.quoteScopeId, created.id);
+  useComposerAttachmentStore
+    .getState()
+    .handoffScope(params.quoteScopeId, created.id);
   threadSubmitRegistry.clear(params.tab.tabId);
   const nextTitle = formatSideChatTabTitle(
     params.titleHint,
@@ -136,7 +145,7 @@ async function runSideChatSubmission(params: {
   setSubmitting: (submitting: boolean) => void;
   setSendError: (error: string | null) => void;
   onCreatedThread: () => void;
-  onSent: () => void;
+  onSent: (resolvedThreadId: string) => void;
 }): Promise<void> {
   const currentSnapshot = readComposerSubmissionSnapshot({
     editorHandle: params.editor,
@@ -167,7 +176,12 @@ async function runSideChatSubmission(params: {
       reasoningEffort: params.reasoningEffort,
     },
     readSnapshot: () => currentSnapshot,
-    readReadyAttachments: () => [],
+    readReadyAttachments: () => {
+      const targetId = params.tab.childThreadId ?? params.quoteScopeId;
+      const items =
+        useComposerAttachmentStore.getState().scopes[targetId] ?? [];
+      return toTurnAttachmentMetas(items);
+    },
     applyReferenceValidations: (validations) =>
       params.editor?.applyReferenceValidations(validations) ?? 0,
     resolveTargetThreadId: async () => {
@@ -186,10 +200,21 @@ async function runSideChatSubmission(params: {
     },
     onSubmittingChange: params.setSubmitting,
     onBeforeSend: () => params.setSendError(null),
-    onSuccess: () => {
-      params.onSent();
+    onSuccess: (resolvedThreadId) => {
+      params.onSent(resolvedThreadId);
     },
-    onFailure: (message) => params.setSendError(message),
+    onFailure: (message, context) => {
+      if (context.threadId && !params.tab.childThreadId) {
+        useDraftStore
+          .getState()
+          .setThreadDraft(
+            context.threadId,
+            currentSnapshot.prompt,
+            currentSnapshot.richDraft,
+          );
+      }
+      params.setSendError(message);
+    },
     fallbackError: params.fallbackError,
   });
 }
@@ -259,22 +284,134 @@ function useSideChatTabControls(params: UseSideChatActionsParams) {
   return { handleInterrupt, handleSelectHistory, handleNewSideChat };
 }
 
-// Manages draft text, idempotent submission through `submitComposerTurn`, and tab history actions.
-function useSideChatActions(params: UseSideChatActionsParams) {
+// Hydrates/persists side-chat drafts in SQLite for bound child threads and keeps local state for unsent tabs.
+function useSideChatDraftState(childThreadId: string | null) {
+  const [localDraft, setLocalDraft] = useState("");
+  const [localRichDraft, setLocalRichDraft] =
+    useState<ComposerRichDraftPayload | null>(null);
+  const persistedDraft = useDraftStore((state) =>
+    childThreadId ? (state.threadDrafts[childThreadId] ?? "") : "",
+  );
+  const persistedRichDraft = useDraftStore((state) =>
+    childThreadId ? (state.threadRichDrafts[childThreadId] ?? null) : null,
+  );
+
+  useEffect(() => {
+    if (!childThreadId) return;
+    void useDraftStore.getState().hydrateThreadDraft(childThreadId);
+    return () => {
+      void useDraftStore.getState().flushThreadDraft(childThreadId);
+    };
+  }, [childThreadId]);
+
+  const draft = childThreadId ? persistedDraft : localDraft;
+  const richDraft = childThreadId ? persistedRichDraft : localRichDraft;
+  const updateDraft = useCallback(
+    (nextText: string, nextRich: ComposerRichDraftPayload | null) => {
+      if (childThreadId) {
+        useDraftStore
+          .getState()
+          .setThreadDraft(childThreadId, nextText, nextRich);
+      } else {
+        setLocalDraft(nextText);
+        setLocalRichDraft(nextRich);
+      }
+    },
+    [childThreadId],
+  );
+  const clearDraft = useCallback((resolvedThreadId: string) => {
+    setLocalDraft("");
+    setLocalRichDraft(null);
+    useDraftStore.getState().setThreadDraft(resolvedThreadId, "", null);
+  }, []);
+
+  return { draft, richDraft, updateDraft, clearDraft };
+}
+
+// Retries one failed side-chat turn without mutating global provider execution presets.
+function runSideChatRetry(params: {
+  actions: UseSideChatActionsParams;
+  turnId: string;
+  prompt: string;
+  guard: TurnSubmitGuard;
+  submitting: boolean;
+  setSubmitting: (submitting: boolean) => void;
+  setSendError: (error: string | null) => void;
+  fallbackError: string;
+}): void {
+  const { actions } = params;
+  if (!actions.tab.childThreadId || !actions.parentThread) return;
+  void submitRetryTurn({
+    canRetry: !params.submitting && actions.activeTurnId === null,
+    guard: params.guard,
+    threadId: actions.tab.childThreadId,
+    failedTurnId: params.turnId,
+    failedPrompt: params.prompt,
+    execution: {
+      instanceId:
+        actions.parentThread.instanceId ??
+        actions.parentThread.provider.provider,
+      permissionMode: actions.permissionMode,
+      modelId: actions.modelId,
+      reasoningEffort: actions.reasoningEffort,
+    },
+    persistExecutionDefaults: false,
+    pendingRecoveryTurnId: null,
+    onSubmittingChange: params.setSubmitting,
+    onBeforeSend: () => params.setSendError(null),
+    onLatchRetriedTurn: () => {},
+    onDismissRecovery: () => {},
+    onFailure: (message) => params.setSendError(message),
+    fallbackError: params.fallbackError,
+  });
+}
+
+// Clears persisted draft text, attachment scope, and mounted editor after a side-chat turn dispatches.
+function clearSentSideChatDraft(
+  resolvedThreadId: string,
+  editorRef: React.RefObject<ComposerEditorHandle | null>,
+  clearDraft: (threadId: string) => void,
+): void {
+  clearDraft(resolvedThreadId);
+  useComposerAttachmentStore
+    .getState()
+    .clearScope(resolvedThreadId, { cancelRemote: false });
+  editorRef.current?.clear();
+}
+
+// Returns whether the side-chat composer carries submittable content and valid attachments.
+function canSubmitSideChatPayload(
+  draft: string,
+  richDraft: ComposerRichDraftPayload | null,
+  quotesLength: number,
+  attachmentState: { hasReady: boolean; canSubmit: boolean },
+): boolean {
+  return (
+    attachmentState.canSubmit &&
+    (draft.trim().length > 0 ||
+      hasRichDraftTokens(richDraft) ||
+      quotesLength > 0 ||
+      attachmentState.hasReady)
+  );
+}
+
+// Manages draft text, idempotent submission through `submitComposerTurn`, retry, and tab history actions.
+function useSideChatActions(
+  params: UseSideChatActionsParams,
+  editorRef: React.RefObject<ComposerEditorHandle | null>,
+  attachmentState: { hasReady: boolean; canSubmit: boolean },
+) {
   const { t } = useTranslation();
-  const editorRef = useRef<ComposerEditorHandle | null>(null);
   const submitGuard = threadSubmitRegistry.get(params.quoteScopeId);
-  const [draft, setDraft] = useState("");
-  const [richDraft, setRichDraft] = useState<ComposerRichDraftPayload | null>(
-    null,
+  const { draft, richDraft, updateDraft, clearDraft } = useSideChatDraftState(
+    params.tab.childThreadId,
   );
   const [sendError, setSendError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleDraftChange = useCallback(
     (change: ComposerEditorChange) => {
-      setDraft(change.text);
-      setRichDraft(toSideChatRichDraft(change));
+      updateDraft(change.text, toSideChatRichDraft(change));
       const pendingQuotes =
         useSelectionQuoteStore.getState().quotesByScope[params.quoteScopeId] ??
         [];
@@ -282,7 +419,7 @@ function useSideChatActions(params: UseSideChatActionsParams) {
         serializePromptWithQuotes(change.text, pendingQuotes),
       );
     },
-    [params.quoteScopeId, submitGuard],
+    [params.quoteScopeId, submitGuard, updateDraft],
   );
   const handleRemoveQuote = useCallback(
     (quoteId: string) =>
@@ -304,7 +441,10 @@ function useSideChatActions(params: UseSideChatActionsParams) {
       richDraft,
       editor: editorRef.current,
       guard: submitGuard,
-      canSubmit: !submitting && params.activeTurnId === null,
+      canSubmit:
+        !submitting &&
+        params.activeTurnId === null &&
+        attachmentState.canSubmit,
       permissionMode: params.permissionMode,
       modelId: params.modelId,
       reasoningEffort: params.reasoningEffort,
@@ -313,14 +453,13 @@ function useSideChatActions(params: UseSideChatActionsParams) {
       setSubmitting,
       setSendError,
       onCreatedThread: params.onCreatedThread,
-      onSent: () => {
-        setDraft("");
-        setRichDraft(null);
-        editorRef.current?.clear();
-      },
+      onSent: (id) => clearSentSideChatDraft(id, editorRef, clearDraft),
     });
   }, [
+    attachmentState.canSubmit,
+    clearDraft,
     draft,
+    editorRef,
     params.activeTurnId,
     params.modelId,
     params.onCreatedThread,
@@ -334,22 +473,40 @@ function useSideChatActions(params: UseSideChatActionsParams) {
     submitting,
     t,
   ]);
+  const handleRetryTurn = useCallback(
+    (turnId: string, prompt: string) =>
+      runSideChatRetry({
+        actions: params,
+        turnId,
+        prompt,
+        guard: submitGuard,
+        submitting,
+        setSubmitting,
+        setSendError,
+        fallbackError: t("errors.sendTurnFailed"),
+      }),
+    [params, submitGuard, submitting, t],
+  );
   const tabControls = useSideChatTabControls(params);
 
+  const canSubmitPayload = canSubmitSideChatPayload(
+    draft,
+    richDraft,
+    params.quotes.length,
+    attachmentState,
+  );
   return {
     editorRef,
     draft,
     richDraft,
-    canSubmitPayload:
-      draft.trim().length > 0 ||
-      hasRichDraftTokens(richDraft) ||
-      params.quotes.length > 0,
+    canSubmitPayload,
     sendError,
     setSendError,
     submitting,
     handleDraftChange,
     handleRemoveQuote,
     handleSend,
+    handleRetryTurn,
     ...tabControls,
   };
 }
@@ -444,6 +601,76 @@ function useSideChatExecutionSettings(params: {
   return { modelId, reasoningEffort, handleExecutionSettingsChange };
 }
 
+// Resolves effective capabilities for a side chat from child/parent snapshots and instance maps.
+function resolveSideChatCapabilities(
+  parentThread: Thread | null,
+  snapshot: ThreadSnapshot | null,
+  parentSnapshot: ThreadSnapshot | null,
+  providerCapabilitiesByInstance:
+    | Readonly<Record<string, ProviderCapabilities | undefined>>
+    | undefined,
+  driverCapabilitiesMap: Readonly<Record<string, ProviderCapabilities>>,
+): ProviderCapabilities | null {
+  if (!parentThread) return null;
+  const definedInstanceCaps: Record<string, ProviderCapabilities> = {};
+  if (providerCapabilitiesByInstance) {
+    for (const [id, caps] of Object.entries(providerCapabilitiesByInstance)) {
+      if (caps) definedInstanceCaps[id] = caps;
+    }
+  }
+  const capabilitySnapshot = snapshot?.capabilities
+    ? snapshot
+    : (parentSnapshot ?? snapshot);
+  return resolveThreadComposerCapabilities(
+    parentThread,
+    capabilitySnapshot,
+    null,
+    definedInstanceCaps,
+    driverCapabilitiesMap,
+  );
+}
+
+// Binds side-chat attachment staging and paste handling to the active tab or child thread scope.
+function useSideChatAttachments(
+  scopeKey: string,
+  parentThread: Thread | null,
+  capabilities: ProviderCapabilities | null,
+  editorRef: React.RefObject<ComposerEditorHandle | null>,
+) {
+  return useComposerAttachments({
+    scopeKey,
+    providerId: parentThread?.provider.provider ?? "",
+    capabilities,
+    workspacePath: parentThread
+      ? (parentThread.worktreePath ?? parentThread.workspace)
+      : null,
+    workspaceId: parentThread?.workspaceId ?? null,
+    worktreePath: parentThread?.worktreePath ?? null,
+    editorRef,
+    disabled: !parentThread,
+  });
+}
+
+// Derives timeline rows and the active turn from the current side-chat snapshot.
+function useSideChatDerivedState(snapshot: ThreadSnapshot | null) {
+  const rows = useMemo(
+    () =>
+      snapshot
+        ? buildTimelineRows(
+            snapshot.turns,
+            snapshot.requests[0]?.turnId ?? null,
+          )
+        : [],
+    [snapshot],
+  );
+  const activeTurn = useMemo(
+    () =>
+      snapshot?.turns.find((turn) => isTurnStatusActive(turn.status)) ?? null,
+    [snapshot],
+  );
+  return { rows, activeTurn };
+}
+
 // Coordinates one draft or persisted side-chat session bound to `tab`.
 export function useSideChatSession(
   tab: SideChatSidePaneTab,
@@ -488,60 +715,53 @@ export function useSideChatSession(
       .retainThreadLease(tab.childThreadId);
   }, [tab.childThreadId]);
 
-  const resolvedCapabilities = useMemo(() => {
-    if (!parentThread) return null;
-    const definedInstanceCaps: Record<string, ProviderCapabilities> = {};
-    if (providerCapabilitiesByInstance) {
-      for (const [id, caps] of Object.entries(providerCapabilitiesByInstance)) {
-        if (caps) definedInstanceCaps[id] = caps;
-      }
-    }
-    const capabilitySnapshot = snapshot?.capabilities
-      ? snapshot
-      : (parentProjection?.snapshot ?? snapshot);
-    return resolveThreadComposerCapabilities(
-      parentThread,
-      capabilitySnapshot,
-      null,
-      definedInstanceCaps,
+  const resolvedCapabilities = useMemo(
+    () =>
+      resolveSideChatCapabilities(
+        parentThread,
+        snapshot,
+        parentProjection?.snapshot ?? null,
+        providerCapabilitiesByInstance,
+        driverCapabilitiesMap,
+      ),
+    [
       driverCapabilitiesMap,
-    );
-  }, [
-    driverCapabilitiesMap,
-    parentProjection?.snapshot,
-    parentThread,
-    providerCapabilitiesByInstance,
-    snapshot,
-  ]);
-
-  const rows = useMemo(
-    () =>
-      snapshot
-        ? buildTimelineRows(
-            snapshot.turns,
-            snapshot.requests[0]?.turnId ?? null,
-          )
-        : [],
-    [snapshot],
+      parentProjection?.snapshot,
+      parentThread,
+      providerCapabilitiesByInstance,
+      snapshot,
+    ],
   );
-  const activeTurn = useMemo(
-    () =>
-      snapshot?.turns.find((turn) => isTurnStatusActive(turn.status)) ?? null,
-    [snapshot],
+
+  const { rows, activeTurn } = useSideChatDerivedState(snapshot);
+  const editorRef = useRef<ComposerEditorHandle | null>(null);
+  const attachments = useSideChatAttachments(
+    quoteScopeId,
+    parentThread,
+    resolvedCapabilities,
+    editorRef,
   );
   const onCreatedThread = useCallback(() => setHistoryNonce((n) => n + 1), []);
-  const actions = useSideChatActions({
-    tab,
-    parentThread,
-    quoteScopeId,
-    quotes,
-    history,
-    activeTurnId: activeTurn?.id ?? null,
-    permissionMode,
-    modelId,
-    reasoningEffort,
-    onCreatedThread,
-  });
+  const actions = useSideChatActions(
+    {
+      tab,
+      parentThread,
+      quoteScopeId,
+      quotes,
+      history,
+      activeTurnId: activeTurn?.id ?? null,
+      permissionMode,
+      modelId,
+      reasoningEffort,
+      onCreatedThread,
+    },
+    editorRef,
+    {
+      hasReady:
+        attachments.readyMetas.length > 0 && attachments.guard.canSubmit,
+      canSubmit: attachments.guard.canSubmit,
+    },
+  );
 
   useEffect(() => {
     if (focusSeq > 0) actions.editorRef.current?.focus();
@@ -549,6 +769,9 @@ export function useSideChatSession(
 
   return {
     ...actions,
+    snapshot,
+    pendingRequests: snapshot?.requests ?? [],
+    attachments,
     quotes,
     history,
     rows,

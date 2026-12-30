@@ -47,6 +47,7 @@ function makeCheckpoint(
     deletionCount: 4,
     filesTruncated: false,
     headChanged: false,
+    concurrentSiblingTurn: false,
     errorCode: null,
     errorMessage: null,
     restoredAt: null,
@@ -145,10 +146,21 @@ describe("checkpoint visibility and status badge rules", () => {
 });
 
 describe("resolveCheckpointRestoreAvailability", () => {
-  test("allows restore for ready and partially_restored checkpoints when no operational guard is active", () => {
+  test("allows restore for ready, restored, and partially_restored checkpoints when no operational guard is active", () => {
     expect(
       resolveCheckpointRestoreAvailability(
         makeCheckpoint({ status: "ready" }),
+        {},
+      ),
+    ).toEqual({
+      canRestore: true,
+      disabledReason: null,
+      tooltipKey: null,
+    });
+
+    expect(
+      resolveCheckpointRestoreAvailability(
+        makeCheckpoint({ status: "restored" }),
         {},
       ),
     ).toEqual({
@@ -171,12 +183,6 @@ describe("resolveCheckpointRestoreAvailability", () => {
 
   test("reports exact disabled reasons and valid bilingual tooltip keys for every blocked state", async () => {
     const cases = [
-      {
-        name: "already restored",
-        checkpoint: makeCheckpoint({ status: "restored" }),
-        context: {},
-        expectedReason: "already_restored",
-      },
       {
         name: "pruned",
         checkpoint: makeCheckpoint({ status: "pruned" }),

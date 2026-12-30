@@ -206,8 +206,11 @@ function RestoreDialogFooter({
     ? getSelectedConflictPaths(preview.files, selectedPaths).length
     : 0;
   const selectableCount = preview
-    ? preview.files.filter((file) => file.classification !== "unavailable")
-        .length
+    ? preview.files.filter(
+        (file) =>
+          file.classification !== "unavailable" &&
+          file.classification !== "already_at_baseline",
+      ).length
     : 0;
   const canSubmit = canSubmitCheckpointRestore({
     preview,
@@ -402,6 +405,17 @@ function RestoreDialogFileGroups({
         hint={t("checkpoints.restoreGroupConflictsHint")}
         tone="warning"
         files={grouped.conflicts}
+        renderRow={renderRow}
+      />
+
+      <RestoreFileGroupSection
+        testId="checkpoint-restore-group-unchanged"
+        title={t("checkpoints.restoreGroupUnchangedTitle", {
+          count: grouped.unchanged.length,
+        })}
+        hint={t("checkpoints.restoreGroupUnchangedHint")}
+        tone="neutral"
+        files={grouped.unchanged}
         renderRow={renderRow}
       />
 

@@ -1,6 +1,7 @@
 /**
  * React hook orchestrating attachment picking, unified OS + HTML5 drag-drop routing,
- * clipboard image/file paste, >= 15 KiB oversized text conversion, and provider inline-limit warnings.
+ * clipboard image/file paste, >= 32 KiB oversized text conversion, Shift+Mod+V bypass,
+ * inline expand-to-text, and provider inline-limit warnings.
  */
 
 import type { ProviderCapabilities } from "@pamu/contracts";
@@ -18,8 +19,10 @@ import {
   routeComposerDrop,
 } from "@/features/threads/composer/composerDropRouter";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
+import i18n from "@/i18n";
 import { INLINE_IMAGE_PREVIEW_MAX_BYTES } from "@/lib/format";
 import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
+import { appToast } from "@/state";
 import {
   type AnnotatedComposerImagePayload,
   useImageComposerTargetStore,
@@ -36,9 +39,11 @@ import {
   evaluateAttachmentSubmissionGuard,
   evaluateProviderAttachmentWarnings,
   isImageAttachmentMime,
+  MAX_INLINE_EXPAND_TEXT_BYTES,
   shouldConvertPastedTextToAttachment,
   sortComposerAttachments,
   toTurnAttachmentMetas,
+  utf8ByteLength,
 } from "./attachmentModel";
 import { useComposerAttachmentStore } from "./composerAttachmentStore";
 
@@ -93,32 +98,49 @@ async function stageBrowserFilesToScope(
 }
 
 // Wires React and native clipboard paste handlers that stage files or convert oversized pasted text.
-function useComposerClipboardPaste(scopeKey: string, disabled: boolean) {
+function useComposerClipboardPaste(
+  scopeKey: string,
+  disabled: boolean,
+  editorRef?: RefObject<ComposerEditorHandle | null>,
+) {
   const enqueueOversizedText = useComposerAttachmentStore(
     (state) => state.enqueueOversizedText,
   );
 
   const processClipboardData = useCallback(
-    (clipboard: DataTransfer | null): boolean => {
+    (clipboard: DataTransfer | null, bypassOversizedText = false): boolean => {
       if (disabled || !clipboard) return false;
       const files = extractClipboardFiles(clipboard);
-      if (files.length > 0) {
+      if (files.length > 0 && !bypassOversizedText) {
         void stageBrowserFilesToScope(scopeKey, files, "paste");
         return true;
       }
       const plainText = clipboard.getData("text/plain");
-      if (plainText && shouldConvertPastedTextToAttachment(plainText)) {
+      if (!plainText) return false;
+      if (bypassOversizedText) {
+        if (utf8ByteLength(plainText) <= MAX_INLINE_EXPAND_TEXT_BYTES) {
+          if (editorRef?.current) {
+            editorRef.current.insertText(plainText);
+            return true;
+          }
+          return false;
+        }
+        appToast.info(i18n.t("attachments.expandToTextTooLarge"));
+        enqueueOversizedText(scopeKey, plainText);
+        return true;
+      }
+      if (shouldConvertPastedTextToAttachment(plainText)) {
         enqueueOversizedText(scopeKey, plainText);
         return true;
       }
       return false;
     },
-    [disabled, enqueueOversizedText, scopeKey],
+    [disabled, editorRef, enqueueOversizedText, scopeKey],
   );
 
   const handlePaste = useCallback(
     (event: React.ClipboardEvent<HTMLElement>) => {
-      if (processClipboardData(event.clipboardData)) {
+      if (processClipboardData(event.clipboardData, false)) {
         event.preventDefault();
       }
     },
@@ -126,8 +148,8 @@ function useComposerClipboardPaste(scopeKey: string, disabled: boolean) {
   );
 
   const handleNativePaste = useCallback(
-    (event: ClipboardEvent) => {
-      if (processClipboardData(event.clipboardData)) {
+    (event: ClipboardEvent, bypassOversizedText = false) => {
+      if (processClipboardData(event.clipboardData, bypassOversizedText)) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }
@@ -258,6 +280,35 @@ function useRegisterImageComposerTarget(
   }, [disabled, editorRef, scopeKey]);
 }
 
+// Inserts a ready oversized-text attachment inline into the editor when within the 128 KiB cap.
+export function expandOversizedTextAttachmentInScope(
+  scopeKey: string,
+  id: string,
+  editorRef: RefObject<ComposerEditorHandle | null> | undefined,
+  removeAttachment: (scopeKey: string, id: string) => void,
+): void {
+  const target = (
+    useComposerAttachmentStore.getState().scopes[scopeKey] ?? []
+  ).find((item) => item.id === id);
+  if (
+    target?.status !== "ready" ||
+    target.source !== "oversized_text" ||
+    target.retryInput.kind !== "text"
+  ) {
+    return;
+  }
+  if (utf8ByteLength(target.retryInput.text) > MAX_INLINE_EXPAND_TEXT_BYTES) {
+    appToast.info(i18n.t("attachments.expandToTextTooLarge"));
+    return;
+  }
+  const editor = editorRef?.current;
+  if (!editor) {
+    return;
+  }
+  editor.insertText(target.retryInput.text);
+  removeAttachment(scopeKey, id);
+}
+
 // Coordinates composer attachment inputs (picker, unified drag-drop, paste) and submission readiness.
 export function useComposerAttachments({
   scopeKey,
@@ -317,6 +368,18 @@ export function useComposerAttachments({
   const { handlePaste, handleNativePaste } = useComposerClipboardPaste(
     scopeKey,
     disabled,
+    editorRef,
+  );
+
+  const expandAttachmentToText = useCallback(
+    (id: string) =>
+      expandOversizedTextAttachmentInScope(
+        scopeKey,
+        id,
+        editorRef,
+        removeAttachment,
+      ),
+    [editorRef, removeAttachment, scopeKey],
   );
 
   const sortedItems = useMemo(
@@ -360,6 +423,7 @@ export function useComposerAttachments({
       (id: string) => retryAttachment(scopeKey, id),
       [retryAttachment, scopeKey],
     ),
+    expandAttachmentToText,
     dismissError: useCallback(
       () => setScopeError(scopeKey, null),
       [scopeKey, setScopeError],

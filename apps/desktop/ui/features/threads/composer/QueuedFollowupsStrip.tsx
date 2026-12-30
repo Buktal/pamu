@@ -26,6 +26,7 @@ import type {
   QueuedFollowupItem,
   ThreadFollowupQueueControls,
 } from "@/features/threads/submission/followupQueueStore";
+import { parsePromptSelectionQuotes } from "@/lib/selection-quotes";
 
 export interface QueuedFollowupsStripProps {
   controls: ThreadFollowupQueueControls;
@@ -53,10 +54,11 @@ function QueuedFollowupRow({
   controls: ThreadFollowupQueueControls;
 }) {
   const { t } = useTranslation();
-  const attachmentCount = item.attachments?.length ?? 0;
-  const quoteCount = item.quotes?.length ?? 0;
+  const parsed = parsePromptSelectionQuotes(item.prompt);
+  const attachmentCount = item.attachments.length;
+  const quoteCount = parsed.quotes.length;
   const previewText =
-    item.text.trim() ||
+    parsed.visiblePrompt.trim() ||
     (attachmentCount > 0
       ? t("thread.queuedFollowupAttachmentsOnly", { count: attachmentCount })
       : t("thread.queuedFollowupQuotesOnly", { count: quoteCount }));
@@ -273,7 +275,9 @@ export function QueuedFollowupsStrip({
           <span className="min-w-0 truncate">
             {pauseReason === "failed"
               ? t("thread.queuedFollowupsPausedFailed")
-              : t("thread.queuedFollowupsPausedStopped")}
+              : pauseReason === "restarted"
+                ? t("thread.queuedFollowupsPausedRestarted")
+                : t("thread.queuedFollowupsPausedStopped")}
           </span>
           {controls.onResumeQueue && (
             <Button

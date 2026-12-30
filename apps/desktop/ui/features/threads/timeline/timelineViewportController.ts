@@ -6,105 +6,47 @@
  */
 
 import {
+  ANCHOR_HIGHLIGHT_CLEAR_MS,
   computeNextAnchorOnScroll,
   computePrependedRowCount,
   computePrependedScrollTop,
   isProgrammaticScrollEvent,
+  type JumpToSearchMatchParams,
+  type LiveTailRowMeasurement,
   PROGRAMMATIC_SCROLL_TOLERANCE_PX,
   type ScrollAnchorState,
   type ScrollMetrics,
+  type SyncAnchoredTurnParams,
   shouldAutoloadOlderHistory,
+  type TimelineHeightCachePort,
+  type TimelineLayoutSnapshot,
+  type TimelineScrollContext,
+  type TimelineScrollMemoryPort,
+  type TimelineViewportCallbacks,
+  type TimelineViewportControllerOptions,
+  type TimelineViewportPort,
+  UPWARD_SCROLL_KEYS,
 } from "./scrollAnchor";
-import {
-  resolveAnchoredTimelineRowIndex,
-  type TimelineRow,
-  type TimelineSearchMatch,
-} from "./timelineModel";
+import { resolveAnchoredTimelineRowIndex } from "./timelineModel";
 
-/** Keyboard keys that initiate deliberate upward scrolling inside the timeline viewport. */
-export const UPWARD_SCROLL_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
-
-/** Default duration in milliseconds before an anchored-turn highlight ring clears automatically. */
-export const ANCHOR_HIGHLIGHT_CLEAR_MS = 2_400;
+export {
+  ANCHOR_HIGHLIGHT_CLEAR_MS,
+  type JumpToSearchMatchParams,
+  type LiveTailRowMeasurement,
+  type SyncAnchoredTurnParams,
+  type TimelineHeightCachePort,
+  type TimelineLayoutSnapshot,
+  type TimelineScrollContext,
+  type TimelineScrollMemoryPort,
+  type TimelineViewportCallbacks,
+  type TimelineViewportControllerOptions,
+  type TimelineViewportPort,
+  UPWARD_SCROLL_KEYS,
+};
 
 /** Fallback window in milliseconds to suppress top autoload and re-pinning during smooth turn jumps. */
 const MANUAL_NAV_SMOOTH_SUPPRESS_MS = 650;
 const MANUAL_NAV_INSTANT_SUPPRESS_MS = 80;
-
-export interface LiveTailRowMeasurement {
-  key: string;
-  height: number;
-}
-
-export interface TimelineViewportPort {
-  getScrollMetrics(): ScrollMetrics | null;
-  setScrollTop(scrollTop: number): number;
-  scrollFrozenRowToIndex(index: number, align: "center" | "auto"): void;
-  scrollLiveTailRowIntoView(
-    rowKey: string,
-    block: "center" | "nearest",
-  ): boolean;
-  scrollSearchTargetIntoView(rowKey: string, targetId: string | null): boolean;
-  remeasureFrozenRows(): void;
-  requestAnimationFrame(callback: () => void): number;
-  cancelAnimationFrame(handle: number): void;
-  setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
-  clearTimeout(handle: ReturnType<typeof setTimeout>): void;
-}
-
-export interface TimelineScrollMemoryPort {
-  getScroll(threadId: string): ScrollAnchorState | undefined;
-  saveScroll(threadId: string, state: ScrollAnchorState): void;
-  expandDisclosures(threadId: string, keys: readonly string[]): boolean;
-}
-
-export interface TimelineHeightCachePort {
-  set(key: string, heightPx: number): void;
-  clear(): void;
-}
-
-export interface TimelineViewportCallbacks {
-  onPinnedChange?: (pinnedToBottom: boolean) => void;
-  onClearAnchoredTurn?: () => void;
-  onLoadOlderHistory?: () => void;
-  onSyncSearchHighlights?: () => void;
-}
-
-export interface TimelineViewportControllerOptions
-  extends TimelineViewportCallbacks {
-  port: TimelineViewportPort;
-  memory: TimelineScrollMemoryPort;
-  heightCache: TimelineHeightCachePort;
-  initialThreadId: string;
-  anchorHighlightClearMs?: number;
-}
-
-export interface TimelineLayoutSnapshot {
-  threadId: string;
-  frozenRowKeys: readonly string[];
-  totalSize: number;
-  rowCount: number;
-  tailSignature: string;
-  isStreaming: boolean;
-}
-
-export interface TimelineScrollContext {
-  hasMoreHistory: boolean;
-  loadingOlder: boolean;
-  hasAnchoredTurn: boolean;
-}
-
-export interface SyncAnchoredTurnParams {
-  anchoredTurnId: string | null;
-  anchorNonce: number;
-  rows: readonly TimelineRow[];
-  frozenCount: number;
-}
-
-export interface JumpToSearchMatchParams {
-  match: TimelineSearchMatch | undefined;
-  frozenCount: number;
-}
 
 /**
  * Coordinates one conversation timeline viewport against an injectable DOM or in-memory port.
@@ -142,6 +84,7 @@ export class TimelineViewportController {
   private programmaticFrame: number | null = null;
   private autoloadFrame: number | null = null;
   private searchJumpFrame: number | null = null;
+  private anchorSettleFrame: number | null = null;
   private anchorClearTimer: ReturnType<typeof setTimeout> | null = null;
   private manualNavTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -333,6 +276,7 @@ export class TimelineViewportController {
   // Unpins immediately on upward wheel gestures so streaming deltas never pull the user back down.
   public handleWheel(deltaY: number): void {
     this.needsInitialBottomSettle = false;
+    this.clearAnchorSettleFrame();
     this.completeManualNavigationScroll();
     if (deltaY < 0) {
       this.unpinImmediately();
@@ -344,10 +288,12 @@ export class TimelineViewportController {
     if (isComposing) return;
     if (key === "Enter" || key === " ") {
       this.needsInitialBottomSettle = false;
+      this.clearAnchorSettleFrame();
       return;
     }
     if (UPWARD_SCROLL_KEYS.has(key)) {
       this.needsInitialBottomSettle = false;
+      this.clearAnchorSettleFrame();
       this.completeManualNavigationScroll();
       this.unpinImmediately();
     }
@@ -408,6 +354,7 @@ export class TimelineViewportController {
   // Scrolls immediately to the bottom edge and re-pins automatic following.
   public scrollToBottom(): void {
     if (this.disposed) return;
+    this.clearAnchorSettleFrame();
     this.completeManualNavigationScroll();
     this.pendingRestoreTop = null;
     this.runProgrammaticScroll((metrics) => {
@@ -492,11 +439,34 @@ export class TimelineViewportController {
 
     this.lastScrolledAnchorKey = anchorKey;
     this.pendingRestoreTop = null;
+    this.needsInitialBottomSettle = false;
+    this.clearAnchorSettleFrame();
+    this.suppressAutoload = true;
 
     const rowKey = params.rows[targetRowIndex]?.key;
     this.runProgrammaticScroll(() => {
       this.scrollRowIntoView(targetRowIndex, rowKey, params.frozenCount);
     }, false);
+    this.anchorSettleFrame = this.port.requestAnimationFrame(() => {
+      if (this.disposed) return;
+      this.runProgrammaticScroll(() => {
+        this.scrollRowIntoView(targetRowIndex, rowKey, params.frozenCount);
+      }, false);
+      this.anchorSettleFrame = this.port.requestAnimationFrame(() => {
+        this.anchorSettleFrame = null;
+        if (
+          !this.disposed &&
+          this.autoloadFrame === null &&
+          !this.manualNavJumpActive
+        ) {
+          this.suppressAutoload = false;
+        }
+        if (this.disposed) return;
+        this.runProgrammaticScroll(() => {
+          this.scrollRowIntoView(targetRowIndex, rowKey, params.frozenCount);
+        }, false);
+      });
+    });
 
     this.clearAnchorTimer();
     if (this.callbacks.onClearAnchoredTurn) {
@@ -513,6 +483,7 @@ export class TimelineViewportController {
     const activeMatch = params.match;
 
     this.clearSearchJumpFrame();
+    this.clearAnchorSettleFrame();
     this.pendingRestoreTop = null;
     this.needsInitialBottomSettle = false;
 
@@ -564,6 +535,7 @@ export class TimelineViewportController {
     this.clearProgrammaticFrame();
     this.clearAutoloadFrame();
     this.clearSearchJumpFrame();
+    this.clearAnchorSettleFrame();
     this.clearAnchorTimer();
     this.completeManualNavigationScroll();
     this.suppressAutoload = false;
@@ -591,6 +563,7 @@ export class TimelineViewportController {
   // Resets thread-scoped tracking and restores the saved reading anchor without overwriting clamped offsets.
   private applyThreadSwitch(snapshot: TimelineLayoutSnapshot): void {
     this.clearSearchJumpFrame();
+    this.clearAnchorSettleFrame();
     this.clearAnchorTimer();
     this.clearAutoloadFrame();
     this.completeManualNavigationScroll();
@@ -750,6 +723,17 @@ export class TimelineViewportController {
     if (this.searchJumpFrame !== null) {
       this.port.cancelAnimationFrame(this.searchJumpFrame);
       this.searchJumpFrame = null;
+    }
+  }
+
+  // Cancels any pending anchored-turn layout settle frames and releases autoload suppression.
+  private clearAnchorSettleFrame(): void {
+    if (this.anchorSettleFrame !== null) {
+      this.port.cancelAnimationFrame(this.anchorSettleFrame);
+      this.anchorSettleFrame = null;
+      if (this.autoloadFrame === null && !this.manualNavJumpActive) {
+        this.suppressAutoload = false;
+      }
     }
   }
 

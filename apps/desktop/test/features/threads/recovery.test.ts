@@ -83,6 +83,10 @@ function makeSnapshot(overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot {
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
     ...overrides,
   };
 }

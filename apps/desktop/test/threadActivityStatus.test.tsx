@@ -108,6 +108,10 @@ function makeSnapshot(
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
   };
 }
 

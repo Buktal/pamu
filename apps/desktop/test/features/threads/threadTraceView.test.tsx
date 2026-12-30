@@ -334,6 +334,10 @@ describe("traceModel and traceTimelineModel", () => {
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 2,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
     };
     const merged = mergeTraceTurns(trace, laggingLiveSnapshot);
     expect(merged[0]?.status).toBe("completed");

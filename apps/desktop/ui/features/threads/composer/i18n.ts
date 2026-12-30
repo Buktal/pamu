@@ -21,12 +21,14 @@ export const composerLocale = defineLocaleBundle({
     attachments: {
       addAction: "添加附件",
       dropOverlayTitle: "松开以添加附件",
-      dropOverlayHint: "单次最多 8 个文件，合计不超过 50 MB",
+      dropOverlayHint: "单次最多 32 个文件，合计不超过 50 MB",
       stagingStatus: "正在添加…",
       stageFailedShort: "接入失败",
       removeAction: "移除 {{name}}",
       retryAction: "重试接入 {{name}}",
-      countLimitExceeded: "单次提交最多可附带 8 个附件，请先移除多余文件。",
+      expandToTextAction: "展开为正文",
+      expandToTextTooLarge: "文本超过 128 KB，无法直接展开到输入框",
+      countLimitExceeded: "单次提交最多可附带 32 个附件，请先移除多余文件。",
       sizeLimitExceeded:
         "单次提交附件合计体积超过 50 MB 上限，请移除部分附件后再发送。",
       pickFailed: "无法打开系统文件选择对话框，请重试。",
@@ -130,13 +132,15 @@ export const composerLocale = defineLocaleBundle({
     attachments: {
       addAction: "Add attachments",
       dropOverlayTitle: "Drop files to attach",
-      dropOverlayHint: "Up to 8 files and 50 MB total per message",
+      dropOverlayHint: "Up to 32 files and 50 MB total per message",
       stagingStatus: "Adding…",
       stageFailedShort: "Failed",
       removeAction: "Remove {{name}}",
       retryAction: "Retry {{name}}",
+      expandToTextAction: "Expand into text",
+      expandToTextTooLarge: "Text exceeds 128 KB and cannot be expanded inline",
       countLimitExceeded:
-        "You can attach up to 8 files per message. Remove extra items before sending.",
+        "You can attach up to 32 files per message. Remove extra items before sending.",
       sizeLimitExceeded:
         "Total attachment size exceeds the 50 MB per-message limit. Remove items before sending.",
       pickFailed: "Could not open the native file picker. Please try again.",

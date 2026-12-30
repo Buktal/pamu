@@ -102,7 +102,7 @@ export interface ComposerEditorProps {
   onChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
   onModEnterSubmit?: () => void;
-  onPasteFiles?: (event: ClipboardEvent) => void;
+  onPasteFiles?: (event: ClipboardEvent, bypassOversizedText?: boolean) => void;
 }
 
 // Replaces editor contents with plain text paragraphs synchronously without triggering user-edit loops.
@@ -625,6 +625,10 @@ export const ComposerEditor = forwardRef<
     skillPopoverOpenRef.current ||
     extraPopoverOpen;
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const plainPasteBypassRef = useRef(false);
+  const plainPasteResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   // LexicalComposer reads initialConfig once on mount; editability updates live via ComposerInnerBridge.
   const [initialConfig] = useState(() => ({
@@ -651,17 +655,43 @@ export const ComposerEditor = forwardRef<
       mentionPopoverOpenRef.current || open || extraPopoverOpenRef.current;
   }, []);
 
-  // Attaches a capture-phase paste listener so attachment handlers intercept files and >= 15 KiB text before Lexical.
+  // Attaches capture-phase listeners for Shift+Mod+V plain-text bypass and >= 32 KiB text/file paste interception.
   useEffect(() => {
     const node = containerRef.current;
     if (!node) return;
-    const onPaste = (event: ClipboardEvent) => {
-      if (!disabled && onPasteFiles) {
-        onPasteFiles(event);
+    const clearPlainPasteBypass = () => {
+      plainPasteBypassRef.current = false;
+      if (plainPasteResetTimerRef.current !== null) {
+        clearTimeout(plainPasteResetTimerRef.current);
+        plainPasteResetTimerRef.current = null;
       }
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "v"
+      ) {
+        clearPlainPasteBypass();
+        plainPasteBypassRef.current = true;
+        plainPasteResetTimerRef.current = setTimeout(
+          clearPlainPasteBypass,
+          150,
+        );
+      }
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      const bypass = plainPasteBypassRef.current;
+      clearPlainPasteBypass();
+      if (!disabled && onPasteFiles) {
+        onPasteFiles(event, bypass);
+      }
+    };
+    node.addEventListener("keydown", onKeyDown, true);
     node.addEventListener("paste", onPaste, true);
     return () => {
+      clearPlainPasteBypass();
+      node.removeEventListener("keydown", onKeyDown, true);
       node.removeEventListener("paste", onPaste, true);
     };
   }, [disabled, onPasteFiles]);

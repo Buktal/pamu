@@ -48,6 +48,7 @@ export const threadsLocale = defineLocaleBundle({
       sendNowFollowupAria: "中断当前回复并立即发送",
       queuedFollowupsPausedStopped: "当前回复已停止，队列已暂停",
       queuedFollowupsPausedFailed: "上条回复未完成，队列已暂停",
+      queuedFollowupsPausedRestarted: "重启后队列已暂停，点击继续后发送",
       resumeQueuedFollowupsAction: "继续发送",
       followupQueueFull: "待发送队列已满（最多 {{max}} 条）",
       followupInterruptRestoreFailed:
@@ -140,6 +141,9 @@ export const threadsLocale = defineLocaleBundle({
         "远端 OpenCode 服务（{{serverUrl}}）在多个对话间共享 MCP 状态，变更或停用 MCP 服务后若未生效，请重启远端服务。",
       providerNoticeRemoteMcpIsolationUnsyncedDescription:
         "远端 OpenCode 服务（{{serverUrl}}）无法自动停用已禁用的 MCP 服务（{{servers}}），其状态会在远端外部对话间共享。",
+      providerNoticeFollowupDispatchFailedTitle: "待发追问发送失败",
+      providerNoticeFollowupDispatchFailedDescription:
+        "未能自动发送排队中的追问，队列已暂停（{{detail}}）。",
       statusQueued: "排队中",
       statusStarting: "启动中",
       statusRunning: "输出中",
@@ -418,6 +422,8 @@ export const threadsLocale = defineLocaleBundle({
       sendNowFollowupAria: "Interrupt and send now",
       queuedFollowupsPausedStopped: "Reply stopped — queue paused",
       queuedFollowupsPausedFailed: "Previous reply failed — queue paused",
+      queuedFollowupsPausedRestarted:
+        "Queue paused after restart — click Resume to send",
       resumeQueuedFollowupsAction: "Resume",
       followupQueueFull: "Follow-up queue is full (up to {{max}} messages)",
       followupInterruptRestoreFailed:
@@ -518,6 +524,9 @@ export const threadsLocale = defineLocaleBundle({
         "Remote OpenCode server ({{serverUrl}}) shares MCP state across chats; restart the remote server if changed or disabled MCP tools must be isolated.",
       providerNoticeRemoteMcpIsolationUnsyncedDescription:
         "Remote OpenCode server ({{serverUrl}}) could not automatically disconnect disabled MCP servers ({{servers}}); remote chats continue sharing that state.",
+      providerNoticeFollowupDispatchFailedTitle: "Queued follow-up failed",
+      providerNoticeFollowupDispatchFailedDescription:
+        "Could not dispatch the queued follow-up automatically; the queue is paused ({{detail}}).",
       statusQueued: "Queued",
       statusStarting: "Starting",
       statusRunning: "Streaming",

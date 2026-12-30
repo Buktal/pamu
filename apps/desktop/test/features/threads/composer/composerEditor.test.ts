@@ -717,4 +717,58 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
       expect(userHtml).toContain("<mark");
     }
   });
+
+  test("suppresses Enter/Tab/Escape during the 50ms IME grace window while letting arrows move post-composition", async () => {
+    const { createImeCompositionGuard } = await import("@/lib/ime");
+    const { createTokenPopoverKeyController } = await import(
+      "@/features/threads/composer-editor/useLexicalTokenPopover"
+    );
+    let nowMs = 1_000;
+    let activeComposing = false;
+    const guard = createImeCompositionGuard(() => nowMs);
+    let committed = 0;
+    let dismissed = 0;
+    let selected = 0;
+
+    const controller = createTokenPopoverKeyController({
+      getItemCount: () => 2,
+      getSelectedIndex: () => selected,
+      setSelectedIndex: (next) => {
+        selected = next;
+      },
+      onCommitIndex: () => {
+        committed += 1;
+      },
+      onDismiss: () => {
+        dismissed += 1;
+      },
+      isStepBlocked: () => activeComposing,
+      isCommitOrEscapeBlocked: () => guard.isComposingOrRecentlyEnded(),
+    });
+
+    // While composing: both arrows and Enter/Escape are suppressed.
+    activeComposing = true;
+    guard.onCompositionStart();
+    expect(controller.step(null, 1)).toBe(false);
+    expect(controller.commit(null)).toBe(false);
+    expect(controller.escape(null)).toBe(false);
+
+    // Immediately after compositionend (within 50ms): arrows work, Enter/Escape stay suppressed.
+    activeComposing = false;
+    guard.onCompositionEnd();
+    nowMs = 1_020;
+    expect(controller.step(null, 1)).toBe(true);
+    expect(selected).toBe(1);
+    expect(controller.commit(null)).toBe(false);
+    expect(controller.escape(null)).toBe(false);
+    expect(committed).toBe(0);
+    expect(dismissed).toBe(0);
+
+    // After the 50ms grace window expires, Enter and Escape resume normally.
+    nowMs = 1_055;
+    expect(controller.commit(null)).toBe(true);
+    expect(controller.escape(null)).toBe(true);
+    expect(committed).toBe(1);
+    expect(dismissed).toBe(1);
+  });
 });

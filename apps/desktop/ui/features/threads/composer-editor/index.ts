@@ -20,6 +20,5 @@ export {
   $collectWorkspaceReferenceNodes,
   $collectWorkspaceReferences,
   $createWorkspaceReferenceNode,
-  loadComposerPayloadIntoEditor,
   WorkspaceReferenceNode,
 } from "./WorkspaceReferenceNode";

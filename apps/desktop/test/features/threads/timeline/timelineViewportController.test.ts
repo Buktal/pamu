@@ -1074,4 +1074,74 @@ describe("TimelineViewportController", () => {
     expect(heightCache.size).toBe(0);
     expect(fake.remeasureCalls).toBe(1);
   });
+
+  test("settles anchored turn across two animation frames, suppresses autoload, and cancels on user input or dispose", () => {
+    const fake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 2000,
+      scrollTop: 50,
+    });
+    const memory = new ThreadViewMemory();
+    const heightCache = new TimelineRowHeightCache();
+    let loadOlderCount = 0;
+
+    const controller = new TimelineViewportController({
+      port: fake.port,
+      memory,
+      heightCache,
+      initialThreadId: "thread-anchor",
+      onLoadOlderHistory: () => {
+        loadOlderCount += 1;
+      },
+    });
+    const anchorRows = buildTimelineRows([
+      makeTurn("turn-1", "One", "Reply 1"),
+      makeTurn("turn-2", "Two", "Reply 2"),
+    ]);
+
+    // syncAnchoredTurn schedules settle rAF and suppresses autoload near top.
+    controller.syncAnchoredTurn({
+      rows: anchorRows,
+      frozenCount: 2,
+      anchoredTurnId: "turn-1",
+      anchorNonce: 1,
+    });
+    controller.handleScroll({
+      hasMoreHistory: true,
+      loadingOlder: false,
+      hasAnchoredTurn: false,
+    });
+    expect(loadOlderCount).toBe(0);
+
+    // First two rAFs complete settle and re-enable autoload; third clears expectedProgrammaticTop.
+    fake.flushAnimationFrames();
+    fake.flushAnimationFrames();
+    fake.flushAnimationFrames();
+    controller.handleScroll({
+      hasMoreHistory: true,
+      loadingOlder: false,
+      hasAnchoredTurn: false,
+    });
+    expect(loadOlderCount).toBe(1);
+
+    // User wheel cancels pending settle frames cleanly.
+    controller.syncAnchoredTurn({
+      rows: anchorRows,
+      frozenCount: 2,
+      anchoredTurnId: "turn-2",
+      anchorNonce: 2,
+    });
+    controller.handleWheel(-40);
+    fake.flushAnimationFrames();
+
+    // Dispose cancels any pending settle frame without throwing.
+    controller.syncAnchoredTurn({
+      rows: anchorRows,
+      frozenCount: 2,
+      anchoredTurnId: "turn-1",
+      anchorNonce: 3,
+    });
+    controller.dispose();
+    fake.flushAnimationFrames();
+  });
 });

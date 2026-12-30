@@ -291,6 +291,10 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
         modelCatalog: true,
         hotSwitchModel: true,
       },
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
     });
     expect(negotiatedCaps.modelCatalog).toBe(true);
     const negotiatedHtml = renderToStaticMarkup(

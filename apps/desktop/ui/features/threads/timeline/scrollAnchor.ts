@@ -4,6 +4,8 @@
  * content shrinkage that clamps scrollTop at the exact bottom edge.
  */
 
+import type { TimelineRow, TimelineSearchMatch } from "./timelineModel";
+
 /** Distance in pixels from the bottom edge within which the timeline counts as pinned to bottom. */
 export const BOTTOM_PIN_THRESHOLD_PX = 36;
 
@@ -12,6 +14,87 @@ export const TOP_AUTOLOAD_THRESHOLD_PX = 160;
 
 /** Pixel tolerance for recognizing a scroll event that matches our own programmatic scrollTop assignment. */
 export const PROGRAMMATIC_SCROLL_TOLERANCE_PX = 2;
+
+/** Keyboard keys that initiate deliberate upward scrolling inside the timeline viewport. */
+export const UPWARD_SCROLL_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
+
+/** Default duration in milliseconds before an anchored-turn highlight ring clears automatically. */
+export const ANCHOR_HIGHLIGHT_CLEAR_MS = 2_400;
+
+export interface LiveTailRowMeasurement {
+  key: string;
+  height: number;
+}
+
+export interface TimelineViewportPort {
+  getScrollMetrics(): ScrollMetrics | null;
+  setScrollTop(scrollTop: number): number;
+  scrollFrozenRowToIndex(index: number, align: "center" | "auto"): void;
+  scrollLiveTailRowIntoView(
+    rowKey: string,
+    block: "center" | "nearest",
+  ): boolean;
+  scrollSearchTargetIntoView(rowKey: string, targetId: string | null): boolean;
+  remeasureFrozenRows(): void;
+  requestAnimationFrame(callback: () => void): number;
+  cancelAnimationFrame(handle: number): void;
+  setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
+  clearTimeout(handle: ReturnType<typeof setTimeout>): void;
+}
+
+export interface TimelineScrollMemoryPort {
+  getScroll(threadId: string): ScrollAnchorState | undefined;
+  saveScroll(threadId: string, state: ScrollAnchorState): void;
+  expandDisclosures(threadId: string, keys: readonly string[]): boolean;
+}
+
+export interface TimelineHeightCachePort {
+  set(key: string, heightPx: number): void;
+  clear(): void;
+}
+
+export interface TimelineViewportCallbacks {
+  onPinnedChange?: (pinnedToBottom: boolean) => void;
+  onClearAnchoredTurn?: () => void;
+  onLoadOlderHistory?: () => void;
+  onSyncSearchHighlights?: () => void;
+}
+
+export interface TimelineViewportControllerOptions
+  extends TimelineViewportCallbacks {
+  port: TimelineViewportPort;
+  memory: TimelineScrollMemoryPort;
+  heightCache: TimelineHeightCachePort;
+  initialThreadId: string;
+  anchorHighlightClearMs?: number;
+}
+
+export interface TimelineLayoutSnapshot {
+  threadId: string;
+  frozenRowKeys: readonly string[];
+  totalSize: number;
+  rowCount: number;
+  tailSignature: string;
+  isStreaming: boolean;
+}
+
+export interface TimelineScrollContext {
+  hasMoreHistory: boolean;
+  loadingOlder: boolean;
+  hasAnchoredTurn: boolean;
+}
+
+export interface SyncAnchoredTurnParams {
+  anchoredTurnId: string | null;
+  anchorNonce: number;
+  rows: readonly TimelineRow[];
+  frozenCount: number;
+}
+
+export interface JumpToSearchMatchParams {
+  match: TimelineSearchMatch | undefined;
+  frozenCount: number;
+}
 
 /** Maximum distance from bottom that still counts as a browser clamp when pinned content shrinks. */
 const SHRINK_CLAMP_BOTTOM_TOLERANCE_PX = 2;
