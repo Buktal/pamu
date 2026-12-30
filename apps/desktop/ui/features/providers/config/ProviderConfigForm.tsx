@@ -1,17 +1,15 @@
 /**
  * Instance runtime options form (Card 3): renders flat runtime fields (OpenCode local/remote mode,
  * conditional program path and isolated homes, launchArgs, ACP args, and compact custom environment
- * variables) with a sticky dirty-only Save/Reset bar.
+ * variables).
  */
 
-import { FolderSearch, RotateCcw, Save } from "lucide-react";
+import { FolderSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSelect } from "@/components/FormField";
 import { SettingsCard, SettingsRow } from "@/components/SettingsLayout";
-import { AppSpinner } from "@/components/Spinner";
-import { StatusBadge } from "@/components/StatusBadge";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { ProviderConfigFields } from "./ProviderConfigFields";
 import { ProviderEnvVarsEditor } from "./ProviderEnvVarsEditor";
@@ -34,11 +32,9 @@ export interface ProviderConfigFormProps {
   ) => void;
   onBrowseExecutable: () => Promise<string | null>;
   onBrowseDirectory: () => Promise<string | null>;
-  onSave: () => Promise<void>;
-  onResetDraft: () => void;
 }
 
-// Renders runtime options flat inside Card 3 plus a sticky dirty-only Save/Reset bar.
+// Renders runtime options flat inside Card 3.
 export function ProviderConfigForm({
   active,
   draft,
@@ -48,8 +44,6 @@ export function ProviderConfigForm({
   onDraftChange,
   onBrowseExecutable,
   onBrowseDirectory,
-  onSave,
-  onResetDraft,
 }: ProviderConfigFormProps) {
   const { t } = useTranslation();
   const providerKind = active.instance.providerKind;
@@ -201,45 +195,6 @@ export function ProviderConfigForm({
           />
         </div>
       </SettingsCard>
-
-      {dirty && (
-        <div
-          data-testid="provider-save-bar"
-          className="sticky bottom-3 z-10 flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3"
-        >
-          <StatusBadge tone="warning" data-testid="provider-unsaved-badge">
-            {t("provider.unsavedChanges")}
-          </StatusBadge>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="default"
-              data-testid="provider-reset-button"
-              disabled={saving}
-              onClick={onResetDraft}
-            >
-              <RotateCcw data-icon="inline-start" />
-              {t("provider.resetChanges")}
-            </Button>
-            <Button
-              type="button"
-              variant="default"
-              size="default"
-              data-testid="provider-save-button"
-              disabled={saving || validationError !== null}
-              onClick={() => void onSave()}
-            >
-              {saving ? (
-                <AppSpinner data-icon="inline-start" />
-              ) : (
-                <Save data-icon="inline-start" />
-              )}
-              {t("provider.saveAndProbe")}
-            </Button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }

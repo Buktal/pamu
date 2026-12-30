@@ -43,6 +43,7 @@ import {
   validateEditInstanceDraft,
 } from "@/features/providers/config/providerFieldSchema";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
+import { ProviderSaveBar } from "@/features/providers/ProviderDetailSection";
 import {
   ALL_PROVIDER_IDS,
   createDefaultProviderConfig,
@@ -491,32 +492,13 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
     expect(html).toContain('role="alert"');
   });
 
-  test("wires isDirty into ProviderConfigForm (disables Reset and Save when clean, shows unsaved badge and primary Save when dirty)", () => {
+  test("keeps ProviderConfigForm free of floating save-bar chrome and renders docked ProviderSaveBar states cleanly", () => {
     const claudeInst = createDefaultBuiltinInstances().claude;
     if (!claudeInst) throw new Error("expected default claude instance");
     const cleanDraft = createInstanceFormDraft(claudeInst);
 
-    const cleanHtml = renderToStaticMarkup(
-      createElement(ProviderConfigForm, {
-        active: makeInstanceState(claudeInst),
-        draft: cleanDraft,
-        isDirty: false,
-        hostActionsAvailable: true,
-        saving: false,
-        onDraftChange: () => {},
-        onBrowseExecutable: async () => null,
-        onBrowseDirectory: async () => null,
-        onSave: async () => {},
-        onResetDraft: () => {},
-      }),
-    );
-    expect(cleanHtml).not.toContain("provider-unsaved-badge");
-    expect(cleanHtml).not.toContain("provider-save-bar");
-    expect(cleanHtml).not.toContain("provider-reset-button");
-    expect(cleanHtml).not.toContain("provider-save-button");
-
     const dirtyDraft = { ...cleanDraft, homePath: "/tmp/claude-work" };
-    const dirtyHtml = renderToStaticMarkup(
+    const formHtml = renderToStaticMarkup(
       createElement(ProviderConfigForm, {
         active: makeInstanceState(claudeInst),
         draft: dirtyDraft,
@@ -526,20 +508,66 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
         onDraftChange: () => {},
         onBrowseExecutable: async () => null,
         onBrowseDirectory: async () => null,
+      }),
+    );
+    expect(formHtml).not.toContain("provider-unsaved-badge");
+    expect(formHtml).not.toContain("provider-save-bar");
+    expect(formHtml).not.toContain("provider-reset-button");
+    expect(formHtml).not.toContain("provider-save-button");
+    expect(formHtml).not.toContain("sticky");
+
+    const readyBarHtml = renderToStaticMarkup(
+      createElement(ProviderSaveBar, {
+        saving: false,
+        canSave: true,
         onSave: async () => {},
         onResetDraft: () => {},
       }),
     );
-    expect(dirtyHtml).toContain("provider-unsaved-badge");
-    expect(dirtyHtml).toContain("provider-save-bar");
-    expect(dirtyHtml).not.toMatch(
+    expect(readyBarHtml).toContain("provider-unsaved-badge");
+    expect(readyBarHtml).toContain("provider-save-bar");
+    expect(readyBarHtml).toContain("<section");
+    expect(readyBarHtml).toContain("aria-label=");
+    expect(readyBarHtml).toContain("shrink-0");
+    expect(readyBarHtml).not.toContain("sticky");
+    expect(readyBarHtml).not.toMatch(
       /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
     );
-    expect(dirtyHtml).not.toMatch(
+    expect(readyBarHtml).not.toMatch(
       /data-testid="provider-save-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-save-button"/,
     );
-    expect(dirtyHtml).toMatch(
+    expect(readyBarHtml).toMatch(
       /data-variant="default"[^>]*data-testid="provider-save-button"|data-testid="provider-save-button"[^>]*data-variant="default"/,
+    );
+
+    const invalidBarHtml = renderToStaticMarkup(
+      createElement(ProviderSaveBar, {
+        saving: false,
+        canSave: false,
+        onSave: async () => {},
+        onResetDraft: () => {},
+      }),
+    );
+    expect(invalidBarHtml).toMatch(
+      /data-testid="provider-save-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-save-button"/,
+    );
+    expect(invalidBarHtml).not.toMatch(
+      /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
+    );
+
+    const savingBarHtml = renderToStaticMarkup(
+      createElement(ProviderSaveBar, {
+        saving: true,
+        canSave: true,
+        onSave: async () => {},
+        onResetDraft: () => {},
+      }),
+    );
+    expect(savingBarHtml).toMatch(
+      /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
+    );
+    expect(savingBarHtml).toMatch(
+      /data-testid="provider-save-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-save-button"/,
     );
   });
 
