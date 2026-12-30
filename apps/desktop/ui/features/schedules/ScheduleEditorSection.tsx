@@ -276,9 +276,12 @@ function ScheduleCadenceCard({
 export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
   const { t } = useTranslation();
   const { draft, activeTask } = props;
-  const heading = draft.id
-    ? t("schedules.editTaskTitle")
-    : t("schedules.newTaskTitle");
+  const isHistoryView = props.detailTab === "history" && activeTask !== null;
+  const heading = !draft.id
+    ? t("schedules.newTaskTitle")
+    : isHistoryView
+      ? t("schedules.historyTitle")
+      : t("schedules.editTaskTitle");
 
   return (
     <div className="flex flex-col gap-5">
@@ -318,7 +321,7 @@ export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
         }
       />
 
-      {props.detailTab === "history" && activeTask ? (
+      {isHistoryView ? (
         <ScheduleRunHistoryCard
           runs={props.runs}
           loading={props.runsLoading}

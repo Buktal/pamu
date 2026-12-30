@@ -579,6 +579,87 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     );
     expect(historyHtml).toContain("schedules-open-thread-button");
     expect(historyHtml).toContain("1,240 tokens");
+    expect(historyHtml).not.toContain("min-w-[600px]");
+
+    // Run history header title dynamically switches between create, edit, and run history across locales.
+    const editDraft = taskToEditorDraft(SAMPLE_TASK);
+    const renderEditorHeading = (
+      draftArg: typeof editDraft,
+      activeTaskArg: ScheduledTask | null,
+      detailTab: "config" | "history",
+      runsArg: readonly ScheduledTaskRun[] = [],
+    ) => {
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider delay={0}>
+            <ScheduleEditorSection
+              draft={draftArg}
+              activeTask={activeTaskArg}
+              editorNonce={1}
+              detailTab={detailTab}
+              runs={runsArg}
+              runsLoading={false}
+              formError={null}
+              isDirty={false}
+              saving={false}
+              running={false}
+              renderPromptComposer={() => <div>shared-composer</div>}
+              onChangeDraft={() => {}}
+              onDismissError={() => {}}
+              onChangeDetailTab={() => {}}
+              onBack={() => {}}
+              onSave={() => {}}
+              onRunNow={() => {}}
+              onOpenThread={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      );
+      return {
+        html,
+        h1: html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? "",
+      };
+    };
+
+    const longDetailRun: ScheduledTaskRun = {
+      ...SAMPLE_RUN,
+      id: "run-2",
+      status: "failed",
+      errorMessage:
+        "Error: provider execution timed out while waiting for workspace lock after 120 seconds in /very/long/repository/path/that/should/truncate/cleanly",
+    };
+
+    await i18n.changeLanguage("zh-CN");
+    expect(renderEditorHeading(onceDraft, null, "config").h1).toBe(
+      "新建定时任务",
+    );
+    expect(renderEditorHeading(editDraft, SAMPLE_TASK, "config").h1).toBe(
+      "编辑定时任务",
+    );
+    const zhHistory = renderEditorHeading(editDraft, SAMPLE_TASK, "history", [
+      SAMPLE_RUN,
+      longDetailRun,
+    ]);
+    expect(zhHistory.h1).toBe("运行记录");
+    expect(zhHistory.html).not.toContain("编辑定时任务");
+    expect(zhHistory.html).toContain("w-0 min-w-full");
+    expect(zhHistory.html).toContain("max-w-full");
+    expect(zhHistory.html).not.toContain("max-w-sm");
+
+    await i18n.changeLanguage("en-US");
+    expect(renderEditorHeading(onceDraft, null, "config").h1).toBe(
+      "New scheduled task",
+    );
+    expect(renderEditorHeading(editDraft, SAMPLE_TASK, "config").h1).toBe(
+      "Edit scheduled task",
+    );
+    const enHistory = renderEditorHeading(editDraft, SAMPLE_TASK, "history", [
+      SAMPLE_RUN,
+      longDetailRun,
+    ]);
+    expect(enHistory.h1).toBe("Run history");
+    expect(enHistory.html).not.toContain("Edit scheduled task");
+    await i18n.changeLanguage("zh-CN");
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
