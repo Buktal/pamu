@@ -1,13 +1,18 @@
 /**
  * Single-screen responsive 52-column annual Token activity heatmap supporting
  * `daily`, `weekly`, and `cumulative` modes, `--usage-heatmap-0..4` semantic tokens,
- * `role="grid"` roving keyboard navigation, and a dynamic column-anchored tooltip.
+ * `role="grid"` roving keyboard navigation, and a shared Base UI cell-anchored tooltip.
  */
 import type { UsageHeatmapDay } from "@pamu/contracts";
 import { cn } from "cn";
 import type { TFunction } from "i18next";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipProvider,
+} from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { formatCompactTokens } from "@/lib/format";
 import {
@@ -67,7 +72,10 @@ interface ActiveCellState {
   weekIdx: number;
   dayIdx: number;
   label: string;
+  anchorEl: HTMLTableCellElement;
 }
+
+const POINTER_CLOSE_DELAY_MS = 120;
 
 // Formats a single day, week, or cumulative column tooltip summary with honest 3-state cost.
 function formatTooltipLabel(
@@ -95,10 +103,30 @@ function formatTooltipLabel(
   return `${prefix} · ${formatCompactTokens(tokens)} ${t("usage.tokensUnit")} · ${turns} ${t("usage.colTurns")} · ${costLabel}`;
 }
 
-// Computes a clamped percentage offset centering the floating tooltip above the active column.
-function resolveTooltipLeftPercent(weekIdx: number): string {
-  const raw = ((weekIdx + 0.5) / COLUMN_COUNT) * 100;
-  return `${Math.max(14, Math.min(86, raw))}%`;
+// Renders the 52-column month label axis below the heatmap grid.
+function ActivityHeatmapMonthAxis({
+  monthLabels,
+}: {
+  monthLabels: readonly { key: string; label: string; span: number }[];
+}) {
+  return (
+    <div
+      className="mt-3 grid w-full gap-x-0.5"
+      style={{
+        gridTemplateColumns: `repeat(${COLUMN_COUNT}, minmax(0, 1fr))`,
+      }}
+    >
+      {monthLabels.map((item) => (
+        <div
+          key={item.key}
+          className="min-w-0 truncate text-sm text-subtle-foreground"
+          style={{ gridColumn: `span ${item.span}` }}
+        >
+          {item.label}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 // Renders a responsive 52-column blue Token activity heatmap with mode tabs and keyboard grid nav.
@@ -119,10 +147,59 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
   );
   const unknownLabel = t("usage.confidenceUnknown");
   const gridRef = useRef<HTMLTableElement | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [focusedPos, setFocusedPos] = useState<HeatmapGridCoord>(() =>
     findLastInteractiveHeatmapCell(columns),
   );
   const [activeCell, setActiveCell] = useState<ActiveCellState | null>(null);
+
+  const cancelPendingClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const clearActiveCell = useCallback(() => {
+    cancelPendingClose();
+    setActiveCell(null);
+  }, [cancelPendingClose]);
+
+  const activateCell = useCallback(
+    (
+      weekIdx: number,
+      dayIdx: number,
+      label: string,
+      anchorEl: HTMLTableCellElement,
+    ) => {
+      cancelPendingClose();
+      setActiveCell({ weekIdx, dayIdx, label, anchorEl });
+    },
+    [cancelPendingClose],
+  );
+
+  // Keeps the tooltip open while the pointer crosses between the grid and the floating popup.
+  const schedulePointerClose = useCallback(
+    (relatedTarget: EventTarget | null) => {
+      if (
+        relatedTarget instanceof Node &&
+        (tooltipRef.current?.contains(relatedTarget) ||
+          gridRef.current?.contains(relatedTarget))
+      ) {
+        cancelPendingClose();
+        return;
+      }
+      cancelPendingClose();
+      closeTimerRef.current = setTimeout(() => {
+        setActiveCell(null);
+        closeTimerRef.current = null;
+      }, POINTER_CLOSE_DELAY_MS);
+    },
+    [cancelPendingClose],
+  );
+
+  useEffect(() => cancelPendingClose, [cancelPendingClose]);
 
   const effectiveFocusedPos = columns[focusedPos.weekIdx]?.cells[
     focusedPos.dayIdx
@@ -143,6 +220,14 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
     weekIdx: number,
     dayIdx: number,
   ) => {
+    if (event.key === "Escape") {
+      if (activeCell) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearActiveCell();
+      }
+      return;
+    }
     if (!NAV_KEYS.has(event.key)) return;
     event.preventDefault();
     const next = resolveHeatmapKeyMove(
@@ -170,7 +255,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
           value={mode}
           onValueChange={(next) => {
             setMode(next);
-            setActiveCell(null);
+            clearActiveCell();
           }}
           ariaLabel={t("usage.heatmapTitle")}
           size="sm"
@@ -184,16 +269,31 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
       </div>
 
       <div className="relative">
-        {activeCell && (
-          <div
-            role="tooltip"
-            data-testid="usage-heatmap-tooltip"
-            style={{ left: resolveTooltipLeftPercent(activeCell.weekIdx) }}
-            className="pointer-events-none absolute -top-9 z-10 -translate-x-1/2 whitespace-nowrap rounded-lg border border-border bg-tooltip px-2.5 py-1 text-sm text-tooltip-foreground shadow-sm tabular-nums"
+        <TooltipProvider delay={0} closeDelay={0}>
+          <Tooltip
+            open={Boolean(activeCell)}
+            onOpenChange={(open) => {
+              if (!open) clearActiveCell();
+            }}
           >
-            {activeCell.label}
-          </div>
-        )}
+            <AppTooltipContent
+              ref={tooltipRef}
+              role="tooltip"
+              data-testid="usage-heatmap-tooltip"
+              anchor={activeCell?.anchorEl ?? null}
+              side="top"
+              sideOffset={6}
+              collisionPadding={8}
+              onMouseEnter={cancelPendingClose}
+              onMouseLeave={(event) =>
+                schedulePointerClose(event.relatedTarget)
+              }
+              className="max-w-none whitespace-nowrap tabular-nums"
+            >
+              {activeCell?.label}
+            </AppTooltipContent>
+          </Tooltip>
+        </TooltipProvider>
 
         <table
           ref={gridRef}
@@ -204,7 +304,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
           aria-rowcount={WEEK_ROW_IDS.length}
           aria-colcount={COLUMN_COUNT}
           className="flex w-full flex-col gap-1"
-          onMouseLeave={() => setActiveCell(null)}
+          onMouseLeave={(event) => schedulePointerClose(event.relatedTarget)}
         >
           <tbody className="flex w-full flex-col gap-1">
             {WEEK_ROW_IDS.map((rowId, dayIdx) => (
@@ -246,13 +346,23 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
                       data-level={cell.level}
                       data-week-idx={weekIdx}
                       data-day-idx={dayIdx}
-                      onFocus={() => {
+                      onFocus={(event) => {
                         setFocusedPos({ weekIdx, dayIdx });
-                        setActiveCell({ weekIdx, dayIdx, label });
+                        activateCell(
+                          weekIdx,
+                          dayIdx,
+                          label,
+                          event.currentTarget,
+                        );
                       }}
-                      onBlur={() => setActiveCell(null)}
-                      onMouseEnter={() =>
-                        setActiveCell({ weekIdx, dayIdx, label })
+                      onBlur={clearActiveCell}
+                      onMouseEnter={(event) =>
+                        activateCell(
+                          weekIdx,
+                          dayIdx,
+                          label,
+                          event.currentTarget,
+                        )
                       }
                       onKeyDown={(event) =>
                         handleCellKeyDown(event, weekIdx, dayIdx)
@@ -274,22 +384,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
           </tbody>
         </table>
 
-        <div
-          className="mt-3 grid w-full gap-x-0.5"
-          style={{
-            gridTemplateColumns: `repeat(${COLUMN_COUNT}, minmax(0, 1fr))`,
-          }}
-        >
-          {monthLabels.map((item) => (
-            <div
-              key={item.key}
-              className="min-w-0 truncate text-sm text-subtle-foreground"
-              style={{ gridColumn: `span ${item.span}` }}
-            >
-              {item.label}
-            </div>
-          ))}
-        </div>
+        <ActivityHeatmapMonthAxis monthLabels={monthLabels} />
       </div>
     </section>
   );

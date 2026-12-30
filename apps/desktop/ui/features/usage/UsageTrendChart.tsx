@@ -22,6 +22,7 @@ import {
   buildDailyModelTrendViewModel,
   type DailyModelTrendDatum,
   filterPositiveTooltipPayload,
+  type TrendSeriesSpec,
 } from "./usageChartModel";
 import { formatEstimatedAwareUsageUsd } from "./usageFormatters";
 
@@ -44,6 +45,69 @@ function PositiveOnlyTooltipContent(props: TooltipContentProps) {
   );
   if (!props.active || filtered.length === 0) return null;
   return <ChartTooltipContent {...props} payload={filtered} />;
+}
+
+interface UsageTrendDataTableProps {
+  caption: string;
+  dateHeader: string;
+  totalTokensHeader: string;
+  costHeader: string;
+  tokensUnit: string;
+  unknownCostLabel: string;
+  series: readonly TrendSeriesSpec[];
+  chartData: readonly DailyModelTrendDatum[];
+}
+
+// Renders a visually hidden semantic data table exposing daily token and cost values to assistive technologies.
+function UsageTrendDataTable({
+  caption,
+  dateHeader,
+  totalTokensHeader,
+  costHeader,
+  tokensUnit,
+  unknownCostLabel,
+  series,
+  chartData,
+}: UsageTrendDataTableProps) {
+  return (
+    <div className="sr-only">
+      <table className="sr-only" data-testid="usage-trend-data-table">
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{dateHeader}</th>
+            <th scope="col">{totalTokensHeader}</th>
+            <th scope="col">{costHeader}</th>
+            {series.map((s) => (
+              <th key={s.key} scope="col">
+                {s.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {chartData.map((datum) => (
+            <tr key={datum.date}>
+              <th scope="row">{datum.date}</th>
+              <td>{`${formatCompactTokens(datum.totalTokens)} ${tokensUnit}`}</td>
+              <td>
+                {formatEstimatedAwareUsageUsd(
+                  datum.costNanodollars,
+                  datum.costConfidence,
+                  unknownCostLabel,
+                )}
+              </td>
+              {series.map((s) => (
+                <td key={s.key}>
+                  {`${formatCompactTokens(Number(datum[s.key] ?? 0))} ${tokensUnit}`}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 // Renders a responsive smooth multi-model daily token line chart with an inline dot legend.
@@ -145,7 +209,7 @@ export default function UsageTrendChart({
 
       <ChartContainer
         config={chartConfig}
-        role="img"
+        role="region"
         aria-label={t("usage.trendTitle")}
         className="aspect-auto h-60 w-full min-w-0"
       >
@@ -181,6 +245,17 @@ export default function UsageTrendChart({
           ))}
         </LineChart>
       </ChartContainer>
+
+      <UsageTrendDataTable
+        caption={t("usage.trendTitle")}
+        dateHeader={t("usage.colDate")}
+        totalTokensHeader={t("usage.colTotalTokens")}
+        costHeader={t("usage.colCost")}
+        tokensUnit={tokensUnit}
+        unknownCostLabel={unknownCostLabel}
+        series={series}
+        chartData={chartData}
+      />
     </div>
   );
 }
