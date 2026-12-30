@@ -187,7 +187,8 @@ CREATE TABLE turn_items (
     kind TEXT NOT NULL CHECK (
         kind IN (
             'assistant_text', 'reasoning', 'tool_call', 'plan_update',
-            'failure', 'compaction', 'handoff', 'fork_notice', 'subagent_summary'
+            'failure', 'compaction', 'handoff', 'fork_notice', 'subagent_summary',
+            'permission_rule_audit'
         )
     ),
     status TEXT,
@@ -200,7 +201,7 @@ CREATE TABLE turn_items (
         (kind = 'tool_call' AND status IN ('running', 'completed', 'failed', 'interrupted'))
         OR (kind = 'compaction' AND status IN ('queued', 'running', 'completed', 'failed', 'cancelled'))
         OR (kind = 'subagent_summary' AND status IN ('pending', 'running', 'waiting', 'idle', 'completed', 'failed', 'cancelled', 'interrupted'))
-        OR (kind IN ('assistant_text', 'reasoning', 'plan_update', 'failure', 'handoff', 'fork_notice') AND status IS NULL)
+        OR (kind IN ('assistant_text', 'reasoning', 'plan_update', 'failure', 'handoff', 'fork_notice', 'permission_rule_audit') AND status IS NULL)
     )
 ) STRICT;
 

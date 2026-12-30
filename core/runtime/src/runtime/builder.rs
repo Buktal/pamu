@@ -32,6 +32,7 @@ use super::{
     AgentRuntime, DefaultProviderInstanceResolver, RuntimeOptions, RuntimeServices,
     RuntimeServicesOptions, activity,
     catalog::ProviderCatalogCache,
+    command_rules::{NoopWorkspaceCommandRulesProvider, WorkspaceCommandRulesProvider},
     compaction::CompactionRegistry,
     hooks::{CheckpointLifecycleHook, LifecycleHooks, SiblingBindings},
     resolver::{HostInstanceResolver, ProbePreemptionCoordinator, RuntimeInstanceResolver},
@@ -47,6 +48,7 @@ pub struct RuntimeBuilder {
     instance_resolver: Option<Arc<dyn ProviderInstanceResolver>>,
     external_mcp_resolver: Option<Arc<dyn ExternalMcpResolver>>,
     disabled_user_skills_provider: Option<Arc<dyn crate::extensions::DisabledUserSkillsProvider>>,
+    workspace_command_rules_provider: Option<Arc<dyn WorkspaceCommandRulesProvider>>,
     worktree_roots_provider: Option<Arc<dyn ManagedWorktreeRootsProvider>>,
     pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
     pricing_resolver: Option<Arc<dyn PricingResolver>>,
@@ -68,6 +70,7 @@ impl RuntimeBuilder {
             instance_resolver: None,
             external_mcp_resolver: None,
             disabled_user_skills_provider: None,
+            workspace_command_rules_provider: None,
             worktree_roots_provider: None,
             pull_request_provider: None,
             pricing_resolver: None,
@@ -107,6 +110,15 @@ impl RuntimeBuilder {
         provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider>,
     ) -> Self {
         self.disabled_user_skills_provider = Some(provider);
+        self
+    }
+
+    /// Injects a custom `WorkspaceCommandRulesProvider` supplying persisted per-workspace command rules.
+    pub fn workspace_command_rules_provider(
+        mut self,
+        provider: Arc<dyn WorkspaceCommandRulesProvider>,
+    ) -> Self {
+        self.workspace_command_rules_provider = Some(provider);
         self
     }
 
@@ -204,6 +216,9 @@ impl RuntimeBuilder {
         let disabled_user_skills_provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider> =
             self.disabled_user_skills_provider
                 .unwrap_or_else(|| Arc::new(crate::extensions::NoopDisabledUserSkillsProvider));
+        let workspace_command_rules_provider: Arc<dyn WorkspaceCommandRulesProvider> = self
+            .workspace_command_rules_provider
+            .unwrap_or_else(|| Arc::new(NoopWorkspaceCommandRulesProvider));
         let worktree_roots: Arc<dyn ManagedWorktreeRootsProvider> =
             self.worktree_roots_provider.unwrap_or_else(|| {
                 Arc::new(StaticManagedWorktreeRoots::new(
@@ -225,6 +240,7 @@ impl RuntimeBuilder {
             providers,
             instance_resolver: runtime_resolver,
             disabled_user_skills_provider,
+            workspace_command_rules_provider,
             worktree_roots_provider: worktree_roots,
             worktree_removal_gate: Arc::new(WorktreeRemovalGate::default()),
             sibling_bindings: OnceLock::new(),

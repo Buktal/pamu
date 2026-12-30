@@ -46,6 +46,18 @@ pub const MAX_DISABLED_USER_SKILLS: usize = 256;
 /// Maximum number of `<workspaceId>:<instanceId>` reasoning effort memories persisted in `settings.json`.
 pub const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES: usize = 256;
 
+/// Maximum number of canonical repository root scopes holding persisted command rules in `settings.json`.
+pub const MAX_WORKSPACE_COMMAND_RULE_SCOPES: usize = 128;
+
+/// Maximum number of allow/deny command rules persisted per repository root scope.
+pub const MAX_COMMAND_RULES_PER_WORKSPACE: usize = 128;
+
+/// Maximum character length for a single persisted command rule pattern.
+pub const MAX_COMMAND_RULE_PATTERN_CHARS: usize = 512;
+
+/// Maximum character length for a canonical repository root key in `workspaceCommandRules`.
+pub const MAX_WORKSPACE_RULE_KEY_CHARS: usize = 1024;
+
 /// Maximum character length for a persisted external editor identifier or custom command path.
 pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
 
@@ -201,6 +213,45 @@ pub struct WindowState {
     pub maximized: bool,
 }
 
+/// Effect of a persisted per-workspace command rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandRuleEffect {
+    Allow,
+    Deny,
+}
+
+/// One persisted command allow or deny rule scoped to a canonical repository root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCommandRule {
+    pub id: String,
+    pub effect: CommandRuleEffect,
+    pub pattern: String,
+    pub created_at: i64,
+}
+
+/// Mutation action applied to one canonical repository root's persisted command rules.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum WorkspaceCommandRuleAction {
+    Upsert { rule: WorkspaceCommandRule },
+    Delete { rule_id: String },
+    Replace { rules: Vec<WorkspaceCommandRule> },
+}
+
+/// Partial update patch mutating persisted command rules for a workspace or Git worktree path.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCommandRulesPatch {
+    pub workspace_path: String,
+    pub action: WorkspaceCommandRuleAction,
+}
+
 /// Versioned desktop shell preferences stored in `settings.json` (schema v1).
 /// Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -229,6 +280,8 @@ pub struct DesktopSettings {
     pub outbound_proxy: OutboundProxySettings,
     pub disabled_user_skills: Vec<String>,
     pub workspace_reasoning_efforts: BTreeMap<String, String>,
+    #[serde(default)]
+    pub workspace_command_rules: BTreeMap<String, Vec<WorkspaceCommandRule>>,
 }
 
 impl Default for DesktopSettings {
@@ -258,6 +311,7 @@ impl Default for DesktopSettings {
             outbound_proxy: OutboundProxySettings::default(),
             disabled_user_skills: Vec::new(),
             workspace_reasoning_efforts: BTreeMap::new(),
+            workspace_command_rules: BTreeMap::new(),
         }
     }
 }
@@ -345,4 +399,6 @@ pub struct DesktopSettingsPatch {
     pub disabled_user_skills: Option<Vec<String>>,
     #[serde(default)]
     pub workspace_reasoning_effort: Option<WorkspaceReasoningEffortPatch>,
+    #[serde(default)]
+    pub workspace_command_rules: Option<WorkspaceCommandRulesPatch>,
 }

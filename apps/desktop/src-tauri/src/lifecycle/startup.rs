@@ -289,6 +289,27 @@ impl pamu_agent_runtime::DisabledUserSkillsProvider for DesktopDisabledUserSkill
     }
 }
 
+/// Dynamic `WorkspaceCommandRulesProvider` backed directly by the desktop host's live `SettingsStore`.
+struct DesktopWorkspaceCommandRulesProvider {
+    settings: Arc<SettingsStore>,
+}
+
+impl pamu_agent_runtime::WorkspaceCommandRulesProvider for DesktopWorkspaceCommandRulesProvider {
+    /// Returns the active persisted allow/deny command rules for `repo_root_key` without locking disk.
+    fn command_rules_for_repo(
+        &self,
+        repo_root_key: &str,
+    ) -> Vec<pamu_agent_runtime::host_contracts::WorkspaceCommandRule> {
+        self.settings.with_current(|settings| {
+            settings
+                .workspace_command_rules
+                .get(repo_root_key)
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+}
+
 /// Dynamic `ManagedWorktreeRootsProvider` backed directly by the desktop host's live `SettingsStore`.
 struct DesktopManagedWorktreeRootsProvider {
     settings: Arc<SettingsStore>,
@@ -344,6 +365,9 @@ pub(super) fn open_storage_at(
         .instance_resolver(resolver.clone())
         .external_mcp_resolver(external_mcp_resolver)
         .disabled_user_skills_provider(Arc::new(DesktopDisabledUserSkillsProvider {
+            settings: settings.clone(),
+        }))
+        .workspace_command_rules_provider(Arc::new(DesktopWorkspaceCommandRulesProvider {
             settings: settings.clone(),
         }))
         .worktree_roots_provider(Arc::new(DesktopManagedWorktreeRootsProvider {

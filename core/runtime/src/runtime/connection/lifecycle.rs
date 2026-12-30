@@ -135,6 +135,7 @@ impl State {
                 active_secret_values.extend(server.secret_values.iter().cloned());
             }
             let workspace = record.execution_root().to_path_buf();
+            let repo_root_key = crate::workspace::resolve_canonical_repo_root_key(&workspace);
             let context = SessionContext {
                 launch: runtime_launch,
                 workspace: workspace.clone(),
@@ -165,6 +166,7 @@ impl State {
                 requests: Vec::new(),
                 provider_launch: cached_launch,
                 workspace,
+                repo_root_key,
                 negotiated_capabilities: None,
                 active_secret_values,
                 supports_hot_switch_model: capabilities.hot_switch_model,

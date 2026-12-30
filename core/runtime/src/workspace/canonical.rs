@@ -212,3 +212,43 @@ fn read_git_head_label(git_dir: &Path) -> Option<String> {
         GitHeadState::Unknown => None,
     }
 }
+
+/// Resolves the canonical repository root key for `path` without spawning `git`, so the main
+/// repository and every linked Git worktree share one normalized key. Falls back to the
+/// canonicalized (or normalized) folder path for non-Git or unavailable directories.
+pub fn resolve_canonical_repo_root_key(path: &Path) -> String {
+    let canonical = dunce::canonicalize(path).ok();
+    let probe_path = canonical.as_deref().unwrap_or(path);
+    if let Some(git_dir) = find_git_dir(probe_path) {
+        let common_dir = resolve_git_common_dir(&git_dir);
+        let repo_root = if common_dir.file_name().and_then(|n| n.to_str()) == Some(".git") {
+            common_dir.parent().unwrap_or(&common_dir)
+        } else {
+            &common_dir
+        };
+        let resolved_root =
+            dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+        return normalize_identity_key(&resolved_root.to_string_lossy());
+    }
+    normalize_identity_key(&probe_path.to_string_lossy())
+}
+
+/// Resolves the shared Git common directory (`<repo>/.git`) from a `.git` dir or linked worktree `gitdir`.
+fn resolve_git_common_dir(git_dir: &Path) -> PathBuf {
+    let commondir_file = git_dir.join("commondir");
+    if let Ok(raw) = fs::read_to_string(&commondir_file) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let target = Path::new(trimmed);
+            let joined = if target.is_absolute() {
+                target.to_path_buf()
+            } else {
+                git_dir.join(target)
+            };
+            if joined.is_dir() {
+                return dunce::canonicalize(&joined).unwrap_or(joined);
+            }
+        }
+    }
+    git_dir.to_path_buf()
+}

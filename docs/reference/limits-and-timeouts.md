@@ -18,6 +18,8 @@
 | `MAX_IPC_ERROR_DETAIL_BYTES`                                              | `1024` B               |
 | `MAX_DISABLED_USER_SKILLS`                                                | `256`                  |
 | `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                  | `256`                  |
+| `MAX_WORKSPACE_COMMAND_RULE_SCOPES` / `MAX_COMMAND_RULES_PER_WORKSPACE`   | `128` / `128`          |
+| `MAX_COMMAND_RULE_PATTERN_CHARS` / `MAX_WORKSPACE_RULE_KEY_CHARS`         | `512` / `1024` 字符    |
 | `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
 | `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
 | `MAX_CONNECTION_NOTICES`                                                  | `16`                   |

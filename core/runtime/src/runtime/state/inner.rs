@@ -32,6 +32,7 @@ use crate::{
     runtime::{
         RuntimeOptions,
         catalog::ProviderCatalogCache,
+        command_rules::WorkspaceCommandRulesProvider,
         compaction::CompactionRegistry,
         followups::FollowupRuntimeRegistry,
         hooks::{CheckpointLifecycleHook, SiblingBindings},
@@ -58,6 +59,7 @@ pub(in crate::runtime) struct RuntimeInner {
     pub providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
     pub instance_resolver: Arc<dyn RuntimeInstanceResolver>,
     pub disabled_user_skills_provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider>,
+    pub workspace_command_rules_provider: Arc<dyn WorkspaceCommandRulesProvider>,
     pub worktree_roots_provider: Arc<dyn ManagedWorktreeRootsProvider>,
     pub worktree_removal_gate: Arc<WorktreeRemovalGate>,
     pub sibling_bindings: OnceLock<SiblingBindings>,
@@ -323,6 +325,7 @@ pub(in crate::runtime) struct Connection {
     pub requests: Vec<InteractionRequest>,
     pub provider_launch: ResolvedProviderLaunch,
     pub workspace: PathBuf,
+    pub repo_root_key: String,
     pub negotiated_capabilities: Option<ProviderCapabilities>,
     pub active_secret_values: Vec<String>,
     pub supports_hot_switch_model: bool,

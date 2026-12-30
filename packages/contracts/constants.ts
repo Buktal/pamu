@@ -19,6 +19,10 @@ export const MAX_CODE_FONT_SIZE = 36;
 export const MAX_IPC_ERROR_DETAIL_BYTES = 1024;
 export const MAX_DISABLED_USER_SKILLS = 256;
 export const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES = 256;
+export const MAX_WORKSPACE_COMMAND_RULE_SCOPES = 128;
+export const MAX_COMMAND_RULES_PER_WORKSPACE = 128;
+export const MAX_COMMAND_RULE_PATTERN_CHARS = 512;
+export const MAX_WORKSPACE_RULE_KEY_CHARS = 1024;
 export const MAX_EXTERNAL_EDITOR_CHARS = 512;
 export const MAX_PROVIDER_INSTANCES = 64;
 export const MAX_CUSTOM_MODELS_PER_INSTANCE = 64;
@@ -212,6 +216,7 @@ export const DESKTOP_SETTINGS_KEYS = [
   "uiZoomPercent",
   "version",
   "window",
+  "workspaceCommandRules",
   "workspaceReasoningEfforts",
   "worktreesDirectory",
 ] as const;

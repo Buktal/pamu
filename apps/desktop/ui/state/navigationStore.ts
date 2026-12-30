@@ -16,6 +16,7 @@ export type SettingsSection =
   | "providers"
   | "appearance"
   | "shortcuts"
+  | "permissions"
   | "extensions-mcp"
   | "extensions-skills"
   | "extensions-rules"

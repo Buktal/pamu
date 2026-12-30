@@ -433,6 +433,13 @@ pub enum TurnItem {
         started_at: i64,
         ended_at: Option<i64>,
     },
+    PermissionRuleAudit {
+        id: String,
+        effect: crate::host_contracts::CommandRuleEffect,
+        pattern: String,
+        command: String,
+        created_at: i64,
+    },
 }
 
 impl TurnItem {
@@ -447,7 +454,8 @@ impl TurnItem {
             | Self::Compaction { id, .. }
             | Self::Handoff { id, .. }
             | Self::ForkNotice { id, .. }
-            | Self::SubagentSummary { id, .. } => id,
+            | Self::SubagentSummary { id, .. }
+            | Self::PermissionRuleAudit { id, .. } => id,
         }
     }
 
@@ -463,6 +471,7 @@ impl TurnItem {
             Self::Handoff { .. } => "handoff",
             Self::ForkNotice { .. } => "fork_notice",
             Self::SubagentSummary { .. } => "subagent_summary",
+            Self::PermissionRuleAudit { .. } => "permission_rule_audit",
         }
     }
 
@@ -475,7 +484,8 @@ impl TurnItem {
             | Self::Failure { created_at, .. }
             | Self::Compaction { created_at, .. }
             | Self::Handoff { created_at, .. }
-            | Self::ForkNotice { created_at, .. } => *created_at,
+            | Self::ForkNotice { created_at, .. }
+            | Self::PermissionRuleAudit { created_at, .. } => *created_at,
             Self::ToolCall { started_at, .. } | Self::SubagentSummary { started_at, .. } => {
                 *started_at
             }
@@ -493,7 +503,8 @@ impl TurnItem {
             | Self::PlanUpdate { .. }
             | Self::Failure { .. }
             | Self::Handoff { .. }
-            | Self::ForkNotice { .. } => None,
+            | Self::ForkNotice { .. }
+            | Self::PermissionRuleAudit { .. } => None,
         }
     }
 

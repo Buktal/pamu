@@ -1,12 +1,13 @@
 //! Non-sensitive global thread activity broadcast channel, workspace-hint resolution,
 //! and interaction-open activity synchronization across background and queued turns.
 
-use pamu_provider_api::{InteractionRequest, TurnStatus};
+use pamu_provider_api::{Interaction, InteractionReply, InteractionRequest, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
-    host_contracts::{ThreadActivityEvent, ThreadActivityStatus},
+    host_contracts::{CommandRuleEffect, ThreadActivityEvent, ThreadActivityStatus},
     model::ThreadChange,
+    runtime::command_rules::{CommandRuleDecision, evaluate_approval_command_rules},
     turn::live::LiveTurnState,
 };
 
@@ -33,13 +34,75 @@ pub(super) const fn map_turn_status_to_activity(status: TurnStatus) -> ThreadAct
 }
 
 impl super::state::State {
-    /// Records one opened interaction request, enqueues sequence/live turn persistence, and emits global thread activity.
+    /// Evaluates persisted workspace command rules for an incoming `Interaction::Approval`
+    /// before surfacing it to the frontend. Returns `Some((request_id, reply))` when auto-resolved.
+    fn try_auto_resolve_approval(
+        &mut self,
+        thread_id: Uuid,
+        request: &InteractionRequest,
+        now_ms: i64,
+    ) -> Option<(Uuid, InteractionReply)> {
+        let Interaction::Approval {
+            title,
+            detail,
+            options,
+        } = &request.interaction
+        else {
+            return None;
+        };
+        let inner = self.weak_inner.upgrade()?;
+        let (repo_root_key, permission_mode) = self
+            .connections
+            .get(&thread_id)
+            .map(|conn| (conn.repo_root_key.clone(), conn.applied_permission_mode))?;
+        let rules = inner
+            .workspace_command_rules_provider
+            .command_rules_for_repo(&repo_root_key);
+        let decision =
+            evaluate_approval_command_rules(title, detail, options, permission_mode, &rules);
+        let (effect, matched_pattern, command, reply) = match decision {
+            CommandRuleDecision::Ask => return None,
+            CommandRuleDecision::Allow {
+                matched_pattern,
+                command,
+                reply,
+            } => (CommandRuleEffect::Allow, matched_pattern, command, reply),
+            CommandRuleDecision::Deny {
+                matched_pattern,
+                command,
+                reply,
+            } => (CommandRuleEffect::Deny, matched_pattern, command, reply),
+        };
+        if let Some(audit_item) = self
+            .live_turns
+            .get_mut(&thread_id)
+            .filter(|live| live.turn_id() == request.turn_id)
+            .map(|live| {
+                live.record_permission_rule_audit(
+                    request.id,
+                    effect,
+                    matched_pattern,
+                    command,
+                    now_ms,
+                )
+            })
+        {
+            self.upsert_turn_item_and_persist(thread_id, request.turn_id, audit_item);
+        }
+        Some((request.id, reply))
+    }
+
+    /// Evaluates workspace command rules first; if unmatched, records the opened interaction request,
+    /// enqueues sequence/live turn persistence, and emits global thread activity.
     pub(super) fn handle_interaction_opened(
         &mut self,
         thread_id: Uuid,
         request: InteractionRequest,
         now_ms: i64,
-    ) {
+    ) -> Option<(Uuid, InteractionReply)> {
+        if let Some(auto_reply) = self.try_auto_resolve_approval(thread_id, &request, now_ms) {
+            return Some(auto_reply);
+        }
         self.flush_pending_deltas(thread_id);
         let seq = self.broadcast_change(
             thread_id,
@@ -67,6 +130,7 @@ impl super::state::State {
             ThreadActivityStatus::Running,
             None,
         );
+        None
     }
 
     /// Returns whether `thread_id` has an active, queued compaction, or post-compaction continuation turn.

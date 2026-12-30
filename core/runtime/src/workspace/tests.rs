@@ -264,3 +264,40 @@ fn verifies_bidirectional_linked_git_worktree_ownership() {
     assert!(verify_linked_git_worktree(&canonical_repo, &plain_dir).is_none());
     assert!(verify_linked_git_worktree(&canonical_repo, &canonical_repo).is_none());
 }
+
+/// Verifies `resolve_canonical_repo_root_key` resolves the main repository, nested subdirectories,
+/// and linked Git worktrees to the exact same canonical repository root key.
+#[test]
+fn canonical_repo_root_key_is_shared_across_worktrees_and_subdirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("my-repo");
+    let subdir = repo.join("crates").join("runtime");
+    let worktree = dir.path().join("worktrees").join("wt-feature");
+    let plain = dir.path().join("standalone");
+
+    fs::create_dir_all(repo.join(".git").join("worktrees").join("wt-feature")).unwrap();
+    fs::create_dir_all(&subdir).unwrap();
+    fs::create_dir_all(&worktree).unwrap();
+    fs::create_dir_all(&plain).unwrap();
+
+    let canonical_repo = dunce::canonicalize(&repo).unwrap();
+    let wt_admin = canonical_repo
+        .join(".git")
+        .join("worktrees")
+        .join("wt-feature");
+    fs::write(wt_admin.join("commondir"), "../..\n").unwrap();
+    fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", wt_admin.display()),
+    )
+    .unwrap();
+
+    let main_key = crate::resolve_canonical_repo_root_key(&repo);
+    let subdir_key = crate::resolve_canonical_repo_root_key(&subdir);
+    let worktree_key = crate::resolve_canonical_repo_root_key(&worktree);
+    let plain_key = crate::resolve_canonical_repo_root_key(&plain);
+
+    assert_eq!(main_key, subdir_key);
+    assert_eq!(main_key, worktree_key);
+    assert_ne!(main_key, plain_key);
+}

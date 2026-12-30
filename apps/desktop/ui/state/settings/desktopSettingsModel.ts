@@ -13,9 +13,12 @@ import {
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
+  MAX_COMMAND_RULES_PER_WORKSPACE,
   MAX_PREVIOUS_WORKTREE_DIRS,
+  MAX_WORKSPACE_COMMAND_RULE_SCOPES,
   MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
   type ProviderInstanceConfig,
+  type WorkspaceCommandRule,
 } from "@pamu/contracts";
 import { uniq } from "es-toolkit";
 import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
@@ -93,6 +96,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   },
   disabledUserSkills: [],
   workspaceReasoningEfforts: {},
+  workspaceCommandRules: {},
 };
 
 // Trims whitespace and one outer pair of matching quotes from a user-entered path.
@@ -171,6 +175,74 @@ function patchWorkspaceReasoningEfforts(
   return nextMap;
 }
 
+// Optimistically applies a workspaceCommandRules patch (authoritative canonical repo root key comes from host response).
+function patchWorkspaceCommandRules(
+  current: DesktopSettings["workspaceCommandRules"],
+  patch: DesktopSettingsPatch["workspaceCommandRules"],
+): DesktopSettings["workspaceCommandRules"] {
+  if (!patch) return current;
+  const rawPath = patch.workspacePath.trim();
+  if (!rawPath) return current;
+  const key =
+    rawPath in current ? rawPath : normalizeExecutionRootPathKey(rawPath);
+  const nextMap: Record<string, WorkspaceCommandRule[]> = { ...current };
+  const existing = [...(nextMap[key] ?? [])];
+
+  if (patch.action.type === "upsert") {
+    const incoming = patch.action.rule;
+    const pattern = incoming.pattern.trim();
+    if (!pattern) return current;
+    const normalized: WorkspaceCommandRule = {
+      ...incoming,
+      id: incoming.id.trim() || `rule-${Date.now()}`,
+      pattern,
+    };
+    const idx = existing.findIndex((item) => item.id === normalized.id);
+    if (idx >= 0) {
+      existing[idx] = normalized;
+    } else if (
+      !existing.some(
+        (item) =>
+          item.effect === normalized.effect &&
+          item.pattern === normalized.pattern,
+      ) &&
+      existing.length < MAX_COMMAND_RULES_PER_WORKSPACE
+    ) {
+      existing.push(normalized);
+    }
+    if (
+      !(key in nextMap) &&
+      Object.keys(nextMap).length >= MAX_WORKSPACE_COMMAND_RULE_SCOPES
+    ) {
+      return current;
+    }
+    nextMap[key] = existing;
+    return nextMap;
+  }
+
+  if (patch.action.type === "delete") {
+    const targetRuleId = patch.action.ruleId.trim();
+    const filtered = existing.filter((item) => item.id !== targetRuleId);
+    if (filtered.length === 0) {
+      delete nextMap[key];
+    } else {
+      nextMap[key] = filtered;
+    }
+    return nextMap;
+  }
+
+  const nextRules = patch.action.rules
+    .map((rule) => ({ ...rule, pattern: rule.pattern.trim() }))
+    .filter((rule) => rule.pattern.length > 0)
+    .slice(0, MAX_COMMAND_RULES_PER_WORKSPACE);
+  if (nextRules.length === 0) {
+    delete nextMap[key];
+  } else {
+    nextMap[key] = nextRules;
+  }
+  return nextMap;
+}
+
 // Applies a DesktopSettingsPatch consistently with apps/desktop/src-tauri/src/commands/shell.rs for optimistic UI updates.
 export function applySettingsPatch(
   current: DesktopSettings,
@@ -210,6 +282,10 @@ export function applySettingsPatch(
   const workspaceReasoningEfforts = patchWorkspaceReasoningEfforts(
     current.workspaceReasoningEfforts,
     patch.workspaceReasoningEffort,
+  );
+  const workspaceCommandRules = patchWorkspaceCommandRules(
+    current.workspaceCommandRules,
+    patch.workspaceCommandRules,
   );
   const { worktreesDirectory, previousWorktreesDirectories } =
     patchWorktreesDirectory(
@@ -274,5 +350,6 @@ export function applySettingsPatch(
           ).sort()
         : current.disabledUserSkills,
     workspaceReasoningEfforts,
+    workspaceCommandRules,
   };
 }

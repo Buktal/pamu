@@ -21,6 +21,10 @@ export type SubagentSummaryTurnItem = Extract<
   TurnItem,
   { kind: "subagent_summary" }
 >;
+export type PermissionRuleAuditTurnItem = Extract<
+  TurnItem,
+  { kind: "permission_rule_audit" }
+>;
 
 export interface WorkItemSummary {
   counts: Record<ToolKind, number>;
@@ -71,6 +75,11 @@ export type TurnContentSegment =
       kind: "subagent_summary";
       id: string;
       item: SubagentSummaryTurnItem;
+    }
+  | {
+      kind: "permission_rule_audit";
+      id: string;
+      item: PermissionRuleAuditTurnItem;
     }
   | {
       kind: "activity_group";
@@ -393,6 +402,17 @@ function segmentItems(
       continue;
     }
 
+    if (item.kind === "permission_rule_audit") {
+      flushWorkRun(turnId, pendingWork, segments);
+      pendingWork = [];
+      segments.push({
+        kind: "permission_rule_audit",
+        id: item.id,
+        item,
+      });
+      continue;
+    }
+
     if (item.kind === "assistant_text") {
       if (item.text.length === 0) continue;
       flushWorkRun(turnId, pendingWork, segments);
@@ -437,7 +457,8 @@ function countWorkItemsInSegments(
       segment.kind !== "compaction" &&
       segment.kind !== "handoff" &&
       segment.kind !== "fork_notice" &&
-      segment.kind !== "subagent_summary"
+      segment.kind !== "subagent_summary" &&
+      segment.kind !== "permission_rule_audit"
     ) {
       total += 1;
     }

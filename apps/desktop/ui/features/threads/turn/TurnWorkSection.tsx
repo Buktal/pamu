@@ -33,6 +33,7 @@ import {
 import type { TranslationKey } from "@/i18n";
 import { projectAssistantCodeComments } from "@/lib/code-comments";
 import { CompactionDivider } from "./CompactionDivider";
+import { PermissionRuleAuditRow } from "./PermissionRuleAuditRow";
 import {
   type SubagentRowControls,
   SubagentSummaryRow,
@@ -634,6 +635,11 @@ export function TurnSegmentsList({
                   : undefined
               }
             />
+          );
+        }
+        if (segment.kind === "permission_rule_audit") {
+          return (
+            <PermissionRuleAuditRow key={segment.id} item={segment.item} />
           );
         }
         return (

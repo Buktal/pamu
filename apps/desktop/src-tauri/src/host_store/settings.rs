@@ -16,10 +16,12 @@ use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
     AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
-    LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
-    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
-    MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo,
-    SettingsRecoveryKind, SettingsRecoveryNotice, ThemePreference, WindowState,
+    LanguagePreference, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS,
+    MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
+    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE,
+    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, SettingsRecoveryKind,
+    SettingsRecoveryNotice, ThemePreference, WindowState, WorkspaceCommandRule,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -628,6 +630,48 @@ fn validate_user_preset_maps(settings: &DesktopSettings) -> Result<(), SettingsE
         })
     {
         return Err(SettingsError::InvalidSettings);
+    }
+    validate_workspace_command_rules(settings)?;
+    Ok(())
+}
+
+/// Validates a single persisted workspace command rule's identifier and pattern bounds.
+pub(super) fn is_valid_workspace_command_rule(rule: &WorkspaceCommandRule) -> bool {
+    let id = rule.id.trim();
+    let pattern = rule.pattern.trim();
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.chars().any(char::is_control)
+        && !pattern.is_empty()
+        && pattern.chars().count() <= MAX_COMMAND_RULE_PATTERN_CHARS
+        && !pattern.chars().any(char::is_control)
+}
+
+/// Validates a canonical repository root scope key for `workspaceCommandRules`.
+pub(super) fn is_valid_workspace_rule_scope_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= MAX_WORKSPACE_RULE_KEY_CHARS
+        && !trimmed.chars().any(char::is_control)
+}
+
+/// Validates bounded per-workspace command allow/deny rules and unique rule IDs per scope.
+fn validate_workspace_command_rules(settings: &DesktopSettings) -> Result<(), SettingsError> {
+    if settings.workspace_command_rules.len() > MAX_WORKSPACE_COMMAND_RULE_SCOPES {
+        return Err(SettingsError::InvalidSettings);
+    }
+    for (scope_key, rules) in &settings.workspace_command_rules {
+        if !is_valid_workspace_rule_scope_key(scope_key)
+            || rules.len() > MAX_COMMAND_RULES_PER_WORKSPACE
+        {
+            return Err(SettingsError::InvalidSettings);
+        }
+        let mut seen_ids = HashSet::with_capacity(rules.len());
+        for rule in rules {
+            if !is_valid_workspace_command_rule(rule) || !seen_ids.insert(rule.id.as_str()) {
+                return Err(SettingsError::InvalidSettings);
+            }
+        }
     }
     Ok(())
 }

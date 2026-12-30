@@ -3,6 +3,7 @@
 mod activity;
 mod builder;
 mod catalog;
+pub(crate) mod command_rules;
 mod commands;
 mod compaction;
 mod connection;
@@ -32,6 +33,7 @@ use crate::{
 
 pub use self::builder::RuntimeBuilder;
 pub use self::catalog::{CatalogCachePolicy, MAX_CATALOG_PROVIDER_BUCKETS};
+pub use self::command_rules::{NoopWorkspaceCommandRulesProvider, WorkspaceCommandRulesProvider};
 pub(crate) use self::commands::{
     PrepareScheduledThreadRequest, PreparedScheduledThread, ScheduledThreadPrepMode,
 };

@@ -5,8 +5,8 @@
 use std::sync::Weak;
 
 use pamu_provider_api::{
-    FailureDetail, ProviderEvent, ProviderFailure, ProviderNotice, SubagentItemDelta,
-    SubagentLifecycleUpdate, TurnStatus, TurnUsageReport,
+    FailureDetail, InteractionReply, ProviderEvent, ProviderFailure, ProviderNotice,
+    SubagentItemDelta, SubagentLifecycleUpdate, TurnStatus, TurnUsageReport,
 };
 use uuid::Uuid;
 
@@ -53,6 +53,10 @@ pub(super) enum DeferredReceiveAction {
         delta: SubagentItemDelta,
         known_secrets: Vec<String>,
         now_ms: i64,
+    },
+    AutoRespondInteraction {
+        request_id: Uuid,
+        reply: InteractionReply,
     },
 }
 
@@ -370,13 +374,15 @@ impl State {
                     | ProviderEvent::CompactionFailed { .. } => {
                         self.receive_compaction_event(thread_id, turn, other, now_ms)
                     }
-                    rest => self.receive_turn_lifecycle_event(
-                        thread_id,
-                        turn,
-                        rest,
-                        now_ms,
-                        after_checkpoint_scheduled,
-                    ),
+                    rest => {
+                        return self.receive_turn_lifecycle_event(
+                            thread_id,
+                            turn,
+                            rest,
+                            now_ms,
+                            after_checkpoint_scheduled,
+                        );
+                    }
                 }
                 DeferredReceiveAction::None
             }
@@ -535,7 +541,7 @@ impl State {
         event: ProviderEvent,
         now_ms: i64,
         after_checkpoint_scheduled: bool,
-    ) {
+    ) -> DeferredReceiveAction {
         match event {
             ProviderEvent::SessionBound {
                 turn_id,
@@ -562,14 +568,16 @@ impl State {
                 if request.turn_id == turn.id
                     && !self.shutting_down
                     && turn.status != TurnStatus::Stopping
-                    && self.connections.get(&thread_id).is_some_and(|conn| {
-                        !conn
-                            .requests
-                            .iter()
-                            .any(|existing| existing.id == request.id)
-                    }) =>
+                    && self
+                        .connections
+                        .get(&thread_id)
+                        .is_some_and(|c| c.requests.iter().all(|r| r.id != request.id)) =>
             {
-                self.handle_interaction_opened(thread_id, request, now_ms);
+                if let Some((request_id, reply)) =
+                    self.handle_interaction_opened(thread_id, request, now_ms)
+                {
+                    return DeferredReceiveAction::AutoRespondInteraction { request_id, reply };
+                }
             }
             ProviderEvent::InteractionClosed { request_id } => {
                 self.close_request(thread_id, request_id);
@@ -602,6 +610,7 @@ impl State {
             }
             _ => {}
         }
+        DeferredReceiveAction::None
     }
 
     /// Computes a redacted failure detail and numbered error string for failed turns.

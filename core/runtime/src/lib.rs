@@ -88,9 +88,10 @@ pub use redaction::{REDACTED_MARKER, redact_absolute_paths, redact_secrets};
 pub use runtime::{
     AgentRuntime, CatalogCachePolicy, CompactionPolicy, DefaultProviderInstanceResolver,
     ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy, MAX_CATALOG_PROVIDER_BUCKETS,
-    MAX_POST_COMPACTION_TURNS_PER_THREAD, RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder,
-    RuntimeOptions, RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY,
-    ThreadSubscription, rewind_thread_with_services,
+    MAX_POST_COMPACTION_TURNS_PER_THREAD, NoopWorkspaceCommandRulesProvider,
+    RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder, RuntimeOptions, RuntimeServices,
+    RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ThreadSubscription,
+    WorkspaceCommandRulesProvider, rewind_thread_with_services,
 };
 pub use scheduled_tasks::{
     MAX_RICH_PROMPT_SCAN_DEPTH, MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS,
@@ -129,6 +130,7 @@ pub use workspace::{
     StaticManagedWorktreeRoots, WORKTREE_CREATE_TIMEOUT_SECS, WorkspaceRoots,
     default_worktrees_directory, is_valid_worktrees_directory, managed_worktree_roots_union,
     normalize_and_validate_worktrees_directory, normalize_identity_key,
+    resolve_canonical_repo_root_key,
 };
 pub use workspace_files::{
     WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_MAX_BYTES,

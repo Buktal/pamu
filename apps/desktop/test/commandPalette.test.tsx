@@ -52,6 +52,7 @@ const SAMPLE_LABELS: CommandPaletteActionLabels = {
     "extensions-mcp": "External MCP",
     "extensions-skills": "Skills",
     "extensions-rules": "Rules",
+    permissions: "Permissions",
     usage: "Usage",
     archive: "Archive",
     "data-storage": "Data & Storage",
