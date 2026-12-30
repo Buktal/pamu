@@ -47,7 +47,12 @@ export function AppErrorFallback({ resetErrorBoundary }: FallbackProps) {
           >
             {t("renderError.reloadWindow")}
           </Button>
-          <Button type="button" onClick={resetErrorBoundary}>
+          <Button
+            type="button"
+            onClick={() => {
+              resetErrorBoundary();
+            }}
+          >
             <RotateCcw className="size-3.5" aria-hidden="true" />
             {t("renderError.retry")}
           </Button>

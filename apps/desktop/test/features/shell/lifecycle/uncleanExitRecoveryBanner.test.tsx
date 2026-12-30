@@ -79,6 +79,7 @@ describe("Idle unclean exit recovery banner", () => {
           uncleanExit: {
             previousRunId: "run-123",
           },
+          settingsRecovery: null,
         }),
       },
     });
@@ -127,6 +128,7 @@ describe("Idle unclean exit recovery banner", () => {
           uncleanExit: {
             previousRunId: "run-idle-456",
           },
+          settingsRecovery: null,
         }),
       },
     });
@@ -148,6 +150,7 @@ describe("Idle unclean exit recovery banner", () => {
           uncleanExit: {
             previousRunId: "run-next-789",
           },
+          settingsRecovery: null,
         }),
       },
     });

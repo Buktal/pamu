@@ -17,6 +17,10 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ArchiveManagementSection } from "@/features/settings/archive";
 import { AutoArchiveSettingsCardView } from "@/features/settings/archive/AutoArchiveSettingsCard";
+import {
+  commitAutoArchiveCustomDays,
+  handleAutoArchiveCustomDaysKeyDown,
+} from "@/features/settings/archive/archiveUtils";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import i18n from "@/i18n";
 import {
@@ -338,5 +342,58 @@ describe("ArchiveManagementSection", () => {
     expect(
       filterSettingsNavItems("天数", translate).map((item) => item.id),
     ).toContain("archive");
+  });
+
+  test("reverts custom retention days on Escape without committing on the synchronous blur", async () => {
+    const html = await renderArchive(
+      "en-US",
+      createElement(AutoArchiveSettingsCardView, {
+        autoArchiveEnabled: true,
+        autoArchiveAfterDays: 45,
+        searchQuery: "",
+        onToggleEnabled: () => {},
+        onSelectDays: () => {},
+      }),
+    );
+    expect(html).toContain("Custom auto-archive retention days");
+
+    const skipFlag = { current: false };
+    let draft = "12";
+    const selected: number[] = [];
+    let prevented = false;
+    let stopped = false;
+
+    handleAutoArchiveCustomDaysKeyDown({
+      event: { key: "Escape", isComposing: false, keyCode: 27 },
+      currentDays: 45,
+      skipFlag,
+      onResetDraft: (next) => {
+        draft = next;
+      },
+      onBlur: () => {
+        // Simulates synchronous React blur seeing the stale edited draft value `12`.
+        commitAutoArchiveCustomDays({
+          draft: "12",
+          currentDays: 45,
+          skipFlag,
+          onSelectDays: (days) => selected.push(days),
+          onResetDraft: (next) => {
+            draft = next;
+          },
+        });
+      },
+      onPreventDefault: () => {
+        prevented = true;
+      },
+      onStopPropagation: () => {
+        stopped = true;
+      },
+    });
+
+    expect(prevented).toBe(true);
+    expect(stopped).toBe(true);
+    expect(draft).toBe("45");
+    expect(selected).toEqual([]);
+    expect(skipFlag.current).toBe(false);
   });
 });

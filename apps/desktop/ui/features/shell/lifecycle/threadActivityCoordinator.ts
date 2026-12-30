@@ -15,6 +15,7 @@ import {
   subscribeNotificationClicked,
   subscribeThreadActivity,
 } from "@/agent/shell";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import i18n from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
@@ -264,6 +265,74 @@ function dispatchTransitionNotice(params: {
   }
 }
 
+// Returns whether the side-chat child thread is currently visible as the active right-pane tab.
+function isSideChatTabActivelyViewed(threadId: string): boolean {
+  const layout = useLayoutStore.getState();
+  return (
+    layout.sidePaneOpen &&
+    layout.sideChatTabs.some(
+      (tab) =>
+        tab.childThreadId === threadId &&
+        tab.tabId === layout.activeSidePaneTabId,
+    )
+  );
+}
+
+// Reconciles a side-chat approval edge without polluting primary unread lists or sidebar badges.
+function handleSideChatApprovalState(params: {
+  threadId: string;
+  hasPending: boolean;
+  isIdle: boolean;
+  hintWorkspaceId: string | null;
+  focused: boolean;
+  isActive: () => boolean;
+  getCachedThreads?: () => readonly Thread[] | undefined;
+}): void {
+  const activity = useThreadActivityStore.getState();
+  if (params.isIdle) {
+    activity.clearThreadActivity(params.threadId);
+    return;
+  }
+  const { notify } = activity.syncSideChatApproval(
+    params.threadId,
+    params.hasPending,
+  );
+  const tabVisible = isSideChatTabActivelyViewed(params.threadId);
+  if (notify === "approval" && (!params.focused || !tabVisible)) {
+    dispatchTransitionNotice({
+      kind: "approval",
+      threadId: params.threadId,
+      hintWorkspaceId: params.hintWorkspaceId,
+      viewedThreadId: tabVisible ? params.threadId : getViewedThreadId(),
+      focused: params.focused,
+      isActive: params.isActive,
+      getCachedThreads: params.getCachedThreads,
+    });
+  }
+}
+
+// Clears staged attachment files for any closed side-chat tabs (both draft and bound scopes).
+function cleanupClosedSideChatAttachments(
+  nextTabs: ReturnType<typeof useLayoutStore.getState>["sideChatTabs"],
+  prevTabs: ReturnType<typeof useLayoutStore.getState>["sideChatTabs"],
+): void {
+  if (prevTabs === nextTabs || prevTabs.length === 0) return;
+  const remaining = new Set(nextTabs.map((tab) => tab.tabId));
+  const attachments = useComposerAttachmentStore.getState();
+  for (const tab of prevTabs) {
+    if (remaining.has(tab.tabId)) continue;
+    if ((attachments.scopes[tab.tabId]?.length ?? 0) > 0) {
+      attachments.clearScope(tab.tabId, { cancelRemote: true });
+    }
+    if (
+      tab.childThreadId &&
+      (attachments.scopes[tab.childThreadId]?.length ?? 0) > 0
+    ) {
+      attachments.clearScope(tab.childThreadId, { cancelRemote: true });
+    }
+  }
+}
+
 // Reconciles newly updated projection snapshots into activity tracking without re-arming stale cached snapshots.
 function syncProjectionSnapshotTransitions(
   next: ReturnType<typeof threadProjectionStore.getState>,
@@ -284,6 +353,15 @@ function syncProjectionSnapshotTransitions(
         entry.snapshot.thread.sideChatParentThreadId,
       ) !== null
     ) {
+      handleSideChatApprovalState({
+        threadId,
+        hasPending: entry.snapshot.requests.length > 0,
+        isIdle: false,
+        hintWorkspaceId: entry.snapshot.thread.workspaceId ?? null,
+        focused,
+        isActive,
+        getCachedThreads,
+      });
       continue;
     }
     const { notify } = activity.syncProjectionSnapshot(
@@ -323,11 +401,15 @@ export function startThreadActivityCoordinator(
             event.sideChatParentThreadId,
           ) !== null
         ) {
-          if (event.status !== "running") {
-            useThreadActivityStore
-              .getState()
-              .clearThreadActivity(event.threadId);
-          }
+          handleSideChatApprovalState({
+            threadId: event.threadId,
+            hasPending: event.hasPendingInteraction,
+            isIdle: event.status === "idle",
+            hintWorkspaceId: event.workspaceId ?? null,
+            focused: isDocumentFocused(),
+            isActive,
+            getCachedThreads,
+          });
           return;
         }
         const viewedThreadId = getViewedThreadId();
@@ -380,6 +462,10 @@ export function startThreadActivityCoordinator(
     }
   });
 
+  const stopSideChatTabCleanup = useLayoutStore.subscribe((next, prev) =>
+    cleanupClosedSideChatAttachments(next.sideChatTabs, prev.sideChatTabs),
+  );
+
   const handleWindowFocus = () => {
     const viewedThreadId = getViewedThreadId();
     if (viewedThreadId) {
@@ -395,6 +481,7 @@ export function startThreadActivityCoordinator(
     for (const dispose of asyncDisposers) dispose();
     stopProjectionSync();
     stopUnreadClear();
+    stopSideChatTabCleanup();
     if (typeof window !== "undefined") {
       window.removeEventListener("focus", handleWindowFocus);
     }

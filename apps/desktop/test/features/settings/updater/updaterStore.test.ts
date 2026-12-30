@@ -304,6 +304,8 @@ describe("updaterFormat helpers", () => {
     installTestTransports({
       shell: {
         cancelAppExit: async () => {},
+        ackExitPrompt: async () => {},
+        ackDraftsFlushed: async () => {},
       },
     });
     useLifecycleStore.setState({ exitSettling: false, exitPrompt: null });
@@ -396,7 +398,7 @@ describe("updaterFormat helpers", () => {
         downloadUpdate: async () => {
           throw {
             code: "io_error",
-            message: "disk read failed",
+            detail: "disk read failed",
             errorId: "new-download-err",
           };
         },

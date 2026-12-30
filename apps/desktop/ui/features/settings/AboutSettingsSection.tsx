@@ -1,6 +1,6 @@
 /**
  * Renders the Settings -> About page across three single-topic cards: Version & updates (version copy,
- * update checks, auto-check, auto-download/install, Linux `.deb` guidance), Diagnostics & logs (offline
+ * update checks, auto-check, auto-download, Linux `.deb` guidance), Diagnostics & logs (offline
  * diagnostic bundle export and local log directory row), and Support & feedback (release notes and issues).
  */
 
@@ -54,14 +54,14 @@ import {
 export interface AboutSettingsSectionViewProps {
   hostInfo: HostInfo;
   autoCheckUpdates: boolean;
-  autoDownloadAndInstallUpdates: boolean;
+  autoDownloadUpdates: boolean;
   updateState: DesktopUpdateState;
   actionPending: boolean;
   desktopHost: boolean;
   searchQuery?: string;
   diagnosticActionsSlot?: ReactNode;
   onToggleAutoCheckUpdates: (enabled: boolean) => void;
-  onToggleAutoDownloadAndInstallUpdates: (enabled: boolean) => void;
+  onToggleAutoDownloadUpdates: (enabled: boolean) => void;
   onCheckForUpdates: () => void;
   onOpenUpdateDialog: () => void;
   onOpenExternalUrl: (url: string) => void;
@@ -388,18 +388,18 @@ function AboutAutoCheckRow({
   );
 }
 
-// Renders the opt-in automatic download and idle install preference row.
+// Renders the opt-in automatic background download preference row.
 function AboutAutoDownloadRow({
   autoCheckUpdates,
-  autoDownloadAndInstallUpdates,
+  autoDownloadUpdates,
   searchQuery = "",
-  onToggleAutoDownloadAndInstallUpdates,
+  onToggleAutoDownloadUpdates,
 }: Pick<
   AboutSettingsSectionViewProps,
   | "autoCheckUpdates"
-  | "autoDownloadAndInstallUpdates"
+  | "autoDownloadUpdates"
   | "searchQuery"
-  | "onToggleAutoDownloadAndInstallUpdates"
+  | "onToggleAutoDownloadUpdates"
 >) {
   const { t } = useTranslation();
 
@@ -412,18 +412,16 @@ function AboutAutoDownloadRow({
         t("settings.autoDownloadUpdatesLabel"),
         "update",
         "download",
-        "install",
         "自动下载",
-        "自动安装",
         "更新",
       ])}
       control={
         <ToggleSwitch
           testId="about-auto-download-updates-switch"
           ariaLabel={t("settings.autoDownloadUpdatesLabel")}
-          checked={autoCheckUpdates && autoDownloadAndInstallUpdates}
+          checked={autoCheckUpdates && autoDownloadUpdates}
           disabled={!autoCheckUpdates}
-          onCheckedChange={onToggleAutoDownloadAndInstallUpdates}
+          onCheckedChange={onToggleAutoDownloadUpdates}
         />
       }
     />
@@ -565,11 +563,9 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
           />
           <AboutAutoDownloadRow
             autoCheckUpdates={props.autoCheckUpdates}
-            autoDownloadAndInstallUpdates={props.autoDownloadAndInstallUpdates}
+            autoDownloadUpdates={props.autoDownloadUpdates}
             searchQuery={props.searchQuery}
-            onToggleAutoDownloadAndInstallUpdates={
-              props.onToggleAutoDownloadAndInstallUpdates
-            }
+            onToggleAutoDownloadUpdates={props.onToggleAutoDownloadUpdates}
           />
         </SettingsCard>
 
@@ -621,14 +617,14 @@ export function AboutSettingsSection({
   const autoCheckUpdates = useSettingsStore(
     (state) => state.settings.autoCheckUpdates,
   );
-  const autoDownloadAndInstallUpdates = useSettingsStore(
-    (state) => state.settings.autoDownloadAndInstallUpdates,
+  const autoDownloadUpdates = useSettingsStore(
+    (state) => state.settings.autoDownloadUpdates,
   );
   const setAutoCheckUpdates = useSettingsStore(
     (state) => state.setAutoCheckUpdates,
   );
-  const setAutoDownloadAndInstallUpdates = useSettingsStore(
-    (state) => state.setAutoDownloadAndInstallUpdates,
+  const setAutoDownloadUpdates = useSettingsStore(
+    (state) => state.setAutoDownloadUpdates,
   );
   const openLogDir = useSettingsStore((state) => state.openLogDir);
   const updateState = useUpdaterStore((state) => state.state);
@@ -640,15 +636,15 @@ export function AboutSettingsSection({
     <AboutSettingsSectionView
       hostInfo={hostInfo}
       autoCheckUpdates={autoCheckUpdates}
-      autoDownloadAndInstallUpdates={autoDownloadAndInstallUpdates}
+      autoDownloadUpdates={autoDownloadUpdates}
       updateState={updateState}
       actionPending={actionPending}
       desktopHost={isDesktopHost()}
       searchQuery={settingsSearch}
       diagnosticActionsSlot={diagnosticActionsSlot}
       onToggleAutoCheckUpdates={(enabled) => void setAutoCheckUpdates(enabled)}
-      onToggleAutoDownloadAndInstallUpdates={(enabled) =>
-        void setAutoDownloadAndInstallUpdates(enabled)
+      onToggleAutoDownloadUpdates={(enabled) =>
+        void setAutoDownloadUpdates(enabled)
       }
       onCheckForUpdates={() => void checkForUpdates()}
       onOpenUpdateDialog={() => setDialogOpen(true)}

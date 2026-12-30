@@ -21,6 +21,7 @@ import {
 import { clearThreadUiState } from "@/features/threads/threadViewMemory";
 import { subscribeExecutionRootDeliverySync } from "@/features/workspace/delivery/executionRootDelivery";
 import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane/checkpointWorkbenchSync";
+import { runWorktreeBootstrap } from "@/features/workspace/worktree-creation";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import {
   buildExecutionRootKey,
@@ -48,19 +49,19 @@ function cleanupClearedThread(threadId: string): void {
   clearThreadUiState(threadId);
   const editScope = followupEditAttachmentScope(threadId);
   const attachments = useComposerAttachmentStore.getState();
-  const cancelledStagedIds = new Set<string>();
-  for (const item of attachments.scopes[threadId] ?? []) {
-    cancelledStagedIds.add(item.stagedId);
-  }
+  const originalClaimedIds = new Set(
+    useFollowupQueueStore.getState().editingByThread[threadId]
+      ?.originalClaimedIds ?? [],
+  );
   for (const item of attachments.scopes[editScope] ?? []) {
-    cancelledStagedIds.add(item.stagedId);
+    if (!originalClaimedIds.has(item.stagedId)) {
+      void cancelStagedAttachment(item.stagedId).catch(() => {});
+    }
   }
   attachments.clearScope(threadId, { cancelRemote: true });
-  attachments.clearScope(editScope, { cancelRemote: true });
+  attachments.clearScope(editScope, { cancelRemote: false });
 
-  const orphanedStagedIds = useFollowupQueueStore
-    .getState()
-    .clearThread(threadId);
+  useFollowupQueueStore.getState().clearThread(threadId);
   const closedSideChatTabs = useLayoutStore
     .getState()
     .closeTabsForThread(threadId);
@@ -87,14 +88,9 @@ function cleanupClearedThread(threadId: string): void {
   threadSubmitRegistry.clear(threadId);
   for (const childId of childThreadIds) {
     clearThreadUiState(childId);
+    useThreadActivityStore.getState().clearThreadActivity(childId);
     threadSubmitRegistry.clear(childId);
     void threadProjectionStore.getState().evictThread(childId);
-  }
-  for (const stagedId of orphanedStagedIds) {
-    if (!cancelledStagedIds.has(stagedId)) {
-      cancelledStagedIds.add(stagedId);
-      void cancelStagedAttachment(stagedId).catch(() => {});
-    }
   }
 
   useProviderSwitchStore.getState().cancelSwitch(threadId);
@@ -160,6 +156,29 @@ export function bootShellLifecycle(): () => void {
       if (req && req !== prev.pendingTerminalCommand) {
         useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
         void dispatchPendingTerminalCommand(req);
+      }
+
+      const adopt = state.pendingTerminalSessionAdoption;
+      if (adopt && adopt !== prev.pendingTerminalSessionAdoption) {
+        useWorkbenchSyncStore
+          .getState()
+          .consumePendingTerminalSessionAdoption(adopt.seq);
+        useTerminalStore.getState().adoptSession(adopt.root, adopt.session, {
+          openDrawer: adopt.openDrawer,
+        });
+      }
+
+      const bootstrap = state.pendingWorktreeBootstrap;
+      if (bootstrap && bootstrap !== prev.pendingWorktreeBootstrap) {
+        useWorkbenchSyncStore
+          .getState()
+          .consumePendingWorktreeBootstrap(bootstrap.seq);
+        void runWorktreeBootstrap({
+          workspaceId: bootstrap.workspaceId,
+          workspaceName: bootstrap.workspaceName,
+          worktreePath: bootstrap.worktreePath,
+          bootstrap: bootstrap.bootstrap,
+        });
       }
 
       const openManage = state.pendingOpenManageWorktrees;

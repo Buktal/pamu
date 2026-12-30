@@ -45,6 +45,7 @@ function makeKeyEvent(init: {
 describe("desktop settings extensions", () => {
   test("validates custom outbound proxy URL schemes and rejects invalid inputs", () => {
     expect(isValidCustomProxyUrl("http://127.0.0.1:7890")).toBe(true);
+    expect(isValidCustomProxyUrl("127.0.0.1:7890")).toBe(true);
     expect(isValidCustomProxyUrl("https://proxy.example.com:8443")).toBe(true);
     expect(isValidCustomProxyUrl("socks5://127.0.0.1:1080")).toBe(true);
     expect(isValidCustomProxyUrl("socks5h://127.0.0.1:1080")).toBe(true);
@@ -103,6 +104,8 @@ describe("desktop settings extensions", () => {
       mode: "custom",
       customUrl: "http://127.0.0.1:7890",
       noProxy: "localhost,127.0.0.1",
+      username: null,
+      passwordSecretRef: null,
     });
     expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
   });
@@ -268,6 +271,7 @@ describe("desktop settings extensions", () => {
       mode: "system",
       customUrl: "http://127.0.0.1:7890",
       noProxy: "localhost",
+      username: null,
     });
 
     expect(
@@ -281,6 +285,7 @@ describe("desktop settings extensions", () => {
       mode: "direct",
       customUrl: null,
       noProxy: null,
+      username: null,
     });
 
     expect(
@@ -294,6 +299,7 @@ describe("desktop settings extensions", () => {
       mode: "custom",
       customUrl: "http://127.0.0.1:8888",
       noProxy: null,
+      username: null,
     });
   });
 });

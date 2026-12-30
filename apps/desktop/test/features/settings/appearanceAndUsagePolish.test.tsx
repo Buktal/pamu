@@ -179,25 +179,35 @@ describe("Appearance dual-track font size controls", () => {
 
   test("builds sorted zoom presets and keeps off-grid values selectable", () => {
     expect(buildZoomOptions(100).map((opt) => opt.value)).toEqual([
+      "50",
+      "67",
+      "75",
       "80",
       "90",
       "100",
       "110",
-      "120",
-      "130",
-      "140",
+      "125",
       "150",
+      "175",
+      "200",
+      "225",
+      "250",
     ]);
     expect(buildZoomOptions(115).map((opt) => opt.value)).toEqual([
+      "50",
+      "67",
+      "75",
       "80",
       "90",
       "100",
       "110",
       "115",
-      "120",
-      "130",
-      "140",
+      "125",
       "150",
+      "175",
+      "200",
+      "225",
+      "250",
     ]);
   });
 });

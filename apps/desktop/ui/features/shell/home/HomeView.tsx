@@ -77,6 +77,8 @@ export function HomeView() {
         creation={worktreeState.pendingCreation}
         busyAction={worktreeState.creationActionBusy}
         onCancel={worktreeState.cancelPendingCreation}
+        onCancelSetup={worktreeState.cancelActiveSetup}
+        onSkipSetupWait={worktreeState.skipSetupWait}
         onRetry={worktreeState.retryPendingCreation}
         onContinueMain={() =>
           void worktreeState.continuePendingInMainWorkspace()

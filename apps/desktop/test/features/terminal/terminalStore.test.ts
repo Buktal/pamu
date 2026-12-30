@@ -705,4 +705,48 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     expect(store.getState().drawerOpen).toBe(false);
     expect(store.getState().commandTargetRoot).toBeNull();
   });
+
+  test("adoptSession registers and focuses an existing session, opens drawer, and survives stale listTerminals", async () => {
+    const backend = createFakeTerminalBackend();
+    const store = createTerminalStore();
+    const root = mainRootRef("ws-adopt", "AdoptRepo");
+    let releaseSlowList!: (sessions: TerminalSessionInfo[]) => void;
+    backend.install({
+      listTerminals: () =>
+        new Promise<TerminalSessionInfo[]>((resolve) => {
+          releaseSlowList = resolve;
+        }),
+    });
+
+    const syncPromise = store.getState().syncTerminalsForRoot(root);
+    const adopted: TerminalSessionInfo = {
+      terminalId: "term-setup-99",
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      executionRootKey: root.rootKey,
+      cwd: "/repo/adopt",
+      shell: "/bin/sh",
+      label: "Worktree Setup",
+      status: "running",
+      exitCode: null,
+      exitSignal: null,
+      pid: 4321,
+      error: null,
+      cols: 120,
+      rows: 30,
+      createdAt: 100,
+      updatedAt: 100,
+    };
+    store.getState().adoptSession(root, adopted, { openDrawer: true });
+    releaseSlowList([]);
+    await syncPromise;
+
+    expect(store.getState().drawerOpen).toBe(true);
+    const slice = getExecutionRootTerminalState(
+      store.getState().byRoot,
+      root.rootKey,
+    );
+    expect(slice.tabs.map((tab) => tab.terminalId)).toEqual(["term-setup-99"]);
+    expect(slice.activeTerminalId).toBe("term-setup-99");
+  });
 });

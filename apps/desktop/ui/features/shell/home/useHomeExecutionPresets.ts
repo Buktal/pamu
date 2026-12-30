@@ -23,6 +23,7 @@ import {
   type BoundedOverrideMap,
   type BoundedRollbackSequencer,
   buildWorkspaceInstanceScopeKey,
+  clampGlobalSeedPermissionMode,
   createBoundedOverrideMap,
   createBoundedRollbackSequencer,
   MAX_TRACKED_PERSISTED_WORKSPACES,
@@ -428,11 +429,11 @@ function buildHomePresetMutationHandlers(params: {
         setter: setPermissionOverrides,
       });
       persistWorkspacePreset({ permissionMode: nextMode }, rollback);
-      if (hostActionsAvailable && nextMode !== "full_access") {
+      if (hostActionsAvailable) {
         void useSettingsStore
           .getState()
           .setProviderExecutionDefaults(activeInstanceId, {
-            lastPermissionMode: nextMode,
+            lastPermissionMode: clampGlobalSeedPermissionMode(nextMode),
           })
           .catch((error) => {
             appToast.errorFromUnknown(error, "errors.saveSettingsFailed");

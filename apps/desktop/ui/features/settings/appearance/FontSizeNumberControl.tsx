@@ -1,5 +1,5 @@
 /**
- * Calm right-aligned numeric `px` input for Appearance typography settings (12–20px).
+ * Calm right-aligned numeric `px` input for Appearance typography settings (10–36px).
  * Commits clamped integer drafts on Enter or blur, reverts on Escape, and surfaces a
  * quiet ghost Reset action solely when the persisted value differs from the default.
  */
