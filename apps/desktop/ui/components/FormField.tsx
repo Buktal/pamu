@@ -8,7 +8,14 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { Check, ChevronDown } from "lucide-react";
-import type { ComponentProps } from "react";
+import {
+  Children,
+  type ComponentProps,
+  isValidElement,
+  type ReactNode,
+  useId,
+  useMemo,
+} from "react";
 import { FloatingOverlayScope } from "@/components/floating-overlay";
 import {
   Field,
@@ -20,6 +27,11 @@ import {
 } from "@/components/ui/field";
 import { InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
+import {
+  FormFieldContext,
+  useFormFieldA11y,
+  useFormFieldContext,
+} from "@/lib/formFieldContext";
 import { Button, type ButtonProps } from "./Button";
 
 // Renders a FieldGroup with consistent vertical spacing for forms and settings sections.
@@ -30,47 +42,147 @@ export function FormFieldGroup({
   return <FieldGroup className={cn("gap-4", className)} {...props} />;
 }
 
-// Renders a Field container supporting vertical form rows and horizontal setting rows.
-export function FormField({
-  className,
-  ...props
-}: React.ComponentProps<typeof Field>) {
-  return <Field className={cn("gap-1.5", className)} {...props} />;
+// Returns whether a FormFieldError element will render visible error content.
+function hasRenderableFieldError(props: {
+  children?: ReactNode;
+  errors?: Array<{ message?: string } | undefined>;
+}): boolean {
+  if (props.children) return true;
+  return Boolean(props.errors?.some((error) => Boolean(error?.message)));
 }
 
-// Renders a FieldLabel sized with DESIGN.md control typography.
+// Collects active description and error IDs inside a FormField without crossing nested FormField boundaries.
+function collectFormFieldDescribedBy(
+  nodes: ReactNode,
+  descriptionId: string,
+  errorId: string,
+): { describedByIds: string[]; hasError: boolean } {
+  const descriptionIds: string[] = [];
+  const errorIds: string[] = [];
+
+  const visit = (node: ReactNode): void => {
+    Children.forEach(node, (child) => {
+      if (
+        !isValidElement<{
+          id?: string;
+          children?: ReactNode;
+          errors?: Array<{ message?: string } | undefined>;
+        }>(child)
+      ) {
+        return;
+      }
+      if (child.type === FormField) return;
+      if (child.type === FormFieldDescription) {
+        if (child.props.children) {
+          descriptionIds.push(child.props.id ?? descriptionId);
+        }
+        return;
+      }
+      if (child.type === FormFieldError) {
+        if (hasRenderableFieldError(child.props)) {
+          errorIds.push(child.props.id ?? errorId);
+        }
+        return;
+      }
+      if (child.props.children) {
+        visit(child.props.children);
+      }
+    });
+  };
+
+  visit(nodes);
+  return {
+    describedByIds: [...descriptionIds, ...errorIds],
+    hasError: errorIds.length > 0,
+  };
+}
+
+// Renders a Field container with shared React context for automatic label, description, and error ARIA wiring.
+export function FormField({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<typeof Field>) {
+  const baseId = useId();
+  const controlId = `${baseId}-control`;
+  const descriptionId = `${baseId}-description`;
+  const errorId = `${baseId}-error`;
+  const dataInvalid = (props as Record<string, unknown>)["data-invalid"];
+  const explicitInvalid = dataInvalid === true || dataInvalid === "true";
+
+  const { describedByIds, hasError } = collectFormFieldDescribedBy(
+    children,
+    descriptionId,
+    errorId,
+  );
+  const invalid = explicitInvalid || hasError;
+  const describedByKey = describedByIds.join(" ");
+
+  const contextValue = useMemo(
+    () => ({
+      controlId,
+      descriptionId,
+      errorId,
+      describedByIds: describedByKey ? describedByKey.split(" ") : [],
+      invalid,
+    }),
+    [controlId, descriptionId, errorId, describedByKey, invalid],
+  );
+
+  return (
+    <FormFieldContext.Provider value={contextValue}>
+      <Field className={cn("gap-1.5", className)} {...props}>
+        {children}
+      </Field>
+    </FormFieldContext.Provider>
+  );
+}
+
+// Renders a FieldLabel sized with DESIGN.md control typography and wired to FormFieldContext.
 export function FormFieldLabel({
   className,
+  htmlFor,
   ...props
 }: React.ComponentProps<typeof FieldLabel>) {
+  const ctx = useFormFieldContext();
   return (
     <FieldLabel
+      htmlFor={htmlFor ?? ctx?.controlId}
       className={cn("text-base font-medium text-foreground", className)}
       {...props}
     />
   );
 }
 
-// Renders a FieldDescription sized with DESIGN.md secondary metadata typography for clear title separation.
+// Renders a FieldDescription sized with DESIGN.md secondary metadata typography and wired to FormFieldContext.
 export function FormFieldDescription({
   className,
+  id,
   ...props
 }: React.ComponentProps<typeof FieldDescription>) {
+  const ctx = useFormFieldContext();
   return (
     <FieldDescription
+      id={id ?? ctx?.descriptionId}
       className={cn("text-sm text-subtle-foreground", className)}
       {...props}
     />
   );
 }
 
-// Renders an accessible FieldError sized with DESIGN.md secondary error typography and AA foreground contrast.
+// Renders an accessible FieldError wired to FormFieldContext, omitting role="alert" when already describedBy-linked.
 export function FormFieldError({
   className,
+  id,
+  role,
   ...props
 }: React.ComponentProps<typeof FieldError>) {
+  const ctx = useFormFieldContext();
+  const resolvedRole = role ?? (ctx ? undefined : "alert");
   return (
     <FieldError
+      id={id ?? ctx?.errorId}
+      role={resolvedRole}
       className={cn("text-sm text-destructive-surface-foreground", className)}
       {...props}
     />
@@ -194,11 +306,19 @@ export function AppCheckbox({
   );
 }
 
-// Renders a DESIGN.md textarea with semantic surface/border tokens and no conflicting dark:* overrides.
+// Renders a DESIGN.md textarea with semantic surface/border tokens and automatic FormField ARIA wiring.
 export function AppTextarea({
   className,
+  id,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
   ...props
 }: React.ComponentProps<"textarea">) {
+  const fieldA11y = useFormFieldA11y({
+    id,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+  });
   return (
     <textarea
       data-slot="textarea"
@@ -207,6 +327,7 @@ export function AppTextarea({
         className,
       )}
       {...props}
+      {...fieldA11y}
     />
   );
 }
@@ -340,4 +461,4 @@ export function AppSelect<T extends string>({
   );
 }
 
-export { FieldContent, InputGroupAddon };
+export { FieldContent, InputGroupAddon, useFormFieldA11y };

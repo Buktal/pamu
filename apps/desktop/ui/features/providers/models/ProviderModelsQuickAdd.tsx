@@ -6,7 +6,11 @@ import { MAX_CUSTOM_MODELS_PER_INSTANCE } from "@pamu/contracts";
 import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { FormFieldError } from "@/components/FormField";
+import {
+  FormField,
+  FormFieldError,
+  FormFieldLabel,
+} from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
 import { Input } from "@/components/ui/input";
 import { isImeComposing } from "@/lib/shortcuts";
@@ -38,10 +42,14 @@ export function ProviderModelsQuickAdd({
   const { t } = useTranslation();
 
   return (
-    <div
+    <FormField
       data-testid="provider-models-quick-add"
-      className="flex flex-col gap-1.5 border-b border-border-subtle bg-surface px-4 py-3"
+      data-invalid={Boolean(error) || undefined}
+      className="border-b border-border-subtle bg-surface px-4 py-3"
     >
+      <FormFieldLabel className="sr-only">
+        {t("provider.modelsIdLabel")}
+      </FormFieldLabel>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={inputRef}
@@ -94,6 +102,6 @@ export function ProviderModelsQuickAdd({
           })}
         </FormFieldError>
       )}
-    </div>
+    </FormField>
   );
 }

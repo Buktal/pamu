@@ -69,7 +69,7 @@ export function ProviderExecutableField({
   };
 
   return (
-    <FormField data-invalid={invalid}>
+    <FormField data-invalid={invalid || undefined}>
       <FormFieldLabel htmlFor={field.editInputId}>
         {t(field.labelKey)}
       </FormFieldLabel>
@@ -79,7 +79,6 @@ export function ProviderExecutableField({
           data-testid={field.editTestId}
           type="text"
           disabled={disabled}
-          aria-invalid={invalid}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder={t(

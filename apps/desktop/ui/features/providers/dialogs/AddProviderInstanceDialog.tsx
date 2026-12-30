@@ -10,7 +10,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle, Check, FolderOpen, FolderSearch } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar, AgentAvatarColorPicker } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
@@ -133,7 +133,10 @@ export function AddProviderInstanceDialogBody({
   onSubmit,
 }: AddProviderInstanceDialogBodyProps) {
   const { t } = useTranslation();
+  const validationErrorId = useId();
   const atLimit = existingInstanceCount >= MAX_PROVIDER_INSTANCES;
+  const activeError = visibleError && !atLimit ? visibleError : null;
+  const displayNameInvalid = activeError === "provider.displayNameRequired";
   const canSubmit =
     !atLimit &&
     !submitting &&
@@ -201,7 +204,7 @@ export function AddProviderInstanceDialogBody({
       </FormField>
 
       {/* Display name & compact accent swatch strip */}
-      <FormField>
+      <FormField data-invalid={displayNameInvalid || undefined}>
         <FormFieldLabel
           htmlFor="add-instance-display-name"
           className="text-sm text-muted-foreground"
@@ -213,6 +216,8 @@ export function AddProviderInstanceDialogBody({
           data-testid="add-instance-name-input"
           type="text"
           disabled={atLimit || submitting}
+          aria-invalid={displayNameInvalid || undefined}
+          aria-describedby={displayNameInvalid ? validationErrorId : undefined}
           value={draft.displayName}
           onChange={(event) =>
             onDraftChange((prev) => ({
@@ -284,8 +289,18 @@ export function AddProviderInstanceDialogBody({
                   ? onBrowseDirectory
                   : undefined;
 
+            const isFieldInvalid =
+              (activeError === "provider.acpCommandRequired" &&
+                field.id === "commandPath") ||
+              (activeError === "provider.invalidServerUrl" &&
+                field.id === "serverUrl");
+
             return (
-              <FormField key={field.id} className="gap-1">
+              <FormField
+                key={field.id}
+                className="gap-1"
+                data-invalid={isFieldInvalid || undefined}
+              >
                 <FormFieldLabel
                   htmlFor={field.addInputId}
                   className="text-sm text-muted-foreground"
@@ -298,6 +313,10 @@ export function AddProviderInstanceDialogBody({
                     data-testid={field.addTestId}
                     type="text"
                     disabled={atLimit || submitting}
+                    aria-invalid={isFieldInvalid || undefined}
+                    aria-describedby={
+                      isFieldInvalid ? validationErrorId : undefined
+                    }
                     value={readAddFieldValue(draft, field.id)}
                     onChange={(event) =>
                       onDraftChange(
@@ -341,9 +360,14 @@ export function AddProviderInstanceDialogBody({
         </div>
       )}
 
-      {visibleError && !atLimit && (
-        <FormFieldError data-testid="add-instance-validation-error">
-          {t(visibleError, { max: MAX_PROVIDER_INSTANCES })}
+      {activeError && (
+        <FormFieldError
+          id={validationErrorId}
+          role="status"
+          aria-live="polite"
+          data-testid="add-instance-validation-error"
+        >
+          {t(activeError, { max: MAX_PROVIDER_INSTANCES })}
         </FormFieldError>
       )}
 

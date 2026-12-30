@@ -210,7 +210,7 @@ export function ProviderConfigFields({
 
         const isUrlError = field.kind === "url" && urlInvalid;
         return (
-          <FormField key={field.id} data-invalid={isUrlError}>
+          <FormField key={field.id} data-invalid={isUrlError || undefined}>
             <FormFieldLabel htmlFor={field.editInputId}>
               {t(field.labelKey)}
             </FormFieldLabel>
@@ -219,7 +219,6 @@ export function ProviderConfigFields({
               data-testid={field.editTestId}
               type="text"
               disabled={saving}
-              aria-invalid={isUrlError}
               value={readDraftTextValue(draft, field.id)}
               onChange={(event) =>
                 onDraftChange(
