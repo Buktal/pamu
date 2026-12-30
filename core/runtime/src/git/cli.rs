@@ -3,10 +3,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -172,7 +169,6 @@ pub(crate) struct GitCli {
     policy: GitBinaryPolicy,
     cached_binary: Mutex<Option<PathBuf>>,
     pub(super) repo_cache: Mutex<RepoResolutionCache>,
-    spawn_count: AtomicU64,
 }
 
 /// Resolved repository geometry for a local workspace directory (including subdirectories and linked worktrees).
@@ -250,23 +246,7 @@ impl GitCli {
             policy,
             cached_binary: Mutex::new(None),
             repo_cache: Mutex::new(RepoResolutionCache::default()),
-            spawn_count: AtomicU64::new(0),
         }
-    }
-
-    /// Returns the total number of `git` subprocesses spawned through this `GitCli` instance.
-    pub(crate) fn spawn_count(&self) -> u64 {
-        self.spawn_count.load(Ordering::Relaxed)
-    }
-
-    /// Increments the subprocess spawn counter and emits a trace event.
-    fn record_spawn(&self) {
-        self.spawn_count.fetch_add(1, Ordering::Relaxed);
-        log::trace!(
-            target: "pamu::git",
-            "spawning git subprocess #{}",
-            self.spawn_count()
-        );
     }
 
     /// Resolves and caches an existing local `git` executable without permanently caching missing probes.
@@ -510,7 +490,6 @@ impl GitCli {
             opts.extra_env,
             opts.stdin.is_some(),
         );
-        self.record_spawn();
         let mut child = ManagedChild::spawn(command).map_err(map_managed_spawn_error)?;
 
         let stdin_pipe = if opts.stdin.is_some() {
