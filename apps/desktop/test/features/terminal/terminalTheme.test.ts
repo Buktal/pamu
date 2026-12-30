@@ -201,4 +201,16 @@ describe("terminalTheme semantic token resolution", () => {
       }
     }
   });
+
+  test("overrides lazy-loaded xterm.css pure-black viewport and composition-view rules with higher specificity", () => {
+    expect(appCss).toMatch(
+      /\.pamu-xterm-host\s+\.xterm\s*\{[^}]*background-color:\s*var\(--terminal-bg\);/s,
+    );
+    expect(appCss).toMatch(
+      /\.pamu-xterm-host\s+\.xterm\s+\.xterm-viewport\s*\{[^}]*background-color:\s*var\(--terminal-bg\);/s,
+    );
+    expect(appCss).toMatch(
+      /\.pamu-xterm-host\s+\.xterm\s+\.composition-view\s*\{[^}]*background:\s*var\(--terminal-bg\);[^}]*color:\s*var\(--terminal-fg\);/s,
+    );
+  });
 });
