@@ -14,10 +14,11 @@ import {
   Globe,
   WrapText,
 } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { useHorizontalScrollFade } from "@/components/motion";
 import {
   AppTooltipContent,
   Tooltip,
@@ -96,31 +97,15 @@ export function WorkspaceFilePreviewHeader(
 ) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
-  const breadcrumbRef = useRef<HTMLDivElement | null>(null);
-  const [fadeLeft, setFadeLeft] = useState(false);
-  const [fadeRight, setFadeRight] = useState(false);
   const segmentKey = props.segments.join("/");
-
-  // Keeps the active file segment scrolled into view and updates edge fades on overflow.
-  useEffect(() => {
-    void segmentKey;
-    const el = breadcrumbRef.current;
-    if (!el) return;
-    el.scrollLeft = el.scrollWidth;
-    const update = () => {
-      setFadeLeft(el.scrollLeft > 2);
-      setFadeRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer?.disconnect();
-    };
-  }, [segmentKey]);
+  const {
+    scrollRef: breadcrumbRef,
+    fadeLeft,
+    fadeRight,
+  } = useHorizontalScrollFade({
+    deps: [segmentKey],
+    scrollToEnd: true,
+  });
 
   return (
     <header className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
