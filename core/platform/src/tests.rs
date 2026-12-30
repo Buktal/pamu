@@ -1245,19 +1245,22 @@ mod platform_primitives_tests {
     /// Verifies Windows `.cmd` SET variable expansion resolves chained targets like `npx.cmd`.
     #[test]
     fn expands_chained_cmd_shim_set_variables() {
-        let shim = Path::new(r"C:\Program Files\nodejs\npx.cmd");
+        let dir = if cfg!(windows) {
+            Path::new(r"C:\Program Files\nodejs")
+        } else {
+            Path::new("/nodejs")
+        };
+        let shim = dir.join("npx.cmd");
         let text = r#"
 @ECHO off
 SET "NPX_CLI_JS=%~dp0\node_modules\npm\bin\npx-cli.js"
 SET "TARGET=%NPX_CLI_JS%"
 "%~dp0\node.exe" "%TARGET%" %*
 "#;
-        let candidates = extract_cmd_shim_candidates_with_vars(text, shim);
+        let candidates = extract_cmd_shim_candidates_with_vars(text, &shim);
         assert_eq!(
             candidates,
-            vec![Path::new(
-                r"C:\Program Files\nodejs\node_modules\npm\bin\npx-cli.js"
-            )]
+            vec![dir.join(r"node_modules\npm\bin\npx-cli.js")]
         );
     }
 
