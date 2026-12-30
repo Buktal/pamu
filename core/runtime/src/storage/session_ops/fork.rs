@@ -323,4 +323,24 @@ impl Store {
         tx.commit()?;
         Ok(hydrated)
     }
+
+    /// Atomically persists a zero-turn child thread created by rewinding to turn 1, with
+    /// `native_session_id` unset and lineage (`forked_from_thread_id`) pointing to the source thread.
+    pub(crate) fn persist_empty_rewound_thread(
+        &mut self,
+        child: &Thread,
+        now_ms: i64,
+    ) -> Result<Thread, RuntimeError> {
+        let tx = self.write_tx()?;
+        let resolved_title = normalize_stored_title(child.title.as_deref());
+        insert_forked_thread_row(&tx, child, resolved_title.as_deref(), now_ms)?;
+        upsert_title_index(&tx, child.id, resolved_title.as_deref())?;
+        let hydrated = tx.query_row(
+            &format!("{THREAD_SELECT} WHERE t.id = ?"),
+            [child.id],
+            read_thread,
+        )?;
+        tx.commit()?;
+        Ok(hydrated)
+    }
 }

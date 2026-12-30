@@ -143,7 +143,7 @@ function RestoreDialogHeader({
 }
 
 // Renders the inline secondary overwrite-confirmation checkbox required whenever conflict files are selected.
-function RestoreOverwriteConfirmGate({
+export function RestoreOverwriteConfirmGate({
   conflictCount,
   checked,
   submitting,
@@ -282,7 +282,7 @@ function RestoreDialogFooter({
 }
 
 // Renders top status alerts (TOCTOU refresh notice, blocked reason, submit failure with Pamu Error ID).
-function RestoreDialogAlerts({
+export function RestoreDialogAlerts({
   toctouRefreshed,
   preview,
   submitError,
@@ -434,7 +434,7 @@ function RestoreDialogFileGroups({
 }
 
 // Renders the loading, preview-error, grouped file list, or empty-preview body state.
-function RestoreDialogPreviewContent(props: {
+export function RestoreDialogPreviewContent(props: {
   preview: CheckpointRestorePreview | null;
   previewLoading: boolean;
   previewError: ParsedCheckpointError | null;

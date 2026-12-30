@@ -3,6 +3,7 @@
  * inside either the virtualized frozen-history zone or the live-tail streaming region.
  */
 
+import type { Turn } from "@pamu/contracts";
 import { cn } from "cn";
 import { memo, useMemo } from "react";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
@@ -32,6 +33,7 @@ export interface TimelineTurnRowProps {
   failureRecovery?: TurnFailureRecoveryActions;
   showMarkdownFallbackRing: boolean;
   checkpointRestoreContext?: CheckpointRestoreContext;
+  onRequestCheckpointRestore?: (turn: Turn) => void;
   cancellingCompaction: boolean;
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
@@ -54,6 +56,7 @@ export const TimelineTurnRow = memo(function TimelineTurnRow({
   failureRecovery,
   showMarkdownFallbackRing,
   checkpointRestoreContext,
+  onRequestCheckpointRestore,
   cancellingCompaction,
   onCancelCompaction,
   subagentControls,
@@ -112,6 +115,7 @@ export const TimelineTurnRow = memo(function TimelineTurnRow({
         activeMatchIndex={activeMatchIndex}
         showRowHighlightRing={showMarkdownFallbackRing}
         checkpointRestoreContext={checkpointRestoreContext}
+        onRequestCheckpointRestore={onRequestCheckpointRestore}
         cancellingCompaction={cancellingCompaction}
         onCancelCompaction={onCancelCompaction}
         subagentControls={subagentControls}

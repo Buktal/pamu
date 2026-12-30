@@ -63,7 +63,10 @@ pub(crate) struct PreparedForkPlan {
 }
 
 /// Builds the default derived child title when the caller did not specify a custom title.
-fn derive_forked_title(source_title: Option<&str>, adapter_title: Option<&str>) -> String {
+pub(super) fn derive_forked_title(
+    source_title: Option<&str>,
+    adapter_title: Option<&str>,
+) -> String {
     if let Some(title) = adapter_title
         .map(str::trim)
         .filter(|s| !s.is_empty() && Some(*s) != source_title)
@@ -122,7 +125,7 @@ fn turn_belongs_to_instance(
 }
 
 /// Validates adapter capability gates against static or live negotiated capabilities.
-fn validate_fork_capabilities(
+pub(super) fn validate_fork_capabilities(
     adapter: &dyn ProviderAdapter,
     negotiated: Option<ProviderCapabilities>,
     is_earlier_turn: bool,
@@ -510,17 +513,15 @@ impl AgentRuntime {
         }
     }
 
-    /// Executes a validated `PreparedForkPlan` against the target provider adapter (bounded by
-    /// `ForkPolicy::native_timeout`) and atomically persists the forked child thread in SQLite.
-    pub(crate) async fn execute_prepared_fork(
+    /// Executes only the 30-second bounded native provider session fork step without persisting to SQLite.
+    pub(super) async fn run_native_fork_step(
         &self,
-        plan: PreparedForkPlan,
-        worktree_dest: Option<ForkWorktreeDestination>,
-    ) -> Result<ForkThreadResult, RuntimeError> {
-        let created_worktree = worktree_dest.is_some();
+        plan: &PreparedForkPlan,
+        worktree_dest: Option<&ForkWorktreeDestination>,
+    ) -> Result<pamu_provider_api::ForkNativeSessionResult, RuntimeError> {
         let native_request = ForkNativeSessionRequest {
             workspace: plan.source_thread.execution_root().to_path_buf(),
-            target_workspace: worktree_dest.as_ref().map(|d| d.execution_path.clone()),
+            target_workspace: worktree_dest.map(|d| d.execution_path.clone()),
             source_native_session_id: plan.source_native_session_id.clone(),
             up_to_turn_ordinal: plan.up_to_turn_ordinal,
             up_to_native_ref: None,
@@ -548,13 +549,24 @@ impl AgentRuntime {
                 )));
             }
         };
-
-        let new_native_session = native_result.native_session_id.trim().to_string();
+        let new_native_session = native_result.native_session_id.trim();
         if new_native_session.is_empty() || new_native_session == plan.source_native_session_id {
             return Err(RuntimeError::SessionOps(SessionOpsError::ForkFailed(
                 "Provider 未返回独立的新原生会话标识".into(),
             )));
         }
+        Ok(native_result)
+    }
+
+    /// Persists a completed native fork result into SQLite, cloning copied turn attachments and seeding caches.
+    pub(super) async fn persist_forked_plan_result(
+        &self,
+        plan: PreparedForkPlan,
+        worktree_dest: Option<ForkWorktreeDestination>,
+        native_result: pamu_provider_api::ForkNativeSessionResult,
+    ) -> Result<ForkThreadResult, RuntimeError> {
+        let created_worktree = worktree_dest.is_some();
+        let new_native_session = native_result.native_session_id.trim().to_string();
         let now_ms = now_epoch_millis();
         let (child_thread, fork_notice) = build_forked_child_records(
             &plan,
@@ -592,6 +604,20 @@ impl AgentRuntime {
             created_worktree,
             worktree_bootstrap: None,
         })
+    }
+
+    /// Executes a validated `PreparedForkPlan` against the target provider adapter (bounded by
+    /// `ForkPolicy::native_timeout`) and atomically persists the forked child thread in SQLite.
+    pub(crate) async fn execute_prepared_fork(
+        &self,
+        plan: PreparedForkPlan,
+        worktree_dest: Option<ForkWorktreeDestination>,
+    ) -> Result<ForkThreadResult, RuntimeError> {
+        let native_result = self
+            .run_native_fork_step(&plan, worktree_dest.as_ref())
+            .await?;
+        self.persist_forked_plan_result(plan, worktree_dest, native_result)
+            .await
     }
 
     /// Directly executes a `CurrentRoot` thread fork on `AgentRuntime` (callers requesting

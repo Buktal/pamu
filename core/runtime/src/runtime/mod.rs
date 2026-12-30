@@ -41,7 +41,7 @@ pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook, Post
 pub use self::resolver::DefaultProviderInstanceResolver;
 pub use self::services::{RuntimeServices, RuntimeServicesOptions};
 pub(crate) use self::session_ops::ForkWorktreeDestination;
-pub use self::session_ops::{ForkPolicy, ImportPolicy};
+pub use self::session_ops::{ForkPolicy, ImportPolicy, rewind_thread_with_services};
 use self::state::RuntimeInner;
 
 /// Per-thread broadcast buffer upper bound for live subscribers.

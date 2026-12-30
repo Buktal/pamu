@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
+    attachments::StagedAttachment,
+    checkpoints::{CheckpointRestoreScope, RestoreCheckpointResult},
     host_contracts::CommandFailureCode,
     model::Thread,
     worktrees::{WorktreeBootstrapSummary, WorktreeStartHead},
@@ -150,6 +152,67 @@ pub struct ForkThreadResult {
     pub created_worktree: bool,
     #[serde(default)]
     pub worktree_bootstrap: Option<WorktreeBootstrapSummary>,
+}
+
+/// Recovery mode executed by `agent_rewind_thread`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RewindThreadMode {
+    #[default]
+    ConversationAndFiles,
+    ConversationOnly,
+}
+
+/// Optional cumulative or turn-scoped checkpoint restore parameters paired with a conversation rewind.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindCheckpointOptions {
+    pub checkpoint_turn_id: Uuid,
+    #[serde(default)]
+    pub scope: CheckpointRestoreScope,
+    pub selected_paths: Vec<String>,
+    #[serde(default)]
+    pub allow_overwrite_conflicts: bool,
+}
+
+/// IPC request payload to rewind conversation history (and optionally workspace files)
+/// non-destructively into a new child thread starting before `target_turn_id`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindThreadRequest {
+    pub source_thread_id: Uuid,
+    pub target_turn_id: Uuid,
+    #[serde(default)]
+    pub mode: RewindThreadMode,
+    #[serde(default)]
+    pub target: ForkThreadTarget,
+    #[serde(default)]
+    pub checkpoint: Option<RewindCheckpointOptions>,
+    #[serde(default)]
+    pub worktree_start_head: Option<WorktreeStartHead>,
+    #[serde(default)]
+    pub worktree_branch_name: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// IPC response returned after a non-destructive rewind creates a child thread and optionally restores files.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindThreadResult {
+    pub thread: Thread,
+    pub source_thread_id: Uuid,
+    pub target_turn_id: Uuid,
+    pub source_turn_id: Option<Uuid>,
+    pub source_turn_ordinal: Option<u32>,
+    pub created_worktree: bool,
+    #[serde(default)]
+    pub worktree_bootstrap: Option<WorktreeBootstrapSummary>,
+    #[serde(default)]
+    pub restore_result: Option<RestoreCheckpointResult>,
+    #[serde(default)]
+    pub staged_attachments: Vec<StagedAttachment>,
+    pub skipped_attachment_count: u32,
 }
 
 /// IPC request payload scanning external native sessions belonging to one provider instance.

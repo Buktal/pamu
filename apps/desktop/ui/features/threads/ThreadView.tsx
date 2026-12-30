@@ -25,6 +25,7 @@ import { useNavigationStore } from "@/state";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
+import { useThreadRewindHandlers } from "./rewind";
 import type { EditAndResendSource } from "./submission/editAndResend";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
 import { useThreadComposerSession } from "./submission/useThreadComposerSession";
@@ -146,6 +147,13 @@ function ThreadStageContent({
       }),
     [isGitRepo, resolvedExecutionPath, threadWorkspaceId, threadWorktreePath],
   );
+  const rewindHandlers = useThreadRewindHandlers({
+    summary,
+    workspace,
+    liveCapabilities: summary.snapshot?.capabilities ?? null,
+    composerEditable: actions.activity.composerEditable,
+    onLoadPromptOnly: handleEditAndResend,
+  });
   const handleRetryTurn = useCallback(
     (turnId: string, prompt: string) => {
       void actions.handleRetryTurn(turnId, prompt);
@@ -243,6 +251,9 @@ function ThreadStageContent({
             onLoadNewerHistory={projectionActions.loadNewerHistory}
             onJumpToLatestHistory={projectionActions.jumpToLatestHistory}
             checkpointRestoreContext={checkpointRestoreContext}
+            onRequestCheckpointRestore={
+              rewindHandlers.onOpenRewindFromCheckpoint
+            }
             cancellingCompaction={
               actions.isCancellingCompaction || summary.isCompactionStopping
             }
@@ -253,7 +264,7 @@ function ThreadStageContent({
             onOpenCodeComment={onOpenCodeComment}
             onEditAndResend={
               actions.activity.composerEditable
-                ? handleEditAndResend
+                ? rewindHandlers.onOpenRewindFromTurn
                 : undefined
             }
           />

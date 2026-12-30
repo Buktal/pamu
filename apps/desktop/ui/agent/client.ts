@@ -398,6 +398,10 @@ export const forkThread = bindCommand("forkThread", (request) =>
   unwrapCommand(() => ipcCommands.agentForkThread(request)),
 );
 
+export const rewindThread = bindCommand("rewindThread", (request) =>
+  unwrapCommand(() => ipcCommands.agentRewindThread(request)),
+);
+
 export const listNativeSessions = bindCommand("listNativeSessions", (request) =>
   unwrapCommand(() => ipcCommands.agentListNativeSessions(request)),
 );

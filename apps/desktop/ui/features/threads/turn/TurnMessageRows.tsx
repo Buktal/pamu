@@ -443,6 +443,7 @@ export const UserMessageRow = memo(function UserMessageRow({
                     aria-label={t("thread.editAndResendAction")}
                     onClick={() =>
                       onEditAndResend({
+                        turnId,
                         prompt: visibleText,
                         references: references ?? [],
                         skills: skills ?? [],
@@ -482,6 +483,7 @@ interface AssistantMessageRowProps {
   activeMatchIndex: number;
   showRowHighlightRing?: boolean;
   checkpointRestoreContext?: CheckpointRestoreContext;
+  onRequestCheckpointRestore?: (turn: Turn) => void;
   cancellingCompaction?: boolean;
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
@@ -583,6 +585,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
   activeMatchIndex,
   showRowHighlightRing = true,
   checkpointRestoreContext,
+  onRequestCheckpointRestore,
   cancellingCompaction = false,
   onCancelCompaction,
   subagentControls,
@@ -774,6 +777,11 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
         turnStatus={turn.status}
         checkpoint={turn.checkpoint}
         restoreContext={checkpointRestoreContext}
+        onRequestRestore={
+          onRequestCheckpointRestore
+            ? () => onRequestCheckpointRestore(turn)
+            : undefined
+        }
       />
 
       {codeCommentCards.length > 0 && (

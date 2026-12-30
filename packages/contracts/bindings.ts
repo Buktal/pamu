@@ -602,6 +602,9 @@ export const commands = {
 	/** Forks a thread at its latest state or a specific historical turn, optionally inside a new managed worktree. */
 	agentForkThread: (request: ForkThreadRequest, options?: InvokeOptions) =>
 		typedError<ForkThreadResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_fork_thread", { request }, options)),
+	/** Non-destructively rewinds conversation history (and optionally workspace files) into a new child thread. */
+	agentRewindThread: (request: RewindThreadRequest, options?: InvokeOptions) =>
+		typedError<RewindThreadResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_rewind_thread", { request }, options)),
 	/** Lists external native sessions discoverable for a configured provider instance. */
 	agentListNativeSessions: (request: ListNativeSessionsRequest, options?: InvokeOptions) =>
 		typedError<ListNativeSessionsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_native_sessions", { request }, options)),
@@ -2928,6 +2931,46 @@ export type RestoreCheckpointResult = {
 	restoredPaths: string[],
 	skippedPaths: string[],
 	restoredAt: number,
+};
+
+/**  Optional cumulative or turn-scoped checkpoint restore parameters paired with a conversation rewind. */
+export type RewindCheckpointOptions = {
+	checkpointTurnId: string,
+	scope?: CheckpointRestoreScope,
+	selectedPaths: string[],
+	allowOverwriteConflicts?: boolean,
+};
+
+/**  Recovery mode executed by `agent_rewind_thread`. */
+export type RewindThreadMode = "conversation_and_files" | "conversation_only";
+
+/**
+ *  IPC request payload to rewind conversation history (and optionally workspace files)
+ *  non-destructively into a new child thread starting before `target_turn_id`.
+ */
+export type RewindThreadRequest = {
+	sourceThreadId: string,
+	targetTurnId: string,
+	mode?: RewindThreadMode,
+	target?: ForkThreadTarget,
+	checkpoint?: RewindCheckpointOptions | null,
+	worktreeStartHead?: WorktreeStartHead | null,
+	worktreeBranchName?: string | null,
+	title?: string | null,
+};
+
+/**  IPC response returned after a non-destructive rewind creates a child thread and optionally restores files. */
+export type RewindThreadResult = {
+	thread: Thread,
+	sourceThreadId: string,
+	targetTurnId: string,
+	sourceTurnId: string | null,
+	sourceTurnOrdinal: number | null,
+	createdWorktree: boolean,
+	worktreeBootstrap: WorktreeBootstrapSummary | null,
+	restoreResult: RestoreCheckpointResult | null,
+	stagedAttachments: StagedAttachment[],
+	skippedAttachmentCount: number,
 };
 
 /**

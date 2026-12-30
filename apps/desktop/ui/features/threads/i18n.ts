@@ -3,6 +3,7 @@
  * Owned alongside `features/threads` and assembled by `i18n/index.ts`.
  */
 import { defineLocaleBundle } from "@/i18n/bundle";
+import { REWIND_EN_US_MESSAGES, REWIND_ZH_CN_MESSAGES } from "./rewind/i18n";
 
 export const threadsLocale = defineLocaleBundle({
   "zh-CN": {
@@ -72,14 +73,15 @@ export const threadsLocale = defineLocaleBundle({
       failedMessageAttachmentsSuffix: "[附件：{{names}}]",
       copyMarkdownAction: "复制 Markdown",
       copiedMarkdownAction: "已复制",
-      editAndResendAction: "编辑并重发",
+      editAndResendAction: "回溯并编辑",
       editAndResendConfirmTitle: "覆盖当前草稿？",
       editAndResendConfirmDescription:
-        "输入框中存在未发送的草稿或已暂存附件。继续操作将覆盖当前草稿，历史对话记录不会被修改。",
+        "输入框中存在未发送的草稿或已暂存附件。仅加载提示词将覆盖当前草稿，不会分叉对话或修改历史记录。",
       editAndResendConfirmAction: "覆盖并加载",
       editAndResendCancel: "取消",
       editAndResendAttachmentsNotice:
         "原消息包含的附件未自动重新附加，请按需重新选择。",
+      ...REWIND_ZH_CN_MESSAGES,
       expandUserMessage: "展开完整消息",
       collapseUserMessage: "收起消息",
       turnNavigatorAria: "对话快速导航",
@@ -453,14 +455,15 @@ export const threadsLocale = defineLocaleBundle({
       failedMessageAttachmentsSuffix: "[Attachments: {{names}}]",
       copyMarkdownAction: "Copy Markdown",
       copiedMarkdownAction: "Copied",
-      editAndResendAction: "Edit & resend",
+      editAndResendAction: "Rewind & edit",
       editAndResendConfirmTitle: "Replace current draft?",
       editAndResendConfirmDescription:
-        "Your composer currently has an unsent draft or staged attachments. Continuing will replace them without altering chat history.",
+        "Your composer currently has an unsent draft or staged attachments. Loading this prompt will replace them without forking the thread or altering history.",
       editAndResendConfirmAction: "Replace draft",
       editAndResendCancel: "Cancel",
       editAndResendAttachmentsNotice:
         "Attachments from the original message were not re-attached automatically. Re-add them if needed.",
+      ...REWIND_EN_US_MESSAGES,
       expandUserMessage: "Expand full message",
       collapseUserMessage: "Collapse message",
       turnNavigatorAria: "Reply quick navigator",

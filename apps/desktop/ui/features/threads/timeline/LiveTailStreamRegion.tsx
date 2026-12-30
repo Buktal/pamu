@@ -4,6 +4,7 @@
  * while driving auto-follow and height caching through the shared `liveTailRef` ResizeObserver.
  */
 
+import type { Turn } from "@pamu/contracts";
 import { cn } from "cn";
 import { memo, type RefObject, useMemo } from "react";
 import { useLiveTailTurns } from "@/agent/projection";
@@ -35,6 +36,7 @@ export interface LiveTailStreamRegionProps {
   latestTurnFailureRecovery?: TurnFailureRecoveryActions;
   showMarkdownFallbackRing: boolean;
   checkpointRestoreContext?: CheckpointRestoreContext;
+  onRequestCheckpointRestore?: (turn: Turn) => void;
   cancellingCompaction: boolean;
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
@@ -74,6 +76,7 @@ export const LiveTailStreamRegion = memo(function LiveTailStreamRegion({
   latestTurnFailureRecovery,
   showMarkdownFallbackRing,
   checkpointRestoreContext,
+  onRequestCheckpointRestore,
   cancellingCompaction,
   onCancelCompaction,
   subagentControls,
@@ -126,6 +129,7 @@ export const LiveTailStreamRegion = memo(function LiveTailStreamRegion({
               }
               showMarkdownFallbackRing={showMarkdownFallbackRing}
               checkpointRestoreContext={checkpointRestoreContext}
+              onRequestCheckpointRestore={onRequestCheckpointRestore}
               cancellingCompaction={cancellingCompaction}
               onCancelCompaction={onCancelCompaction}
               subagentControls={subagentControls}

@@ -6,6 +6,7 @@
 
 import type {
   SkillReference,
+  StagedAttachment,
   TurnAttachmentMeta,
   WorkspaceReference,
 } from "@pamu/contracts";
@@ -17,6 +18,7 @@ import {
   useState,
 } from "react";
 import { validateWorkspaceReferences } from "@/agent/client";
+import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import type { SelectionQuotePayload } from "@/lib/selection-quotes";
@@ -26,6 +28,7 @@ import { useFollowupQueueStore } from "./followupQueueStore";
 import { buildComposerRichDraftFallback } from "./submissionRecovery";
 
 export interface EditAndResendSource {
+  turnId?: string;
   prompt: string;
   references: readonly WorkspaceReference[];
   skills?: readonly SkillReference[];
@@ -33,17 +36,79 @@ export interface EditAndResendSource {
   quotes?: readonly SelectionQuotePayload[];
 }
 
+export interface PendingChildComposerHydration {
+  source: EditAndResendSource;
+  stagedAttachments: readonly StagedAttachment[];
+  skippedAttachmentCount: number;
+  attachmentsNoticeMessage?: string;
+}
+
 export interface ApplyEditAndResendParams {
   threadId: string;
   workspaceId: string | null;
   worktreePath: string | null;
   source: EditAndResendSource;
+  stagedAttachments?: readonly StagedAttachment[];
+  skippedAttachmentCount?: number;
   editorHandle?: ComposerEditorHandle | null;
   attachmentsNoticeMessage: string;
   isStillActive?: () => boolean;
 }
 
 const validationSeqByThread = new Map<string, number>();
+const pendingChildHydrationByThread = new Map<
+  string,
+  PendingChildComposerHydration
+>();
+
+// Schedules a one-shot composer hydration for a newly created child thread (e.g. after unified rewind).
+export function scheduleChildThreadComposerHydration(
+  threadId: string,
+  payload: PendingChildComposerHydration,
+): void {
+  pendingChildHydrationByThread.set(threadId, payload);
+}
+
+// Consumes and removes any scheduled child-thread composer hydration payload for `threadId`.
+export function consumeChildThreadComposerHydration(
+  threadId: string,
+): PendingChildComposerHydration | null {
+  const payload = pendingChildHydrationByThread.get(threadId) ?? null;
+  if (payload) {
+    pendingChildHydrationByThread.delete(threadId);
+  }
+  return payload;
+}
+
+// Clears all scheduled child-thread composer hydration payloads (for tests).
+export function clearPendingChildThreadComposerHydrations(): void {
+  pendingChildHydrationByThread.clear();
+}
+
+// Converts backend-cloned `StagedAttachment` records into ready `ComposerAttachmentItem` entries.
+export function stagedAttachmentsToComposerItems(
+  staged: readonly StagedAttachment[],
+): ComposerAttachmentItem[] {
+  return staged.map((entry, idx) => ({
+    id: `rewind-${entry.id}`,
+    stagedId: entry.id,
+    fileName: entry.fileName,
+    mimeType: entry.mimeType,
+    sizeBytes: entry.sizeBytes,
+    source: entry.source,
+    status: "ready",
+    error: null,
+    thumbnailDataUrl: entry.thumbnailDataUrl ?? null,
+    retryInput: {
+      kind: "inlineBytes",
+      fileName: entry.fileName,
+      mimeType: entry.mimeType,
+      dataBase64: "",
+      source: entry.source,
+    },
+    order: idx + 1,
+  }));
+}
 
 // Allocates the next monotonic reference-validation token for `threadId`.
 function nextValidationSeq(threadId: string): number {
@@ -106,6 +171,8 @@ export async function applyEditAndResendToComposer(
     workspaceId,
     worktreePath,
     source,
+    stagedAttachments,
+    skippedAttachmentCount,
     editorHandle,
     attachmentsNoticeMessage,
     isStillActive,
@@ -123,11 +190,21 @@ export async function applyEditAndResendToComposer(
     });
   }
 
-  const staged = useComposerAttachmentStore.getState().scopes[threadId] ?? [];
-  if (staged.length > 0) {
+  if (stagedAttachments && stagedAttachments.length > 0) {
     useComposerAttachmentStore
       .getState()
-      .clearScope(threadId, { cancelRemote: true });
+      .replaceScopeItems(
+        threadId,
+        stagedAttachmentsToComposerItems(stagedAttachments),
+        { protectExistingStagedIds: true },
+      );
+  } else {
+    const staged = useComposerAttachmentStore.getState().scopes[threadId] ?? [];
+    if (staged.length > 0) {
+      useComposerAttachmentStore
+        .getState()
+        .clearScope(threadId, { cancelRemote: true });
+    }
   }
 
   const references = [...source.references];
@@ -164,7 +241,11 @@ export async function applyEditAndResendToComposer(
   useDraftStore.getState().setThreadSendError(threadId, null);
   editorHandle?.focus();
 
-  if (source.attachments.length > 0) {
+  const shouldNotifyUnreattached =
+    stagedAttachments !== undefined
+      ? (skippedAttachmentCount ?? 0) > 0
+      : source.attachments.length > 0;
+  if (shouldNotifyUnreattached) {
     appToast.info(attachmentsNoticeMessage);
   }
 
@@ -228,11 +309,35 @@ export function useEditAndResendControls(params: {
     mountedRef.current = true;
     activeThreadIdRef.current = threadId;
     setPendingEditAndResend(null);
+
+    const pendingHydration = consumeChildThreadComposerHydration(threadId);
+    if (pendingHydration) {
+      void applyEditAndResendToComposer({
+        threadId,
+        workspaceId,
+        worktreePath,
+        source: pendingHydration.source,
+        stagedAttachments: pendingHydration.stagedAttachments,
+        skippedAttachmentCount: pendingHydration.skippedAttachmentCount,
+        editorHandle: composerEditorRef.current,
+        attachmentsNoticeMessage:
+          pendingHydration.attachmentsNoticeMessage ?? attachmentsNoticeMessage,
+        isStillActive: () =>
+          mountedRef.current && activeThreadIdRef.current === threadId,
+      });
+    }
+
     return () => {
       mountedRef.current = false;
       invalidateEditAndResendValidation(threadId);
     };
-  }, [threadId]);
+  }, [
+    attachmentsNoticeMessage,
+    composerEditorRef,
+    threadId,
+    workspaceId,
+    worktreePath,
+  ]);
 
   const isStillActive = useCallback(
     () => mountedRef.current && activeThreadIdRef.current === threadId,

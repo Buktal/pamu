@@ -210,7 +210,7 @@ impl ManagedWorktreeService {
     }
 
     /// Atomically rolls back a freshly created managed worktree, its bucket directory, and its new branch.
-    async fn rollback_new_worktree(
+    pub(crate) async fn rollback_new_worktree(
         &self,
         workspace_path: &std::path::Path,
         worktree_path: &str,

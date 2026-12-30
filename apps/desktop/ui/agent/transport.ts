@@ -110,6 +110,8 @@ import type {
   RemoveManagedWorktreeResult,
   RestoreCheckpointRequest,
   RestoreCheckpointResult,
+  RewindThreadRequest,
+  RewindThreadResult,
   RuntimeExitSummary,
   RuntimeQuotaUpdatedEvent,
   RuntimeStatusSnapshot,
@@ -522,6 +524,7 @@ export interface AgentTransport {
   compactThread(request: CompactThreadRequest): Promise<CompactThreadResult>;
   cancelThreadCompaction(threadId: string): Promise<void>;
   forkThread(request: ForkThreadRequest): Promise<ForkThreadResult>;
+  rewindThread(request: RewindThreadRequest): Promise<RewindThreadResult>;
   listNativeSessions(
     request: ListNativeSessionsRequest,
   ): Promise<ListNativeSessionsResult>;

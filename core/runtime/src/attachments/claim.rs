@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pamu_platform::fs_atomic::rename_with_retry;
+use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 use pamu_provider_api::{
     ProviderCapabilities, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
 };
@@ -21,7 +21,7 @@ use super::{
     MAX_TURN_ATTACHMENTS_TOTAL_BYTES, META_SUFFIX,
     encoding::{is_native_inline_image, is_safe_attachment_id, safe_extension},
     remove_if_exists,
-    staging::read_sidecar,
+    staging::{StagedSidecar, build_lightweight_thumbnail, read_sidecar},
 };
 
 /// Tracks claimed files written during Phase 2 so a failed SQLite commit rolls back cleanly.
@@ -316,6 +316,33 @@ impl AttachmentManager {
         Ok(())
     }
 
+    /// Clones claimed attachments from a historical turn on `source_thread_id` into fresh staged
+    /// files under `attachments/staged/` so a rewound child thread's composer can pre-fill them.
+    pub(crate) fn stage_claimed_attachments(
+        &self,
+        source_thread_id: Uuid,
+        attachments: &[TurnAttachmentMeta],
+    ) -> (Vec<super::StagedAttachment>, u32) {
+        if attachments.is_empty() {
+            return (Vec::new(), 0);
+        }
+        let source_dir = self.thread_dir(source_thread_id);
+        let staged_dir = self.staged_dir();
+        if fs::create_dir_all(&staged_dir).is_err() {
+            return (Vec::new(), attachments.len() as u32);
+        }
+        let mut staged = Vec::new();
+        let mut skipped = 0u32;
+        for att in attachments {
+            if let Some(entry) = stage_one_claimed_attachment(&source_dir, &staged_dir, att) {
+                staged.push(entry);
+            } else {
+                skipped = skipped.saturating_add(1);
+            }
+        }
+        (staged, skipped)
+    }
+
     /// Removes staged originals after SQLite turn persistence commits successfully.
     pub(crate) fn commit_claimed(&self, batch: &ClaimedBatch) {
         let staged_dir = self.staged_dir();
@@ -509,4 +536,62 @@ fn claim_copy_atomic(src: &Path, dest: &Path) -> Result<(), RuntimeError> {
         return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
     }
     Ok(())
+}
+
+/// Clones one claimed attachment file from `source_dir` into `staged_dir` with a fresh `pending-*`
+/// ID and `.meta.json` sidecar so it can be edited and submitted in a rewound child thread.
+fn stage_one_claimed_attachment(
+    source_dir: &Path,
+    staged_dir: &Path,
+    att: &TurnAttachmentMeta,
+) -> Option<super::StagedAttachment> {
+    if !is_safe_attachment_id(&att.id) {
+        return None;
+    }
+    let src = source_dir.join(&att.id);
+    let meta = fs::symlink_metadata(&src).ok()?;
+    if pamu_platform::paths::is_symlink_or_name_surrogate(&src, &meta).unwrap_or(true)
+        || !meta.file_type().is_file()
+    {
+        return None;
+    }
+    let size_bytes = meta.len();
+    if size_bytes > MAX_TURN_ATTACHMENTS_TOTAL_BYTES {
+        return None;
+    }
+    let staged_id = format!("pending-{}", Uuid::new_v4());
+    let dest = staged_dir.join(&staged_id);
+    claim_copy_atomic(&src, &dest).ok()?;
+
+    let thumbnail_data_url = att.thumbnail_data_url.clone().or_else(|| {
+        if size_bytes <= MAX_INLINE_THUMBNAIL_BYTES && is_native_inline_image(&att.mime_type) {
+            let bytes = fs::read(&dest).ok()?;
+            build_lightweight_thumbnail(&att.mime_type, &bytes, size_bytes)
+        } else {
+            None
+        }
+    });
+    let file_name = sanitize_file_name(&att.file_name, "attachment");
+    let sidecar = StagedSidecar {
+        id: staged_id.clone(),
+        file_name: file_name.clone(),
+        mime_type: att.mime_type.clone(),
+        size_bytes,
+        source: att.source,
+        thumbnail_data_url: thumbnail_data_url.clone(),
+    };
+    let sidecar_bytes = serde_json::to_vec(&sidecar).ok()?;
+    let sidecar_path = staged_dir.join(format!("{staged_id}{META_SUFFIX}"));
+    if write_bytes_atomic(&sidecar_path, &sidecar_bytes).is_err() {
+        remove_if_exists(&dest);
+        return None;
+    }
+    Some(super::StagedAttachment {
+        id: staged_id,
+        file_name,
+        mime_type: att.mime_type.clone(),
+        size_bytes,
+        source: att.source,
+        thumbnail_data_url,
+    })
 }

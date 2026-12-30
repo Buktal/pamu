@@ -9,6 +9,7 @@ import { previewThreadDelete } from "@/agent/client";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import { useCheckpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
+import { useRewindDialogStore } from "@/features/threads/rewind/rewindDialogStore";
 import { useGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { usePullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
 import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
@@ -74,6 +75,11 @@ const CheckpointRestoreDialog = lazy(() =>
     (m) => ({ default: m.CheckpointRestoreDialog }),
   ),
 );
+const RewindDialog = lazy(() =>
+  import("@/features/threads/rewind/RewindDialog").then((m) => ({
+    default: m.RewindDialog,
+  })),
+);
 const ThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
     default: m.ThreadDeleteDialog,
@@ -132,6 +138,7 @@ export function ShellDialogsHost({
   const setupTerminalOpen = useSetupTerminalStore(
     (state) => state.request !== null,
   );
+  const rewindDialogOpen = useRewindDialogStore((state) => state.open);
 
   const handleConfirmBannerDelete = useCallback(
     async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
@@ -157,6 +164,7 @@ export function ShellDialogsHost({
       {sessionImportOpen && <NativeSessionImportDialog />}
       {checkpointRestoreOpen && <CheckpointRestoreDialog />}
       {setupTerminalOpen && <SetupTerminalModalHost />}
+      {rewindDialogOpen && <RewindDialog />}
       {pendingBannerDelete !== null && (
         <ThreadDeleteDialog
           thread={pendingBannerDelete}
