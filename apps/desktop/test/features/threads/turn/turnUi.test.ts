@@ -374,6 +374,43 @@ describe("Plan Capsule & Turn Failure UI", () => {
       'data-testid="turn-failure-retry-button"',
     );
   });
+
+  test("renders TurnFailureCard cleanly across auth, rate_limit, network, provider, and unknown categories without fabricating missing code", () => {
+    const categories = [
+      { category: "auth", code: "401", summary: "Invalid API key" },
+      { category: "rate_limit", code: "429", summary: "Too many requests" },
+      { category: "network", code: null, summary: "Connection timed out" },
+      { category: "provider", code: "502", summary: "Upstream bad gateway" },
+      { category: "unknown", code: null, summary: "Unexpected failure" },
+    ] as const;
+
+    for (const item of categories) {
+      const html = renderToStaticMarkup(
+        createElement(TurnFailureCard, {
+          detail: {
+            category: item.category,
+            code: item.code,
+            summary: item.summary,
+            errorId: `err-${item.category}`,
+            retryable: item.category !== "auth",
+            rawDetail: `{"error":"${item.summary}"}`,
+            rawDetailTruncated: false,
+            resetAtMs: null,
+            retryAfterMs: null,
+          },
+          canRetry: item.category !== "auth",
+          retryDisabled: false,
+          onRetry: () => {},
+        }),
+      );
+      expect(html).toContain(`data-failure-category="${item.category}"`);
+      expect(html).toContain(item.summary);
+      expect(html).toContain('data-testid="turn-failure-details-button"');
+      if (item.code) {
+        expect(html).toContain(item.code);
+      }
+    }
+  });
 });
 
 describe("History Paging & Mod+F Scope UI", () => {

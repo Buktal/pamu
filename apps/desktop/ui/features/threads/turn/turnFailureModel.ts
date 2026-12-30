@@ -50,6 +50,40 @@ export function isLatestFailedTurn(
   );
 }
 
+/** Upper character bound for pretty-printing raw JSON payloads in the failure detail modal. */
+const MAX_JSON_PRETTY_PRINT_CHARS = 256 * 1024;
+
+// Formats raw failure output for scannable display, pretty-printing pure JSON payloads without mutating plain logs.
+export function formatFailureRawDetail(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_JSON_PRETTY_PRINT_CHARS ||
+    (!trimmed.startsWith("{") && !trimmed.startsWith("["))
+  ) {
+    return raw;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "object" && parsed !== null) {
+      return JSON.stringify(parsed, null, 2);
+    }
+  } catch {
+    // Non-JSON payloads stay untouched so stack traces and log lines preserve exact formatting.
+  }
+  return raw;
+}
+
+// Returns true when rawDetail carries content distinct from summary so the detail modal avoids duplicate copy.
+export function hasDistinctRawDetail(
+  summary: string,
+  rawDetail: string | null,
+): boolean {
+  const trimmedRaw = rawDetail?.trim() ?? "";
+  if (trimmedRaw.length === 0) return false;
+  return trimmedRaw !== summary.trim();
+}
+
 // Formats a complete structured diagnostic text block suitable for copying to the clipboard.
 export function formatFailureDiagnosticsText(
   detail: FailureDetail,
