@@ -4972,3 +4972,125 @@ fn benchmark_history_pagination_400_turns() {
         "BENCHMARK(400 turns): snapshot_page={snap_ms:.2}ms (selected={snap_selected}), history_page={page_ms:.2}ms (selected={page_selected}), history_around_turn={anchor_ms:.2}ms (selected={anchor_selected})"
     );
 }
+
+/// Verifies `list_scheduled_tasks` keeps a stable creation-recency order across enable/disable toggles.
+#[test]
+fn list_scheduled_tasks_keeps_stable_order_across_enable_toggles() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let (mut store, _) = Store::open(&db_path).unwrap();
+
+    let ws_dir = dir.path().join("ws-schedules");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let canonical = CanonicalWorkspace {
+        path: ws_dir.clone(),
+        path_str: ws_dir.to_string_lossy().into_owned(),
+        identity_key: ws_dir.to_string_lossy().into_owned(),
+        name: "ws-schedules".into(),
+    };
+    let mut seed_thread = sample_thread(canonical.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut seed_thread, 100)
+        .unwrap();
+    let ws_id = seed_thread.workspace_id.unwrap();
+
+    let policy = crate::scheduled_tasks::ScheduledTaskPolicy::default();
+    let first_id = Uuid::new_v4();
+    let second_id = Uuid::new_v4();
+    let third_id = Uuid::new_v4();
+
+    for (id, title, enabled, next_run_at, created_at) in [
+        (first_id, "First", true, Some(50_000), 1_000),
+        (second_id, "Second", true, Some(60_000), 2_000),
+        (third_id, "Third", false, None, 3_000),
+    ] {
+        store
+            .insert_scheduled_task(
+                &crate::storage::InsertScheduledTaskRow {
+                    id,
+                    workspace_id: ws_id,
+                    title: title.into(),
+                    prompt: "check".into(),
+                    rich_prompt_json: None,
+                    references: Vec::new(),
+                    enabled,
+                    lifecycle_status: if enabled {
+                        crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Active
+                    } else {
+                        crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Paused
+                    },
+                    schedule: crate::scheduled_tasks::TaskSchedule::Interval {
+                        every_ms: 60_000,
+                        anchor_ms: 1_000,
+                    },
+                    destination_mode:
+                        crate::scheduled_tasks::ScheduledTaskDestinationMode::FreshSession,
+                    bound_thread_id: None,
+                    worktree_config:
+                        crate::scheduled_tasks::ScheduledTaskWorktreeConfig::WorkspaceRoot,
+                    provider: "codex".into(),
+                    instance_id: "codex-default".into(),
+                    model_id: None,
+                    reasoning_effort: None,
+                    permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+                    gate_command: None,
+                    next_run_at,
+                    now_ms: created_at,
+                },
+                policy,
+            )
+            .unwrap();
+    }
+
+    let expected_order = vec![third_id, second_id, first_id];
+    let initial_ids: Vec<Uuid> = store
+        .list_scheduled_tasks(None)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(initial_ids, expected_order);
+
+    // Enabling the newest task with an earlier next_run_at must not reorder the list.
+    store
+        .set_scheduled_task_enabled(
+            third_id,
+            true,
+            crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Active,
+            Some(10_000),
+            9_000,
+        )
+        .unwrap();
+    let after_enable_all: Vec<Uuid> = store
+        .list_scheduled_tasks(None)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(after_enable_all, expected_order);
+
+    // Pausing the middle task must keep the exact same order for both unfiltered and workspace-scoped lists.
+    store
+        .set_scheduled_task_enabled(
+            second_id,
+            false,
+            crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Paused,
+            None,
+            10_000,
+        )
+        .unwrap();
+    let after_pause_all: Vec<Uuid> = store
+        .list_scheduled_tasks(None)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    let after_pause_ws: Vec<Uuid> = store
+        .list_scheduled_tasks(Some(ws_id))
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(after_pause_all, expected_order);
+    assert_eq!(after_pause_ws, expected_order);
+}

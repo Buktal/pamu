@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -70,6 +71,7 @@ export interface SchedulesListSectionProps {
   workspaceFilter: string;
   statusFilter: ScheduleStatusFilter;
   runningTaskId: string | null;
+  togglingTaskIds?: ReadonlySet<string>;
   onSearchChange: (value: string) => void;
   onWorkspaceFilterChange: (value: string) => void;
   onStatusFilterChange: (value: ScheduleStatusFilter) => void;
@@ -130,9 +132,10 @@ function resolveTaskRowMeta(
 }
 
 // Renders one flat row inside the scheduled tasks SettingsCard.
-function ScheduleTaskRow({
+const ScheduleTaskRow = memo(function ScheduleTaskRow({
   task,
   running,
+  toggling,
   onEdit,
   onToggle,
   onRunNow,
@@ -140,6 +143,7 @@ function ScheduleTaskRow({
 }: {
   task: ScheduledTask;
   running: boolean;
+  toggling: boolean;
   onEdit: (task: ScheduledTask, tab?: ScheduleDetailTab) => void;
   onToggle: (task: ScheduledTask, enabled: boolean) => void;
   onRunNow: (task: ScheduledTask) => void;
@@ -233,13 +237,14 @@ function ScheduleTaskRow({
         <ToggleSwitch
           testId="schedule-toggle-switch"
           checked={task.enabled}
+          disabled={toggling}
           ariaLabel={task.title}
           onCheckedChange={(checked) => onToggle(task, checked)}
         />
       </div>
     </div>
   );
-}
+});
 
 // Renders the scheduled tasks list, filter bar, close-to-tray banner, or starter templates empty state.
 export function SchedulesListSection(props: SchedulesListSectionProps) {
@@ -447,6 +452,7 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
                   key={task.id}
                   task={task}
                   running={props.runningTaskId === task.id}
+                  toggling={props.togglingTaskIds?.has(task.id) ?? false}
                   onEdit={props.onEdit}
                   onToggle={props.onToggle}
                   onRunNow={props.onRunNow}

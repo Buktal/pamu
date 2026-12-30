@@ -29,10 +29,14 @@ import {
   taskToEditorDraft,
 } from "./schedulesModel";
 import {
+  reconcilePendingToggles,
   useScheduledTaskMutations,
   useScheduledTaskRunsQuery,
   useScheduledTasksQuery,
 } from "./useSchedulesQueries";
+
+const EMPTY_TASKS: readonly ScheduledTask[] = [];
+const EMPTY_TOGGLING_IDS: ReadonlySet<string> = new Set();
 
 export interface UseSchedulesControllerParams {
   defaultWorkspaceId: string | null;
@@ -397,7 +401,54 @@ function useScheduleBreadcrumbSync(params: {
   );
 }
 
-// Manages row-level toggle, manual run, delete confirmation, and close-to-tray actions.
+// Tracks per-item in-flight toggle intents so concurrent toggles and refetches never disturb sibling switches.
+function usePerItemToggleState(
+  toggleMutation: ReturnType<
+    typeof useScheduledTaskMutations
+  >["toggleMutation"],
+  t: TFunction,
+) {
+  const [pendingToggles, setPendingToggles] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
+  const pendingRef = useRef<Map<string, boolean>>(new Map());
+  const mutateAsyncRef = useRef(toggleMutation.mutateAsync);
+  mutateAsyncRef.current = toggleMutation.mutateAsync;
+
+  const handleToggle = useCallback(
+    (task: ScheduledTask, enabled: boolean) => {
+      if (pendingRef.current.has(task.id)) return;
+      pendingRef.current.set(task.id, enabled);
+      setPendingToggles(new Map(pendingRef.current));
+      void (async () => {
+        try {
+          await mutateAsyncRef.current({ taskId: task.id, enabled });
+          appToast.success(
+            enabled ? t("schedules.enabledToast") : t("schedules.pausedToast"),
+          );
+        } catch (error) {
+          appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        } finally {
+          pendingRef.current.delete(task.id);
+          setPendingToggles(new Map(pendingRef.current));
+        }
+      })();
+    },
+    [t],
+  );
+
+  const togglingTaskIds = useMemo<ReadonlySet<string>>(
+    () =>
+      pendingToggles.size === 0
+        ? EMPTY_TOGGLING_IDS
+        : new Set(pendingToggles.keys()),
+    [pendingToggles],
+  );
+
+  return { pendingToggles, togglingTaskIds, handleToggle };
+}
+
+// Manages row-level manual run, delete confirmation, and close-to-tray actions.
 function useScheduleRowActions(
   mutations: ReturnType<typeof useScheduledTaskMutations>,
   editorDraftId: string | null,
@@ -408,34 +459,21 @@ function useScheduleRowActions(
   const [pendingDelete, setPendingDelete] = useState<ScheduledTask | null>(
     null,
   );
-
-  const handleToggle = useCallback(
-    async (task: ScheduledTask, enabled: boolean) => {
-      try {
-        await mutations.toggleMutation.mutateAsync({
-          taskId: task.id,
-          enabled,
-        });
-        appToast.success(
-          enabled ? t("schedules.enabledToast") : t("schedules.pausedToast"),
-        );
-      } catch (error) {
-        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      }
-    },
-    [mutations.toggleMutation, t],
-  );
+  const runNowAsyncRef = useRef(mutations.runNowMutation.mutateAsync);
+  runNowAsyncRef.current = mutations.runNowMutation.mutateAsync;
 
   const handleRunNow = useCallback(
-    async (task: ScheduledTask) => {
-      try {
-        await mutations.runNowMutation.mutateAsync(task.id);
-        appToast.success(t("schedules.runNowStarted", { title: task.title }));
-      } catch (error) {
-        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      }
+    (task: ScheduledTask) => {
+      void (async () => {
+        try {
+          await runNowAsyncRef.current(task.id);
+          appToast.success(t("schedules.runNowStarted", { title: task.title }));
+        } catch (error) {
+          appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        }
+      })();
     },
-    [mutations.runNowMutation, t],
+    [t],
   );
 
   const handleConfirmDelete = useCallback(async () => {
@@ -471,7 +509,6 @@ function useScheduleRowActions(
     runningTaskId: mutations.runNowMutation.isPending
       ? (mutations.runNowMutation.variables ?? null)
       : null,
-    handleToggle,
     handleRunNow,
     handleConfirmDelete,
     handleEnableCloseToTray,
@@ -485,8 +522,13 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
   const mutations = useScheduledTaskMutations();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
+  const toggleState = usePerItemToggleState(mutations.toggleMutation, t);
 
-  const tasks = tasksQuery.data ?? [];
+  const rawTasks = tasksQuery.data ?? EMPTY_TASKS;
+  const tasks = useMemo(
+    () => reconcilePendingToggles(rawTasks, toggleState.pendingToggles),
+    [rawTasks, toggleState.pendingToggles],
+  );
   const filters = useScheduleListFilters(tasks);
   const editor = useScheduleEditorState(params, mutations, t);
   const rowActions = useScheduleRowActions(
@@ -528,6 +570,8 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
     runsLoading: runsQuery.isLoading,
     showCloseToTrayWarning:
       platform !== "macos" && filters.enabledCount > 0 && !closeToTray,
+    togglingTaskIds: toggleState.togglingTaskIds,
+    handleToggle: toggleState.handleToggle,
     ...editor,
     ...rowActions,
   };
