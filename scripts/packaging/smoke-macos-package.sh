@@ -62,7 +62,8 @@ cleanup() {
     hdiutil detach "$work/mount" -quiet || hdiutil detach -force "$work/mount" -quiet || true
   fi
   if "$created_smoke_state"; then
-    rm -rf -- "$data_dir" "$(dirname "$startup_log")" || true
+    rm -rf -- "$data_dir" || true
+    rmdir "$HOME/.pamu" 2>/dev/null || true
   fi
   rm -rf -- "$work" || true
 }
@@ -98,11 +99,10 @@ if [[ "$architecture" == "x86_64" && "$(uname -m)" == "arm64" ]]; then
   fi
 fi
 
-data_dir="$HOME/Library/Application Support/pamu"
+data_dir="$HOME/.pamu/data"
 database="$data_dir/agent.sqlite3"
-startup_log="$HOME/Library/Logs/pamu/pamu.log"
+startup_log="$data_dir/logs/pamu.log"
 test ! -e "$data_dir"
-test ! -e "$(dirname "$startup_log")"
 if pgrep -x "$executable" >/dev/null; then
   echo "Another Pamu process is already running." >&2
   exit 1

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pamu Dev",
+  "identifier": "win.buktal.pamu.dev",
+  "app": {
+    "appDirectoriesOverride": {
+      "config": "$HOME/.pamu/dev",
+      "data": "$HOME/.pamu/dev",
+      "localData": "$LOCALDATA/pamu-webview-dev",
+      "cache": "$LOCALDATA/pamu-webview-dev/cache",
+      "log": "$HOME/.pamu/dev/logs"
+    }
+  }
+}

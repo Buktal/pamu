@@ -16,8 +16,6 @@ test "${#appimages[@]}" -eq 1
 # Verify checksums for every collected Ubuntu package (.deb and .AppImage).
 sha256sum -c /package/SHA256SUMS
 
-app_dir_name="pamu"
-
 # Verify the AppImage payload is a non-empty ELF binary without requiring FUSE inside Docker
 # (POSIX execute bits are checked pre-upload before Actions zip artifact transfer).
 appimage_file="${appimages[0]}"
@@ -90,8 +88,8 @@ entry=$(basename "$desktop" .desktop)
 # shellcheck disable=SC2016
 run_as_smoke_user pamu-smoke '
   gtk-launch "$1"
-  database="$HOME/.local/share/$2/agent.sqlite3"
-  startup_log="$HOME/.local/share/$2/logs/pamu.log"
+  database="$HOME/.pamu/data/agent.sqlite3"
+  startup_log="$HOME/.pamu/data/logs/pamu.log"
   /fixtures/xtask verify-smoke-log --expect ready --log "$startup_log" --database "$database" --timeout-ms 20000
   for attempt in {1..20}; do
     if xdotool search --onlyvisible --name "^Pamu$" >/dev/null; then
@@ -108,15 +106,15 @@ run_as_smoke_user pamu-smoke '
   gtk-launch "$1"
   /fixtures/xtask verify-smoke-log --expect activation --log "$startup_log" --timeout-ms 10000
   echo "A second desktop launch activated the running Pamu window."
-' "$entry" "$app_dir_name"
+' "$entry"
 
 for fixture in current higher-version corrupt; do
   test -s "/fixtures/$fixture.sqlite3"
   account="pamu-$fixture"
-  data_dir="/home/$account/.local/share/$app_dir_name"
+  data_dir="/home/$account/.pamu/data"
   database="$data_dir/agent.sqlite3"
   useradd --create-home --shell /bin/bash "$account"
-  install -d -o "$account" -g "$account" -m 0700 "$data_dir"
+  install -d -o "$account" -g "$account" -m 0700 "/home/$account/.pamu" "$data_dir"
   install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
   before_sha="$(tr -d '[:space:]' < "/fixtures/$fixture.sqlite3.sha256")"
   expected=ready
@@ -124,9 +122,9 @@ for fixture in current higher-version corrupt; do
   # shellcheck disable=SC2016
   run_as_smoke_user "$account" '
     gtk-launch "$1"
-    startup_log="$HOME/.local/share/$2/logs/pamu.log"
-    /fixtures/xtask verify-smoke-log --expect "$3" --log "$startup_log" --timeout-ms 20000
-  ' "$entry" "$app_dir_name" "$expected"
+    startup_log="$HOME/.pamu/data/logs/pamu.log"
+    /fixtures/xtask verify-smoke-log --expect "$2" --log "$startup_log" --timeout-ms 20000
+  ' "$entry" "$expected"
   if [[ "$fixture" != current ]]; then
     /fixtures/xtask verify-smoke-log --expect db-unchanged --database "$database" --expected-sha256 "$before_sha"
     echo "Pamu preserved the $fixture original database on Ubuntu."

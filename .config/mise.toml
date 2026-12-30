@@ -66,7 +66,7 @@ run = "cargo tauri"
 [tasks."tauri:dev"]
 description = "Start the full Tauri desktop app in development mode."
 dir = "apps/desktop"
-run = "cargo tauri dev"
+run = "cargo tauri dev --config src-tauri/tauri.dev.conf.json"
 
 [tasks."tauri:build"]
 description = "Build the Tauri desktop app and platform bundles."

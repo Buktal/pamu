@@ -202,6 +202,7 @@ async fn populate_via_agent_runtime(
                 prompt: SMOKE_THREAD_DRAFT.to_string(),
                 rich_prompt_json: None,
                 references: Vec::new(),
+                skills: Vec::new(),
             })
             .await
             .map_err(|err| format!("Failed to upsert smoke thread draft: {err}"))?;
