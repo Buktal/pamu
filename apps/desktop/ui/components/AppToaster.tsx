@@ -4,35 +4,113 @@
  */
 import { Toast } from "@base-ui/react/toast";
 import { cn } from "cn";
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Info,
+  X,
+} from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { extractErrorMessage } from "@/i18n";
+import { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   type AppToastData,
   appToastManager,
   mountToastHost,
   type NoticeErrorKey,
+  type NoticeInfoKey,
   TOAST_DEFAULT_TIMEOUT_MS,
   unmountToastHost,
 } from "@/state/toast";
 
-// Resolves the final localized description for a toast entry at render time.
+// Resolves the concise localized summary (without expanding dynamic diagnostic detail inline).
 export function resolveToastDescription(
   description: ReactNode,
   data: AppToastData | undefined,
-  t: (key: NoticeErrorKey) => string,
+  t: (key: NoticeErrorKey | NoticeInfoKey) => string,
 ): ReactNode {
+  if (data?.tone === "info" && data.infoKey) {
+    return typeof description === "string" && description.length > 0
+      ? description
+      : t(data.infoKey);
+  }
   if (data?.tone !== "error") return description;
   if (data.failureEnvelope !== undefined) {
-    const localized = extractErrorMessage(data.failureEnvelope);
+    const localized = data.failureEnvelope.detail?.trim()
+      ? formatCommandFailureParts(data.failureEnvelope).message
+      : extractErrorMessage(data.failureEnvelope);
     if (localized) return localized;
   }
   if (typeof description === "string" && description.length > 0) {
     return description;
   }
   return data.errorKey ? t(data.errorKey) : "";
+}
+
+// Expandable monospace detail drawer and one-click copy action for structured error toasts.
+function ToastErrorDetailPanel({
+  summary,
+  detail,
+  errorId,
+}: {
+  summary: string;
+  detail: string;
+  errorId: string;
+}) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [copied, copy] = useCopyFeedback(1500);
+
+  const handleCopy = () => {
+    const parts = [summary, detail];
+    if (errorId) parts.push(errorId);
+    void copy(parts.filter(Boolean).join("\n"));
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 pt-1">
+      <div className="flex items-center gap-1.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          data-testid="app-toast-toggle-detail"
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {expanded ? (
+            <ChevronUp className="size-3" />
+          ) : (
+            <ChevronDown className="size-3" />
+          )}
+          <span>
+            {t(expanded ? "errors.collapseDetail" : "errors.expandDetail")}
+          </span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          data-testid="app-toast-copy-detail"
+          onClick={handleCopy}
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          <span>{t(copied ? "errors.copiedDetail" : "errors.copyDetail")}</span>
+        </Button>
+      </div>
+      {expanded && (
+        <pre className="max-h-40 overflow-auto rounded-lg border border-destructive/20 bg-surface-recessed p-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground">
+          {detail}
+          {errorId ? `\n${errorId}` : ""}
+        </pre>
+      )}
+    </div>
+  );
 }
 
 // Renders all active Base UI toasts inside a fixed bottom-right portal viewport with zero layout shift.
@@ -55,6 +133,10 @@ function AppToastList() {
             toast.data,
             t,
           );
+          const errorDetail =
+            isError && toast.data?.failureEnvelope?.detail?.trim()
+              ? toast.data.failureEnvelope.detail.trim()
+              : null;
 
           return (
             <Toast.Root
@@ -89,6 +171,17 @@ function AppToastList() {
                   <Toast.Description className="text-sm whitespace-pre-wrap break-words">
                     {resolvedDescription}
                   </Toast.Description>
+                  {errorDetail && (
+                    <ToastErrorDetailPanel
+                      summary={
+                        typeof resolvedDescription === "string"
+                          ? resolvedDescription
+                          : ""
+                      }
+                      detail={errorDetail}
+                      errorId={toast.data?.failureEnvelope?.errorId ?? ""}
+                    />
+                  )}
                   {toast.data?.action && (
                     <div className="pt-1">
                       <Button

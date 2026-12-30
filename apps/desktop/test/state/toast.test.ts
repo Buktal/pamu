@@ -95,7 +95,7 @@ describe("appToast startup buffer and dispatch", () => {
           failureEnvelope: {
             code: "disk_full",
             errorId: "123e4567-e89b-12d3-a456-426614174000",
-            message: "后端中文兜底",
+            detail: null,
           },
         },
         (key) => i18n.t(key),
@@ -104,6 +104,22 @@ describe("appToast startup buffer and dispatch", () => {
       expect(String(localized)).toContain(
         "Pamu Error ID: 123e4567-e89b-12d3-a456-426614174000",
       );
+
+      const withDetail = resolveToastDescription(
+        "",
+        {
+          tone: "error",
+          errorKey: "errors.saveSettingsFailed",
+          failureEnvelope: {
+            code: "io_error",
+            errorId: "123e4567-e89b-12d3-a456-426614174000",
+            detail: "permission denied",
+          },
+        },
+        (key) => i18n.t(key),
+      );
+      expect(String(withDetail)).toContain("Local file I/O failed");
+      expect(String(withDetail)).not.toContain("permission denied");
 
       const fallback = resolveToastDescription(
         "",
@@ -120,7 +136,7 @@ describe("appToast startup buffer and dispatch", () => {
         new CommandFailure({
           code: "disk_full",
           errorId: "abc-123",
-          message: "Disk full",
+          detail: "Disk full",
         }),
         "errors.saveSettingsFailed",
       );
@@ -129,7 +145,7 @@ describe("appToast startup buffer and dispatch", () => {
       ).toEqual({
         code: "disk_full",
         errorId: "abc-123",
-        message: "Disk full",
+        detail: "Disk full",
       });
 
       appToast.dismissAll();

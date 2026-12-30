@@ -66,9 +66,14 @@ export function resetUiFailureReporting(): void {
   reported.clear();
 }
 
-// Notifies the host after React commits the first screen.
+// Notifies the host after React commits the first screen or recovers from the render error boundary.
 export function notifyMainWindowReady(): void {
   onDesktopHost(() => {
-    void invokeNotifyMainWindowReady().catch(() => reportUiFailure("script"));
+    void invokeNotifyMainWindowReady()
+      .then(() => {
+        reported.delete("render");
+        reported.delete("recoverable");
+      })
+      .catch(() => reportUiFailure("script"));
   });
 }

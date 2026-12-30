@@ -21,8 +21,10 @@ import {
 } from "./historyMerge";
 import { applyStreamMessage, changeAffectsThreadMetadata } from "./reducer";
 import {
+  MAX_RECOVERY_BUFFER_FRAMES,
   type ProjectionStoreSession,
   readThreadGeneration,
+  STREAM_RECONNECT_BACKOFF_MS,
   type ThreadStreamSlot,
 } from "./slots";
 import {
@@ -44,6 +46,7 @@ export interface ProjectionStreamContext {
     entry: TurnItemDetailEntry,
   ) => void;
   loadHistoryAroundTurn: (threadId: string, turnId: string) => Promise<boolean>;
+  resubscribeSlot: (slot: ThreadStreamSlot) => Promise<void>;
 }
 
 const MAX_GAP_RECOVERY_ATTEMPTS = 4;
@@ -210,6 +213,63 @@ export async function fetchAndCommitMonotonicSnapshot(
   return authoritative;
 }
 
+// Clears any armed channel-closed reconnect timer on `slot`.
+function clearSlotReconnectTimer(slot: ThreadStreamSlot): void {
+  if (slot.reconnectTimer !== null) {
+    clearTimeout(slot.reconnectTimer);
+    slot.reconnectTimer = null;
+  }
+}
+
+// Replays buffered contiguous events captured during gap recovery on top of `authoritative`.
+function drainRecoveryBuffer(
+  ctx: ProjectionStreamContext,
+  slot: ThreadStreamSlot,
+  authoritative: ThreadSnapshot,
+): number {
+  if (slot.recoveryBuffer.length === 0) return authoritative.seq;
+  const queued = slot.recoveryBuffer.slice().sort((a, b) => a.seq - b.seq);
+  slot.recoveryBuffer = [];
+  const detachedTail =
+    ctx.getProjection(slot.threadId)?.hasNewerHistory ?? false;
+  let running = authoritative;
+  let metadataChanged = false;
+  const remaining: StreamEventMessage[] = [];
+  let sawGap = false;
+
+  for (const frame of queued) {
+    if (frame.seq <= running.seq) continue;
+    if (sawGap || frame.seq > running.seq + 1) {
+      sawGap = true;
+      slot.highestGapSeq = Math.max(slot.highestGapSeq, frame.seq);
+      remaining.push(frame);
+      continue;
+    }
+    const applied = applyStreamMessage(running, frame, Date.now(), {
+      detachedTail,
+    });
+    if (applied.kind === "applied") {
+      running = applied.snapshot;
+      if (changeAffectsThreadMetadata(applied.change)) {
+        metadataChanged = true;
+      }
+    } else if (applied.kind === "gap-detected") {
+      sawGap = true;
+      slot.highestGapSeq = Math.max(slot.highestGapSeq, frame.seq);
+      remaining.push(frame);
+    }
+  }
+
+  slot.recoveryBuffer = remaining;
+  if (running !== authoritative) {
+    writeLiveProjectionSnapshot(ctx, slot.threadId, running);
+    if (metadataChanged) {
+      notifyProjectionMetadata(ctx.session, slot.threadId);
+    }
+  }
+  return running.seq;
+}
+
 // Re-fetches an authoritative snapshot on seq gap without guessing, preserving monotonicity across bounded retries.
 async function recoverStreamGap(
   ctx: ProjectionStreamContext,
@@ -247,7 +307,7 @@ async function recoverStreamGap(
           () => "live",
         );
         if (!authoritative || !isSlotCurrent(ctx, slot, expectedGen)) return;
-        lastAuthoritativeSeq = authoritative.seq;
+        lastAuthoritativeSeq = drainRecoveryBuffer(ctx, slot, authoritative);
         if (slot.highestGapSeq <= lastAuthoritativeSeq) return;
       } catch (error) {
         if (!isSlotCurrent(ctx, slot, expectedGen)) return;
@@ -277,6 +337,7 @@ async function recoverStreamGap(
   } finally {
     if (slot.recoveringGeneration === expectedGen) {
       slot.recoveringGeneration = null;
+      slot.recoveryBuffer = [];
     }
   }
 }
@@ -364,6 +425,45 @@ function applyImmediateStreamEvent(
   }
 }
 
+// Handles terminal and recoverable `closed` stream frames with bounded exponential backoff.
+function handleStreamClosed(
+  ctx: ProjectionStreamContext,
+  slot: ThreadStreamSlot,
+  expectedGen: number,
+  reason: Extract<StreamMessage, { type: "closed" }>["reason"],
+): void {
+  const { threadId } = slot;
+  slot.deltaBatcher.clear();
+  slot.recoveryBuffer = [];
+  clearSlotReconnectTimer(slot);
+  slot.handle = null;
+  if (reason === "thread_deleted" || reason === "shutdown") {
+    return;
+  }
+  const backoffDelay = STREAM_RECONNECT_BACKOFF_MS[slot.reconnectAttempts];
+  if (backoffDelay === undefined) {
+    ctx.writeProjection(threadId, (prev) =>
+      buildProjectionEntry(threadId, prev, {
+        status: "error",
+        error: String(i18n.t("thread.streamErrorFallback")),
+      }),
+    );
+    return;
+  }
+  slot.reconnectAttempts += 1;
+  ctx.writeProjection(threadId, (prev) =>
+    buildProjectionEntry(threadId, prev, {
+      status: "recovering",
+      error: null,
+    }),
+  );
+  slot.reconnectTimer = setTimeout(() => {
+    slot.reconnectTimer = null;
+    if (!isSlotCurrent(ctx, slot, expectedGen)) return;
+    void ctx.resubscribeSlot(slot);
+  }, backoffDelay);
+}
+
 // Handles each incoming stream frame strictly for the slot's current generation.
 export function handleIncomingStreamMessage(
   ctx: ProjectionStreamContext,
@@ -374,14 +474,23 @@ export function handleIncomingStreamMessage(
   if (!isSlotCurrent(ctx, slot, expectedGen)) return;
   const { threadId } = slot;
 
+  if (message.type === "closed") {
+    handleStreamClosed(ctx, slot, expectedGen, message.reason);
+    return;
+  }
+
   if (message.type === "snapshot") {
+    slot.reconnectAttempts = 0;
+    slot.recoveryBuffer = [];
+    clearSlotReconnectTimer(slot);
     slot.deltaBatcher.clear();
     const existing = ctx.getProjection(threadId);
+    const wasDetached = Boolean(existing?.hasNewerHistory);
     const result = applyStreamMessage(
       existing?.snapshot ?? null,
       message,
       Date.now(),
-      { detachedTail: existing?.hasNewerHistory ?? false },
+      { detachedTail: wasDetached },
     );
     if (result.kind !== "replaced") return;
     slot.highestGapSeq = Math.max(slot.highestGapSeq, result.snapshot.seq);
@@ -390,10 +499,14 @@ export function handleIncomingStreamMessage(
         snapshot: result.snapshot,
         status: "live",
         error: null,
-        pruneForSnapshot: result.snapshot,
-        hasNewerHistory: false,
-        newerCursor: null,
-        anchoredTurnId: null,
+        ...(wasDetached
+          ? {}
+          : {
+              pruneForSnapshot: result.snapshot,
+              hasNewerHistory: false,
+              newerCursor: null,
+              anchoredTurnId: null,
+            }),
       }),
     );
     const pendingAnchor = slot.pendingAnchor;
@@ -401,6 +514,16 @@ export function handleIncomingStreamMessage(
       const targetTurnId = pendingAnchor.turnId;
       slot.pendingAnchor = null;
       void ctx.loadHistoryAroundTurn(threadId, targetTurnId);
+    }
+    return;
+  }
+
+  if (slot.recoveringGeneration === expectedGen) {
+    if (slot.recoveryBuffer.length >= MAX_RECOVERY_BUFFER_FRAMES) {
+      slot.recoveryBuffer = [];
+      slot.highestGapSeq = Math.max(slot.highestGapSeq, message.seq);
+    } else {
+      slot.recoveryBuffer.push(message);
     }
     return;
   }

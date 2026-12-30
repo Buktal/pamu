@@ -15,33 +15,40 @@ const CommandFailureCodeSchema = z.enum(COMMAND_FAILURE_CODES);
 const CommandFailureEnvelopeSchema = z.object({
   code: CommandFailureCodeSchema,
   errorId: z.string(),
-  message: z.string(),
+  detail: z.string().nullable(),
 });
 
 /**
  * Typed error thrown by the `ui/agent/` transport boundary for every rejected host IPC command.
- * Carries a stable `CommandFailureCode`, optional `Pamu 错误编号` (`errorId`), and sanitized fallback text.
+ * Carries a stable `CommandFailureCode`, optional Pamu Error ID (`errorId`), and optional
+ * redacted, bounded diagnostic `detail` text.
  */
 export class CommandFailure extends Error {
   readonly code: CommandFailureCode;
   readonly errorId: string | null;
+  readonly detail: string | null;
 
-  // Initializes a structured command failure with its stable code, optional Error ID, and fallback copy.
+  // Initializes a structured command failure with its stable code, optional Error ID, and optional detail.
   constructor(params: {
     code: CommandFailureCode;
     errorId?: string | null;
-    message: string;
+    detail?: string | null;
+    message?: string;
   }) {
-    super(params.message);
+    const normalizedDetail = normalizeOptionalText(params.detail);
+    super(params.message?.trim() || normalizedDetail || params.code);
     this.name = "CommandFailure";
     this.code = params.code;
-    this.errorId = normalizeErrorId(params.errorId);
+    this.errorId = normalizeOptionalText(params.errorId);
+    this.detail = normalizedDetail;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }
 
-// Normalizes an optional wire Error ID string to trimmed non-empty text or null.
-function normalizeErrorId(value: string | null | undefined): string | null {
+// Normalizes an optional wire string to trimmed non-empty text or null.
+function normalizeOptionalText(
+  value: string | null | undefined,
+): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
@@ -89,7 +96,7 @@ export function hasCommandFailureCode(
 export function getCommandFailureErrorId(error: unknown): string | null {
   if (error instanceof CommandFailure) return error.errorId;
   if (isCommandFailureEnvelope(error)) {
-    return normalizeErrorId(error.errorId);
+    return normalizeOptionalText(error.errorId);
   }
   return null;
 }
@@ -103,7 +110,7 @@ export function decodeCommandFailure(error: unknown): CommandFailure {
     return new CommandFailure({
       code: error.code,
       errorId: error.errorId,
-      message: error.message.trim(),
+      detail: error.detail,
     });
   }
   if (typeof error === "string") {
@@ -115,7 +122,7 @@ export function decodeCommandFailure(error: unknown): CommandFailure {
           return new CommandFailure({
             code: parsed.code,
             errorId: parsed.errorId,
-            message: parsed.message.trim(),
+            detail: parsed.detail,
           });
         }
       } catch {
@@ -125,19 +132,23 @@ export function decodeCommandFailure(error: unknown): CommandFailure {
     return new CommandFailure({
       code: "unknown_failure",
       errorId: null,
+      detail: trimmed || null,
       message: trimmed,
     });
   }
   if (error instanceof Error) {
+    const trimmed = error.message.trim();
     return new CommandFailure({
       code: "unknown_failure",
       errorId: null,
-      message: error.message.trim(),
+      detail: trimmed || null,
+      message: trimmed,
     });
   }
   return new CommandFailure({
     code: "unknown_failure",
     errorId: null,
+    detail: null,
     message: "",
   });
 }

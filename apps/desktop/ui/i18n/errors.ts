@@ -99,7 +99,7 @@ const zhErrorCodes = {
   workspace_path_not_directory: "目标路径不是目录。",
   workspace_entry_unreadable: "无法读取指定的工作区文件或目录。",
   invalid_workspace_path: "工作区路径越界或包含不允许访问的路径。",
-  attachment_count_limit_exceeded: "单次发送最多可附带 8 个附件。",
+  attachment_count_limit_exceeded: "单次发送最多可附带 32 个附件。",
   attachment_size_limit_exceeded: "单次发送附件合计体积不能超过 50 MB。",
   attachment_not_found: "待发送附件不存在或已过期，请重新添加。",
   attachment_cancelled: "已取消添加附件。",
@@ -159,6 +159,8 @@ const zhErrorCodes = {
   worktree_has_submodules:
     "该工作副本包含已初始化子模块，需要勾选强制移除确认后再操作。",
   worktree_removal_failed: "移除工作副本失败，请关闭占用该目录的程序后重试。",
+  worktree_setup_unavailable:
+    "当前工作副本没有可执行的 Setup 脚本配置，或配置校验未通过。",
   provider_instance_not_found: "找不到指定的智能体。",
   provider_instance_deleted:
     "该对话绑定的智能体已被删除，历史记录仍可只读查看，但无法继续发送消息。",
@@ -227,6 +229,11 @@ const zhErrorCodes = {
     "外部 MCP 测试连接失败，请展开诊断详情查看失败阶段与日志。",
   external_mcp_probe_timeout:
     "外部 MCP 测试连接超时，请检查目标命令或网络连通性后重试。",
+  followup_queue_full:
+    "当前对话待发队列已满（最多 64 条），请发送或移除部分条目后重试。",
+  followup_not_found: "找不到指定的待发追问条目，可能已发送或移除。",
+  invalid_followup_payload:
+    "排队发送的消息内容无效或超出长度上限，请精简后重试。",
   workspace_extension_not_ready: "当前暂不支持该工作区扩展或外部 MCP 操作。",
 } satisfies Record<CommandFailureCode, string>;
 
@@ -359,7 +366,7 @@ const enErrorCodes = {
   invalid_workspace_path:
     "The workspace path is outside the allowed workspace boundary.",
   attachment_count_limit_exceeded:
-    "A single message can include at most 8 attachments.",
+    "A single message can include at most 32 attachments.",
   attachment_size_limit_exceeded:
     "Total attachment size for a single message cannot exceed 50 MB.",
   attachment_not_found:
@@ -439,6 +446,8 @@ const enErrorCodes = {
     "This worktree copy contains initialized submodules. Confirm force removal to proceed.",
   worktree_removal_failed:
     "Failed to remove the worktree copy. Close any apps using the folder and retry.",
+  worktree_setup_unavailable:
+    "This worktree copy does not have a valid setup script configuration to run.",
   provider_instance_not_found: "The specified agent could not be found.",
   provider_instance_deleted:
     "The agent linked to this chat was deleted. History remains read-only, but new messages cannot be sent.",
@@ -524,6 +533,12 @@ const enErrorCodes = {
     "External MCP connection test failed. Open diagnostics to inspect the failure stage and error output.",
   external_mcp_probe_timeout:
     "External MCP connection test timed out. Check the server command or network reachability and retry.",
+  followup_queue_full:
+    "This chat's follow-up queue is full (up to 64 items). Send or remove items before adding more.",
+  followup_not_found:
+    "The specified queued follow-up could not be found; it may have already been sent or removed.",
+  invalid_followup_payload:
+    "The queued message is invalid or exceeds the size limit. Shorten it and try again.",
   workspace_extension_not_ready:
     "This workspace extension or external MCP action is not currently available.",
 } satisfies Record<CommandFailureCode, string>;
@@ -568,6 +583,12 @@ export const errorsLocale = defineLocaleBundle({
         "无法启动外部编辑器，请确认本机已安装兼容编辑器后重试。",
       streamSyncStalled: "实时更新滞后，未能追平最新状态，请重试。",
       withErrorId: "{{message}}\nPamu 错误编号：{{errorId}}",
+      expandDetail: "查看详情",
+      collapseDetail: "收起详情",
+      copyDetail: "复制",
+      copiedDetail: "已复制",
+      settingsRecoveredPartial: "部分设置项已自动修复并备份原文件。",
+      settingsRecoveredQuarantined: "设置文件损坏，已隔离原件并恢复默认设置。",
       backend: {
         cliVersionTimeout: "检测命令行版本超时，请检查该工具能否正常运行。",
         cliVersionFailedStatus: "检测命令行版本失败（{{status}}）。",
@@ -634,6 +655,14 @@ export const errorsLocale = defineLocaleBundle({
         "Could not open the external editor. Check that a compatible editor is installed and try again.",
       streamSyncStalled: "Live updates fell behind newer events. Please retry.",
       withErrorId: "{{message}}\nPamu Error ID: {{errorId}}",
+      expandDetail: "Show details",
+      collapseDetail: "Hide details",
+      copyDetail: "Copy",
+      copiedDetail: "Copied",
+      settingsRecoveredPartial:
+        "Some invalid settings were repaired automatically; the original file was backed up.",
+      settingsRecoveredQuarantined:
+        "The settings file was corrupted, backed up, and reset to defaults.",
       backend: {
         cliVersionTimeout:
           "CLI version check timed out. Check that the tool runs properly.",

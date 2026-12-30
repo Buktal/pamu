@@ -35,6 +35,7 @@ export interface ThreadActivitySnapshotOutcome {
 export interface ThreadActivityStoreState {
   runningThreadIds: Record<string, true>;
   pendingApprovalThreadIds: Record<string, true>;
+  pendingSideChatApprovalByThreadId: Record<string, true>;
   unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>;
   unreadOrder: string[];
   applyThreadActivityEvent: (
@@ -47,6 +48,10 @@ export interface ThreadActivityStoreState {
     snapshot: ThreadSnapshot,
     activeViewedThreadId: string | null,
     windowFocused?: boolean,
+  ) => ThreadActivitySnapshotOutcome;
+  syncSideChatApproval: (
+    threadId: string,
+    hasPending: boolean,
   ) => ThreadActivitySnapshotOutcome;
   markThreadViewed: (threadId: string) => void;
   clearThreadActivity: (threadId: string) => void;
@@ -69,7 +74,7 @@ export function resolveThreadLiveStatus(
 }
 
 // Returns whether any turn inside a snapshot is currently starting, running, or stopping.
-export function snapshotHasActiveTurn(snapshot: ThreadSnapshot): boolean {
+function snapshotHasActiveTurn(snapshot: ThreadSnapshot): boolean {
   return snapshot.turns.some((turn) => ACTIVE_TURN_STATUSES.has(turn.status));
 }
 
@@ -221,6 +226,7 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
   (set, get) => ({
     runningThreadIds: {},
     pendingApprovalThreadIds: {},
+    pendingSideChatApprovalByThreadId: {},
     unreadOutcomeByThreadId: {},
     unreadOrder: [],
 
@@ -272,6 +278,22 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       });
     },
 
+    syncSideChatApproval: (threadId, hasPending) => {
+      const hadPending = Boolean(
+        get().pendingSideChatApprovalByThreadId[threadId],
+      );
+      if (hadPending === hasPending) {
+        return { notify: null };
+      }
+      set((state) => {
+        const next = { ...state.pendingSideChatApprovalByThreadId };
+        if (hasPending) next[threadId] = true;
+        else delete next[threadId];
+        return { pendingSideChatApprovalByThreadId: next };
+      });
+      return { notify: !hadPending && hasPending ? "approval" : null };
+    },
+
     markThreadViewed: (threadId) => {
       const state = get();
       if (!state.unreadOutcomeByThreadId[threadId]) return;
@@ -288,11 +310,16 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       set((state) => {
         const runningThreadIds = { ...state.runningThreadIds };
         const pendingApprovalThreadIds = { ...state.pendingApprovalThreadIds };
+        const pendingSideChatApprovalByThreadId = {
+          ...state.pendingSideChatApprovalByThreadId,
+        };
         delete runningThreadIds[threadId];
         delete pendingApprovalThreadIds[threadId];
+        delete pendingSideChatApprovalByThreadId[threadId];
         return {
           runningThreadIds,
           pendingApprovalThreadIds,
+          pendingSideChatApprovalByThreadId,
           ...removeUnread(
             state.unreadOutcomeByThreadId,
             state.unreadOrder,

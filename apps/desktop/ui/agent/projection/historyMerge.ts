@@ -96,8 +96,29 @@ export function reconcileIncomingSnapshot(
   detachedTail = false,
 ): ThreadSnapshot {
   if (
+    detachedTail &&
+    current !== null &&
+    current.thread.id === incoming.thread.id
+  ) {
+    if (incoming.seq < current.seq) {
+      return current;
+    }
+    return {
+      ...incoming,
+      seq: Math.max(current.seq, incoming.seq),
+      turns: current.turns,
+      olderCursor: current.olderCursor,
+      hasMoreHistory: current.hasMoreHistory,
+      totalTurnCount: Math.max(current.totalTurnCount, incoming.totalTurnCount),
+      compactionStarting: incoming.compactionStarting,
+      queuedFollowups: incoming.queuedFollowups,
+      followupPauseReason: incoming.followupPauseReason,
+      pendingImmediateFollowupId: incoming.pendingImmediateFollowupId,
+    };
+  }
+
+  if (
     !current ||
-    detachedTail ||
     current.thread.id !== incoming.thread.id ||
     !incoming.hasMoreHistory ||
     incoming.seq < current.seq ||

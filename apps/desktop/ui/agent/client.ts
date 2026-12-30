@@ -77,6 +77,72 @@ export const deleteThreadDraft = bindCommand("deleteThreadDraft", (threadId) =>
   unwrapCommand(() => ipcCommands.agentDeleteThreadDraft(threadId)),
 );
 
+// Persistent per-thread follow-up queues
+export const enqueueThreadFollowup = bindCommand(
+  "enqueueThreadFollowup",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentEnqueueThreadFollowup(params.threadId, params.input),
+    ),
+);
+
+export const updateThreadFollowup = bindCommand(
+  "updateThreadFollowup",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentUpdateThreadFollowup(
+        params.threadId,
+        params.itemId,
+        params.input,
+      ),
+    ),
+);
+
+export const removeThreadFollowup = bindCommand(
+  "removeThreadFollowup",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentRemoveThreadFollowup(params.threadId, params.itemId),
+    ),
+);
+
+export const reorderThreadFollowup = bindCommand(
+  "reorderThreadFollowup",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentReorderThreadFollowup(
+        params.threadId,
+        params.itemId,
+        params.direction,
+      ),
+    ),
+);
+
+export const promoteThreadFollowup = bindCommand(
+  "promoteThreadFollowup",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentPromoteThreadFollowup(params.threadId, params.itemId),
+    ),
+);
+
+export const resumeThreadFollowups = bindCommand(
+  "resumeThreadFollowups",
+  (threadId) =>
+    unwrapCommand(() => ipcCommands.agentResumeThreadFollowups(threadId)),
+);
+
+export const setThreadFollowupEditing = bindCommand(
+  "setThreadFollowupEditing",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentSetThreadFollowupEditing(
+        params.threadId,
+        params.editing,
+      ),
+    ),
+);
+
 export const renameThread = bindCommand("renameThread", (params) =>
   unwrapCommand(() =>
     ipcCommands.agentRenameThread(params.threadId, params.title),

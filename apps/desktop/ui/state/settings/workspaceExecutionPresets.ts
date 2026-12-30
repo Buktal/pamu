@@ -302,8 +302,9 @@ export function persistStickyWorkspaceAndProviderPresets(
     lastModelId?: string | null;
     lastReasoningEffort?: string | null;
   } = {};
-  if (updateProviderPermission && permissionMode !== "full_access") {
-    providerPatch.lastPermissionMode = permissionMode;
+  if (updateProviderPermission) {
+    providerPatch.lastPermissionMode =
+      clampGlobalSeedPermissionMode(permissionMode);
   }
   if (updateProviderModelAndEffort) {
     providerPatch.lastModelId = modelId;

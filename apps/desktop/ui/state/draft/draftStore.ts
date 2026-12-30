@@ -136,6 +136,7 @@ async function persistUpsertDraft(
       prompt: text,
       richPromptJson: richDraft?.editorStateJson ?? null,
       references: richDraft?.references ?? [],
+      skills: richDraft?.skills ?? [],
     });
     useDraftStore.getState().clearThreadDraftError(threadId);
   } catch (error) {
@@ -372,15 +373,18 @@ async function hydratePersistedThreadDraft(
     return;
   }
   const refs = stored.references;
+  const skills = stored.skills ?? [];
   const richDraft: ComposerRichDraft | null = stored.richPromptJson
     ? {
         editorStateJson: stored.richPromptJson,
         references: refs,
+        ...(skills.length > 0 ? { skills } : {}),
       }
-    : refs.length > 0
+    : refs.length > 0 || skills.length > 0
       ? {
           editorStateJson: "",
           references: refs,
+          ...(skills.length > 0 ? { skills } : {}),
         }
       : null;
   set((state) => {

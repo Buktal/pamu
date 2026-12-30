@@ -5,7 +5,6 @@
  */
 
 import {
-  AUTO_ARCHIVE_ALLOWED_DAYS,
   CURRENT_SETTINGS_VERSION,
   DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   DEFAULT_CODE_FONT_SIZE,
@@ -13,8 +12,10 @@ import {
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
+  MAX_AUTO_ARCHIVE_AFTER_DAYS,
   MAX_PREVIOUS_WORKTREE_DIRS,
   MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+  MIN_AUTO_ARCHIVE_AFTER_DAYS,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { uniq } from "es-toolkit";
@@ -26,15 +27,16 @@ import {
   PROVIDER_DISPLAY_NAMES,
 } from "@/lib/providerDescriptors";
 
-/** Supported auto-archive retention durations (in days). */
-export type AutoArchiveRetentionDays =
-  (typeof AUTO_ARCHIVE_ALLOWED_DAYS)[number];
+/** Supported auto-archive retention durations (in days: custom integer in `[1, 365]`). */
+export type AutoArchiveRetentionDays = number;
 
-// Narrows an arbitrary numeric value to a supported auto-archive retention day option.
-export function isAutoArchiveRetentionDays(
-  value: number,
-): value is AutoArchiveRetentionDays {
-  return (AUTO_ARCHIVE_ALLOWED_DAYS as readonly number[]).includes(value);
+// Checks whether an integer falls within the allowed custom auto-archive retention range.
+export function isAutoArchiveRetentionDays(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= MIN_AUTO_ARCHIVE_AFTER_DAYS &&
+    value <= MAX_AUTO_ARCHIVE_AFTER_DAYS
+  );
 }
 
 // Builds the 5 default built-in provider instances from `providerDescriptors.ts` mirroring core/provider-api::default_builtin_instances.
@@ -73,7 +75,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   onboardingDismissed: false,
   terminalShell: null,
   autoCheckUpdates: true,
-  autoDownloadAndInstallUpdates: false,
+  autoDownloadUpdates: false,
   autoArchiveEnabled: false,
   autoArchiveAfterDays: DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   worktreesDirectory: null,
@@ -88,6 +90,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
     mode: "system",
     customUrl: null,
     noProxy: null,
+    username: null,
+    passwordSecretRef: null,
   },
   disabledUserSkills: [],
   workspaceReasoningEfforts: {},
@@ -144,6 +148,31 @@ function patchWorktreesDirectory(
   return { worktreesDirectory: nextDir, previousWorktreesDirectories };
 }
 
+// Updates one workspace-scoped reasoning effort override while enforcing bounded LRU capacity.
+function patchWorkspaceReasoningEfforts(
+  current: DesktopSettings["workspaceReasoningEfforts"],
+  patch: DesktopSettingsPatch["workspaceReasoningEffort"],
+): DesktopSettings["workspaceReasoningEfforts"] {
+  if (!patch) return current;
+  const nextMap = { ...current };
+  const key = patch.scopeKey.trim();
+  const effort = patch.reasoningEffort?.trim() || "";
+  if (!key) return nextMap;
+  if (!effort) {
+    delete nextMap[key];
+    return nextMap;
+  }
+  nextMap[key] = effort;
+  const keys = Object.keys(nextMap).sort();
+  while (keys.length > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES) {
+    const victim = keys.find((candidate) => candidate !== key);
+    if (!victim) break;
+    delete nextMap[victim];
+    keys.splice(keys.indexOf(victim), 1);
+  }
+  return nextMap;
+}
+
 // Applies a DesktopSettingsPatch consistently with apps/desktop/src-tauri/src/commands/shell.rs for optimistic UI updates.
 export function applySettingsPatch(
   current: DesktopSettings,
@@ -159,7 +188,12 @@ export function applySettingsPatch(
       providerInstances[key] = {
         ...existing,
         ...(patch.providerDefaults.lastPermissionMode !== undefined
-          ? { lastPermissionMode: patch.providerDefaults.lastPermissionMode }
+          ? {
+              lastPermissionMode:
+                patch.providerDefaults.lastPermissionMode === "full_access"
+                  ? "ask"
+                  : patch.providerDefaults.lastPermissionMode,
+            }
           : {}),
         ...(patch.providerDefaults.lastModelId !== undefined
           ? {
@@ -175,28 +209,10 @@ export function applySettingsPatch(
       };
     }
   }
-  const workspaceReasoningEfforts = patch.workspaceReasoningEffort
-    ? (() => {
-        const nextMap = { ...current.workspaceReasoningEfforts };
-        const key = patch.workspaceReasoningEffort.scopeKey.trim();
-        const effort =
-          patch.workspaceReasoningEffort.reasoningEffort?.trim() || "";
-        if (!key) return nextMap;
-        if (!effort) {
-          delete nextMap[key];
-          return nextMap;
-        }
-        nextMap[key] = effort;
-        const keys = Object.keys(nextMap).sort();
-        while (keys.length > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES) {
-          const victim = keys.find((candidate) => candidate !== key);
-          if (!victim) break;
-          delete nextMap[victim];
-          keys.splice(keys.indexOf(victim), 1);
-        }
-        return nextMap;
-      })()
-    : current.workspaceReasoningEfforts;
+  const workspaceReasoningEfforts = patchWorkspaceReasoningEfforts(
+    current.workspaceReasoningEfforts,
+    patch.workspaceReasoningEffort,
+  );
   const { worktreesDirectory, previousWorktreesDirectories } =
     patchWorktreesDirectory(
       current.worktreesDirectory,
@@ -220,9 +236,8 @@ export function applySettingsPatch(
           : null
         : current.terminalShell,
     autoCheckUpdates: patch.autoCheckUpdates ?? current.autoCheckUpdates,
-    autoDownloadAndInstallUpdates:
-      patch.autoDownloadAndInstallUpdates ??
-      current.autoDownloadAndInstallUpdates,
+    autoDownloadUpdates:
+      patch.autoDownloadUpdates ?? current.autoDownloadUpdates,
     autoArchiveEnabled: patch.autoArchiveEnabled ?? current.autoArchiveEnabled,
     autoArchiveAfterDays:
       patch.autoArchiveAfterDays ?? current.autoArchiveAfterDays,
@@ -241,9 +256,14 @@ export function applySettingsPatch(
         : current.preferredExternalEditor,
     outboundProxy: patch.outboundProxy
       ? {
-          mode: patch.outboundProxy.mode,
+          mode: patch.outboundProxy.mode ?? current.outboundProxy.mode,
           customUrl: patch.outboundProxy.customUrl?.trim() || null,
           noProxy: patch.outboundProxy.noProxy?.trim() || null,
+          username: patch.outboundProxy.username?.trim() || null,
+          passwordSecretRef:
+            patch.outboundProxy.password === null
+              ? null
+              : current.outboundProxy.passwordSecretRef,
         }
       : current.outboundProxy,
     disabledUserSkills:

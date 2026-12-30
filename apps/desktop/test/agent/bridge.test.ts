@@ -66,7 +66,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         agent_threads: () => {
           throw {
             code: "workspace_not_found",
-            message: "missing workspace",
+            detail: "missing workspace",
             errorId: "err-42",
           };
         },
@@ -368,32 +368,32 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         minimize: () =>
           Promise.reject({
             code: "host_command_failed",
-            message: "minimize denied",
+            detail: "minimize denied",
             errorId: "err-win-1",
           }),
         toggleMaximize: () =>
           Promise.reject({
             code: "host_command_failed",
-            message: "maximize denied",
+            detail: "maximize denied",
             errorId: "err-win-2",
           }),
         isMaximized: () =>
           Promise.reject({
             code: "host_command_failed",
-            message: "isMaximized denied",
+            detail: "isMaximized denied",
             errorId: "err-win-3",
           }),
         close: () =>
           Promise.reject({
             code: "host_command_failed",
-            message: "close denied",
+            detail: "close denied",
             errorId: "err-win-4",
           }),
         onResized: () => Promise.reject(new Error("resize listen failed")),
         onDragDropEvent: () =>
           Promise.reject({
             code: "host_command_failed",
-            message: "drag-drop denied",
+            detail: "drag-drop denied",
             errorId: "err-win-5",
           }),
       }),
@@ -423,7 +423,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
       if (cmd === "plugin:event|listen") {
         throw {
           code: "subscription_state_unavailable",
-          message: "event bus offline",
+          detail: "event bus offline",
           errorId: "err-evt-1",
         };
       }
