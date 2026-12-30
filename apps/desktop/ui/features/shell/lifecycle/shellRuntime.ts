@@ -237,14 +237,16 @@ export function useShellRuntime(params: {
     const stopAutoArchived = subscribeThreadsAutoArchivedInvalidation(
       queryClientRef.current,
     );
+    const invalidateThreads = () => {
+      void queryClientRef.current.invalidateQueries({
+        queryKey: THREADS_QUERY_KEY,
+      });
+    };
     const stopActivityCoordinator = startThreadActivityCoordinator({
       getCachedThreads: () =>
         queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
-      onBackgroundThreadSettled: () => {
-        void queryClientRef.current.invalidateQueries({
-          queryKey: THREADS_QUERY_KEY,
-        });
-      },
+      onBackgroundThreadDiscovered: invalidateThreads,
+      onBackgroundThreadSettled: invalidateThreads,
     });
     const handleFlushAllDrafts = () => {
       void useDraftStore.getState().flushAllPendingDrafts();

@@ -12,6 +12,7 @@ import type {
   ThreadSnapshot,
   Turn,
 } from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
   createEventChannel,
@@ -24,6 +25,7 @@ import {
   appToastManager,
   mountToastHost,
   resolveThreadLiveStatus,
+  THREADS_QUERY_KEY,
   useNavigationStore,
   useThreadActivityStore,
 } from "@/state";
@@ -744,5 +746,176 @@ describe("startThreadActivityCoordinator", () => {
         "side-approval-1"
       ],
     ).toBeUndefined();
+  });
+
+  test("discovers newly created background running threads immediately and avoids redundant refreshes once cached", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const discovered: ThreadActivityEvent[] = [];
+    const settled: ThreadActivityEvent[] = [];
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => true,
+      },
+    });
+
+    let cachedThreads: Thread[] = [
+      makeThread("t-existing", "ws-1", "Existing"),
+    ];
+    useNavigationStore.getState().selectThread("t-existing", "ws-1");
+
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => cachedThreads,
+      onBackgroundThreadDiscovered: (event) => discovered.push(event),
+      onBackgroundThreadSettled: (event) => settled.push(event),
+    });
+    await Promise.resolve();
+
+    // Unknown side-chat thread must never trigger primary sidebar discovery.
+    activityChannel.emit(
+      makeActivityEvent("side-unknown-1", {
+        workspaceId: "ws-1",
+        sideChatParentThreadId: "t-existing",
+        status: "running",
+      }),
+    );
+    expect(discovered).toHaveLength(0);
+    expect(settled).toHaveLength(0);
+
+    // Newly created standalone scheduled thread emits running before it exists in cached threads.
+    activityChannel.emit(
+      makeActivityEvent("t-scheduled-new", {
+        workspaceId: "ws-1",
+        status: "running",
+      }),
+    );
+    expect(discovered.map((ev) => ev.threadId)).toEqual(["t-scheduled-new"]);
+    expect(settled).toHaveLength(0);
+    expect(
+      resolveThreadLiveStatus(
+        useThreadActivityStore.getState(),
+        "t-scheduled-new",
+      ),
+    ).toBe("running");
+
+    // Once the sidebar query cache includes the new thread, subsequent running updates do not re-trigger discovery.
+    cachedThreads = [
+      makeThread("t-scheduled-new", "ws-1", "Daily digest"),
+      ...cachedThreads,
+    ];
+    activityChannel.emit(
+      makeActivityEvent("t-scheduled-new", {
+        workspaceId: "ws-1",
+        status: "running",
+        hasPendingInteraction: true,
+      }),
+    );
+    expect(discovered).toHaveLength(1);
+    expect(settled).toHaveLength(0);
+
+    // Completion fires settled exactly once without duplicating discovery.
+    activityChannel.emit(
+      makeActivityEvent("t-scheduled-new", {
+        workspaceId: "ws-1",
+        status: "completed",
+        hasPendingInteraction: false,
+        completedAt: 1_700_000_005_000,
+      }),
+    );
+    expect(discovered).toHaveLength(1);
+    expect(settled.map((ev) => ev.threadId)).toEqual(["t-scheduled-new"]);
+  });
+
+  test("invalidates active React Query thread list immediately when a scheduled thread starts running without duplicating entries", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => true,
+      },
+    });
+
+    const existing = makeThread("t-existing", "ws-1", "Existing");
+    const scheduled = makeThread("t-scheduled-1", "ws-1", "Nightly report");
+    let serverThreads: Thread[] = [existing];
+    let listCalls = 0;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const queryFn = async () => {
+      listCalls += 1;
+      return [...serverThreads];
+    };
+    const unsubscribeObserver = queryClient.getQueryCache().subscribe(() => {});
+    await queryClient.fetchQuery({
+      queryKey: THREADS_QUERY_KEY,
+      queryFn,
+      staleTime: 15_000,
+    });
+    expect(listCalls).toBe(1);
+
+    const invalidateThreads = () => {
+      void queryClient.invalidateQueries({
+        queryKey: THREADS_QUERY_KEY,
+        refetchType: "all",
+      });
+    };
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () =>
+        queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY),
+      onBackgroundThreadDiscovered: invalidateThreads,
+      onBackgroundThreadSettled: invalidateThreads,
+    });
+    await Promise.resolve();
+
+    // Backend persists the new standalone thread and emits running.
+    serverThreads = [scheduled, existing];
+    activityChannel.emit(
+      makeActivityEvent("t-scheduled-1", {
+        workspaceId: "ws-1",
+        status: "running",
+      }),
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(listCalls).toBe(2);
+    expect(
+      queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY)?.map((t) => t.id),
+    ).toEqual(["t-scheduled-1", "t-existing"]);
+
+    // Subsequent running event while already cached does not trigger another refetch.
+    activityChannel.emit(
+      makeActivityEvent("t-scheduled-1", {
+        workspaceId: "ws-1",
+        status: "running",
+        hasPendingInteraction: false,
+      }),
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(listCalls).toBe(2);
+
+    // Completion refreshes cleanly with no duplicate entries.
+    activityChannel.emit(
+      makeActivityEvent("t-scheduled-1", {
+        workspaceId: "ws-1",
+        status: "completed",
+        completedAt: 1_700_000_010_000,
+      }),
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(listCalls).toBe(3);
+    expect(
+      queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY)?.map((t) => t.id),
+    ).toEqual(["t-scheduled-1", "t-existing"]);
+
+    unsubscribeObserver();
+    queryClient.clear();
   });
 });

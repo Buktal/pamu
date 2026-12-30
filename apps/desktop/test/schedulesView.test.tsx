@@ -61,6 +61,10 @@ import {
   saveScheduleDraft,
 } from "@/features/schedules/useScheduleEditorState";
 import {
+  scheduledTaskRunsQueryKey,
+  subscribeScheduledTasksInvalidation,
+} from "@/features/schedules/useSchedulesQueries";
+import {
   applyScheduleWorkspaceSwitch,
   resolveScheduleWorkspaceDefaults,
   type ScheduleProviderInstanceEntry,
@@ -70,6 +74,8 @@ import i18n from "@/i18n";
 import {
   hasRichDraftTokens,
   providerCatalogQueryKey,
+  SCHEDULED_TASKS_QUERY_KEY,
+  THREADS_QUERY_KEY,
   useNavigationStore,
   useSettingsStore,
   WORKSPACES_QUERY_KEY,
@@ -1069,5 +1075,42 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     expect(noCatalogPreset.permissionMode).toBe("full_access");
     expect(noCatalogPreset.modelId).toBeNull();
     expect(noCatalogPreset.reasoningEffort).toBeNull();
+  });
+
+  test("invalidates scheduled tasks, run history, and active sidebar threads on scheduled-tasks-changed events", async () => {
+    const fake = installFakeTauriBridge();
+    restoreBridge = fake.restore;
+
+    const invalidatedKeys: unknown[] = [];
+    const fakeClient = {
+      invalidateQueries: async (filters?: { queryKey?: unknown }) => {
+        invalidatedKeys.push(filters?.queryKey);
+      },
+    };
+    const dispose = subscribeScheduledTasksInvalidation(fakeClient);
+    try {
+      await Promise.resolve();
+      fake.emit(SCHEDULED_TASKS_CHANGED_EVENT, { taskId: "task-1" });
+      expect(invalidatedKeys).toEqual([
+        SCHEDULED_TASKS_QUERY_KEY,
+        THREADS_QUERY_KEY,
+        scheduledTaskRunsQueryKey("task-1"),
+      ]);
+
+      invalidatedKeys.length = 0;
+      fake.emit(SCHEDULED_TASKS_CHANGED_EVENT, { taskId: null });
+      expect(invalidatedKeys).toEqual([
+        SCHEDULED_TASKS_QUERY_KEY,
+        THREADS_QUERY_KEY,
+        ["scheduled-task-runs"],
+      ]);
+
+      invalidatedKeys.length = 0;
+      dispose();
+      fake.emit(SCHEDULED_TASKS_CHANGED_EVENT, { taskId: "task-1" });
+      expect(invalidatedKeys).toEqual([]);
+    } finally {
+      dispose();
+    }
   });
 });

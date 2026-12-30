@@ -31,6 +31,8 @@ import {
 export interface ThreadActivityCoordinatorOptions {
   /** Returns currently known cached threads (e.g. from React Query `THREADS_QUERY_KEY`). */
   getCachedThreads?: () => readonly Thread[] | undefined;
+  /** Invoked when a primary thread missing from cached threads emits activity so sidebar lists refresh immediately. */
+  onBackgroundThreadDiscovered?: (event: ThreadActivityEvent) => void;
   /** Invoked when a non-active thread settles or clears so sidebar thread lists can refresh. */
   onBackgroundThreadSettled?: (event: ThreadActivityEvent) => void;
 }
@@ -384,56 +386,90 @@ function syncProjectionSnapshotTransitions(
   }
 }
 
+// Reconciles one global thread activity event into store indicators, transition notices, and sidebar refresh callbacks.
+function handleThreadActivityEvent(params: {
+  event: ThreadActivityEvent;
+  isActive: () => boolean;
+  getCachedThreads?: () => readonly Thread[] | undefined;
+  onBackgroundThreadDiscovered?: (event: ThreadActivityEvent) => void;
+  onBackgroundThreadSettled?: (event: ThreadActivityEvent) => void;
+}): void {
+  const {
+    event,
+    isActive,
+    getCachedThreads,
+    onBackgroundThreadDiscovered,
+    onBackgroundThreadSettled,
+  } = params;
+  if (
+    resolveSideChatParentThreadId(
+      event.threadId,
+      event.sideChatParentThreadId,
+    ) !== null
+  ) {
+    handleSideChatApprovalState({
+      threadId: event.threadId,
+      hasPending: event.hasPendingInteraction,
+      isIdle: event.status === "idle",
+      hintWorkspaceId: event.workspaceId ?? null,
+      focused: isDocumentFocused(),
+      isActive,
+      getCachedThreads,
+    });
+    return;
+  }
+  const viewedThreadId = getViewedThreadId();
+  const focused = isDocumentFocused();
+  const { notify } = useThreadActivityStore
+    .getState()
+    .applyThreadActivityEvent(event, viewedThreadId, focused);
+  if (notify) {
+    dispatchTransitionNotice({
+      kind: notify,
+      threadId: event.threadId,
+      hintWorkspaceId: event.workspaceId ?? null,
+      viewedThreadId,
+      focused,
+      isActive,
+      getCachedThreads,
+    });
+  }
+  const cachedThreads = getCachedThreads?.();
+  const isUnknownCachedThread =
+    cachedThreads !== undefined &&
+    !cachedThreads.some((thread) => thread.id === event.threadId);
+  if (
+    event.status !== "running" &&
+    (viewedThreadId !== event.threadId || event.status === "idle")
+  ) {
+    onBackgroundThreadSettled?.(event);
+  } else if (isUnknownCachedThread) {
+    onBackgroundThreadDiscovered?.(event);
+  }
+}
+
 // Starts the global thread activity & notification coordinator and returns an idempotent disposer.
 export function startThreadActivityCoordinator(
   options: ThreadActivityCoordinatorOptions = {},
 ): () => void {
   let active = true;
   const isActive = () => active;
-  const { getCachedThreads, onBackgroundThreadSettled } = options;
+  const {
+    getCachedThreads,
+    onBackgroundThreadDiscovered,
+    onBackgroundThreadSettled,
+  } = options;
   const asyncDisposers: Array<() => void> = [
     attachAsyncSubscription((isSubActive) =>
       subscribeThreadActivity((event) => {
         if (!isSubActive()) return;
-        if (
-          resolveSideChatParentThreadId(
-            event.threadId,
-            event.sideChatParentThreadId,
-          ) !== null
-        ) {
-          handleSideChatApprovalState({
-            threadId: event.threadId,
-            hasPending: event.hasPendingInteraction,
-            isIdle: event.status === "idle",
-            hintWorkspaceId: event.workspaceId ?? null,
-            focused: isDocumentFocused(),
-            isActive,
-            getCachedThreads,
-          });
-          return;
-        }
-        const viewedThreadId = getViewedThreadId();
-        const focused = isDocumentFocused();
-        const { notify } = useThreadActivityStore
-          .getState()
-          .applyThreadActivityEvent(event, viewedThreadId, focused);
-        if (notify) {
-          dispatchTransitionNotice({
-            kind: notify,
-            threadId: event.threadId,
-            hintWorkspaceId: event.workspaceId ?? null,
-            viewedThreadId,
-            focused,
-            isActive,
-            getCachedThreads,
-          });
-        }
-        if (
-          event.status !== "running" &&
-          (viewedThreadId !== event.threadId || event.status === "idle")
-        ) {
-          onBackgroundThreadSettled?.(event);
-        }
+        handleThreadActivityEvent({
+          event,
+          isActive,
+          getCachedThreads,
+          onBackgroundThreadDiscovered,
+          onBackgroundThreadSettled,
+        });
       }),
     ),
     attachAsyncSubscription((isSubActive) =>
