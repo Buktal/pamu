@@ -104,6 +104,8 @@ export function buildThreadActionsParams(params: {
     modelId: providerSwitch.effectiveModelId,
     reasoningEffort: providerSwitch.effectiveReasoningEffort,
     activeTurn: summary.activeTurn,
+    compactionState: summary.compactionState,
+    isCompactionStopping: summary.isCompactionStopping,
     latestTurnId: summary.latestTurnId,
     isArchived: summary.isArchived,
     isInstanceDeleted: params.effectiveDeletedBlock,
@@ -206,7 +208,10 @@ export function buildThreadComposerProps(
     },
     compaction: {
       state: summary.compactionState,
-      busy: actions.isCompacting || actions.isCancellingCompaction,
+      busy:
+        actions.isCompacting ||
+        actions.isCancellingCompaction ||
+        summary.isCompactionStopping,
       onCompact: () => void actions.handleCompact(),
       onCancel: () => void actions.handleCancelCompaction(),
       onOpenFullUsageStats: () =>

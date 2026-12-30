@@ -8,12 +8,14 @@ import type { Thread, ThreadSnapshot, Turn, TurnItem } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { CommandFailure } from "@/agent/errors";
 import {
   getActiveCompactionTurn,
   getActiveStandardTurn,
   hasActiveCompaction,
 } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { executeCompactionCancellation } from "@/features/threads/submission/useThreadSubmissionHandlers";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   buildTimelineRows,
@@ -394,5 +396,234 @@ describe("CompactionDivider and AssistantMessageRow compaction rendering", () =>
     expect(presentation.segments[0]?.kind).toBe("compaction");
     expect(presentation.workFold).toBeNull();
     expect(presentation.hasActiveRunningWork).toBe(true);
+  });
+
+  test("renders stable cancelling state for stopping compaction turns without inserting a spinner inside the cancel button", async () => {
+    const stoppingTurn = makeTurn({
+      id: "turn-cmp-stopping",
+      kind: "compaction",
+      prompt: "",
+      response: "",
+      status: "stopping",
+      items: [
+        makeCompactionItem({
+          status: "running",
+          tokensAfter: null,
+          completedAt: null,
+        }),
+      ],
+      completedAt: null,
+    });
+
+    const zhHtml = await renderInLocale(
+      "zh-CN",
+      createElement(AssistantMessageRow, {
+        threadId: "th-1",
+        turn: stoppingTurn,
+        matches: [],
+        activeMatchIndex: -1,
+        hasPendingInteraction: false,
+        canRetry: false,
+        retryDisabled: false,
+        onRetryTurn: () => {},
+        cancellingCompaction: false,
+        onCancelCompaction: () => {},
+      }),
+    );
+
+    expect(zhHtml).toContain('data-compaction-cancelling="true"');
+    expect(zhHtml).toContain("正在取消上下文压缩…");
+    expect(zhHtml).not.toContain("pamu-shimmer-text");
+    expect(zhHtml).toContain('data-testid="compaction-cancel-button"');
+    expect(zhHtml).toContain("disabled");
+    const cancelBtnMatch = zhHtml.match(
+      /data-testid="compaction-cancel-button"[^>]*>([\s\S]*?)<\/button>/,
+    );
+    expect(cancelBtnMatch?.[1]).toBe("<span>取消</span>");
+
+    const enHtml = await renderInLocale(
+      "en-US",
+      createElement(AssistantMessageRow, {
+        threadId: "th-1",
+        turn: stoppingTurn,
+        matches: [],
+        activeMatchIndex: -1,
+        hasPendingInteraction: false,
+        canRetry: false,
+        retryDisabled: false,
+        onRetryTurn: () => {},
+        cancellingCompaction: false,
+        onCancelCompaction: () => {},
+      }),
+    );
+    expect(enHtml).toContain("Cancelling context compaction…");
+  });
+
+  test("propagates stopping turn status to inline auto-compaction divider", async () => {
+    const stoppingStandardTurn = makeTurn({
+      id: "turn-inline-stopping",
+      kind: "standard",
+      status: "stopping",
+      response: "",
+      items: [
+        makeCompactionItem({
+          trigger: "auto",
+          status: "running",
+          completedAt: null,
+        }),
+      ],
+      completedAt: null,
+    });
+
+    const html = await renderInLocale(
+      "zh-CN",
+      createElement(AssistantMessageRow, {
+        threadId: "th-1",
+        turn: stoppingStandardTurn,
+        matches: [],
+        activeMatchIndex: -1,
+        hasPendingInteraction: false,
+        canRetry: false,
+        retryDisabled: false,
+        onRetryTurn: () => {},
+        cancellingCompaction: false,
+        onCancelCompaction: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-compaction-cancelling="true"');
+    expect(html).toContain("正在取消上下文压缩…");
+  });
+});
+
+describe("executeCompactionCancellation latching and error recovery", () => {
+  test("latches cancelling state after IPC resolves and suppresses duplicate cancel clicks", async () => {
+    const inFlightRef = { current: false };
+    const cancellingThreadIdRef = { current: null as string | null };
+    const cancellingUpdates: Array<string | null> = [];
+    const errors: Array<string | null> = [];
+    let cancelCalls = 0;
+
+    const first = await executeCompactionCancellation({
+      threadId: "th-1",
+      projectedThreadId: "th-1",
+      exitSettling: false,
+      isCompactionStopping: false,
+      inFlightRef,
+      cancellingThreadIdRef,
+      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      setThreadSendError: (_id, msg) => errors.push(msg),
+      cancelCompaction: async () => {
+        cancelCalls += 1;
+      },
+      syncActiveThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(first).toBe(true);
+    expect(cancelCalls).toBe(1);
+    expect(inFlightRef.current).toBe(false);
+    expect(cancellingThreadIdRef.current).toBe("th-1");
+    expect(cancellingUpdates).toEqual(["th-1"]);
+    expect(errors).toEqual([null]);
+
+    // A second click before settlement is suppressed without firing another IPC call.
+    const second = await executeCompactionCancellation({
+      threadId: "th-1",
+      projectedThreadId: "th-1",
+      exitSettling: false,
+      isCompactionStopping: false,
+      inFlightRef,
+      cancellingThreadIdRef,
+      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      setThreadSendError: (_id, msg) => errors.push(msg),
+      cancelCompaction: async () => {
+        cancelCalls += 1;
+      },
+      syncActiveThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(second).toBe(false);
+    expect(cancelCalls).toBe(1);
+  });
+
+  test("suppresses cancel when backend already reports isCompactionStopping", async () => {
+    let cancelCalls = 0;
+    const result = await executeCompactionCancellation({
+      threadId: "th-1",
+      projectedThreadId: "th-1",
+      exitSettling: false,
+      isCompactionStopping: true,
+      inFlightRef: { current: false },
+      cancellingThreadIdRef: { current: null },
+      setCancellingThreadId: () => {},
+      setThreadSendError: () => {},
+      cancelCompaction: async () => {
+        cancelCalls += 1;
+      },
+      syncActiveThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(result).toBe(false);
+    expect(cancelCalls).toBe(0);
+  });
+
+  test("clears latch and surfaces error on IPC failure, or syncs snapshot on turn_not_active", async () => {
+    const inFlightRef = { current: false };
+    const cancellingThreadIdRef = { current: null as string | null };
+    const cancellingUpdates: Array<string | null> = [];
+    const errors: Array<string | null> = [];
+    let synced = 0;
+
+    const failed = await executeCompactionCancellation({
+      threadId: "th-1",
+      projectedThreadId: "th-1",
+      exitSettling: false,
+      isCompactionStopping: false,
+      inFlightRef,
+      cancellingThreadIdRef,
+      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      setThreadSendError: (_id, msg) => errors.push(msg),
+      cancelCompaction: async () => {
+        throw new Error("IPC timeout");
+      },
+      syncActiveThreadSnapshot: async () => {
+        synced += 1;
+      },
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(failed).toBe(false);
+    expect(cancellingThreadIdRef.current).toBeNull();
+    expect(cancellingUpdates).toEqual(["th-1", null]);
+    expect(errors).toEqual([null, "IPC timeout"]);
+    expect(synced).toBe(0);
+
+    const notActive = await executeCompactionCancellation({
+      threadId: "th-1",
+      projectedThreadId: "th-1",
+      exitSettling: false,
+      isCompactionStopping: false,
+      inFlightRef,
+      cancellingThreadIdRef,
+      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      setThreadSendError: (_id, msg) => errors.push(msg),
+      cancelCompaction: async () => {
+        throw new CommandFailure({
+          code: "turn_not_active",
+          detail: "Turn is not active",
+        });
+      },
+      syncActiveThreadSnapshot: async () => {
+        synced += 1;
+      },
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(notActive).toBe(false);
+    expect(cancellingThreadIdRef.current).toBeNull();
+    expect(synced).toBe(1);
   });
 });

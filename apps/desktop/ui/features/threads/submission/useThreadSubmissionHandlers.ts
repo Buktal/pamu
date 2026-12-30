@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { cancelThreadCompaction, compactThread } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { threadProjectionStore } from "@/agent/projection";
+import type { ComposerCompactionState } from "@/features/threads/composer/context/contextUsageModel";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import { parseCompactSlashCommand } from "@/features/threads/composer-editor/slashCommandHelpers";
 import { extractErrorMessage } from "@/i18n";
@@ -43,6 +44,8 @@ interface UseThreadCompactionParams {
   threadId: string;
   projectedThreadId: string;
   activeTurn: Turn | null;
+  compactionState?: ComposerCompactionState;
+  isCompactionStopping?: boolean;
   isArchived: boolean;
   isInstanceDeleted: boolean;
   hasPendingInteraction: boolean;
@@ -80,19 +83,97 @@ function evaluateCompactionGate(
   return "ok";
 }
 
+// Dispatches one single-flight compaction cancel and latches cancelling state until settlement or error.
+export async function executeCompactionCancellation(params: {
+  threadId: string;
+  projectedThreadId: string;
+  exitSettling: boolean;
+  isCompactionStopping: boolean;
+  inFlightRef: { current: boolean };
+  cancellingThreadIdRef: { current: string | null };
+  setCancellingThreadId: (next: string | null) => void;
+  setThreadSendError: (threadId: string, message: string | null) => void;
+  cancelCompaction: (threadId: string) => Promise<void>;
+  syncActiveThreadSnapshot: () => Promise<unknown>;
+  fallbackError: string;
+}): Promise<boolean> {
+  const {
+    threadId,
+    projectedThreadId,
+    exitSettling,
+    isCompactionStopping,
+    inFlightRef,
+    cancellingThreadIdRef,
+    setCancellingThreadId,
+    setThreadSendError,
+    cancelCompaction,
+    syncActiveThreadSnapshot,
+    fallbackError,
+  } = params;
+  if (
+    exitSettling ||
+    isCompactionStopping ||
+    inFlightRef.current ||
+    cancellingThreadIdRef.current === threadId
+  ) {
+    return false;
+  }
+  inFlightRef.current = true;
+  cancellingThreadIdRef.current = threadId;
+  setCancellingThreadId(threadId);
+  setThreadSendError(threadId, null);
+  try {
+    await cancelCompaction(projectedThreadId);
+    return true;
+  } catch (error) {
+    if (cancellingThreadIdRef.current === threadId) {
+      cancellingThreadIdRef.current = null;
+      setCancellingThreadId(null);
+    }
+    if (hasCommandFailureCode(error, "turn_not_active")) {
+      void syncActiveThreadSnapshot();
+    } else {
+      setThreadSendError(threadId, extractErrorMessage(error) || fallbackError);
+    }
+    return false;
+  } finally {
+    inFlightRef.current = false;
+  }
+}
+
 // Coordinates manual context compaction and cancellation with single-flight protection.
 export function useThreadCompactionActions(params: UseThreadCompactionParams) {
-  const { threadId, projectedThreadId, exitSettling, composerEditorRef } =
-    params;
+  const {
+    threadId,
+    projectedThreadId,
+    compactionState = "idle",
+    isCompactionStopping = false,
+    exitSettling,
+    composerEditorRef,
+  } = params;
   const { t } = useTranslation();
   const setThreadDraft = useDraftStore((state) => state.setThreadDraft);
   const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
   const [isCompacting, setIsCompacting] = useState(false);
-  const [isCancellingCompaction, setIsCancellingCompaction] = useState(false);
+  const [cancellingThreadId, setCancellingThreadId] = useState<string | null>(
+    null,
+  );
   const compactInFlightRef = useRef(false);
   const cancelCompactionInFlightRef = useRef(false);
+  const cancellingThreadIdRef = useRef<string | null>(null);
   const paramsRef = useRef(params);
   paramsRef.current = params;
+
+  useEffect(() => {
+    if (
+      compactionState === "idle" ||
+      (cancellingThreadIdRef.current !== null &&
+        cancellingThreadIdRef.current !== threadId)
+    ) {
+      cancellingThreadIdRef.current = null;
+      setCancellingThreadId(null);
+    }
+  }, [compactionState, threadId]);
 
   const handleCompact = useCallback(
     async (
@@ -151,26 +232,24 @@ export function useThreadCompactionActions(params: UseThreadCompactionParams) {
   );
 
   const handleCancelCompaction = useCallback(async () => {
-    if (exitSettling || cancelCompactionInFlightRef.current) return;
-    cancelCompactionInFlightRef.current = true;
-    setIsCancellingCompaction(true);
-    setThreadSendError(threadId, null);
-    try {
-      await cancelThreadCompaction(projectedThreadId);
-    } catch (error) {
-      if (hasCommandFailureCode(error, "turn_not_active")) {
-        void threadProjectionStore.getState().syncActiveThreadSnapshot();
-      } else {
-        setThreadSendError(
-          threadId,
-          extractErrorMessage(error) || t("errors.interruptTurnFailed"),
-        );
-      }
-    } finally {
-      cancelCompactionInFlightRef.current = false;
-      setIsCancellingCompaction(false);
-    }
+    await executeCompactionCancellation({
+      threadId,
+      projectedThreadId,
+      exitSettling,
+      isCompactionStopping: Boolean(paramsRef.current.isCompactionStopping),
+      inFlightRef: cancelCompactionInFlightRef,
+      cancellingThreadIdRef,
+      setCancellingThreadId,
+      setThreadSendError,
+      cancelCompaction: cancelThreadCompaction,
+      syncActiveThreadSnapshot: () =>
+        threadProjectionStore.getState().syncActiveThreadSnapshot(),
+      fallbackError: t("errors.interruptTurnFailed"),
+    });
   }, [exitSettling, projectedThreadId, setThreadSendError, t, threadId]);
+
+  const isCancellingCompaction =
+    isCompactionStopping || cancellingThreadId === threadId;
 
   return {
     isCompacting,
