@@ -92,7 +92,13 @@ export function resolveTurnCompactionItem(turn: Turn): CompactionTurnItem {
 }
 
 // Selects the localized status translation key for one compaction divider item.
-function resolveCompactionLabelKey(item: CompactionTurnItem): TranslationKey {
+function resolveCompactionLabelKey(
+  item: CompactionTurnItem,
+  isCancelling: boolean,
+): TranslationKey {
+  if (isCancelling) {
+    return "thread.compactionCancelling";
+  }
   if (item.status === "queued") {
     return "thread.compactionQueued";
   }
@@ -129,9 +135,10 @@ export function CompactionDivider({
     compactionDisclosureKey(turnId, item.id),
   );
 
-  const label = t(resolveCompactionLabelKey(item));
   const isActive = item.status === "running" || item.status === "queued";
-  const isRunning = item.status === "running";
+  const isCancelling = isActive && cancelling;
+  const isRunning = item.status === "running" && !isCancelling;
+  const label = t(resolveCompactionLabelKey(item, isCancelling));
   const noop = isCompactionNoop(item);
   const trimmedSummary = item.summary?.trim() ?? "";
   const hasExpandableSummary =
@@ -147,16 +154,17 @@ export function CompactionDivider({
         })
       : null;
 
-  const statusIcon =
-    item.status === "queued" ? (
-      <Clock className="size-3 shrink-0 text-subtle-foreground" />
-    ) : item.status === "failed" ? (
-      <AlertCircle className="size-3 shrink-0 text-destructive-surface-foreground" />
-    ) : item.status === "cancelled" ? (
-      <Ban className="size-3 shrink-0 text-subtle-foreground" />
-    ) : (
-      <Minimize2 className="size-3 shrink-0 text-subtle-foreground" />
-    );
+  const statusIcon = isCancelling ? (
+    <AppSpinner className="size-3 shrink-0 text-subtle-foreground" />
+  ) : item.status === "queued" ? (
+    <Clock className="size-3 shrink-0 text-subtle-foreground" />
+  ) : item.status === "failed" ? (
+    <AlertCircle className="size-3 shrink-0 text-destructive-surface-foreground" />
+  ) : item.status === "cancelled" ? (
+    <Ban className="size-3 shrink-0 text-subtle-foreground" />
+  ) : (
+    <Minimize2 className="size-3 shrink-0 text-subtle-foreground" />
+  );
 
   const labelNode = (
     <>
@@ -189,6 +197,7 @@ export function CompactionDivider({
       data-testid="compaction-divider"
       data-compaction-status={item.status}
       data-compaction-trigger={item.trigger}
+      data-compaction-cancelling={isCancelling ? "true" : undefined}
       className="my-1 flex w-full flex-col items-center gap-2"
     >
       <div className="flex w-full items-center gap-3">
@@ -221,11 +230,10 @@ export function CompactionDivider({
             <Pressable
               type="button"
               data-testid="compaction-cancel-button"
-              disabled={cancelling}
+              disabled={isCancelling}
               onClick={onCancel}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+              className="inline-flex shrink-0 cursor-pointer items-center rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {cancelling && <AppSpinner className="size-3" />}
               <span>{t("thread.compactionCancelAction")}</span>
             </Pressable>
           )}

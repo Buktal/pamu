@@ -55,6 +55,9 @@ function deriveThreadProjectionSummary(
         snapshot?.compactionStarting
       ? "running"
       : "idle";
+  const isCompactionStopping =
+    activeCompactionTurn?.status === "stopping" ||
+    (hasInlineRunningCompaction && activeTurn?.status === "stopping");
   const workspaceMissing = workspace !== null && !workspace.available;
   const worktreeMissing =
     !workspaceMissing && isThreadWorktreeMissing(projectedThread);
@@ -78,6 +81,7 @@ function deriveThreadProjectionSummary(
     activeTurn,
     anyActiveTurn,
     compactionState,
+    isCompactionStopping,
     hasCompletedTurns:
       turns.some(
         (item) => item.kind !== "compaction" && item.status === "completed",

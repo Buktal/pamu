@@ -243,7 +243,9 @@ function ThreadStageContent({
             onLoadNewerHistory={projectionActions.loadNewerHistory}
             onJumpToLatestHistory={projectionActions.jumpToLatestHistory}
             checkpointRestoreContext={checkpointRestoreContext}
-            cancellingCompaction={actions.isCancellingCompaction}
+            cancellingCompaction={
+              actions.isCancellingCompaction || summary.isCompactionStopping
+            }
             onCancelCompaction={handleCancelCompaction}
             subagentControls={actions.subagentControls}
             forkContext={forkContext}

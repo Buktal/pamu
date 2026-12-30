@@ -651,7 +651,7 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
         threadId={threadId}
         turnId={turn.id}
         item={resolveTurnCompactionItem(turn)}
-        cancelling={cancellingCompaction}
+        cancelling={cancellingCompaction || turn.status === "stopping"}
         onCancel={onCancelCompaction}
       />
     );
@@ -706,7 +706,9 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
           streaming={active}
           matches={matches}
           activeMatchIndex={activeMatchIndex}
-          cancellingCompaction={cancellingCompaction}
+          cancellingCompaction={
+            cancellingCompaction || turn.status === "stopping"
+          }
           onCancelCompaction={onCancelCompaction}
           subagentControls={subagentControls}
           onJumpToParentThread={forkContext?.onJumpToParentThread}

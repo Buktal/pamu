@@ -20,7 +20,10 @@ import {
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { threadProjectionStore } from "@/agent/projection";
-import type { ComposerEditorHandle } from "@/features/threads/composer";
+import type {
+  ComposerCompactionState,
+  ComposerEditorHandle,
+} from "@/features/threads/composer";
 import { extractErrorMessage } from "@/i18n";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
@@ -98,6 +101,8 @@ interface UseThreadActionsParams {
   modelId: string | null;
   reasoningEffort: string | null;
   activeTurn: Turn | null;
+  compactionState?: ComposerCompactionState;
+  isCompactionStopping?: boolean;
   latestTurnId: string | null;
   isArchived: boolean;
   isInstanceDeleted: boolean;
@@ -566,6 +571,8 @@ function buildCompactionActionsParams(
     threadId: params.threadId,
     projectedThreadId: params.projectedThreadId,
     activeTurn: params.activeTurn,
+    compactionState: params.compactionState,
+    isCompactionStopping: params.isCompactionStopping,
     isArchived: params.isArchived,
     isInstanceDeleted: params.isInstanceDeleted,
     hasPendingInteraction: params.hasPendingInteraction,
