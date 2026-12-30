@@ -38,7 +38,7 @@ fn expand_batch_token(raw: &str, base: &Path, vars: &HashMap<String, String>) ->
     let base_with_sep = if base_str.ends_with(['\\', '/']) {
         base_str.into_owned()
     } else {
-        format!("{base_str}\\")
+        format!("{base_str}{}", std::path::MAIN_SEPARATOR)
     };
     let mut out = raw
         .replace("%dp0%\\", &base_with_sep)
