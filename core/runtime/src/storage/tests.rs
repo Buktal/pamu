@@ -774,6 +774,113 @@ fn deduplicates_workspace_and_orders_by_recency() {
     assert_eq!(listed[1].id, second.id);
 }
 
+/// Verifies workspace order stays fixed across thread updates/re-opens and persists explicit reordering.
+#[test]
+fn preserves_fixed_workspace_order_across_thread_updates_and_reorders_atomically() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_a = dir.path().join("Alpha");
+    let repo_b = dir.path().join("Beta");
+    let repo_c = dir.path().join("Gamma");
+    std::fs::create_dir_all(&repo_a).unwrap();
+    std::fs::create_dir_all(&repo_b).unwrap();
+    std::fs::create_dir_all(&repo_c).unwrap();
+
+    let (mut store, _) = Store::open(&dir.path().join("agent.sqlite3")).unwrap();
+    let can_a = canonicalize_local_workspace(&repo_a).unwrap();
+    let can_b = canonicalize_local_workspace(&repo_b).unwrap();
+    let can_c = canonicalize_local_workspace(&repo_c).unwrap();
+
+    let ws_a = store.upsert_workspace(&can_a, 100).unwrap();
+    let ws_b = store.upsert_workspace(&can_b, 200).unwrap();
+    let ws_c = store.upsert_workspace(&can_c, 300).unwrap();
+
+    // Initial order follows explicit addition order (0, 1, 2), not reverse recency.
+    let initial: Vec<Uuid> = store
+        .list_workspaces()
+        .unwrap()
+        .into_iter()
+        .map(|ws| ws.id)
+        .collect();
+    assert_eq!(initial, vec![ws_a.id, ws_b.id, ws_c.id]);
+
+    // Re-opening Beta and creating/updating a thread in Gamma must NOT move them to the top.
+    store.upsert_workspace(&can_b, 400).unwrap();
+    let mut thread_c = sample_thread(can_c.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&can_c), &mut thread_c, 500)
+        .unwrap();
+    let turn = Turn {
+        id: Uuid::new_v4(),
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("codex".into()),
+        provider: Some("codex".into()),
+        model_id: None,
+        prompt: "Update gamma".into(),
+        response: String::new(),
+        status: TurnStatus::Running,
+        permission_mode: PermissionMode::ReadOnly,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        skills: Vec::new(),
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: 600,
+        completed_at: None,
+    };
+    store.insert_turn(thread_c.id, &turn, 1, 600).unwrap();
+
+    let after_activity: Vec<Uuid> = store
+        .list_workspaces()
+        .unwrap()
+        .into_iter()
+        .map(|ws| ws.id)
+        .collect();
+    assert_eq!(after_activity, vec![ws_a.id, ws_b.id, ws_c.id]);
+
+    // Explicit reorder persists, ignores duplicates/unknown IDs, and keeps omitted workspaces at the tail.
+    let unknown_id = Uuid::new_v4();
+    let reordered = store
+        .reorder_workspaces(&[ws_c.id, unknown_id, ws_c.id, ws_a.id])
+        .unwrap();
+    let reordered_ids: Vec<Uuid> = reordered.iter().map(|ws| ws.id).collect();
+    assert_eq!(reordered_ids, vec![ws_c.id, ws_a.id, ws_b.id]);
+    assert_eq!(
+        reordered.iter().map(|ws| ws.sort_order).collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+
+    // Subsequent thread activity in Beta still keeps the user-configured [C, A, B] order.
+    let mut thread_b = sample_thread(can_b.path.clone(), "claude");
+    store
+        .insert_thread_with_workspace(Some(&can_b), &mut thread_b, 700)
+        .unwrap();
+    let after_reorder_activity: Vec<Uuid> = store
+        .list_workspaces()
+        .unwrap()
+        .into_iter()
+        .map(|ws| ws.id)
+        .collect();
+    assert_eq!(after_reorder_activity, vec![ws_c.id, ws_a.id, ws_b.id]);
+
+    // Removing the middle workspace preserves relative order and compacts sort_order to 0..n.
+    store.remove_workspace(ws_a.id).unwrap();
+    let after_remove = store.list_workspaces().unwrap();
+    assert_eq!(
+        after_remove.iter().map(|ws| ws.id).collect::<Vec<_>>(),
+        vec![ws_c.id, ws_b.id]
+    );
+    assert_eq!(
+        after_remove
+            .iter()
+            .map(|ws| ws.sort_order)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+}
+
 /// Verifies relocating a workspace updates bound threads and merges cleanly when targeting an existing workspace.
 #[test]
 fn relocates_and_merges_workspaces_without_losing_threads() {

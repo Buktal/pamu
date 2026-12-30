@@ -1,4 +1,4 @@
-//! Single-source SQLite baseline DDL (18 `STRICT` tables, 34 explicit indexes, 1 FTS5 trigger).
+//! Single-source SQLite baseline DDL (18 `STRICT` tables, 35 explicit indexes, 1 FTS5 trigger).
 //! Single-baseline schema contract: missing baseline tables fail closed without recreation.
 
 use rusqlite::{Connection, Transaction};
@@ -41,10 +41,14 @@ CREATE TABLE workspaces (
         OR default_permission_mode IN ('read_only', 'ask', 'auto_edit', 'full_access')
     ),
     auto_run_worktree_setup INTEGER NOT NULL DEFAULT 0 CHECK (auto_run_worktree_setup IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
     last_opened_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 ) STRICT;
+
+CREATE INDEX idx_workspaces_sort_order
+    ON workspaces(sort_order ASC, id ASC);
 
 CREATE INDEX idx_workspaces_last_opened
     ON workspaces(last_opened_at DESC, id DESC);

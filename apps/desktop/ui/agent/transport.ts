@@ -203,6 +203,7 @@ export interface AgentTransport {
     forceRefresh?: boolean;
   }): Promise<ProviderCatalogSnapshot>;
   listWorkspaces(): Promise<Workspace[]>;
+  reorderWorkspaces(workspaceIds: string[]): Promise<Workspace[]>;
   registerWorkspace(path: string): Promise<Workspace>;
   relocateWorkspace(workspaceId: string, path: string): Promise<Workspace>;
   updateWorkspaceDefaults(params: {

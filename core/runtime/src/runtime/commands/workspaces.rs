@@ -203,6 +203,20 @@ impl AgentRuntime {
         Ok(stored.into_iter().map(hydrate_workspace).collect())
     }
 
+    /// Persists an explicit user-arranged workspace order and returns the hydrated list.
+    pub async fn reorder_workspaces(
+        &self,
+        workspace_ids: Vec<Uuid>,
+    ) -> Result<Vec<Workspace>, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let stored = self
+            .inner
+            .store
+            .write(move |store| store.reorder_workspaces(&workspace_ids))
+            .await?;
+        Ok(stored.into_iter().map(hydrate_workspace).collect())
+    }
+
     /// Canonicalizes and registers a local workspace directory, deduplicating physical aliases.
     pub async fn register_workspace(&self, path: PathBuf) -> Result<Workspace, RuntimeError> {
         self.ensure_not_shutting_down().await?;

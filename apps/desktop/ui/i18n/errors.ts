@@ -569,6 +569,7 @@ export const errorsLocale = defineLocaleBundle({
       registerWorkspaceFailed: "无法添加所选工作区目录，请确认该目录可访问。",
       relocateWorkspaceFailed: "无法重新定位该工作区，请确认目标目录有效。",
       removeWorkspaceFailed: "无法移除工作区。",
+      reorderWorkspacesFailed: "无法保存工作区顺序，请稍后重试。",
       createThreadFailed: "无法创建对话，请检查工作区与智能体配置。",
       forkThreadFailed: "分叉对话失败，请检查工作区与智能体状态后重试。",
       renameThreadFailed: "重命名对话失败，请重试。",
@@ -636,6 +637,7 @@ export const errorsLocale = defineLocaleBundle({
       relocateWorkspaceFailed:
         "Could not relocate this workspace; check that the target folder exists.",
       removeWorkspaceFailed: "Could not remove this workspace.",
+      reorderWorkspacesFailed: "Could not save workspace order.",
       createThreadFailed:
         "Could not create a chat; check the workspace and agent settings.",
       forkThreadFailed:

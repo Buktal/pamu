@@ -194,3 +194,47 @@ export function truncatePathMiddle(path: string, maxLength = 42): string {
   const tail = maxLength - 1 - head;
   return `${path.slice(0, head)}…${path.slice(path.length - tail)}`;
 }
+
+/** Drop insertion edge relative to a target workspace group during drag-and-drop reordering. */
+export type WorkspaceDropPosition = "before" | "after";
+
+// Computes the next workspace ID order after dropping `draggedId` before or after `targetId`, or null if unchanged.
+export function reorderWorkspacesByDrop(
+  workspaceIds: readonly string[],
+  draggedId: string,
+  targetId: string,
+  position: WorkspaceDropPosition,
+): string[] | null {
+  const fromIndex = workspaceIds.indexOf(draggedId);
+  const targetIndex = workspaceIds.indexOf(targetId);
+  if (fromIndex < 0 || targetIndex < 0 || draggedId === targetId) {
+    return null;
+  }
+  const remaining = workspaceIds.filter((id) => id !== draggedId);
+  const remainingTargetIndex = remaining.indexOf(targetId);
+  const insertIndex =
+    position === "before" ? remainingTargetIndex : remainingTargetIndex + 1;
+  const next = [
+    ...remaining.slice(0, insertIndex),
+    draggedId,
+    ...remaining.slice(insertIndex),
+  ];
+  return next.every((id, index) => id === workspaceIds[index]) ? null : next;
+}
+
+// Computes the next workspace ID order after shifting `workspaceId` by `offset` positions, or null if unchanged.
+export function moveWorkspaceByOffset(
+  workspaceIds: readonly string[],
+  workspaceId: string,
+  offset: -1 | 1,
+): string[] | null {
+  const fromIndex = workspaceIds.indexOf(workspaceId);
+  if (fromIndex < 0) return null;
+  const toIndex = fromIndex + offset;
+  if (toIndex < 0 || toIndex >= workspaceIds.length) return null;
+  const next = [...workspaceIds];
+  const [moved] = next.splice(fromIndex, 1);
+  if (moved === undefined) return null;
+  next.splice(toIndex, 0, moved);
+  return next;
+}

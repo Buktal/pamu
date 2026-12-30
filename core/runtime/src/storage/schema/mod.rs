@@ -1,5 +1,5 @@
 //! Single-baseline SQLite schema initialization (`user_version = 1`, 18 `STRICT` tables,
-//! 34 explicit indexes, FTS5 delete trigger) and startup crash reconciliation facade.
+//! 35 explicit indexes, FTS5 delete trigger) and startup crash reconciliation facade.
 
 mod ddl;
 pub(super) mod reconcile;

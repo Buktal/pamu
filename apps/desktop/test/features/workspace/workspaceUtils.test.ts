@@ -6,6 +6,8 @@ import type { Thread, Workspace } from "@pamu/contracts";
 import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   groupThreadsByWorkspace,
+  moveWorkspaceByOffset,
+  reorderWorkspacesByDrop,
   selectNextActiveThreadAfterRemoval,
   sliceVisibleWorkspaceThreads,
   sortWorkspaceThreads,
@@ -315,5 +317,70 @@ describe("thread organization helpers", () => {
       ok: true,
       title: "First line Second line",
     });
+  });
+
+  test("preserves fixed workspace group order even when a later workspace has a newer thread", () => {
+    const olderThread = makeThread({
+      id: "th-old",
+      workspaceId: WS_PAMU.id,
+      workspace: WS_PAMU.path,
+      updatedAt: 1000,
+    });
+    const newerThread = makeThread({
+      id: "th-new",
+      workspaceId: WS_NOTES.id,
+      workspace: WS_NOTES.path,
+      updatedAt: 999999,
+    });
+    const secondOlderThread = makeThread({
+      id: "th-second-old",
+      workspaceId: WS_NOTES.id,
+      workspace: WS_NOTES.path,
+      updatedAt: 5000,
+    });
+    const grouped = groupThreadsByWorkspace(
+      [WS_PAMU, WS_NOTES],
+      [olderThread, secondOlderThread, newerThread],
+      "",
+    );
+    expect(grouped.groups.map((g) => g.workspace.id)).toEqual([
+      WS_PAMU.id,
+      WS_NOTES.id,
+    ]);
+    // Threads inside each workspace still sort by most recently updated.
+    expect(grouped.groups[1]?.threads.map((t) => t.id)).toEqual([
+      "th-new",
+      "th-second-old",
+    ]);
+  });
+
+  test("computes next workspace order for drag-and-drop and up/down offset moves", () => {
+    const ids = ["ws-a", "ws-b", "ws-c"];
+    expect(reorderWorkspacesByDrop(ids, "ws-c", "ws-a", "before")).toEqual([
+      "ws-c",
+      "ws-a",
+      "ws-b",
+    ]);
+    expect(reorderWorkspacesByDrop(ids, "ws-a", "ws-b", "after")).toEqual([
+      "ws-b",
+      "ws-a",
+      "ws-c",
+    ]);
+    // No-op drops return null so callers skip redundant IPC writes.
+    expect(reorderWorkspacesByDrop(ids, "ws-a", "ws-b", "before")).toBeNull();
+    expect(reorderWorkspacesByDrop(ids, "ws-b", "ws-b", "after")).toBeNull();
+
+    expect(moveWorkspaceByOffset(ids, "ws-b", -1)).toEqual([
+      "ws-b",
+      "ws-a",
+      "ws-c",
+    ]);
+    expect(moveWorkspaceByOffset(ids, "ws-b", 1)).toEqual([
+      "ws-a",
+      "ws-c",
+      "ws-b",
+    ]);
+    expect(moveWorkspaceByOffset(ids, "ws-a", -1)).toBeNull();
+    expect(moveWorkspaceByOffset(ids, "ws-c", 1)).toBeNull();
   });
 });

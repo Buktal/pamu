@@ -17,6 +17,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
+import { Mutex } from "es-toolkit";
 import { create } from "zustand";
 import {
   archiveThread,
@@ -27,6 +28,7 @@ import {
   relocateWorkspace,
   removeWorkspace,
   renameThread,
+  reorderWorkspaces,
   restoreThread,
   setThreadPinned,
 } from "@/agent/client";
@@ -109,6 +111,65 @@ async function runWorkspaceCommand<T>(
 // Resolves the target QueryClient, defaulting to the shared application singleton.
 function resolveQueryClient(options?: WorkspaceCommandOptions): QueryClient {
   return options?.queryClient ?? appQueryClient;
+}
+
+// Serializes workspace reorder IPC mutations so rapid drag/menu actions settle in order.
+const workspaceReorderMutex = new Mutex();
+
+// Builds an optimistically reordered workspace array matching `workspaceIds`, keeping any unlisted items at the tail.
+function applyOptimisticWorkspaceOrder(
+  current: readonly Workspace[],
+  workspaceIds: readonly string[],
+): Workspace[] {
+  const byId = new Map(current.map((ws) => [ws.id, ws]));
+  const seen = new Set<string>();
+  const ordered: Workspace[] = [];
+  for (const id of workspaceIds) {
+    const ws = byId.get(id);
+    if (ws && !seen.has(id)) {
+      seen.add(id);
+      ordered.push(ws);
+    }
+  }
+  for (const ws of current) {
+    if (!seen.has(ws.id)) {
+      seen.add(ws.id);
+      ordered.push(ws);
+    }
+  }
+  return ordered;
+}
+
+// Persists an explicit sidebar workspace ordering with optimistic cache update and rollback on failure.
+export async function reorderWorkspaceList(
+  workspaceIds: readonly string[],
+  options?: WorkspaceCommandOptions,
+): Promise<Workspace[] | null> {
+  const queryClient = resolveQueryClient(options);
+  await workspaceReorderMutex.acquire();
+  try {
+    const previous =
+      queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
+    if (previous) {
+      queryClient.setQueryData<Workspace[]>(
+        WORKSPACES_QUERY_KEY,
+        applyOptimisticWorkspaceOrder(previous, workspaceIds),
+      );
+    }
+    try {
+      const updated = await reorderWorkspaces([...workspaceIds]);
+      queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, updated);
+      return updated;
+    } catch (error) {
+      if (previous) {
+        queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, previous);
+      }
+      appToast.errorFromUnknown(error, "errors.reorderWorkspacesFailed");
+      return null;
+    }
+  } finally {
+    workspaceReorderMutex.release();
+  }
 }
 
 // Keeps `activeWorkspaceId` pointing to a valid recent workspace whenever the workspace list changes.

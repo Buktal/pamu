@@ -24,6 +24,7 @@ import {
   openWorkspaceWithPicker,
   reconcileActiveWorkspaceSelection,
   removeWorkspaceFromList,
+  reorderWorkspaceList,
   restoreWorkspaceThread,
   THREADS_QUERY_KEY,
   useWorkspaceCommandStore,
@@ -543,5 +544,65 @@ describe("workspaceCommands", () => {
     });
     expect(removedIds).toEqual(["ws-empty"]);
     expect(staged).toEqual([{ workspaceId: "ws-full", active: 2 }]);
+  });
+
+  test("reorderWorkspaceList applies optimistic order, persists via IPC, and rolls back with toast on failure", async () => {
+    const queryClient = new QueryClient();
+    const wsA = makeWorkspace({ id: "ws-a", name: "Alpha" });
+    const wsB = makeWorkspace({ id: "ws-b", name: "Beta" });
+    const wsC = makeWorkspace({ id: "ws-c", name: "Gamma" });
+    queryClient.setQueryData(WORKSPACES_QUERY_KEY, [wsA, wsB, wsC]);
+
+    let observedOptimisticIds: string[] | undefined;
+    installTestTransports({
+      agent: {
+        reorderWorkspaces: async (workspaceIds) => {
+          observedOptimisticIds = queryClient
+            .getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY)
+            ?.map((ws) => ws.id);
+          expect(workspaceIds).toEqual(["ws-c", "ws-a", "ws-b"]);
+          return [wsC, wsA, wsB];
+        },
+      },
+    });
+
+    const result = await reorderWorkspaceList(["ws-c", "ws-a", "ws-b"], {
+      queryClient,
+    });
+    expect(observedOptimisticIds).toEqual(["ws-c", "ws-a", "ws-b"]);
+    expect(result?.map((ws) => ws.id)).toEqual(["ws-c", "ws-a", "ws-b"]);
+    expect(
+      queryClient
+        .getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY)
+        ?.map((ws) => ws.id),
+    ).toEqual(["ws-c", "ws-a", "ws-b"]);
+
+    const toastCapture = createToastCapture();
+    installTestTransports({
+      agent: {
+        reorderWorkspaces: async () => {
+          throw {
+            code: "database_error",
+            errorId: "err-reorder-1",
+            detail: "disk busy",
+          };
+        },
+      },
+    });
+
+    try {
+      const failed = await reorderWorkspaceList(["ws-b", "ws-c", "ws-a"], {
+        queryClient,
+      });
+      expect(failed).toBeNull();
+      expect(
+        queryClient
+          .getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY)
+          ?.map((ws) => ws.id),
+      ).toEqual(["ws-c", "ws-a", "ws-b"]);
+      expect(toastCapture.latestError()).toContain("err-reorder-1");
+    } finally {
+      toastCapture.dispose();
+    }
   });
 });
