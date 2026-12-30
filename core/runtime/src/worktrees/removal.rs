@@ -27,8 +27,8 @@ use crate::{
 use super::{
     branch_merge_proof::{BranchMergeProofOutcome, try_delete_merged_branch},
     git_ops::{
-        PorcelainWorktree, SourceRepo, detect_initialized_submodules, list_porcelain_worktrees,
-        probe_dirty_status, prune_worktrees, unlock_worktree_best_effort,
+        PorcelainWorktree, SourceRepo, detect_initialized_submodules_strict,
+        list_porcelain_worktrees, probe_dirty_status, prune_worktrees, unlock_worktree_best_effort,
     },
     service::ManagedWorktreeService,
     types::{
@@ -79,7 +79,7 @@ pub(crate) fn inspect_linked_worktree_for_removal(
 
     let (locked, lock_reason) = inspect_lock_file(&verified.git_dir)?;
     let has_submodules =
-        detect_initialized_submodules(cli, &verified.worktree_toplevel, &verified.git_dir);
+        detect_initialized_submodules_strict(cli, &verified.worktree_toplevel, &verified.git_dir);
     let dirty = probe_dirty_status(cli, &verified.worktree_toplevel)?;
 
     Ok(WorktreeRemovalSafetyCheck {

@@ -20,7 +20,8 @@ use crate::{
 use super::{
     git_ops::{
         PorcelainWorktree, SourceRepo, detect_initialized_submodules, list_merge_bases,
-        list_porcelain_worktrees, list_start_refs, probe_dirty_status, resolve_source_repo,
+        list_porcelain_worktrees, list_start_refs, probe_dirty_status_cancellable,
+        resolve_source_repo,
     },
     service::ManagedWorktreeService,
     types::{
@@ -183,8 +184,8 @@ impl ManagedWorktreeService {
         ))
     }
 
-    /// Async phase 2 probing: runs `probe_dirty_status` and `.gitmodules`-scoped submodule detection
-    /// with bounded concurrency (`WORKTREE_PROBE_CONCURRENCY`), invoking `on_update` per worktree.
+    /// Async phase 2 probing: runs cancellable dirty status and `.gitmodules`-scoped submodule
+    /// detection with service-bounded concurrency, emitting completion updates in any order.
     pub async fn stream_worktree_probes<F>(
         &self,
         workspace_id: Uuid,
@@ -204,11 +205,11 @@ impl ManagedWorktreeService {
                         return None;
                     }
                     service
-                        .probe_single_worktree(workspace_id, request_seq, target)
+                        .probe_single_worktree(workspace_id, request_seq, target, cancel)
                         .await
                 }
             })
-            .buffered(WORKTREE_PROBE_CONCURRENCY);
+            .buffer_unordered(WORKTREE_PROBE_CONCURRENCY);
 
         while let Some(maybe_update) = probes.next().await {
             if cancel.is_cancelled() {
@@ -222,28 +223,52 @@ impl ManagedWorktreeService {
         }
     }
 
-    /// Probes dirty counts and initialized submodules for one verified on-disk worktree on the blocking pool.
+    /// Probes dirty counts and initialized submodules for one verified on-disk worktree under the
+    /// service-wide probe semaphore, always emitting a clearing update on non-cancelled failure.
     async fn probe_single_worktree(
         &self,
         workspace_id: Uuid,
         request_seq: u32,
         target: WorktreeProbeTarget,
+        cancel: CancellationToken,
     ) -> Option<WorktreeProbeUpdate> {
+        let _permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return None,
+            permit = Arc::clone(&self.inner.probe_semaphore).acquire_owned() => permit.ok()?,
+        };
         let cli = Arc::clone(&self.inner.cli);
-        self.run_blocking("worktree probe entry failed", move || {
-            let dirty = probe_dirty_status(&cli, &target.worktree_toplevel).ok();
-            let has_submodules =
-                detect_initialized_submodules(&cli, &target.worktree_toplevel, &target.git_dir);
-            Ok(WorktreeProbeUpdate {
-                workspace_id,
-                request_seq,
-                path: target.path,
-                dirty,
-                has_submodules,
+        let fallback_path = target.path.clone();
+        let probe_cancel = cancel.clone();
+        let result = self
+            .run_blocking("worktree probe entry failed", move || {
+                let dirty = probe_dirty_status_cancellable(
+                    &cli,
+                    &target.worktree_toplevel,
+                    Some(&probe_cancel),
+                )
+                .ok();
+                let has_submodules =
+                    detect_initialized_submodules(&target.worktree_toplevel, &target.git_dir);
+                Ok(WorktreeProbeUpdate {
+                    workspace_id,
+                    request_seq,
+                    path: target.path,
+                    dirty,
+                    has_submodules,
+                })
             })
-        })
-        .await
-        .ok()
+            .await;
+        if cancel.is_cancelled() {
+            return None;
+        }
+        Some(result.unwrap_or(WorktreeProbeUpdate {
+            workspace_id,
+            request_seq,
+            path: fallback_path,
+            dirty: None,
+            has_submodules: false,
+        }))
     }
 
     /// Resolves `SourceRepo` for `workspace_path`, returning `Ok(None)` when it is not a Git repository.

@@ -1072,25 +1072,101 @@ fn derive_repo_dir_name_handles_non_ascii_leaf_names_without_panicking() {
     );
 }
 
-/// Verifies `detect_initialized_submodules` returns `false` without spawning `git ls-files`
-/// when neither `<admin_dir>/modules` nor `.gitmodules` exists, and returns `true` when
-/// `<admin_dir>/modules` is present.
+/// Verifies fast submodule detection checks `<admin_dir>/modules` and safe `.gitmodules`-declared
+/// paths without spawning `git ls-files`, rejects path traversal entries, and strict removal
+/// detection still catches bare `160000` gitlinks without `.gitmodules`.
 #[test]
-fn detect_initialized_submodules_skips_git_when_gitmodules_absent() {
-    use super::git_ops::detect_initialized_submodules;
+fn detect_initialized_submodules_fast_and_strict_modes() {
+    use std::path::Path;
+    use std::process::Command;
+
+    use crate::git::cli::{GitBinaryPolicy, GitCli};
+
+    use super::git_ops::{detect_initialized_submodules, detect_initialized_submodules_strict};
 
     let tmp = tempfile::tempdir().unwrap();
     let wt_root = tmp.path().join("wt");
     let admin_dir = tmp.path().join("admin");
+    let outside_dir = tmp.path().join("outside");
     fs::create_dir_all(&wt_root).unwrap();
     fs::create_dir_all(&admin_dir).unwrap();
+    fs::create_dir_all(&outside_dir).unwrap();
+    fs::write(outside_dir.join(".git"), "gitdir: /nowhere\n").unwrap();
 
-    // With Git disabled, if `detect_initialized_submodules` tried to spawn `git ls-files` it would
-    // fail; here it must short-circuit to `false` immediately because `.gitmodules` is absent.
-    let cli = crate::git::cli::GitCli::new(crate::GitBinaryPolicy::Disabled);
-    assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
+    // 1. Neither admin_dir/modules nor .gitmodules exists.
+    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
 
-    // Presence of `<admin_dir>/modules` short-circuits to `true` without spawning Git.
+    // 2. `.gitmodules` declares uninitialized submodules and a traversal path pointing outside.
+    fs::write(
+        wt_root.join(".gitmodules"),
+        "[submodule \"escape\"]\n\tpath = ../outside\n\turl = https://example.com/escape.git\n\
+         [submodule \"libs/alpha\"]\n\tpath = libs/alpha # inline comment\n\turl = https://example.com/a.git\n\
+         [submodule \"vendor/with space\"]\n\tpath = \"vendor/with space\"\n\turl = https://example.com/b.git\n",
+    )
+    .unwrap();
+    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 3. Initializing a quoted submodule checkout makes fast detection return true.
+    let quoted_sub = wt_root.join("vendor/with space");
+    fs::create_dir_all(&quoted_sub).unwrap();
+    fs::write(quoted_sub.join(".git"), "gitdir: ../../.git/modules/b\n").unwrap();
+    assert!(detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 4. Removing `.gitmodules` returns false unless `<admin_dir>/modules` exists.
+    fs::remove_file(wt_root.join(".gitmodules")).unwrap();
+    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
     fs::create_dir_all(admin_dir.join("modules")).unwrap();
-    assert!(detect_initialized_submodules(&cli, &wt_root, &admin_dir));
+    assert!(detect_initialized_submodules(&wt_root, &admin_dir));
+
+    // 5. Strict mode catches a bare `160000` gitlink in the Git index even without `.gitmodules`.
+    let bare_repo = tmp.path().join("bare-gitlink-repo");
+    let nested_repo = bare_repo.join("nested");
+    let run_git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    fs::create_dir_all(&bare_repo).unwrap();
+    run_git(&bare_repo, &["init", "-b", "main"]);
+    run_git(&bare_repo, &["config", "user.name", "Test"]);
+    run_git(&bare_repo, &["config", "user.email", "test@example.com"]);
+    fs::create_dir_all(&nested_repo).unwrap();
+    run_git(&nested_repo, &["init", "-b", "main"]);
+    run_git(&nested_repo, &["config", "user.name", "Test"]);
+    run_git(&nested_repo, &["config", "user.email", "test@example.com"]);
+    fs::write(nested_repo.join("README.md"), "nested\n").unwrap();
+    run_git(&nested_repo, &["add", "."]);
+    run_git(&nested_repo, &["commit", "-q", "-m", "nested init"]);
+    let nested_oid = String::from_utf8(
+        Command::new("git")
+            .current_dir(&nested_repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let cacheinfo = format!("160000,{},nested", nested_oid.trim());
+    run_git(
+        &bare_repo,
+        &["update-index", "--add", "--cacheinfo", &cacheinfo],
+    );
+
+    let bare_admin = tmp.path().join("bare-admin");
+    fs::create_dir_all(&bare_admin).unwrap();
+    assert!(!detect_initialized_submodules(&bare_repo, &bare_admin));
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    assert!(detect_initialized_submodules_strict(
+        &cli,
+        &bare_repo,
+        &bare_admin
+    ));
 }

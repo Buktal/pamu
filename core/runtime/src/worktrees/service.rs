@@ -80,6 +80,7 @@ pub(crate) struct ManagedWorktreeInner {
     pub(super) creations: Arc<ActiveCreationRegistry>,
     pub(super) progress_tx: broadcast::Sender<WorktreeCreationProgressEvent>,
     pub(crate) git_locks: Arc<GitLockCoordinator>,
+    pub(super) probe_semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 /// Host-independent sibling service coordinating Pamu-managed Git worktrees.
@@ -162,6 +163,9 @@ impl ManagedWorktreeService {
                 creations,
                 progress_tx,
                 git_locks,
+                probe_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                    super::WORKTREE_PROBE_CONCURRENCY,
+                )),
             }),
         }
     }
