@@ -243,7 +243,14 @@ mod live_pty {
             .openpty(PtySize::default())
             .expect("openpty must succeed for LivePty guard lifecycle test");
         let writer = pair.master.take_writer().expect("take_writer must succeed");
-        LivePty::new(1, pair.master, writer, Box::new(DummyKiller), Some(guard))
+        LivePty::new(
+            1,
+            pair.master,
+            writer,
+            Box::new(DummyKiller),
+            Some(guard),
+            None,
+        )
     }
 
     /// Verifies natural shell exit (`stop_requested == false`) preserves the Windows Job Object
@@ -708,7 +715,35 @@ mod shell {
         );
         assert_eq!(
             cmd.get_env("NO_PROXY"),
-            Some(OsStr::new("localhost,127.0.0.1"))
+            Some(OsStr::new("localhost,127.0.0.1,::1"))
+        );
+    }
+
+    /// Verifies closing a terminal session whose PTY already settled never flips `cancelled` to `true`.
+    #[tokio::test]
+    async fn close_after_natural_exit_preserves_not_cancelled() {
+        let handle = super::super::pty_session::SessionHandle::new(
+            super::super::pty_session::SessionSpawnSpec {
+                terminal_id: uuid::Uuid::new_v4(),
+                workspace_id: uuid::Uuid::new_v4(),
+                worktree_path: None,
+                execution_root_key: "root".into(),
+                cwd: "/tmp".into(),
+                relative_cwd: None,
+                shell: "sh".into(),
+                explicit_shell: None,
+                label: "setup".into(),
+                cols: 80,
+                rows: 24,
+                policy: crate::terminal::model::TerminalPolicy::default(),
+            },
+        );
+        handle.mark_error("exited".into());
+        handle.close().await;
+        let (_info, cancelled) = handle.wait_settled().await;
+        assert!(
+            !cancelled,
+            "closing an already-settled session must not report cancelled = true"
         );
     }
 }

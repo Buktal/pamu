@@ -293,6 +293,21 @@ fn normalize_root_string(path: &Path) -> String {
     without_trailing.to_string()
 }
 
+/// Folds OS home-directory path occurrences (native, forward-slash, and JSON-escaped forms)
+/// to `~` with boundary checks and Windows case-insensitive matching.
+pub(crate) fn fold_home_dir_paths(input: &str, home_dir: &Path) -> String {
+    let normalized = normalize_root_string(home_dir);
+    if normalized.is_empty() {
+        return input.to_string();
+    }
+    let Some(group) = CompiledPathGroup::new(build_path_patterns(&normalized, "~")) else {
+        return input.to_string();
+    };
+    group
+        .replace_all(input)
+        .map_or_else(|| input.to_string(), |(out, _)| out)
+}
+
 /// Builds slash, backslash, and JSON-escaped backslash pattern variants for a normalized path root.
 fn build_path_patterns(normalized_root: &str, placeholder: &str) -> Vec<PathPattern> {
     let forward = normalized_root.replace('\\', "/");

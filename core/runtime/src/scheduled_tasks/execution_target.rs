@@ -170,12 +170,15 @@ async fn provision_ephemeral_worktree(
 ) -> Result<RunExecutionTarget, FinalizedRunOutcome> {
     let created = ctx
         .worktrees
-        .create(CreateManagedWorktreeRequest {
-            operation_id: None,
-            workspace_id: task.workspace_id,
-            start_ref,
-            branch_name,
-        })
+        .create_cancellable(
+            CreateManagedWorktreeRequest {
+                operation_id: None,
+                workspace_id: task.workspace_id,
+                start_ref,
+                branch_name,
+            },
+            Some(cancel),
+        )
         .await
         .map_err(|err| FinalizedRunOutcome::failed(err.summary().to_string(), None, None))?;
     let wt_path = PathBuf::from(&created.worktree.path);
@@ -187,7 +190,7 @@ async fn provision_ephemeral_worktree(
         worktree_branch: created.worktree.branch,
         ephemeral_head_oid: created.worktree.head_oid,
     };
-    if let Some(hook) = created.setup_hook.as_ref()
+    if let Some(hook) = created.bootstrap.setup_hook.as_ref()
         && hook.auto_run_enabled
     {
         let hook_res = run_gate_command(

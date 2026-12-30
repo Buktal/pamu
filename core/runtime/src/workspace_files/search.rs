@@ -19,7 +19,7 @@ use nucleo_matcher::{
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
 };
 use pamu_platform::paths::{
-    is_symlink_or_reparse_point, is_within_canonical_root, resolve_local_canonical_path_from_base,
+    is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path_from_base,
 };
 use pamu_provider_api::WorkspaceReferenceKind;
 
@@ -164,7 +164,7 @@ fn build_segment_walker(
             let Ok(meta) = fs::symlink_metadata(entry.path()) else {
                 return false;
             };
-            if is_symlink_or_reparse_point(&meta) {
+            if is_symlink_or_name_surrogate(entry.path(), &meta).unwrap_or(true) {
                 pending_links
                     .lock()
                     .expect("lock poisoned")

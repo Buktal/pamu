@@ -18,3 +18,4 @@ pub use self::model::{
     DiagnosticBundleTimeRange, DiagnosticBundleWriteSummary, DiagnosticEnvironmentReport,
     DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
 };
+pub(crate) use self::redaction::fold_home_dir_paths;

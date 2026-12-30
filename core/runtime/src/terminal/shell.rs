@@ -126,7 +126,7 @@ pub(crate) fn apply_clean_terminal_env(cmd: &mut portable_pty::CommandBuilder) {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
-    for (key, value) in pamu_platform::http::current_outbound_proxy().child_env_overrides() {
+    for (key, value) in pamu_platform::http::current_outbound_proxy_child_env_overrides() {
         match value {
             Some(val) => cmd.env(key, val),
             None => cmd.env_remove(key),

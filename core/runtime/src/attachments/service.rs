@@ -71,7 +71,7 @@ impl AttachmentService {
             .await
             .map_err(|_| {
                 RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-                    "取消附件暂存任务失败".into(),
+                    "Failed to cancel staged attachment task".into(),
                 ))
             })?
     }
@@ -88,7 +88,7 @@ impl AttachmentService {
             .await
             .map_err(|_| {
                 RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-                    "读取附件预览失败".into(),
+                    "Failed to read attachment preview".into(),
                 ))
             })?
     }
@@ -110,7 +110,7 @@ impl AttachmentService {
             .await
             .map_err(|_| {
                 RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-                    "清理过期暂存附件失败".into(),
+                    "Failed to clean up expired staged attachments".into(),
                 ))
             })?
     }

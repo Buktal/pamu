@@ -21,13 +21,16 @@ use super::{
 };
 
 /// Maximum number of attachments permitted in a single turn submission.
-pub const MAX_TURN_ATTACHMENTS: usize = 8;
+pub const MAX_TURN_ATTACHMENTS: usize = 32;
 
 /// Maximum combined attachment byte size permitted in a single turn submission (50 MiB).
 pub const MAX_TURN_ATTACHMENTS_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 
-/// UTF-8 byte threshold at which pasted plain text automatically converts to a `.txt` attachment (15 KiB).
-pub const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES: usize = 15 * 1024;
+/// UTF-8 byte threshold at which pasted plain text automatically converts to a `.txt` attachment (32 KiB).
+pub const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES: usize = 32 * 1024;
+
+/// Maximum UTF-8 bytes permitted when bypassing oversized-paste conversion or expanding a text attachment inline (128 KiB).
+pub const MAX_INLINE_EXPAND_TEXT_BYTES: usize = 128 * 1024;
 
 /// Maximum concurrent attachment staging operations permitted per composer/thread scope.
 pub const MAX_STAGING_CONCURRENCY_PER_SCOPE: usize = 2;
@@ -148,7 +151,7 @@ impl AttachmentManager {
     ) -> Result<Option<String>, RuntimeError> {
         if !is_safe_attachment_id(attachment_id) {
             return Err(RuntimeError::Attachment(
-                crate::error::AttachmentError::Invalid("无效的附件标识符".into()),
+                crate::error::AttachmentError::Invalid("Invalid attachment identifier".into()),
             ));
         }
         let path = match thread_id {
@@ -160,7 +163,7 @@ impl AttachmentManager {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(RuntimeError::Storage(crate::error::StorageError::Io(err))),
         };
-        if pamu_platform::paths::is_symlink_or_reparse_point(&sym_meta)
+        if pamu_platform::paths::is_symlink_or_name_surrogate(&path, &sym_meta).unwrap_or(true)
             || !sym_meta.file_type().is_file()
         {
             return Ok(None);

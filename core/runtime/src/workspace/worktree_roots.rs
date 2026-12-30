@@ -9,7 +9,7 @@ use std::{
 };
 
 use pamu_platform::{
-    paths::{canonicalize_future_path, is_symlink_or_reparse_point, is_within_canonical_root},
+    paths::{canonicalize_future_path, is_symlink_or_name_surrogate, is_within_canonical_root},
     process::strip_outer_quotes,
 };
 
@@ -318,7 +318,9 @@ fn verify_linked_git_worktree_inner(
     // A linked worktree MUST have a regular non-symlink `.git` file (never a symlink or `.git/` directory).
     let wt_dot_git = wt_toplevel.join(".git");
     let wt_dot_git_meta = fs::symlink_metadata(&wt_dot_git).ok()?;
-    if is_symlink_or_reparse_point(&wt_dot_git_meta) || !wt_dot_git_meta.file_type().is_file() {
+    if is_symlink_or_name_surrogate(&wt_dot_git, &wt_dot_git_meta).unwrap_or(true)
+        || !wt_dot_git_meta.file_type().is_file()
+    {
         return None;
     }
     if normalize_identity_key(&wt_toplevel.to_string_lossy())
@@ -416,7 +418,9 @@ fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
     let Ok(backlink_meta) = fs::symlink_metadata(&backlink_file) else {
         return false;
     };
-    if is_symlink_or_reparse_point(&backlink_meta) || !backlink_meta.file_type().is_file() {
+    if is_symlink_or_name_surrogate(&backlink_file, &backlink_meta).unwrap_or(true)
+        || !backlink_meta.file_type().is_file()
+    {
         return false;
     }
     let Ok(raw) = fs::read_to_string(&backlink_file) else {

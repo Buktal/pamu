@@ -13,13 +13,34 @@ pub struct UncleanExitInfo {
     pub previous_run_id: String,
 }
 
+/// Outcome category recorded when startup recovers a partially or fully corrupted `settings.json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsRecoveryKind {
+    Quarantined,
+    RepairedPartial,
+}
+
+/// Non-sensitive notice surfaced once via `shell_startup_recovery` after tolerant settings recovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsRecoveryNotice {
+    pub kind: SettingsRecoveryKind,
+    pub dropped_keys: Vec<String>,
+    pub dropped_entries: Vec<String>,
+    pub backup_file: Option<String>,
+}
+
 /// Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
-/// during SQLite open with any unclean previous exit detected from the host `RunMarker`.
+/// during SQLite open, any unclean previous exit detected from the host `RunMarker`, and any
+/// tolerant `settings.json` recovery notice.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupRecoveryState {
     pub reconciled_turns: Vec<ReconciledTurn>,
     pub unclean_exit: Option<UncleanExitInfo>,
+    #[serde(default)]
+    pub settings_recovery: Option<SettingsRecoveryNotice>,
 }
 
 /// Lightweight activity phase of a thread emitted globally without message bodies or secrets.

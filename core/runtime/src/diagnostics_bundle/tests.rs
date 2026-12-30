@@ -89,7 +89,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             onboarding_dismissed: true,
             terminal_shell: Some(r"C:\Users\Alice\bin\pwsh.exe".to_string()),
             auto_check_updates: true,
-            auto_download_and_install_updates: false,
+            auto_download_updates: false,
             auto_archive_enabled: false,
             auto_archive_after_days: 30,
             worktrees_directory: Some(r"C:\Users\Alice\Worktrees".to_string()),
@@ -104,6 +104,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
                 "http://proxyuser:proxypass123@proxy.internal:8080".to_string(),
             ),
             outbound_proxy_no_proxy: Some("localhost,127.0.0.1".to_string()),
+            outbound_proxy_has_password: false,
             disabled_user_skills: vec!["legacy-skill".to_string()],
             provider_instance_count: 5,
             external_mcp_server_count: 2,
@@ -548,4 +549,29 @@ fn rejects_budget_smaller_than_base_metadata() {
     input.max_bytes = 64;
     let err = build_to_vec(input).expect_err("tiny budget should fail");
     assert!(matches!(err, DiagnosticBundleError::BudgetTooSmall));
+}
+
+/// Verifies `fold_home_dir_paths` handles Windows mixed-case home paths and respects segment boundaries.
+#[test]
+fn fold_home_dir_paths_respects_boundaries_and_windows_case() {
+    use std::path::Path;
+    let win_home = Path::new(r"C:\Users\Alice");
+    assert_eq!(
+        super::fold_home_dir_paths(r"open c:\users\alice\repo\file.rs", win_home),
+        r"open ~\repo\file.rs"
+    );
+    assert_eq!(
+        super::fold_home_dir_paths("open C:/users/alice/repo/file.rs", win_home),
+        "open ~/repo/file.rs"
+    );
+    assert_eq!(
+        super::fold_home_dir_paths(r#"{"p":"c:\\users\\alice\\repo"}"#, win_home),
+        r#"{"p":"~\\repo"}"#
+    );
+
+    let unix_home = Path::new("/home/user");
+    assert_eq!(
+        super::fold_home_dir_paths("path=/home/username/repo home=/home/user/work", unix_home),
+        "path=/home/username/repo home=~/work"
+    );
 }
