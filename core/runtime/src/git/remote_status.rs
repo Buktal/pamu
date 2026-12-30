@@ -100,9 +100,19 @@ pub(crate) fn collect_local_remote_status(
     }
 }
 
-/// Returns whether legacy `.git/remotes` or `.git/branches` directories exist, requiring `git remote` fallback.
+/// Returns whether legacy `.git/remotes` or `.git/branches` directories contain entries requiring `git remote` fallback.
 fn has_legacy_remote_dirs(git_common_dir: &Path) -> bool {
-    git_common_dir.join("remotes").exists() || git_common_dir.join("branches").exists()
+    dir_has_entries(&git_common_dir.join("remotes"))
+        || dir_has_entries(&git_common_dir.join("branches"))
+}
+
+/// Returns whether `path` is a non-empty directory (or exists but cannot be read as a directory).
+fn dir_has_entries(path: &Path) -> bool {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => path.exists(),
+    }
 }
 
 /// Resolves the primary local remote from a pre-fetched `GitConfigSnapshot` without spawning subprocesses.

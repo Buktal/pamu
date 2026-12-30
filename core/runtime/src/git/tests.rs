@@ -2263,8 +2263,8 @@ mod metadata_batching_tests {
         cli::{GitBinaryPolicy, GitCli, InvocationObserver},
         commit::commit_workspace_changes,
         remote_status::{
-            parse_for_each_ref_snapshot, read_default_branch, resolve_default_branch_from_refs,
-            resolve_primary_remote_from_config,
+            parse_for_each_ref_snapshot, read_default_branch, read_local_remotes,
+            resolve_default_branch_from_refs, resolve_primary_remote_from_config,
         },
         status::{
             collect_status_for_resolved, normalize_git_config_key, parse_git_config_list_null,
@@ -2387,8 +2387,9 @@ mod metadata_batching_tests {
         );
     }
 
-    /// Verifies legacy `.git/remotes` and `.git/branches` directories trigger `git remote` fallback
-    /// and match `read_local_remotes` output, while normal repos derive remotes from batched config.
+    /// Verifies non-empty legacy `.git/remotes` and `.git/branches` directories trigger `git remote`
+    /// fallback and match `read_local_remotes` output, while normal repos (including repos with an
+    /// empty `.git/branches` template directory created by Git < 2.48) derive remotes from batched config.
     #[test]
     fn legacy_remotes_dir_falls_back_to_git_remote() {
         let root = tempfile::tempdir().unwrap();
@@ -2403,7 +2404,10 @@ mod metadata_batching_tests {
         let (cli, log) = observed_cli();
         let resolved = cli.resolve_repository(&work).unwrap();
 
-        // Normal repo (no `.git/remotes` or `.git/branches`): derives remotes from batched config without `git remote`.
+        // Normal repo (even with an empty `.git/branches` template dir from Git < 2.48) derives
+        // remotes from batched config without spawning `git remote`.
+        fs::create_dir_all(work.join(".git").join("branches")).unwrap();
+        fs::create_dir_all(work.join(".git").join("remotes")).unwrap();
         log.lock().expect("lock poisoned").clear();
         let normal_snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved).unwrap();
         assert_eq!(normal_snap.summary.remotes, vec!["origin"]);
@@ -2412,21 +2416,25 @@ mod metadata_batching_tests {
                 .expect("lock poisoned")
                 .iter()
                 .any(|args| args.first().map(String::as_str) == Some("remote")),
-            "normal repo should not spawn git remote"
+            "normal repo with empty legacy dirs should not spawn git remote"
         );
 
-        // Legacy `.git/remotes` directory triggers `git remote` fallback and matches `read_local_remotes`.
-        fs::create_dir_all(work.join(".git").join("remotes")).unwrap();
+        // Populated legacy `.git/remotes/<name>` file triggers `git remote` fallback and matches `read_local_remotes`.
+        fs::write(
+            work.join(".git").join("remotes").join("legacy"),
+            "URL: https://example.com/legacy.git\n",
+        )
+        .unwrap();
         log.lock().expect("lock poisoned").clear();
         let legacy_snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved).unwrap();
-        assert_eq!(legacy_snap.summary.remotes, vec!["origin"]);
-        let calls = log.lock().expect("lock poisoned");
+        let calls = log.lock().expect("lock poisoned").clone();
         assert!(
             calls
                 .iter()
                 .any(|args| args.first().map(String::as_str) == Some("remote")),
-            "expected git remote fallback when .git/remotes exists, got {calls:?}"
+            "expected git remote fallback when .git/remotes has entries, got {calls:?}"
         );
+        assert_eq!(legacy_snap.summary.remotes, read_local_remotes(&cli, &work));
     }
 
     /// Verifies batched `for-each-ref` parsing and default-branch resolution across symrefs,
