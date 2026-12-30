@@ -217,7 +217,10 @@ mod process {
             "HTTPS_PROXY".to_string(),
             Some("http://127.0.0.1:7890".to_string())
         )));
-        assert!(envs.contains(&("NO_PROXY".to_string(), Some("localhost".to_string()))));
+        assert!(envs.contains(&(
+            "NO_PROXY".to_string(),
+            Some("localhost,127.0.0.1,::1".to_string())
+        )));
         configure_outbound_proxy(OutboundProxyConfig::default())
             .expect("default proxy should restore");
     }
@@ -624,7 +627,7 @@ mod http {
         };
         let custom_env = custom.child_env_overrides();
         assert!(custom_env.contains(&("HTTPS_PROXY", Some("http://127.0.0.1:7890".into()))));
-        assert!(custom_env.contains(&("NO_PROXY", Some("localhost,127.0.0.1".into()))));
+        assert!(custom_env.contains(&("NO_PROXY", Some("localhost,127.0.0.1,::1".into()))));
     }
 
     /// Verifies shared pool reconfiguration applies normalized settings and restores defaults cleanly.
@@ -649,7 +652,7 @@ mod http {
         assert_eq!(current_outbound_proxy(), OutboundProxyConfig::default());
     }
 
-    /// Verifies custom proxy env overrides clear inherited `NO_PROXY`/`no_proxy` when unset.
+    /// Verifies custom proxy env overrides still bypass loopback addresses when `no_proxy` is unset.
     #[test]
     fn custom_proxy_without_no_proxy_clears_inherited_no_proxy_env() {
         let cfg = OutboundProxyConfig {
@@ -659,8 +662,8 @@ mod http {
         };
         let overrides = cfg.child_env_overrides();
         assert!(overrides.contains(&("HTTP_PROXY", Some("http://127.0.0.1:7890".into()))));
-        assert!(overrides.contains(&("NO_PROXY", None)));
-        assert!(overrides.contains(&("no_proxy", None)));
+        assert!(overrides.contains(&("NO_PROXY", Some("localhost,127.0.0.1,::1".into()))));
+        assert!(overrides.contains(&("no_proxy", Some("localhost,127.0.0.1,::1".into()))));
     }
 
     /// Verifies `get_bounded_bytes` enforces exact and over-limit caps for both declared
@@ -735,7 +738,7 @@ mod fs_atomic {
     };
 
     use crate::fs_atomic::*;
-    use crate::paths::is_symlink_or_reparse_point;
+    use crate::paths::is_symlink_or_name_surrogate;
 
     /// Verifies retryable error classification covers PermissionDenied, ResourceBusy, and Windows 5/32/33 only.
     #[test]
@@ -842,9 +845,13 @@ mod fs_atomic {
             read_bounded_regular_file(dir.path(), 32),
             Err(BoundedFileReadError::NotRegularFile)
         ));
-        assert!(!is_symlink_or_reparse_point(
-            &std::fs::symlink_metadata(&exact_file).unwrap()
-        ));
+        assert!(
+            !is_symlink_or_name_surrogate(
+                &exact_file,
+                &std::fs::symlink_metadata(&exact_file).unwrap()
+            )
+            .unwrap()
+        );
     }
 
     /// Verifies `write_file_atomic` streams into a sibling temp file, atomically replaces the target, and leaves no partial file on error.
@@ -1218,5 +1225,257 @@ mod file_limit_tests {
             original.rlim_max.min(10_240).max(lowered.rlim_cur)
         );
         assert_eq!(observed.rlim_max, original.rlim_max);
+    }
+}
+
+mod platform_primitives_tests {
+    use std::{path::Path, time::Duration};
+
+    use crate::{
+        command_resolve::{extract_cmd_shim_candidates_with_vars, tokenize_cli_args},
+        http::{
+            OutboundProxyConfig, OutboundProxyCredentials, OutboundProxyMode, is_loopback_url,
+            normalize_custom_proxy_url, shared_loopback_same_origin_redirect_http_client,
+            shared_same_origin_redirect_http_client,
+        },
+        paths::is_symlink_or_name_surrogate,
+        process::bounded_timeout_from_env,
+    };
+
+    /// Verifies Windows `.cmd` SET variable expansion resolves chained targets like `npx.cmd`.
+    #[test]
+    fn expands_chained_cmd_shim_set_variables() {
+        let shim = Path::new(r"C:\Program Files\nodejs\npx.cmd");
+        let text = r#"
+@ECHO off
+SET "NPX_CLI_JS=%~dp0\node_modules\npm\bin\npx-cli.js"
+SET "TARGET=%NPX_CLI_JS%"
+"%~dp0\node.exe" "%TARGET%" %*
+"#;
+        let candidates = extract_cmd_shim_candidates_with_vars(text, shim);
+        assert_eq!(
+            candidates,
+            vec![Path::new(
+                r"C:\Program Files\nodejs\node_modules\npm\bin\npx-cli.js"
+            )]
+        );
+    }
+
+    /// Verifies `tokenize_cli_args` preserves Windows backslashes and reports unclosed quotes.
+    #[test]
+    fn tokenize_cli_args_preserves_windows_paths_and_rejects_unclosed_quotes() {
+        let parsed =
+            tokenize_cli_args(r#"--ext "C:\Users\demo\my ext\index.ts" --flag C:\a\b\c"#).unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                "--ext",
+                r"C:\Users\demo\my ext\index.ts",
+                "--flag",
+                r"C:\a\b\c"
+            ]
+        );
+        assert!(tokenize_cli_args(r#"--ext "unterminated"#).is_err());
+    }
+
+    /// Verifies regular files/directories return `false` for `is_symlink_or_name_surrogate`.
+    #[test]
+    fn regular_entries_are_not_name_surrogates() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plain.txt");
+        std::fs::write(&file, b"ok").unwrap();
+        let meta = std::fs::symlink_metadata(&file).unwrap();
+        assert!(!is_symlink_or_name_surrogate(&file, &meta).unwrap());
+    }
+
+    /// Verifies custom proxy credentials, loopback NO_PROXY auto-merge, host:port normalization,
+    /// loopback spoofing protection, and shared same-origin redirect client construction.
+    #[test]
+    fn outbound_proxy_credentials_and_loopback_guards_work() {
+        assert_eq!(
+            normalize_custom_proxy_url("127.0.0.1:7890"),
+            "http://127.0.0.1:7890"
+        );
+        assert!(is_loopback_url(&"http://localhost:3000".parse().unwrap()));
+        assert!(is_loopback_url(&"http://127.0.0.1:8080".parse().unwrap()));
+        assert!(is_loopback_url(&"http://[::1]:8080".parse().unwrap()));
+        assert!(!is_loopback_url(&"http://127.example.com".parse().unwrap()));
+
+        let cfg = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("127.0.0.1:7890".into()),
+            no_proxy: Some("internal.local".into()),
+        };
+        let creds = OutboundProxyCredentials {
+            username: "user@corp".into(),
+            password: "p:w".into(),
+        };
+        assert!(
+            cfg.build_reqwest_proxy_with_credentials(Some(&creds))
+                .unwrap()
+                .is_some()
+        );
+        let env = cfg.child_env_overrides_with_credentials(Some(&creds));
+        let http_proxy = env
+            .iter()
+            .find(|(k, _)| *k == "HTTP_PROXY")
+            .and_then(|(_, v)| v.as_deref())
+            .unwrap();
+        assert_eq!(http_proxy, "http://user%40corp:p%3Aw@127.0.0.1:7890");
+        let no_proxy = env
+            .iter()
+            .find(|(k, _)| *k == "NO_PROXY")
+            .and_then(|(_, v)| v.as_deref())
+            .unwrap();
+        assert!(no_proxy.contains("localhost"));
+        assert!(no_proxy.contains("127.0.0.1"));
+        assert!(no_proxy.contains("::1"));
+        assert!(no_proxy.contains("internal.local"));
+
+        let _client = shared_same_origin_redirect_http_client();
+        let _loopback_client = shared_loopback_same_origin_redirect_http_client();
+        assert!(!format!("{creds:?}").contains("p:w"));
+        assert!(format!("{creds:?}").contains("[REDACTED]"));
+    }
+
+    /// Verifies same-origin redirect policy permits exactly 3 hops and rejects the 4th.
+    #[tokio::test]
+    async fn same_origin_redirect_policy_allows_up_to_three_hops() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..10 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/");
+                let resp = match path {
+                    "/r3/0" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r3/1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r3/1" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r3/2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r3/2" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r3/3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r3/3" => {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    }
+                    "/r4/0" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r4/1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r4/1" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r4/2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r4/2" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r4/3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r4/3" => {
+                        "HTTP/1.1 302 Found\r\nLocation: /r4/4\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    "/r4/4" => {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    }
+                    _ => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                };
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+        let client = shared_loopback_same_origin_redirect_http_client();
+        let ok = client
+            .get(format!("http://{addr}/r3/0"))
+            .send()
+            .await
+            .expect("3 same-origin redirects should succeed");
+        assert_eq!(ok.status().as_u16(), 200);
+        let too_many = client.get(format!("http://{addr}/r4/0")).send().await;
+        assert!(too_many.is_err(), "4th redirect hop must be rejected");
+        server.abort();
+    }
+
+    /// Verifies `ensure_file_link` shares edits and refreshes when the target is replaced.
+    #[test]
+    fn ensure_file_link_mirrors_target_and_refreshes() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("source.toml");
+        let link = dir.path().join("mirror.toml");
+        std::fs::write(&target, "v1").unwrap();
+        crate::paths::ensure_file_link(&link, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "v1");
+        std::fs::write(&target, "v2").unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "v2");
+
+        // Atomically replace target and ensure re-linking updates the mirror.
+        let replacement = dir.path().join("source.toml.tmp");
+        std::fs::write(&replacement, "v3").unwrap();
+        std::fs::rename(&replacement, &target).unwrap();
+        crate::paths::ensure_file_link(&link, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "v3");
+    }
+
+    /// Verifies `bounded_timeout_from_env` clamps bounds and falls back cleanly.
+    #[test]
+    fn bounded_timeout_from_env_clamps_bounds() {
+        let key = "PAMU_TEST_BOUNDED_TIMEOUT_SECS_XYZ";
+        // Unset uses default clamped to max.
+        assert_eq!(
+            bounded_timeout_from_env(key, Duration::from_secs(15), Duration::from_secs(60)),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            bounded_timeout_from_env(key, Duration::from_secs(90), Duration::from_secs(60)),
+            Duration::from_secs(60)
+        );
+    }
+
+    /// Verifies `resolve_command_for_spawn` resolves executables inside a custom `PATH` override.
+    #[test]
+    fn resolve_command_for_spawn_honors_custom_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_name = if cfg!(windows) {
+            "pamu-custom-path-tool.cmd"
+        } else {
+            "pamu-custom-path-tool"
+        };
+        let bin_path = dir.path().join(bin_name);
+        std::fs::write(
+            &bin_path,
+            if cfg!(windows) {
+                b"@echo off\r\n".as_slice()
+            } else {
+                b"#!/bin/sh\n".as_slice()
+            },
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&bin_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin_path, perms).unwrap();
+        }
+        let resolved = crate::process::resolve_command_for_spawn(
+            "pamu-custom-path-tool",
+            Some(dir.path().as_os_str()),
+        )
+        .expect("custom PATH should resolve command");
+        assert_eq!(
+            dunce::canonicalize(&resolved).unwrap(),
+            dunce::canonicalize(&bin_path).unwrap()
+        );
     }
 }

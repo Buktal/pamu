@@ -10,6 +10,7 @@ use std::{
 };
 
 use arc_swap::{ArcSwap, Guard};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Response, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +45,103 @@ const PROXY_ENV_KEYS: &[&str] = &[
     "all_proxy",
 ];
 
+/// Runtime credentials hydrated separately from `secrets.enc` so `settings.json` stays plaintext-free.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct OutboundProxyCredentials {
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for OutboundProxyCredentials {
+    /// Formats credentials while redacting the proxy password from logs and diagnostics.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutboundProxyCredentials")
+            .field("username", &self.username)
+            .field(
+                "password",
+                &if self.password.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .finish()
+    }
+}
+
+impl Drop for OutboundProxyCredentials {
+    /// Zeroizes proxy credentials in memory when dropped.
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.username);
+        zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
+/// Default loopback bypass entries always appended in `Custom` proxy mode.
+const DEFAULT_LOOPBACK_NO_PROXY: &[&str] = &["localhost", "127.0.0.1", "::1"];
+
+/// Maximum same-origin HTTP redirects allowed by [`shared_same_origin_redirect_http_client`].
+const MAX_SAME_ORIGIN_REDIRECTS: usize = 3;
+
+/// Returns whether `url` targets a true loopback host (`localhost`, `127.0.0.0/8`, or `::1`)
+/// without misclassifying spoofing domains like `127.example.com`.
+pub fn is_loopback_url(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    unbracketed
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Normalizes a custom proxy URL, prepending `http://` when no scheme is supplied.
+pub fn normalize_custom_proxy_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    }
+}
+
+/// Merges `localhost,127.0.0.1,::1` with any user-specified `no_proxy` entries (deduplicated).
+fn merged_custom_no_proxy(raw: Option<&str>) -> String {
+    let mut entries: Vec<String> = DEFAULT_LOOPBACK_NO_PROXY
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    if let Some(list) = raw {
+        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if !entries
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(item))
+            {
+                entries.push(item.to_string());
+            }
+        }
+    }
+    entries.join(",")
+}
+
+/// RFC 3986 unreserved-only percent-encoding set for proxy credential components.
+const PROXY_CRED_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+/// Percent-encodes one credential component for use inside a child-process proxy URL.
+fn encode_proxy_cred_component(raw: &str) -> String {
+    utf8_percent_encode(raw, PROXY_CRED_ENCODE_SET).to_string()
+}
+
 impl OutboundProxyConfig {
     /// Validates proxy fields and custom proxy URL syntax, scheme, host, and absence of embedded
     /// credentials without echoing the raw `customUrl` in error diagnostics.
@@ -61,8 +159,9 @@ impl OutboundProxyConfig {
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
-            let parsed =
-                Url::parse(raw).map_err(|err| format!("Invalid custom proxy URL: {err}"))?;
+            let normalized = normalize_custom_proxy_url(raw);
+            let parsed = Url::parse(&normalized)
+                .map_err(|err| format!("Invalid custom proxy URL: {err}"))?;
             if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
                 return Err(format!(
                     "Unsupported proxy scheme '{}'; expected http, https, socks5, or socks5h",
@@ -79,41 +178,77 @@ impl OutboundProxyConfig {
         Ok(())
     }
 
-    /// Builds a validated `reqwest::Proxy` for `Custom` mode, returning `None` for `System` or `Direct`.
-    pub fn build_reqwest_proxy(&self) -> Result<Option<Proxy>, String> {
+    /// Builds a validated `reqwest::Proxy` for `Custom` mode with optional out-of-band credentials.
+    pub fn build_reqwest_proxy_with_credentials(
+        &self,
+        credentials: Option<&OutboundProxyCredentials>,
+    ) -> Result<Option<Proxy>, String> {
         match self.mode {
             OutboundProxyMode::System | OutboundProxyMode::Direct => Ok(None),
             OutboundProxyMode::Custom => {
                 self.validate()?;
-                let url = trimmed_non_empty(self.custom_url.as_deref()).ok_or_else(|| {
+                let raw = trimmed_non_empty(self.custom_url.as_deref()).ok_or_else(|| {
                     "Custom proxy mode requires a non-empty proxy URL".to_string()
                 })?;
-                let mut proxy = Proxy::all(url)
+                let normalized = normalize_custom_proxy_url(raw);
+                let mut proxy = Proxy::all(normalized)
                     .map_err(|_| "Failed to configure custom proxy URL".to_string())?;
-                if let Some(no_proxy) = trimmed_non_empty(self.no_proxy.as_deref()) {
-                    proxy = proxy.no_proxy(NoProxy::from_string(no_proxy));
+                if let Some(creds) = credentials
+                    && (!creds.username.is_empty() || !creds.password.is_empty())
+                {
+                    proxy = proxy.basic_auth(&creds.username, &creds.password);
                 }
+                proxy = proxy.no_proxy(NoProxy::from_string(&merged_custom_no_proxy(
+                    self.no_proxy.as_deref(),
+                )));
                 Ok(Some(proxy))
             }
         }
     }
 
+    /// Builds a validated `reqwest::Proxy` for `Custom` mode without separate credentials.
+    pub fn build_reqwest_proxy(&self) -> Result<Option<Proxy>, String> {
+        self.build_reqwest_proxy_with_credentials(None)
+    }
+
     /// Computes environment variable overrides (`Some` = set, `None` = remove) for child processes.
     pub fn child_env_overrides(&self) -> Vec<(&'static str, Option<String>)> {
+        self.child_env_overrides_with_credentials(None)
+    }
+
+    /// Computes child-process proxy env overrides including optional hydrated proxy credentials
+    /// and automatic `localhost,127.0.0.1,::1` bypass entries.
+    pub fn child_env_overrides_with_credentials(
+        &self,
+        credentials: Option<&OutboundProxyCredentials>,
+    ) -> Vec<(&'static str, Option<String>)> {
         match self.mode {
             OutboundProxyMode::System => Vec::new(),
             OutboundProxyMode::Direct => PROXY_ENV_KEYS.iter().map(|&key| (key, None)).collect(),
             OutboundProxyMode::Custom => {
-                let Some(url) = trimmed_non_empty(self.custom_url.as_deref()) else {
+                let Some(raw) = trimmed_non_empty(self.custom_url.as_deref()) else {
                     return Vec::new();
+                };
+                let normalized = normalize_custom_proxy_url(raw);
+                let effective_url = if let Some(creds) = credentials
+                    && (!creds.username.is_empty() || !creds.password.is_empty())
+                    && let Some((scheme, rest)) = normalized.split_once("://")
+                {
+                    format!(
+                        "{scheme}://{}:{}@{rest}",
+                        encode_proxy_cred_component(&creds.username),
+                        encode_proxy_cred_component(&creds.password)
+                    )
+                } else {
+                    normalized
                 };
                 let mut overrides: Vec<(&'static str, Option<String>)> = PROXY_ENV_KEYS
                     .iter()
-                    .map(|&key| (key, Some(url.to_string())))
+                    .map(|&key| (key, Some(effective_url.clone())))
                     .collect();
-                let no_proxy = trimmed_non_empty(self.no_proxy.as_deref()).map(str::to_string);
-                overrides.push(("NO_PROXY", no_proxy.clone()));
-                overrides.push(("no_proxy", no_proxy));
+                let no_proxy = merged_custom_no_proxy(self.no_proxy.as_deref());
+                overrides.push(("NO_PROXY", Some(no_proxy.clone())));
+                overrides.push(("no_proxy", Some(no_proxy)));
                 overrides
             }
         }
@@ -122,9 +257,12 @@ impl OutboundProxyConfig {
 
 struct SharedHttpPool {
     config: OutboundProxyConfig,
+    credentials: Option<OutboundProxyCredentials>,
     outbound: Client,
     outbound_no_redirect: Client,
+    outbound_same_origin_redirect: Client,
     loopback_no_redirect: Client,
+    loopback_same_origin_redirect: Client,
 }
 
 static SHARED_HTTP_POOL: OnceLock<ArcSwap<SharedHttpPool>> = OnceLock::new();
@@ -139,9 +277,19 @@ pub fn shared_no_redirect_http_client() -> Client {
     pool_load().outbound_no_redirect.clone()
 }
 
+/// Returns a shared HTTP client allowing up to 3 strictly same-origin redirects (scheme, host, port).
+pub fn shared_same_origin_redirect_http_client() -> Client {
+    pool_load().outbound_same_origin_redirect.clone()
+}
+
 /// Returns a shared HTTP client bypassing proxies with redirects disabled for loopback endpoints.
 pub fn shared_loopback_http_client() -> Client {
     pool_load().loopback_no_redirect.clone()
+}
+
+/// Returns a shared loopback HTTP client bypassing proxies and allowing up to 3 same-origin redirects.
+pub fn shared_loopback_same_origin_redirect_http_client() -> Client {
+    pool_load().loopback_same_origin_redirect.clone()
 }
 
 /// Returns the active outbound proxy configuration.
@@ -149,11 +297,38 @@ pub fn current_outbound_proxy() -> OutboundProxyConfig {
     pool_load().config.clone()
 }
 
-/// Validates and updates the global outbound proxy policy, rebuilding shared clients atomically.
+/// Returns an atomic snapshot of the active outbound proxy configuration and hydrated credentials.
+pub fn current_outbound_proxy_with_credentials()
+-> (OutboundProxyConfig, Option<OutboundProxyCredentials>) {
+    let pool = pool_load();
+    (pool.config.clone(), pool.credentials.clone())
+}
+
+/// Computes child-process proxy environment overrides from an atomic snapshot of config and credentials.
+pub fn current_outbound_proxy_child_env_overrides() -> Vec<(&'static str, Option<String>)> {
+    let pool = pool_load();
+    pool.config
+        .child_env_overrides_with_credentials(pool.credentials.as_ref())
+}
+
+/// Validates and updates the global outbound proxy policy without separate credentials.
 pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), String> {
+    configure_outbound_proxy_with_credentials(config, None)
+}
+
+/// Validates and updates the global outbound proxy policy and credentials, rebuilding clients atomically.
+pub fn configure_outbound_proxy_with_credentials(
+    config: OutboundProxyConfig,
+    credentials: Option<OutboundProxyCredentials>,
+) -> Result<(), String> {
     let normalized = normalize_config(config);
     normalized.validate()?;
-    let next = Arc::new(build_pool(normalized)?);
+    let effective_credentials = if normalized.mode == OutboundProxyMode::Custom {
+        credentials
+    } else {
+        None
+    };
+    let next = Arc::new(build_pool(normalized, effective_credentials)?);
     shared_pool_slot().store(next);
     Ok(())
 }
@@ -162,7 +337,7 @@ pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), Strin
 fn shared_pool_slot() -> &'static ArcSwap<SharedHttpPool> {
     SHARED_HTTP_POOL.get_or_init(|| {
         ArcSwap::from_pointee(
-            build_pool(OutboundProxyConfig::default())
+            build_pool(OutboundProxyConfig::default(), None)
                 .expect("default shared HTTP client pool must build"),
         )
     })
@@ -173,10 +348,44 @@ fn pool_load() -> Guard<Arc<SharedHttpPool>> {
     shared_pool_slot().load()
 }
 
-/// Builds all three shared `reqwest::Client` instances for the given normalized proxy config.
-fn build_pool(config: OutboundProxyConfig) -> Result<SharedHttpPool, String> {
-    let outbound = build_outbound_client(&config, Duration::from_secs(15), false)?;
-    let outbound_no_redirect = build_outbound_client(&config, Duration::from_secs(3), true)?;
+/// Builds a same-origin-only redirect policy allowing up to `MAX_SAME_ORIGIN_REDIRECTS` hops.
+fn same_origin_redirect_policy() -> Policy {
+    Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_SAME_ORIGIN_REDIRECTS {
+            return attempt.error("too many same-origin redirects");
+        }
+        let Some(initial) = attempt.previous().first() else {
+            return attempt.stop();
+        };
+        let next = attempt.url();
+        let same_origin = initial.scheme().eq_ignore_ascii_case(next.scheme())
+            && initial.host_str().map(str::to_ascii_lowercase)
+                == next.host_str().map(str::to_ascii_lowercase)
+            && initial.port_or_known_default() == next.port_or_known_default();
+        if same_origin {
+            attempt.follow()
+        } else {
+            attempt.error("cross-origin redirect blocked")
+        }
+    })
+}
+
+/// Builds all shared `reqwest::Client` instances for the given normalized proxy config and credentials.
+fn build_pool(
+    config: OutboundProxyConfig,
+    credentials: Option<OutboundProxyCredentials>,
+) -> Result<SharedHttpPool, String> {
+    let creds = credentials.as_ref();
+    let outbound =
+        build_outbound_client(&config, creds, Duration::from_secs(15), Policy::default())?;
+    let outbound_no_redirect =
+        build_outbound_client(&config, creds, Duration::from_secs(3), Policy::none())?;
+    let outbound_same_origin_redirect = build_outbound_client(
+        &config,
+        creds,
+        Duration::from_secs(10),
+        same_origin_redirect_policy(),
+    )?;
     let loopback_no_redirect = Client::builder()
         .user_agent(user_agent())
         .connect_timeout(Duration::from_secs(3))
@@ -184,27 +393,36 @@ fn build_pool(config: OutboundProxyConfig) -> Result<SharedHttpPool, String> {
         .no_proxy()
         .build()
         .map_err(|err| format!("Failed to build loopback HTTP client: {err}"))?;
+    let loopback_same_origin_redirect = Client::builder()
+        .user_agent(user_agent())
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(same_origin_redirect_policy())
+        .no_proxy()
+        .build()
+        .map_err(|err| format!("Failed to build loopback same-origin HTTP client: {err}"))?;
     Ok(SharedHttpPool {
         config,
+        credentials,
         outbound,
         outbound_no_redirect,
+        outbound_same_origin_redirect,
         loopback_no_redirect,
+        loopback_same_origin_redirect,
     })
 }
 
-/// Builds an outbound client with explicit connect timeout, optional redirect block, and proxy.
+/// Builds an outbound client with explicit connect timeout, redirect policy, and proxy config.
 fn build_outbound_client(
     config: &OutboundProxyConfig,
+    credentials: Option<&OutboundProxyCredentials>,
     connect_timeout: Duration,
-    disable_redirects: bool,
+    redirect_policy: Policy,
 ) -> Result<Client, String> {
     let mut builder = Client::builder()
         .user_agent(user_agent())
-        .connect_timeout(connect_timeout);
-    if disable_redirects {
-        builder = builder.redirect(Policy::none());
-    }
-    builder = apply_proxy(builder, config)?;
+        .connect_timeout(connect_timeout)
+        .redirect(redirect_policy);
+    builder = apply_proxy(builder, config, credentials)?;
     builder
         .build()
         .map_err(|err| format!("Failed to build shared HTTP client: {err}"))
@@ -214,11 +432,12 @@ fn build_outbound_client(
 fn apply_proxy(
     builder: ClientBuilder,
     config: &OutboundProxyConfig,
+    credentials: Option<&OutboundProxyCredentials>,
 ) -> Result<ClientBuilder, String> {
     if config.mode == OutboundProxyMode::Direct {
         return Ok(builder.no_proxy());
     }
-    match config.build_reqwest_proxy()? {
+    match config.build_reqwest_proxy_with_credentials(credentials)? {
         Some(proxy) => Ok(builder.proxy(proxy)),
         None => Ok(builder),
     }
