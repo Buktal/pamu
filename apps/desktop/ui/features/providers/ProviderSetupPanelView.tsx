@@ -64,23 +64,24 @@ export function ProviderSetupPanelView({
     return (
       <div
         data-testid="provider-setup-panel"
-        className="flex w-full flex-col gap-4"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="provider-detail-back-button"
-          onClick={onBackToList}
-          className="w-fit text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft data-icon="inline-start" />
-          {t("provider.backToAgentsList")}
-        </Button>
-
         <ProviderDetailSection
           key={editingInstance.instance.id}
           active={editingInstance}
+          backAction={
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="provider-detail-back-button"
+              onClick={onBackToList}
+              className="w-fit text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft data-icon="inline-start" />
+              {t("provider.backToAgentsList")}
+            </Button>
+          }
           hostActionsAvailable={hostActionsAvailable}
           terminalRoot={terminalRoot}
           onDirtyChange={onDirtyChange}

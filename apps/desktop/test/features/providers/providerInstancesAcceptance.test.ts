@@ -397,8 +397,6 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
         onDraftChange: () => {},
         onBrowseExecutable: async () => null,
         onBrowseDirectory: async () => null,
-        onSave: async () => {},
-        onResetDraft: () => {},
       }),
     );
     const ocFormHtml = renderToStaticMarkup(
@@ -410,8 +408,6 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
         onDraftChange: () => {},
         onBrowseExecutable: async () => null,
         onBrowseDirectory: async () => null,
-        onSave: async () => {},
-        onResetDraft: () => {},
       }),
     );
 

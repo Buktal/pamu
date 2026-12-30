@@ -47,6 +47,9 @@ export interface MarketplacePageProps {
   viewOverride?: MarketplaceView;
 }
 
+const MARKETPLACE_SCROLL_CLASS =
+  "min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 lg:px-8";
+
 // Renders the global instance management view (`manage`) reusing ProviderSetupPanel.
 export function MarketplaceManageView({
   terminalRoot,
@@ -68,67 +71,80 @@ export function MarketplaceManageView({
   );
   const [addInstanceOpen, setAddInstanceOpen] = useState(false);
 
+  if (isEditingExisting) {
+    return (
+      <div
+        data-testid="marketplace-manage-view"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <ProviderSetupPanel
+          addDialogOpen={addInstanceOpen}
+          onAddDialogOpenChange={setAddInstanceOpen}
+          terminalRoot={terminalRoot}
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="marketplace-manage-view"
-      className="mx-auto flex w-full max-w-4xl flex-col gap-6"
+      className={MARKETPLACE_SCROLL_CLASS}
     >
-      {!isEditingExisting && (
-        <>
-          <SettingsPageHeader
-            title={t("marketplace.manageTitle")}
-            actions={
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  disabled={anyProbing}
-                  data-testid="marketplace-recheck-all-button"
-                  onClick={() => void recheckAll()}
-                >
-                  {anyProbing ? (
-                    <AppSpinner data-icon="inline-start" />
-                  ) : (
-                    <RefreshCw data-icon="inline-start" />
-                  )}
-                  {t("provider.recheckAll")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  data-testid="marketplace-add-instance-button"
-                  onClick={() => setAddInstanceOpen(true)}
-                >
-                  <Plus data-icon="inline-start" />
-                  {t("marketplace.addCustomAcpAction")}
-                </Button>
-              </>
-            }
-          />
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+        <SettingsPageHeader
+          title={t("marketplace.manageTitle")}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                disabled={anyProbing}
+                data-testid="marketplace-recheck-all-button"
+                onClick={() => void recheckAll()}
+              >
+                {anyProbing ? (
+                  <AppSpinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCw data-icon="inline-start" />
+                )}
+                {t("provider.recheckAll")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                data-testid="marketplace-add-instance-button"
+                onClick={() => setAddInstanceOpen(true)}
+              >
+                <Plus data-icon="inline-start" />
+                {t("marketplace.addCustomAcpAction")}
+              </Button>
+            </>
+          }
+        />
 
-          {viewSwitcher ?? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="marketplace-manage-back"
-              onClick={onBackToStore}
-              className="w-fit"
-            >
-              <ArrowLeft data-icon="inline-start" />
-              {t("marketplace.backToStore")}
-            </Button>
-          )}
-        </>
-      )}
+        {viewSwitcher ?? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="marketplace-manage-back"
+            onClick={onBackToStore}
+            className="w-fit"
+          >
+            <ArrowLeft data-icon="inline-start" />
+            {t("marketplace.backToStore")}
+          </Button>
+        )}
 
-      <ProviderSetupPanel
-        addDialogOpen={addInstanceOpen}
-        onAddDialogOpenChange={setAddInstanceOpen}
-        terminalRoot={terminalRoot}
-      />
+        <ProviderSetupPanel
+          addDialogOpen={addInstanceOpen}
+          onAddDialogOpenChange={setAddInstanceOpen}
+          terminalRoot={terminalRoot}
+        />
+      </div>
     </div>
   );
 }
@@ -319,68 +335,72 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     <div
       data-testid="marketplace-page"
       data-marketplace-view={activeView}
-      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 lg:px-8"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       {activeView === "store" && (
-        <MarketplaceStoreView
-          snapshot={catalog.snapshot}
-          configuredInstances={catalog.configuredInstances}
-          isLoading={catalog.isLoading}
-          isError={catalog.isError}
-          isCheckingUpdates={catalog.isCheckingUpdates}
-          busyAgentIds={catalog.busyAgentIds}
-          activeFilter={activeFilter}
-          searchQuery={searchQuery}
-          statusBanner={statusBanner}
-          viewSwitcher={
-            <MarketplaceViewTabs
-              activeView={activeView}
-              onChange={setMarketplaceView}
-            />
-          }
-          onFilterChange={setActiveFilter}
-          onSearchChange={setSearchQuery}
-          onCheckUpdates={() =>
-            void catalog.checkUpdates().catch((error) => {
-              appToast.error(
-                extractErrorMessage(error) ?? t("marketplace.loadFailed"),
-              );
-            })
-          }
-          onRetry={() => void catalog.refetch()}
-          onOpenManage={() => setMarketplaceView("manage")}
-          onOpenDetail={handleOpenDetail}
-          onCardPrimaryAction={handleCardPrimaryAction}
-          onDismissStatusBanner={() => setStatusBanner(null)}
-        />
+        <div className={MARKETPLACE_SCROLL_CLASS}>
+          <MarketplaceStoreView
+            snapshot={catalog.snapshot}
+            configuredInstances={catalog.configuredInstances}
+            isLoading={catalog.isLoading}
+            isError={catalog.isError}
+            isCheckingUpdates={catalog.isCheckingUpdates}
+            busyAgentIds={catalog.busyAgentIds}
+            activeFilter={activeFilter}
+            searchQuery={searchQuery}
+            statusBanner={statusBanner}
+            viewSwitcher={
+              <MarketplaceViewTabs
+                activeView={activeView}
+                onChange={setMarketplaceView}
+              />
+            }
+            onFilterChange={setActiveFilter}
+            onSearchChange={setSearchQuery}
+            onCheckUpdates={() =>
+              void catalog.checkUpdates().catch((error) => {
+                appToast.error(
+                  extractErrorMessage(error) ?? t("marketplace.loadFailed"),
+                );
+              })
+            }
+            onRetry={() => void catalog.refetch()}
+            onOpenManage={() => setMarketplaceView("manage")}
+            onOpenDetail={handleOpenDetail}
+            onCardPrimaryAction={handleCardPrimaryAction}
+            onDismissStatusBanner={() => setStatusBanner(null)}
+          />
+        </div>
       )}
 
       {activeView === "detail" && (
-        <MarketplaceDetailView
-          entry={selectedEntry}
-          allInstances={providers.instances}
-          atInstanceLimit={providers.atInstanceLimit}
-          busy={
-            selectedEntry ? catalog.busyAgentIds.has(selectedEntry.id) : false
-          }
-          onBackToStore={() => {
-            setMarketplaceView("store");
-          }}
-          onOpenManage={(instanceId) =>
-            openMarketplace({ view: "manage", instanceId })
-          }
-          onRefreshAgent={(agentId) =>
-            void catalog.refreshAgent(agentId).catch((error) => {
-              appToast.error(
-                extractErrorMessage(error) ?? t("marketplace.loadFailed"),
-              );
-            })
-          }
-          onTriggerCliAction={handleTriggerCliAction}
-          onAddToPamu={(entry) => void handleAddAgentToPamu(entry)}
-          onCloneInstance={(entry) => void handleCloneInstance(entry)}
-          onRequestRemoveInstance={setPendingDeleteInstance}
-        />
+        <div className={MARKETPLACE_SCROLL_CLASS}>
+          <MarketplaceDetailView
+            entry={selectedEntry}
+            allInstances={providers.instances}
+            atInstanceLimit={providers.atInstanceLimit}
+            busy={
+              selectedEntry ? catalog.busyAgentIds.has(selectedEntry.id) : false
+            }
+            onBackToStore={() => {
+              setMarketplaceView("store");
+            }}
+            onOpenManage={(instanceId) =>
+              openMarketplace({ view: "manage", instanceId })
+            }
+            onRefreshAgent={(agentId) =>
+              void catalog.refreshAgent(agentId).catch((error) => {
+                appToast.error(
+                  extractErrorMessage(error) ?? t("marketplace.loadFailed"),
+                );
+              })
+            }
+            onTriggerCliAction={handleTriggerCliAction}
+            onAddToPamu={(entry) => void handleAddAgentToPamu(entry)}
+            onCloneInstance={(entry) => void handleCloneInstance(entry)}
+            onRequestRemoveInstance={setPendingDeleteInstance}
+          />
+        </div>
       )}
 
       {activeView === "manage" && (

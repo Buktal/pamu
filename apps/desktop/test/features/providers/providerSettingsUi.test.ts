@@ -983,8 +983,6 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
           onDraftChange: () => {},
           onBrowseExecutable: async () => null,
           onBrowseDirectory: async () => null,
-          onSave: async () => {},
-          onResetDraft: () => {},
         }),
       ),
     );
@@ -1230,8 +1228,6 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         onDraftChange: () => {},
         onBrowseExecutable: async () => null,
         onBrowseDirectory: async () => null,
-        onSave: async () => {},
-        onResetDraft: () => {},
       }),
     );
     expect(html).toContain("opencode-password-masked-badge");
@@ -1306,6 +1302,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
       expect(detailHtml).not.toContain("provider-capability-matrix");
       expect(detailHtml).not.toContain("capability-row-");
       expect(detailHtml).not.toContain('data-slot="collapsible"');
+      expect(detailHtml).toContain('data-testid="provider-detail-scroll-area"');
+      expect(detailHtml).not.toContain('data-testid="provider-save-bar"');
     }
   });
 
