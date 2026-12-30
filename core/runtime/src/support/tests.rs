@@ -3,7 +3,7 @@
 use std::{fs, io};
 
 use super::{
-    WindowsFileSymlinkUnlinkMode, clear_readonly_if_needed, remove_file_clearing_readonly,
+    clear_readonly_if_needed, remove_file_clearing_readonly,
     time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp},
     unlink_symlink_or_junction,
 };
@@ -173,36 +173,23 @@ fn unlink_symlink_or_junction_preserves_targets_and_propagates_not_found() {
     let sentinel = target_dir.join("keep.txt");
     fs::write(&sentinel, "intact").unwrap();
 
-    for (name, mode) in [
-        (
-            "link_retry",
-            WindowsFileSymlinkUnlinkMode::RetryClearingReadonlyIgnoreNotFound,
-        ),
-        (
-            "link_upfront",
-            WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront,
-        ),
-    ] {
-        let link_path = dir.path().join(name);
-        #[cfg(windows)]
-        {
-            pamu_platform::process::create_windows_junction(&link_path, &target_dir)
-                .expect("create NTFS junction");
-        }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&target_dir, &link_path).expect("create directory symlink");
-        }
-
-        let meta = fs::symlink_metadata(&link_path).unwrap();
-        unlink_symlink_or_junction(&link_path, &meta, mode).unwrap();
-        assert!(fs::symlink_metadata(&link_path).is_err());
-        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "intact");
-
-        // Non-Windows always propagates `NotFound`, and Windows `ClearReadonlyUpfront` also propagates `NotFound`.
-        if cfg!(not(windows)) || mode == WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront {
-            let err = unlink_symlink_or_junction(&link_path, &meta, mode).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::NotFound);
-        }
+    let link_path = dir.path().join("link_target");
+    #[cfg(windows)]
+    {
+        pamu_platform::process::create_windows_junction(&link_path, &target_dir)
+            .expect("create NTFS junction");
     }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&target_dir, &link_path).expect("create directory symlink");
+    }
+
+    let meta = fs::symlink_metadata(&link_path).unwrap();
+    unlink_symlink_or_junction(&link_path, &meta).unwrap();
+    assert!(fs::symlink_metadata(&link_path).is_err());
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "intact");
+
+    // Re-unlinking the removed directory junction / symlink propagates `NotFound`.
+    let err = unlink_symlink_or_junction(&link_path, &meta).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound);
 }

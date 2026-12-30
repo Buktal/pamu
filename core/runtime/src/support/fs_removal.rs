@@ -3,15 +3,6 @@
 
 use std::{fs, io, path::Path};
 
-/// Selects how Windows non-directory file symlinks are unlinked in `unlink_symlink_or_junction`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum WindowsFileSymlinkUnlinkMode {
-    /// Retries `fs::remove_file` after clearing read-only on `PermissionDenied` and ignores `NotFound`.
-    RetryClearingReadonlyIgnoreNotFound,
-    /// Clears read-only upfront and propagates `fs::remove_file` errors including `NotFound`.
-    ClearReadonlyUpfront,
-}
-
 /// Clears the read-only attribute on `path` if set so Windows files and directories can be removed cleanly.
 #[expect(
     clippy::permissions_set_readonly_false,
@@ -46,11 +37,7 @@ pub(crate) fn remove_file_clearing_readonly(
 }
 
 /// Unlinks a POSIX symlink or Windows NTFS junction/directory symlink without touching its target.
-pub(crate) fn unlink_symlink_or_junction(
-    path: &Path,
-    meta: &fs::Metadata,
-    windows_file_symlink_mode: WindowsFileSymlinkUnlinkMode,
-) -> io::Result<()> {
+pub(crate) fn unlink_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -59,19 +46,11 @@ pub(crate) fn unlink_symlink_or_junction(
             // `RemoveDirectoryW` removes only the NTFS junction / directory symlink reparse point.
             return fs::remove_dir(path);
         }
-        match windows_file_symlink_mode {
-            WindowsFileSymlinkUnlinkMode::RetryClearingReadonlyIgnoreNotFound => {
-                remove_file_clearing_readonly(path, Some(meta))
-            }
-            WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront => {
-                clear_readonly_if_needed(path, meta);
-                fs::remove_file(path)
-            }
-        }
+        remove_file_clearing_readonly(path, Some(meta))
     }
     #[cfg(not(windows))]
     {
-        let _ = (meta, windows_file_symlink_mode);
+        let _ = meta;
         fs::remove_file(path)
     }
 }

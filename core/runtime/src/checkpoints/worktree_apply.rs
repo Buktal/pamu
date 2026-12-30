@@ -17,9 +17,7 @@ use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs},
-    support::{
-        WindowsFileSymlinkUnlinkMode, remove_file_clearing_readonly, unlink_symlink_or_junction,
-    },
+    support::{remove_file_clearing_readonly, unlink_symlink_or_junction},
     workspace::normalize_identity_key,
 };
 
@@ -370,12 +368,7 @@ pub(super) fn safe_delete_worktree_file(
     match fs::symlink_metadata(&abs_path) {
         Ok(meta) => {
             if is_symlink_or_name_surrogate(&abs_path, &meta).unwrap_or(true) {
-                unlink_symlink_or_junction(
-                    &abs_path,
-                    &meta,
-                    WindowsFileSymlinkUnlinkMode::RetryClearingReadonlyIgnoreNotFound,
-                )
-                .map_err(|err| {
+                unlink_symlink_or_junction(&abs_path, &meta).map_err(|err| {
                     RuntimeError::Checkpoint(CheckpointError::RestoreFailed(err.to_string()))
                 })?;
             } else if meta.is_dir() {
