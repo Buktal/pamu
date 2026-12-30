@@ -67,7 +67,7 @@ pub(super) fn check_snapshot_idempotency(
 
 /// Validates local worktree root availability off-lock before claiming attachments.
 /// Workspace `@` references remain non-blocking and are passed through verbatim to the agent.
-pub(super) async fn validate_turn_execution_inputs_off_lock(
+pub(in crate::runtime) async fn validate_turn_execution_inputs_off_lock(
     binding: WorkspaceBinding,
     record: &Thread,
 ) -> Result<(), RuntimeError> {
@@ -90,14 +90,17 @@ pub(super) async fn validate_turn_execution_inputs_off_lock(
 }
 
 /// Runs `AttachmentManager::rollback_claimed` on a blocking thread off-lock.
-pub(super) async fn rollback_claimed_off_lock(inner: &RuntimeInner, batch: ClaimedBatch) {
+pub(in crate::runtime) async fn rollback_claimed_off_lock(
+    inner: &RuntimeInner,
+    batch: ClaimedBatch,
+) {
     let attachments = inner.attachments.clone();
     let _ = tokio::task::spawn_blocking(move || attachments.rollback_claimed(&batch)).await;
 }
 
 /// Runs `AttachmentManager::commit_claimed` on a tracked blocking task off-lock so cancellation
 /// of `send_turn` cannot strand claimed attachments on disk.
-pub(super) async fn commit_claimed_off_lock(inner: &RuntimeInner, batch: ClaimedBatch) {
+pub(in crate::runtime) async fn commit_claimed_off_lock(inner: &RuntimeInner, batch: ClaimedBatch) {
     let attachments = inner.attachments.clone();
     let _ = inner
         .task_tracker
@@ -171,7 +174,7 @@ pub(super) fn stage_turn_placement(
 }
 
 /// Constructs a `TurnKind::Standard` row prior to SQLite insertion or live publication.
-pub(super) fn build_standard_turn(
+pub(in crate::runtime) fn build_standard_turn(
     turn_id: Uuid,
     ordinal: u32,
     record: &Thread,

@@ -461,6 +461,9 @@ impl AgentRuntime {
             RUNTIME_SHUTDOWN_DEADLINE,
         )
         .await;
+        for provider in self.inner.providers.values() {
+            provider.shutdown().await;
+        }
         let (forced_turns, drained_subagents, final_persist) = {
             let mut state = self.inner.state.lock().await;
             let (forced, drained) = Self::force_settle_remaining_turns_on_shutdown(&mut state);

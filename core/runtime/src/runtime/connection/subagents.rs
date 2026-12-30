@@ -50,6 +50,15 @@ pub(in crate::runtime) fn sanitize_provider_notice(
                 ),
             }
         }
+        ProviderNotice::FollowupDispatchFailed { detail } => {
+            ProviderNotice::FollowupDispatchFailed {
+                detail: sanitize_notice_text(
+                    &detail,
+                    known_secrets,
+                    MAX_PROVIDER_NOTICE_DETAIL_BYTES,
+                ),
+            }
+        }
         ProviderNotice::ExternalMcpRegistrationFailed {
             server_name,
             detail,

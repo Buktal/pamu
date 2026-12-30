@@ -3,7 +3,8 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use pamu_provider_api::{
-    CreateExternalMcpServerInput, ExternalMcpResolver, ProviderKind, ProviderLaunchSpec,
+    CreateExternalMcpServerInput, ExternalMcpResolver, ProviderAdapter, ProviderKind,
+    ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 use uuid::Uuid;
 
@@ -114,9 +115,11 @@ impl AgentRuntime {
         request: ImportNativeMcpServerRequest,
     ) -> Result<(CreateExternalMcpServerInput, Vec<String>), RuntimeError> {
         self.ensure_not_shutting_down().await?;
+        let (policy, _) =
+            self.resolve_extension_provider_policy(request.provider_instance_id.as_deref());
         self.inner
             .extensions
-            .prepare_native_mcp_import(request)
+            .prepare_native_mcp_import(request, policy.config_roots)
             .await
     }
 
@@ -161,25 +164,36 @@ impl AgentRuntime {
             .collect();
 
         let Some(instance_id) = provider_instance_id else {
+            let home = pamu_platform::paths::user_home_dir();
             return (
                 ExtensionProviderPolicy {
                     active_provider: None,
                     provider_supports_external_mcp: true,
                     active_overrides_native_mcp: false,
                     native_override_providers,
+                    config_roots: crate::extensions::ProviderConfigRoots::from_home(
+                        home.as_deref(),
+                    ),
                 },
                 None,
             );
         };
 
-        let (provider_id, cached_external_mcp, sanitized_spec) =
+        let home = pamu_platform::paths::user_home_dir();
+        let (provider_id, cached_external_mcp, sanitized_spec, config_roots) =
             match self.inner.instance_resolver.resolve_instance(instance_id) {
                 Ok(resolved) => {
                     let cached = self
                         .cached_probe_capabilities(&resolved.runtime_launch)
                         .map(|caps| caps.external_mcp);
                     let spec = resolved.sanitized_spec;
-                    (spec.provider.clone(), cached, Some(spec))
+                    let adapter = self
+                        .inner
+                        .providers
+                        .get(spec.provider.as_str())
+                        .map(|a| a.as_ref());
+                    let roots = provider_config_roots_for_launch(&resolved.runtime_launch, adapter);
+                    (spec.provider.clone(), cached, Some(spec), roots)
                 }
                 Err(crate::RuntimeError::Core(
                     crate::error::RuntimeCoreError::ProviderInstanceDisabled(_)
@@ -193,9 +207,19 @@ impl AgentRuntime {
                         .find(|desc| desc.instance_id == instance_id)
                         .map(|desc| desc.provider)
                         .unwrap_or_else(|| instance_id.to_string());
-                    (fallback_provider, None, None)
+                    (
+                        fallback_provider,
+                        None,
+                        None,
+                        crate::extensions::ProviderConfigRoots::from_home(home.as_deref()),
+                    )
                 }
-                Err(_) => (instance_id.to_string(), None, None),
+                Err(_) => (
+                    instance_id.to_string(),
+                    None,
+                    None,
+                    crate::extensions::ProviderConfigRoots::from_home(home.as_deref()),
+                ),
             };
         let adapter = self.inner.providers.get(provider_id.as_str());
         let provider_supports_external_mcp = cached_external_mcp
@@ -211,8 +235,35 @@ impl AgentRuntime {
                 provider_supports_external_mcp,
                 active_overrides_native_mcp,
                 native_override_providers,
+                config_roots,
             },
             sanitized_spec,
         )
     }
+}
+
+/// Resolves per-instance `ProviderConfigRoots` from a launch spec and non-sensitive runtime env.
+pub(in crate::runtime) fn provider_config_roots_for_launch(
+    runtime_launch: &ResolvedProviderLaunch,
+    adapter: Option<&dyn ProviderAdapter>,
+) -> crate::extensions::ProviderConfigRoots {
+    let home = pamu_platform::paths::user_home_dir();
+    let secrets = &runtime_launch.runtime.secret_values;
+    let non_sensitive_env: Vec<(String, String)> = runtime_launch
+        .runtime
+        .environment
+        .iter()
+        .filter(|(k, v)| {
+            !crate::redaction::is_sensitive_key(k)
+                && !secrets.iter().any(|s| !s.is_empty() && s == v)
+        })
+        .cloned()
+        .collect();
+    let adapter_config_dir = adapter.and_then(|a| a.native_config_dir(runtime_launch));
+    crate::extensions::ProviderConfigRoots::from_home(home.as_deref()).with_instance(
+        &runtime_launch.spec.provider,
+        runtime_launch.spec.provider_config.as_ref(),
+        &non_sensitive_env,
+        adapter_config_dir.as_deref(),
+    )
 }

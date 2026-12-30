@@ -2,12 +2,18 @@
 //! and TypeScript contract exports shared with `@pamu/contracts`.
 
 mod exit;
+mod followup;
 mod subagent;
 mod trace;
 
 pub use exit::{
     ActiveTurnSummary, ExitBlockerSource, PendingInteractionKind, PendingInteractionSummary,
     ReconciledTurn, RuntimeExitSummary,
+};
+pub use followup::{
+    EnqueueThreadFollowupInput, FollowupQueuePauseReason, FollowupReorderDirection,
+    MAX_EDITING_FOLLOWUP_THREADS, MAX_QUEUED_FOLLOWUPS_PER_THREAD, QueuedFollowupItem,
+    ThreadFollowupQueueState, UpdateThreadFollowupInput,
 };
 pub use subagent::{
     MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES,
@@ -73,6 +79,8 @@ pub struct ThreadDraftRecord {
     pub prompt: String,
     pub rich_prompt_json: Option<String>,
     pub references: Vec<WorkspaceReference>,
+    #[serde(default)]
+    pub skills: Vec<SkillReference>,
     pub is_truncated: bool,
     pub updated_at: i64,
 }
@@ -87,6 +95,8 @@ pub struct UpsertThreadDraftInput {
     pub rich_prompt_json: Option<String>,
     #[serde(default)]
     pub references: Vec<WorkspaceReference>,
+    #[serde(default)]
+    pub skills: Vec<SkillReference>,
 }
 
 /// Payload sent over `agent_create_thread` to open a new thread in a workspace with optional overrides.
@@ -577,6 +587,14 @@ pub struct ThreadSnapshot {
     pub capabilities: Option<ProviderCapabilities>,
     #[serde(default)]
     pub notices: Vec<ProviderNotice>,
+    #[serde(default)]
+    pub compaction_starting: bool,
+    #[serde(default)]
+    pub queued_followups: Vec<QueuedFollowupItem>,
+    #[serde(default)]
+    pub followup_pause_reason: Option<FollowupQueuePauseReason>,
+    #[serde(default)]
+    pub pending_immediate_followup_id: Option<Uuid>,
     pub older_cursor: Option<String>,
     pub has_more_history: bool,
     pub total_turn_count: u64,
@@ -684,6 +702,24 @@ pub enum ThreadChange {
         instance_deleted: bool,
         native_session_id: Option<String>,
     },
+    CompactionStateUpdated {
+        starting: bool,
+    },
+    FollowupQueueUpdated {
+        items: Vec<QueuedFollowupItem>,
+        pause_reason: Option<FollowupQueuePauseReason>,
+        pending_immediate_item_id: Option<Uuid>,
+    },
+}
+
+/// Reason a live IPC thread event subscription terminated on the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamCloseReason {
+    Shutdown,
+    ThreadDeleted,
+    LaggedResyncFailed,
+    ChannelClosed,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -703,4 +739,5 @@ pub struct ThreadEvent {
 pub enum StreamMessage {
     Snapshot { snapshot: ThreadSnapshot },
     Event(ThreadEvent),
+    Closed { reason: StreamCloseReason },
 }

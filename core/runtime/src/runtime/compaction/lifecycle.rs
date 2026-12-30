@@ -15,8 +15,10 @@ use crate::{
     support::now_epoch_millis,
 };
 
+use tokio_util::sync::CancellationToken;
+
 use super::{
-    QueuedCompaction, QueuedPostCompactionTurn,
+    PendingCompactionOp, QueuedCompaction, QueuedPostCompactionTurn,
     promotion::{
         finish_promoted_compaction_dispatch, finish_promoted_post_compaction_turn_dispatch,
     },
@@ -89,12 +91,31 @@ impl State {
         );
     }
 
-    /// Cleans up active compaction state after `turn_id` settles and advances any queued
-    /// compaction or post-compaction normal turns.
+    /// Broadcasts `CompactionStateUpdated` whenever `is_starting || is_promoting` flips.
+    pub(in crate::runtime) fn broadcast_compaction_starting_if_changed(
+        &mut self,
+        thread_id: Uuid,
+        was_starting: bool,
+    ) {
+        let is_starting =
+            self.compactions.is_starting(thread_id) || self.compactions.is_promoting(thread_id);
+        if is_starting != was_starting {
+            let _ = self.broadcast_change(
+                thread_id,
+                ThreadChange::CompactionStateUpdated {
+                    starting: is_starting,
+                },
+            );
+        }
+    }
+
+    /// Cleans up active compaction state after `turn_id` settles and advances queued
+    /// compaction, post-compaction, or persistent follow-up work.
     pub(in crate::runtime) fn on_turn_finished_compaction_hooks(
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
+        finished_status: TurnStatus,
     ) {
         if self
             .compactions
@@ -104,16 +125,21 @@ impl State {
         {
             self.compactions.active.remove(&thread_id);
         }
-        self.advance_compaction_or_post_queue(thread_id);
+        self.advance_thread_queues(thread_id, Some(finished_status));
     }
 
-    /// Synchronously reserves `compactions.promoting` and spawns the next queued compaction or
-    /// post-compaction normal turn when `thread_id` is idle.
-    pub(in crate::runtime) fn advance_compaction_or_post_queue(&mut self, thread_id: Uuid) {
+    /// Synchronously advances waiting queued compactions, post-compaction normal turns,
+    /// and persisted follow-ups in priority order when `thread_id` is idle.
+    pub(in crate::runtime) fn advance_thread_queues(
+        &mut self,
+        thread_id: Uuid,
+        finished_status: Option<TurnStatus>,
+    ) {
         let status = self.thread_work_status(thread_id);
         if self.shutting_down
             || self.deleting_threads.contains(&thread_id)
             || status.has_active_work()
+            || status.pending_interaction
         {
             return;
         }
@@ -124,21 +150,72 @@ impl State {
             return;
         }
         if let Some(queued_comp) = self.compactions.queued.remove(&thread_id) {
-            self.compactions.promoting.insert(thread_id);
+            let was_starting =
+                self.compactions.is_starting(thread_id) || self.compactions.is_promoting(thread_id);
+            let cancel = CancellationToken::new();
+            self.compactions.promoting.insert(
+                thread_id,
+                PendingCompactionOp {
+                    cancel: cancel.clone(),
+                },
+            );
+            self.broadcast_compaction_starting_if_changed(thread_id, was_starting);
             let _ = inner.spawn_tracked(finish_promoted_compaction_dispatch(
                 self.weak_inner.clone(),
                 thread_id,
                 queued_comp,
+                cancel,
             ));
             return;
         }
         if let Some(next_turn) = self.compactions.pop_post_compaction_turn(thread_id) {
-            self.compactions.promoting.insert(thread_id);
+            self.compactions.post_compaction_promoting.insert(thread_id);
             let _ = inner.spawn_tracked(finish_promoted_post_compaction_turn_dispatch(
                 self.weak_inner.clone(),
                 thread_id,
                 next_turn,
             ));
+            return;
+        }
+        if let Some(target_id) = self.followups.pending_immediate.remove(&thread_id) {
+            self.followups.promoting.insert(thread_id);
+            let _ = inner.spawn_tracked(crate::runtime::followups::promote_queued_followup(
+                self.weak_inner.clone(),
+                thread_id,
+                Some(target_id),
+                true,
+            ));
+            return;
+        }
+        match finished_status {
+            Some(TurnStatus::Failed) => {
+                if self.followups.has_queued_items(thread_id) {
+                    self.followups.mark_paused_if_non_empty(thread_id);
+                    let _ = inner.spawn_tracked(
+                        crate::runtime::followups::pause_followups_if_non_empty(
+                            self.weak_inner.clone(),
+                            thread_id,
+                            crate::model::FollowupQueuePauseReason::Failed,
+                        ),
+                    );
+                }
+            }
+            Some(TurnStatus::Interrupted) => {
+                if self.followups.has_queued_items(thread_id) {
+                    self.followups.mark_paused_if_non_empty(thread_id);
+                    let _ = inner.spawn_tracked(
+                        crate::runtime::followups::pause_followups_if_non_empty(
+                            self.weak_inner.clone(),
+                            thread_id,
+                            crate::model::FollowupQueuePauseReason::Stopped,
+                        ),
+                    );
+                }
+            }
+            None | Some(TurnStatus::Completed) => {
+                self.try_promote_followup_when_idle(thread_id);
+            }
+            _ => {}
         }
     }
 
@@ -249,6 +326,9 @@ impl State {
         self.compactions.active.remove(&thread_id);
         self.compactions.queued.remove(&thread_id);
         self.compactions.post_compaction_turns.remove(&thread_id);
+        self.compactions
+            .post_compaction_promoting
+            .remove(&thread_id);
         self.compactions.promoting.remove(&thread_id);
     }
 }

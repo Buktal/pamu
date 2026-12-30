@@ -1,48 +1,21 @@
 //! Turn skill reference normalization and off-lock allowlisted `SKILL.md` verification.
 
-use std::{
-    collections::{BTreeSet, HashSet},
-    sync::Arc,
-};
+use std::{collections::BTreeSet, sync::Arc};
 
-use pamu_provider_api::{MAX_TURN_SKILLS, SkillReference};
+use pamu_provider_api::{ResolvedProviderLaunch, SkillReference};
 
 use crate::{
     RuntimeError,
     extensions::{
         DisabledUserSkillsProvider, SkillEntry, SkillScope, apply_disabled_workspace_skills,
-        discover_skills, resolve_verified_skill_path,
+        discover_skills_with_roots, resolve_verified_skill_path_with_roots,
     },
     model::Thread,
+    runtime::commands::extensions::provider_config_roots_for_launch,
     storage::StoreHandle,
 };
 
-/// Sanitizes caller-supplied skill references by trimming, stripping `resolved_path`, deduping, and capping.
-pub(super) fn normalize_and_strip_turn_skills(skills: &mut Vec<SkillReference>) {
-    let mut seen = HashSet::new();
-    let mut cleaned = Vec::with_capacity(skills.len().min(MAX_TURN_SKILLS));
-    for mut skill in skills.drain(..) {
-        let name = skill.name.trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
-        let key = name.to_ascii_lowercase();
-        if !seen.insert(key) {
-            continue;
-        }
-        skill.name = name;
-        skill.path = skill
-            .path
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty());
-        skill.resolved_path = None;
-        cleaned.push(skill);
-        if cleaned.len() >= MAX_TURN_SKILLS {
-            break;
-        }
-    }
-    *skills = cleaned;
-}
+pub(crate) use crate::support::normalize_and_strip_turn_skills;
 
 /// Returns whether a discovered skill entry is invocable and enabled in workspace/global scopes.
 pub(in crate::runtime) fn is_discovered_skill_enabled(
@@ -78,12 +51,13 @@ fn skill_entry_matches(entry: &SkillEntry, skill: &SkillReference, active_provid
 }
 
 /// Resolves and verifies turn skill paths off-lock while dropping disallowed or disabled entries.
-pub(super) async fn resolve_turn_skills_off_lock(
+pub(in crate::runtime) async fn resolve_turn_skills_off_lock(
     store: &StoreHandle,
     disabled_user_skills_provider: &Arc<dyn DisabledUserSkillsProvider>,
     is_local_binding: bool,
     record: &Thread,
-    active_provider: &str,
+    runtime_launch: &ResolvedProviderLaunch,
+    adapter: Option<&dyn pamu_provider_api::ProviderAdapter>,
     skills: &mut Vec<SkillReference>,
 ) -> Result<(), RuntimeError> {
     if skills.is_empty() || !is_local_binding {
@@ -105,14 +79,14 @@ pub(super) async fn resolve_turn_skills_off_lock(
         .map(|name| name.trim().to_ascii_lowercase())
         .filter(|name| !name.is_empty())
         .collect();
-    let provider_owned = active_provider.to_string();
+    let provider_owned = runtime_launch.spec.provider.clone();
+    let config_roots = provider_config_roots_for_launch(runtime_launch, adapter);
     let requested = std::mem::take(skills);
     let resolved = tokio::task::spawn_blocking(move || {
-        let home = pamu_platform::paths::user_home_dir();
-        let mut discovered = discover_skills(
+        let mut discovered = discover_skills_with_roots(
             workspace_id,
             Some(&exec_root),
-            home.as_deref(),
+            &config_roots,
             &[],
             Some(&provider_owned),
         );
@@ -136,9 +110,9 @@ pub(super) async fn resolve_turn_skills_off_lock(
                 }
             }
             skill.resolved_path = skill.path.as_deref().and_then(|raw_path| {
-                resolve_verified_skill_path(
+                resolve_verified_skill_path_with_roots(
                     Some(&exec_root),
-                    home.as_deref(),
+                    &config_roots,
                     raw_path,
                     Some(&provider_owned),
                 )

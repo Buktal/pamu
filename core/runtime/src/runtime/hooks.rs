@@ -609,8 +609,45 @@ pub(crate) struct ThreadCheckpointGuards {
 /// Boxed `Send` future alias used by `CheckpointLifecycleHook` callbacks.
 pub(crate) type CheckpointHookFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// RAII handle keeping a per-thread post-turn checkpoint barrier slot open until async
+/// `capture_after` finishes or is cancelled during delete/shutdown.
+pub(crate) struct PostTurnAfterGuard {
+    cancel: tokio_util::sync::CancellationToken,
+    on_drop: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl PostTurnAfterGuard {
+    /// Creates a new guard carrying `cancel` and an idempotent cleanup closure executed on `Drop`.
+    pub(crate) fn new(
+        cancel: tokio_util::sync::CancellationToken,
+        on_drop: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        Self {
+            cancel,
+            on_drop: Some(Box::new(on_drop)),
+        }
+    }
+
+    /// Returns the cancellation token linked to this post-turn capture slot.
+    pub(crate) fn cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        self.cancel.clone()
+    }
+}
+
+impl Drop for PostTurnAfterGuard {
+    /// Removes the barrier slot and wakes any waiting `capture_before`, restore, or shutdown task.
+    fn drop(&mut self) {
+        if let Some(on_drop) = self.on_drop.take() {
+            on_drop();
+        }
+    }
+}
+
 /// Weak runtime-internal seam wiring `AgentRuntime` turn boundaries and deletions into `CheckpointService`.
 pub(crate) trait CheckpointLifecycleHook: Send + Sync {
+    /// Synchronously registers an in-flight post-turn `after` barrier slot for `thread_id`.
+    fn begin_post_turn_after(&self, thread_id: Uuid, turn_id: Uuid) -> PostTurnAfterGuard;
+
     /// Captures the pre-turn `before` baseline snapshot within the configured 5-second budget.
     fn capture_before(
         &self,

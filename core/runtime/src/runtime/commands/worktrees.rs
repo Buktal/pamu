@@ -215,18 +215,29 @@ impl AgentRuntime {
             })
             .await?;
 
-        let detached_list = {
+        let (detached_list, seq_updates) = {
             let mut state = self.inner.state.lock().await;
             let mut detached_list = Vec::with_capacity(updated_threads.len());
+            let mut seq_updates = Vec::with_capacity(updated_threads.len());
             for updated in &updated_threads {
-                self.publish_thread_metadata_locked(&mut state, updated);
+                seq_updates.push((
+                    updated.id,
+                    self.publish_thread_metadata_locked(&mut state, updated),
+                ));
                 detached_list.push(state.detach_connection(updated.id));
             }
             for guard in &mut reconfig_guards {
                 guard.release_locked(&mut state);
             }
-            detached_list
+            (detached_list, seq_updates)
         };
+        for (id, next_seq) in seq_updates {
+            let _ = self
+                .inner
+                .store
+                .advance_thread_seq_coalesced(id, next_seq)
+                .await;
+        }
 
         let now_ms = now_epoch_millis();
         for detached in detached_list {
@@ -356,13 +367,18 @@ impl AgentRuntime {
             .store
             .write(move |store| store.update_thread_worktree(thread_id, &exec_owned, None, None, 0))
             .await?;
-        let detached = {
+        let (detached, next_seq) = {
             let mut state = self.inner.state.lock().await;
-            self.publish_thread_metadata_locked(&mut state, &updated);
+            let next_seq = self.publish_thread_metadata_locked(&mut state, &updated);
             let detached = state.detach_connection(thread_id);
             reconfig_guard.release_locked(&mut state);
-            detached
+            (detached, next_seq)
         };
+        let _ = self
+            .inner
+            .store
+            .advance_thread_seq_coalesced(thread_id, next_seq)
+            .await;
         detached
             .settle_and_teardown(&self.inner, now_epoch_millis(), false)
             .await;

@@ -2,7 +2,7 @@
 //! `State` for manual and mid-turn context compaction orchestration.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     sync::Arc,
     time::Duration,
 };
@@ -11,6 +11,7 @@ use pamu_provider_api::{
     CompactionTrigger, ProviderAdapter, ResolvedProviderLaunch, SessionMcpPolicy, TurnInput,
 };
 use tokio::task::AbortHandle;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
@@ -85,25 +86,36 @@ pub(in crate::runtime) struct QueuedPostCompactionTurn {
     pub input: TurnInput,
 }
 
+/// Cancellable reservation metadata stored in `CompactionRegistry::starting` and `promoting`.
+pub(in crate::runtime) struct PendingCompactionOp {
+    pub cancel: CancellationToken,
+}
+
 /// Per-thread compaction registry owned by `State`.
 #[derive(Default)]
 pub(in crate::runtime) struct CompactionRegistry {
     pub active: HashMap<Uuid, ActiveCompaction>,
     pub queued: HashMap<Uuid, QueuedCompaction>,
     pub post_compaction_turns: HashMap<Uuid, VecDeque<QueuedPostCompactionTurn>>,
-    pub promoting: HashSet<Uuid>,
-    pub starting: HashSet<Uuid>,
+    pub post_compaction_promoting: std::collections::HashSet<Uuid>,
+    pub promoting: HashMap<Uuid, PendingCompactionOp>,
+    pub starting: HashMap<Uuid, PendingCompactionOp>,
 }
 
 impl CompactionRegistry {
     /// Returns whether `thread_id` has an in-flight `compact_thread` startup reservation.
     pub(in crate::runtime) fn is_starting(&self, thread_id: Uuid) -> bool {
-        self.starting.contains(&thread_id)
+        self.starting.contains_key(&thread_id)
     }
 
-    /// Returns whether `thread_id` is currently inside an off-lock compaction or post-compaction promotion task.
+    /// Returns whether `thread_id` is currently inside an off-lock compaction promotion task.
     pub(in crate::runtime) fn is_promoting(&self, thread_id: Uuid) -> bool {
-        self.promoting.contains(&thread_id)
+        self.promoting.contains_key(&thread_id)
+    }
+
+    /// Returns whether `thread_id` is currently promoting a queued normal post-compaction turn.
+    pub(in crate::runtime) fn is_post_compaction_promoting(&self, thread_id: Uuid) -> bool {
+        self.post_compaction_promoting.contains(&thread_id)
     }
 
     /// Returns whether `thread_id` has one or more queued post-compaction normal turns.

@@ -7,7 +7,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use crate::{
     attachments::AttachmentService,
     checkpoints::{CheckpointPolicy, CheckpointService},
-    git::{GitBinaryPolicy, GitService, cli::GitCli},
+    git::{GitBinaryPolicy, GitService, cli::GitCli, locks::GitLockCoordinator},
     git_delivery::{ActiveGitDeliveryRegistry, GitPushBounds},
     model::ExitBlockerSource,
     pull_requests::{PullRequestProvider, PullRequestService},
@@ -119,6 +119,7 @@ pub(super) fn assemble_runtime_services(
     let workspace_roots = runtime.workspace_roots();
     let removal_gate = runtime.worktree_removal_gate();
     let shared_git_cli = Arc::new(GitCli::new(options.git_binary));
+    let shared_git_locks = Arc::new(GitLockCoordinator::default());
 
     let delivery_registry = Arc::new(ActiveGitDeliveryRegistry::default());
     let terminals = TerminalManager::with_removal_gate(
@@ -132,6 +133,7 @@ pub(super) fn assemble_runtime_services(
         Arc::clone(&removal_gate),
         Arc::clone(&delivery_registry),
         GitPushBounds::default(),
+        Arc::clone(&shared_git_locks),
     );
     let pull_requests =
         PullRequestService::new(runtime.clone(), git.clone(), pull_request_provider);
@@ -143,6 +145,7 @@ pub(super) fn assemble_runtime_services(
     let checkpoints = CheckpointService::new(
         options.checkpoint,
         Arc::clone(&shared_git_cli),
+        Arc::clone(&shared_git_locks),
         runtime.clone(),
         Arc::clone(&removal_gate),
     );
@@ -155,6 +158,7 @@ pub(super) fn assemble_runtime_services(
     let worktrees = ManagedWorktreeService::with_shared_dependencies(
         options.worktree,
         Arc::clone(&shared_git_cli),
+        Arc::clone(&shared_git_locks),
         runtime.clone(),
         terminals.clone(),
         removal_gate,

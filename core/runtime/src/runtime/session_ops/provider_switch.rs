@@ -459,20 +459,20 @@ impl AgentRuntime {
         .await?;
         updated_thread.instance_deleted = false;
 
-        let detached = {
+        let (detached, next_seq) = {
             let mut state = self.inner.state.lock().await;
             let detached = state.detach_connection(thread_id);
             state.cache_thread_meta(&updated_thread);
             stage_pending_handoff(&mut state, plan, &updated_thread, handoff_id, now_ms);
             let next_seq = broadcast_provider_switch_updates(&mut state, &updated_thread);
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
             reconfig_guard.release_locked(&mut state);
-            detached
+            (detached, next_seq)
         };
+        let _ = self
+            .inner
+            .store
+            .advance_thread_seq_coalesced(thread_id, next_seq)
+            .await;
         detached
             .settle_and_teardown(&self.inner, now_ms, true)
             .await;

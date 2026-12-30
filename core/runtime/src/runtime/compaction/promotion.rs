@@ -20,6 +20,8 @@ use crate::{
     turn::live::LiveTurnState,
 };
 
+use tokio_util::sync::CancellationToken;
+
 use super::{CompactionDispatchContext, QueuedCompaction, QueuedPostCompactionTurn};
 
 /// Resolves an unarchived, non-deleting thread record for background promotion tasks.
@@ -42,12 +44,47 @@ struct PromotedCompactionStoreState {
     persisted_turn: Option<Turn>,
 }
 
+/// Resolves session MCP servers and workspace trust off-lock for a promotable compaction turn.
+async fn resolve_promoted_compaction_mcps(
+    inner: &RuntimeInner,
+    record: Option<&Thread>,
+    resolved: Option<&Result<ResolvedProviderLaunch, crate::RuntimeError>>,
+) -> (
+    crate::extensions::PreparedSessionMcps,
+    pamu_provider_api::SessionMcpPolicy,
+) {
+    match (record, resolved) {
+        (Some(rec), Some(Ok(_))) => {
+            let mut mcps = inner.extensions.prepare_session_mcp_servers(rec).await;
+            let servers = std::mem::take(&mut mcps.servers);
+            let fingerprint = std::mem::take(&mut mcps.fingerprint);
+            let enabled_user_names = std::mem::take(&mut mcps.enabled_user_names);
+            let trust = inner
+                .extensions
+                .resolve_session_mcp_policy(
+                    rec.workspace_id,
+                    rec.execution_root().to_path_buf(),
+                    servers,
+                    fingerprint,
+                    enabled_user_names,
+                )
+                .await;
+            (mcps, trust)
+        }
+        _ => (
+            crate::extensions::PreparedSessionMcps::default(),
+            pamu_provider_api::SessionMcpPolicy::default(),
+        ),
+    }
+}
+
 /// Promotes a queued compaction turn after the preceding normal turn settles, resolving provider
 /// settings, MCPs, workspace trust, and SQLite preconditions strictly outside `Mutex<State>`.
 pub(super) async fn finish_promoted_compaction_dispatch(
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
     queued: QueuedCompaction,
+    cancel: CancellationToken,
 ) {
     let mut promotion_guard = ThreadSlotGuard::compaction_promotion(weak_inner.clone(), thread_id);
     let Some(inner) = weak_inner.upgrade() else {
@@ -55,6 +92,19 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         return;
     };
     let _ = inner.ensure_thread_seq(thread_id).await;
+    if cancel.is_cancelled() {
+        let persist = {
+            let mut state = inner.state.lock().await;
+            state.compactions.promoting.remove(&thread_id);
+            promotion_guard.disarm();
+            state.broadcast_compaction_starting_if_changed(thread_id, true);
+            state.settle_queued_compaction_cancelled(thread_id, queued, None);
+            state.advance_thread_queues(thread_id, None);
+            state.take_persist_batch()
+        };
+        let _ = persist.finish(&inner).await;
+        return;
+    }
     let record = load_promotable_thread(&inner, thread_id).await;
     let raw_resolved = record
         .as_ref()
@@ -66,27 +116,8 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         },
         (_, other) => (None, other),
     };
-    let (prepared_mcps, workspace_trust) = match (&record, &resolved) {
-        (Some(rec), Some(Ok(_))) => {
-            let mut mcps = inner.extensions.prepare_session_mcp_servers(rec).await;
-            let servers = std::mem::take(&mut mcps.servers);
-            let fingerprint = std::mem::take(&mut mcps.fingerprint);
-            let trust = inner
-                .extensions
-                .resolve_session_mcp_policy(
-                    rec.workspace_id,
-                    rec.execution_root().to_path_buf(),
-                    servers,
-                    fingerprint,
-                )
-                .await;
-            (mcps, trust)
-        }
-        _ => (
-            crate::extensions::PreparedSessionMcps::default(),
-            pamu_provider_api::SessionMcpPolicy::default(),
-        ),
-    };
+    let (prepared_mcps, workspace_trust) =
+        resolve_promoted_compaction_mcps(&inner, record.as_ref(), resolved.as_ref()).await;
     let queued_turn_id = queued.turn_id;
     let store_state = inner
         .store
@@ -105,10 +136,15 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         let mut state = inner.state.lock().await;
         state.compactions.promoting.remove(&thread_id);
         promotion_guard.disarm();
+        state.broadcast_compaction_starting_if_changed(thread_id, true);
         if state.deleting_threads.contains(&thread_id) {
             return;
         }
-        if state.shutting_down {
+        if cancel.is_cancelled() {
+            state.settle_queued_compaction_cancelled(thread_id, queued, None);
+            state.advance_thread_queues(thread_id, None);
+            state.take_persist_batch()
+        } else if state.shutting_down {
             state.settle_queued_compaction_cancelled(
                 thread_id,
                 queued,
@@ -163,14 +199,14 @@ fn dispatch_promoted_compaction_locked(
     } = inputs;
     let Some(record) = record else {
         state.settle_queued_compaction_cancelled(thread_id, queued, None);
-        state.advance_compaction_or_post_queue(thread_id);
+        state.advance_thread_queues(thread_id, None);
         return;
     };
     let runtime_launch = match resolved {
         Some(Ok(launch)) => launch,
         Some(Err(error)) => {
             state.settle_queued_compaction_cancelled(thread_id, queued, Some(error.to_string()));
-            state.advance_compaction_or_post_queue(thread_id);
+            state.advance_thread_queues(thread_id, None);
             return;
         }
         None => unreachable!("record was validated above"),
@@ -181,7 +217,7 @@ fn dispatch_promoted_compaction_locked(
         .cloned()
     else {
         state.settle_queued_compaction_cancelled(thread_id, queued, Some("Provider 不可用".into()));
-        state.advance_compaction_or_post_queue(thread_id);
+        state.advance_thread_queues(thread_id, None);
         return;
     };
     let Some(PromotedCompactionStoreState {
@@ -189,7 +225,7 @@ fn dispatch_promoted_compaction_locked(
         persisted_turn: Some(mut persisted_turn),
     }) = store_state
     else {
-        state.advance_compaction_or_post_queue(thread_id);
+        state.advance_thread_queues(thread_id, None);
         return;
     };
     if completed_turns == 0 {
@@ -198,7 +234,7 @@ fn dispatch_promoted_compaction_locked(
             queued,
             Some("没有可压缩的已完成对话历史".into()),
         );
-        state.advance_compaction_or_post_queue(thread_id);
+        state.advance_thread_queues(thread_id, None);
         return;
     }
 
@@ -263,7 +299,7 @@ fn fail_promoted_post_compaction_turn(
             completed_at: Some(now_epoch_millis()),
         },
     );
-    state.advance_compaction_or_post_queue(thread_id);
+    state.advance_thread_queues(thread_id, None);
 }
 
 /// Promotes a normal user turn queued behind a completed compaction turn and delegates
@@ -273,7 +309,8 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     thread_id: Uuid,
     next: QueuedPostCompactionTurn,
 ) {
-    let mut promotion_guard = ThreadSlotGuard::compaction_promotion(weak_inner.clone(), thread_id);
+    let mut promotion_guard =
+        ThreadSlotGuard::post_compaction_promotion(weak_inner.clone(), thread_id);
     let Some(inner) = weak_inner.upgrade() else {
         promotion_guard.disarm();
         return;
@@ -282,7 +319,10 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     let Some(record) = load_promotable_thread(&inner, thread_id).await else {
         let persist = {
             let mut state = inner.state.lock().await;
-            state.compactions.promoting.remove(&thread_id);
+            state
+                .compactions
+                .post_compaction_promoting
+                .remove(&thread_id);
             promotion_guard.disarm();
             let now_ms = now_epoch_millis();
             state.set_status(
@@ -295,7 +335,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
                     completed_at: Some(now_ms),
                 },
             );
-            state.advance_compaction_or_post_queue(thread_id);
+            state.advance_thread_queues(thread_id, None);
             state.take_persist_batch()
         };
         let _ = persist.finish(&inner).await;
@@ -321,7 +361,10 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     let next_turn_id = next.turn_id;
     let (ready_launch, pre_dispatch_guard, persist) = {
         let mut state = inner.state.lock().await;
-        state.compactions.promoting.remove(&thread_id);
+        state
+            .compactions
+            .post_compaction_promoting
+            .remove(&thread_id);
         promotion_guard.disarm();
         let ready = stage_promoted_post_compaction_turn(
             &mut state,
@@ -403,7 +446,7 @@ pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
         return None;
     }
     let Some(persisted_turn) = persisted_turn else {
-        state.advance_compaction_or_post_queue(thread_id);
+        state.advance_thread_queues(thread_id, None);
         return None;
     };
     let runtime_launch = match resolved {

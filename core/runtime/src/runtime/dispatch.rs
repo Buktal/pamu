@@ -315,14 +315,16 @@ impl State {
         ConnectionEventOutcome::Handled(deferred)
     }
 
-    /// Processes one incoming provider event for the active turn of the matching connection generation.
-    pub(super) fn receive(
+    /// Processes one incoming provider event for the active turn of the matching connection
+    /// generation, passing `after_checkpoint_scheduled` to terminal `TurnFinished` settlement.
+    pub(super) fn receive_with_checkpoint_mode(
         &mut self,
         weak_inner: &Weak<RuntimeInner>,
         streaming: StreamingConfig,
         thread_id: Uuid,
         generation: Uuid,
         event: ProviderEvent,
+        after_checkpoint_scheduled: bool,
     ) -> DeferredReceiveAction {
         if self
             .connections
@@ -368,7 +370,13 @@ impl State {
                     | ProviderEvent::CompactionFailed { .. } => {
                         self.receive_compaction_event(thread_id, turn, other, now_ms)
                     }
-                    rest => self.receive_turn_lifecycle_event(thread_id, turn, rest, now_ms),
+                    rest => self.receive_turn_lifecycle_event(
+                        thread_id,
+                        turn,
+                        rest,
+                        now_ms,
+                        after_checkpoint_scheduled,
+                    ),
                 }
                 DeferredReceiveAction::None
             }
@@ -526,6 +534,7 @@ impl State {
         turn: ActiveTurn,
         event: ProviderEvent,
         now_ms: i64,
+        after_checkpoint_scheduled: bool,
     ) {
         match event {
             ProviderEvent::SessionBound {
@@ -582,7 +591,14 @@ impl State {
                     } else {
                         error
                     };
-                self.finish(thread_id, turn_id, status, resolved_error, failure);
+                self.finish_with_checkpoint_mode(
+                    thread_id,
+                    turn_id,
+                    status,
+                    resolved_error,
+                    failure,
+                    after_checkpoint_scheduled,
+                );
             }
             _ => {}
         }
@@ -684,9 +700,30 @@ impl State {
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
+        status: TurnStatus,
+        error: Option<String>,
+        provider_failure: Option<ProviderFailure>,
+    ) {
+        self.finish_with_checkpoint_mode(
+            thread_id,
+            turn_id,
+            status,
+            error,
+            provider_failure,
+            false,
+        );
+    }
+
+    /// Variant of `finish` that suppresses orphaned `before`-ref cleanup when an async
+    /// post-turn `after` checkpoint capture has already been registered on the barrier.
+    pub(super) fn finish_with_checkpoint_mode(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
         mut status: TurnStatus,
         mut error: Option<String>,
         provider_failure: Option<ProviderFailure>,
+        after_checkpoint_scheduled: bool,
     ) {
         let now_ms = now_epoch_millis();
 
@@ -744,9 +781,11 @@ impl State {
             is_compaction_turn,
             now_ms,
         );
-        self.on_turn_finished_compaction_hooks(thread_id, turn_id);
+        self.on_turn_finished_compaction_hooks(thread_id, turn_id, status);
 
-        // Clean up any orphaned `capturing` baseline ref off-lock.
-        self.spawn_orphaned_before_checkpoint_cleanup(thread_id, turn_id);
+        // Clean up any orphaned `capturing` baseline ref only when no async `after` capture owns it.
+        if !after_checkpoint_scheduled {
+            self.spawn_orphaned_before_checkpoint_cleanup(thread_id, turn_id);
+        }
     }
 }

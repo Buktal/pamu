@@ -1,6 +1,7 @@
 //! Single-source thread occupancy truth table (`ThreadWorkStatus`), tracked Tokio handle
 //! resolution on `RuntimeInner`, and unified RAII slot cleanup guard (`ThreadSlotGuard`) for
-//! `starting_send_turns`, `compactions.starting`, and `compactions.promoting`.
+//! `starting_send_turns`, `compactions.starting`, `compactions.promoting`, `followups.promoting`,
+//! `post_compaction_promoting`, and `reconfiguring_threads`.
 
 use std::{collections::HashSet, future::Future, sync::Weak};
 
@@ -105,6 +106,8 @@ pub(in crate::runtime) struct ThreadWorkStatus {
     pub compaction_queued: bool,
     pub compaction_promoting: bool,
     pub post_compaction_queued: bool,
+    pub post_compaction_promoting: bool,
+    pub followup_promoting: bool,
     pub pending_interaction: bool,
     pub active_subagents: bool,
 }
@@ -120,6 +123,8 @@ impl ThreadWorkStatus {
             || self.compaction_active
             || self.compaction_starting
             || self.compaction_promoting
+            || self.post_compaction_promoting
+            || self.followup_promoting
     }
 
     /// Returns whether the thread has any queued compaction or post-compaction work.
@@ -142,19 +147,38 @@ impl ThreadWorkStatus {
             || self.reconfiguring
             || self.compaction_promoting
             || self.post_compaction_queued
+            || self.post_compaction_promoting
+            || self.followup_promoting
     }
 
-    /// Returns whether any work other than the caller's own `starting_send_turns` reservation exists.
-    pub(in crate::runtime) fn has_other_work_excluding_send_starting(self) -> bool {
+    /// Returns whether any work other than the optionally excluded self-reservation exists.
+    fn has_other_work_excluding(
+        self,
+        exclude_send_starting: bool,
+        exclude_followup_promoting: bool,
+    ) -> bool {
         self.connection_turn
             || self.live_active_turn
             || self.pre_dispatch
+            || (!exclude_send_starting && self.starting_send)
             || self.reconfiguring
             || self.compaction_active
             || self.compaction_starting
             || self.compaction_queued
             || self.compaction_promoting
             || self.post_compaction_queued
+            || self.post_compaction_promoting
+            || (!exclude_followup_promoting && self.followup_promoting)
+    }
+
+    /// Returns whether any work other than the caller's own `starting_send_turns` reservation exists.
+    pub(in crate::runtime) fn has_other_work_excluding_send_starting(self) -> bool {
+        self.has_other_work_excluding(true, false)
+    }
+
+    /// Returns whether any work other than the caller's own `followups.promoting` reservation exists.
+    pub(in crate::runtime) fn has_other_work_excluding_followup_promotion(self) -> bool {
+        self.has_other_work_excluding(false, true)
     }
 
     /// Returns whether any active work, queued work, open interaction, or active subagent blocks
@@ -183,6 +207,8 @@ impl State {
             compaction_queued: self.compactions.has_queued(thread_id),
             compaction_promoting: self.compactions.is_promoting(thread_id),
             post_compaction_queued: self.compactions.has_post_compaction_turns(thread_id),
+            post_compaction_promoting: self.compactions.is_post_compaction_promoting(thread_id),
+            followup_promoting: self.followups.promoting.contains(&thread_id),
             pending_interaction: conn.is_some_and(|c| !c.requests.is_empty()),
             active_subagents: self.has_active_subagents(thread_id),
         }
@@ -198,9 +224,11 @@ impl State {
         ids.extend(self.reconfiguring_threads.iter().copied());
         ids.extend(self.compactions.active.keys().copied());
         ids.extend(self.compactions.queued.keys().copied());
-        ids.extend(self.compactions.starting.iter().copied());
-        ids.extend(self.compactions.promoting.iter().copied());
+        ids.extend(self.compactions.starting.keys().copied());
+        ids.extend(self.compactions.promoting.keys().copied());
         ids.extend(self.compactions.post_compaction_turns.keys().copied());
+        ids.extend(self.compactions.post_compaction_promoting.iter().copied());
+        ids.extend(self.followups.promoting.iter().copied());
         ids
     }
 
@@ -264,41 +292,57 @@ impl super::AgentRuntime {
 
 /// Identifies which per-thread reservation slot a `ThreadSlotGuard` owns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ThreadSlotKind {
+pub(in crate::runtime) enum ThreadSlotKind {
     StartingSend,
     StartingCompaction,
     CompactionPromotion,
+    PostCompactionPromotion,
+    FollowupPromotion,
     Reconfiguring,
 }
 
 /// Removes `thread_id` from the reserved slot and immediately advances any waiting compaction or
 /// post-compaction queue so cancelled reservations can never strand follow-up work.
 fn clear_slot_and_advance(state: &mut State, kind: ThreadSlotKind, thread_id: Uuid) {
+    let was_compaction_starting =
+        state.compactions.is_starting(thread_id) || state.compactions.is_promoting(thread_id);
     match kind {
         ThreadSlotKind::StartingSend => {
             state.starting_send_turns.remove(&thread_id);
         }
         ThreadSlotKind::StartingCompaction => {
             state.compactions.starting.remove(&thread_id);
+            state.broadcast_compaction_starting_if_changed(thread_id, was_compaction_starting);
         }
         ThreadSlotKind::CompactionPromotion => {
             state.compactions.promoting.remove(&thread_id);
+            state.broadcast_compaction_starting_if_changed(thread_id, was_compaction_starting);
+        }
+        ThreadSlotKind::PostCompactionPromotion => {
+            state
+                .compactions
+                .post_compaction_promoting
+                .remove(&thread_id);
+        }
+        ThreadSlotKind::FollowupPromotion => {
+            state.followups.promoting.remove(&thread_id);
         }
         ThreadSlotKind::Reconfiguring => {
             state.reconfiguring_threads.remove(&thread_id);
         }
     }
-    state.advance_compaction_or_post_queue(thread_id);
+    state.advance_thread_queues(thread_id, None);
 }
 
 /// Cancellation-safe RAII guard releasing a single thread reservation slot (`starting_send_turns`,
-/// `compactions.starting`, `compactions.promoting`, or `reconfiguring_threads`), rolling back any
-/// tracked unstarted SQLite turn row, and advancing queued continuations on early exit or drop.
+/// `compactions.starting`, `compactions.promoting`, `followups.promoting`, `post_compaction_promoting`,
+/// or `reconfiguring_threads`), rolling back any tracked unstarted SQLite turn row, and advancing queued continuations on early exit or drop.
 pub(in crate::runtime) struct ThreadSlotGuard {
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
     kind: ThreadSlotKind,
     persisted_turn_id: Option<Uuid>,
+    persisted_followup_rollback: Option<crate::model::QueuedFollowupItem>,
     armed: bool,
 }
 
@@ -327,6 +371,26 @@ impl ThreadSlotGuard {
         Self::new(weak_inner, thread_id, ThreadSlotKind::CompactionPromotion)
     }
 
+    /// Arms a `compactions.post_compaction_promoting` reservation guard for `thread_id`.
+    pub(in crate::runtime) fn post_compaction_promotion(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+    ) -> Self {
+        Self::new(
+            weak_inner,
+            thread_id,
+            ThreadSlotKind::PostCompactionPromotion,
+        )
+    }
+
+    /// Arms a `followups.promoting` reservation guard for `thread_id`.
+    pub(in crate::runtime) fn followup_promotion(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+    ) -> Self {
+        Self::new(weak_inner, thread_id, ThreadSlotKind::FollowupPromotion)
+    }
+
     /// Arms a `reconfiguring_threads` reservation guard for `thread_id`.
     pub(in crate::runtime) fn reconfiguring(
         weak_inner: Weak<RuntimeInner>,
@@ -352,6 +416,7 @@ impl ThreadSlotGuard {
             thread_id,
             kind,
             persisted_turn_id: None,
+            persisted_followup_rollback: None,
             armed: true,
         }
     }
@@ -359,17 +424,131 @@ impl ThreadSlotGuard {
     /// Records a durably inserted unstarted turn row for detached rollback on drop.
     pub(in crate::runtime) fn mark_turn_persisted(&mut self, turn_id: Uuid) {
         self.persisted_turn_id = Some(turn_id);
+        self.persisted_followup_rollback = None;
+    }
+
+    /// Records a durably promoted follow-up turn for atomic FIFO-head rollback on drop.
+    pub(in crate::runtime) fn mark_followup_turn_persisted(
+        &mut self,
+        turn_id: Uuid,
+        item: crate::model::QueuedFollowupItem,
+    ) {
+        self.persisted_turn_id = Some(turn_id);
+        self.persisted_followup_rollback = Some(item);
     }
 
     /// Clears the tracked persisted turn once rolled back or published into live state.
     pub(in crate::runtime) fn clear_turn_persisted(&mut self) {
         self.persisted_turn_id = None;
+        self.persisted_followup_rollback = None;
     }
 
     /// Disarms the guard after the owning task explicitly clears its reservation under `State` lock.
     pub(in crate::runtime) fn disarm(&mut self) {
         self.armed = false;
     }
+}
+
+/// Rolls back an unstarted follow-up turn, broadcasts the restored FIFO queue, persists seq,
+/// and only then releases `clear_kind` and advances queued work.
+pub(in crate::runtime) async fn finish_unstarted_followup_rollback(
+    inner: &std::sync::Arc<RuntimeInner>,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    item: crate::model::QueuedFollowupItem,
+    restore_followup: bool,
+    clear_kind: Option<ThreadSlotKind>,
+) {
+    let outcome = inner
+        .store
+        .write(move |store| {
+            store.rollback_unstarted_followup_turn(thread_id, turn_id, &item, restore_followup)
+        })
+        .await;
+    let seq_to_persist = {
+        let mut state = inner.state.lock().await;
+        match outcome {
+            Ok(Some((items, pause_reason))) if !state.deleting_threads.contains(&thread_id) => {
+                Some(state.broadcast_followup_queue(thread_id, items, pause_reason))
+            }
+            Ok(_) => None,
+            Err(err) => {
+                log::warn!(
+                    target: "pamu::storage",
+                    "rollback cancelled follow-up turn failed: {err}"
+                );
+                None
+            }
+        }
+    };
+    if let Some(seq) = seq_to_persist {
+        let _ = inner
+            .store
+            .advance_thread_seq_coalesced(thread_id, seq)
+            .await;
+    }
+    if let Some(slot_kind) = clear_kind {
+        let mut state = inner.state.lock().await;
+        clear_slot_and_advance(&mut state, slot_kind, thread_id);
+    }
+}
+
+/// Dispatches rollback for a cancelled unstarted turn, holding `kind` until SQLite rollback completes.
+fn spawn_turn_rollback_and_release(
+    inner: &std::sync::Arc<RuntimeInner>,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    followup_item: Option<crate::model::QueuedFollowupItem>,
+    kind: ThreadSlotKind,
+) {
+    let inner_for_rollback = std::sync::Arc::clone(inner);
+    if let Some(handle) = inner.resolve_tokio_handle() {
+        inner.task_tracker.spawn_on(
+            async move {
+                if let Some(item) = followup_item {
+                    finish_unstarted_followup_rollback(
+                        &inner_for_rollback,
+                        thread_id,
+                        turn_id,
+                        item,
+                        true,
+                        Some(kind),
+                    )
+                    .await;
+                } else {
+                    if let Err(err) = inner_for_rollback
+                        .store
+                        .write(move |store| store.delete_unstarted_turn(thread_id, turn_id))
+                        .await
+                    {
+                        log::warn!(
+                            target: "pamu::storage",
+                            "rollback cancelled unstarted turn failed: {err}"
+                        );
+                    }
+                    let mut state = inner_for_rollback.state.lock().await;
+                    clear_slot_and_advance(&mut state, kind, thread_id);
+                }
+            },
+            &handle,
+        );
+        return;
+    }
+    if let Some(item) = followup_item {
+        inner
+            .store
+            .write_blocking("rollback cancelled follow-up turn", move |store| {
+                let _ = store.rollback_unstarted_followup_turn(thread_id, turn_id, &item, true)?;
+                Ok(())
+            });
+    } else {
+        inner
+            .store
+            .write_blocking("rollback cancelled unstarted turn", move |store| {
+                store.delete_unstarted_turn(thread_id, turn_id)
+            });
+    }
+    inner.run_drop_state_cleanup(move |state| clear_slot_and_advance(state, kind, thread_id));
 }
 
 impl Drop for ThreadSlotGuard {
@@ -384,11 +563,9 @@ impl Drop for ThreadSlotGuard {
         let thread_id = self.thread_id;
         let kind = self.kind;
         if let Some(turn_id) = self.persisted_turn_id.take() {
-            inner
-                .store
-                .enqueue_write_detached("rollback cancelled unstarted turn", move |store| {
-                    store.delete_unstarted_turn(thread_id, turn_id)
-                });
+            let followup_item = self.persisted_followup_rollback.take();
+            spawn_turn_rollback_and_release(&inner, thread_id, turn_id, followup_item, kind);
+            return;
         }
         inner.run_drop_state_cleanup(move |state| clear_slot_and_advance(state, kind, thread_id));
     }
