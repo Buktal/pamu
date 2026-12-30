@@ -1,0 +1,299 @@
+/**
+ * Component SSR & batch-submission tests for inline diff line comments:
+ * verifies inline editor/card/review-bar rendering, GitChangeList comment badge,
+ * active-thread submit (success clears / failure preserves / read-only blocks), and
+ * Home-view queueing into `homeQuoteScope(workspaceId)`.
+ */
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { GitChangeEntry, Thread } from "@pamu/contracts";
+import type { TFunction } from "i18next";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  DiffLineCommentCard,
+  DiffLineCommentEditor,
+  DiffReviewBar,
+} from "@/components/code-view";
+import { submitDiffReviewComments } from "@/features/shell/useDiffReviewSubmission";
+import type { SubmitComposerTurnParams } from "@/features/threads/submission/turnSubmission";
+import { GitChangeList } from "@/features/workspace/changes/GitChangeList";
+import type { DiffLineComment } from "@/lib/diff-comments";
+import type { ExecutionRootContext } from "@/lib/executionRoot";
+import {
+  homeQuoteScope,
+  useDiffCommentStore,
+  useNavigationStore,
+  useSelectionQuoteStore,
+} from "@/state";
+
+const ROOT: ExecutionRootContext = {
+  workspaceId: "ws-1",
+  workspaceName: "pamu",
+  workspacePath: "/tmp/pamu",
+  worktreePath: null,
+  executionPath: "/tmp/pamu",
+  rootKey: "ws-1::root",
+  executionRootKey: "ws-1::root",
+  isWorktree: false,
+  workspaceAvailable: true,
+  available: true,
+  isGitRepo: true,
+  gitBranch: "main",
+};
+
+const ACTIVE_THREAD: Thread = {
+  id: "thread-1",
+  workspaceId: "ws-1",
+  workspace: "/tmp/pamu",
+  worktreePath: null,
+  worktreeBranch: null,
+  executionRootAvailable: true,
+  provider: {
+    provider: "codex",
+    executablePath: null,
+    serverUrl: null,
+  },
+  instanceId: "inst-1",
+  instanceDisplayName: "Codex",
+  instanceAccentColor: null,
+  instanceDeleted: false,
+  title: "Review PR",
+  isTitleLocked: false,
+  nativeSessionId: null,
+  forkedFromThreadId: null,
+  forkedFromTurnId: null,
+  forkedFromTurnOrdinal: null,
+  importSourceProviderId: null,
+  isImportHistoryTruncated: false,
+  importedAt: null,
+  contextUsage: null,
+  isContextUsagePending: false,
+  permissionMode: "auto_edit",
+  modelId: "gpt-5",
+  reasoningEffort: "medium",
+  pinnedAt: null,
+  archivedAt: null,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+const mockT = ((key: string, opts?: Record<string, unknown>) =>
+  opts?.count !== undefined
+    ? `${key}:${opts.count}`
+    : key) as unknown as TFunction;
+
+describe("diffLineComments widgets and batch submission", () => {
+  beforeEach(() => {
+    useDiffCommentStore.getState().reset();
+    useSelectionQuoteStore.getState().reset();
+  });
+
+  test("renders inline comment editor, active/outdated cards, and sticky review bar", () => {
+    const editorHtml = renderToStaticMarkup(
+      createElement(DiffLineCommentEditor, {
+        filePath: "src/app.ts",
+        range: { side: "additions", startLine: 10, endLine: 14 },
+        onSave: () => true,
+        onCancel: () => {},
+      }),
+    );
+    expect(editorHtml).toContain('data-testid="diff-comment-editor"');
+    expect(editorHtml).toContain("+L10-L14");
+    expect(editorHtml).toContain('data-testid="diff-comment-save"');
+    expect(editorHtml).toContain('data-testid="diff-comment-cancel"');
+
+    const outdatedComment: DiffLineComment = {
+      id: "c-outdated",
+      rootKey: ROOT.rootKey,
+      filePath: "src/app.ts",
+      side: "deletions",
+      startLine: 5,
+      endLine: 5,
+      codeExcerpt: "oldLine();",
+      body: "Verify backward compatibility",
+      outdated: true,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const cardHtml = renderToStaticMarkup(
+      createElement(DiffLineCommentCard, {
+        comment: outdatedComment,
+        onEdit: () => {},
+        onDelete: () => {},
+      }),
+    );
+    expect(cardHtml).toContain('data-testid="diff-comment-card-c-outdated"');
+    expect(cardHtml).toContain("-L5");
+    expect(cardHtml).toContain("Verify backward compatibility");
+    expect(cardHtml).toContain('data-testid="diff-comment-edit-c-outdated"');
+    expect(cardHtml).toContain('data-testid="diff-comment-delete-c-outdated"');
+
+    const emptyBar = renderToStaticMarkup(
+      createElement(DiffReviewBar, {
+        totalCount: 0,
+        fileCount: 0,
+        onClear: () => {},
+        onSubmit: () => {},
+      }),
+    );
+    expect(emptyBar).toBe("");
+
+    const activeBar = renderToStaticMarkup(
+      createElement(DiffReviewBar, {
+        totalCount: 3,
+        fileCount: 2,
+        outdatedCount: 1,
+        onClear: () => {},
+        onSubmit: () => {},
+      }),
+    );
+    expect(activeBar).toContain('data-testid="diff-review-bar"');
+    expect(activeBar).toContain('data-testid="diff-review-clear"');
+    expect(activeBar).toContain('data-testid="diff-review-submit"');
+  });
+
+  test("renders GitChangeList without crashing when commentCountByPath is provided", () => {
+    const entries: GitChangeEntry[] = [
+      {
+        path: "src/app.ts",
+        workspaceRelativePath: "src/app.ts",
+        originalPath: null,
+        kind: "modified",
+        additions: 4,
+        deletions: 1,
+        isBinary: false,
+        staged: false,
+        conflicted: false,
+        untracked: false,
+      },
+    ];
+    const html = renderToStaticMarkup(
+      createElement(GitChangeList, {
+        scope: "unstaged",
+        entries,
+        selectedPath: "src/app.ts",
+        mutating: false,
+        commentCountByPath: { "src/app.ts": 2 },
+        onSelectEntry: () => {},
+        onToggleStageEntry: () => {},
+        onRevealInTree: () => {},
+        onRevealInFileManager: () => {},
+        onCopyRelativePath: () => {},
+        onCopyAbsolutePath: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="git-change-list"');
+  });
+
+  test("submits batch comments to active thread and clears pending comments only on success", async () => {
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/a.ts",
+      side: "additions",
+      startLine: 10,
+      endLine: 12,
+      codeExcerpt: "const x = 1;",
+      body: "Use let instead",
+    });
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/b.ts",
+      side: "deletions",
+      startLine: 4,
+      endLine: 4,
+      codeExcerpt: "legacy();",
+      body: "Keep fallback",
+    });
+
+    const captured: SubmitComposerTurnParams[] = [];
+    const failed = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      activeThread: ACTIVE_THREAD,
+      t: mockT,
+      submitTurn: async (params) => {
+        captured.push(params);
+        return { status: "failed", message: "network timeout" };
+      },
+    });
+    expect(failed).toEqual({ status: "failed", message: "network timeout" });
+    // Failure MUST preserve all pending comments.
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey],
+    ).toHaveLength(2);
+    expect(captured[0]?.explicitQuotes).toHaveLength(2);
+    expect(captured[0]?.explicitQuotes?.[0]?.sourceKind).toBe("diff");
+
+    const sent = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      activeThread: ACTIVE_THREAD,
+      t: mockT,
+      submitTurn: async () => ({ status: "sent", threadId: ACTIVE_THREAD.id }),
+    });
+    expect(sent).toEqual({ status: "sent", count: 2 });
+    // Success clears pending comments for that execution root.
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [],
+    ).toHaveLength(0);
+  });
+
+  test("blocks submission on read-only active threads and preserves pending comments", async () => {
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/a.ts",
+      side: "additions",
+      startLine: 3,
+      endLine: 3,
+      codeExcerpt: "return null;",
+      body: "Handle error",
+    });
+
+    let called = false;
+    const blocked = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      activeThread: { ...ACTIVE_THREAD, archivedAt: 12345 },
+      t: mockT,
+      submitTurn: async () => {
+        called = true;
+        return { status: "sent", threadId: ACTIVE_THREAD.id };
+      },
+    });
+
+    expect(called).toBe(false);
+    expect(blocked).toEqual({ status: "blocked" });
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey],
+    ).toHaveLength(1);
+  });
+
+  test("queues diff comments into homeQuoteScope and focuses Home composer when no thread is open", async () => {
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/a.ts",
+      side: "additions",
+      startLine: 8,
+      endLine: 9,
+      codeExcerpt: "const value = 42;",
+      body: "Extract constant",
+    });
+
+    const prevFocusNonce = useNavigationStore.getState().homeComposerFocusNonce;
+    const outcome = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      activeThread: null,
+      t: mockT,
+    });
+
+    expect(outcome).toEqual({ status: "queued", count: 1 });
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [],
+    ).toHaveLength(0);
+
+    const homeQuotes =
+      useSelectionQuoteStore.getState().quotesByScope[
+        homeQuoteScope(ROOT.workspaceId)
+      ] ?? [];
+    expect(homeQuotes).toHaveLength(1);
+    expect(homeQuotes[0]?.sourceKind).toBe("diff");
+    expect(homeQuotes[0]?.path).toBe("src/a.ts");
+    expect(homeQuotes[0]?.diffComment?.comment).toBe("Extract constant");
+    expect(
+      useNavigationStore.getState().homeComposerFocusNonce,
+    ).toBeGreaterThan(prevFocusNonce);
+  });
+});

@@ -25,7 +25,8 @@ export type ShortcutLabelKey =
   | "settings.shortcutZoomReset"
   | "settings.shortcutOpenSettings"
   | "settings.shortcutQuitApp"
-  | "settings.shortcutCloseView";
+  | "settings.shortcutCloseView"
+  | "settings.shortcutSubmitDiffReview";
 
 export type ShortcutId =
   | "new-thread"
@@ -42,7 +43,8 @@ export type ShortcutId =
   | "zoom-reset"
   | "open-settings"
   | "quit-app"
-  | "close-view";
+  | "close-view"
+  | "submit-diff-review";
 
 export interface ShortcutSpec {
   id: ShortcutId;
@@ -218,6 +220,13 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
     requiresMod: false,
     scope: "global",
   },
+  {
+    id: "submit-diff-review",
+    labelKey: "settings.shortcutSubmitDiffReview",
+    key: "Enter",
+    requiresMod: true,
+    scope: "thread",
+  },
 ];
 
 // Platform-gated terminal bubbling: macOS Cmd avoids TTY Ctrl sequences; Win/Linux keep Ctrl+B/J for TTY apps and drop Ctrl+Q.
@@ -309,7 +318,12 @@ export function formatShortcutKeys(
   spec: ShortcutSpec,
   platform: HostPlatform,
 ): string[] {
-  const keyLabel = spec.key === "Escape" ? "Esc" : spec.key.toUpperCase();
+  const keyLabel =
+    spec.key === "Escape"
+      ? "Esc"
+      : spec.key === "Enter"
+        ? "↵"
+        : spec.key.toUpperCase();
   const keys: string[] = [];
   if (spec.requiresMod) {
     keys.push(platform === "macos" ? "⌘" : "Ctrl");

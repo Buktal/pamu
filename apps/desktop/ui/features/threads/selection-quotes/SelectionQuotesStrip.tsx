@@ -3,7 +3,13 @@
  * or picked web elements are queued for the next turn in a primary thread or Side Chat tab.
  */
 import type { TFunction } from "i18next";
-import { MousePointerClick, Presentation, Quote, X } from "lucide-react";
+import {
+  FileDiff,
+  MousePointerClick,
+  Presentation,
+  Quote,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import {
@@ -11,8 +17,10 @@ import {
   HoverCard,
   HoverCardTrigger,
 } from "@/components/Overlays";
+import { formatDiffLineRangeLabel } from "@/lib/diff-comments";
 import { extractPathBasename } from "@/lib/executionRoot";
 import type {
+  DiffCommentQuoteMeta,
   PptxElementQuoteMeta,
   SelectionQuoteItem,
   SelectionQuotePayload,
@@ -72,9 +80,12 @@ function formatWebElementChipLabel(
 export function formatSelectionQuoteChipPreview(
   quote: Pick<
     SelectionQuotePayload,
-    "sourceKind" | "text" | "pptxElement" | "webElement"
+    "sourceKind" | "text" | "pptxElement" | "webElement" | "diffComment"
   >,
 ): string {
+  if (quote.sourceKind === "diff" && quote.diffComment) {
+    return quote.diffComment.comment.replace(/\s+/g, " ").trim();
+  }
   if (quote.sourceKind === "web" && quote.webElement) {
     return formatWebElementChipLabel(quote.text, quote.webElement);
   }
@@ -84,14 +95,24 @@ export function formatSelectionQuoteChipPreview(
   return quote.text.replace(/\s+/g, " ").trim();
 }
 
-// Formats a concise human-readable origin label for one quoted text, PPTX, or web excerpt.
+// Formats a concise human-readable origin label for one quoted text, PPTX, diff, or web excerpt.
 export function formatQuoteOriginLabel(
   t: TFunction,
   sourceKind: SelectionQuoteSourceKind,
   path?: string,
   pptxElement?: PptxElementQuoteMeta,
   webElement?: WebElementQuoteMeta,
+  diffComment?: DiffCommentQuoteMeta,
 ): string {
+  if (sourceKind === "diff" && diffComment) {
+    const basename = path ? extractPathBasename(path) : "Diff";
+    const rangeLabel = formatDiffLineRangeLabel(
+      diffComment.side,
+      diffComment.startLine,
+      diffComment.endLine,
+    );
+    return `${basename} · ${rangeLabel}`;
+  }
   if (sourceKind === "web" && webElement) {
     return t("selectionBar.quoteFromWebElement", {
       tag: webElement.tagName,
@@ -142,6 +163,7 @@ export function QuoteKindIcon({
   sourceKind: SelectionQuoteSourceKind;
   className?: string;
 }) {
+  if (sourceKind === "diff") return <FileDiff className={className} />;
   if (sourceKind === "pptx") return <Presentation className={className} />;
   if (sourceKind === "web") return <MousePointerClick className={className} />;
   return <Quote className={className} />;
@@ -241,6 +263,7 @@ export function SelectionQuotesStrip({
           quote.path,
           quote.pptxElement,
           quote.webElement,
+          quote.diffComment,
         );
         const preview = formatSelectionQuoteChipPreview(quote);
         return (

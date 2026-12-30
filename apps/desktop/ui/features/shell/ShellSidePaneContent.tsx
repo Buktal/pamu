@@ -18,6 +18,7 @@ import {
   type ExecutionRootContext,
 } from "@/lib/executionRoot";
 import { appToast, useWorkspacesQuery } from "@/state";
+import { useDiffReviewSubmission } from "./useDiffReviewSubmission";
 
 const WorkspaceSidePane = lazy(() =>
   import("@/features/workspace/pane/WorkspaceSidePane").then((m) => ({
@@ -109,6 +110,11 @@ export function SidePaneCanvasContent({
   onOpenCodeComment,
 }: SidePaneCanvasContentProps) {
   const { workspaces } = useWorkspacesQuery();
+  const { submittingDiffReview, handleSubmitDiffReview } =
+    useDiffReviewSubmission({
+      activeExecutionRoot,
+      activeThread,
+    });
   const openWorkspaceFileTab = (relativePath: string) => {
     if (!activeExecutionRoot) return;
     openWorkspaceFileTabInSidePane(activeExecutionRoot, relativePath);
@@ -138,7 +144,11 @@ export function SidePaneCanvasContent({
               }
               changesSlot={
                 <Suspense fallback={<SidePaneChunkFallback />}>
-                  <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
+                  <WorkspaceChangesPane
+                    executionRoot={activeExecutionRoot}
+                    submittingDiffReview={submittingDiffReview}
+                    onSubmitDiffReview={handleSubmitDiffReview}
+                  />
                 </Suspense>
               }
               renderFileTabPane={(tab) => {
@@ -171,6 +181,8 @@ export function SidePaneCanvasContent({
                     key={tab.tabId}
                     tab={tab}
                     executionRoot={activeExecutionRoot}
+                    submittingDiffReview={submittingDiffReview}
+                    onSubmitDiffReview={handleSubmitDiffReview}
                     onOpenSource={openWorkspaceFileTab}
                   />
                 </Suspense>

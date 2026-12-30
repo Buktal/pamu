@@ -1,31 +1,35 @@
 /**
  * Unified `@pierre/diffs` `<CodeView>` wrapper shared across read-only file previews (`type: "file"`)
- * and local Git diff inspection (`type: "diff"`). Enforces semantic Light/Dark theming, automatic
- * plain-text fallback above the high-line threshold (`tokenizeMaxLength: 0`), inline review
- * annotations, and an error boundary falling back cleanly to plain monospace text on failure.
+ * and local/checkpoint Git diff inspection (`type: "diff"`). Enforces semantic Light/Dark theming,
+ * automatic plain-text fallback above the high-line threshold (`tokenizeMaxLength: 0`), inline review
+ * annotations, diff gutter comment triggers, line-range selection, and a plain-text error boundary.
  */
 import type {
   CodeViewItem,
+  DiffLineAnnotation,
   FileDiffMetadata,
+  SelectedLineRange,
   SupportedLanguages,
 } from "@pierre/diffs";
 import {
   type CodeViewAnnotationArgs,
   type CodeViewHandle,
+  type CodeViewReactOptions,
   CodeView as PierreCodeView,
   useWorkerPool,
 } from "@pierre/diffs/react";
 import { cn } from "cn";
 import { X } from "lucide-react";
-import { type Ref, useMemo } from "react";
+import { type ReactNode, type Ref, useCallback, useMemo } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { useResolvedThemeMode } from "@/lib/theme";
+import { type ResolvedThemeMode, useResolvedThemeMode } from "@/lib/theme";
 import {
   buildDiffCodeViewItem,
   buildFileCodeViewItem,
   CODE_VIEW_TOKENIZE_MAX_LINE_LENGTH,
+  type CodeViewDiffAnnotation,
   type CodeViewReviewAnnotation,
   codeCommentPriorityBadgeClass,
   countDiffLines,
@@ -39,7 +43,7 @@ import {
 import { CODE_VIEW_UNSAFE_CSS } from "./codeViewStyles";
 import { useDiffWorkerPoolReady } from "./useDiffWorkerPoolReady";
 
-export type { CodeViewReviewAnnotation };
+export type { CodeViewDiffAnnotation, CodeViewReviewAnnotation };
 
 export interface CodeViewFileProps {
   type: "file";
@@ -68,13 +72,62 @@ export interface CodeViewDiffProps {
   wrapLines?: boolean;
   showFileHeader?: boolean;
   highLineThreshold?: number;
+  diffAnnotations?: readonly DiffLineAnnotation<CodeViewDiffAnnotation>[];
+  renderDiffAnnotation?: (
+    annotation: DiffLineAnnotation<CodeViewDiffAnnotation>,
+    fileDiff: FileDiffMetadata,
+  ) => ReactNode;
+  selectedLineRange?: SelectedLineRange | null;
+  enableLineComments?: boolean;
+  onDiffLineCommentTrigger?: (
+    range: SelectedLineRange,
+    fileDiff: FileDiffMetadata,
+  ) => void;
+  onSelectedLinesChange?: (range: SelectedLineRange | null) => void;
   className?: string;
   viewerRef?: Ref<
-    CodeViewHandle<CodeViewReviewAnnotation | undefined, undefined>
+    CodeViewHandle<CodeViewDiffAnnotation | undefined, undefined>
   >;
 }
 
 export type CodeViewProps = CodeViewFileProps | CodeViewDiffProps;
+
+// Builds shared `@pierre/diffs` options for both file and diff viewers.
+function buildBaseCodeViewOptions(params: {
+  themeMode: ResolvedThemeMode;
+  diffStyle: "unified" | "split";
+  wrapLines: boolean;
+  showFileHeader: boolean;
+  tokenizeMaxLength: number | undefined;
+}) {
+  return {
+    theme: resolveCodeViewThemeName(params.themeMode),
+    themeType: params.themeMode,
+    preferredHighlighter: PREFERRED_CODE_HIGHLIGHTER,
+    overflow: params.wrapLines ? ("wrap" as const) : ("scroll" as const),
+    diffStyle: params.diffStyle,
+    diffIndicators: "bars" as const,
+    disableFileHeader: !params.showFileHeader,
+    hunkSeparators: "line-info" as const,
+    tokenizeMaxLineLength: CODE_VIEW_TOKENIZE_MAX_LINE_LENGTH,
+    ...(params.tokenizeMaxLength !== undefined
+      ? { tokenizeMaxLength: params.tokenizeMaxLength }
+      : {}),
+    unsafeCSS: CODE_VIEW_UNSAFE_CSS,
+    itemMetrics: {
+      diffHeaderHeight: params.showFileHeader ? 32 : 0,
+      hunkSeparatorHeight: 24,
+      spacing: 0,
+      paddingTop: 0,
+      paddingBottom: 8,
+    },
+    layout: {
+      paddingTop: 0,
+      paddingBottom: 0,
+      gap: 0,
+    },
+  };
+}
 
 // Renders raw plain monospace text cleanly when a patch cannot be parsed or the viewer throws.
 function RawCodeFallback({
@@ -179,104 +232,173 @@ function renderCodeViewReviewAnnotation(
   return meta ? <ReviewAnnotationCard annotation={meta} /> : null;
 }
 
-// Unified virtualized code and diff viewer backed by `@pierre/diffs` and the shared `highlights` worker pool.
-export function CodeView(props: CodeViewProps) {
+// Renders the file-preview specialization of `<PierreCodeView>`.
+function FileCodeViewInner(
+  props: CodeViewFileProps & { workerReady: boolean },
+) {
   const themeMode = useResolvedThemeMode();
-  const workerPool = useWorkerPool();
-  const workerReady = useDiffWorkerPoolReady(workerPool);
-
   const wrapLines = props.wrapLines ?? false;
-  const showFileHeader = props.showFileHeader ?? props.type === "diff";
+  const showFileHeader = props.showFileHeader ?? false;
   const highLineThreshold =
     props.highLineThreshold ?? HIGH_LINE_COUNT_THRESHOLD;
-  const diffStyle =
-    props.type === "diff" ? (props.diffStyle ?? "unified") : "unified";
+  const reviewAnnotation = props.reviewAnnotation ?? null;
 
-  const isFile = props.type === "file";
-  const filePath = isFile ? props.path : "";
-  const fileContent = isFile ? props.content : "";
-  const fileLang = isFile ? props.lang : undefined;
-  const fileLineCount = isFile ? props.lineCount : undefined;
-  const selectedLineRange = isFile ? (props.selectedLineRange ?? null) : null;
-  const reviewAnnotation = isFile ? (props.reviewAnnotation ?? null) : null;
-  const fileDiffs = isFile ? undefined : props.fileDiffs;
-  const fileDiff = isFile ? undefined : props.fileDiff;
-  const diffPatch = isFile ? undefined : props.patch;
-  const diffCacheScope = isFile ? undefined : props.cacheScope;
+  const resolved = useMemo(() => {
+    const totalLines = props.lineCount ?? countTextLines(props.content);
+    const lineAnnotations = reviewAnnotation
+      ? [
+          {
+            lineNumber: reviewAnnotation.lineNumber,
+            metadata: {
+              id: reviewAnnotation.id,
+              rangeLabel: reviewAnnotation.rangeLabel,
+              title: reviewAnnotation.title,
+              body: reviewAnnotation.body,
+              priority: reviewAnnotation.priority,
+              onDismiss: reviewAnnotation.onDismiss,
+            },
+          },
+        ]
+      : undefined;
+    const item = buildFileCodeViewItem<CodeViewReviewAnnotation | undefined>({
+      path: props.path,
+      content: props.content,
+      lang: props.lang,
+      lineAnnotations,
+    });
+    return { items: [item], totalLines };
+  }, [
+    props.content,
+    props.lang,
+    props.lineCount,
+    props.path,
+    reviewAnnotation,
+  ]);
+
+  const tokenizeMaxLength = resolveCodeViewTokenizeMaxLength(
+    resolved.totalLines,
+    highLineThreshold,
+  );
+  const options = useMemo(
+    () =>
+      buildBaseCodeViewOptions({
+        themeMode,
+        diffStyle: "unified",
+        wrapLines,
+        showFileHeader,
+        tokenizeMaxLength,
+      }),
+    [showFileHeader, themeMode, tokenizeMaxLength, wrapLines],
+  );
+  const selectedLines = useMemo(
+    () =>
+      props.selectedLineRange && resolved.items[0]
+        ? {
+            id: resolved.items[0].id,
+            range: {
+              start: props.selectedLineRange.start,
+              end: props.selectedLineRange.end,
+            },
+          }
+        : null,
+    [props.selectedLineRange, resolved.items],
+  );
+
+  if (!props.workerReady) {
+    return (
+      <RawCodeFallback
+        text={props.content}
+        wrapLines={wrapLines}
+        reviewAnnotation={reviewAnnotation}
+        className={props.className}
+      />
+    );
+  }
+
+  return (
+    <ErrorBoundary
+      resetKeys={[props.content]}
+      fallbackRender={() => (
+        <RawCodeFallback
+          text={props.content}
+          wrapLines={wrapLines}
+          reviewAnnotation={reviewAnnotation}
+          className={props.className}
+        />
+      )}
+    >
+      <PierreCodeView<CodeViewReviewAnnotation | undefined, undefined>
+        ref={props.viewerRef}
+        items={resolved.items}
+        options={options}
+        selectedLines={selectedLines}
+        renderAnnotation={
+          reviewAnnotation ? renderCodeViewReviewAnnotation : undefined
+        }
+        className={cn(
+          "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none",
+          props.className,
+        )}
+      />
+    </ErrorBoundary>
+  );
+}
+
+// Renders the diff-viewer specialization of `<PierreCodeView>` with optional inline line comments.
+function DiffCodeViewInner(
+  props: CodeViewDiffProps & { workerReady: boolean },
+) {
+  const themeMode = useResolvedThemeMode();
+  const wrapLines = props.wrapLines ?? false;
+  const showFileHeader = props.showFileHeader ?? true;
+  const highLineThreshold =
+    props.highLineThreshold ?? HIGH_LINE_COUNT_THRESHOLD;
+  const diffStyle = props.diffStyle ?? "unified";
+  const enableLineComments = props.enableLineComments ?? false;
 
   const resolved = useMemo<{
-    items: CodeViewItem<CodeViewReviewAnnotation | undefined>[];
+    items: CodeViewItem<CodeViewDiffAnnotation | undefined>[];
     fallbackText: string;
     totalLines: number;
     useRawFallback: boolean;
   }>(() => {
-    if (isFile) {
-      const totalLines = fileLineCount ?? countTextLines(fileContent);
-      const lineAnnotations = reviewAnnotation
-        ? [
-            {
-              lineNumber: reviewAnnotation.lineNumber,
-              metadata: {
-                id: reviewAnnotation.id,
-                rangeLabel: reviewAnnotation.rangeLabel,
-                title: reviewAnnotation.title,
-                body: reviewAnnotation.body,
-                priority: reviewAnnotation.priority,
-                onDismiss: reviewAnnotation.onDismiss,
-              },
-            },
-          ]
-        : undefined;
-      return {
-        items: [
-          buildFileCodeViewItem<CodeViewReviewAnnotation | undefined>({
-            path: filePath,
-            content: fileContent,
-            lang: fileLang,
-            lineAnnotations,
-          }),
-        ],
-        fallbackText: fileContent,
-        totalLines,
-        useRawFallback: false,
-      };
-    }
-
-    if (fileDiffs && fileDiffs.length > 0) {
-      const totalLines = fileDiffs.reduce(
+    const firstFileAnnotations = props.diffAnnotations;
+    if (props.fileDiffs && props.fileDiffs.length > 0) {
+      const totalLines = props.fileDiffs.reduce(
         (sum, entry) => sum + countDiffLines(entry),
         0,
       );
       return {
-        items: fileDiffs.map(
-          (entry, idx) =>
-            buildDiffCodeViewItem(entry, idx) as CodeViewItem<
-              CodeViewReviewAnnotation | undefined
-            >,
+        items: props.fileDiffs.map((entry, idx) =>
+          buildDiffCodeViewItem<CodeViewDiffAnnotation | undefined>(
+            entry,
+            idx,
+            idx === 0 ? firstFileAnnotations : undefined,
+          ),
         ),
-        fallbackText: diffPatch ?? "",
+        fallbackText: props.patch ?? "",
         totalLines,
         useRawFallback: false,
       };
     }
-
-    if (fileDiff) {
+    if (props.fileDiff) {
       return {
         items: [
-          buildDiffCodeViewItem(fileDiff, 0) as CodeViewItem<
-            CodeViewReviewAnnotation | undefined
-          >,
+          buildDiffCodeViewItem<CodeViewDiffAnnotation | undefined>(
+            props.fileDiff,
+            0,
+            firstFileAnnotations,
+          ),
         ],
-        fallbackText: diffPatch ?? "",
-        totalLines: countDiffLines(fileDiff),
+        fallbackText: props.patch ?? "",
+        totalLines: countDiffLines(props.fileDiff),
         useRawFallback: false,
       };
     }
-
-    const patchText = diffPatch ?? "";
+    const patchText = props.patch ?? "";
     const parsed = parsePatchForCodeView(
       patchText,
-      diffCacheScope ?? "pamu-diff",
+      props.cacheScope ?? "pamu-diff",
     );
     if (parsed.kind === "raw") {
       return {
@@ -291,66 +413,70 @@ export function CodeView(props: CodeViewProps) {
       0,
     );
     return {
-      items: parsed.files.map(
-        (entry, idx) =>
-          buildDiffCodeViewItem(entry, idx) as CodeViewItem<
-            CodeViewReviewAnnotation | undefined
-          >,
+      items: parsed.files.map((entry, idx) =>
+        buildDiffCodeViewItem<CodeViewDiffAnnotation | undefined>(
+          entry,
+          idx,
+          idx === 0 ? firstFileAnnotations : undefined,
+        ),
       ),
       fallbackText: patchText,
       totalLines,
       useRawFallback: false,
     };
   }, [
-    diffCacheScope,
-    diffPatch,
-    fileContent,
-    fileDiff,
-    fileDiffs,
-    fileLang,
-    fileLineCount,
-    filePath,
-    isFile,
-    reviewAnnotation,
+    props.cacheScope,
+    props.diffAnnotations,
+    props.fileDiff,
+    props.fileDiffs,
+    props.patch,
   ]);
 
   const tokenizeMaxLength = resolveCodeViewTokenizeMaxLength(
     resolved.totalLines,
     highLineThreshold,
   );
-  const themeName = resolveCodeViewThemeName(themeMode);
+  const { onDiffLineCommentTrigger, renderDiffAnnotation } = props;
 
-  const options = useMemo(
+  const options = useMemo<
+    CodeViewReactOptions<CodeViewDiffAnnotation | undefined, undefined>
+  >(
     () => ({
-      theme: themeName,
-      themeType: themeMode,
-      preferredHighlighter: PREFERRED_CODE_HIGHLIGHTER,
-      overflow: wrapLines ? ("wrap" as const) : ("scroll" as const),
-      diffStyle,
-      diffIndicators: "bars" as const,
-      disableFileHeader: !showFileHeader,
-      hunkSeparators: "line-info" as const,
-      tokenizeMaxLineLength: CODE_VIEW_TOKENIZE_MAX_LINE_LENGTH,
-      ...(tokenizeMaxLength !== undefined ? { tokenizeMaxLength } : {}),
-      unsafeCSS: CODE_VIEW_UNSAFE_CSS,
-      itemMetrics: {
-        diffHeaderHeight: showFileHeader ? 32 : 0,
-        hunkSeparatorHeight: 24,
-        spacing: 0,
-        paddingTop: 0,
-        paddingBottom: 8,
-      },
-      layout: {
-        paddingTop: 0,
-        paddingBottom: 0,
-        gap: 0,
-      },
+      ...buildBaseCodeViewOptions({
+        themeMode,
+        diffStyle,
+        wrapLines,
+        showFileHeader,
+        tokenizeMaxLength,
+      }),
+      ...(enableLineComments
+        ? {
+            enableGutterUtility: true,
+            enableLineSelection: true,
+            lineHoverHighlight: "both" as const,
+            onGutterUtilityClick: (range, context) => {
+              if (context.type === "diff" && onDiffLineCommentTrigger) {
+                onDiffLineCommentTrigger(range, context.item.fileDiff);
+              }
+            },
+            onLineSelectionEnd: (range, context) => {
+              if (
+                range &&
+                context.type === "diff" &&
+                onDiffLineCommentTrigger
+              ) {
+                onDiffLineCommentTrigger(range, context.item.fileDiff);
+              }
+            },
+          }
+        : {}),
     }),
     [
       diffStyle,
+      enableLineComments,
+      onDiffLineCommentTrigger,
       showFileHeader,
       themeMode,
-      themeName,
       tokenizeMaxLength,
       wrapLines,
     ],
@@ -358,28 +484,33 @@ export function CodeView(props: CodeViewProps) {
 
   const selectedLines = useMemo(
     () =>
-      isFile && selectedLineRange && resolved.items[0]
+      props.selectedLineRange && resolved.items[0]
         ? {
             id: resolved.items[0].id,
-            range: {
-              start: selectedLineRange.start,
-              end: selectedLineRange.end,
-            },
+            range: props.selectedLineRange,
           }
         : null,
-    [isFile, resolved.items, selectedLineRange],
+    [props.selectedLineRange, resolved.items],
   );
 
-  const renderAnnotation = reviewAnnotation
-    ? renderCodeViewReviewAnnotation
-    : undefined;
+  const renderAnnotation = useCallback(
+    (...args: CodeViewAnnotationArgs<CodeViewDiffAnnotation | undefined>) => {
+      if (!renderDiffAnnotation) return null;
+      const [annotation, target, item] = args;
+      if (item.type !== "diff" || !annotation.metadata) return null;
+      return renderDiffAnnotation(
+        annotation as DiffLineAnnotation<CodeViewDiffAnnotation>,
+        target as FileDiffMetadata,
+      );
+    },
+    [renderDiffAnnotation],
+  );
 
-  if (resolved.useRawFallback || !workerReady) {
+  if (resolved.useRawFallback || !props.workerReady) {
     return (
       <RawCodeFallback
         text={resolved.fallbackText}
         wrapLines={wrapLines}
-        reviewAnnotation={reviewAnnotation}
         className={props.className}
       />
     );
@@ -392,17 +523,22 @@ export function CodeView(props: CodeViewProps) {
         <RawCodeFallback
           text={resolved.fallbackText}
           wrapLines={wrapLines}
-          reviewAnnotation={reviewAnnotation}
           className={props.className}
         />
       )}
     >
-      <PierreCodeView<CodeViewReviewAnnotation | undefined, undefined>
+      <PierreCodeView<CodeViewDiffAnnotation | undefined, undefined>
         ref={props.viewerRef}
         items={resolved.items}
         options={options}
         selectedLines={selectedLines}
-        renderAnnotation={renderAnnotation}
+        onSelectedLinesChange={
+          props.onSelectedLinesChange
+            ? (selection) =>
+                props.onSelectedLinesChange?.(selection?.range ?? null)
+            : undefined
+        }
+        renderAnnotation={renderDiffAnnotation ? renderAnnotation : undefined}
         className={cn(
           "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none",
           props.className,
@@ -410,4 +546,15 @@ export function CodeView(props: CodeViewProps) {
       />
     </ErrorBoundary>
   );
+}
+
+// Unified virtualized code and diff viewer backed by `@pierre/diffs` and the shared `highlights` worker pool.
+export function CodeView(props: CodeViewProps) {
+  const workerPool = useWorkerPool();
+  const workerReady = useDiffWorkerPoolReady(workerPool);
+
+  if (props.type === "file") {
+    return <FileCodeViewInner {...props} workerReady={workerReady} />;
+  }
+  return <DiffCodeViewInner {...props} workerReady={workerReady} />;
 }

@@ -6,7 +6,7 @@
 
 import type { GitChangeEntry } from "@pamu/contracts";
 import { Trash2, Undo2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -23,6 +23,11 @@ import {
 import { workspaceGitStore } from "@/features/workspace/git";
 import { isCompletableGitOperation } from "@/features/workspace/git-workflow/gitWorkflowModel";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import {
+  countDiffCommentsByFile,
+  selectRootDiffComments,
+  useDiffCommentStore,
+} from "@/state";
 import { GitChangeList } from "./GitChangeList";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
 import { useWorkspaceChangesPane } from "./useWorkspaceChangesPane";
@@ -38,6 +43,8 @@ import { WorkspaceChangesToolbar } from "./WorkspaceChangesToolbar";
 
 export interface WorkspaceChangesPaneProps {
   executionRoot: ExecutionRootContext | null;
+  submittingDiffReview?: boolean;
+  onSubmitDiffReview?: () => void;
 }
 
 // Renders horizontal split, vertical stack, or list-only layout based on pane width and selection.
@@ -192,8 +199,17 @@ function DiscardChangeConfirmDialog({
 // Mounts the local Git changes list and unified `<CodeView>` diff workbench inside the right sibling sheet.
 export function WorkspaceChangesPane({
   executionRoot,
+  submittingDiffReview = false,
+  onSubmitDiffReview,
 }: WorkspaceChangesPaneProps) {
   const vm = useWorkspaceChangesPane(executionRoot);
+  const rootComments = useDiffCommentStore((state) =>
+    selectRootDiffComments(state, executionRoot?.rootKey ?? null),
+  );
+  const commentCountByPath = useMemo(
+    () => countDiffCommentsByFile(rootComments),
+    [rootComments],
+  );
 
   if (!executionRoot) return <ChangesNoWorkspaceState />;
   if (vm.loading && !vm.status) return <ChangesLoadingState />;
@@ -239,6 +255,7 @@ export function WorkspaceChangesPane({
           entries={vm.visibleEntries}
           selectedPath={vm.selectedPath}
           mutating={vm.mutating}
+          commentCountByPath={commentCountByPath}
           onSelectEntry={vm.handleSelectEntry}
           onToggleStageEntry={vm.handleToggleStageEntry}
           onDiscardEntry={vm.handleDiscardEntry}
@@ -253,6 +270,7 @@ export function WorkspaceChangesPane({
 
   const diffSection = (
     <GitDiffViewerPane
+      rootKey={executionRoot.rootKey}
       entry={vm.selectedEntry}
       scope={vm.activeSource}
       diff={vm.activeDiff}
@@ -261,6 +279,8 @@ export function WorkspaceChangesPane({
       diffStyle={vm.diffStyle}
       wrapLines={vm.wrapLines}
       mutating={vm.mutating}
+      submittingDiffReview={submittingDiffReview}
+      onSubmitDiffReview={onSubmitDiffReview}
       onDiffStyleChange={(next) =>
         workspaceGitStore.getState().setDiffStyle(next)
       }

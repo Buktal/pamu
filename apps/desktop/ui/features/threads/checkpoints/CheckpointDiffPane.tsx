@@ -7,6 +7,7 @@ import type {
   CheckpointDiffResult,
   CheckpointFileSummary,
 } from "@pamu/contracts";
+import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { cn } from "cn";
 import {
   Code2,
@@ -18,11 +19,25 @@ import {
   Rows3,
   WrapText,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { getCheckpointDiff } from "@/agent/client";
 import { openInExternalEditor, revealWorkspacePath } from "@/agent/shell";
 import { Button } from "@/components/Button";
+import {
+  type CodeViewDiffAnnotation,
+  DiffReviewBar,
+  renderDiffCommentAnnotation,
+  useDiffLineComments,
+} from "@/components/code-view";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { openWorkspaceHtmlInBrowser } from "@/components/markdown";
 import {
@@ -47,22 +62,36 @@ import {
 } from "./checkpointModel";
 
 export interface CheckpointDiffPaneBodyProps {
+  rootKey?: string | null;
+  paneRef?: RefObject<HTMLElement | null>;
   file: CheckpointFileSummary;
   diff: CheckpointDiffResult | null;
   loading: boolean;
   error: string | null;
   diffStyle: "unified" | "split";
   wrapLines: boolean;
+  submittingDiffReview?: boolean;
+  onSubmitDiffReview?: () => void;
   openMenuItems?: readonly OpenSplitButtonMenuItem[];
   onPrimaryOpen?: () => void;
   onDiffStyleChange: (style: "unified" | "split") => void;
   onToggleWrapLines: () => void;
   onRetry: () => void;
+  diffAnnotations?: readonly DiffLineAnnotation<CodeViewDiffAnnotation>[];
+  renderDiffAnnotation?: (
+    annotation: DiffLineAnnotation<CodeViewDiffAnnotation>,
+  ) => ReactNode;
+  selectedLineRange?: SelectedLineRange | null;
+  enableLineComments?: boolean;
+  onDiffLineCommentTrigger?: (range: SelectedLineRange) => void;
+  reviewBar?: ReactNode;
 }
 
 export interface CheckpointDiffPaneProps {
   tab: DiffSidePaneTab;
   executionRoot?: ExecutionRootContext | null;
+  submittingDiffReview?: boolean;
+  onSubmitDiffReview?: () => void;
   onOpenSource?: (relativePath: string) => void;
 }
 
@@ -215,6 +244,7 @@ function CheckpointDiffPaneHeader({
 
 // Pure diff pane body exported for deterministic SSR and unit testing.
 export function CheckpointDiffPaneBody({
+  paneRef,
   file,
   diff,
   loading,
@@ -226,6 +256,12 @@ export function CheckpointDiffPaneBody({
   onDiffStyleChange,
   onToggleWrapLines,
   onRetry,
+  diffAnnotations,
+  renderDiffAnnotation,
+  selectedLineRange,
+  enableLineComments,
+  onDiffLineCommentTrigger,
+  reviewBar,
 }: CheckpointDiffPaneBodyProps) {
   const { fileName, parentDir } = splitCheckpointPath(file.path);
   const classified = useMemo(
@@ -236,8 +272,10 @@ export function CheckpointDiffPaneBody({
 
   return (
     <section
+      ref={paneRef}
+      tabIndex={-1}
       data-testid="checkpoint-diff-pane"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
       <CheckpointDiffPaneHeader
         file={file}
@@ -263,8 +301,14 @@ export function CheckpointDiffPaneBody({
           variant="dialog"
           testIdPrefix="checkpoint-diff"
           onRetry={onRetry}
+          diffAnnotations={diffAnnotations}
+          renderDiffAnnotation={renderDiffAnnotation}
+          selectedLineRange={selectedLineRange}
+          enableLineComments={enableLineComments}
+          onDiffLineCommentTrigger={onDiffLineCommentTrigger}
         />
       </div>
+      {reviewBar}
     </section>
   );
 }
@@ -273,10 +317,13 @@ export function CheckpointDiffPaneBody({
 export function CheckpointDiffPane({
   tab,
   executionRoot = null,
+  submittingDiffReview = false,
+  onSubmitDiffReview,
   onOpenSource,
 }: CheckpointDiffPaneProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const paneRef = useRef<HTMLElement | null>(null);
   const [diff, setDiff] = useState<CheckpointDiffResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -408,9 +455,46 @@ export function CheckpointDiffPane({
 
   const primaryOpen =
     !isDeleted && onOpenSource ? () => onOpenSource(filePath) : undefined;
+  const classified = useMemo(
+    () =>
+      diff && !loading && !error
+        ? classifyCheckpointDiff(diff, tab.file)
+        : null,
+    [diff, error, loading, tab.file],
+  );
+  const activeFileDiffs =
+    classified?.kind === "code_diff" ? classified.fileDiffs : null;
+  const lineCommentsEnabled = Boolean(
+    executionRoot?.rootKey && activeFileDiffs,
+  );
+  const diffComments = useDiffLineComments({
+    rootKey: executionRoot?.rootKey ?? null,
+    filePath,
+    fileDiffs: activeFileDiffs,
+    enabled: lineCommentsEnabled,
+    paneRef,
+    submitting: submittingDiffReview,
+    onSubmitReview: onSubmitDiffReview,
+  });
+  const renderAnnotation = useCallback(
+    (annotation: DiffLineAnnotation<CodeViewDiffAnnotation>) =>
+      renderDiffCommentAnnotation(annotation, {
+        onSave: diffComments.handleSaveComment,
+        onCancel: diffComments.handleCancelComposer,
+        onEdit: diffComments.handleEditComment,
+        onDelete: diffComments.handleDeleteComment,
+      }),
+    [
+      diffComments.handleCancelComposer,
+      diffComments.handleDeleteComment,
+      diffComments.handleEditComment,
+      diffComments.handleSaveComment,
+    ],
+  );
 
   return (
     <CheckpointDiffPaneBody
+      paneRef={paneRef}
       file={tab.file}
       diff={diff}
       loading={loading}
@@ -422,6 +506,23 @@ export function CheckpointDiffPane({
       onDiffStyleChange={setDiffStyle}
       onToggleWrapLines={() => setWrapLines((prev) => !prev)}
       onRetry={loadDiff}
+      diffAnnotations={diffComments.diffAnnotations}
+      renderDiffAnnotation={renderAnnotation}
+      selectedLineRange={diffComments.selectedLineRange}
+      enableLineComments={lineCommentsEnabled}
+      onDiffLineCommentTrigger={diffComments.handleLineCommentTrigger}
+      reviewBar={
+        onSubmitDiffReview ? (
+          <DiffReviewBar
+            totalCount={diffComments.totalCommentCount}
+            fileCount={diffComments.fileCount}
+            outdatedCount={diffComments.outdatedCount}
+            submitting={submittingDiffReview}
+            onClear={diffComments.handleClearAll}
+            onSubmit={onSubmitDiffReview}
+          />
+        ) : undefined
+      }
     />
   );
 }

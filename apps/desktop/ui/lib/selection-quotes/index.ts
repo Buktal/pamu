@@ -4,6 +4,7 @@
 export {
   type AppendSelectionQuoteResult,
   appendBoundedSelectionQuote,
+  type DiffCommentQuoteMeta,
   formatSideChatTabTitle,
   type PptxElementQuoteMeta,
   parsePromptSelectionQuotes,

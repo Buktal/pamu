@@ -7,12 +7,13 @@ import type {
   CheckpointDiffResult,
   CheckpointFileSummary,
 } from "@pamu/contracts";
+import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import { cn } from "cn";
 import { AlertCircle, AlertTriangle, RefreshCw } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { CodeView } from "@/components/code-view/CodeView";
+import { CodeView, type CodeViewDiffAnnotation } from "@/components/code-view";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppSpinner } from "@/components/Spinner";
@@ -31,6 +32,13 @@ export interface CheckpointDiffContentProps {
   variant: "dialog" | "inline";
   testIdPrefix: string;
   onRetry: () => void;
+  diffAnnotations?: readonly DiffLineAnnotation<CodeViewDiffAnnotation>[];
+  renderDiffAnnotation?: (
+    annotation: DiffLineAnnotation<CodeViewDiffAnnotation>,
+  ) => ReactNode;
+  selectedLineRange?: SelectedLineRange | null;
+  enableLineComments?: boolean;
+  onDiffLineCommentTrigger?: (range: SelectedLineRange) => void;
 }
 
 // Formats a byte count using binary IEC units (`B`, `KiB`, `MiB`) with clean integer MiB labels when exact.
@@ -157,6 +165,11 @@ export function CheckpointDiffContent({
   variant,
   testIdPrefix,
   onRetry,
+  diffAnnotations,
+  renderDiffAnnotation,
+  selectedLineRange,
+  enableLineComments,
+  onDiffLineCommentTrigger,
 }: CheckpointDiffContentProps) {
   const { t } = useTranslation();
   const isDialog = variant === "dialog";
@@ -242,18 +255,22 @@ export function CheckpointDiffContent({
     );
   }
 
+  const isCodeDiff = classified.kind === "code_diff";
   const codeView = (
     <CodeView
       type="diff"
-      fileDiffs={
-        classified.kind === "code_diff" ? classified.fileDiffs : undefined
-      }
-      patch={
-        classified.kind === "code_diff" ? classified.rawPatch : classified.text
-      }
+      fileDiffs={isCodeDiff ? classified.fileDiffs : undefined}
+      patch={isCodeDiff ? classified.rawPatch : classified.text}
       diffStyle={diffStyle}
       wrapLines={wrapLines}
       showFileHeader={false}
+      diffAnnotations={isCodeDiff ? diffAnnotations : undefined}
+      renderDiffAnnotation={isCodeDiff ? renderDiffAnnotation : undefined}
+      selectedLineRange={isCodeDiff ? selectedLineRange : undefined}
+      enableLineComments={isCodeDiff ? enableLineComments : false}
+      onDiffLineCommentTrigger={
+        isCodeDiff ? onDiffLineCommentTrigger : undefined
+      }
     />
   );
 

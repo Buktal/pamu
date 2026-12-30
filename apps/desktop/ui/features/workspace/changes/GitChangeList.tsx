@@ -8,7 +8,15 @@
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { Copy, FolderOpen, FolderTree, Minus, Plus, Undo2 } from "lucide-react";
+import {
+  Copy,
+  FolderOpen,
+  FolderTree,
+  MessageSquare,
+  Minus,
+  Plus,
+  Undo2,
+} from "lucide-react";
 import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -43,6 +51,7 @@ export interface GitChangeListProps {
   entries: readonly GitChangeEntry[];
   selectedPath: string | null;
   mutating: boolean;
+  commentCountByPath?: Readonly<Record<string, number>>;
   onSelectEntry: (entry: GitChangeEntry) => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
   onDiscardEntry?: (entry: GitChangeEntry) => void;
@@ -83,6 +92,7 @@ function GitChangeRow({
   scope,
   isSelected,
   mutating,
+  commentCount,
   onSelectEntry,
   onToggleStageEntry,
   onDiscardEntry,
@@ -95,6 +105,7 @@ function GitChangeRow({
   scope: GitDiffScope;
   isSelected: boolean;
   mutating: boolean;
+  commentCount: number;
   onSelectEntry: (entry: GitChangeEntry) => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
   onDiscardEntry?: (entry: GitChangeEntry) => void;
@@ -155,6 +166,19 @@ function GitChangeRow({
             </span>
           )}
         </div>
+
+        {commentCount > 0 && (
+          <span
+            data-testid={`git-change-comment-count-${entry.path}`}
+            title={t("diffComments.fileCommentCountAria", {
+              count: commentCount,
+            })}
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-surface-subtle px-1.5 py-0.5 font-mono text-2xs font-medium tabular-nums text-foreground"
+          >
+            <MessageSquare className="size-2.5 text-primary-surface-foreground" />
+            <span>{commentCount}</span>
+          </span>
+        )}
 
         <div
           className={cn(
@@ -320,6 +344,7 @@ export function GitChangeList({
   entries,
   selectedPath,
   mutating,
+  commentCountByPath,
   onSelectEntry,
   onToggleStageEntry,
   onDiscardEntry,
@@ -393,6 +418,7 @@ export function GitChangeList({
                   scope={row.scope}
                   isSelected={selectedPath === row.entry.path}
                   mutating={mutating}
+                  commentCount={commentCountByPath?.[row.entry.path] ?? 0}
                   onSelectEntry={onSelectEntry}
                   onToggleStageEntry={onToggleStageEntry}
                   onDiscardEntry={onDiscardEntry}

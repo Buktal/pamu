@@ -6,12 +6,14 @@
 import {
   type CodeViewDiffItem,
   type CodeViewFileItem,
+  type DiffLineAnnotation,
   type FileDiffMetadata,
   type LineAnnotation,
   parsePatchFiles,
   type SupportedLanguages,
 } from "@pierre/diffs";
 import { clamp } from "es-toolkit";
+import type { DiffLineComment, DiffLineRange } from "@/lib/diff-comments";
 import type { ResolvedThemeMode } from "@/lib/theme";
 import { SHARED_CODE_THEMES } from "./shikiCatalog";
 
@@ -136,6 +138,21 @@ export interface CodeViewReviewAnnotation {
   onDismiss?: () => void;
 }
 
+/** Discriminated metadata payload rendered beneath a diff line (saved comment or inline editor). */
+export type CodeViewDiffAnnotation =
+  | {
+      kind: "comment";
+      comment: DiffLineComment;
+    }
+  | {
+      kind: "editor";
+      id: string;
+      filePath: string;
+      range: DiffLineRange;
+      initialBody: string;
+      editingCommentId: string | null;
+    };
+
 // Returns subtle semantic styling for inline review severity badges (P0..P3).
 export function codeCommentPriorityBadgeClass(
   priority: 0 | 1 | 2 | 3 | undefined,
@@ -182,20 +199,38 @@ export function buildFileCodeViewItem<LAnnotation = undefined>(params: {
   };
 }
 
-// Builds one controlled `CodeViewDiffItem` with a deterministic content version hash.
-export function buildDiffCodeViewItem(
+// Serializes diff annotation identity into a deterministic version fragment.
+function serializeDiffAnnotationsKey<LAnnotation>(
+  annotations?: readonly DiffLineAnnotation<LAnnotation>[],
+): string {
+  if (!annotations || annotations.length === 0) return "";
+  return annotations
+    .map(
+      (entry) =>
+        `${entry.side}:${entry.lineNumber}:${JSON.stringify(entry.metadata)}`,
+    )
+    .join("|");
+}
+
+// Builds one controlled `CodeViewDiffItem` with a deterministic content version hash and optional line annotations.
+export function buildDiffCodeViewItem<LAnnotation = undefined>(
   fileDiff: FileDiffMetadata,
   index: number,
-): CodeViewDiffItem<undefined> {
+  annotations?: readonly DiffLineAnnotation<LAnnotation>[],
+): CodeViewDiffItem<LAnnotation> {
   const fileName = fileDiff.name || fileDiff.prevName || `diff-${index}`;
+  const annotationKey = serializeDiffAnnotationsKey(annotations);
   const version = fnv1a32(
-    `${fileName}\u0000${fileDiff.prevName ?? ""}\u0000${fileDiff.type}\u0000${fileDiff.unifiedLineCount}\u0000${fileDiff.splitLineCount}\u0000${fileDiff.additionCharacterCount}\u0000${fileDiff.deletionCharacterCount}\u0000${fileDiff.cacheKey ?? ""}`,
+    `${fileName}\u0000${fileDiff.prevName ?? ""}\u0000${fileDiff.type}\u0000${fileDiff.unifiedLineCount}\u0000${fileDiff.splitLineCount}\u0000${fileDiff.additionCharacterCount}\u0000${fileDiff.deletionCharacterCount}\u0000${fileDiff.cacheKey ?? ""}\u0000${annotationKey}`,
   );
   return {
     id: `diff:${index}:${fileDiff.prevName ?? ""}:${fileName}`,
     type: "diff",
     version,
     fileDiff,
+    ...(annotations && annotations.length > 0
+      ? { annotations: [...annotations] }
+      : {}),
   };
 }
 
