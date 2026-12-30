@@ -15,5 +15,6 @@ pub(crate) use self::failure::MAX_FAILURE_SUMMARY_BYTES;
 pub use self::live::StreamingConfig;
 pub(crate) use self::projection::{
     extract_item_detail, hydrate_turn_items, project_item_for_snapshot,
+    project_item_for_snapshot_in_place,
 };
 pub use self::terminal::truncate_utf8_head as truncate_utf8_head_str;

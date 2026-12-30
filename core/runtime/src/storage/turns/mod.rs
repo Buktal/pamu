@@ -1,7 +1,7 @@
 //! Turn/item/plan persistence, unpaginated export hydration, and bounded cursor-based history
 //! pagination facade.
 
-mod history;
+pub(in crate::storage) mod history;
 mod records;
 
 pub(crate) use self::history::LiveTurnOverlay;

@@ -22,7 +22,7 @@ use crate::{
         },
         threads::derive_auto_title,
     },
-    turn::{extract_item_detail, hydrate_turn_items, project_item_for_snapshot},
+    turn::{extract_item_detail, hydrate_turn_items, project_item_for_snapshot_in_place},
     usage::PricingResolver,
 };
 
@@ -122,12 +122,10 @@ pub(super) fn load_items_for_turn_ids(
             Ok((turn_id, item))
         })?;
         for row in rows {
-            let (turn_id, item) = row?;
-            let item = if project_previews {
-                project_item_for_snapshot(&item, false)
-            } else {
-                item
-            };
+            let (turn_id, mut item) = row?;
+            if project_previews {
+                project_item_for_snapshot_in_place(&mut item, false);
+            }
             items_by_turn.entry(turn_id).or_default().push(item);
         }
     }

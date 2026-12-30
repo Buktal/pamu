@@ -941,3 +941,114 @@ mod subagent_trace_bounds_tests {
         }
     }
 }
+
+mod projection {
+    use pamu_provider_api::{ToolCallStatus, ToolKind};
+
+    use crate::model::{AnsiSpan, TurnItem};
+
+    use super::super::projection::{project_item_for_snapshot, project_item_for_snapshot_in_place};
+    use super::super::terminal::MAX_SNAPSHOT_PREVIEW_BYTES;
+
+    /// Verifies in-place snapshot projection matches borrowed projection across completed and live items.
+    #[test]
+    fn in_place_projection_matches_borrowed_projection() {
+        let large_utf8 = "你好世界-".repeat(2000);
+        let items = vec![
+            TurnItem::Reasoning {
+                id: "r-done".into(),
+                text: large_utf8.clone(),
+                truncated: false,
+                has_more_detail: false,
+                created_at: 10,
+                completed_at: Some(20),
+            },
+            TurnItem::Reasoning {
+                id: "r-live".into(),
+                text: large_utf8.clone(),
+                truncated: false,
+                has_more_detail: true,
+                created_at: 10,
+                completed_at: None,
+            },
+            TurnItem::ToolCall {
+                id: "t-plain".into(),
+                call_id: "c-1".into(),
+                tool_kind: ToolKind::Command,
+                tool_name: "Bash".into(),
+                title: "plain".into(),
+                status: ToolCallStatus::Completed,
+                command: Some("echo".into()),
+                input: Some(large_utf8.clone()),
+                input_truncated: false,
+                output: Some(large_utf8.clone()),
+                output_spans: Vec::new(),
+                output_truncated: false,
+                result: Some(large_utf8.clone()),
+                result_truncated: false,
+                exit_code: Some(0),
+                error: Some(large_utf8.clone()),
+                has_more_detail: false,
+                started_at: 10,
+                completed_at: Some(20),
+            },
+            TurnItem::ToolCall {
+                id: "t-spans".into(),
+                call_id: "c-2".into(),
+                tool_kind: ToolKind::Command,
+                tool_name: "Bash".into(),
+                title: "spans".into(),
+                status: ToolCallStatus::Completed,
+                command: Some("cargo test".into()),
+                input: Some("short".into()),
+                input_truncated: false,
+                output: Some(format!("{large_utf8}{large_utf8}")),
+                output_spans: vec![
+                    AnsiSpan {
+                        text: large_utf8.clone(),
+                        fg: Some("red".into()),
+                        ..AnsiSpan::default()
+                    },
+                    AnsiSpan {
+                        text: large_utf8.clone(),
+                        fg: Some("green".into()),
+                        ..AnsiSpan::default()
+                    },
+                ],
+                output_truncated: false,
+                result: None,
+                result_truncated: false,
+                exit_code: Some(0),
+                error: None,
+                has_more_detail: false,
+                started_at: 10,
+                completed_at: Some(20),
+            },
+        ];
+
+        for is_live in [false, true] {
+            for item in &items {
+                let expected = project_item_for_snapshot(item, is_live);
+                let mut actual = item.clone();
+                project_item_for_snapshot_in_place(&mut actual, is_live);
+                assert_eq!(actual, expected, "mismatch for is_live={is_live}");
+                if !is_live
+                    && let TurnItem::ToolCall {
+                        input,
+                        output,
+                        result,
+                        error,
+                        has_more_detail,
+                        ..
+                    } = &actual
+                {
+                    assert!(*has_more_detail);
+                    assert!(input.as_deref().map_or(0, str::len) <= MAX_SNAPSHOT_PREVIEW_BYTES);
+                    assert!(output.as_deref().map_or(0, str::len) <= MAX_SNAPSHOT_PREVIEW_BYTES);
+                    assert!(result.as_deref().map_or(0, str::len) <= MAX_SNAPSHOT_PREVIEW_BYTES);
+                    assert!(error.as_deref().map_or(0, str::len) <= MAX_SNAPSHOT_PREVIEW_BYTES);
+                }
+            }
+        }
+    }
+}
