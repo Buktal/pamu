@@ -28,35 +28,45 @@ export const storageLocale = defineLocaleBundle({
       importExternalAction: "导入对话",
       resetUsageTitle: "清除用量统计",
       resetUsageDescription:
-        "永久清除本地 Token 用量明细与按日汇总，不影响对话记录与设置。",
+        "清除本地 Token 用量与费用统计记录，不影响对话记录与设置。",
       resetUsageAction: "清除统计",
-      confirmResetUsage: "确认清除用量统计？",
-      resetUsageWarning:
-        "此操作将永久清除本地 Token 用量明细与按日汇总，已有对话记录与应用设置将保留。",
-      confirmResetUsageAction: "确认清除",
+      confirmResetUsage: "清除用量统计？",
+      resetUsageWarning: "清除后，用量页面中的历史统计将归零且无法恢复。",
+      resetUsageImpactRemoved: "本地 Token 用量明细、费用统计与按日汇总",
+      resetUsageImpactRetained: "对话记录、应用设置与已保存凭据",
+      confirmResetUsageAction: "清除统计",
       usageResetDone: "已清除本地用量统计。",
       resetCredentialsTitle: "清除已保存凭据",
       resetCredentialsDescription:
-        "清空本地加密存储的 API 密钥与敏感凭据，不影响对话记录与工作区文件。",
+        "清除已保存的 API 密钥、外部 MCP 与代理凭据，不影响对话与工作区文件。",
       resetCredentialsAction: "清除凭据",
-      confirmResetCredentials: "确认清除已保存凭据？",
+      confirmResetCredentials: "清除已保存凭据？",
       resetCredentialsWarning:
-        "本地加密存储的 API 密钥与敏感凭据将被清空，后续需重新填写。对话记录、工作副本与工作区文件将保留。",
-      confirmResetCredentialsAction: "确认清除",
-      ackResetCredentials: "我已知晓已保存凭据将被清空并需要重新填写",
+        "清除后无法恢复，相关智能体、外部 MCP 与代理需重新填写密钥或密码才能继续使用。",
+      resetCredentialsImpactRemoved:
+        "智能体 API 密钥、外部 MCP 凭据、代理密码及本地凭据库",
+      resetCredentialsImpactRetained:
+        "对话记录、应用设置、工作副本与工作区文件",
+      confirmResetCredentialsAction: "清除凭据",
+      ackResetCredentials: "我已知晓已保存凭据将被清除，后续需重新填写",
       resetTitle: "重置本地数据",
       resetDescription:
-        "永久删除本地对话、附件与恢复快照并重启，保留应用设置、凭据与工作区文件。",
+        "永久删除本地对话、定时任务、用量统计与附件并重启，保留设置、凭据与工作区文件。",
       resetAction: "重置数据",
-      confirmRestore: "确认从快照恢复数据？",
+      confirmRestore: "从快照恢复数据？",
       restoreWarning:
         "Pamu 将停止运行中的任务，使用所选快照替换当前对话数据库并自动重启。应用设置与凭据将保留。",
       confirmRestoreAction: "恢复并重启",
-      confirmReset: "确认重置本地数据？",
+      confirmReset: "重置本地数据？",
       resetWarning:
-        "Pamu 将停止运行中的任务，永久删除本地对话、附件与恢复快照并自动重启。应用设置、凭据、工作副本与工作区文件将保留。",
+        "此操作无法撤销。Pamu 将永久删除本地工作数据并自动重启，运行中的任务会先停止。",
+      resetImpactRemoved: "本地对话、草稿、附件、定时任务、用量统计与内部备份",
+      resetImpactRetained: "应用设置、已保存凭据、工作副本与工作区文件",
+      impactClearedLabel: "将清除",
+      impactDeletedLabel: "将删除",
+      impactRetainedLabel: "保留",
       confirmResetAction: "重置并重启",
-      ackResetLocalData: "我已知晓此操作将永久删除本地对话记录、附件与恢复快照",
+      ackResetLocalData: "我已知晓本地对话与数据将被永久删除且无法恢复",
       cancel: "取消",
       exported: "已导出数据快照（{{size}}）。",
       credentialsResetCleared:
@@ -92,26 +102,33 @@ export const storageLocale = defineLocaleBundle({
       importExternalAction: "Import chats",
       resetUsageTitle: "Clear usage statistics",
       resetUsageDescription:
-        "Permanently clear local token usage records and daily summaries without affecting chats or settings.",
+        "Clear local token usage and cost statistics without affecting chats or settings.",
       resetUsageAction: "Clear stats",
       confirmResetUsage: "Clear usage statistics?",
       resetUsageWarning:
-        "This permanently clears local token usage records and daily summaries. Existing chats and settings are retained.",
+        "Usage charts and cost history will reset to zero and cannot be recovered.",
+      resetUsageImpactRemoved:
+        "Local token usage records, cost stats, and daily summaries",
+      resetUsageImpactRetained: "Chats, app settings, and saved credentials",
       confirmResetUsageAction: "Clear stats",
       usageResetDone: "Local usage statistics cleared.",
       resetCredentialsTitle: "Clear saved credentials",
       resetCredentialsDescription:
-        "Clear locally encrypted API keys and sensitive credentials without affecting chats or workspace files.",
+        "Clear saved API keys, external MCP secrets, and proxy passwords without affecting chats or workspace files.",
       resetCredentialsAction: "Clear credentials",
       confirmResetCredentials: "Clear saved credentials?",
       resetCredentialsWarning:
-        "Locally encrypted API keys and sensitive credentials will be cleared and must be re-entered. Chats, worktree copies, and workspace files are retained.",
+        "This cannot be undone. Affected agents, external MCP servers, and proxies will need their keys or passwords re-entered.",
+      resetCredentialsImpactRemoved:
+        "Agent API keys, external MCP secrets, proxy passwords, and local credential vault",
+      resetCredentialsImpactRetained:
+        "Chats, app settings, worktree copies, and workspace files",
       confirmResetCredentialsAction: "Clear credentials",
       ackResetCredentials:
         "I understand saved credentials will be cleared and must be re-entered",
       resetTitle: "Reset local data",
       resetDescription:
-        "Permanently delete local chats, attachments, and snapshots and restart; settings and credentials stay.",
+        "Permanently delete local chats, scheduled tasks, usage stats, and attachments and restart; settings and credentials stay.",
       resetAction: "Reset data",
       confirmRestore: "Restore from snapshot?",
       restoreWarning:
@@ -119,10 +136,17 @@ export const storageLocale = defineLocaleBundle({
       confirmRestoreAction: "Restore and restart",
       confirmReset: "Reset local data?",
       resetWarning:
-        "Pamu will stop active tasks, permanently delete local chats, attachments, and snapshots, and restart. Settings, credentials, worktree copies, and workspace files are retained.",
+        "This cannot be undone. Pamu will permanently delete local data and restart automatically, stopping any running tasks first.",
+      resetImpactRemoved:
+        "Local chats, drafts, attachments, scheduled tasks, usage stats, and internal backups",
+      resetImpactRetained:
+        "App settings, saved credentials, worktree copies, and workspace files",
+      impactClearedLabel: "Clears",
+      impactDeletedLabel: "Deletes",
+      impactRetainedLabel: "Keeps",
       confirmResetAction: "Reset and restart",
       ackResetLocalData:
-        "I understand this permanently deletes local chats, attachments, and snapshots",
+        "I understand local chats and data will be permanently deleted",
       cancel: "Cancel",
       exported: "Snapshot exported ({{size}}).",
       credentialsResetCleared:

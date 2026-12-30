@@ -12,6 +12,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { DataStorageSection } from "@/features/settings/storage";
+import { CleanupImpactSummary } from "@/features/settings/storage/CleanupConfirmDialogs";
 import {
   DataStorageShutdownConfirmContent,
   LocalStorageSummaryCard,
@@ -354,7 +355,99 @@ describe("Data and storage", () => {
       ),
     );
     expect(resetHtml).toContain('data-testid="ack-reset-local-data-checkbox"');
+    expect(resetHtml).toContain(
+      'data-testid="reset-local-data-impact-summary"',
+    );
     expect(resetHtml).not.toContain("bg-destructive-surface");
     expect(resetHtml).not.toContain("border-destructive/30");
+  });
+
+  test("renders structured cleared-vs-retained impact summaries and orders active tasks above the reset ack checkbox in zh-CN and en-US", async () => {
+    const activeSummary: RuntimeExitSummary = {
+      ...createExitSummary(),
+      hasBlockingWork: true,
+      activeTurns: [
+        {
+          threadId: "thread-1",
+          turnId: "turn-1",
+          threadTitle: "Refactor settings dialogs",
+          provider: "claude",
+          status: "running",
+        },
+      ],
+    };
+
+    for (const locale of ["zh-CN", "en-US"] as const) {
+      await i18n.changeLanguage(locale);
+
+      const usageImpactHtml = decodeHtml(
+        renderToStaticMarkup(
+          createElement(
+            I18nextProvider,
+            { i18n },
+            createElement(CleanupImpactSummary, {
+              testId: "reset-usage-impact-summary",
+              removedLabel: i18n.t("dataStorage.impactClearedLabel"),
+              removedItems: i18n.t("dataStorage.resetUsageImpactRemoved"),
+              retainedLabel: i18n.t("dataStorage.impactRetainedLabel"),
+              retainedItems: i18n.t("dataStorage.resetUsageImpactRetained"),
+            }),
+          ),
+        ),
+      );
+      expect(usageImpactHtml).toContain(
+        'data-testid="reset-usage-impact-summary"',
+      );
+      expect(usageImpactHtml).toContain("bg-surface-recessed");
+      expect(usageImpactHtml).toContain(
+        i18n.t("dataStorage.resetUsageImpactRemoved"),
+      );
+      expect(usageImpactHtml).toContain(
+        i18n.t("dataStorage.resetUsageImpactRetained"),
+      );
+
+      const resetWithTasksHtml = decodeHtml(
+        renderToStaticMarkup(
+          createElement(
+            I18nextProvider,
+            { i18n },
+            createElement(DataStorageShutdownConfirmContent, {
+              kind: "reset",
+              summary: activeSummary,
+              errorText: null,
+              ackChecked: false,
+              busy: false,
+              onAckCheckedChange: () => {},
+            }),
+          ),
+        ),
+      );
+      const impactIdx = resetWithTasksHtml.indexOf(
+        'data-testid="reset-local-data-impact-summary"',
+      );
+      const tasksIdx = resetWithTasksHtml.indexOf(
+        'data-testid="task-work-summary"',
+      );
+      const ackIdx = resetWithTasksHtml.indexOf(
+        'data-testid="ack-reset-local-data-checkbox"',
+      );
+      expect(impactIdx).toBeGreaterThan(-1);
+      expect(tasksIdx).toBeGreaterThan(impactIdx);
+      expect(ackIdx).toBeGreaterThan(tasksIdx);
+      expect(resetWithTasksHtml).toContain("Refactor settings dialogs");
+      expect(resetWithTasksHtml).toContain(
+        i18n.t("dataStorage.resetImpactRemoved"),
+      );
+      expect(resetWithTasksHtml).toContain(
+        i18n.t("dataStorage.resetImpactRetained"),
+      );
+    }
+
+    await i18n.changeLanguage("zh-CN");
+    expect(i18n.t("dataStorage.confirmResetUsage")).toBe("清除用量统计？");
+    expect(i18n.t("dataStorage.confirmResetCredentials")).toBe(
+      "清除已保存凭据？",
+    );
+    expect(i18n.t("dataStorage.confirmReset")).toBe("重置本地数据？");
   });
 });

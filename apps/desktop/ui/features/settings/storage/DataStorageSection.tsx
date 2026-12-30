@@ -11,12 +11,10 @@ import {
   RotateCcw,
   Upload,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { AppCheckbox } from "@/components/FormField";
 import {
   matchesSettingsRowSearch,
   SettingsCard,
@@ -31,10 +29,18 @@ import { formatByteSize } from "@/lib/format";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import { usageQueryKey, useNavigationStore, useSettingsStore } from "@/state";
 import {
+  CleanupImpactSummary,
+  DataStorageShutdownConfirmContent,
+  DestructiveAckCheckbox,
+  DestructiveConfirmDialog,
+} from "./CleanupConfirmDialogs";
+import {
   createDataStorageStore,
   type DataStorageNotice,
   type DataStorageState,
 } from "./dataStorageStore";
+
+export { DataStorageShutdownConfirmContent };
 
 // Renders the localized success StatusAlert for a completed backup, usage, or credentials action.
 function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
@@ -54,84 +60,6 @@ function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
               })
             : t("dataStorage.credentialsResetDone");
   return <StatusAlert tone="success" role="status" title={title} />;
-}
-
-// Renders an inline destructive acknowledgement checkbox directly on the modal surface.
-function DestructiveAckCheckbox({
-  id,
-  testId,
-  checked,
-  disabled,
-  label,
-  onCheckedChange,
-}: {
-  id: string;
-  testId: string;
-  checked: boolean;
-  disabled: boolean;
-  label: string;
-  onCheckedChange: (checked: boolean) => void;
-}) {
-  return (
-    <label
-      htmlFor={id}
-      className="flex cursor-pointer items-start gap-2.5 pt-0.5 text-sm text-foreground select-none"
-    >
-      <AppCheckbox
-        id={id}
-        checked={checked}
-        disabled={disabled}
-        data-testid={testId}
-        onCheckedChange={(value) => onCheckedChange(Boolean(value))}
-        className="mt-0.5 data-checked:border-destructive-solid data-checked:bg-destructive-solid"
-      />
-      <span>{label}</span>
-    </label>
-  );
-}
-
-// Renders the modal body details (error alert, full snapshot path block, or inline reset checkbox) for restore/reset confirmations.
-export function DataStorageShutdownConfirmContent({
-  kind,
-  snapshotPath,
-  errorText,
-  ackChecked,
-  busy,
-  onAckCheckedChange,
-}: {
-  kind: "restore" | "reset";
-  snapshotPath?: string;
-  errorText: string | null;
-  ackChecked: boolean;
-  busy: boolean;
-  onAckCheckedChange: (checked: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-col gap-3">
-      {errorText && (
-        <StatusAlert tone="destructive" role="alert" title={errorText} />
-      )}
-      {kind === "restore" && snapshotPath && (
-        <div
-          data-testid="restore-snapshot-path"
-          className="max-h-24 overflow-auto rounded-lg bg-surface-recessed px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
-        >
-          {snapshotPath}
-        </div>
-      )}
-      {kind === "reset" && (
-        <DestructiveAckCheckbox
-          id="ack-reset-local-data"
-          testId="ack-reset-local-data-checkbox"
-          checked={ackChecked}
-          disabled={busy}
-          label={t("dataStorage.ackResetLocalData")}
-          onCheckedChange={onAckCheckedChange}
-        />
-      )}
-    </div>
-  );
 }
 
 // Renders safe backup/import and ascending-impact cleanup/reset cards separately.
@@ -323,86 +251,6 @@ function DataStorageActions({
   );
 }
 
-// Renders a destructive ConfirmDialog with shared Cancel/Confirm footer buttons and inline error banner.
-function DestructiveConfirmDialog({
-  open,
-  busy,
-  title,
-  description,
-  contentTestId,
-  cancelLabel,
-  confirmLabel,
-  confirmTestId,
-  confirmDisabled = false,
-  errorText,
-  onCancel,
-  onConfirm,
-  children,
-}: {
-  open: boolean;
-  busy: boolean;
-  title: string;
-  description: string;
-  contentTestId: string;
-  cancelLabel: string;
-  confirmLabel: string;
-  confirmTestId: string;
-  confirmDisabled?: boolean;
-  errorText: string | null;
-  onCancel: () => void;
-  onConfirm: () => void;
-  children?: ReactNode;
-}) {
-  const bodyContent =
-    errorText || children ? (
-      <div className="flex flex-col gap-3">
-        {errorText && (
-          <StatusAlert tone="destructive" role="alert" title={errorText} />
-        )}
-        {children}
-      </div>
-    ) : undefined;
-
-  return (
-    <ConfirmDialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) onCancel();
-      }}
-      locked={busy}
-      busy={busy}
-      tone="destructive"
-      closeLabel={cancelLabel}
-      contentTestId={contentTestId}
-      title={title}
-      description={description}
-      footer={
-        <>
-          <Button
-            size="default"
-            variant="outline"
-            disabled={busy}
-            onClick={onCancel}
-          >
-            {cancelLabel}
-          </Button>
-          <Button
-            size="default"
-            variant="destructive"
-            disabled={busy || confirmDisabled}
-            data-testid={confirmTestId}
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </Button>
-        </>
-      }
-    >
-      {bodyContent}
-    </ConfirmDialog>
-  );
-}
-
 // Renders a flat O(1) read-only summary card for `<data_dir>` and `agent.sqlite3` size.
 export function LocalStorageSummaryCard({
   storageInfo,
@@ -538,8 +386,14 @@ export function DataStorageSection({
         open={shutdownPending !== null}
         onCancel={state.cancel}
         onConfirm={() => void state.confirm()}
-        summary={shutdownPending?.summary ?? null}
+        summary={null}
         busy={state.busy}
+        icon={resetting ? <RotateCcw /> : <Upload />}
+        contentTestId={
+          resetting
+            ? "reset-local-data-confirm-dialog"
+            : "restore-snapshot-confirm-dialog"
+        }
         cancelLabel={t("dataStorage.cancel")}
         confirmLabel={t(
           resetting
@@ -564,6 +418,7 @@ export function DataStorageSection({
                 ? shutdownPending.snapshotPath
                 : undefined
             }
+            summary={shutdownPending.summary}
             errorText={errorText}
             ackChecked={ackChecked}
             busy={state.busy}
@@ -575,6 +430,7 @@ export function DataStorageSection({
       <DestructiveConfirmDialog
         open={resettingCredentials}
         busy={state.busy}
+        icon={<KeyRound />}
         title={t("dataStorage.confirmResetCredentials")}
         description={t("dataStorage.resetCredentialsWarning")}
         contentTestId="reset-credentials-confirm-dialog"
@@ -586,6 +442,13 @@ export function DataStorageSection({
         onCancel={state.cancel}
         onConfirm={() => void state.confirm()}
       >
+        <CleanupImpactSummary
+          testId="reset-credentials-impact-summary"
+          removedLabel={t("dataStorage.impactClearedLabel")}
+          removedItems={t("dataStorage.resetCredentialsImpactRemoved")}
+          retainedLabel={t("dataStorage.impactRetainedLabel")}
+          retainedItems={t("dataStorage.resetCredentialsImpactRetained")}
+        />
         <DestructiveAckCheckbox
           id="ack-reset-credentials"
           testId="ack-reset-credentials-checkbox"
@@ -599,6 +462,7 @@ export function DataStorageSection({
       <DestructiveConfirmDialog
         open={resettingUsage}
         busy={state.busy}
+        icon={<BarChart3 />}
         title={t("dataStorage.confirmResetUsage")}
         description={t("dataStorage.resetUsageWarning")}
         contentTestId="reset-usage-confirm-dialog"
@@ -608,7 +472,15 @@ export function DataStorageSection({
         errorText={errorText}
         onCancel={state.cancel}
         onConfirm={() => void state.confirm()}
-      />
+      >
+        <CleanupImpactSummary
+          testId="reset-usage-impact-summary"
+          removedLabel={t("dataStorage.impactClearedLabel")}
+          removedItems={t("dataStorage.resetUsageImpactRemoved")}
+          retainedLabel={t("dataStorage.impactRetainedLabel")}
+          retainedItems={t("dataStorage.resetUsageImpactRetained")}
+        />
+      </DestructiveConfirmDialog>
     </div>
   );
 }
