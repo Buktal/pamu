@@ -15,7 +15,8 @@ use tokio::{
 
 use super::{
     bounds::{
-        AppliedWebviewState, PhysicalBoundsRect, compute_physical_bounds, plan_webview_bounds_ops,
+        AppliedWebviewState, PhysicalBoundsRect, compute_physical_bounds,
+        effective_physical_bounds, plan_webview_bounds_ops,
     },
     local_server::LocalPreviewServer,
     more_menu::{
@@ -309,15 +310,68 @@ fn webview_bounds_planner_skips_redundant_show_hide_and_unchanged_rects() {
     assert!(!resized.show);
     assert!(!resized.hide);
 
-    // Visible -> hidden hides once; repeated hides are no-ops.
+    // Visible -> hidden hides once and clears cached rect; repeated hides are no-ops.
     let hidden = plan_webview_bounds_ops(resized.next_state, None);
     assert_eq!(hidden.set_bounds, None);
     assert!(!hidden.show);
     assert!(hidden.hide);
+    assert_eq!(
+        hidden.next_state,
+        AppliedWebviewState {
+            rect: None,
+            visible: false,
+        }
+    );
     let hidden_again = plan_webview_bounds_ops(hidden.next_state, None);
     assert_eq!(hidden_again.set_bounds, None);
     assert!(!hidden_again.show);
     assert!(!hidden_again.hide);
+
+    // Hidden -> visible at the exact previous rect re-applies both set_bounds and show (e.g. after minimize/restore).
+    let restored = plan_webview_bounds_ops(hidden.next_state, Some(r2));
+    assert_eq!(restored.set_bounds, Some(r2));
+    assert!(restored.show);
+    assert!(!restored.hide);
+    assert_eq!(
+        restored.next_state,
+        AppliedWebviewState {
+            rect: Some(r2),
+            visible: true,
+        }
+    );
+}
+
+#[test]
+fn effective_physical_bounds_suppresses_visible_bounds_while_window_is_minimized_or_hidden() {
+    let visible_bounds = BrowserViewportBounds {
+        x: 700.0,
+        y: 88.0,
+        width: 480.0,
+        height: 600.0,
+        visible: true,
+    };
+
+    assert_eq!(effective_physical_bounds(&visible_bounds, 1.25, true), None);
+
+    let restored_rect = effective_physical_bounds(&visible_bounds, 1.25, false);
+    assert_eq!(
+        restored_rect,
+        Some(PhysicalBoundsRect {
+            x: 875,
+            y: 110,
+            width: 600,
+            height: 750,
+        })
+    );
+
+    // Simulated minimize -> restore cycle with identical bounds forces both set_bounds and show on restore.
+    let before_minimize = plan_webview_bounds_ops(AppliedWebviewState::default(), restored_rect);
+    let minimized = plan_webview_bounds_ops(before_minimize.next_state, None);
+    assert!(minimized.hide);
+    let after_restore = plan_webview_bounds_ops(minimized.next_state, restored_rect);
+    assert_eq!(after_restore.set_bounds, restored_rect);
+    assert!(after_restore.show);
+    assert!(!after_restore.hide);
 }
 
 #[test]

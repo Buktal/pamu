@@ -29,8 +29,8 @@ use tokio::{sync::oneshot, task::AbortHandle};
 
 use self::{
     bounds::{
-        AppliedWebviewState, BoundsDrainWork, apply_bounds_ops, compute_physical_bounds,
-        plan_webview_bounds_ops,
+        AppliedWebviewState, BoundsDrainWork, PhysicalBoundsRect, apply_bounds_ops,
+        effective_physical_bounds, plan_webview_bounds_ops,
     },
     local_server::LocalPreviewServer,
     picker_script::{
@@ -53,6 +53,7 @@ struct BrowserTabEntry {
     last_scale_factor: f64,
     bounds_version: u64,
     applied_state: AppliedWebviewState,
+    force_reapply: bool,
     applying_bounds: bool,
     picker_gen: u64,
     picker_poll_abort: Option<AbortHandle>,
@@ -62,6 +63,7 @@ struct BrowserTabEntry {
 struct BrowserPreviewState {
     seq: u64,
     picker_seq: u64,
+    window_hidden: bool,
     creating: HashSet<String>,
     pending_creation_bounds: HashMap<String, (BrowserViewportBounds, f64)>,
     tabs: HashMap<String, BrowserTabEntry>,
@@ -114,6 +116,7 @@ impl BrowserPreviewManager {
         tab_id: String,
         raw_url: String,
         bounds: BrowserViewportBounds,
+        window_hidden: bool,
     ) -> Result<String, &'static str> {
         let label = tab_id_to_webview_label(&tab_id)?;
         let parsed_url = validate_browser_preview_url(&raw_url)?;
@@ -123,6 +126,7 @@ impl BrowserPreviewManager {
         if let Some(existing) =
             self.existing_webview_and_abort_picker(&tab_id, Some((&bounds, scale_factor)))
         {
+            self.reconcile_window_hidden(window_hidden);
             existing
                 .navigate(parsed_url)
                 .map_err(|_| "Failed to navigate browser preview")?;
@@ -136,7 +140,7 @@ impl BrowserPreviewManager {
         }
 
         let tab_id_for_create = tab_id.clone();
-        let initial_bounds = bounds.clone();
+        let initial_phys = effective_physical_bounds(&bounds, scale_factor, window_hidden);
         let created_res = tokio::task::spawn_blocking(move || {
             create_child_webview(
                 &window,
@@ -144,8 +148,7 @@ impl BrowserPreviewManager {
                 &tab_id_for_create,
                 &label,
                 parsed_url,
-                &initial_bounds,
-                scale_factor,
+                initial_phys,
             )
         })
         .await
@@ -180,6 +183,7 @@ impl BrowserPreviewManager {
                     last_scale_factor,
                     bounds_version,
                     applied_state,
+                    force_reapply: false,
                     applying_bounds: false,
                     picker_gen: 0,
                     picker_poll_abort: None,
@@ -193,16 +197,82 @@ impl BrowserPreviewManager {
         Ok(normalized)
     }
 
+    /// Reconciles child WebView native visibility when the main window minimizes, hides, or restores.
+    pub(crate) fn sync_window_visibility(&self, hidden: bool, scale_factor: f64) {
+        let pending = {
+            let mut guard = self.state.lock().expect("browser preview lock poisoned");
+            if guard.window_hidden == hidden {
+                return;
+            }
+            guard.window_hidden = hidden;
+            let valid_scale = scale_factor.is_finite() && scale_factor > 0.0;
+            let mut work_items = Vec::new();
+            for (tab_id, entry) in &mut guard.tabs {
+                if !hidden {
+                    entry.force_reapply = true;
+                    if valid_scale {
+                        entry.last_scale_factor = scale_factor;
+                    }
+                }
+                entry.bounds_version = entry.bounds_version.wrapping_add(1);
+                if entry.applying_bounds {
+                    continue;
+                }
+                let desired =
+                    effective_physical_bounds(&entry.last_bounds, entry.last_scale_factor, hidden);
+                let effective_applied = if entry.force_reapply {
+                    AppliedWebviewState::default()
+                } else {
+                    entry.applied_state
+                };
+                let ops = plan_webview_bounds_ops(effective_applied, desired);
+                if ops.set_bounds.is_none() && !ops.show && !ops.hide {
+                    entry.force_reapply = false;
+                    continue;
+                }
+                entry.applying_bounds = true;
+                let force_reapply = std::mem::take(&mut entry.force_reapply);
+                work_items.push((
+                    tab_id.clone(),
+                    BoundsDrainWork {
+                        webview: entry.webview.clone(),
+                        applied_ver: entry.bounds_version,
+                        bounds: entry.last_bounds.clone(),
+                        scale: entry.last_scale_factor,
+                        window_hidden: hidden,
+                        force_reapply,
+                        applied_state: entry.applied_state,
+                    },
+                ));
+            }
+            work_items
+        };
+        for (tab_id, work) in pending {
+            let manager = self.clone();
+            tauri::async_runtime::spawn(async move {
+                manager.run_bounds_drain_loop(tab_id, work).await;
+            });
+        }
+    }
+
     /// Updates a child WebView's bounds asynchronously using single-flight latest-wins coalescing.
     pub(crate) async fn sync_bounds(
         &self,
         tab_id: &str,
         bounds: BrowserViewportBounds,
         scale_factor: f64,
+        window_hidden: bool,
     ) -> Result<(), &'static str> {
         let _ = tab_id_to_webview_label(tab_id)?;
         let work = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
+            let restored = guard.window_hidden && !window_hidden;
+            guard.window_hidden = window_hidden;
+            if restored {
+                for entry in guard.tabs.values_mut() {
+                    entry.force_reapply = true;
+                }
+            }
             if guard.creating.contains(tab_id) {
                 guard
                     .pending_creation_bounds
@@ -229,11 +299,14 @@ impl BrowserPreviewManager {
                 return Ok(());
             }
             entry.applying_bounds = true;
+            let force_reapply = std::mem::take(&mut entry.force_reapply);
             BoundsDrainWork {
                 webview: entry.webview.clone(),
                 applied_ver: entry.bounds_version,
                 bounds: entry.last_bounds.clone(),
                 scale: entry.last_scale_factor,
+                window_hidden,
+                force_reapply,
                 applied_state: entry.applied_state,
             }
         };
@@ -370,6 +443,18 @@ impl BrowserPreviewManager {
         self.local_server.shutdown();
     }
 
+    /// Reconciles tracked window-hidden state and marks tabs for forced reapply on restore.
+    fn reconcile_window_hidden(&self, window_hidden: bool) {
+        let mut guard = self.state.lock().expect("browser preview lock poisoned");
+        let restored = guard.window_hidden && !window_hidden;
+        guard.window_hidden = window_hidden;
+        if restored {
+            for entry in guard.tabs.values_mut() {
+                entry.force_reapply = true;
+            }
+        }
+    }
+
     /// Returns the existing child WebView for `tab_id`, updating LRU order and aborting its picker.
     fn existing_webview_and_abort_picker(
         &self,
@@ -400,23 +485,37 @@ impl BrowserPreviewManager {
     async fn drain_bounds_apply(&self, tab_id: &str) {
         let work = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
+            let window_hidden = guard.window_hidden;
             let Some(entry) = guard.tabs.get_mut(tab_id) else {
                 return;
             };
             if entry.applying_bounds {
                 return;
             }
-            let desired = compute_physical_bounds(&entry.last_bounds, entry.last_scale_factor);
-            let ops = plan_webview_bounds_ops(entry.applied_state, desired);
+            let desired = effective_physical_bounds(
+                &entry.last_bounds,
+                entry.last_scale_factor,
+                window_hidden,
+            );
+            let effective_applied = if entry.force_reapply {
+                AppliedWebviewState::default()
+            } else {
+                entry.applied_state
+            };
+            let ops = plan_webview_bounds_ops(effective_applied, desired);
             if ops.set_bounds.is_none() && !ops.show && !ops.hide {
+                entry.force_reapply = false;
                 return;
             }
             entry.applying_bounds = true;
+            let force_reapply = std::mem::take(&mut entry.force_reapply);
             BoundsDrainWork {
                 webview: entry.webview.clone(),
                 applied_ver: entry.bounds_version,
                 bounds: entry.last_bounds.clone(),
                 scale: entry.last_scale_factor,
+                window_hidden,
+                force_reapply,
                 applied_state: entry.applied_state,
             }
         };
@@ -435,14 +534,21 @@ impl BrowserPreviewManager {
             mut applied_ver,
             mut bounds,
             mut scale,
+            mut window_hidden,
+            mut force_reapply,
             mut applied_state,
         } = initial;
         loop {
-            let desired = compute_physical_bounds(&bounds, scale);
-            let ops = plan_webview_bounds_ops(applied_state, desired);
+            let desired = effective_physical_bounds(&bounds, scale, window_hidden);
+            let effective_applied = if force_reapply {
+                AppliedWebviewState::default()
+            } else {
+                applied_state
+            };
+            let ops = plan_webview_bounds_ops(effective_applied, desired);
             let next_applied = if ops.hide || ops.set_bounds.is_some() || ops.show {
                 let wv = webview.clone();
-                let prev = applied_state;
+                let prev = effective_applied;
                 match tokio::task::spawn_blocking(move || apply_bounds_ops(&wv, prev, ops)).await {
                     Ok(updated) => updated,
                     Err(_) => applied_state,
@@ -451,12 +557,13 @@ impl BrowserPreviewManager {
                 ops.next_state
             };
             let mut state_guard = self.state.lock().expect("browser preview lock poisoned");
+            let next_window_hidden = state_guard.window_hidden;
             let Some(entry) = state_guard.tabs.get_mut(&tab_id) else {
                 guard_drop.active = false;
                 return;
             };
             entry.applied_state = next_applied;
-            if entry.bounds_version == applied_ver {
+            if entry.bounds_version == applied_ver && !entry.force_reapply {
                 entry.applying_bounds = false;
                 guard_drop.active = false;
                 return;
@@ -464,6 +571,8 @@ impl BrowserPreviewManager {
             applied_ver = entry.bounds_version;
             bounds = entry.last_bounds.clone();
             scale = entry.last_scale_factor;
+            window_hidden = next_window_hidden;
+            force_reapply = std::mem::take(&mut entry.force_reapply);
             applied_state = entry.applied_state;
         }
     }
@@ -506,8 +615,7 @@ fn create_child_webview(
     tab_id: &str,
     label: &str,
     parsed_url: Url,
-    bounds: &BrowserViewportBounds,
-    scale_factor: f64,
+    initial_phys: Option<PhysicalBoundsRect>,
 ) -> Result<(Webview, AppliedWebviewState), &'static str> {
     let title_app = app_handle.clone();
     let title_tab_id = tab_id.to_string();
@@ -539,7 +647,6 @@ fn create_child_webview(
             );
         });
 
-    let initial_phys = compute_physical_bounds(bounds, scale_factor);
     let webview = match initial_phys {
         Some(rect) => window.add_child(
             builder,

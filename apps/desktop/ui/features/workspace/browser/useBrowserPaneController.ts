@@ -49,6 +49,7 @@ import {
   HIDDEN_BROWSER_BOUNDS,
   measureClippedCssViewportRect,
   measureClippedViewportBounds,
+  subscribeBrowserWindowVisibilitySync,
 } from "./browserViewportSync";
 
 let explicitNavCounter = 1;
@@ -228,11 +229,13 @@ function useBrowserViewportSync(
     const visualViewport = window.visualViewport;
     window.addEventListener("resize", sync);
     visualViewport?.addEventListener("resize", sync);
+    const unsubscribeVisibility = subscribeBrowserWindowVisibilitySync(pump);
     for (const node of [sidePane, sidebarFrame]) {
       node?.addEventListener("transitionend", sync);
       node?.addEventListener("transitioncancel", sync);
     }
     return () => {
+      unsubscribeVisibility();
       pump.dispose();
       pumpRef.current = null;
       observer?.disconnect();

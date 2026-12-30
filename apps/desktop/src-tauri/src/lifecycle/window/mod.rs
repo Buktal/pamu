@@ -6,7 +6,9 @@ mod macos_menu;
 pub(super) mod placement;
 
 pub(super) use self::builder::build_main_window;
-pub(crate) use self::builder::{MAIN_WINDOW, persist_current_window_state};
+pub(crate) use self::builder::{
+    MAIN_WINDOW, is_window_minimized_or_hidden, persist_current_window_state,
+};
 pub use self::builder::{attach_window_state_listener, to_tauri_theme};
 #[cfg(target_os = "macos")]
 pub(super) use self::macos_menu::install_macos_menu;
