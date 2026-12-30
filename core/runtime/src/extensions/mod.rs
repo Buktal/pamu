@@ -36,8 +36,8 @@ pub use mcp_probe::{
     DiagnosticExternalMcpSnapshot, ExternalMcpProber,
     native_discovery::{
         ProviderNativeMcpEntry, discover_provider_native_mcps,
-        discover_provider_native_mcps_with_roots, fingerprint_user_mcp_config,
-        fingerprint_workspace_mcp, reconcile_conflict_states,
+        discover_provider_native_mcps_with_diagnostics, discover_provider_native_mcps_with_roots,
+        fingerprint_user_mcp_config, fingerprint_workspace_mcp, reconcile_conflict_states,
     },
     native_import::{
         build_native_import_preview, build_native_mcp_import_input, is_safe_env_reference_value,

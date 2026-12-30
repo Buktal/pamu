@@ -24,8 +24,8 @@ use crate::extensions::{
 
 use super::preview::{
     DiscoveredProjectRules, classify_io_err, collect_ancestor_chain, display_relative, file_title,
-    find_nearest_git_root, mark_rules_truncated, path_entry_exists, read_rule_entry,
-    rule_diagnostic, to_forward_slash_string,
+    find_nearest_git_root, is_ide_only_rule, mark_rules_truncated, path_entry_exists,
+    read_rule_entry, rule_diagnostic, to_forward_slash_string,
 };
 
 /// Immutable workspace context shared across recursive rule discovery helpers.
@@ -77,11 +77,72 @@ const WORKSPACE_RULE_SPECS: &[RuleFileSpec] = &[
         recognized_by: &["antigravity", "acp"],
         local_override: false,
     },
+    RuleFileSpec {
+        file_name: ".cursorrules",
+        recognized_by: &["cursor"],
+        local_override: false,
+    },
+    RuleFileSpec {
+        file_name: ".windsurfrules",
+        recognized_by: &["windsurf"],
+        local_override: false,
+    },
 ];
 
-/// Returns whether a rule recognized by `recognized_by` applies to `active_provider`
-/// (or matches all rules when no provider filter is specified).
+/// Static descriptor of one nested single-file project rule path under a workspace directory.
+struct NestedRuleFileSpec {
+    parent_dir: &'static str,
+    file_name: &'static str,
+    recognized_by: &'static [&'static str],
+}
+
+const NESTED_WORKSPACE_RULE_SPECS: &[NestedRuleFileSpec] = &[
+    NestedRuleFileSpec {
+        parent_dir: ".claude",
+        file_name: "CLAUDE.md",
+        recognized_by: &["claude"],
+    },
+    NestedRuleFileSpec {
+        parent_dir: ".github",
+        file_name: "copilot-instructions.md",
+        recognized_by: &["copilot"],
+    },
+];
+
+/// Static descriptor of a bounded recursive rules directory under a workspace directory.
+struct NestedRuleDirSpec {
+    parent_dir: &'static str,
+    child_dir: &'static str,
+    label: &'static str,
+    extensions: &'static [&'static str],
+    recognized_by: &'static [&'static str],
+}
+
+const NESTED_WORKSPACE_RULE_DIR_SPECS: &[NestedRuleDirSpec] = &[
+    NestedRuleDirSpec {
+        parent_dir: ".claude",
+        child_dir: "rules",
+        label: ".claude/rules",
+        extensions: &["md"],
+        recognized_by: &["claude"],
+    },
+    NestedRuleDirSpec {
+        parent_dir: ".cursor",
+        child_dir: "rules",
+        label: ".cursor/rules",
+        extensions: &["mdc", "md"],
+        recognized_by: &["cursor"],
+    },
+];
+
+/// Returns whether a rule recognized by `recognized_by` should be discovered for `active_provider`.
+/// External IDE-only rules (`cursor`, `windsurf`, `copilot`) are always discovered read-only with
+/// `ProjectRuleEffectiveness::DiscoveredOnly`, while Pamu agent rules are scoped to `active_provider`
+/// when specified.
 fn rule_matches_provider(recognized_by: &[&str], active_provider: Option<&str>) -> bool {
+    if is_ide_only_rule(recognized_by) {
+        return true;
+    }
     match active_provider.map(str::trim).filter(|p| !p.is_empty()) {
         Some(provider) => recognized_by
             .iter()
@@ -159,107 +220,132 @@ pub fn discover_project_rules_with_roots(
         active_provider,
     };
 
-    let scan_claude_rules = rule_matches_provider(&["claude"], active_provider);
     for dir in &scan_dirs {
         let is_root_dir = dir == &boundary_root;
-        for spec in WORKSPACE_RULE_SPECS {
-            if !rule_matches_provider(spec.recognized_by, active_provider) {
-                continue;
-            }
-            let candidate = dir.join(spec.file_name);
-            if !path_entry_exists(&candidate) {
-                continue;
-            }
-            if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-                mark_rules_truncated(&mut state.out);
-                return state.out;
-            }
-            let scope = if spec.local_override {
-                ProjectRuleScope::LocalUncommitted
-            } else if is_root_dir {
-                ProjectRuleScope::RepoRoot
-            } else {
-                ProjectRuleScope::Subdirectory
-            };
-            if record_workspace_rule(&candidate, &ctx, scope, spec.recognized_by, &mut state) {
-                state.workspace_rule_count += 1;
-            }
-        }
-
-        if scan_claude_rules {
-            let claude_nested = dir.join(".claude").join("CLAUDE.md");
-            if path_entry_exists(&claude_nested) {
-                if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-                    mark_rules_truncated(&mut state.out);
-                    return state.out;
-                }
-                let scope = if is_root_dir {
-                    ProjectRuleScope::RepoRoot
-                } else {
-                    ProjectRuleScope::Subdirectory
-                };
-                if record_workspace_rule(&claude_nested, &ctx, scope, &["claude"], &mut state) {
-                    state.workspace_rule_count += 1;
-                }
-            }
-
-            scan_workspace_claude_rules_dir(dir, &ctx, is_root_dir, &mut state);
-            if state.out.truncated {
-                return state.out;
-            }
+        if !scan_workspace_rule_dir(dir, is_root_dir, &ctx, &mut state) {
+            return state.out;
         }
     }
 
     state.out
 }
 
-/// Resolves and scans `<dir>/.claude/rules` without traversing network/UNC symlinks while
-/// surfacing dangling `.claude` or `.claude/rules` links as `rule_unreadable`.
-fn scan_workspace_claude_rules_dir(
+/// Scans one workspace directory for top-level, nested single-file, and nested directory rules.
+/// Returns `false` if workspace rule discovery hit the truncation cap.
+fn scan_workspace_rule_dir(
     dir: &Path,
+    is_root_dir: bool,
+    ctx: &RuleScanContext<'_>,
+    state: &mut RuleScanState,
+) -> bool {
+    let dir_scope = if is_root_dir {
+        ProjectRuleScope::RepoRoot
+    } else {
+        ProjectRuleScope::Subdirectory
+    };
+
+    for spec in WORKSPACE_RULE_SPECS {
+        if !rule_matches_provider(spec.recognized_by, ctx.active_provider) {
+            continue;
+        }
+        let candidate = dir.join(spec.file_name);
+        if !path_entry_exists(&candidate) {
+            continue;
+        }
+        if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+            mark_rules_truncated(&mut state.out);
+            return false;
+        }
+        let scope = if spec.local_override {
+            ProjectRuleScope::LocalUncommitted
+        } else {
+            dir_scope
+        };
+        if record_workspace_rule(&candidate, ctx, scope, spec.recognized_by, state) {
+            state.workspace_rule_count += 1;
+        }
+    }
+
+    for nested in NESTED_WORKSPACE_RULE_SPECS {
+        if !rule_matches_provider(nested.recognized_by, ctx.active_provider) {
+            continue;
+        }
+        let candidate = dir.join(nested.parent_dir).join(nested.file_name);
+        if !path_entry_exists(&candidate) {
+            continue;
+        }
+        if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+            mark_rules_truncated(&mut state.out);
+            return false;
+        }
+        if record_workspace_rule(&candidate, ctx, dir_scope, nested.recognized_by, state) {
+            state.workspace_rule_count += 1;
+        }
+    }
+
+    for dir_spec in NESTED_WORKSPACE_RULE_DIR_SPECS {
+        if !rule_matches_provider(dir_spec.recognized_by, ctx.active_provider) {
+            continue;
+        }
+        scan_workspace_nested_rules_dir(dir, dir_spec, ctx, is_root_dir, state);
+        if state.out.truncated {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Resolves and scans a nested workspace rules directory (`.claude/rules` or `.cursor/rules`)
+/// without traversing network/UNC symlinks while surfacing dangling links as `rule_unreadable`.
+fn scan_workspace_nested_rules_dir(
+    dir: &Path,
+    spec: &NestedRuleDirSpec,
     ctx: &RuleScanContext<'_>,
     is_root_dir: bool,
     state: &mut RuleScanState,
 ) {
-    let claude_dir = dir.join(".claude");
-    if !path_entry_exists(&claude_dir) {
+    let parent_dir = dir.join(spec.parent_dir);
+    if !path_entry_exists(&parent_dir) {
         return;
     }
-    let claude_rules_dir = claude_dir.join("rules");
-    let canonical_claude = match resolve_local_canonical_path_from_base(dir, Path::new(".claude")) {
-        Ok((path, _)) => path,
-        Err(err) => {
-            push_claude_rules_error(state, ctx, &claude_rules_dir, &err);
-            return;
-        }
-    };
-    if !path_entry_exists(&canonical_claude.join("rules")) {
+    let rules_dir = parent_dir.join(spec.child_dir);
+    let canonical_parent =
+        match resolve_local_canonical_path_from_base(dir, Path::new(spec.parent_dir)) {
+            Ok((path, _)) => path,
+            Err(err) => {
+                push_nested_rules_error(state, ctx, &rules_dir, spec.label, &err);
+                return;
+            }
+        };
+    if !path_entry_exists(&canonical_parent.join(spec.child_dir)) {
         return;
     }
-    match resolve_local_canonical_path_from_base(&canonical_claude, Path::new("rules")) {
+    match resolve_local_canonical_path_from_base(&canonical_parent, Path::new(spec.child_dir)) {
         Ok((canonical_dir, _)) => {
             if canonical_dir.is_dir() {
-                scan_claude_rules_dir(&claude_rules_dir, &canonical_dir, ctx, is_root_dir, state);
+                scan_nested_rules_dir(&rules_dir, &canonical_dir, spec, ctx, is_root_dir, state);
             }
         }
-        Err(err) => push_claude_rules_error(state, ctx, &claude_rules_dir, &err),
+        Err(err) => push_nested_rules_error(state, ctx, &rules_dir, spec.label, &err),
     }
 }
 
-/// Records a diagnostic for an unreadable or blocked `.claude/rules` path resolution.
-fn push_claude_rules_error(
+/// Records a diagnostic for an unreadable or blocked nested rules directory resolution.
+fn push_nested_rules_error(
     state: &mut RuleScanState,
     ctx: &RuleScanContext<'_>,
-    claude_rules_dir: &Path,
+    rules_dir: &Path,
+    label: &str,
     err: &LocalPathError,
 ) {
     state.out.diagnostics.push(local_path_error_diagnostic(
         ExtensionDiagnosticDomain::Rule,
-        Some(display_relative(claude_rules_dir, ctx.boundary_root)),
+        Some(display_relative(rules_dir, ctx.boundary_root)),
         err,
         "rule_unreadable",
         ExtensionDiagnosticSeverity::Error,
-        ".claude/rules",
+        label,
     ));
 }
 
@@ -391,41 +477,43 @@ fn format_user_rule_display_path(roots: &ProviderConfigRoots, path: &Path) -> St
     )
 }
 
-/// Maximum recursive directory depth scanned inside `.claude/rules/`.
-const MAX_CLAUDE_RULES_DEPTH: usize = 4;
-/// Upper bound on candidate `.md` paths collected before sorting and deduplicating rules.
-const MAX_CLAUDE_RULES_SCAN_CANDIDATES: usize = MAX_WORKSPACE_PROJECT_RULES * 4;
+/// Maximum recursive directory depth scanned inside nested rules directories.
+const MAX_RULES_DIR_DEPTH: usize = 4;
+/// Upper bound on candidate rule file paths collected before sorting and deduplicating rules.
+const MAX_RULES_SCAN_CANDIDATES: usize = MAX_WORKSPACE_PROJECT_RULES * 4;
 
-/// Scans `.claude/rules/**/*.md` (bounded to `MAX_CLAUDE_RULES_DEPTH`) in deterministic order.
-fn scan_claude_rules_dir(
+/// Scans one nested rules directory (bounded to `MAX_RULES_DIR_DEPTH`) in deterministic order.
+fn scan_nested_rules_dir(
     rules_dir: &Path,
     canonical_dir: &Path,
+    spec: &NestedRuleDirSpec,
     ctx: &RuleScanContext<'_>,
     is_root_dir: bool,
     state: &mut RuleScanState,
 ) {
-    let (mut md_paths, mut truncated) = (Vec::new(), false);
-    collect_claude_rule_markdown_files(
+    let (mut rule_paths, mut truncated) = (Vec::new(), false);
+    collect_nested_rule_files(
         rules_dir,
         canonical_dir,
         0,
+        spec,
         ctx,
         state,
-        &mut md_paths,
+        &mut rule_paths,
         &mut truncated,
     );
-    md_paths.sort();
+    rule_paths.sort();
     let scope = if is_root_dir {
         ProjectRuleScope::RepoRoot
     } else {
         ProjectRuleScope::Subdirectory
     };
-    for path in md_paths {
+    for path in rule_paths {
         if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
             mark_rules_truncated(&mut state.out);
             return;
         }
-        if record_workspace_rule(&path, ctx, scope, &["claude"], state) {
+        if record_workspace_rule(&path, ctx, scope, spec.recognized_by, state) {
             state.workspace_rule_count += 1;
         }
     }
@@ -434,17 +522,22 @@ fn scan_claude_rules_dir(
     }
 }
 
-/// Recursively collects `.md` rule files in sorted directory order up to `MAX_CLAUDE_RULES_DEPTH`.
-fn collect_claude_rule_markdown_files(
+/// Recursively collects matching rule files in sorted directory order up to `MAX_RULES_DIR_DEPTH`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive directory walker threads explicit bounded-scan accumulators without extra wrapper allocation"
+)]
+fn collect_nested_rule_files(
     display_dir: &Path,
     canonical_dir: &Path,
     depth: usize,
+    spec: &NestedRuleDirSpec,
     ctx: &RuleScanContext<'_>,
     state: &mut RuleScanState,
-    md_paths: &mut Vec<PathBuf>,
+    rule_paths: &mut Vec<PathBuf>,
     scan_truncated: &mut bool,
 ) {
-    if depth > MAX_CLAUDE_RULES_DEPTH
+    if depth > MAX_RULES_DIR_DEPTH
         || *scan_truncated
         || !state.visited_rule_dirs.insert(canonical_dir.to_path_buf())
     {
@@ -459,7 +552,8 @@ fn collect_claude_rule_markdown_files(
                 ExtensionDiagnosticSeverity::Error,
                 rel_dir(),
                 format!(
-                    "Cannot read .claude/rules directory: {}",
+                    "Cannot read {} directory: {}",
+                    spec.label,
                     classify_io_err(&err)
                 ),
             ));
@@ -482,7 +576,7 @@ fn collect_claude_rule_markdown_files(
                 "rule_unreadable",
                 ExtensionDiagnosticSeverity::Error,
                 rel_dir(),
-                format!("Error iterating .claude/rules: {}", classify_io_err(&err)),
+                format!("Error iterating {}: {}", spec.label, classify_io_err(&err)),
             )),
         }
     }
@@ -505,29 +599,31 @@ fn collect_claude_rule_markdown_files(
                     continue;
                 }
             };
-        if entry_canon.is_dir() && depth < MAX_CLAUDE_RULES_DEPTH {
+        if entry_canon.is_dir() && depth < MAX_RULES_DIR_DEPTH {
             subdirs.push((path, entry_canon));
         } else if !entry_canon.is_dir()
-            && path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                spec.extensions
+                    .iter()
+                    .any(|allowed| e.eq_ignore_ascii_case(allowed))
+            })
         {
-            if md_paths.len() >= MAX_CLAUDE_RULES_SCAN_CANDIDATES {
+            if rule_paths.len() >= MAX_RULES_SCAN_CANDIDATES {
                 *scan_truncated = true;
                 return;
             }
-            md_paths.push(path);
+            rule_paths.push(path);
         }
     }
     for (sub_display, sub_canon) in subdirs {
-        collect_claude_rule_markdown_files(
+        collect_nested_rule_files(
             &sub_display,
             &sub_canon,
             depth + 1,
+            spec,
             ctx,
             state,
-            md_paths,
+            rule_paths,
             scan_truncated,
         );
     }

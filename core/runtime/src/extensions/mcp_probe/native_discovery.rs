@@ -1,7 +1,7 @@
-//! Read-only discovery of provider-native MCP configurations (Claude, Codex, OpenCode, Antigravity)
-//! and deterministic 3-level conflict governance (User > Workspace; Pamu vs Native dedup/override).
+//! Read-only discovery of provider-native and external IDE MCP configurations (Claude, Codex,
+//! OpenCode, Antigravity, Cursor, Windsurf, VS Code) and deterministic conflict governance.
 //!
-//! Strictly read-only: NEVER writes, patches, or deletes any user-owned provider config file.
+//! Strictly read-only: NEVER writes, patches, or deletes any user-owned provider or IDE config file.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -16,14 +16,17 @@ use pamu_provider_api::{
 use serde_json::Value;
 
 use crate::extensions::{
-    McpConflictState, McpServerSource, McpServerState, McpServerStatus, ProviderConfigRoots,
-    WorkspaceMcpDeclaration,
+    ExtensionDiscoveryDiagnostic, McpConflictState, McpServerSource, McpServerState,
+    McpServerStatus, ProviderConfigRoots, WorkspaceMcpDeclaration,
 };
 
-use super::native_import::build_native_import_preview;
+use super::{
+    ide_discovery::{is_ide_mcp_provider, scan_user_global_ide_mcps},
+    native_import::build_native_import_preview,
+};
 
 /// Maximum native provider config file size scanned (1 MiB).
-const MAX_NATIVE_CONFIG_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_NATIVE_CONFIG_BYTES: u64 = 1024 * 1024;
 
 /// One read-only native MCP server discovered from a provider's own config file.
 #[derive(Clone, PartialEq, Eq)]
@@ -85,8 +88,24 @@ pub fn discover_provider_native_mcps_with_roots(
     roots: &ProviderConfigRoots,
     active_provider: Option<&str>,
 ) -> Vec<ProviderNativeMcpEntry> {
+    discover_provider_native_mcps_with_diagnostics(roots, active_provider).0
+}
+
+/// Discovers read-only native and user-global IDE MCP configurations alongside isolated warnings
+/// for malformed IDE config files.
+pub fn discover_provider_native_mcps_with_diagnostics(
+    roots: &ProviderConfigRoots,
+    active_provider: Option<&str>,
+) -> (
+    Vec<ProviderNativeMcpEntry>,
+    Vec<ExtensionDiscoveryDiagnostic>,
+) {
     let mut entries = Vec::new();
+    let mut diagnostics = Vec::new();
     let want = |provider: &str| active_provider.is_none_or(|p| p.is_empty() || p == provider);
+    let want_ide = |ide: &str| {
+        active_provider.is_none_or(|p| p.is_empty() || p == ide || !is_ide_mcp_provider(p))
+    };
 
     if want("claude")
         && let Some(claude_dir) = roots.effective_claude_dir()
@@ -156,6 +175,7 @@ pub fn discover_provider_native_mcps_with_roots(
             );
         }
     }
+    scan_user_global_ide_mcps(roots, want_ide, &mut entries, &mut diagnostics);
 
     // Deduplicate identical `(provider, name)` entries keeping first-seen precedence.
     let mut seen = BTreeMap::new();
@@ -166,7 +186,7 @@ pub fn discover_provider_native_mcps_with_roots(
             deduped.push(entry);
         }
     }
-    deduped
+    (deduped, diagnostics)
 }
 
 /// Computes a stable conflict-comparison fingerprint for a user-level Pamu MCP config.
@@ -229,7 +249,10 @@ pub fn reconcile_conflict_states(
 ) {
     let supports_override = active_overrides_native_by_name;
     let mut native_by_name: HashMap<String, &ProviderNativeMcpEntry> = HashMap::new();
-    for native in native_entries.iter().filter(|entry| entry.native_enabled) {
+    for native in native_entries
+        .iter()
+        .filter(|entry| entry.native_enabled && !is_ide_mcp_provider(&entry.provider))
+    {
         native_by_name
             .entry(native.name.to_ascii_lowercase())
             .or_insert(native);
@@ -295,6 +318,8 @@ fn append_native_mcp_states(
         let lower = native.name.to_ascii_lowercase();
         let (conflict_state, native_enabled, status) = if !native.native_enabled {
             (McpConflictState::None, false, McpServerStatus::Disabled)
+        } else if is_ide_mcp_provider(&native.provider) {
+            (McpConflictState::None, true, McpServerStatus::Disconnected)
         } else {
             let cs = match pamu_effective_by_name.get(&lower) {
                 Some((pamu_fp, true)) if !pamu_fp.is_empty() && pamu_fp == &native.fingerprint => {
@@ -425,7 +450,7 @@ fn extract_json_command_and_args(
 }
 
 /// Parses one JSON MCP object entry into a `ProviderNativeMcpEntry`.
-fn parse_json_mcp_entry(
+pub(super) fn parse_json_mcp_entry(
     name: &str,
     obj: &serde_json::Map<String, Value>,
     path: &Path,
@@ -440,6 +465,7 @@ fn parse_json_mcp_entry(
     let url = obj
         .get("url")
         .or_else(|| obj.get("httpUrl"))
+        .or_else(|| obj.get("serverUrl"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -461,7 +487,14 @@ fn parse_json_mcp_entry(
         .get("cwd")
         .and_then(Value::as_str)
         .is_some_and(|s| !s.trim().is_empty());
-    let native_enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let native_enabled = obj
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            !obj.get("disabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        });
     let env = extract_json_string_map(obj, &["env", "environment"]);
     let headers = extract_json_string_map(obj, &["headers"]);
     let fp_payload = match transport_kind {

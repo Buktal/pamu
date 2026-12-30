@@ -102,6 +102,9 @@ export function scopeProjectRulesForProvider(
     return [...rules];
   }
   return rules.filter((rule) => {
+    if (rule.effectiveness === "discovered_only") {
+      return true;
+    }
     if (rule.effectiveness === "other_provider") {
       return false;
     }

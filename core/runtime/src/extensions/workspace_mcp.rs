@@ -30,59 +30,69 @@ use crate::extensions::{
 /// Maximum raw `.mcp.json` file size read from a workspace (1 MiB) to bound parsing memory.
 const MAX_WORKSPACE_MCP_FILE_BYTES: u64 = 1024 * 1024;
 
-/// Resolves `<execution_root>/.mcp.json` under the read-only local non-network boundary,
+/// Descriptor of one supported workspace MCP declaration file in precedence order.
+struct WorkspaceMcpFileSpec {
+    rel_path: &'static str,
+    root_keys: &'static [&'static str],
+}
+
+/// Workspace MCP config files scanned in strict precedence order (`.mcp.json` > `.cursor/mcp.json` > `.vscode/mcp.json`).
+const WORKSPACE_MCP_FILE_SPECS: &[WorkspaceMcpFileSpec] = &[
+    WorkspaceMcpFileSpec {
+        rel_path: ".mcp.json",
+        root_keys: &["mcpServers"],
+    },
+    WorkspaceMcpFileSpec {
+        rel_path: ".cursor/mcp.json",
+        root_keys: &["mcpServers"],
+    },
+    WorkspaceMcpFileSpec {
+        rel_path: ".vscode/mcp.json",
+        root_keys: &["servers", "mcpServers"],
+    },
+];
+
+/// Resolves `<canonical_root>/<rel_path>` under the read-only local non-network boundary,
 /// allowing local symlinks/junctions while blocking UNC/network paths and cyclic links.
-fn resolve_local_workspace_mcp_path(
-    execution_root: &Path,
+fn resolve_local_workspace_mcp_file(
+    canonical_root: &Path,
+    rel_path: &str,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<PathBuf> {
-    let (canonical_root, _) = match resolve_local_canonical_path(execution_root) {
-        Ok(res) => res,
-        Err(LocalPathError::NetworkPath) => {
-            diagnostics.push(mcp_diagnostic(
-                "symlink_escape",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                "Skipped .mcp.json because execution root targets a network/UNC path",
-            ));
-            return None;
-        }
-        Err(_) => return None,
-    };
-
-    let mcp_path = canonical_root.join(".mcp.json");
+    let mcp_path = canonical_root.join(rel_path);
     if let Err(err) = fs::symlink_metadata(&mcp_path) {
         if err.kind() != std::io::ErrorKind::NotFound {
             diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_unreadable",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                format!("Unable to inspect .mcp.json: {err}"),
+                Some(rel_path.into()),
+                format!("Unable to inspect {rel_path}: {err}"),
             ));
         }
         return None;
     }
 
-    match resolve_local_canonical_path_from_base(&canonical_root, Path::new(".mcp.json")) {
+    match resolve_local_canonical_path_from_base(canonical_root, Path::new(rel_path)) {
         Ok((target, _)) => Some(target),
         Err(err) => {
             diagnostics.push(local_path_error_diagnostic(
                 ExtensionDiagnosticDomain::Mcp,
-                Some(".mcp.json".into()),
+                Some(rel_path.into()),
                 &err,
                 "workspace_mcp_unreadable",
                 ExtensionDiagnosticSeverity::Warning,
-                ".mcp.json",
+                rel_path,
             ));
             None
         }
     }
 }
 
-/// Canonical workspace `.mcp.json` server declaration parsed from disk.
+/// Canonical workspace MCP server declaration parsed from disk (`.mcp.json`, `.cursor/mcp.json`, or `.vscode/mcp.json`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceMcpDeclaration {
     pub name: String,
+    pub source_path: String,
     pub transport_kind: ExternalMcpTransportKind,
     pub command: Option<String>,
     pub args: Vec<String>,
@@ -118,12 +128,13 @@ fn mcp_diagnostic(
     }
 }
 
-/// Reads and validates `<execution_root>/.mcp.json` safely under the read-only local boundary.
+/// Reads and validates `<canonical_root>/<rel_path>` safely under the read-only local boundary.
 fn read_validated_workspace_mcp_json(
-    execution_root: &Path,
+    canonical_root: &Path,
+    rel_path: &str,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<Value> {
-    let resolved_path = resolve_local_workspace_mcp_path(execution_root, diagnostics)?;
+    let resolved_path = resolve_local_workspace_mcp_file(canonical_root, rel_path, diagnostics)?;
 
     let bytes = match read_bounded_regular_file(&resolved_path, MAX_WORKSPACE_MCP_FILE_BYTES) {
         Ok(bytes) => bytes,
@@ -132,8 +143,8 @@ fn read_validated_workspace_mcp_json(
             diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_too_large",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                "Skipped .mcp.json because it exceeds the 1 MiB size bound",
+                Some(rel_path.into()),
+                format!("Skipped {rel_path} because it exceeds the 1 MiB size bound"),
             ));
             return None;
         }
@@ -141,8 +152,8 @@ fn read_validated_workspace_mcp_json(
             diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_unreadable",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                format!("Unable to read .mcp.json: {err}"),
+                Some(rel_path.into()),
+                format!("Unable to read {rel_path}: {err}"),
             ));
             return None;
         }
@@ -153,8 +164,8 @@ fn read_validated_workspace_mcp_json(
             diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_unreadable",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                format!("Unable to decode .mcp.json as UTF-8: {err}"),
+                Some(rel_path.into()),
+                format!("Unable to decode {rel_path} as UTF-8: {err}"),
             ));
             return None;
         }
@@ -166,84 +177,140 @@ fn read_validated_workspace_mcp_json(
             diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_parse_failed",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                format!("Failed to parse .mcp.json: {err}"),
+                Some(rel_path.into()),
+                format!("Failed to parse {rel_path}: {err}"),
             ));
             None
         }
     }
 }
 
-/// Scans `<execution_root>/.mcp.json` under the read-only local boundary with 64-entry cap and per-entry isolation.
+/// Scans `<execution_root>/.mcp.json`, `.cursor/mcp.json`, and `.vscode/mcp.json` under the
+/// read-only local boundary with deterministic precedence, 64-entry cap, and per-entry isolation.
 pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredWorkspaceMcp {
     let mut result = DiscoveredWorkspaceMcp::default();
-    let Some(parsed) = read_validated_workspace_mcp_json(execution_root, &mut result.diagnostics)
-    else {
-        return result;
+    let (canonical_root, _) = match resolve_local_canonical_path(execution_root) {
+        Ok(res) => res,
+        Err(LocalPathError::NetworkPath) => {
+            result.diagnostics.push(mcp_diagnostic(
+                "symlink_escape",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                "Skipped workspace MCP discovery because execution root targets a network/UNC path",
+            ));
+            return result;
+        }
+        Err(_) => return result,
     };
 
-    let Some(servers_obj) = parsed.get("mcpServers").and_then(Value::as_object) else {
-        if parsed.get("mcpServers").is_some() {
+    let mut seen_cross_file_ci = BTreeSet::new();
+    for spec in WORKSPACE_MCP_FILE_SPECS {
+        scan_workspace_mcp_file(&canonical_root, spec, &mut seen_cross_file_ci, &mut result);
+    }
+    result
+}
+
+/// Parses one workspace MCP JSON file and merges entries into `result` honoring higher-precedence names.
+fn scan_workspace_mcp_file(
+    canonical_root: &Path,
+    spec: &WorkspaceMcpFileSpec,
+    seen_cross_file_ci: &mut BTreeSet<String>,
+    result: &mut DiscoveredWorkspaceMcp,
+) {
+    let Some(parsed) =
+        read_validated_workspace_mcp_json(canonical_root, spec.rel_path, &mut result.diagnostics)
+    else {
+        return;
+    };
+
+    let mut seen_in_file_ci = BTreeSet::new();
+    for root_key in spec.root_keys {
+        let Some(raw_section) = parsed.get(*root_key) else {
+            continue;
+        };
+        let Some(servers_obj) = raw_section.as_object() else {
             result.diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_parse_failed",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                "Field 'mcpServers' in .mcp.json must be a JSON object",
+                Some(spec.rel_path.into()),
+                format!(
+                    "Field '{root_key}' in {} must be a JSON object",
+                    spec.rel_path
+                ),
             ));
-        }
-        return result;
-    };
+            continue;
+        };
+        merge_workspace_mcp_section(
+            spec.rel_path,
+            servers_obj,
+            &mut seen_in_file_ci,
+            seen_cross_file_ci,
+            result,
+        );
+    }
+}
 
-    // Sort keys deterministically so truncation and digests are reproducible across platforms.
+/// Merges one JSON server map (`mcpServers` or `servers`) in deterministic key order.
+fn merge_workspace_mcp_section(
+    rel_path: &str,
+    servers_obj: &Map<String, Value>,
+    seen_in_file_ci: &mut BTreeSet<String>,
+    seen_cross_file_ci: &mut BTreeSet<String>,
+    result: &mut DiscoveredWorkspaceMcp,
+) {
     let sorted_entries: BTreeMap<&String, &Value> = servers_obj.iter().collect();
-    let mut seen_trimmed = BTreeSet::new();
     for (name, entry_val) in sorted_entries {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             result.diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_entry_invalid",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
+                Some(rel_path.into()),
                 "Skipped workspace MCP entry with an empty server name",
             ));
             continue;
         }
-        result.all_declared_names.push(trimmed.to_string());
-        if name.as_str() != trimmed || !seen_trimmed.insert(trimmed.to_string()) {
+        let lower = trimmed.to_ascii_lowercase();
+        if seen_cross_file_ci.contains(&lower) && !seen_in_file_ci.contains(&lower) {
+            // Higher-precedence workspace MCP file already declared this server name.
+            continue;
+        }
+        if name.as_str() != trimmed || !seen_in_file_ci.insert(lower.clone()) {
+            result.all_declared_names.push(trimmed.to_string());
             result.diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_entry_invalid",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(format!(".mcp.json#{trimmed}")),
+                Some(format!("{rel_path}#{trimmed}")),
                 "Skipped workspace MCP entry with untrimmed or duplicate server name",
             ));
             continue;
         }
+        seen_cross_file_ci.insert(lower);
+        result.all_declared_names.push(trimmed.to_string());
         if result.declarations.len() >= MAX_WORKSPACE_EXTERNAL_MCP_SERVERS {
             if !result.truncated {
                 result.truncated = true;
                 result.diagnostics.push(mcp_diagnostic(
                     "workspace_mcp_limit_reached",
                     ExtensionDiagnosticSeverity::Warning,
-                    Some(".mcp.json".into()),
+                    Some(rel_path.into()),
                     format!(
-                        "Workspace .mcp.json declares more than {MAX_WORKSPACE_EXTERNAL_MCP_SERVERS} servers; extra entries were omitted"
+                        "Workspace MCP declarations exceed {MAX_WORKSPACE_EXTERNAL_MCP_SERVERS} servers; extra entries were omitted"
                     ),
                 ));
             }
             continue;
         }
-        match parse_workspace_mcp_entry(trimmed, entry_val) {
+        match parse_workspace_mcp_entry(trimmed, rel_path, entry_val) {
             Ok(decl) => result.declarations.push(decl),
             Err(message) => result.diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_entry_invalid",
                 ExtensionDiagnosticSeverity::Warning,
-                Some(format!(".mcp.json#{trimmed}")),
+                Some(format!("{rel_path}#{trimmed}")),
                 message,
             )),
         }
     }
-
-    result
 }
 
 /// Projects one persisted secret-free user external MCP server into a passive `McpServerState`.
@@ -310,8 +377,8 @@ pub fn project_workspace_mcp_states(
                 id: format!("workspace:{}", decl.name),
                 name: decl.name.clone(),
                 source: McpServerSource::WorkspaceDeclaration,
-                source_label: ".mcp.json".to_string(),
-                source_path: Some(".mcp.json".to_string()),
+                source_label: decl.source_path.clone(),
+                source_path: Some(decl.source_path.clone()),
                 transport_kind: decl.transport_kind,
                 enabled,
                 status,
@@ -357,8 +424,12 @@ pub fn evaluate_workspace_session_trust_policy(
     }
 }
 
-/// Parses and validates one entry inside `.mcp.json`'s `mcpServers` map.
-fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDeclaration, String> {
+/// Parses and validates one entry inside a workspace MCP server map.
+fn parse_workspace_mcp_entry(
+    name: &str,
+    source_path: &str,
+    value: &Value,
+) -> Result<WorkspaceMcpDeclaration, String> {
     let obj = value
         .as_object()
         .ok_or_else(|| format!("MCP server '{name}' must be a JSON object"))?;
@@ -370,7 +441,13 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
         .map(|s| s.trim().to_ascii_lowercase());
 
     let command = optional_trimmed_string(obj, "command")?;
-    let url = optional_trimmed_string(obj, "url")?;
+    let url = match optional_trimmed_string(obj, "url")? {
+        Some(value) => Some(value),
+        None => match optional_trimmed_string(obj, "httpUrl")? {
+            Some(value) => Some(value),
+            None => optional_trimmed_string(obj, "serverUrl")?,
+        },
+    };
     let args = parse_string_array(obj.get("args"), name, "args")?;
     let env = parse_string_map(obj.get("env"), name, "env")?;
     let headers = parse_string_map(obj.get("headers"), name, "headers")?;
@@ -419,6 +496,7 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
 
     Ok(WorkspaceMcpDeclaration {
         name: name.to_string(),
+        source_path: source_path.to_string(),
         transport_kind,
         command,
         args,

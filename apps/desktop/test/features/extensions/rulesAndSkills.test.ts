@@ -576,6 +576,54 @@ describe("Settings Skills and Project rules views", () => {
     expect(emptyCodexGlobalHtml).toContain("~/.codex/AGENTS.md");
     expect(emptyCodexGlobalHtml).not.toContain("CLAUDE.md");
 
+    // IDE rules report honest discovered_only status and formatted IDE labels.
+    const ideRulesHtml = renderWithProviders(
+      createElement(RulesSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          rules: [
+            {
+              id: "workspace:.cursorrules",
+              title: ".cursorrules",
+              scope: "repo_root",
+              effectiveness: "discovered_only",
+              recognizedBy: ["cursor"],
+              displayPath: ".cursorrules",
+              relativePath: ".cursorrules",
+              workspaceId: "ws-1",
+              sizeBytes: 120,
+              truncated: false,
+              preview: "Always run tests.",
+              diagnostic: null,
+            },
+            {
+              id: "workspace:.github/copilot-instructions.md",
+              title: "copilot-instructions.md",
+              scope: "repo_root",
+              effectiveness: "discovered_only",
+              recognizedBy: ["copilot"],
+              displayPath: ".github/copilot-instructions.md",
+              relativePath: ".github/copilot-instructions.md",
+              workspaceId: "ws-1",
+              sizeBytes: 80,
+              truncated: false,
+              preview: "# Copilot",
+              diagnostic: null,
+            },
+          ],
+          diagnostics: [],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+    expect(ideRulesHtml).toContain("Cursor");
+    expect(ideRulesHtml).toContain("GitHub Copilot");
+    expect(ideRulesHtml).toContain("仅发现（不注入提示词）");
+
     // Truncation renders inside the single collapsible diagnostics alert (no duplicate StatusAlert).
     const truncatedHtml = renderWithProviders(
       createElement(RulesSectionBody, {

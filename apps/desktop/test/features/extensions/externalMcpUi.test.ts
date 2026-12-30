@@ -35,6 +35,7 @@ import {
   McpFailureDiagnosticBody,
   McpToolsListPanel,
   NativeMcpImportDialogBody,
+  parseMcpJsonSnippet,
   redactMcpDisplayUrl,
   runMcpBusyMutation,
   suggestUniqueNativeImportName,
@@ -1452,5 +1453,175 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     );
     expect(check(`https://${tok("FOO")}/mcp`)).toBe("validationUrlRequired");
     expect(check(`https://${tok("env:")}/mcp`)).toBe("validationUrlRequired");
+  });
+
+  test("parseMcpJsonSnippet parses single/multi-server payloads, flags literal secrets, and preserves env refs", () => {
+    const tok = (inner: string) => ["$", "{", inner, "}"].join("");
+    const envRef = tok("env:MY_ORG_TOKEN");
+
+    const syntheticGhToken = "ghp_synthetic_test_token";
+
+    const parsed = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          github: {
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-github"],
+            env: {
+              GITHUB_TOKEN: syntheticGhToken,
+              ORG_TOKEN: envRef,
+              LOG_LEVEL: "info",
+            },
+          },
+          remote: {
+            type: "sse",
+            serverUrl: "https://mcp.example.com/sse",
+            headers: {
+              Authorization: "Bearer sk-ant-supersecret123456",
+              "X-Trace": envRef,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.servers).toHaveLength(2);
+    expect(parsed.totalSensitiveFields).toBe(2);
+
+    const gh = parsed.servers[0]?.input;
+    expect(gh?.name).toBe("github");
+    expect(gh?.transport.type).toBe("stdio");
+    if (gh?.transport.type === "stdio") {
+      const ghToken = gh.transport.env?.find((e) => e.name === "GITHUB_TOKEN");
+      expect(ghToken?.sensitive).toBe(true);
+      expect(ghToken?.secret).toEqual({
+        action: "set",
+        value: syntheticGhToken,
+      });
+      const orgToken = gh.transport.env?.find((e) => e.name === "ORG_TOKEN");
+      expect(orgToken?.sensitive).toBe(false);
+      expect(orgToken?.value).toBe(envRef);
+    }
+
+    const remote = parsed.servers[1]?.input;
+    expect(remote?.transport.type).toBe("sse");
+    if (remote?.transport.type === "sse") {
+      expect(remote.transport.auth).toEqual({
+        kind: "bearer",
+        token: { action: "set", value: "sk-ant-supersecret123456" },
+      });
+      const trace = remote.transport.headers?.find((h) => h.name === "X-Trace");
+      expect(trace?.sensitive).toBe(false);
+      expect(trace?.value).toBe(envRef);
+    }
+
+    // VS Code `servers` wrapper is also supported.
+    const vscodeParsed = parseMcpJsonSnippet(
+      JSON.stringify({
+        servers: {
+          local: { command: "node", args: ["server.js"] },
+        },
+      }),
+    );
+    expect(vscodeParsed.ok).toBe(true);
+
+    // Error cases return typed validation codes.
+    expect(parseMcpJsonSnippet("   ")).toEqual({
+      ok: false,
+      errorCode: "validationJsonRequired",
+    });
+    expect(parseMcpJsonSnippet("{ bad json")).toEqual({
+      ok: false,
+      errorCode: "validationJsonInvalid",
+    });
+    expect(parseMcpJsonSnippet('{"mcpServers":{}}')).toEqual({
+      ok: false,
+      errorCode: "validationJsonEmpty",
+    });
+    expect(
+      parseMcpJsonSnippet('{"mcpServers":{"bad":{"url":"ftp://nope"}}}'),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonEntryInvalid",
+      serverName: "bad",
+    });
+  });
+
+  test("ExternalMcpFormDialogBody shows Form/Paste JSON toggle only in create mode and surfaces native MCP diagnostics globally", () => {
+    const createHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: createEmptyExternalMcpDraft(),
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(createHtml).toContain('data-testid="mcp-form-input-mode"');
+    expect(createHtml).toContain('data-testid="mcp-form-name"');
+
+    const jsonModeHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: createEmptyExternalMcpDraft(),
+          initialInputMode: "json",
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(jsonModeHtml).toContain('data-testid="mcp-form-json"');
+    expect(jsonModeHtml).not.toContain('data-testid="mcp-form-name"');
+
+    const editHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "edit",
+          initialDraft: createEmptyExternalMcpDraft(),
+          editingServerId: "user-gh",
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(editHtml).not.toContain('data-testid="mcp-form-input-mode"');
+
+    // Global scope renders native IDE MCP diagnostics while still hiding workspace_mcp_* diagnostics.
+    const nativeDiagHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: NOOP,
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          diagnostics: [
+            {
+              domain: "mcp",
+              code: "native_mcp_parse_failed",
+              severity: "warning",
+              path: "~/.cursor/mcp.json",
+              message: "Invalid JSON",
+            },
+          ],
+        },
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+      }),
+    );
+    expect(nativeDiagHtml).toContain(
+      'data-testid="extensions-diagnostics-banner"',
+    );
   });
 });

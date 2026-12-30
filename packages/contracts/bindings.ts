@@ -2335,7 +2335,7 @@ export type ProbeExternalMcpRequest = {
 };
 
 /**  Effectiveness attribution of a project rule relative to the selected provider instance. */
-export type ProjectRuleEffectiveness = "active" | "other_provider" | "unreadable";
+export type ProjectRuleEffectiveness = "active" | "other_provider" | "discovered_only" | "unreadable";
 
 /**  Read-only metadata and bounded preview for one discovered project rule file. */
 export type ProjectRuleEntry = {

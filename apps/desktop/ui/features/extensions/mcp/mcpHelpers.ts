@@ -161,7 +161,7 @@ function isUrlPortPlaceholderPosition(prefix: string, suffix: string): boolean {
 }
 
 // Validates a remote MCP URL template permitting `${env:VAR}` placeholders and HTTP(S) schemes.
-function isValidRemoteMcpUrlTemplate(raw: string): boolean {
+export function isValidRemoteMcpUrlTemplate(raw: string): boolean {
   const trimmed = raw.trim();
   if (
     !trimmed ||

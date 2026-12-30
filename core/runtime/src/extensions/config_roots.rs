@@ -133,6 +133,36 @@ impl ProviderConfigRoots {
             .clone()
             .or_else(|| self.home_dir.as_ref().map(|h| h.join(".pi").join("agent")))
     }
+
+    /// Returns the OS-standard VS Code user configuration directory under the local home/XDG root.
+    pub fn effective_vscode_user_dir(&self) -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            self.home_dir.as_ref().map(|h| {
+                h.join("Library")
+                    .join("Application Support")
+                    .join("Code")
+                    .join("User")
+            })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.home_dir
+                .as_ref()
+                .map(|h| h.join("AppData").join("Roaming").join("Code").join("User"))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            self.xdg_config_home
+                .as_ref()
+                .map(|x| x.join("Code").join("User"))
+                .or_else(|| {
+                    self.home_dir
+                        .as_ref()
+                        .map(|h| h.join(".config").join("Code").join("User"))
+                })
+        }
+    }
 }
 
 /// Validates and resolves a local non-network directory path (including not-yet-created

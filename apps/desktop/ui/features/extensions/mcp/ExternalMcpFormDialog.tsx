@@ -16,7 +16,12 @@ import { useTranslation } from "react-i18next";
 import { isDesktopHost, pickProviderExecutable } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { CommandArgsEditor } from "@/components/command-args";
-import { FormFieldError, FormFieldLabel } from "@/components/FormField";
+import {
+  AppTextarea,
+  FormFieldDescription,
+  FormFieldError,
+  FormFieldLabel,
+} from "@/components/FormField";
 import {
   AppDialogBody,
   AppDialogContent,
@@ -40,14 +45,23 @@ import {
   validateExternalMcpDraft,
 } from "./mcpHelpers";
 
+import {
+  type McpJsonPasteParseResult,
+  parseMcpJsonSnippet,
+} from "./mcpJsonPaste";
+
+export type ExternalMcpFormInputMode = "form" | "json";
+
 export interface ExternalMcpFormDialogBodyProps {
   mode: "create" | "edit";
   initialDraft: ExternalMcpFormDraft;
+  initialInputMode?: ExternalMcpFormInputMode;
   editingServerId?: string;
   submitting?: boolean;
   hostActionsAvailable?: boolean;
   onBrowseExecutable?: () => Promise<string | null>;
   onSubmitCreate?: (input: CreateExternalMcpServerInput) => void;
+  onSubmitCreateBatch?: (inputs: CreateExternalMcpServerInput[]) => void;
   onSubmitUpdate?: (input: UpdateExternalMcpServerInput) => void;
   onCancel: () => void;
 }
@@ -57,6 +71,9 @@ export interface ExternalMcpFormDialogProps {
   editingConfig: ExternalMcpServerConfig | null;
   submitting?: boolean;
   onSubmitCreate: (input: CreateExternalMcpServerInput) => Promise<void> | void;
+  onSubmitCreateBatch?: (
+    inputs: CreateExternalMcpServerInput[],
+  ) => Promise<void> | void;
   onSubmitUpdate: (input: UpdateExternalMcpServerInput) => Promise<void> | void;
   onClose: () => void;
 }
@@ -393,27 +410,201 @@ function RemoteTransportFields({
   );
 }
 
+// Renders the Paste JSON textarea and live parsed server preview for batch creation.
+function JsonPasteFields({
+  rawJson,
+  jsonErrorId,
+  parsedPreview,
+  onChange,
+}: {
+  rawJson: string;
+  jsonErrorId?: string;
+  parsedPreview: McpJsonPasteParseResult | null;
+  onChange: (next: string) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5">
+        <FormFieldLabel htmlFor="mcp-form-json">
+          {t("extensions.mcp.form.jsonLabel")}
+        </FormFieldLabel>
+        <AppTextarea
+          id="mcp-form-json"
+          data-testid="mcp-form-json"
+          aria-invalid={Boolean(jsonErrorId) || undefined}
+          aria-describedby={jsonErrorId}
+          rows={10}
+          value={rawJson}
+          placeholder={t("extensions.mcp.form.jsonPlaceholder")}
+          onChange={(event) => onChange(event.target.value)}
+          className="min-h-48 resize-y font-mono text-sm leading-relaxed"
+        />
+        <FormFieldDescription>
+          {t("extensions.mcp.form.jsonHint")}
+        </FormFieldDescription>
+      </div>
+
+      {parsedPreview?.ok && (
+        <div
+          data-testid="mcp-json-preview"
+          className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface-recessed px-3 py-2.5 text-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-foreground">
+              {t("extensions.mcp.form.jsonPreviewSummary", {
+                count: parsedPreview.servers.length,
+              })}
+            </span>
+            {parsedPreview.totalSensitiveFields > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {t("extensions.mcp.form.jsonSensitiveNotice", {
+                  count: parsedPreview.totalSensitiveFields,
+                })}
+              </span>
+            )}
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {parsedPreview.servers.map((entry) => (
+              <li
+                key={entry.input.name}
+                className="flex items-center justify-between gap-2 text-xs text-muted-foreground"
+              >
+                <span className="truncate font-mono text-foreground">
+                  {entry.input.name}
+                </span>
+                <span className="shrink-0">
+                  {t(`extensions.mcp.transportLabel.${entry.transportKind}`)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Renders the standard single-server form fields (name, transport selector, and transport inputs).
+function StandardFormFields({
+  draft,
+  nameErrorId,
+  commandErrorId,
+  urlErrorId,
+  hostActionsAvailable,
+  onBrowseExecutable,
+  onPatch,
+}: {
+  draft: ExternalMcpFormDraft;
+  nameErrorId?: string;
+  commandErrorId?: string;
+  urlErrorId?: string;
+  hostActionsAvailable: boolean;
+  onBrowseExecutable?: () => Promise<string | null>;
+  onPatch: (patch: Partial<ExternalMcpFormDraft>) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <FormFieldLabel htmlFor="mcp-form-name">
+          {t("extensions.mcp.form.nameLabel")}
+        </FormFieldLabel>
+        <Input
+          id="mcp-form-name"
+          data-testid="mcp-form-name"
+          aria-invalid={Boolean(nameErrorId) || undefined}
+          aria-describedby={nameErrorId}
+          value={draft.name}
+          placeholder={t("extensions.mcp.form.namePlaceholder")}
+          className="h-8 border-input-border bg-input text-base text-foreground placeholder:text-subtle-foreground"
+          onChange={(event) => onPatch({ name: event.target.value })}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-4">
+        <FormFieldLabel>
+          {t("extensions.mcp.form.transportLabel")}
+        </FormFieldLabel>
+        <SegmentedControl<ExternalMcpTransportKind>
+          testId="mcp-form-transport"
+          value={draft.transportKind}
+          ariaLabel={t("extensions.mcp.form.transportLabel")}
+          onValueChange={(transportKind) => onPatch({ transportKind })}
+          options={[
+            { value: "stdio", label: t("extensions.mcp.transportLabel.stdio") },
+            {
+              value: "streamable_http",
+              label: t("extensions.mcp.transportLabel.streamable_http"),
+            },
+            { value: "sse", label: t("extensions.mcp.transportLabel.sse") },
+          ]}
+        />
+      </div>
+
+      <div className="flex flex-col gap-4 border-t border-border-subtle pt-4">
+        {draft.transportKind === "stdio" ? (
+          <StdioTransportFields
+            draft={draft}
+            commandErrorId={commandErrorId}
+            hostActionsAvailable={hostActionsAvailable}
+            onBrowseExecutable={onBrowseExecutable}
+            onPatch={onPatch}
+          />
+        ) : (
+          <RemoteTransportFields
+            draft={draft}
+            urlErrorId={urlErrorId}
+            onPatch={onPatch}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
 // Pure presentational form body exported for deterministic unit testing and modal rendering.
 export function ExternalMcpFormDialogBody({
   mode,
   initialDraft,
+  initialInputMode = "form",
   editingServerId,
   submitting = false,
   hostActionsAvailable = false,
   onBrowseExecutable,
   onSubmitCreate,
+  onSubmitCreateBatch,
   onSubmitUpdate,
   onCancel,
 }: ExternalMcpFormDialogBodyProps) {
   const { t } = useTranslation();
   const validationErrorId = useId();
+  const [inputMode, setInputMode] = useState<ExternalMcpFormInputMode>(
+    mode === "create" ? initialInputMode : "form",
+  );
   const [draft, setDraft] = useState<ExternalMcpFormDraft>(initialDraft);
+  const [rawJson, setRawJson] = useState("");
   const [validationErrorKey, setValidationErrorKey] =
     useState<ReturnType<typeof validateExternalMcpDraft>>(null);
-  const validationError = validationErrorKey
-    ? t(`extensions.mcp.form.${validationErrorKey}`)
-    : null;
+  const [jsonValidationError, setJsonValidationError] = useState<string | null>(
+    null,
+  );
 
+  const isJsonMode = mode === "create" && inputMode === "json";
+  const validationError = isJsonMode
+    ? jsonValidationError
+    : validationErrorKey
+      ? t(`extensions.mcp.form.${validationErrorKey}`)
+      : null;
+  const parsedJsonPreview = useMemo(
+    () =>
+      isJsonMode && rawJson.trim().length > 0
+        ? parseMcpJsonSnippet(rawJson, draft.enabled)
+        : null,
+    [draft.enabled, isJsonMode, rawJson],
+  );
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(initialDraft),
     [draft, initialDraft],
@@ -423,11 +614,36 @@ export function ExternalMcpFormDialogBody({
 
   const patchDraft = (patch: Partial<ExternalMcpFormDraft>) => {
     setValidationErrorKey(null);
+    setJsonValidationError(null);
     setDraft((prev) => ({ ...prev, ...patch }));
   };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (isJsonMode) {
+      const result = parseMcpJsonSnippet(rawJson, draft.enabled);
+      if (!result.ok) {
+        setJsonValidationError(
+          result.errorCode === "validationJsonEntryInvalid"
+            ? t("extensions.mcp.form.validationJsonEntryInvalid", {
+                name: result.serverName ?? "",
+              })
+            : t(`extensions.mcp.form.${result.errorCode}`),
+        );
+        return;
+      }
+      setJsonValidationError(null);
+      const inputs = result.servers.map((entry) => entry.input);
+      if (onSubmitCreateBatch) {
+        onSubmitCreateBatch(inputs);
+      } else if (onSubmitCreate) {
+        for (const item of inputs) {
+          onSubmitCreate(item);
+        }
+      }
+      return;
+    }
+
     const errKey = validateExternalMcpDraft(draft);
     if (errKey) {
       setValidationErrorKey(errKey);
@@ -441,18 +657,31 @@ export function ExternalMcpFormDialogBody({
     }
   };
 
+  const submitLabel =
+    mode === "edit"
+      ? t("extensions.mcp.form.save")
+      : isJsonMode &&
+          parsedJsonPreview?.ok &&
+          parsedJsonPreview.servers.length > 1
+        ? t("extensions.mcp.form.createMultiple", {
+            count: parsedJsonPreview.servers.length,
+          })
+        : t("extensions.mcp.form.create");
+
   const nameErrorId =
-    validationErrorKey === "validationNameRequired"
+    !isJsonMode && validationErrorKey === "validationNameRequired"
       ? validationErrorId
       : undefined;
   const commandErrorId =
-    validationErrorKey === "validationCommandRequired"
+    !isJsonMode && validationErrorKey === "validationCommandRequired"
       ? validationErrorId
       : undefined;
   const urlErrorId =
-    validationErrorKey === "validationUrlRequired"
+    !isJsonMode && validationErrorKey === "validationUrlRequired"
       ? validationErrorId
       : undefined;
+  const jsonErrorId =
+    isJsonMode && jsonValidationError ? validationErrorId : undefined;
 
   return (
     <form
@@ -469,65 +698,44 @@ export function ExternalMcpFormDialogBody({
       </AppDialogHeader>
 
       <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
-        <div className="flex flex-col gap-1.5">
-          <FormFieldLabel htmlFor="mcp-form-name">
-            {t("extensions.mcp.form.nameLabel")}
-          </FormFieldLabel>
-          <Input
-            id="mcp-form-name"
-            data-testid="mcp-form-name"
-            aria-invalid={Boolean(nameErrorId) || undefined}
-            aria-describedby={nameErrorId}
-            value={draft.name}
-            placeholder={t("extensions.mcp.form.namePlaceholder")}
-            className="h-8 border-input-border bg-input text-base text-foreground placeholder:text-subtle-foreground"
-            onChange={(event) => patchDraft({ name: event.target.value })}
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-4">
-          <FormFieldLabel>
-            {t("extensions.mcp.form.transportLabel")}
-          </FormFieldLabel>
-          <SegmentedControl<ExternalMcpTransportKind>
-            testId="mcp-form-transport"
-            value={draft.transportKind}
-            ariaLabel={t("extensions.mcp.form.transportLabel")}
-            onValueChange={(transportKind) => patchDraft({ transportKind })}
+        {mode === "create" && (
+          <SegmentedControl<ExternalMcpFormInputMode>
+            testId="mcp-form-input-mode"
+            value={inputMode}
+            ariaLabel={t("extensions.mcp.form.modeLabel")}
+            onValueChange={(nextMode) => {
+              setValidationErrorKey(null);
+              setJsonValidationError(null);
+              setInputMode(nextMode);
+            }}
             options={[
-              {
-                value: "stdio",
-                label: t("extensions.mcp.transportLabel.stdio"),
-              },
-              {
-                value: "streamable_http",
-                label: t("extensions.mcp.transportLabel.streamable_http"),
-              },
-              {
-                value: "sse",
-                label: t("extensions.mcp.transportLabel.sse"),
-              },
+              { value: "form", label: t("extensions.mcp.form.modeForm") },
+              { value: "json", label: t("extensions.mcp.form.modeJson") },
             ]}
           />
-        </div>
+        )}
 
-        <div className="flex flex-col gap-4 border-t border-border-subtle pt-4">
-          {draft.transportKind === "stdio" ? (
-            <StdioTransportFields
-              draft={draft}
-              commandErrorId={commandErrorId}
-              hostActionsAvailable={hostActionsAvailable}
-              onBrowseExecutable={onBrowseExecutable}
-              onPatch={patchDraft}
-            />
-          ) : (
-            <RemoteTransportFields
-              draft={draft}
-              urlErrorId={urlErrorId}
-              onPatch={patchDraft}
-            />
-          )}
-        </div>
+        {isJsonMode ? (
+          <JsonPasteFields
+            rawJson={rawJson}
+            jsonErrorId={jsonErrorId}
+            parsedPreview={parsedJsonPreview}
+            onChange={(next) => {
+              setJsonValidationError(null);
+              setRawJson(next);
+            }}
+          />
+        ) : (
+          <StandardFormFields
+            draft={draft}
+            nameErrorId={nameErrorId}
+            commandErrorId={commandErrorId}
+            urlErrorId={urlErrorId}
+            hostActionsAvailable={hostActionsAvailable}
+            onBrowseExecutable={onBrowseExecutable}
+            onPatch={patchDraft}
+          />
+        )}
 
         {validationError && (
           <FormFieldError
@@ -572,9 +780,7 @@ export function ExternalMcpFormDialogBody({
             disabled={!canClickSubmit}
             data-testid="mcp-form-submit"
           >
-            {mode === "edit"
-              ? t("extensions.mcp.form.save")
-              : t("extensions.mcp.form.create")}
+            {submitLabel}
           </Button>
         </div>
       </AppDialogFooter>
@@ -588,6 +794,7 @@ export function ExternalMcpFormDialog({
   editingConfig,
   submitting = false,
   onSubmitCreate,
+  onSubmitCreateBatch,
   onSubmitUpdate,
   onClose,
 }: ExternalMcpFormDialogProps) {
@@ -617,6 +824,11 @@ export function ExternalMcpFormDialog({
           hostActionsAvailable={desktopHost}
           onBrowseExecutable={pickProviderExecutable}
           onSubmitCreate={(input) => void onSubmitCreate(input)}
+          onSubmitCreateBatch={
+            onSubmitCreateBatch
+              ? (inputs) => void onSubmitCreateBatch(inputs)
+              : undefined
+          }
           onSubmitUpdate={(input) => void onSubmitUpdate(input)}
           onCancel={onClose}
         />

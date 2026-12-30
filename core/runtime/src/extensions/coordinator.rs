@@ -78,21 +78,33 @@ pub(crate) struct ExtensionsCoordinator {
     discovery_cache: StdMutex<LruCache<(String, String), DiscoveryCacheValue>>,
 }
 
-/// Discovers workspace `.mcp.json` declarations and provider native MCPs off-thread.
+/// Discovers workspace MCP declarations and provider/IDE native MCPs off-thread.
 async fn discover_workspace_mcp_bundle(
     exec_path: Option<PathBuf>,
     active_provider: Option<&str>,
     config_roots: crate::extensions::ProviderConfigRoots,
-) -> Result<(DiscoveredWorkspaceMcp, Vec<ProviderNativeMcpEntry>), RuntimeError> {
+) -> Result<
+    (
+        DiscoveredWorkspaceMcp,
+        Vec<ProviderNativeMcpEntry>,
+        Vec<crate::extensions::ExtensionDiscoveryDiagnostic>,
+    ),
+    RuntimeError,
+> {
     let provider_owned = active_provider.map(str::to_string);
     tokio::task::spawn_blocking(move || {
-        let native_mcps = crate::extensions::discover_provider_native_mcps_with_roots(
-            &config_roots,
-            provider_owned.as_deref(),
-        );
+        let (native_mcps, native_diags) =
+            crate::extensions::discover_provider_native_mcps_with_diagnostics(
+                &config_roots,
+                provider_owned.as_deref(),
+            );
         match exec_path {
-            Some(path) => (discover_workspace_mcp_declarations(&path), native_mcps),
-            None => (Default::default(), native_mcps),
+            Some(path) => (
+                discover_workspace_mcp_declarations(&path),
+                native_mcps,
+                native_diags,
+            ),
+            None => (Default::default(), native_mcps, native_diags),
         }
     })
     .await
@@ -264,7 +276,7 @@ impl ExtensionsCoordinator {
                 resolved_root.as_ref().map(|r| r.workspace_id),
             );
         }
-        let (workspace_mcp, native_mcps) = discover_workspace_mcp_bundle(
+        let (workspace_mcp, native_mcps, native_diags) = discover_workspace_mcp_bundle(
             resolved_root.as_ref().map(|r| r.execution_path.clone()),
             active_provider,
             provider_policy.config_roots,
@@ -274,6 +286,7 @@ impl ExtensionsCoordinator {
         let mut diagnostics = rules_res.diagnostics;
         diagnostics.extend(skills_res.diagnostics);
         diagnostics.extend(workspace_mcp.diagnostics.iter().cloned());
+        diagnostics.extend(native_diags);
 
         let mut mcp_servers = collect_snapshot_mcp_servers(
             user_configs,

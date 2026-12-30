@@ -19,6 +19,7 @@ export {
   McpFailureDiagnosticBody,
   McpToolsListPanel,
   NativeMcpImportDialogBody,
+  parseMcpJsonSnippet,
   redactMcpDisplayUrl,
   runMcpBusyMutation,
   suggestUniqueNativeImportName,
