@@ -20,7 +20,7 @@ use crate::{RuntimeError, support::now_epoch_millis};
 
 use super::{
     backpressure::{SubscriberHub, TerminalSubscription},
-    live_pty::{LivePty, open_and_spawn_pty_process, spawn_reader_thread},
+    live_pty::{LivePty, PtyLaunchCommand, open_and_spawn_pty_process, spawn_reader_thread},
     model::{
         TERMINAL_MICRO_BATCH_MAX_BYTES, TerminalPolicy, TerminalSessionInfo, TerminalSnapshot,
         TerminalStatus, TerminalStreamEvent,
@@ -62,6 +62,7 @@ struct SessionState {
     scrollback: ScrollbackBuffer,
     generation: u64,
     closed: bool,
+    stopped_by_request: bool,
     retained_guards: Vec<ManagedProcessGuard>,
 }
 
@@ -76,6 +77,7 @@ pub(crate) struct SessionHandle {
     live: Mutex<Option<Arc<LivePty>>>,
     restart_lock: tokio::sync::Mutex<()>,
     subscribers: SubscriberHub,
+    settled_notify: tokio::sync::Notify,
     next_generation: AtomicU64,
 }
 
@@ -118,6 +120,7 @@ impl SessionHandle {
                 ),
                 generation: 0,
                 closed: false,
+                stopped_by_request: false,
                 retained_guards: Vec::new(),
             }),
             live: Mutex::new(None),
@@ -128,6 +131,7 @@ impl SessionHandle {
                 spec.policy.backpressure_low_water_bytes,
                 spec.policy.backpressure_pause_max,
             ),
+            settled_notify: tokio::sync::Notify::new(),
             next_generation: AtomicU64::new(1),
         })
     }
@@ -232,15 +236,34 @@ impl SessionHandle {
         self.subscribers.detach(subscription_id);
     }
 
-    /// Spawns a fresh OS PTY process for this session, attaching process-tree reclamation and I/O threads.
+    /// Spawns a fresh OS PTY process for an interactive shell, delegating to `spawn_pty_with_launch`.
     pub(crate) fn spawn_pty(
         self: &Arc<Self>,
         canonical_cwd: &Path,
         shell: &str,
         emit_state_event: bool,
     ) -> Result<TerminalSessionInfo, RuntimeError> {
+        self.spawn_pty_with_launch(
+            canonical_cwd,
+            PtyLaunchCommand {
+                program: shell.to_string(),
+                args: Vec::new(),
+                temp_script: None,
+            },
+            emit_state_event,
+        )
+    }
+
+    /// Spawns a fresh OS PTY process using `launch`, attaching process-tree reclamation and I/O threads.
+    pub(crate) fn spawn_pty_with_launch(
+        self: &Arc<Self>,
+        canonical_cwd: &Path,
+        launch: PtyLaunchCommand,
+        emit_state_event: bool,
+    ) -> Result<TerminalSessionInfo, RuntimeError> {
         let (cols, rows) = self.read_dimensions_for_spawn()?;
-        let spawned = open_and_spawn_pty_process(cols, rows, canonical_cwd, shell)?;
+        let shell_label = launch.program.clone();
+        let spawned = open_and_spawn_pty_process(cols, rows, canonical_cwd, launch)?;
 
         let generation = self.next_generation.fetch_add(1, Ordering::AcqRel);
         let live = Arc::new(LivePty::new(
@@ -249,12 +272,13 @@ impl SessionHandle {
             spawned.writer,
             spawned.killer,
             spawned.process_guard,
+            spawned.temp_script,
         ));
 
         let (info, previous_live) = match self.commit_running_state_and_publish(
             generation,
             canonical_cwd,
-            shell,
+            &shell_label,
             spawned.pid,
             Arc::clone(&live),
             emit_state_event,
@@ -262,16 +286,35 @@ impl SessionHandle {
             Ok(committed) => committed,
             Err(error) => {
                 live.force_terminate_tree();
+                live.cleanup_temp_script();
                 return Err(error);
             }
         };
 
         if let Some(previous) = previous_live {
             previous.force_terminate_tree();
+            previous.cleanup_temp_script();
         }
 
         self.spawn_io_threads(Arc::clone(&live), spawned.reader, spawned.child);
         Ok(info)
+    }
+
+    /// Waits asynchronously until this session exits, errors, or is closed, returning `(info, cancelled)`.
+    pub(crate) async fn wait_settled(&self) -> (TerminalSessionInfo, bool) {
+        loop {
+            let notified = self.settled_notify.notified();
+            tokio::pin!(notified);
+            // Register before inspecting state so a concurrent transition cannot drop the wakeup.
+            notified.as_mut().enable();
+            {
+                let state = self.state.lock().expect("lock poisoned");
+                if state.closed || !state.info.status.is_active_pty() {
+                    return (state.info.clone(), state.stopped_by_request);
+                }
+            }
+            notified.await;
+        }
     }
 
     /// Transitions the session into `Error` state unless the session has already been closed.
@@ -290,6 +333,8 @@ impl SessionHandle {
             session: session.clone(),
             seq: state.seq,
         });
+        drop(state);
+        self.settled_notify.notify_waiters();
         session
     }
 
@@ -389,11 +434,15 @@ impl SessionHandle {
                 return;
             }
             state.closed = true;
-            state.seq = state.seq.saturating_add(1);
             let live = self.live.lock().expect("lock poisoned").take();
+            if live.is_some() {
+                state.stopped_by_request = true;
+            }
+            state.seq = state.seq.saturating_add(1);
             self.subscribers.close_all(self.terminal_id, state.seq);
             live
         };
+        self.settled_notify.notify_waiters();
 
         if let Some(live) = live {
             self.terminate_live_pty(&live).await;
@@ -429,6 +478,7 @@ impl SessionHandle {
             ));
         }
         state.generation = generation;
+        state.stopped_by_request = false;
         state.info.cwd = canonical_cwd.to_string_lossy().into_owned();
         state.info.shell = shell.to_string();
         state.info.status = TerminalStatus::Running;
@@ -520,9 +570,10 @@ impl SessionHandle {
         .await;
 
         if !live.is_exited() {
-            self.finish_generation(live.generation, None, Some("SIGKILL".into()));
+            self.finish_generation(live.generation, None, Some("SIGKILL".into()), true);
             live.mark_exited();
         }
+        live.cleanup_temp_script();
     }
 
     /// Launches the blocking reader, micro-batch coalescer, and child-waiter threads for one PTY generation.
@@ -602,6 +653,7 @@ impl SessionHandle {
                     ),
                     Err(_) => (None, None),
                 };
+                live.cleanup_temp_script();
                 if let Some(retained_guard) = live.release_guard_after_exit() {
                     session.retain_exited_guard(retained_guard);
                 }
@@ -609,7 +661,12 @@ impl SessionHandle {
                 live.close_pty_handles();
                 session.subscribers.wake_reader_for_drain();
                 live.wait_reader_drained(READER_DRAIN_TIMEOUT);
-                session.finish_generation(live.generation, exit_code, exit_signal);
+                session.finish_generation(
+                    live.generation,
+                    exit_code,
+                    exit_signal,
+                    live.is_stop_requested(),
+                );
                 live.mark_exited();
             });
     }
@@ -635,6 +692,7 @@ impl SessionHandle {
         generation: u64,
         exit_code: Option<i32>,
         exit_signal: Option<String>,
+        stopped_by_request: bool,
     ) {
         let mut state = self.state.lock().expect("lock poisoned");
         if state.closed || state.generation != generation {
@@ -648,6 +706,7 @@ impl SessionHandle {
         state.info.exit_code = exit_code;
         state.info.exit_signal = exit_signal;
         state.info.updated_at = now_epoch_millis();
+        state.stopped_by_request = stopped_by_request;
         state.seq = state.seq.saturating_add(1);
         {
             let mut live_slot = self.live.lock().expect("lock poisoned");
@@ -663,5 +722,7 @@ impl SessionHandle {
             session,
             seq: state.seq,
         });
+        drop(state);
+        self.settled_notify.notify_waiters();
     }
 }

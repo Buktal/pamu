@@ -16,29 +16,29 @@ pub const CURRENT_SETTINGS_VERSION: u32 = 1;
 /// Default WebView UI zoom percentage (100% = 1.0x).
 pub const DEFAULT_UI_ZOOM_PERCENT: u16 = 100;
 
-/// Minimum allowed WebView UI zoom percentage (80% = 0.8x).
-pub const MIN_UI_ZOOM_PERCENT: u16 = 80;
+/// Minimum allowed WebView UI zoom percentage (50% = 0.5x).
+pub const MIN_UI_ZOOM_PERCENT: u16 = 50;
 
-/// Maximum allowed WebView UI zoom percentage (150% = 1.5x).
-pub const MAX_UI_ZOOM_PERCENT: u16 = 150;
+/// Maximum allowed WebView UI zoom percentage (250% = 2.5x).
+pub const MAX_UI_ZOOM_PERCENT: u16 = 250;
 
 /// Default UI typography base size in CSS pixels (`--ui-font-size`).
 pub const DEFAULT_UI_FONT_SIZE: u16 = 14;
 
 /// Minimum allowed UI typography base size in CSS pixels.
-pub const MIN_UI_FONT_SIZE: u16 = 12;
+pub const MIN_UI_FONT_SIZE: u16 = 10;
 
 /// Maximum allowed UI typography base size in CSS pixels.
-pub const MAX_UI_FONT_SIZE: u16 = 20;
+pub const MAX_UI_FONT_SIZE: u16 = 36;
 
 /// Default code/diff typography size in CSS pixels (`--code-font-size`).
 pub const DEFAULT_CODE_FONT_SIZE: u16 = 13;
 
 /// Minimum allowed code/diff typography size in CSS pixels.
-pub const MIN_CODE_FONT_SIZE: u16 = 12;
+pub const MIN_CODE_FONT_SIZE: u16 = 10;
 
 /// Maximum allowed code/diff typography size in CSS pixels.
-pub const MAX_CODE_FONT_SIZE: u16 = 20;
+pub const MAX_CODE_FONT_SIZE: u16 = 36;
 
 /// Maximum number of globally disabled user-level skill names persisted in `settings.json`.
 pub const MAX_DISABLED_USER_SKILLS: usize = 256;
@@ -52,8 +52,14 @@ pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
 /// Default inactivity retention period (in days) for automatic thread archiving.
 pub const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS: u16 = 30;
 
-/// Allowed inactivity retention periods (in days) selectable for automatic thread archiving.
-pub const AUTO_ARCHIVE_ALLOWED_DAYS: &[u16] = &[3, 7, 14, 30];
+/// Minimum allowed custom inactivity retention period (in days) for automatic thread archiving.
+pub const MIN_AUTO_ARCHIVE_AFTER_DAYS: u16 = 1;
+
+/// Maximum allowed custom inactivity retention period (in days) for automatic thread archiving.
+pub const MAX_AUTO_ARCHIVE_AFTER_DAYS: u16 = 365;
+
+/// Quick-select preset retention periods (in days) surfaced in Settings -> Archive.
+pub const AUTO_ARCHIVE_ALLOWED_DAYS: &[u16] = &[3, 7, 14, 30, 60, 90];
 
 /// Initial delay (milliseconds) after window creation before the first background auto-archive scan.
 pub const AUTO_ARCHIVE_STARTUP_DELAY_MS: u64 = 10_000;
@@ -75,6 +81,7 @@ pub enum OutboundProxyMode {
 }
 
 /// Configured outbound network proxy settings applied to shared HTTP clients and spawned CLI processes.
+/// Plaintext passwords are never stored here; only opaque `sec_*` vault references may be persisted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OutboundProxySettings {
@@ -84,6 +91,28 @@ pub struct OutboundProxySettings {
     pub custom_url: Option<String>,
     #[serde(default)]
     pub no_proxy: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password_secret_ref: Option<String>,
+}
+
+/// Partial update patch for outbound proxy settings accepting an optional plaintext password
+/// written exclusively into `InstanceSecretStore` (`secrets.enc`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboundProxySettingsPatch {
+    #[serde(default)]
+    pub mode: OutboundProxyMode,
+    #[serde(default)]
+    pub custom_url: Option<String>,
+    #[serde(default)]
+    pub no_proxy: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default, with = "double_option")]
+    #[specta(optional, type = Option<String>)]
+    pub password: Option<Option<String>>,
 }
 
 impl From<OutboundProxySettings> for pamu_platform::http::OutboundProxyConfig {
@@ -102,23 +131,42 @@ impl From<OutboundProxySettings> for pamu_platform::http::OutboundProxyConfig {
 }
 
 impl OutboundProxySettings {
-    /// Normalizes blank optional fields to `None` and validates proxy URL/scheme invariants.
+    /// Returns all opaque `sec_*` references owned by this proxy configuration.
+    pub fn owned_secret_refs(&self) -> Vec<String> {
+        self.password_secret_ref.iter().cloned().collect()
+    }
+
+    /// Clears owned `sec_*` references and returns the count cleared.
+    pub fn clear_secret_refs(&mut self) -> usize {
+        usize::from(self.password_secret_ref.take().is_some())
+    }
+
+    /// Normalizes blank optional fields to `None` and validates proxy URL, username, and `secretRef`.
     pub fn normalize_and_validate(self) -> Result<Self, String> {
+        let trim_opt = |raw: Option<String>| {
+            raw.as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
         let normalized = Self {
             mode: self.mode,
-            custom_url: self
-                .custom_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string),
-            no_proxy: self
-                .no_proxy
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string),
+            custom_url: trim_opt(self.custom_url)
+                .map(|raw| pamu_platform::http::normalize_custom_proxy_url(&raw)),
+            no_proxy: trim_opt(self.no_proxy),
+            username: trim_opt(self.username),
+            password_secret_ref: trim_opt(self.password_secret_ref),
         };
+        if let Some(username) = normalized.username.as_deref()
+            && (username.chars().any(char::is_control) || username.len() > 256)
+        {
+            return Err("Proxy username must be at most 256 non-control characters".to_string());
+        }
+        if let Some(secret_ref) = normalized.password_secret_ref.as_deref()
+            && !pamu_provider_api::is_valid_secret_ref(secret_ref)
+        {
+            return Err("Invalid proxy password secret reference".to_string());
+        }
         let config: pamu_platform::http::OutboundProxyConfig = normalized.clone().into();
         config.validate()?;
         Ok(normalized)
@@ -173,7 +221,7 @@ pub struct DesktopSettings {
     pub onboarding_dismissed: bool,
     pub terminal_shell: Option<String>,
     pub auto_check_updates: bool,
-    pub auto_download_and_install_updates: bool,
+    pub auto_download_updates: bool,
     pub auto_archive_enabled: bool,
     pub auto_archive_after_days: u16,
     pub worktrees_directory: Option<String>,
@@ -202,7 +250,7 @@ impl Default for DesktopSettings {
             onboarding_dismissed: false,
             terminal_shell: None,
             auto_check_updates: true,
-            auto_download_and_install_updates: false,
+            auto_download_updates: false,
             auto_archive_enabled: false,
             auto_archive_after_days: DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
             worktrees_directory: None,
@@ -278,7 +326,7 @@ pub struct DesktopSettingsPatch {
     #[serde(default)]
     pub auto_check_updates: Option<bool>,
     #[serde(default)]
-    pub auto_download_and_install_updates: Option<bool>,
+    pub auto_download_updates: Option<bool>,
     #[serde(default)]
     pub auto_archive_enabled: Option<bool>,
     #[serde(default)]
@@ -298,7 +346,7 @@ pub struct DesktopSettingsPatch {
     #[specta(optional, type = Option<String>)]
     pub preferred_external_editor: Option<Option<String>>,
     #[serde(default)]
-    pub outbound_proxy: Option<OutboundProxySettings>,
+    pub outbound_proxy: Option<OutboundProxySettingsPatch>,
     #[serde(default)]
     pub disabled_user_skills: Option<Vec<String>>,
     #[serde(default)]

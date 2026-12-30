@@ -24,6 +24,7 @@ use crate::{
 
 use super::{
     backpressure::TerminalSubscription,
+    live_pty::PtyLaunchCommand,
     model::{
         CreateTerminalInput, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_COLS,
         TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS, TerminalPolicy,
@@ -104,10 +105,10 @@ impl TerminalManager {
         terminal_id: Uuid,
         session: Arc<SessionHandle>,
         canonical_cwd: PathBuf,
-        effective_shell: String,
+        launch: PtyLaunchCommand,
     ) -> Result<TerminalSessionInfo, RuntimeError> {
         let spawn_result = match tokio::task::spawn_blocking(move || {
-            session.spawn_pty(&canonical_cwd, &effective_shell, false)
+            session.spawn_pty_with_launch(&canonical_cwd, launch, false)
         })
         .await
         {
@@ -134,6 +135,37 @@ impl TerminalManager {
         &self,
         input: CreateTerminalInput,
         configured_shell: Option<String>,
+    ) -> Result<TerminalSessionInfo, RuntimeError> {
+        self.create_with_optional_launch(input, configured_shell, None)
+            .await
+    }
+
+    /// Spawns a dedicated PTY session executing `launch` directly as its root process (used by worktree setup).
+    pub(crate) async fn create_script_session(
+        &self,
+        input: CreateTerminalInput,
+        configured_shell: Option<String>,
+        launch: PtyLaunchCommand,
+    ) -> Result<TerminalSessionInfo, RuntimeError> {
+        self.create_with_optional_launch(input, configured_shell, Some(launch))
+            .await
+    }
+
+    /// Waits until `terminal_id` exits, errors, or is closed, returning `(session_info, cancelled)`.
+    pub(crate) async fn wait_settled(
+        &self,
+        terminal_id: Uuid,
+    ) -> Result<(TerminalSessionInfo, bool), RuntimeError> {
+        let session = self.get_session(terminal_id)?;
+        Ok(session.wait_settled().await)
+    }
+
+    /// Shared creation path handling root validation, global cap reservation, and optional script launch.
+    async fn create_with_optional_launch(
+        &self,
+        input: CreateTerminalInput,
+        configured_shell: Option<String>,
+        custom_launch: Option<PtyLaunchCommand>,
     ) -> Result<TerminalSessionInfo, RuntimeError> {
         self.ensure_not_shutting_down()?;
         let resolved_root = self
@@ -213,7 +245,12 @@ impl TerminalManager {
             evicted.close().await;
         }
 
-        self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, effective_shell)
+        let launch = custom_launch.unwrap_or_else(|| PtyLaunchCommand {
+            program: effective_shell,
+            args: Vec::new(),
+            temp_script: None,
+        });
+        self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, launch)
             .await
     }
 

@@ -2,6 +2,7 @@
 //! Each subsystem error maps exhaustively to a stable `CommandFailureCode` and a controlled static
 //! summary string so logs and IPC failure envelopes never leak dynamic paths or secrets.
 
+mod detail;
 mod storage;
 
 pub use self::storage::StorageError;
@@ -193,7 +194,7 @@ impl TerminalError {
 /// Failure variants owned by turn attachment staging, claiming, and preview lookup.
 #[derive(Debug, thiserror::Error)]
 pub enum AttachmentError {
-    #[error("A single submission can include at most 8 attachments")]
+    #[error("A single submission can include at most 32 attachments")]
     CountLimitExceeded,
     #[error("Total attachment size for a single submission cannot exceed 50 MiB")]
     SizeLimitExceeded,
@@ -220,7 +221,7 @@ impl AttachmentError {
     /// Returns a controlled static English summary dropping local filenames and OS error text.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::CountLimitExceeded => "Attachment count limit exceeded (max 8)",
+            Self::CountLimitExceeded => "Attachment count limit exceeded (max 32)",
             Self::SizeLimitExceeded => "Total attachment size exceeds the 50 MiB limit",
             Self::NotFound => "Pending attachment does not exist or has expired",
             Self::Cancelled => "Attachment staging was cancelled",
@@ -266,6 +267,12 @@ pub enum RuntimeCoreError {
     InvalidReply,
     #[error("Message cannot be empty")]
     EmptyMessage,
+    #[error("Follow-up queue limit reached (max 64)")]
+    FollowupQueueFull,
+    #[error("Queued follow-up message not found")]
+    FollowupNotFound,
+    #[error("Follow-up message payload is invalid or exceeds size limits")]
+    InvalidFollowupPayload,
     #[error("Thread title cannot be empty")]
     EmptyThreadTitle,
     #[error("Thread title cannot exceed 120 characters")]
@@ -318,6 +325,9 @@ impl RuntimeCoreError {
             Self::RequestClosed => CommandFailureCode::RequestClosed,
             Self::InvalidReply => CommandFailureCode::InvalidReply,
             Self::EmptyMessage => CommandFailureCode::EmptyMessage,
+            Self::FollowupQueueFull => CommandFailureCode::FollowupQueueFull,
+            Self::FollowupNotFound => CommandFailureCode::FollowupNotFound,
+            Self::InvalidFollowupPayload => CommandFailureCode::InvalidFollowupPayload,
             Self::EmptyThreadTitle => CommandFailureCode::EmptyThreadTitle,
             Self::ThreadTitleTooLong => CommandFailureCode::ThreadTitleTooLong,
             Self::ArchivedThreadCannotPin => CommandFailureCode::ArchivedThreadCannotPin,
@@ -361,6 +371,11 @@ impl RuntimeCoreError {
             Self::RequestClosed => "Interaction request is closed or does not exist",
             Self::InvalidReply => "Reply does not match the interaction request",
             Self::EmptyMessage => "Message cannot be empty",
+            Self::FollowupQueueFull => "Follow-up queue limit reached (max 64)",
+            Self::FollowupNotFound => "Queued follow-up message not found",
+            Self::InvalidFollowupPayload => {
+                "Follow-up message payload is invalid or exceeds size limits"
+            }
             Self::EmptyThreadTitle => "Thread title cannot be empty",
             Self::ThreadTitleTooLong => "Thread title cannot exceed 120 characters",
             Self::ArchivedThreadCannotPin => "Archived threads cannot be pinned",
@@ -432,6 +447,8 @@ pub enum WorktreeError {
     Locked,
     #[error("Managed worktree contains initialized submodules; force confirmation required")]
     HasSubmodules,
+    #[error("Worktree setup script is unavailable or invalid: {0}")]
+    SetupHookUnavailable(String),
     #[error("Failed to remove managed worktree: {0}")]
     RemovalFailed(String),
 }
@@ -454,6 +471,7 @@ impl WorktreeError {
             Self::Dirty => CommandFailureCode::WorktreeDirty,
             Self::Locked => CommandFailureCode::WorktreeLocked,
             Self::HasSubmodules => CommandFailureCode::WorktreeHasSubmodules,
+            Self::SetupHookUnavailable(_) => CommandFailureCode::WorktreeSetupUnavailable,
             Self::RemovalFailed(_) => CommandFailureCode::WorktreeRemovalFailed,
         }
     }
@@ -477,6 +495,7 @@ impl WorktreeError {
             Self::Dirty => "Managed worktree has uncommitted changes",
             Self::Locked => "Managed worktree is locked",
             Self::HasSubmodules => "Managed worktree contains initialized submodules",
+            Self::SetupHookUnavailable(_) => "Worktree setup script is unavailable or invalid",
             Self::RemovalFailed(_) => "Failed to remove managed worktree",
         }
     }

@@ -8,7 +8,7 @@ use std::{cmp::Ordering, collections::BinaryHeap, fs, path::Path};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use pamu_platform::paths::{
-    is_symlink_or_reparse_point, is_within_canonical_root, resolve_local_canonical_path_from_base,
+    is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path_from_base,
 };
 use pamu_provider_api::WorkspaceReferenceKind;
 
@@ -129,7 +129,9 @@ fn build_directory_entry(
 
     let child_path = child.path();
     let symlink_meta = fs::symlink_metadata(&child_path).ok()?;
-    let (kind, size_bytes, is_symlink) = if is_symlink_or_reparse_point(&symlink_meta) {
+    let (kind, size_bytes, is_symlink) = if is_symlink_or_name_surrogate(&child_path, &symlink_meta)
+        .unwrap_or(true)
+    {
         let (resolved_child, _) =
             resolve_local_canonical_path_from_base(target_dir_canonical, Path::new(name)).ok()?;
         if is_within_canonical_root(canonical_root, &resolved_child)

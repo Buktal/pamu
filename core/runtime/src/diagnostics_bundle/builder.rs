@@ -436,7 +436,7 @@ fn build_static_payloads(
         terminal_shell: redactor
             .redact_optional_text(input.settings.terminal_shell.as_deref(), counters),
         auto_check_updates: input.settings.auto_check_updates,
-        auto_download_and_install_updates: input.settings.auto_download_and_install_updates,
+        auto_download_updates: input.settings.auto_download_updates,
         auto_archive_enabled: input.settings.auto_archive_enabled,
         auto_archive_after_days: input.settings.auto_archive_after_days,
         worktrees_directory: redactor
@@ -462,6 +462,7 @@ fn build_static_payloads(
         ),
         outbound_proxy_no_proxy: redactor
             .redact_optional_text(input.settings.outbound_proxy_no_proxy.as_deref(), counters),
+        outbound_proxy_has_password: input.settings.outbound_proxy_has_password,
         disabled_user_skills: input
             .settings
             .disabled_user_skills

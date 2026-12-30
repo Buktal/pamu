@@ -23,6 +23,13 @@ use super::{backpressure::ReaderBackpressure, shell::apply_clean_terminal_env};
 /// Read chunk buffer size for blocking PTY reads.
 const PTY_READ_CHUNK_BYTES: usize = 4096;
 
+/// Command specification used to spawn a PTY process directly (interactive shell or temp script).
+pub(crate) struct PtyLaunchCommand {
+    pub(crate) program: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) temp_script: Option<tempfile::TempPath>,
+}
+
 /// Low-level OS handles produced by `open_and_spawn_pty_process` before wiring I/O threads.
 pub(super) struct SpawnedPtyProcess {
     pub(super) master: Box<dyn MasterPty + Send>,
@@ -32,6 +39,7 @@ pub(super) struct SpawnedPtyProcess {
     pub(super) killer: Box<dyn ChildKiller + Send + Sync>,
     pub(super) pid: Option<u32>,
     pub(super) process_guard: Option<ManagedProcessGuard>,
+    pub(super) temp_script: Option<tempfile::TempPath>,
 }
 
 /// Active OS PTY handles and process-tree ownership for one spawned generation of a session.
@@ -41,6 +49,7 @@ pub(super) struct LivePty {
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     process_guard: Mutex<Option<ManagedProcessGuard>>,
+    temp_script: Mutex<Option<tempfile::TempPath>>,
     stop_requested: AtomicBool,
     exited: AtomicBool,
     exited_notify: Notify,
@@ -56,6 +65,7 @@ impl LivePty {
         writer: Box<dyn Write + Send>,
         killer: Box<dyn ChildKiller + Send + Sync>,
         process_guard: Option<ManagedProcessGuard>,
+        temp_script: Option<tempfile::TempPath>,
     ) -> Self {
         Self {
             generation,
@@ -63,12 +73,18 @@ impl LivePty {
             writer: Mutex::new(Some(writer)),
             killer: Mutex::new(killer),
             process_guard: Mutex::new(process_guard),
+            temp_script: Mutex::new(temp_script),
             stop_requested: AtomicBool::new(false),
             exited: AtomicBool::new(false),
             exited_notify: Notify::new(),
             reader_done: Mutex::new(false),
             reader_done_cv: Condvar::new(),
         }
+    }
+
+    /// Deletes any ephemeral script backing this PTY generation once its child process has exited.
+    pub(super) fn cleanup_temp_script(&self) {
+        let _ = self.temp_script.lock().expect("lock poisoned").take();
     }
 
     /// Writes `data` directly to the PTY stdin writer if still open.
@@ -206,12 +222,12 @@ impl LivePty {
     }
 }
 
-/// Opens a native OS PTY pair, spawns the target shell with clean environment variables, and binds a process guard.
+/// Opens a native OS PTY pair, spawns `launch` with clean environment variables, and binds a process guard.
 pub(super) fn open_and_spawn_pty_process(
     cols: u16,
     rows: u16,
     canonical_cwd: &Path,
-    shell: &str,
+    launch: PtyLaunchCommand,
 ) -> Result<SpawnedPtyProcess, RuntimeError> {
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -225,7 +241,15 @@ pub(super) fn open_and_spawn_pty_process(
             RuntimeError::Terminal(crate::error::TerminalError::SpawnFailed(error.to_string()))
         })?;
 
-    let mut cmd = CommandBuilder::new(shell);
+    let PtyLaunchCommand {
+        program,
+        args,
+        temp_script,
+    } = launch;
+    let mut cmd = CommandBuilder::new(&program);
+    for arg in args {
+        cmd.arg(arg);
+    }
     cmd.cwd(canonical_cwd);
     apply_clean_terminal_env(&mut cmd);
 
@@ -266,6 +290,7 @@ pub(super) fn open_and_spawn_pty_process(
         killer,
         pid,
         process_guard,
+        temp_script,
     })
 }
 

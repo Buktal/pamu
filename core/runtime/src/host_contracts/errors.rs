@@ -56,6 +56,9 @@ define_command_failure_codes!(
     RequestClosed => "request_closed",
     InvalidReply => "invalid_reply",
     EmptyMessage => "empty_message",
+    FollowupQueueFull => "followup_queue_full",
+    FollowupNotFound => "followup_not_found",
+    InvalidFollowupPayload => "invalid_followup_payload",
     EmptyThreadTitle => "empty_thread_title",
     ThreadTitleTooLong => "thread_title_too_long",
     ArchivedThreadCannotPin => "archived_thread_cannot_pin",
@@ -80,6 +83,7 @@ define_command_failure_codes!(
     WorktreeDirty => "worktree_dirty",
     WorktreeLocked => "worktree_locked",
     WorktreeHasSubmodules => "worktree_has_submodules",
+    WorktreeSetupUnavailable => "worktree_setup_unavailable",
     WorktreeRemovalFailed => "worktree_removal_failed",
     DiskFull => "disk_full",
     CorruptDatabase => "corrupt_database",
@@ -207,13 +211,16 @@ define_command_failure_codes!(
     UnknownFailure => "unknown_failure",
 );
 
+/// Maximum UTF-8 byte length carried in `CommandFailureEnvelope.detail` and diagnostic log `detail`.
+pub const MAX_IPC_ERROR_DETAIL_BYTES: usize = 1024;
+
 /// Structured wire payload serialized by the desktop host for every rejected IPC command.
 /// Always carries a stable `CommandFailureCode`, the correlated `Pamu 错误编号` (`errorId`),
-/// and sanitized fallback text.
+/// and an optional redacted, bounded diagnostic `detail` string (`null` for static state errors).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandFailureEnvelope {
     pub code: CommandFailureCode,
     pub error_id: String,
-    pub message: String,
+    pub detail: Option<String>,
 }

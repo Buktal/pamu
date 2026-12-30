@@ -102,7 +102,7 @@ impl AttachmentManager {
         .await
         .map_err(|_| {
             RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-                "附件暂存任务意外中止".into(),
+                "Attachment staging task aborted unexpectedly".into(),
             ))
         })?;
 
@@ -114,7 +114,7 @@ impl AttachmentManager {
     pub(crate) fn cancel_staged(&self, attachment_id: &str) -> Result<(), RuntimeError> {
         if !is_safe_attachment_id(attachment_id) {
             return Err(RuntimeError::Attachment(
-                crate::error::AttachmentError::Invalid("无效的附件标识符".into()),
+                crate::error::AttachmentError::Invalid("Invalid attachment identifier".into()),
             ));
         }
         {
@@ -152,7 +152,7 @@ fn normalize_staged_id(requested: Option<String>) -> Result<String, RuntimeError
     };
     if !super::encoding::is_safe_staged_attachment_id(&id) {
         return Err(RuntimeError::Attachment(
-            crate::error::AttachmentError::Invalid("无效的暂存附件标识符".into()),
+            crate::error::AttachmentError::Invalid("Invalid staged attachment identifier".into()),
         ));
     }
     Ok(id)
@@ -270,17 +270,17 @@ fn stage_local_file(
 ) -> Result<StagedPartMeta, RuntimeError> {
     let mut reader = File::open(source_path).map_err(|err| match err.kind() {
         ErrorKind::NotFound => RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-            "所选文件不存在或已被移走".into(),
+            "Selected file does not exist or was moved".into(),
         )),
         ErrorKind::PermissionDenied => RuntimeError::Attachment(
-            crate::error::AttachmentError::Invalid("所选文件不可读".into()),
+            crate::error::AttachmentError::Invalid("Selected file is not readable".into()),
         ),
         _ => RuntimeError::Storage(crate::error::StorageError::Io(err)),
     })?;
     let meta = reader.metadata()?;
     if !meta.is_file() {
         return Err(RuntimeError::Attachment(
-            crate::error::AttachmentError::Invalid("仅支持添加常规文件作为附件".into()),
+            crate::error::AttachmentError::Invalid("Only regular files can be attached".into()),
         ));
     }
     if meta.len() > MAX_TURN_ATTACHMENTS_TOTAL_BYTES {

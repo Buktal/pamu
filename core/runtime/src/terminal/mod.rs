@@ -13,6 +13,7 @@ mod shell;
 #[cfg(test)]
 mod tests;
 pub use backpressure::TerminalSubscription;
+pub(crate) use live_pty::PtyLaunchCommand;
 pub use manager::TerminalManager;
 pub use model::{
     CreateTerminalInput, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINAL_SHELL_CHARS,

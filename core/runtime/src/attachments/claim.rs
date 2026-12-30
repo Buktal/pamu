@@ -43,13 +43,160 @@ struct VerifiedStaged {
 }
 
 impl AttachmentManager {
-    /// Phase 2: validates staged attachments against count (8), total bytes (50 MiB), and disk integrity,
+    /// Phase 2: validates staged attachments against count (32), total bytes (50 MiB), and disk integrity,
     /// then claims them into `attachments/<thread_id>/` with provider-specific delivery metadata.
     pub(crate) fn claim_for_turn(
         &self,
         thread_id: Uuid,
         requested: &[TurnAttachmentMeta],
         capabilities: ProviderCapabilities,
+    ) -> Result<ClaimedBatch, RuntimeError> {
+        self.claim_staged_into_thread(thread_id, requested, Some(capabilities), 0)
+    }
+
+    /// Claims staged attachments for a persisted queued follow-up so they survive the 24h staged sweep
+    /// until the follow-up is dispatched, updated, removed, or deleted with its thread.
+    pub(crate) fn claim_for_followup(
+        &self,
+        thread_id: Uuid,
+        requested: &[TurnAttachmentMeta],
+    ) -> Result<ClaimedBatch, RuntimeError> {
+        self.claim_staged_into_thread(thread_id, requested, None, 0)
+    }
+
+    /// Updates a queued follow-up's claimed attachment set by keeping surviving thread-owned files,
+    /// claiming newly staged additions, and returning obsolete claimed IDs for post-commit cleanup.
+    pub(crate) fn claim_for_followup_update(
+        &self,
+        thread_id: Uuid,
+        existing: &[TurnAttachmentMeta],
+        requested: &[TurnAttachmentMeta],
+    ) -> Result<(ClaimedBatch, Vec<String>), RuntimeError> {
+        if requested.len() > MAX_TURN_ATTACHMENTS {
+            return Err(RuntimeError::Attachment(
+                crate::error::AttachmentError::CountLimitExceeded,
+            ));
+        }
+        let thread_dir = self.thread_dir(thread_id);
+        let existing_by_id: HashMap<&str, &TurnAttachmentMeta> = existing
+            .iter()
+            .map(|item| (item.id.as_str(), item))
+            .collect();
+        let mut seen_ids = std::collections::HashSet::with_capacity(requested.len());
+        let mut kept_ids = std::collections::HashSet::with_capacity(existing.len());
+        let mut kept_total_bytes = 0u64;
+        let mut plan: Vec<Result<TurnAttachmentMeta, TurnAttachmentMeta>> =
+            Vec::with_capacity(requested.len());
+        let mut new_staged = Vec::new();
+
+        for req in requested {
+            if !seen_ids.insert(req.id.as_str()) {
+                return Err(RuntimeError::Attachment(
+                    crate::error::AttachmentError::Invalid(
+                        "Duplicate attachment identifier".into(),
+                    ),
+                ));
+            }
+            if let Some(prev) = existing_by_id.get(req.id.as_str()) {
+                let verified = verify_claimed_file(&thread_dir, prev, &mut kept_total_bytes)?;
+                kept_ids.insert(prev.id.as_str());
+                plan.push(Ok(verified));
+            } else {
+                new_staged.push(req.clone());
+                plan.push(Err(req.clone()));
+            }
+        }
+
+        let staged_batch =
+            self.claim_staged_into_thread(thread_id, &new_staged, None, kept_total_bytes)?;
+        let mut claimed_iter = staged_batch.attachments.into_iter();
+        let mut merged_attachments = Vec::with_capacity(plan.len());
+        for slot in plan {
+            match slot {
+                Ok(kept) => merged_attachments.push(kept),
+                Err(_) => {
+                    if let Some(claimed) = claimed_iter.next() {
+                        merged_attachments.push(claimed);
+                    }
+                }
+            }
+        }
+        let removed_claimed_ids: Vec<String> = existing
+            .iter()
+            .filter(|item| !kept_ids.contains(item.id.as_str()))
+            .map(|item| item.id.clone())
+            .collect();
+        Ok((
+            ClaimedBatch {
+                attachments: merged_attachments,
+                claimed_files: staged_batch.claimed_files,
+                consumed_staged_ids: staged_batch.consumed_staged_ids,
+            },
+            removed_claimed_ids,
+        ))
+    }
+
+    /// Re-verifies already-claimed follow-up attachments on disk and computes delivery mode against
+    /// the target turn's effective `ProviderCapabilities`.
+    pub(crate) fn resolve_claimed_for_turn(
+        &self,
+        thread_id: Uuid,
+        claimed: &[TurnAttachmentMeta],
+        capabilities: ProviderCapabilities,
+    ) -> Result<Vec<TurnAttachmentMeta>, RuntimeError> {
+        if claimed.is_empty() {
+            return Ok(Vec::new());
+        }
+        if claimed.len() > MAX_TURN_ATTACHMENTS {
+            return Err(RuntimeError::Attachment(
+                crate::error::AttachmentError::CountLimitExceeded,
+            ));
+        }
+        let thread_dir = self.thread_dir(thread_id);
+        let mut seen_ids = std::collections::HashSet::with_capacity(claimed.len());
+        let mut total_bytes = 0u64;
+        let mut inline_used_bytes = 0u64;
+        let mut resolved = Vec::with_capacity(claimed.len());
+        for item in claimed {
+            if !seen_ids.insert(item.id.as_str()) {
+                return Err(RuntimeError::Attachment(
+                    crate::error::AttachmentError::Invalid(
+                        "Duplicate attachment identifier".into(),
+                    ),
+                ));
+            }
+            let mut verified = verify_claimed_file(&thread_dir, item, &mut total_bytes)?;
+            verified.delivery = resolve_delivery(
+                &verified.mime_type,
+                verified.size_bytes,
+                capabilities,
+                &mut inline_used_bytes,
+            );
+            resolved.push(verified);
+        }
+        Ok(resolved)
+    }
+
+    /// Removes specific claimed attachment files from `attachments/<thread_id>/`.
+    pub(crate) fn delete_claimed_files(&self, thread_id: Uuid, attachment_ids: &[String]) {
+        if attachment_ids.is_empty() {
+            return;
+        }
+        let thread_dir = self.thread_dir(thread_id);
+        for id in attachment_ids {
+            if is_safe_attachment_id(id) {
+                remove_if_exists(&thread_dir.join(id));
+            }
+        }
+    }
+
+    /// Validates staged files against remaining count/size budgets and copies them into `attachments/<thread_id>/`.
+    fn claim_staged_into_thread(
+        &self,
+        thread_id: Uuid,
+        requested: &[TurnAttachmentMeta],
+        capabilities: Option<ProviderCapabilities>,
+        initial_total_bytes: u64,
     ) -> Result<ClaimedBatch, RuntimeError> {
         if requested.is_empty() {
             return Ok(ClaimedBatch {
@@ -65,7 +212,7 @@ impl AttachmentManager {
         }
 
         let staged_dir = self.staged_dir();
-        let verified = verify_staged_requests(&staged_dir, requested)?;
+        let verified = verify_staged_requests(&staged_dir, requested, initial_total_bytes)?;
         let thread_dir = self.thread_dir(thread_id);
         fs::create_dir_all(&thread_dir)?;
 
@@ -82,18 +229,21 @@ impl AttachmentManager {
             };
             let dest_path = thread_dir.join(&claimed_id);
             if let Err(err) = claim_copy_atomic(&entry.staged_path, &dest_path) {
-                // Roll back any files already copied for this turn before propagating error.
+                // Roll back any files already copied for this claim before propagating error.
                 for path in &claimed_files {
                     remove_if_exists(path);
                 }
                 return Err(err);
             }
-            let delivery = resolve_delivery(
-                &entry.mime_type,
-                entry.size_bytes,
-                capabilities,
-                &mut inline_used_bytes,
-            );
+            let delivery = match capabilities {
+                Some(caps) => resolve_delivery(
+                    &entry.mime_type,
+                    entry.size_bytes,
+                    caps,
+                    &mut inline_used_bytes,
+                ),
+                None => TurnAttachmentDelivery::PathReference,
+            };
             let canonical_dest =
                 dunce::canonicalize(&dest_path).unwrap_or_else(|_| dest_path.clone());
             claimed_files.push(dest_path);
@@ -183,21 +333,61 @@ impl AttachmentManager {
     }
 }
 
+/// Verifies a single thread-owned claimed attachment file and accumulates its size against the 50 MiB limit.
+fn verify_claimed_file(
+    thread_dir: &Path,
+    item: &TurnAttachmentMeta,
+    total_bytes: &mut u64,
+) -> Result<TurnAttachmentMeta, RuntimeError> {
+    if !is_safe_attachment_id(&item.id) {
+        return Err(RuntimeError::Attachment(
+            crate::error::AttachmentError::Invalid("Invalid attachment identifier".into()),
+        ));
+    }
+    let path = thread_dir.join(&item.id);
+    let sym_meta = fs::symlink_metadata(&path).map_err(|err| match err.kind() {
+        ErrorKind::NotFound => RuntimeError::Attachment(crate::error::AttachmentError::NotFound),
+        _ => RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
+            "Unable to read claimed attachment".into(),
+        )),
+    })?;
+    if pamu_platform::paths::is_symlink_or_name_surrogate(&path, &sym_meta).unwrap_or(true)
+        || !sym_meta.file_type().is_file()
+    {
+        return Err(RuntimeError::Attachment(
+            crate::error::AttachmentError::Invalid("Attachment is not a regular file".into()),
+        ));
+    }
+    let disk_size = sym_meta.len();
+    *total_bytes = total_bytes.saturating_add(disk_size);
+    if *total_bytes > MAX_TURN_ATTACHMENTS_TOTAL_BYTES {
+        return Err(RuntimeError::Attachment(
+            crate::error::AttachmentError::SizeLimitExceeded,
+        ));
+    }
+    let canonical = dunce::canonicalize(&path).unwrap_or(path);
+    let mut updated = item.clone();
+    updated.size_bytes = disk_size;
+    updated.claimed_path = Some(canonical.to_string_lossy().into_owned());
+    Ok(updated)
+}
+
 /// Verifies every staged attachment exists on disk, matches size metadata, and fits within the 50 MiB total limit.
 fn verify_staged_requests(
     staged_dir: &Path,
     requested: &[TurnAttachmentMeta],
+    initial_total_bytes: u64,
 ) -> Result<Vec<VerifiedStaged>, RuntimeError> {
     let mut verified = Vec::with_capacity(requested.len());
     let mut seen_ids = std::collections::HashSet::with_capacity(requested.len());
-    let mut total_bytes = 0u64;
+    let mut total_bytes = initial_total_bytes;
 
     for item in requested {
         if !super::encoding::is_safe_staged_attachment_id(&item.id)
             || !seen_ids.insert(item.id.as_str())
         {
             return Err(RuntimeError::Attachment(
-                crate::error::AttachmentError::Invalid("无效的附件标识符".into()),
+                crate::error::AttachmentError::Invalid("Invalid attachment identifier".into()),
             ));
         }
         let staged_path = staged_dir.join(&item.id);
@@ -206,19 +396,21 @@ fn verify_staged_requests(
                 RuntimeError::Attachment(crate::error::AttachmentError::NotFound)
             }
             _ => RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-                "无法读取已暂存的附件".into(),
+                "Failed to read staged attachment".into(),
             )),
         })?;
         if !meta.is_file() {
             return Err(RuntimeError::Attachment(
-                crate::error::AttachmentError::Invalid("附件不是常规文件".into()),
+                crate::error::AttachmentError::Invalid(
+                    "Staged attachment is not a regular file".into(),
+                ),
             ));
         }
         let disk_size = meta.len();
         if item.size_bytes > 0 && item.size_bytes != disk_size {
             return Err(RuntimeError::Attachment(
                 crate::error::AttachmentError::Invalid(
-                    "已暂存附件大小校验不一致，请重新添加".into(),
+                    "Staged attachment size mismatch; please re-attach the file".into(),
                 ),
             ));
         }

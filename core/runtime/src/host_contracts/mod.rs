@@ -26,7 +26,7 @@ pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
     LocalStorageInfo,
 };
-pub use errors::{CommandFailureCode, CommandFailureEnvelope};
+pub use errors::{CommandFailureCode, CommandFailureEnvelope, MAX_IPC_ERROR_DETAIL_BYTES};
 pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
     ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateResult, AcpRegistryBinaryDist,
@@ -40,17 +40,18 @@ pub use settings::{
     AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
     AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
     DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
-    DesktopSettingsPatch, LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS,
-    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
-    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
-    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings,
-    ProviderDefaultsPatch, ThemePreference, WindowState, WorkspaceReasoningEffortPatch,
+    DesktopSettingsPatch, LanguagePreference, MAX_AUTO_ARCHIVE_AFTER_DAYS, MAX_CODE_FONT_SIZE,
+    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_AUTO_ARCHIVE_AFTER_DAYS, MIN_CODE_FONT_SIZE,
+    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode,
+    OutboundProxySettings, OutboundProxySettingsPatch, ProviderDefaultsPatch, ThemePreference,
+    WindowState, WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
-    ProviderAuthChangedEvent, ScheduledTasksChangedEvent, StartupRecoveryState,
-    ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure,
-    UncleanExitInfo,
+    ProviderAuthChangedEvent, ScheduledTasksChangedEvent, SettingsRecoveryKind,
+    SettingsRecoveryNotice, StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus,
+    ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
