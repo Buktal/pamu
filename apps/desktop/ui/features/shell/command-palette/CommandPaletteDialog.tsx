@@ -154,7 +154,7 @@ export function CommandPaletteDialog() {
           {t("threadSearch.description")}
         </AppDialogDescription>
 
-        <div className="flex h-13 shrink-0 items-center gap-2.5 px-4.5">
+        <div className="flex h-13 shrink-0 items-center gap-2.5 rounded-t-xl px-4.5 focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset forced-colors:focus-within:outline-2 forced-colors:focus-within:-outline-offset-2 forced-colors:focus-within:outline-solid">
           <Search
             aria-hidden="true"
             className="size-4 shrink-0 text-muted-foreground"

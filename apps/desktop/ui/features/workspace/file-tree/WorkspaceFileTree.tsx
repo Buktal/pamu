@@ -168,7 +168,9 @@ function WorkspaceFileTreeRow({
       }}
       className={cn(
         "group absolute inset-x-0 top-0 flex cursor-pointer items-center rounded-md pr-2 outline-none transition-colors select-none",
-        isSelected ? "bg-selected text-foreground" : "hover:bg-surface-hover",
+        isSelected
+          ? "bg-selected text-foreground group-focus-visible/tree:ring-2 group-focus-visible/tree:ring-ring/50 group-focus-visible/tree:ring-inset forced-colors:group-focus-visible/tree:outline-2 forced-colors:group-focus-visible/tree:-outline-offset-2 forced-colors:group-focus-visible/tree:outline-solid"
+          : "hover:bg-surface-hover",
         isHighlighted && "bg-find-highlight",
       )}
     >
@@ -191,7 +193,7 @@ function WorkspaceFileTreeRow({
               onSelectPath(node.id);
               onToggleDirectory(node.id);
             }}
-            className="mr-1 flex size-4 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:text-foreground"
+            className="mr-1 flex size-4 shrink-0 items-center justify-center rounded-sm text-subtle-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-solid"
           >
             {node.isLoading ? (
               <AppSpinner className="size-3" />
@@ -581,7 +583,7 @@ export function WorkspaceFileTree({
             aria-activedescendant={activeDescendantId}
             data-testid="workspace-file-tree"
             onKeyDown={handleKeyDown}
-            className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+            className="group/tree min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
           >
             <div
               className="relative w-full"

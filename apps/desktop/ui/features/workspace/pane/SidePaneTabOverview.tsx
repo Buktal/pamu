@@ -245,7 +245,7 @@ export function SidePaneTabOverview(props: SidePaneTabOverviewProps) {
         sideOffset={6}
         className="w-72 gap-0 overflow-hidden rounded-xl p-0"
       >
-        <div className="flex items-center gap-2 border-b border-border-subtle px-2.5 py-2">
+        <div className="flex items-center gap-2 rounded-t-xl border-b border-border-subtle px-2.5 py-2 focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset forced-colors:focus-within:outline-2 forced-colors:focus-within:-outline-offset-2 forced-colors:focus-within:outline-solid">
           <Search className="size-3.5 shrink-0 text-subtle-foreground" />
           <Input
             autoFocus
