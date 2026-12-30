@@ -392,6 +392,12 @@ export const commands = {
 	/** Creates and spawns a new interactive terminal session within a registered local workspace. */
 	agentTerminalCreate: (input: CreateTerminalInput, options?: InvokeOptions) =>
 		typedError<TerminalSessionInfo, CommandFailureEnvelope>(__TAURI_INVOKE("agent_terminal_create", { input }, options)),
+	/**
+	 * Spawns a workspace-free setup PTY in the user home directory executing a host-resolved official
+	 * install, upgrade, or login command for a built-in provider (never accepting arbitrary shell strings).
+	 */
+	agentTerminalCreateSetup: (input: CreateSetupTerminalInput, options?: InvokeOptions) =>
+		typedError<TerminalSessionInfo, CommandFailureEnvelope>(__TAURI_INVOKE("agent_terminal_create_setup", { input }, options)),
 	/** Lists all open terminal sessions (optionally filtered to a single workspace and/or worktree). */
 	agentTerminalList: (workspaceId: string | null, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<TerminalSessionInfo[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_terminal_list", { workspaceId, worktreePath }, options)),
@@ -950,6 +956,9 @@ export type BrowserViewportBounds = {
 	visible: boolean,
 };
 
+/**  Built-in first-class providers with official-channel CLI discovery and command guidance. */
+export type BuiltinProvider = "claude" | "codex" | "antigravity" | "opencode" | "pi";
+
 /**  Diff comparison mode supported by `agent_get_checkpoint_diff`. */
 export type CheckpointDiffMode = "turn" | "restore_preview";
 
@@ -1200,6 +1209,18 @@ export type CreateScheduledTaskInput = {
 	permissionMode?: PermissionMode,
 	gateCommand?: string | null,
 	enabled?: boolean,
+};
+
+/**
+ *  Request payload for spawning a workspace-free setup terminal session in the user home directory.
+ *  The host resolves the official CLI command from `(provider, action)` and rejects arbitrary commands.
+ */
+export type CreateSetupTerminalInput = {
+	provider: BuiltinProvider,
+	action: SetupTerminalAction,
+	label?: string | null,
+	cols?: number | null,
+	rows?: number | null,
 };
 
 /**  Request payload for spawning a new terminal session inside a validated execution root. */
@@ -3061,6 +3082,9 @@ export type SettingsRecoveryNotice = {
 	droppedEntries: string[],
 	backupFile: string | null,
 };
+
+/**  Supported host-resolved setup actions executed inside a workspace-free provider setup PTY. */
+export type SetupTerminalAction = "install" | "upgrade" | "login";
 
 /**  Read-only metadata for one discovered skill (`SKILL.md` or provider-native). */
 export type SkillEntry = {

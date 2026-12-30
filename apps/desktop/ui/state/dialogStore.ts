@@ -5,6 +5,7 @@
  * eliminating DOM sniffing and global mutable predicate callback registries.
  */
 
+import type { BuiltinProvider, SetupTerminalAction } from "@pamu/contracts";
 import { useEffect, useId } from "react";
 import { create } from "zustand";
 
@@ -147,3 +148,25 @@ export function useFloatingOverlayScope(
     };
   }, [instanceId, open, resolveElement, scopeId]);
 }
+
+export interface SetupTerminalRequest {
+  provider: BuiltinProvider;
+  action: SetupTerminalAction;
+  providerName: string;
+  command: string;
+  label?: string;
+  onExitRecheck?: () => void;
+}
+
+interface SetupTerminalStoreState {
+  request: SetupTerminalRequest | null;
+  openSetupTerminal: (request: SetupTerminalRequest) => void;
+  closeSetupTerminal: () => void;
+}
+
+// Shared store coordinating the workspace-free provider setup terminal modal without coupling sibling features.
+export const useSetupTerminalStore = create<SetupTerminalStoreState>((set) => ({
+  request: null,
+  openSetupTerminal: (request) => set({ request }),
+  closeSetupTerminal: () => set({ request: null }),
+}));

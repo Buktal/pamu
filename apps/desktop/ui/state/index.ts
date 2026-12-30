@@ -4,10 +4,12 @@
 
 export {
   isBlockingModalOpen,
+  type SetupTerminalRequest,
   selectIsBlockingModalOpen,
   useDialogStore,
   useFloatingOverlayScope,
   useModalScope,
+  useSetupTerminalStore,
 } from "./dialogStore";
 export {
   countDiffCommentsByFile,

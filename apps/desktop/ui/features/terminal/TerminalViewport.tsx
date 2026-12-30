@@ -76,7 +76,9 @@ export interface TerminalViewportProps {
   ) => void;
   onClosed: (terminalId: string) => void;
   onWriteError?: (error: unknown) => void;
-  onClear: () => void;
+  onClear?: () => void;
+  showClear?: boolean;
+  showQuoteSelection?: boolean;
   onStop: () => void;
   onRestart: () => void;
 }
@@ -282,6 +284,8 @@ export function TerminalViewportHints({
 function TerminalContextMenuItems({
   menuHasSelection,
   isRunning,
+  showClear,
+  showQuoteSelection,
   onCopy,
   onQuoteSelection,
   onPaste,
@@ -292,6 +296,8 @@ function TerminalContextMenuItems({
 }: {
   menuHasSelection: boolean;
   isRunning: boolean;
+  showClear: boolean;
+  showQuoteSelection: boolean;
   onCopy: () => void;
   onQuoteSelection: () => void;
   onPaste: () => void;
@@ -306,13 +312,15 @@ function TerminalContextMenuItems({
       <AppContextMenuItem disabled={!menuHasSelection} onClick={onCopy}>
         {t("terminal.contextCopy")}
       </AppContextMenuItem>
-      <AppContextMenuItem
-        data-testid="terminal-context-quote"
-        disabled={!menuHasSelection}
-        onClick={onQuoteSelection}
-      >
-        {t("terminal.contextQuoteSelection")}
-      </AppContextMenuItem>
+      {showQuoteSelection && (
+        <AppContextMenuItem
+          data-testid="terminal-context-quote"
+          disabled={!menuHasSelection}
+          onClick={onQuoteSelection}
+        >
+          {t("terminal.contextQuoteSelection")}
+        </AppContextMenuItem>
+      )}
       <AppContextMenuItem disabled={!isRunning} onClick={onPaste}>
         {t("terminal.contextPaste")}
       </AppContextMenuItem>
@@ -323,9 +331,11 @@ function TerminalContextMenuItems({
       >
         {t("terminal.contextFind")}
       </AppContextMenuItem>
-      <AppContextMenuItem onClick={onClear}>
-        {t("terminal.contextClear")}
-      </AppContextMenuItem>
+      {showClear && (
+        <AppContextMenuItem onClick={onClear}>
+          {t("terminal.contextClear")}
+        </AppContextMenuItem>
+      )}
       <ContextMenuSeparator />
       {isRunning ? (
         <AppContextMenuItem variant="destructive" onClick={onStop}>
@@ -484,6 +494,8 @@ export function TerminalViewport({
   onClosed,
   onWriteError,
   onClear,
+  showClear = true,
+  showQuoteSelection = true,
   onStop,
   onRestart,
 }: TerminalViewportProps) {
@@ -663,10 +675,11 @@ export function TerminalViewport({
 
   // Clears both xterm viewport and host in-memory scrollback.
   const handleContextClear = useCallback(() => {
+    if (!showClear || !onClear) return;
     termRef.current?.clear();
     onClear();
     termRef.current?.focus();
-  }, [onClear]);
+  }, [onClear, showClear]);
 
   const isRunning =
     session.status === "running" || session.status === "starting";
@@ -722,6 +735,8 @@ export function TerminalViewport({
         <TerminalContextMenuItems
           menuHasSelection={menuHasSelection}
           isRunning={isRunning}
+          showClear={showClear}
+          showQuoteSelection={showQuoteSelection}
           onCopy={handleContextCopy}
           onQuoteSelection={quoteCurrentSelection}
           onPaste={handleContextPaste}

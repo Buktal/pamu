@@ -51,6 +51,7 @@ import {
   useNavigationStore,
   useSelectionQuoteStore,
   useSettingsStore,
+  useSetupTerminalStore,
   useThreadActivityStore,
   useWorkbenchSyncStore,
 } from "@/state";
@@ -175,6 +176,7 @@ export function resetAppStateForTests(): void {
   appToast.dismissAll();
 
   resetStoreState(useDialogStore);
+  resetStoreState(useSetupTerminalStore);
   useDraftStore.getState().reset();
   useImageComposerTargetStore.getState().reset();
   useSelectionQuoteStore.getState().reset();

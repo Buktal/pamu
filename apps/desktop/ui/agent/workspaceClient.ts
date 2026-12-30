@@ -418,6 +418,10 @@ export const createTerminal = bindCommand("createTerminal", (input) =>
   unwrapCommand(() => ipcCommands.agentTerminalCreate(input)),
 );
 
+export const createSetupTerminal = bindCommand("createSetupTerminal", (input) =>
+  unwrapCommand(() => ipcCommands.agentTerminalCreateSetup(input)),
+);
+
 export const listTerminals = bindCommand(
   "listTerminals",
   (workspaceId, worktreePath) =>

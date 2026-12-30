@@ -37,6 +37,7 @@ import {
   commitProviderSwitch,
   createGitBranch,
   createPullRequest,
+  createSetupTerminal,
   createTerminal,
   createThread,
   deleteArchivedThreads,
@@ -464,6 +465,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     });
 
     await createTerminal({ workspaceId: "ws-1" });
+    await createSetupTerminal({ provider: "claude", action: "install" });
     await listTerminals("ws-1");
     await writeTerminal({ terminalId: "term-1", data: "ls\n" });
     await resizeTerminal({ terminalId: "term-1", cols: 120, rows: 36 });
@@ -485,6 +487,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_preview_checkpoint_restore",
       "agent_restore_checkpoint",
       "agent_terminal_create",
+      "agent_terminal_create_setup",
       "agent_terminal_list",
       "agent_terminal_write",
       "agent_terminal_resize",

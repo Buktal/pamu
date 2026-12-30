@@ -31,6 +31,7 @@ import type {
   CreatePullRequestRequest,
   CreatePullRequestResult,
   CreateScheduledTaskInput,
+  CreateSetupTerminalInput,
   CreateTerminalInput,
   CreateThreadInput,
   CreateThreadResult,
@@ -497,6 +498,9 @@ export interface AgentTransport {
     request: RestoreCheckpointRequest,
   ): Promise<RestoreCheckpointResult>;
   createTerminal(input: CreateTerminalInput): Promise<TerminalSessionInfo>;
+  createSetupTerminal(
+    input: CreateSetupTerminalInput,
+  ): Promise<TerminalSessionInfo>;
   listTerminals(
     workspaceId?: string | null,
     worktreePath?: string | null,

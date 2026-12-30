@@ -39,6 +39,11 @@ import {
 import { ProviderLoginLine } from "./status/ProviderLoginLine";
 import { ProviderStateText } from "./status/ProviderOverviewRow";
 import { ProviderStatusLine } from "./status/ProviderStatusLine";
+import {
+  buildGuidanceSetupRequest,
+  buildLoginSetupRequest,
+  launchSetupTerminal,
+} from "./status/providerSetupTerminal";
 import type { ProviderInstanceState } from "./status/useProviderInstances";
 
 export interface ProviderStatusConnectionCardProps {
@@ -138,6 +143,27 @@ export function ProviderStatusConnectionCard({
   const agyMethodUnchanged = persistedAgyMethod === form.draft.authMethod;
   const authenticated = readiness.auth?.status === "authenticated";
 
+  const providerName = t(active.meta.nameKey);
+  const guidanceSetupRequest = buildGuidanceSetupRequest({
+    active,
+    guidance: cliGuidance.guidance,
+    providerName,
+    hostActionsAvailable,
+    onExitRecheck: () => void onRecheck(instance.id),
+  });
+  const loginSetupRequest = buildLoginSetupRequest({
+    active,
+    providerName,
+    hostActionsAvailable,
+    onExitRecheck: () => void onRecheck(instance.id),
+  });
+  const handleRunGuidance = guidanceSetupRequest
+    ? () => launchSetupTerminal(guidanceSetupRequest)
+    : undefined;
+  const handleRunLogin = loginSetupRequest
+    ? () => launchSetupTerminal(loginSetupRequest)
+    : undefined;
+
   const apiKeyAuthNote =
     showLogin &&
     connection.mode === "api-key" &&
@@ -205,6 +231,7 @@ export function ProviderStatusConnectionCard({
         guidance={cliGuidance.guidance}
         latestVersion={cliGuidance.latestVersion}
         onOpenDocs={() => void onOpenDocs(instance.providerKind)}
+        onRunGuidance={handleRunGuidance}
       />
 
       {connection.supportsApiKeySwitch &&
@@ -239,6 +266,7 @@ export function ProviderStatusConnectionCard({
             active={active}
             label={t("provider.connectionModeLabel")}
             action={connectionModeSelect}
+            onRunLogin={handleRunLogin}
           />
         ) : (
           <SettingsRow
@@ -280,7 +308,7 @@ export function ProviderStatusConnectionCard({
 
       {!connection.supportsApiKeySwitch && !isAntigravity && showLogin && (
         <>
-          <ProviderLoginLine active={active} />
+          <ProviderLoginLine active={active} onRunLogin={handleRunLogin} />
           {shouldShowAcpAuthPanel(active) && (
             <AcpAuthMethodsPanel
               instanceState={active}

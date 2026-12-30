@@ -1,11 +1,82 @@
 //! Pure official-channel CLI command guidance builders for Pamu's 5 first-class providers
 //! and validated official ACP Registry entries (ADR 0001). Never spawns background installers.
 
-use pamu_agent_runtime::host_contracts::{
-    AcpRegistryEntry, BuiltinProvider, CliCommandGuidance, CliGuidanceAction,
-    CliGuidanceChannelKind, CliGuidanceTemplateKind,
+use pamu_agent_runtime::{
+    host_contracts::{
+        AcpRegistryEntry, BuiltinProvider, CliCommandGuidance, CliGuidanceAction,
+        CliGuidanceChannelKind, CliGuidanceTemplateKind,
+    },
+    terminal::{SetupTerminalAction, validate_setup_command},
 };
 use pamu_provider_api::AcpDistributionKind;
+
+/// Host-resolved official CLI setup or login command vetted for workspace-free PTY execution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedSetupCommand {
+    pub command: String,
+    pub requires_powershell: bool,
+}
+
+/// Single source of truth for built-in CLI interactive login commands mirroring
+/// `apps/desktop/ui/features/providers/providerDescriptorUi.ts`.
+pub const fn builtin_login_command(provider: BuiltinProvider) -> &'static str {
+    match provider {
+        BuiltinProvider::Claude => "claude auth login",
+        BuiltinProvider::Codex => "codex login",
+        BuiltinProvider::Antigravity => "agy acp --login",
+        BuiltinProvider::OpenCode => "opencode auth login",
+        BuiltinProvider::Pi => "pi",
+    }
+}
+
+/// Resolves and validates the official-channel install, upgrade, or login command for a built-in provider.
+pub fn resolve_builtin_setup_command(
+    provider: BuiltinProvider,
+    action: SetupTerminalAction,
+    platform: TargetPlatform,
+) -> Result<ResolvedSetupCommand, String> {
+    let (command, requires_powershell) = match action {
+        SetupTerminalAction::Install => {
+            let guidance = build_builtin_guidance(provider, CliGuidanceAction::Install, platform);
+            let cmd = guidance.command.ok_or_else(|| {
+                format!(
+                    "No official install command available for {}",
+                    provider.display_name()
+                )
+            })?;
+            (
+                cmd,
+                guidance.channel_kind == CliGuidanceChannelKind::OfficialPowerShell,
+            )
+        }
+        SetupTerminalAction::Upgrade => {
+            let guidance = build_builtin_guidance(provider, CliGuidanceAction::Upgrade, platform);
+            let cmd = guidance.command.ok_or_else(|| {
+                format!(
+                    "No official upgrade command available for {}",
+                    provider.display_name()
+                )
+            })?;
+            (
+                cmd,
+                guidance.channel_kind == CliGuidanceChannelKind::OfficialPowerShell,
+            )
+        }
+        SetupTerminalAction::Login => (builtin_login_command(provider).to_string(), false),
+    };
+
+    if !validate_setup_command(&command) {
+        return Err(format!(
+            "Resolved setup command for {} contains disallowed control characters",
+            provider.display_name()
+        ));
+    }
+
+    Ok(ResolvedSetupCommand {
+        command,
+        requires_powershell,
+    })
+}
 
 /// Target operating system class for deterministic cross-platform command rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

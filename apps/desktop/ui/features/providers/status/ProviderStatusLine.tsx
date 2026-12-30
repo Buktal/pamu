@@ -27,6 +27,7 @@ export interface ProviderStatusLineProps {
   latestVersion: string | null;
   onRecheck?: () => void;
   onOpenDocs: () => void;
+  onRunGuidance?: () => void;
 }
 
 // Builds the concise status headline text without appending optional update banners.
@@ -63,6 +64,7 @@ export function ProviderStatusLine({
   latestVersion,
   onRecheck,
   onOpenDocs,
+  onRunGuidance,
 }: ProviderStatusLineProps) {
   const { t } = useTranslation();
   const { readiness, instance } = active;
@@ -118,6 +120,7 @@ export function ProviderStatusLine({
                   <ProviderCommandLine
                     command={guidance.command}
                     testIdPrefix="provider-cli-guidance"
+                    onRun={onRunGuidance}
                   />
                 )}
               </div>
@@ -206,6 +209,7 @@ export function ProviderStatusLine({
           <ProviderCommandLine
             command={guidance.command}
             testIdPrefix="provider-cli-guidance"
+            onRun={onRunGuidance}
           />
         </div>
       )}

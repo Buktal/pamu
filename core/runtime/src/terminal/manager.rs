@@ -151,6 +151,57 @@ impl TerminalManager {
             .await
     }
 
+    /// Spawns a workspace-free setup PTY in the user's home directory running a host-resolved command.
+    /// Counts toward the global active PTY cap and reclaims its process tree via `ManagedProcessGuard`.
+    pub async fn create_setup_session(
+        &self,
+        command: &str,
+        label: Option<String>,
+        cols: Option<u16>,
+        rows: Option<u16>,
+        configured_shell: Option<String>,
+    ) -> Result<TerminalSessionInfo, RuntimeError> {
+        self.ensure_not_shutting_down()?;
+        let cols = validate_cols(cols.unwrap_or(TERMINAL_DEFAULT_COLS))?;
+        let rows = validate_rows(rows.unwrap_or(TERMINAL_DEFAULT_ROWS))?;
+        let effective_shell = resolve_terminal_shell(configured_shell.as_deref()).effective_shell;
+        let (canonical_cwd, launch) =
+            super::setup::prepare_setup_session_launch(command, effective_shell.clone()).await?;
+        let terminal_id = Uuid::new_v4();
+        let workspace_id = Uuid::nil();
+        let execution_root_key = super::setup::SETUP_TERMINAL_EXECUTION_ROOT_KEY.to_string();
+        let session_label =
+            normalize_trimmed_option(label.as_deref()).unwrap_or_else(|| "Setup".to_string());
+        let (session, evicted_exited) = {
+            let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
+            self.ensure_not_shutting_down()?;
+            let evicted_exited =
+                evict_excess_exited_sessions(&mut sessions, workspace_id, &execution_root_key);
+            self.check_global_active_cap(&sessions)?;
+            let session = SessionHandle::new(SessionSpawnSpec {
+                terminal_id,
+                workspace_id,
+                worktree_path: None,
+                execution_root_key,
+                cwd: canonical_cwd.to_string_lossy().into_owned(),
+                relative_cwd: None,
+                shell: effective_shell,
+                explicit_shell: None,
+                label: session_label,
+                cols,
+                rows,
+                policy: self.inner.policy,
+            });
+            sessions.insert(terminal_id, Arc::clone(&session));
+            (session, evicted_exited)
+        };
+        for evicted in evicted_exited {
+            evicted.close().await;
+        }
+        self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, launch)
+            .await
+    }
+
     /// Waits until `terminal_id` exits, errors, or is closed, returning `(session_info, cancelled)`.
     pub(crate) async fn wait_settled(
         &self,

@@ -23,6 +23,11 @@ import {
   CHECKING_READINESS,
   readinessBadgeSpec,
 } from "./status/providerReadiness";
+import {
+  buildGuidanceSetupRequest,
+  buildLoginSetupRequest,
+  launchSetupTerminal,
+} from "./status/providerSetupTerminal";
 import { useAntigravityAuth } from "./status/useAntigravityAuth";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
 import { useProviderInstances } from "./status/useProviderInstances";
@@ -84,6 +89,25 @@ export function OnboardingView() {
     cancelLogin: () => void agyAuth.cancelLogin(),
     logout: () => void agyAuth.logout(),
   };
+
+  const selectedName = selectedEntry ? t(selectedEntry.meta.nameKey) : "";
+  const guidanceSetupRequest = selectedEntry
+    ? buildGuidanceSetupRequest({
+        active: selectedEntry,
+        guidance: guidance.guidance,
+        providerName: selectedName,
+        hostActionsAvailable,
+        onExitRecheck: () => void recheckInstance(selectedEntry.instance.id),
+      })
+    : null;
+  const loginSetupRequest = selectedEntry
+    ? buildLoginSetupRequest({
+        active: selectedEntry,
+        providerName: selectedName,
+        hostActionsAvailable,
+        onExitRecheck: () => void recheckInstance(selectedEntry.instance.id),
+      })
+    : null;
 
   // Atomically persists the chosen ready instance and dismisses onboarding in a single settings write.
   const handleEnterWorkbench = async () => {
@@ -182,10 +206,20 @@ export function OnboardingView() {
                 onOpenDocs={() =>
                   void openDocs(selectedEntry.instance.providerKind)
                 }
+                onRunGuidance={
+                  guidanceSetupRequest
+                    ? () => launchSetupTerminal(guidanceSetupRequest)
+                    : undefined
+                }
               />
               {selectedEntry.readiness.cliAvailable && (
                 <ProviderLoginLine
                   active={selectedEntry}
+                  onRunLogin={
+                    loginSetupRequest
+                      ? () => launchSetupTerminal(loginSetupRequest)
+                      : undefined
+                  }
                   action={
                     isAntigravity ? (
                       <AntigravityLoginButtons
