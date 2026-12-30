@@ -63,6 +63,7 @@ export interface WorkspaceSidebarGroupProps {
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
   locale: string;
+  nowMs?: number;
   platform?: HostPlatform;
   logFilePath?: string | null;
   hostActionsAvailable: boolean;
@@ -242,6 +243,7 @@ export function WorkspaceSidebarGroup({
   isSelectedWorkspace,
   isCollapsed,
   locale,
+  nowMs,
   platform = "windows",
   logFilePath = null,
   hostActionsAvailable,
@@ -401,6 +403,7 @@ export function WorkspaceSidebarGroup({
                 isForking={forkingThreadId === thread.id}
                 isExporting={exportingThreadId === thread.id}
                 locale={locale}
+                nowMs={nowMs}
                 onSelect={() => onSelectThread(thread)}
                 onRename={onRenameThread}
                 onFork={onForkThread}

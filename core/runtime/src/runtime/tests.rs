@@ -7047,4 +7047,143 @@ mod session_continuity_and_reconfig_tests {
         }
         runtime.shutdown().await;
     }
+
+    #[tokio::test]
+    async fn threads_flushes_committing_turns_before_reading_updated_at() {
+        /// Minimal stub adapter registered so thread creation passes provider lookup.
+        struct ThreadsFlushStub;
+
+        impl ProviderAdapter for ThreadsFlushStub {
+            /// Returns static metadata for the stub adapter.
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "stub",
+                    name: "Stub",
+                    capabilities: ProviderCapabilities::default(),
+                    supports_server_url: false,
+                }
+            }
+
+            /// Reports unavailable for stub probes.
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+
+            /// Rejects session startup for stub adapters.
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("threads_flush_committing.db");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let runtime = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(ThreadsFlushStub) as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("stub"),
+                instance_id: None,
+                side_chat_parent_thread_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        let tid = thread.id;
+        let stale_updated_at = thread.updated_at - 300_000;
+        let turn_id = Uuid::new_v4();
+        let turn = crate::model::Turn {
+            id: turn_id,
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: None,
+            provider: Some("stub".into()),
+            model_id: None,
+            prompt: "finish".into(),
+            response: String::new(),
+            status: TurnStatus::Running,
+            permission_mode: PermissionMode::Ask,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            skills: Vec::new(),
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: stale_updated_at,
+            completed_at: None,
+        };
+        let insert_turn = turn.clone();
+        runtime
+            .inner
+            .store
+            .write(move |store| store.insert_turn(tid, &insert_turn, 1, stale_updated_at))
+            .await
+            .unwrap();
+
+        // Block the FIFO writer lane briefly while `set_status(Completed)` enqueues its
+        // checkpoint write and tracks `committing_turns`, then verify `threads()` waits
+        // for the commit instead of returning the stale pre-completion `updated_at`.
+        let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let blocker = runtime.inner.store.enqueue_write(move |_| {
+            let _ = entered_tx.send(());
+            let _ = gate_rx.recv();
+            Ok(())
+        });
+        entered_rx.recv().unwrap();
+
+        let completed_at = crate::support::now_epoch_millis();
+        let persist_batch = {
+            let mut state = runtime.inner.state.lock().await;
+            state
+                .live_turns
+                .insert(tid, crate::turn::live::LiveTurnState::new(&turn));
+            state.set_status(
+                tid,
+                turn_id,
+                crate::runtime::state::TurnStatusUpdate {
+                    status: TurnStatus::Completed,
+                    error: None,
+                    failure: None,
+                    completed_at: Some(completed_at),
+                },
+            );
+            state.take_persist_batch()
+        };
+
+        let list_fut = runtime.threads();
+        let release_handle = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let _ = gate_tx.send(());
+        });
+        let listed = list_fut.await.unwrap();
+        release_handle.await.unwrap();
+        blocker.await.unwrap();
+        persist_batch.finish(&runtime.inner).await.unwrap();
+
+        let listed_thread = listed.iter().find(|item| item.id == tid).unwrap();
+        assert!(
+            listed_thread.updated_at >= completed_at,
+            "runtime.threads() must wait for committing turns so sidebar timestamps are never stale (got {}, expected >= {})",
+            listed_thread.updated_at,
+            completed_at
+        );
+        runtime.shutdown().await;
+    }
 }

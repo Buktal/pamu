@@ -404,8 +404,19 @@ impl AgentRuntime {
         Ok(thread)
     }
 
+    /// Drains the FIFO SQLite writer lane when any thread has a terminal turn still committing
+    /// so WAL readers observe up-to-date recency timestamps and persisted turn records.
+    async fn flush_all_committing_turns(&self) -> Result<(), RuntimeError> {
+        let has_committing = !self.inner.state.lock().await.committing_turns.is_empty();
+        if has_committing {
+            self.inner.store.write(|_| Ok(())).await?;
+        }
+        Ok(())
+    }
+
     /// Lists all persisted primary threads ordered by most recently updated first.
     pub async fn threads(&self) -> Result<Vec<Thread>, RuntimeError> {
+        self.flush_all_committing_turns().await?;
         let mut threads = self.inner.store.read(|store| store.list_threads()).await?;
         self.annotate_threads_instance_status(&mut threads).await;
         Ok(threads)
@@ -416,6 +427,7 @@ impl AgentRuntime {
         &self,
         parent_thread_id: Uuid,
     ) -> Result<Vec<Thread>, RuntimeError> {
+        self.flush_all_committing_turns().await?;
         let mut threads = self
             .inner
             .store
@@ -431,10 +443,7 @@ impl AgentRuntime {
         &self,
         query: ThreadSearchQuery,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
-        let has_committing = !self.inner.state.lock().await.committing_turns.is_empty();
-        if has_committing {
-            self.inner.store.write(|_| Ok(())).await?;
-        }
+        self.flush_all_committing_turns().await?;
         let policy = self.inner.options.search;
         self.inner
             .store
