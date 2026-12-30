@@ -173,7 +173,10 @@ afterEach(() => {
 });
 
 describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Preview", () => {
-  const baseTextMeta = {};
+  const baseTextMeta = {
+    contentSha256: "sha256-fixture",
+    modifiedUnixMs: 1_700_000_000_000,
+  };
 
   test("Normal: loads UTF-8 code, Markdown, safe base64 SVG, and static raster image cleanly", async () => {
     const fixtures: Record<string, WorkspaceFilePreview> = {
@@ -616,6 +619,8 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
             truncated: false,
             limitBytes: EIGHT_MIB,
             extension: "txt",
+            contentSha256: "sha256-plain",
+            modifiedUnixMs: 1_700_000_000_000,
           }),
         },
       });

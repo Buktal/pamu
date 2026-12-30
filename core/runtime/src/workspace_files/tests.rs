@@ -1111,3 +1111,225 @@ fn readonly_git_boundary_rejects_symlink_to_git_directory() {
     assert!(resolve_workspace_entry(root, ".git/config").is_ok());
     assert!(resolve_workspace_entry(root, "link_to_config").is_ok());
 }
+
+/// Verifies non-truncated text previews include SHA-256 and mtime while truncated previews omit SHA-256.
+#[test]
+fn preview_returns_version_token_for_complete_text_and_omits_hash_when_truncated() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("note.txt"), "hello world\n").unwrap();
+    let full =
+        preview::read_workspace_file_preview_with_limits(root, "note.txt", 1024, 64).unwrap();
+    match full {
+        WorkspaceFilePreview::Text {
+            content_sha256,
+            modified_unix_ms,
+            truncated,
+            ..
+        } => {
+            assert!(!truncated);
+            assert_eq!(
+                content_sha256.as_deref(),
+                Some("a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447")
+            );
+            assert!(modified_unix_ms.is_some());
+        }
+        other => panic!("expected Text preview, got {other:?}"),
+    }
+
+    let truncated =
+        preview::read_workspace_file_preview_with_limits(root, "note.txt", 5, 4).unwrap();
+    match truncated {
+        WorkspaceFilePreview::Text {
+            content_sha256,
+            truncated,
+            ..
+        } => {
+            assert!(truncated);
+            assert!(content_sha256.is_none());
+        }
+        other => panic!("expected truncated Text preview, got {other:?}"),
+    }
+}
+
+/// Verifies atomic writes update content, enforce optimistic concurrency, support force overwrite, and preserve permissions.
+#[test]
+fn write_workspace_file_enforces_optimistic_concurrency_and_preserves_permissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file_path = root.join("script.sh");
+    fs::write(&file_path, "echo v1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file_path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let initial = read_workspace_file_preview(root, "script.sh").unwrap();
+    let initial_sha = match initial {
+        WorkspaceFilePreview::Text { content_sha256, .. } => content_sha256.unwrap(),
+        other => panic!("expected Text preview, got {other:?}"),
+    };
+
+    // Matching expected_sha256 writes atomically and returns the updated version token.
+    let updated = write_workspace_file(
+        root,
+        &WorkspaceFileWriteRequest {
+            relative_path: "script.sh".to_string(),
+            content: "echo v2\n".to_string(),
+            expected_sha256: Some(initial_sha.clone()),
+            force_overwrite: false,
+        },
+    )
+    .unwrap();
+    let updated_sha = match updated {
+        WorkspaceFilePreview::Text {
+            content,
+            content_sha256,
+            ..
+        } => {
+            assert_eq!(content, "echo v2\n");
+            content_sha256.unwrap()
+        }
+        other => panic!("expected Text preview, got {other:?}"),
+    };
+    assert_ne!(initial_sha, updated_sha);
+    assert_eq!(fs::read_to_string(&file_path).unwrap(), "echo v2\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&file_path).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+    }
+
+    // Stale expected_sha256 must fail with Conflict without altering disk contents.
+    let conflict = write_workspace_file(
+        root,
+        &WorkspaceFileWriteRequest {
+            relative_path: "script.sh".to_string(),
+            content: "echo stale\n".to_string(),
+            expected_sha256: Some(initial_sha),
+            force_overwrite: false,
+        },
+    );
+    assert!(matches!(
+        conflict,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::Conflict
+        ))
+    ));
+    assert_eq!(fs::read_to_string(&file_path).unwrap(), "echo v2\n");
+
+    // Explicit force_overwrite replaces disk contents even with a stale hash.
+    let forced = write_workspace_file(
+        root,
+        &WorkspaceFileWriteRequest {
+            relative_path: "script.sh".to_string(),
+            content: "echo forced\n".to_string(),
+            expected_sha256: Some("0000".to_string()),
+            force_overwrite: true,
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        forced,
+        WorkspaceFilePreview::Text { ref content, .. } if content == "echo forced\n"
+    ));
+    assert_eq!(fs::read_to_string(&file_path).unwrap(), "echo forced\n");
+}
+
+/// Verifies writes strictly reject traversal, `.git` paths, external symlinks, and payloads over the byte cap.
+#[test]
+fn write_workspace_file_rejects_boundary_escapes_git_paths_and_oversized_payloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(root.join(".git/config"), "[core]\n").unwrap();
+    fs::write(outside.join("secret.txt"), "do not touch").unwrap();
+    fs::write(root.join("ok.txt"), "ok").unwrap();
+
+    // Parent traversal rejected.
+    assert!(matches!(
+        write_workspace_file(
+            &root,
+            &WorkspaceFileWriteRequest {
+                relative_path: "../outside/secret.txt".to_string(),
+                content: "pwned".to_string(),
+                expected_sha256: None,
+                force_overwrite: true,
+            },
+        ),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+
+    // `.git` metadata rejected.
+    assert!(matches!(
+        write_workspace_file(
+            &root,
+            &WorkspaceFileWriteRequest {
+                relative_path: ".git/config".to_string(),
+                content: "pwned".to_string(),
+                expected_sha256: None,
+                force_overwrite: true,
+            },
+        ),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join(".git/config")).unwrap(),
+        "[core]\n"
+    );
+
+    // Oversized write rejected.
+    assert!(matches!(
+        write::write_workspace_file_with_limit(
+            &root,
+            &WorkspaceFileWriteRequest {
+                relative_path: "ok.txt".to_string(),
+                content: "1234567890".to_string(),
+                expected_sha256: None,
+                force_overwrite: true,
+            },
+            4,
+        ),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::FileTooLarge
+        ))
+    ));
+    assert_eq!(fs::read_to_string(root.join("ok.txt")).unwrap(), "ok");
+
+    // External symlink rejected.
+    let link = root.join("escape.txt");
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(outside.join("secret.txt"), &link).is_ok();
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(outside.join("secret.txt"), &link).is_ok();
+    if linked {
+        assert!(matches!(
+            write_workspace_file(
+                &root,
+                &WorkspaceFileWriteRequest {
+                    relative_path: "escape.txt".to_string(),
+                    content: "pwned".to_string(),
+                    expected_sha256: None,
+                    force_overwrite: true,
+                },
+            ),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.txt")).unwrap(),
+            "do not touch"
+        );
+    }
+}

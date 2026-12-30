@@ -52,6 +52,7 @@ import {
   setWorkspaceAutoRunWorktreeSetup,
   updateWorkspaceDefaults,
   watchWorkspaceGit,
+  writeWorkspaceFile,
 } from "@/agent/client";
 import { CommandFailure } from "@/agent/errors";
 import { importNativeMcpServer } from "@/agent/extensions";
@@ -350,6 +351,14 @@ describe("In-memory desktop bridge command wrappers", () => {
       truncated: false,
       limitBytes: 8_388_608,
       extension: "ts",
+      contentSha256: "sha256-initial",
+      modifiedUnixMs: 1_700_000_000_000,
+    };
+    const writtenPreviewResp: WorkspaceFilePreview = {
+      ...previewResp,
+      content: "export const x = 2;",
+      contentSha256: "sha256-updated",
+      modifiedUnixMs: 1_700_000_001_000,
     };
     const startRefs: WorktreeStartRefsResult = {
       workspaceId: "ws-1",
@@ -386,6 +395,7 @@ describe("In-memory desktop bridge command wrappers", () => {
         agent_search_workspace_files: () => searchResp,
         agent_grep_workspace_files: () => grepResp,
         agent_read_workspace_file_preview: () => previewResp,
+        agent_write_workspace_file: () => writtenPreviewResp,
         agent_git_watch_workspace: () => undefined,
         agent_list_worktree_start_refs: () => startRefs,
         agent_pr_list_thread_links: () => prLinks,
@@ -436,6 +446,17 @@ describe("In-memory desktop bridge command wrappers", () => {
         relativePath: "src/index.ts",
       }),
     ).toEqual(previewResp);
+    expect(
+      await writeWorkspaceFile({
+        workspaceId: "ws-1",
+        request: {
+          relativePath: "src/index.ts",
+          content: "export const x = 2;",
+          expectedSha256: "sha256-initial",
+          forceOverwrite: false,
+        },
+      }),
+    ).toEqual(writtenPreviewResp);
     await watchWorkspaceGit("ws-1");
     await watchWorkspaceGit("ws-1", "D:/WT/b1");
     expect(await listWorktreeStartRefs("ws-1")).toEqual(startRefs);
@@ -500,6 +521,19 @@ describe("In-memory desktop bridge command wrappers", () => {
         args: {
           workspaceId: "ws-1",
           relativePath: "src/index.ts",
+          worktreePath: null,
+        },
+      },
+      {
+        command: "agent_write_workspace_file",
+        args: {
+          workspaceId: "ws-1",
+          request: {
+            relativePath: "src/index.ts",
+            content: "export const x = 2;",
+            expectedSha256: "sha256-initial",
+            forceOverwrite: false,
+          },
           worktreePath: null,
         },
       },

@@ -33,6 +33,8 @@ function textPreview(
     truncated: false,
     limitBytes: 8_388_608,
     extension: "ts",
+    contentSha256: `sha256-${relativePath}-${content.length}`,
+    modifiedUnixMs: 1_700_000_000_000,
   };
 }
 

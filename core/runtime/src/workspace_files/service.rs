@@ -22,10 +22,10 @@ use super::{
     search_cache::search_workspace_files_unlocked,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryListing, WorkspaceFilePreview,
-        WorkspaceFileSearchResponse, WorkspaceGrepRequest, WorkspaceGrepResponse,
-        WorkspaceReferenceValidation,
+        WorkspaceFileSearchResponse, WorkspaceFileWriteRequest, WorkspaceGrepRequest,
+        WorkspaceGrepResponse, WorkspaceReferenceValidation,
     },
-    validate_workspace_references,
+    validate_workspace_references, write_workspace_file,
 };
 
 /// Shared state for workspace search caching and directory notifications.
@@ -232,6 +232,23 @@ impl WorkspaceFilesService {
         })
         .await
         .map_err(|_| task_failed("workspace file preview task failed"))?
+    }
+
+    /// Atomically writes updated UTF-8 content to an existing contained file inside a validated `ExecutionRoot`.
+    pub async fn write_file(
+        &self,
+        target: ExecutionRoot,
+        request: WorkspaceFileWriteRequest,
+    ) -> Result<WorkspaceFilePreview, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved.execution_path;
+        tokio::task::spawn_blocking(move || write_workspace_file(&execution_root, &request))
+            .await
+            .map_err(|_| task_failed("workspace file write task failed"))?
     }
 
     /// Resolves an entry inside a validated `ExecutionRoot` to its canonical host path under the

@@ -135,6 +135,16 @@ export const readWorkspaceFilePreview = bindCommand(
     ),
 );
 
+export const writeWorkspaceFile = bindCommand("writeWorkspaceFile", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentWriteWorkspaceFile(
+      params.workspaceId,
+      params.request,
+      params.worktreePath ?? null,
+    ),
+  ),
+);
+
 export const watchWorkspaceDirectories = bindCommand(
   "watchWorkspaceDirectories",
   (params) =>

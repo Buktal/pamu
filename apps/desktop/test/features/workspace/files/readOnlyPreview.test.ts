@@ -51,6 +51,8 @@ function markdownPreview(relativePath: string): WorkspaceFilePreview {
     truncated: false,
     limitBytes: 8_388_608,
     extension: "md",
+    contentSha256: `sha256-${relativePath}`,
+    modifiedUnixMs: 1_700_000_000_000,
   };
 }
 

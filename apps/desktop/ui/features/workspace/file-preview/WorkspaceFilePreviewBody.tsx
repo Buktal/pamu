@@ -40,7 +40,9 @@ import {
   resolvePendingPreviewLineScroll,
   TRUNCATED_PREVIEW_PREFIX_BYTES,
 } from "./filePreviewModel";
+import type { WorkspaceFileEditState } from "./quickEditHelpers";
 import { usePreviewSelectionActions } from "./usePreviewSelectionActions";
+import { WorkspaceFileQuickEditor } from "./WorkspaceFileQuickEditor";
 import { WorkspaceImagePreviewStage } from "./WorkspaceImagePreviewStage";
 
 export interface WorkspaceFilePreviewBodyProps {
@@ -50,11 +52,17 @@ export interface WorkspaceFilePreviewBodyProps {
   classified: ClassifiedFilePreview | null;
   viewMode: PreviewViewMode;
   wrapLines: boolean;
+  editState?: WorkspaceFileEditState | null;
   targetLine?: { line: number; endLine?: number; nonce: number } | null;
   reviewComment?: CodeReviewCommentTarget | null;
   onDismissReviewComment?: () => void;
   imageDimensions: { width: number; height: number } | null;
   onImageDimensionsChange: (dims: { width: number; height: number }) => void;
+  onChangeDraft?: (content: string) => void;
+  onSaveEdit?: () => void;
+  onOverwriteEdit?: () => void;
+  onDiscardAndReload?: () => void;
+  onRequestCancelEdit?: () => void;
   onRevealInFileManager: () => void;
   onOpenExternal: () => void;
   onRetry: () => void;
@@ -190,11 +198,17 @@ export function WorkspaceFilePreviewBody({
   classified,
   viewMode,
   wrapLines,
+  editState = null,
   targetLine = null,
   reviewComment = null,
   onDismissReviewComment,
   imageDimensions,
   onImageDimensionsChange,
+  onChangeDraft,
+  onSaveEdit,
+  onOverwriteEdit,
+  onDiscardAndReload,
+  onRequestCancelEdit,
   onRevealInFileManager,
   onOpenExternal,
   onRetry,
@@ -337,6 +351,24 @@ export function WorkspaceFilePreviewBody({
         byteLength={classified.byteLength}
         imageDimensions={imageDimensions}
         onImageDimensionsChange={onImageDimensionsChange}
+      />
+    );
+  }
+
+  if (editState && !classified.truncated) {
+    return (
+      <WorkspaceFileQuickEditor
+        relativePath={classified.relativePath}
+        draftContent={editState.draftContent}
+        wrapLines={wrapLines}
+        saving={editState.saving}
+        saveError={editState.saveError}
+        hasConflict={editState.conflict}
+        onChangeDraft={(content) => onChangeDraft?.(content)}
+        onSave={() => onSaveEdit?.()}
+        onOverwrite={() => onOverwriteEdit?.()}
+        onDiscardAndReload={() => onDiscardAndReload?.()}
+        onRequestCancel={() => onRequestCancelEdit?.()}
       />
     );
   }

@@ -95,6 +95,8 @@ pub enum WorkspaceFilePreview {
         truncated: bool,
         limit_bytes: u64,
         extension: Option<String>,
+        content_sha256: Option<String>,
+        modified_unix_ms: Option<u64>,
     },
     Image {
         relative_path: String,
@@ -170,4 +172,15 @@ pub struct WorkspaceGrepResponse {
     pub matches: Vec<WorkspaceGrepMatch>,
     pub truncated: bool,
     pub files_scanned: usize,
+}
+
+/// Request payload for atomic inline UTF-8 file writes with optimistic concurrency protection.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileWriteRequest {
+    pub relative_path: String,
+    pub content: String,
+    pub expected_sha256: Option<String>,
+    #[serde(default)]
+    pub force_overwrite: bool,
 }

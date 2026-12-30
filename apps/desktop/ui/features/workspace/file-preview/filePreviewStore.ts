@@ -2,10 +2,14 @@
  * Read-only file tabs with global LRU bounds, execution-root isolation, and serial preview reads.
  * Retains at most 64 tabs and 32 MiB of preview payloads; inactive payloads reload on selection.
  */
-import type { WorkspaceFilePreview } from "@pamu/contracts";
+import type {
+  WorkspaceFilePreview,
+  WorkspaceFileWriteRequest,
+} from "@pamu/contracts";
 import { minBy } from "es-toolkit";
 import { create } from "zustand";
-import { readWorkspaceFilePreview } from "@/agent/client";
+import { readWorkspaceFilePreview, writeWorkspaceFile } from "@/agent/client";
+import { CommandFailure } from "@/agent/errors";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import {
@@ -13,7 +17,6 @@ import {
   type ExecutionRootTarget,
   extractPathBasename,
 } from "@/lib/executionRoot";
-import { utf8ByteLength } from "@/lib/utils";
 import { useLayoutStore } from "@/state";
 import {
   type PreviewViewMode,
@@ -23,6 +26,18 @@ import {
   PreviewReadQueue,
   type PreviewReadTarget,
 } from "./filePreviewRequests";
+import {
+  applySavedPreviewToTab,
+  createEditStateFromPreview,
+  isPreviewEditable,
+  isTabDirty,
+  previewPayloadBytes,
+  type SaveFileTabResult,
+  type WorkspaceFileEditState,
+} from "./quickEditHelpers";
+
+export type { SaveFileTabResult, WorkspaceFileEditState };
+export { isPreviewEditable, isTabDirty };
 
 const MAX_TABS = 64;
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
@@ -34,6 +49,7 @@ export interface WorkspaceFilePreviewTab {
   lastUsed: number;
   targetLine?: { line: number; endLine?: number; nonce: number } | null;
   reviewComment?: CodeReviewCommentTarget | null;
+  edit: WorkspaceFileEditState | null;
   status:
     | { kind: "loading"; token: number }
     | { kind: "ready"; preview: WorkspaceFilePreview; payloadBytes: number }
@@ -77,6 +93,19 @@ export interface WorkspaceFilePreviewStoreState {
     mode: PreviewViewMode,
   ) => void;
   toggleTabWrapLines: (rootKey: string, relativePath: string) => void;
+  enterEditMode: (rootKey: string, relativePath: string) => void;
+  updateDraftContent: (
+    rootKey: string,
+    relativePath: string,
+    content: string,
+  ) => void;
+  cancelEditMode: (rootKey: string, relativePath: string) => void;
+  saveFileTab: (
+    rootKey: string,
+    relativePath: string,
+    options?: { forceOverwrite?: boolean },
+  ) => Promise<SaveFileTabResult>;
+  discardAndReloadTab: (rootKey: string, relativePath: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -96,15 +125,6 @@ export function getExecutionRootFilePreviewSlice(
   rootKey: string | null,
 ): WorkspaceFilePreviewSlice {
   return (rootKey ? byRoot[rootKey] : null) ?? EMPTY_SLICE;
-}
-
-// Counts retained display content rather than the original disk size of truncated previews.
-function previewPayloadBytes(preview: WorkspaceFilePreview): number {
-  if (preview.kind === "text") return utf8ByteLength(preview.content);
-  if (preview.kind === "image" || preview.kind === "document") {
-    return preview.dataBase64.length;
-  }
-  return 0;
 }
 
 // Updates one existing tab through the store's internal root contract.
@@ -170,8 +190,9 @@ function trimPreviewPayloads(
   const inactive = ready
     .filter(
       ({ rootKey, tab }) =>
-        rootKey !== state.activeRootKey ||
-        tab.relativePath !== byRoot[rootKey].activeTabPath,
+        tab.edit === null &&
+        (rootKey !== state.activeRootKey ||
+          tab.relativePath !== byRoot[rootKey].activeTabPath),
     )
     .sort((left, right) => left.tab.lastUsed - right.tab.lastUsed);
   for (const { rootKey, tab } of inactive) {
@@ -195,7 +216,14 @@ class FilePreviewActions {
 
   constructor(
     private readonly store: StoreAccess,
-    read: (target: PreviewReadTarget) => Promise<WorkspaceFilePreview>,
+    private readonly read: (
+      target: PreviewReadTarget,
+    ) => Promise<WorkspaceFilePreview>,
+    private readonly write: (params: {
+      workspaceId: string;
+      request: WorkspaceFileWriteRequest;
+      worktreePath?: string | null;
+    }) => Promise<WorkspaceFilePreview>,
   ) {
     this.reads = new PreviewReadQueue(read, (request, result) => {
       const state = this.store.get();
@@ -300,8 +328,9 @@ class FilePreviewActions {
     const allTabs = Object.entries(byRoot).flatMap(([rootKey, root]) =>
       root.tabs.map((tab) => ({ rootKey, tab })),
     );
-    if (allTabs.length === MAX_TABS) {
-      const oldest = minBy(allTabs, (entry) => entry.tab.lastUsed);
+    if (allTabs.length >= MAX_TABS) {
+      const evictable = allTabs.filter((entry) => !isTabDirty(entry.tab));
+      const oldest = minBy(evictable, (entry) => entry.tab.lastUsed);
       if (oldest) {
         this.reads.cancel(oldest.rootKey, oldest.tab.relativePath);
         byRoot = removeTab(byRoot, oldest.rootKey, oldest.tab.relativePath);
@@ -338,6 +367,7 @@ class FilePreviewActions {
               ...(nextReviewComment !== undefined
                 ? { reviewComment: nextReviewComment }
                 : {}),
+              edit: null,
               status: { kind: "evicted" },
             },
           ],
@@ -420,7 +450,7 @@ class FilePreviewActions {
     });
   };
 
-  // Refreshes retained contents, keeping already-evicted inactive payloads unloaded.
+  // Refreshes retained contents without clobbering dirty edit buffers or evicted inactive payloads.
   refreshExecutionRoot = async (
     rootKey: string,
     paths?: readonly string[],
@@ -433,9 +463,218 @@ class FilePreviewActions {
         (!paths || paths.includes(tab.relativePath)),
     );
     await Promise.all(
-      targets.map((tab) => this.load(rootKey, tab.relativePath, true)),
+      targets.map((tab) =>
+        tab.edit !== null
+          ? this.checkExternalModification(rootKey, tab.relativePath)
+          : this.load(rootKey, tab.relativePath, true),
+      ),
     );
   };
+
+  // Enters inline edit mode for an eligible non-truncated UTF-8 text preview tab.
+  enterEditMode = (rootKey: string, relativePath: string): void => {
+    const state = this.store.get();
+    const tab = state.byRoot[rootKey]?.tabs.find(
+      (item) => item.relativePath === relativePath,
+    );
+    if (tab?.status.kind !== "ready") return;
+    if (!isPreviewEditable(tab.status.preview)) return;
+    const preview = tab.status.preview;
+    this.store.set({
+      byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) => ({
+        ...current,
+        edit: createEditStateFromPreview(preview),
+      })),
+    });
+  };
+
+  // Updates the active draft buffer for an editing tab and clears transient save errors.
+  updateDraftContent = (
+    rootKey: string,
+    relativePath: string,
+    content: string,
+  ): void => {
+    const state = this.store.get();
+    this.store.set({
+      byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
+        current.edit
+          ? {
+              ...current,
+              edit: {
+                ...current.edit,
+                draftContent: content,
+                saveError: null,
+              },
+            }
+          : current,
+      ),
+    });
+  };
+
+  // Exits inline edit mode and discards any unsaved draft buffer for one tab.
+  cancelEditMode = (rootKey: string, relativePath: string): void => {
+    const state = this.store.get();
+    this.store.set({
+      byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) => ({
+        ...current,
+        edit: null,
+      })),
+    });
+  };
+
+  // Atomically persists draft edits with optimistic concurrency and updates cached preview state.
+  saveFileTab = async (
+    rootKey: string,
+    relativePath: string,
+    options?: { forceOverwrite?: boolean },
+  ): Promise<SaveFileTabResult> => {
+    const state = this.store.get();
+    const root = state.byRoot[rootKey];
+    const tab = root?.tabs.find((item) => item.relativePath === relativePath);
+    if (!root || !tab?.edit || tab.edit.saving) return { ok: false };
+    const sentContent = tab.edit.draftContent;
+    const expectedSha256 = tab.edit.baseSha256;
+    this.store.set({
+      byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
+        current.edit
+          ? {
+              ...current,
+              edit: { ...current.edit, saving: true, saveError: null },
+            }
+          : current,
+      ),
+    });
+    try {
+      const updated = await this.write({
+        workspaceId: root.target.workspaceId,
+        worktreePath: root.target.worktreePath,
+        request: {
+          relativePath,
+          content: sentContent,
+          expectedSha256,
+          forceOverwrite: Boolean(options?.forceOverwrite),
+        },
+      });
+      const nextState = this.store.get();
+      const payloadBytes = previewPayloadBytes(updated);
+      const byRoot = updateTab(
+        nextState.byRoot,
+        rootKey,
+        relativePath,
+        (current) =>
+          applySavedPreviewToTab(current, updated, sentContent, payloadBytes),
+      );
+      this.store.set({ byRoot: trimPreviewPayloads({ ...nextState, byRoot }) });
+      return { ok: true };
+    } catch (error) {
+      const isConflict =
+        error instanceof CommandFailure &&
+        error.code === "workspace_file_conflict";
+      const message = isConflict
+        ? null
+        : sanitizePreviewErrorMessage(
+            extractErrorMessage(error) ?? error,
+            root.target.executionPath,
+          );
+      const nextState = this.store.get();
+      this.store.set({
+        byRoot: updateTab(nextState.byRoot, rootKey, relativePath, (current) =>
+          current.edit
+            ? {
+                ...current,
+                edit: {
+                  ...current.edit,
+                  saving: false,
+                  conflict: isConflict ? true : current.edit.conflict,
+                  saveError: message,
+                },
+              }
+            : current,
+        ),
+      });
+      return isConflict
+        ? { ok: false, conflict: true }
+        : { ok: false, error: message ?? undefined };
+    }
+  };
+
+  // Discards local draft changes and reloads the latest version from disk.
+  discardAndReloadTab = async (
+    rootKey: string,
+    relativePath: string,
+  ): Promise<void> => {
+    this.cancelEditMode(rootKey, relativePath);
+    await this.load(rootKey, relativePath, true);
+  };
+
+  // Non-destructively checks whether an open editing tab changed on disk without clobbering drafts.
+  private async checkExternalModification(
+    rootKey: string,
+    relativePath: string,
+  ): Promise<void> {
+    const root = this.store.get().byRoot[rootKey];
+    if (!root) return;
+    try {
+      const latest = await this.read({
+        workspaceId: root.target.workspaceId,
+        worktreePath: root.target.worktreePath,
+        relativePath,
+      });
+      const state = this.store.get();
+      const tab = state.byRoot[rootKey]?.tabs.find(
+        (item) => item.relativePath === relativePath,
+      );
+      if (!tab?.edit || tab.edit.saving) return;
+      const unchanged =
+        latest.kind === "text" &&
+        !latest.truncated &&
+        latest.contentSha256 !== null &&
+        latest.contentSha256 === tab.edit.baseSha256;
+      if (unchanged) return;
+      if (isTabDirty(tab)) {
+        this.store.set({
+          byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
+            current.edit
+              ? { ...current, edit: { ...current.edit, conflict: true } }
+              : current,
+          ),
+        });
+        return;
+      }
+      const byRoot = updateTab(
+        state.byRoot,
+        rootKey,
+        relativePath,
+        (current) => ({
+          ...current,
+          status: {
+            kind: "ready",
+            preview: latest,
+            payloadBytes: previewPayloadBytes(latest),
+          },
+          edit: isPreviewEditable(latest)
+            ? createEditStateFromPreview(latest)
+            : null,
+        }),
+      );
+      this.store.set({ byRoot: trimPreviewPayloads({ ...state, byRoot }) });
+    } catch {
+      const state = this.store.get();
+      const tab = state.byRoot[rootKey]?.tabs.find(
+        (item) => item.relativePath === relativePath,
+      );
+      if (!tab?.edit) return;
+      if (isTabDirty(tab)) {
+        this.store.set({
+          byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
+            current.edit
+              ? { ...current, edit: { ...current.edit, conflict: true } }
+              : current,
+          ),
+        });
+      }
+    }
+  }
 
   // Loads one tab or awaits its coalesced request using a monotonic ownership token.
   private load(
@@ -475,6 +714,7 @@ export function createWorkspaceFilePreviewStore() {
     const actions = new FilePreviewActions(
       { get, set },
       readWorkspaceFilePreview,
+      writeWorkspaceFile,
     );
     return {
       byRoot: {},
@@ -485,6 +725,11 @@ export function createWorkspaceFilePreviewStore() {
       closeExecutionRootTabs: actions.closeExecutionRootTabs,
       closeWorkspaceTabs: actions.closeWorkspaceTabs,
       refreshExecutionRoot: actions.refreshExecutionRoot,
+      enterEditMode: actions.enterEditMode,
+      updateDraftContent: actions.updateDraftContent,
+      cancelEditMode: actions.cancelEditMode,
+      saveFileTab: actions.saveFileTab,
+      discardAndReloadTab: actions.discardAndReloadTab,
       setActiveRoot: async (activeRootKey) => {
         set({ activeRootKey });
         const root = activeRootKey ? get().byRoot[activeRootKey] : null;
@@ -538,13 +783,7 @@ export function openWorkspaceFileTabInSidePane(
     title: extractPathBasename(relativePath),
   });
   void useWorkspaceFilePreviewStore.getState().openFileTab({
-    workspaceId: executionRoot.workspaceId,
-    worktreePath: executionRoot.worktreePath,
-    rootKey: executionRoot.rootKey,
-    executionRootKey: executionRoot.executionRootKey,
-    workspaceName: executionRoot.workspaceName,
-    workspacePath: executionRoot.workspacePath,
-    executionPath: executionRoot.executionPath,
+    ...executionRoot,
     relativePath,
     ...(options?.targetLine !== undefined
       ? { targetLine: options.targetLine }

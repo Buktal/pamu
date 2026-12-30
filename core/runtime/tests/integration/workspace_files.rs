@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use common::{new_thread, wait_turn_terminal};
 
-/// Verifies read-only previews expose display data without editing revision metadata.
+/// Verifies text previews expose bounded display data alongside optimistic-concurrency version tokens.
 #[tokio::test]
 async fn read_only_preview_exposes_only_bounded_display_data() {
     let directory = tempfile::tempdir().unwrap();
@@ -37,8 +37,15 @@ async fn read_only_preview_exposes_only_bounded_display_data() {
         .await
         .unwrap();
 
+    let mut json = serde_json::to_value(preview).unwrap();
+    let modified = json
+        .as_object_mut()
+        .unwrap()
+        .remove("modifiedUnixMs")
+        .unwrap();
+    assert!(modified.as_u64().is_some());
     assert_eq!(
-        serde_json::to_value(preview).unwrap(),
+        json,
         serde_json::json!({
             "kind": "text",
             "relativePath": "note.txt",
@@ -47,7 +54,8 @@ async fn read_only_preview_exposes_only_bounded_display_data() {
             "lineCount": 1,
             "truncated": false,
             "limitBytes": 8 * 1024 * 1024,
-            "extension": "txt"
+            "extension": "txt",
+            "contentSha256": "ce1147fdc2c0b2bae8886109c9ea731213a5bd591e0755f1fc3ec699b5f0b003"
         })
     );
 }

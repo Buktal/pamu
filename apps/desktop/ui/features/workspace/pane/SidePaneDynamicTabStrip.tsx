@@ -21,6 +21,10 @@ import {
   AppContextMenuItem,
 } from "@/components/Overlays";
 import {
+  isTabDirty,
+  useWorkspaceFilePreviewStore,
+} from "@/features/workspace/file-preview/filePreviewStore";
+import {
   type BrowserSidePaneTab,
   type DiffSidePaneTab,
   type FileSidePaneTab,
@@ -94,6 +98,7 @@ export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
   const pendingSideChatApprovalByThreadId = useThreadActivityStore(
     (state) => state.pendingSideChatApprovalByThreadId,
   );
+  const previewByRoot = useWorkspaceFilePreviewStore((state) => state.byRoot);
 
   // Scrolls the newly activated tab into horizontal view inside the scrollable strip.
   useEffect(() => {
@@ -107,6 +112,7 @@ export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
   const sideChatTabById = new Map(
     props.sideChatTabs.map((tab) => [tab.tabId, tab]),
   );
+  const fileTabById = new Map(props.fileTabs.map((tab) => [tab.tabId, tab]));
 
   return (
     <ClosableTabs
@@ -124,6 +130,16 @@ export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
         const hasSideChatApproval = Boolean(
           sideChatChildId && pendingSideChatApprovalByThreadId[sideChatChildId],
         );
+        const fileTab =
+          item.kind === "file" ? fileTabById.get(item.tabId) : undefined;
+        const previewTab = fileTab
+          ? previewByRoot[fileTab.rootKey]?.tabs.find(
+              (entry) => entry.relativePath === fileTab.relativePath,
+            )
+          : undefined;
+        const hasUnsavedFileEdits = Boolean(
+          previewTab && isTabDirty(previewTab),
+        );
         return (
           <ClosableTabItem
             key={item.tabId}
@@ -140,6 +156,12 @@ export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
               hasSideChatApproval ? (
                 <span
                   data-testid={`side-chat-approval-badge-${item.tabId}`}
+                  className="size-2 shrink-0 rounded-full bg-warning"
+                  aria-hidden="true"
+                />
+              ) : hasUnsavedFileEdits ? (
+                <span
+                  data-testid={`file-tab-dirty-badge-${item.tabId}`}
                   className="size-2 shrink-0 rounded-full bg-warning"
                   aria-hidden="true"
                 />

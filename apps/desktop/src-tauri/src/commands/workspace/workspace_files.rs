@@ -8,7 +8,8 @@ use pamu_agent_runtime::{
     ExecutionRoot,
     workspace_files::{
         WorkspaceDirectoryListing, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceValidation,
+        WorkspaceFileWriteRequest, WorkspaceGrepRequest, WorkspaceGrepResponse,
+        WorkspaceReferenceValidation,
     },
 };
 use pamu_provider_api::WorkspaceReference;
@@ -105,6 +106,22 @@ pub async fn agent_read_workspace_file_preview(
             ExecutionRoot::new(workspace_id, worktree_path),
             relative_path,
         )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Atomically writes updated UTF-8 content to a contained workspace file with optimistic concurrency.
+#[tauri::command]
+pub async fn agent_write_workspace_file(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    request: WorkspaceFileWriteRequest,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceFilePreview> {
+    host.require_services()?
+        .workspace_files
+        .write_file(ExecutionRoot::new(workspace_id, worktree_path), request)
         .await
         .map_err(HostCommandError::from)
 }

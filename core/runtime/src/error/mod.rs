@@ -26,6 +26,12 @@ pub enum WorkspaceFileError {
     PathNotFile,
     #[error("Workspace file or directory could not be read")]
     EntryUnreadable,
+    #[error("Workspace file was modified on disk since it was last read")]
+    Conflict,
+    #[error("Workspace file exceeds the 8 MiB inline editing limit")]
+    FileTooLarge,
+    #[error("Workspace file could not be written")]
+    EntryUnwritable,
 }
 
 impl WorkspaceFileError {
@@ -38,6 +44,9 @@ impl WorkspaceFileError {
             Self::PathNotDirectory => CommandFailureCode::WorkspacePathNotDirectory,
             Self::PathNotFile => CommandFailureCode::WorkspacePathNotFile,
             Self::EntryUnreadable => CommandFailureCode::WorkspaceEntryUnreadable,
+            Self::Conflict => CommandFailureCode::WorkspaceFileConflict,
+            Self::FileTooLarge => CommandFailureCode::WorkspaceWriteTooLarge,
+            Self::EntryUnwritable => CommandFailureCode::WorkspaceEntryUnwritable,
         }
     }
 
@@ -50,6 +59,9 @@ impl WorkspaceFileError {
             Self::PathNotDirectory => "Target path is not a directory",
             Self::PathNotFile => "Target path is not a file",
             Self::EntryUnreadable => "Unable to read workspace file or directory",
+            Self::Conflict => "Workspace file was modified on disk since it was last read",
+            Self::FileTooLarge => "Workspace file exceeds the 8 MiB inline editing limit",
+            Self::EntryUnwritable => "Unable to write workspace file",
         }
     }
 }
