@@ -27,8 +27,10 @@ import {
   groupSkills,
   openWorkspaceExtensionFile,
   RulesSectionBody,
+  resolveProviderRuleHints,
   resolveSelectedExtensionsProviderId,
   SkillsSectionBody,
+  scopeProjectRulesForProvider,
   summarizeDiagnostics,
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
@@ -358,6 +360,35 @@ describe("domain-scoped helpers for Skills and Project rules", () => {
     ]);
     expect(groupedSkills.userGlobal.map((s) => s.name)).toEqual(["deploy"]);
     expect(groupedSkills.providerNative).toHaveLength(0);
+
+    expect(
+      scopeProjectRulesForProvider(SAMPLE_SNAPSHOT.rules, "claude").map(
+        (r) => r.id,
+      ),
+    ).toEqual(["workspace:CLAUDE.md"]);
+    expect(
+      scopeProjectRulesForProvider(
+        SAMPLE_SNAPSHOT.rules.map((r) => ({ ...r, effectiveness: "active" })),
+        "codex",
+      ).map((r) => r.id),
+    ).toEqual(["workspace:AGENTS.md", "user:.codex/AGENTS.md"]);
+    expect(
+      scopeProjectRulesForProvider(SAMPLE_SNAPSHOT.rules, "unknown-agent"),
+    ).toEqual([]);
+    expect(
+      scopeProjectRulesForProvider(SAMPLE_SNAPSHOT.rules, null).map(
+        (r) => r.id,
+      ),
+    ).toEqual([
+      "workspace:CLAUDE.md",
+      "workspace:AGENTS.md",
+      "user:.codex/AGENTS.md",
+    ]);
+    expect(resolveProviderRuleHints("codex")).toEqual({
+      workspace: "AGENTS.md / AGENTS.override.md",
+      userGlobal: "~/.codex/AGENTS.md",
+    });
+    expect(resolveProviderRuleHints("unknown")).toBeNull();
   });
 });
 
@@ -470,21 +501,80 @@ describe("Settings Skills and Project rules views", () => {
     expect(html).toContain('data-testid="extensions-provider-selector"');
     expect(html).toContain('data-testid="rules-refresh-btn"');
     expect(html).toContain('data-testid="rules-workspace-section"');
-    expect(html).toContain('data-testid="rules-global-section"');
+    expect(html).not.toContain('data-testid="rules-global-section"');
     expect(html).toContain("CLAUDE.md");
     expect(html).toContain('title="当前生效"');
-    expect(html).toContain("仅其他智能体使用");
+    expect(html).not.toContain("仅其他智能体使用");
     expect(html).not.toContain('data-slot="badge"');
     expect(html).toContain("bg-card");
     expect(html).toContain("Claude Code");
-    expect(html).toContain("Codex, OpenCode, Pi");
+    expect(html).not.toContain("Codex, OpenCode, Pi");
     expect(html).toContain("规则加载诊断：1 个错误，1 个警告");
     expect(html).toContain('data-testid="extensions-diagnostics-toggle"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("deploy");
     expect(html).not.toContain("Blocked MCP symlink escape");
     expect(html).toContain('data-testid="rule-open-workspace:CLAUDE.md"');
-    expect(html).toContain('data-testid="rule-open-user:.codex/AGENTS.md"');
+    expect(html).not.toContain('data-testid="rule-open-user:.codex/AGENTS.md"');
+
+    // Switching to Codex shows Codex rules and never displays Claude's CLAUDE.md.
+    const codexSnapshot: WorkspaceExtensionsSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      providerInstanceId: "codex",
+      activeProvider: "codex",
+      rules: SAMPLE_SNAPSHOT.rules.map((r) => ({
+        ...r,
+        effectiveness: r.recognizedBy.includes("codex")
+          ? "active"
+          : "other_provider",
+      })),
+    };
+    const codexHtml = renderWithProviders(
+      createElement(RulesSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        providerInstances: builtins,
+        selectedProviderInstanceId: "codex",
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: () => {},
+        snapshot: codexSnapshot,
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+    expect(codexHtml).toContain('data-testid="rules-workspace-section"');
+    expect(codexHtml).toContain('data-testid="rules-global-section"');
+    expect(codexHtml).toContain("AGENTS.md");
+    expect(codexHtml).toContain(
+      'data-testid="rule-open-user:.codex/AGENTS.md"',
+    );
+    expect(codexHtml).not.toContain("CLAUDE.md");
+
+    // Empty state for a selected non-Claude provider shows that agent's rule path hints, never CLAUDE.md.
+    const emptyCodexGlobalHtml = renderWithProviders(
+      createElement(RulesSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: () => {},
+        providerInstances: builtins,
+        selectedProviderInstanceId: "codex",
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          providerInstanceId: "codex",
+          activeProvider: "codex",
+          rules: [SAMPLE_SNAPSHOT.rules[0]],
+          diagnostics: [],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+    expect(emptyCodexGlobalHtml).toContain('data-testid="rules-global-empty"');
+    expect(emptyCodexGlobalHtml).toContain("~/.codex/AGENTS.md");
+    expect(emptyCodexGlobalHtml).not.toContain("CLAUDE.md");
 
     // Truncation renders inside the single collapsible diagnostics alert (no duplicate StatusAlert).
     const truncatedHtml = renderWithProviders(

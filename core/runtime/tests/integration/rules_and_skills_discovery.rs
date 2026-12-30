@@ -131,6 +131,18 @@ fn discovers_rules_across_plain_dir_git_subdirs_and_attributes_by_provider() {
     let home = tmp.path().join("home");
     fs::create_dir_all(home.join(".claude")).unwrap();
     fs::write(home.join(".claude/CLAUDE.md"), "# Global Claude Rule").unwrap();
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(home.join(".codex/AGENTS.md"), "# Global Codex Rule").unwrap();
+    fs::create_dir_all(home.join(".config/opencode")).unwrap();
+    fs::write(
+        home.join(".config/opencode/AGENTS.md"),
+        "# Global OpenCode Rule",
+    )
+    .unwrap();
+    fs::create_dir_all(home.join(".pi/agent")).unwrap();
+    fs::write(home.join(".pi/agent/AGENTS.md"), "# Global Pi Rule").unwrap();
+    fs::create_dir_all(home.join(".gemini")).unwrap();
+    fs::write(home.join(".gemini/GEMINI.md"), "# Global Gemini Rule").unwrap();
 
     // Put a decoy AGENTS.md ABOVE the git repo root — upward scan MUST stop at `.git`!
     fs::write(
@@ -149,8 +161,7 @@ fn discovers_rules_across_plain_dir_git_subdirs_and_attributes_by_provider() {
     fs::write(sub.join(".claude/rules/style.md"), "# Style Rule").unwrap();
     fs::write(sub.join("GEMINI.md"), "# Gemini Rule").unwrap();
 
-    // Claude attribution: CLAUDE.md, CLAUDE.local.md, .claude/rules/style.md, ~/.claude/CLAUDE.md are Active;
-    // AGENTS.md and GEMINI.md are OtherProvider.
+    // Claude discovery includes ONLY Claude rules (never AGENTS.md, GEMINI.md, or ~/.codex/AGENTS.md).
     let claude_res = discover_project_rules(
         Some(Uuid::new_v4()),
         Some(&sub),
@@ -179,37 +190,172 @@ fn discovers_rules_across_plain_dir_git_subdirs_and_attributes_by_provider() {
     assert_eq!(local_rule.scope, ProjectRuleScope::LocalUncommitted);
     assert_eq!(local_rule.effectiveness, ProjectRuleEffectiveness::Active);
     assert_eq!(local_rule.relative_path.as_deref(), Some("CLAUDE.local.md"));
-
-    let agents_for_claude = claude_res
-        .rules
-        .iter()
-        .find(|r| r.display_path == "AGENTS.md")
-        .unwrap();
-    assert_eq!(
-        agents_for_claude.effectiveness,
-        ProjectRuleEffectiveness::OtherProvider
+    assert!(
+        claude_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.claude/CLAUDE.md")
+    );
+    assert!(
+        claude_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.ends_with(".claude/rules/style.md"))
+    );
+    assert!(
+        !claude_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "AGENTS.md")
+    );
+    assert!(
+        !claude_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.ends_with("GEMINI.md"))
+    );
+    assert!(
+        !claude_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.codex/AGENTS.md")
     );
 
-    // Codex attribution flips AGENTS.md to Active and CLAUDE.md to OtherProvider.
+    // Codex discovery returns ONLY Codex rules (AGENTS.md and ~/.codex/AGENTS.md), never CLAUDE.md.
     let codex_res =
         discover_project_rules(Some(Uuid::new_v4()), Some(&sub), Some("codex"), Some(&home));
-    let agents_for_codex = codex_res
-        .rules
-        .iter()
-        .find(|r| r.display_path == "AGENTS.md")
-        .unwrap();
-    assert_eq!(
-        agents_for_codex.effectiveness,
-        ProjectRuleEffectiveness::Active
+    assert!(codex_res.rules.iter().any(|r| {
+        r.display_path == "AGENTS.md" && r.effectiveness == ProjectRuleEffectiveness::Active
+    }));
+    assert!(codex_res.rules.iter().any(|r| {
+        r.display_path == "~/.codex/AGENTS.md"
+            && r.effectiveness == ProjectRuleEffectiveness::Active
+    }));
+    assert!(
+        !codex_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.contains("CLAUDE"))
     );
-    let claude_for_codex = codex_res
-        .rules
-        .iter()
-        .find(|r| r.display_path == "CLAUDE.md")
-        .unwrap();
-    assert_eq!(
-        claude_for_codex.effectiveness,
-        ProjectRuleEffectiveness::OtherProvider
+    assert!(
+        !codex_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.contains("GEMINI"))
+    );
+    assert!(
+        !codex_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.contains(".claude/rules"))
+    );
+
+    // OpenCode, Pi, Antigravity, and ACP each see only their own rules (never CLAUDE.md).
+    let opencode_res = discover_project_rules(
+        Some(Uuid::new_v4()),
+        Some(&sub),
+        Some("opencode"),
+        Some(&home),
+    );
+    assert!(
+        opencode_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "AGENTS.md")
+    );
+    assert!(
+        opencode_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.config/opencode/AGENTS.md")
+    );
+    assert!(
+        !opencode_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.contains("CLAUDE"))
+    );
+
+    let pi_res = discover_project_rules(Some(Uuid::new_v4()), Some(&sub), Some("pi"), Some(&home));
+    assert!(pi_res.rules.iter().any(|r| r.display_path == "AGENTS.md"));
+    assert!(
+        pi_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.pi/agent/AGENTS.md")
+    );
+    assert!(
+        !pi_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.contains("CLAUDE"))
+    );
+
+    let antigravity_res = discover_project_rules(
+        Some(Uuid::new_v4()),
+        Some(&sub),
+        Some("antigravity"),
+        Some(&home),
+    );
+    assert!(
+        antigravity_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "AGENTS.md")
+    );
+    assert!(
+        antigravity_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.ends_with("GEMINI.md"))
+    );
+    assert!(
+        antigravity_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.gemini/GEMINI.md")
+    );
+    assert!(
+        !antigravity_res
+            .rules
+            .iter()
+            .any(|r| r.display_path.contains("CLAUDE"))
+    );
+
+    // Unknown/unsupported provider returns an empty rule list rather than leaking CLAUDE.md.
+    let unknown_res = discover_project_rules(
+        Some(Uuid::new_v4()),
+        Some(&sub),
+        Some("unsupported-agent"),
+        Some(&home),
+    );
+    assert!(unknown_res.rules.is_empty());
+
+    // Unscoped discovery (`None`) still discovers rules across all providers.
+    let unscoped_res = discover_project_rules(Some(Uuid::new_v4()), Some(&sub), None, Some(&home));
+    assert!(
+        unscoped_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "CLAUDE.md")
+    );
+    assert!(
+        unscoped_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "AGENTS.md")
+    );
+    assert!(
+        unscoped_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.claude/CLAUDE.md")
+    );
+    assert!(
+        unscoped_res
+            .rules
+            .iter()
+            .any(|r| r.display_path == "~/.codex/AGENTS.md")
     );
 
     // Non-Git plain directory scans ONLY its own directory (never walks up to tmp/AGENTS.md).
