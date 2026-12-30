@@ -21,7 +21,6 @@ import {
 } from "lexical";
 import {
   type CSSProperties,
-  type MutableRefObject,
   type RefObject,
   useCallback,
   useEffect,
@@ -58,7 +57,7 @@ export interface UseLexicalTokenPopoverOptions {
 
 export interface UseLexicalTokenPopoverResult {
   activeToken: ActiveComposerTokenSnapshot | null;
-  activeTokenRef: MutableRefObject<ActiveComposerTokenSnapshot | null>;
+  activeTokenRef: RefObject<ActiveComposerTokenSnapshot | null>;
   isOpen: boolean;
   selectedIndex: number;
   setSelectedIndex: (index: number) => void;
@@ -125,19 +124,17 @@ export function createTokenPopoverKeyController(params: {
 }
 
 interface TokenPopoverMutableRefs {
-  activeTokenRef: MutableRefObject<ActiveComposerTokenSnapshot | null>;
-  dismissedSignatureRef: MutableRefObject<string | null>;
-  activeComposingRef: MutableRefObject<boolean>;
-  imeGuardRef: MutableRefObject<ReturnType<typeof createImeCompositionGuard>>;
-  getItemCountRef: MutableRefObject<() => number>;
-  selectedIndexRef: MutableRefObject<number>;
-  readNextTokenRef: MutableRefObject<
-    UseLexicalTokenPopoverOptions["readNextToken"]
-  >;
-  shouldSuppressUpdateRef: MutableRefObject<
+  activeTokenRef: RefObject<ActiveComposerTokenSnapshot | null>;
+  dismissedSignatureRef: RefObject<string | null>;
+  activeComposingRef: RefObject<boolean>;
+  imeGuardRef: RefObject<ReturnType<typeof createImeCompositionGuard>>;
+  getItemCountRef: RefObject<() => number>;
+  selectedIndexRef: RefObject<number>;
+  readNextTokenRef: RefObject<UseLexicalTokenPopoverOptions["readNextToken"]>;
+  shouldSuppressUpdateRef: RefObject<
     UseLexicalTokenPopoverOptions["shouldSuppressUpdate"]
   >;
-  onCommitIndexRef: MutableRefObject<(index: number) => void>;
+  onCommitIndexRef: RefObject<(index: number) => void>;
 }
 
 // Registers Lexical composition, blur, and update listeners to track the active completion token.

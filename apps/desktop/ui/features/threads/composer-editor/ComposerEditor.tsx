@@ -296,8 +296,8 @@ function insertWorkspaceReferenceInEditor(
 // Builds the imperative handle exposed by `ComposerInnerBridge` to parent views and drop routers.
 function buildComposerEditorHandle(
   editor: LexicalEditor,
-  lastEmittedTextRef: React.MutableRefObject<string>,
-  onChangeRef: React.MutableRefObject<(change: ComposerEditorChange) => void>,
+  lastEmittedTextRef: React.RefObject<string>,
+  onChangeRef: React.RefObject<(change: ComposerEditorChange) => void>,
 ): ComposerEditorHandle {
   return {
     focus: () => editor.focus(),

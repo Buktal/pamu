@@ -23,13 +23,7 @@ import {
   type EditorState,
   type LexicalEditor,
 } from "lexical";
-import {
-  type MutableRefObject,
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProviderCatalog } from "@/features/threads/composer-catalog/useProviderCatalog";
 import { filterEnabledSkills, rankComposerSkills } from "@/lib/skillUtils";
@@ -127,7 +121,7 @@ function readSlashTextSelection(): {
 // Defers leading Chinese `、` -> `/` normalization outside active IME composition.
 function scheduleChineseSlashNormalization(
   editor: LexicalEditor,
-  normalizingChineseRef: MutableRefObject<boolean>,
+  normalizingChineseRef: RefObject<boolean>,
 ): void {
   normalizingChineseRef.current = true;
   queueMicrotask(() => {

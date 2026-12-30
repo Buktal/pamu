@@ -193,9 +193,9 @@ function useHomeWorktreeSelectionSync(
 interface WorktreeCreationSharedParams {
   pendingCreation: PendingWorktreeCreationState | null;
   creationActionBusy: boolean;
-  pendingPayloadRef: React.MutableRefObject<PendingPayloadSnapshot>;
-  skipSetupWaitResolveRef: React.MutableRefObject<(() => void) | null>;
-  mountedRef: React.MutableRefObject<boolean>;
+  pendingPayloadRef: React.RefObject<PendingPayloadSnapshot>;
+  skipSetupWaitResolveRef: React.RefObject<(() => void) | null>;
+  mountedRef: React.RefObject<boolean>;
   setWorktreeSelection: React.Dispatch<
     React.SetStateAction<HomeWorktreeSelection>
   >;
