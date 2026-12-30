@@ -1040,11 +1040,12 @@ fn readonly_boundary_rejects_unc_network_paths() {
     ));
 
     let temp = tempfile::tempdir().unwrap();
-    let unc_link = temp.path().join("unc_link.txt");
     #[cfg(windows)]
-    let created =
+    let created = {
+        let unc_link = temp.path().join("unc_link.txt");
         std::os::windows::fs::symlink_file(r"\\nonexistent.invalid\share\secret.txt", &unc_link)
-            .is_ok();
+            .is_ok()
+    };
     #[cfg(unix)]
     let created = false;
     if created {
