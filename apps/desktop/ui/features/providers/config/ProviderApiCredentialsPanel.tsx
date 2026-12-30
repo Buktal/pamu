@@ -4,17 +4,19 @@
  */
 
 import type { ProviderKind } from "@pamu/contracts";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, PlugZap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSelect, type AppSelectOption } from "@/components/FormField";
 import { SettingsRow } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
 import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
+  type ApiCredentialsValidationError,
   applyProviderPresetToEnv,
   clearEnvVarSecrets,
   findOrphanedApiKeyEnvNames,
@@ -33,7 +35,72 @@ export interface ProviderApiCredentialsPanelProps {
   rows: readonly EnvVarDraftRow[];
   disabled: boolean;
   isDirty?: boolean;
+  canTestConnection?: boolean;
+  isTestingConnection?: boolean;
+  validationError?: ApiCredentialsValidationError | null;
+  onTestConnection?: () => void;
   onChange: (nextRows: EnvVarDraftRow[]) => void;
+}
+
+// Renders the inline Test Connection row with localized draft validation feedback.
+function ApiConnectionTestRow({
+  disabled,
+  canTestConnection,
+  isTestingConnection,
+  validationError,
+  onTestConnection,
+}: {
+  disabled: boolean;
+  canTestConnection: boolean;
+  isTestingConnection: boolean;
+  validationError: ApiCredentialsValidationError | null;
+  onTestConnection: () => void;
+}) {
+  const { t } = useTranslation();
+  const validationMessage =
+    validationError === "missing_api_key"
+      ? t("provider.apiValidationMissingKey")
+      : validationError === "invalid_base_url"
+        ? t("provider.apiValidationInvalidBaseUrl")
+        : null;
+
+  return (
+    <SettingsRow
+      testId="provider-api-test-connection-row"
+      label={t("provider.testConnectionLabel")}
+      description={
+        validationMessage ? (
+          <span
+            data-testid="provider-api-validation-error"
+            className="text-sm text-destructive"
+          >
+            {validationMessage}
+          </span>
+        ) : (
+          t("provider.testConnectionHint")
+        )
+      }
+      control={
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="provider-test-connection-button"
+          disabled={disabled || !canTestConnection || isTestingConnection}
+          onClick={onTestConnection}
+        >
+          {isTestingConnection ? (
+            <AppSpinner data-icon="inline-start" />
+          ) : (
+            <PlugZap data-icon="inline-start" />
+          )}
+          {isTestingConnection
+            ? t("provider.testingConnection")
+            : t("provider.testConnectionAction")}
+        </Button>
+      }
+    />
+  );
 }
 
 // Renders endpoint preset dropdown (always including Custom) plus aligned 320px API Key and Base URL rows.
@@ -42,6 +109,10 @@ export function ProviderApiCredentialsPanel({
   rows,
   disabled,
   isDirty = false,
+  canTestConnection = true,
+  isTestingConnection = false,
+  validationError = null,
+  onTestConnection,
   onChange,
 }: ProviderApiCredentialsPanelProps) {
   const { t } = useTranslation();
@@ -215,6 +286,16 @@ export function ProviderApiCredentialsPanel({
           />
         }
       />
+
+      {onTestConnection && (
+        <ApiConnectionTestRow
+          disabled={disabled}
+          canTestConnection={canTestConnection}
+          isTestingConnection={isTestingConnection}
+          validationError={validationError}
+          onTestConnection={onTestConnection}
+        />
+      )}
     </div>
   );
 }

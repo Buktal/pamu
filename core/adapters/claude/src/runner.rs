@@ -87,12 +87,30 @@ pub(crate) const MAX_NODE_VERSION_CACHE_ENTRIES: usize = 16;
 /// Bounded catalog probe timeout kept above the bridge's internal 20 s timeout.
 const CLAUDE_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// Runs the Claude SDK bridge in standalone `--catalog` mode to discover models and slash commands on demand.
+/// Discovers Claude models from the configured Anthropic API endpoint in API Key mode,
+/// or runs the Claude SDK bridge in standalone `--catalog` mode in official login mode.
 pub(crate) async fn run_catalog_probe(
     bridge: &Path,
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
+    if let Some(endpoint_result) =
+        pamu_adapter_support::auth::resolve_claude_api_endpoint(&launch.runtime.environment)
+    {
+        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
+        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
+            &endpoint,
+            &launch.runtime.secret_values,
+        )
+        .await
+        .map_err(|err| err.into_provider_error())?;
+        pamu_adapter_support::models::merge_custom_models(&mut models, env::custom_models(&launch));
+        return Ok(ProviderCatalog {
+            models,
+            slash_commands: Vec::new(),
+        });
+    }
+
     let command = sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &launch)
         .await
         .map_err(|err| ProviderError::ConnectionFailed(err.to_string()))?;

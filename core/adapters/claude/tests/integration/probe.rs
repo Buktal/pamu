@@ -272,3 +272,111 @@ async fn isolates_claude_config_dir_across_two_instances() {
         other => panic!("expected work Claude instance unauthenticated, got {other:?}"),
     }
 }
+
+/// Verifies Claude API Key mode probes and lists models strictly against the configured
+/// `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY`, never falling back to official CLI login.
+#[tokio::test]
+async fn api_key_mode_isolates_probe_and_catalog_from_official_login() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = dir.path().join("bridge.mjs");
+    fs::write(&bridge, "// stub").unwrap();
+    let adapter = ClaudeAdapter::new(bridge);
+    // CLI fixture reports official "Claude Max" login if queried.
+    let official_cli = write_mode_wrapper(dir.path(), "claude-official", "authenticated");
+
+    // 1. Valid mock Anthropic API server -> Authenticated + returns API server models.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"data":[{"id":"claude-proxy-model","display_name":"Claude Proxy"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let valid_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            executable_path: Some(official_cli.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("ANTHROPIC_API_KEY".into(), "test-claude-key-fixture".into()),
+                ("ANTHROPIC_BASE_URL".into(), format!("http://{addr}")),
+            ],
+            secret_values: vec!["test-claude-key-fixture".into()],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let status = adapter.probe(valid_launch.clone()).await;
+    match status {
+        ProviderStatus::Available { auth, .. } => {
+            assert_eq!(
+                auth,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("Anthropic API Key".into()),
+                    account: None,
+                }
+            );
+        }
+        other => panic!("expected Available + Anthropic API Key auth, got {other:?}"),
+    }
+
+    let catalog = adapter
+        .list_catalog(dir.path().to_path_buf(), valid_launch)
+        .await
+        .expect("API key catalog refresh must succeed");
+    assert_eq!(catalog.models.len(), 1);
+    assert_eq!(catalog.models[0].id, "claude-proxy-model");
+    server.join().unwrap();
+
+    // 2. Invalid Base URL / unauthorized key -> Unauthenticated & catalog error (never official login).
+    let invalid_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            executable_path: Some(official_cli),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("ANTHROPIC_API_KEY".into(), "bad-key-fixture".into()),
+                ("ANTHROPIC_BASE_URL".into(), "not-a-valid-url".into()),
+            ],
+            secret_values: vec!["bad-key-fixture".into()],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let bad_status = adapter.probe(invalid_launch.clone()).await;
+    match bad_status {
+        ProviderStatus::Available {
+            auth: ProviderAuthStatus::Unauthenticated { detail: Some(msg) },
+            ..
+        } => {
+            assert!(msg.contains("Invalid API Base URL"), "got: {msg}");
+            assert!(!msg.contains("bad-key-fixture"));
+        }
+        other => panic!("expected Unauthenticated with invalid URL detail, got {other:?}"),
+    }
+
+    let catalog_err = adapter
+        .list_catalog(dir.path().to_path_buf(), invalid_launch)
+        .await
+        .unwrap_err();
+    assert!(
+        catalog_err.to_string().contains("Invalid API Base URL"),
+        "got: {catalog_err}"
+    );
+}

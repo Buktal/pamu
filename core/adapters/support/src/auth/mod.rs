@@ -2,6 +2,14 @@
 //! detects configured instance API keys, parses bounded local `auth.json` provider stores,
 //! and inspects ambient provider API key environment variables without spawning daemons.
 
+pub mod endpoint;
+
+pub use endpoint::{
+    ApiEndpointError, ApiProtocol, ConfiguredApiEndpoint, build_models_endpoint_url,
+    probe_api_endpoint_auth, probe_api_endpoint_models, resolve_claude_api_endpoint,
+    resolve_codex_api_endpoint, resolve_multi_provider_api_endpoint, validate_api_base_url,
+};
+
 use std::path::{Path, PathBuf};
 
 use pamu_provider_api::ProviderAuthStatus;

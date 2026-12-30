@@ -212,13 +212,30 @@ fn build_claude_command(
     }
 }
 
-/// Queries `claude auth status` with isolated `CLAUDE_CONFIG_DIR` and scrubbed env within a bounded timeout,
-/// falling back to instance API-key/Bedrock/Vertex env vars when CLI reports `Unauthenticated` or `Unknown`.
+/// Queries configured Anthropic API endpoint directly in API Key mode, or `claude auth status`
+/// with isolated `CLAUDE_CONFIG_DIR` and scrubbed env in official login mode.
 async fn probe_auth(
     claude: &Path,
     node_path: Option<&Path>,
     launch: &ResolvedProviderLaunch,
 ) -> ProviderAuthStatus {
+    if let Some(endpoint_result) =
+        pamu_adapter_support::auth::resolve_claude_api_endpoint(&launch.runtime.environment)
+    {
+        return match endpoint_result {
+            Ok(endpoint) => {
+                pamu_adapter_support::auth::probe_api_endpoint_auth(
+                    &endpoint,
+                    &launch.runtime.secret_values,
+                )
+                .await
+            }
+            Err(error) => ProviderAuthStatus::Unauthenticated {
+                detail: Some(error.to_string()),
+            },
+        };
+    }
+
     let status = match build_claude_command(claude, node_path) {
         Ok(mut command) => {
             command.args(["auth", "status"]);

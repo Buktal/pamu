@@ -20,12 +20,30 @@ const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 /// Maximum number of `model/list` pagination pages fetched per catalog refresh.
 const MAX_MODEL_LIST_PAGES: usize = 10;
 
-/// Probes Codex's available models on demand using a short-lived `codex app-server` process.
+/// Probes Codex's available models from the configured OpenAI-compatible API endpoint in API Key mode,
+/// or on demand using a short-lived `codex app-server` process in official ChatGPT login mode.
 pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
     let custom_models = home::custom_models(&launch.spec).to_vec();
+    if let Some(endpoint_result) =
+        pamu_adapter_support::auth::resolve_codex_api_endpoint(&launch.runtime.environment)
+    {
+        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
+        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
+            &endpoint,
+            &launch.runtime.secret_values,
+        )
+        .await
+        .map_err(|err| err.into_provider_error())?;
+        merge_custom_models(&mut models, &custom_models);
+        return Ok(ProviderCatalog {
+            models,
+            slash_commands: Vec::new(),
+        });
+    }
+
     let result = CodexRpcClient::run(
         &launch,
         None,

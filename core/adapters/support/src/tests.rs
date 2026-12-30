@@ -1629,3 +1629,259 @@ mod session_scan {
         );
     }
 }
+
+mod auth_endpoint {
+    use pamu_provider_api::ProviderAuthStatus;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use crate::auth::endpoint::{
+        ApiEndpointError, ApiProtocol, build_models_endpoint_url, probe_api_endpoint_auth,
+        probe_api_endpoint_models, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
+        resolve_multi_provider_api_endpoint, validate_api_base_url,
+    };
+
+    async fn spawn_mock_http_server(
+        status_line: &'static str,
+        content_type: &'static str,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut req_buf = vec![0u8; 4096];
+            let n = socket.read(&mut req_buf).await.unwrap_or(0);
+            let request_text = String::from_utf8_lossy(&req_buf[..n]).into_owned();
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
+            request_text
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[test]
+    fn validates_urls_and_builds_protocol_model_endpoints() {
+        assert!(validate_api_base_url("https://api.example.com").is_ok());
+        assert!(validate_api_base_url("http://127.0.0.1:8080/v1").is_ok());
+        assert_eq!(
+            validate_api_base_url("ftp://example.com").unwrap_err(),
+            ApiEndpointError::InvalidBaseUrl
+        );
+        assert_eq!(
+            validate_api_base_url("not-a-url").unwrap_err(),
+            ApiEndpointError::InvalidBaseUrl
+        );
+        assert_eq!(
+            validate_api_base_url("https://user:pass@example.com").unwrap_err(),
+            ApiEndpointError::InvalidBaseUrl
+        );
+        assert_eq!(
+            validate_api_base_url("https://example.com?foo=bar").unwrap_err(),
+            ApiEndpointError::InvalidBaseUrl
+        );
+
+        let base = validate_api_base_url("https://proxy.example.com").unwrap();
+        assert_eq!(
+            build_models_endpoint_url(&base, ApiProtocol::Anthropic)
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/v1/models"
+        );
+        assert_eq!(
+            build_models_endpoint_url(&base, ApiProtocol::OpenAi)
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/v1/models"
+        );
+
+        let custom_v1 = validate_api_base_url("https://proxy.example.com/api/v1/").unwrap();
+        assert_eq!(
+            build_models_endpoint_url(&custom_v1, ApiProtocol::Anthropic)
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/api/v1/models"
+        );
+        assert_eq!(
+            build_models_endpoint_url(&custom_v1, ApiProtocol::OpenAi)
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/api/v1/models"
+        );
+    }
+
+    #[test]
+    fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
+        assert!(resolve_claude_api_endpoint(&[]).is_none());
+        assert!(resolve_codex_api_endpoint(&[]).is_none());
+        assert!(resolve_multi_provider_api_endpoint(&[], false).is_none());
+
+        let missing_key = resolve_claude_api_endpoint(&[(
+            "ANTHROPIC_BASE_URL".into(),
+            "https://proxy.example.com".into(),
+        )]);
+        assert_eq!(missing_key, Some(Err(ApiEndpointError::MissingApiKey)));
+
+        let invalid_url = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "test-api-key-fixture".into()),
+            ("OPENAI_BASE_URL".into(), "bad-url".into()),
+        ]);
+        assert_eq!(invalid_url, Some(Err(ApiEndpointError::InvalidBaseUrl)));
+
+        let claude = resolve_claude_api_endpoint(&[
+            (
+                "ANTHROPIC_API_KEY".into(),
+                "super-secret-fixture-value".into(),
+            ),
+            (
+                "ANTHROPIC_BASE_URL".into(),
+                "https://proxy.example.com".into(),
+            ),
+        ])
+        .unwrap()
+        .unwrap();
+        let debug_str = format!("{claude:?}");
+        assert!(debug_str.contains("[REDACTED]"));
+        assert!(!debug_str.contains("super-secret-fixture-value"));
+
+        let pi = resolve_multi_provider_api_endpoint(
+            &[
+                ("OPENAI_API_KEY".into(), "test-openai-fixture".into()),
+                (
+                    "OPENAI_BASE_URL".into(),
+                    "https://proxy.example.com/v1".into(),
+                ),
+            ],
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(pi.protocol, ApiProtocol::OpenAi);
+        assert_eq!(pi.model_prefix, Some("openai"));
+    }
+
+    #[tokio::test]
+    async fn probes_anthropic_and_openai_models_endpoints_and_sends_expected_headers() {
+        let (anthropic_url, anthropic_req) = spawn_mock_http_server(
+            "200 OK",
+            "application/json",
+            r#"{"data":[{"id":"claude-custom-1","display_name":"Claude Custom 1"}]}"#,
+        )
+        .await;
+        let endpoint = resolve_claude_api_endpoint(&[
+            ("ANTHROPIC_API_KEY".into(), "test-anthropic-key".into()),
+            ("ANTHROPIC_BASE_URL".into(), anthropic_url),
+        ])
+        .unwrap()
+        .unwrap();
+        let models = probe_api_endpoint_models(&endpoint, &[]).await.unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "claude-custom-1");
+        assert_eq!(models[0].display_name, "Claude Custom 1");
+        let req = anthropic_req.await.unwrap().to_ascii_lowercase();
+        assert!(req.contains("get /v1/models "), "req: {req}");
+        assert!(req.contains("x-api-key: test-anthropic-key"), "req: {req}");
+        assert!(req.contains("anthropic-version: 2023-06-01"), "req: {req}");
+
+        let (openai_url, openai_req) = spawn_mock_http_server(
+            "200 OK",
+            "application/json",
+            r#"{"object":"list","data":[{"id":"gpt-custom-1"}]}"#,
+        )
+        .await;
+        let openai_ep = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "test-openai-key".into()),
+            ("OPENAI_BASE_URL".into(), openai_url),
+        ])
+        .unwrap()
+        .unwrap();
+        let auth = probe_api_endpoint_auth(&openai_ep, &[]).await;
+        assert!(matches!(auth, ProviderAuthStatus::Authenticated { .. }));
+        let req = openai_req.await.unwrap().to_ascii_lowercase();
+        assert!(req.contains("get /v1/models "), "req: {req}");
+        assert!(
+            req.contains("authorization: bearer test-openai-key"),
+            "req: {req}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_unauthorized_server_error_html_and_unreachable_endpoints() {
+        let (unauth_url, _) = spawn_mock_http_server(
+            "401 Unauthorized",
+            "application/json",
+            r#"{"error":{"message":"invalid key"}}"#,
+        )
+        .await;
+        let unauth_ep = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "wrong-key-fixture".into()),
+            ("OPENAI_BASE_URL".into(), unauth_url),
+        ])
+        .unwrap()
+        .unwrap();
+        let err = probe_api_endpoint_models(&unauth_ep, &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err, ApiEndpointError::Unauthorized(401));
+        assert!(!err.to_string().contains("wrong-key-fixture"));
+
+        let (err500_url, _) = spawn_mock_http_server(
+            "500 Internal Server Error",
+            "text/plain",
+            "upstream failure",
+        )
+        .await;
+        let err500_ep = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
+            ("OPENAI_BASE_URL".into(), err500_url),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            probe_api_endpoint_models(&err500_ep, &[])
+                .await
+                .unwrap_err(),
+            ApiEndpointError::HttpStatus(500)
+        );
+
+        let (html_url, _) = spawn_mock_http_server(
+            "200 OK",
+            "text/html",
+            "<html><body>Not an API</body></html>",
+        )
+        .await;
+        let html_ep = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
+            ("OPENAI_BASE_URL".into(), html_url),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            probe_api_endpoint_models(&html_ep, &[]).await.unwrap_err(),
+            ApiEndpointError::UnexpectedResponse
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let dead_ep = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
+            (
+                "OPENAI_BASE_URL".into(),
+                format!("http://127.0.0.1:{closed_port}"),
+            ),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            probe_api_endpoint_models(&dead_ep, &[]).await.unwrap_err(),
+            ApiEndpointError::ConnectFailed
+        );
+    }
+}

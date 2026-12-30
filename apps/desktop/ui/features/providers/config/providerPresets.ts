@@ -433,3 +433,59 @@ export function clearManagedApiCredentials(
     ...getManagedApiCredentialEnvKeys(providerKind),
   ]);
 }
+
+export type ApiCredentialsValidationError =
+  "missing_api_key" | "invalid_base_url";
+
+// Validates an http/https API Base URL with no credentials, query string, fragment, or whitespace.
+export function isValidApiBaseUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Validates the active API key and optional Base URL draft rows before saving or testing connection.
+export function validateApiCredentialsDraft(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+): ApiCredentialsValidationError | null {
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
+  if (!binding) return null;
+
+  const inferredPreset = inferProviderPresetFromEnv(providerKind, rows);
+  const activeApiKeyEnv =
+    inferredPreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
+  const activeBaseUrlEnv =
+    inferredPreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
+
+  const secretDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
+  const hasApiKey =
+    (secretDraft.mode === "keep" && secretDraft.hasStoredSecret) ||
+    (secretDraft.mode === "set" && secretDraft.inputValue.trim().length > 0);
+  if (!hasApiKey) {
+    return "missing_api_key";
+  }
+
+  const baseUrl = readPlainEnvVar(rows, activeBaseUrlEnv).trim();
+  if (baseUrl.length > 0 && !isValidApiBaseUrl(baseUrl)) {
+    return "invalid_base_url";
+  }
+
+  return null;
+}

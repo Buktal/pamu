@@ -263,3 +263,125 @@ async fn isolates_codex_home_and_shadow_home_auth_while_sharing_subdirs() {
         other => panic!("expected refreshed shadow Codex unauthenticated, got {other:?}"),
     }
 }
+
+/// Verifies Codex API Key mode probes and lists models strictly against the configured
+/// `OPENAI_BASE_URL` + `OPENAI_API_KEY`, never falling back to official ChatGPT login.
+#[tokio::test]
+async fn api_key_mode_isolates_probe_and_catalog_from_official_login() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    // CLI fixture reports official "ChatGPT Plus" login if queried.
+    let official_cli = write_mode_wrapper(dir.path(), "codex-official", "chatgpt");
+
+    // 1. Valid mock OpenAI-compatible server -> Authenticated + returns API server models.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"object":"list","data":[{"id":"gpt-proxy-model"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let valid_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(official_cli.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("OPENAI_API_KEY".into(), "test-openai-key-fixture".into()),
+                ("OPENAI_BASE_URL".into(), format!("http://{addr}/v1")),
+            ],
+            secret_values: vec!["test-openai-key-fixture".into()],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let status = CodexAdapter.probe(valid_launch.clone()).await;
+    match status {
+        ProviderStatus::Available { auth, .. } => {
+            assert_eq!(
+                auth,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("OpenAI API Key".into()),
+                    account: None,
+                }
+            );
+        }
+        other => panic!("expected Available + OpenAI API Key auth, got {other:?}"),
+    }
+
+    let catalog = CodexAdapter
+        .list_catalog(dir.path().to_path_buf(), valid_launch)
+        .await
+        .expect("API key catalog refresh must succeed");
+    assert_eq!(catalog.models.len(), 1);
+    assert_eq!(catalog.models[0].id, "gpt-proxy-model");
+    server.join().unwrap();
+
+    // 2. Unauthorized mock server -> Unauthenticated & AuthFailed (never official ChatGPT login).
+    let unauth_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let unauth_addr = unauth_listener.local_addr().unwrap();
+    let unauth_server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = unauth_listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = r#"{"error":{"message":"invalid api key"}}"#;
+            let resp = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let bad_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(official_cli),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("OPENAI_API_KEY".into(), "wrong-openai-key-fixture".into()),
+                ("OPENAI_BASE_URL".into(), format!("http://{unauth_addr}/v1")),
+            ],
+            secret_values: vec!["wrong-openai-key-fixture".into()],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let bad_status = CodexAdapter.probe(bad_launch.clone()).await;
+    match bad_status {
+        ProviderStatus::Available {
+            auth: ProviderAuthStatus::Unauthenticated { detail: Some(msg) },
+            ..
+        } => {
+            assert!(msg.contains("HTTP 401"), "got: {msg}");
+            assert!(!msg.contains("wrong-openai-key-fixture"));
+        }
+        other => panic!("expected Unauthenticated HTTP 401, got {other:?}"),
+    }
+
+    let catalog_err = CodexAdapter
+        .list_catalog(dir.path().to_path_buf(), bad_launch)
+        .await
+        .unwrap_err();
+    assert!(
+        catalog_err.to_string().contains("HTTP 401"),
+        "got: {catalog_err}"
+    );
+    unauth_server.join().unwrap();
+}

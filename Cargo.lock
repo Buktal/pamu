@@ -3700,6 +3700,7 @@ dependencies = [
  "lru",
  "pamu-platform",
  "pamu-provider-api",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",
