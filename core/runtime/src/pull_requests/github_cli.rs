@@ -18,16 +18,8 @@ use tokio_util::task::AbortOnDropHandle;
 
 use crate::{PullRequestError, RuntimeError};
 
-use super::{
-    checks::{
-        RawPullRequestCheck, check_group_for_status, dedupe_and_sort_checks, rollup_check_statuses,
-    },
-    types::{
-        GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, PullRequestCheck, PullRequestCheckStatus,
-        PullRequestMergeability, PullRequestReviewDecision, PullRequestReviewer,
-        PullRequestReviewerState, PullRequestSnapshot, PullRequestState,
-    },
-};
+pub use super::github_pr_parse::{parse_gh_pr_list_json, parse_gh_pr_view_json};
+use super::types::{GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS};
 
 /// Maximum bytes buffered per stdout/stderr stream for a single `gh` CLI invocation (4 MiB).
 const GH_MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
@@ -344,10 +336,13 @@ pub fn parse_gh_auth_status_json(stdout: &str) -> Option<GhAuthStatus> {
     Some(GhAuthStatus { accounts })
 }
 
-/// Fallback plain-text parser for older `gh auth status` versions lacking `--json hosts`.
+/// Fallback plain-text parser for `gh auth status` output, handling multi-account `Active account:`
+/// lines, inline `Logged in to <host> ...` fallbacks, and legacy `gh < 2.40` single-account output.
 pub fn parse_gh_auth_status_text(output: &str) -> GhAuthStatus {
-    let mut accounts = Vec::new();
+    let mut accounts: Vec<GhAuthAccount> = Vec::new();
     let mut current_host: Option<String> = None;
+    let mut last_account_idx: Option<usize> = None;
+    let mut hosts_with_active_flag: HashMap<String, bool> = HashMap::new();
 
     for raw_line in output.lines() {
         let trimmed = raw_line.trim();
@@ -360,37 +355,74 @@ pub fn parse_gh_auth_status_text(output: &str) -> GhAuthStatus {
             && trimmed.contains('.')
         {
             current_host = Some(trimmed.to_ascii_lowercase());
+            last_account_idx = None;
             continue;
         }
-        if let Some(host) = current_host.as_deref()
-            && let Some(login) = extract_logged_in_account(trimmed)
-        {
+        if let Some((inline_host, login)) = extract_logged_in_account(trimmed) {
+            let host = current_host
+                .clone()
+                .unwrap_or_else(|| inline_host.to_ascii_lowercase());
             accounts.push(GhAuthAccount {
-                host: host.to_string(),
+                host,
                 login,
                 authenticated: true,
-                active: true,
+                active: false,
                 error: None,
             });
+            last_account_idx = Some(accounts.len() - 1);
+            continue;
+        }
+        if let Some(active) = extract_active_account_flag(trimmed)
+            && let Some(idx) = last_account_idx
+        {
+            accounts[idx].active = active;
+            hosts_with_active_flag.insert(accounts[idx].host.clone(), true);
+        }
+    }
+
+    // Legacy `gh < 2.40` output omits `Active account:`; treat the first account per host as active.
+    let mut legacy_active_assigned: HashMap<String, bool> = HashMap::new();
+    for account in &mut accounts {
+        if hosts_with_active_flag.contains_key(&account.host) {
+            continue;
+        }
+        if !legacy_active_assigned.contains_key(&account.host) {
+            account.active = true;
+            legacy_active_assigned.insert(account.host.clone(), true);
         }
     }
     GhAuthStatus { accounts }
 }
 
-/// Extracts the account login from `Logged in to <host> account <login> (...)` or `as <login>` lines.
-fn extract_logged_in_account(line: &str) -> Option<String> {
+/// Extracts `(host, login)` from `Logged in to <host> account <login> (...)` or `as <login>` lines.
+fn extract_logged_in_account(line: &str) -> Option<(String, String)> {
     let marker = "Logged in to ";
     let idx = line.find(marker)?;
     let rest = &line[idx + marker.len()..];
     let tokens: Vec<&str> = rest.split_whitespace().collect();
     // Matches `<host> account <login>` or `<host> as <login>`.
     if tokens.len() >= 3 && matches!(tokens[1], "account" | "as") {
+        let host = tokens[0].trim_matches(|ch: char| matches!(ch, '(' | ')' | ',' | ':'));
         let login = tokens[2].trim_matches(|ch: char| matches!(ch, '(' | ')' | ',' | '.'));
-        if !login.is_empty() {
-            return Some(login.to_string());
+        if !host.is_empty() && !login.is_empty() {
+            return Some((host.to_string(), login.to_string()));
         }
     }
     None
+}
+
+/// Parses an indented `Active account: true|false` line emitted by `gh auth status` (>= 2.40).
+fn extract_active_account_flag(trimmed_line: &str) -> Option<bool> {
+    let lower = trimmed_line.to_ascii_lowercase();
+    let idx = lower.find("active account:")?;
+    let val = lower[idx + "active account:".len()..].trim();
+    if val.starts_with("true") {
+        Some(true)
+    } else if val.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Classifies a failed `gh` CLI stderr payload into a stable `PullRequestError` with redacted URLs.
@@ -417,368 +449,4 @@ pub fn classify_gh_cli_failure(stderr: &str) -> PullRequestError {
     } else {
         redacted
     })
-}
-
-/// Raw JSON schema for `gh pr view --json ...` and elements of `gh pr list --json ...`.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhPullRequestJson {
-    number: u64,
-    url: String,
-    title: String,
-    state: String,
-    #[serde(default)]
-    is_draft: bool,
-    base_ref_name: String,
-    head_ref_name: String,
-    #[serde(default)]
-    author: Option<GhActorJson>,
-    #[serde(default)]
-    review_decision: Option<String>,
-    #[serde(default)]
-    reviews: Vec<GhReviewJson>,
-    #[serde(default)]
-    latest_reviews: Vec<GhReviewJson>,
-    #[serde(default)]
-    status_check_rollup: Vec<GhCheckJson>,
-    #[serde(default)]
-    mergeable: Option<String>,
-    #[serde(default)]
-    merge_state_status: Option<String>,
-    #[serde(default)]
-    additions: u32,
-    #[serde(default)]
-    deletions: u32,
-    #[serde(default)]
-    changed_files: u32,
-    #[serde(default)]
-    updated_at: String,
-}
-
-#[derive(Deserialize)]
-struct GhActorJson {
-    #[serde(default)]
-    login: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhReviewJson {
-    #[serde(default)]
-    author: Option<GhActorJson>,
-    #[serde(default)]
-    state: Option<String>,
-    #[serde(default)]
-    submitted_at: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhCheckJson {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    context: Option<String>,
-    #[serde(default)]
-    workflow_name: Option<String>,
-    #[serde(default)]
-    status: Option<String>,
-    #[serde(default)]
-    conclusion: Option<String>,
-    #[serde(default)]
-    state: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    details_url: Option<String>,
-    #[serde(default)]
-    target_url: Option<String>,
-    #[serde(default)]
-    started_at: Option<String>,
-    #[serde(default)]
-    completed_at: Option<String>,
-    #[serde(default)]
-    is_required: Option<bool>,
-}
-
-/// Parses a single `gh pr view --json ...` JSON document into a normalized `PullRequestSnapshot`.
-pub fn parse_gh_pr_view_json(
-    host: &str,
-    repository_key: &str,
-    json: &str,
-    fetched_at: i64,
-) -> Result<PullRequestSnapshot, RuntimeError> {
-    let raw: GhPullRequestJson = serde_json::from_str(json.trim()).map_err(|error| {
-        RuntimeError::PullRequest(PullRequestError::CommandFailed(format!(
-            "Failed to parse gh pr view JSON: {error}"
-        )))
-    })?;
-    Ok(convert_gh_pr_json(host, repository_key, raw, fetched_at))
-}
-
-/// Parses a `gh pr list --json ...` JSON array into normalized `PullRequestSnapshot` records.
-pub fn parse_gh_pr_list_json(
-    host: &str,
-    repository_key: &str,
-    json: &str,
-    fetched_at: i64,
-) -> Result<Vec<PullRequestSnapshot>, RuntimeError> {
-    let items: Vec<GhPullRequestJson> = serde_json::from_str(json.trim()).map_err(|error| {
-        RuntimeError::PullRequest(PullRequestError::CommandFailed(format!(
-            "Failed to parse gh pr list JSON: {error}"
-        )))
-    })?;
-    Ok(items
-        .into_iter()
-        .map(|raw| convert_gh_pr_json(host, repository_key, raw, fetched_at))
-        .collect())
-}
-
-/// Converts one deserialized `gh` pull request object into Pamu's `PullRequestSnapshot` DTO.
-fn convert_gh_pr_json(
-    host: &str,
-    repository_key: &str,
-    raw: GhPullRequestJson,
-    fetched_at: i64,
-) -> PullRequestSnapshot {
-    let state = parse_gh_pr_state(&raw.state, raw.is_draft);
-    let review_decision = parse_gh_review_decision(raw.review_decision.as_deref());
-    let mergeability = parse_gh_mergeability(raw.mergeable.as_deref());
-    let reviewers = collect_latest_reviewers(&raw.latest_reviews, &raw.reviews);
-    let raw_checks: Vec<RawPullRequestCheck> = raw
-        .status_check_rollup
-        .into_iter()
-        .enumerate()
-        .filter_map(|(sequence, check)| convert_gh_check(check, sequence))
-        .collect();
-    let checks = dedupe_and_sort_checks(raw_checks);
-    let check_statuses: Vec<PullRequestCheckStatus> =
-        checks.iter().map(|check| check.status).collect();
-    let checks_state = rollup_check_statuses(&check_statuses);
-
-    PullRequestSnapshot {
-        host: host.trim().to_ascii_lowercase(),
-        repository_key: repository_key.trim().to_string(),
-        number: raw.number,
-        url: raw.url,
-        title: raw.title,
-        state,
-        is_draft: raw.is_draft || state == PullRequestState::Draft,
-        head_branch: raw.head_ref_name,
-        base_branch: raw.base_ref_name,
-        author_login: raw.author.and_then(|actor| actor.login),
-        review_decision,
-        reviewers,
-        checks_state,
-        checks,
-        mergeability,
-        merge_state_status: raw.merge_state_status.filter(|s| !s.trim().is_empty()),
-        additions: raw.additions,
-        deletions: raw.deletions,
-        changed_files: raw.changed_files,
-        updated_at: raw.updated_at,
-        fetched_at,
-    }
-}
-
-/// Maps GitHub PR `state` + `isDraft` fields to `PullRequestState`.
-fn parse_gh_pr_state(state: &str, is_draft: bool) -> PullRequestState {
-    match state.trim().to_ascii_uppercase().as_str() {
-        "MERGED" => PullRequestState::Merged,
-        "CLOSED" => PullRequestState::Closed,
-        _ if is_draft => PullRequestState::Draft,
-        _ => PullRequestState::Open,
-    }
-}
-
-/// Maps GitHub GraphQL `reviewDecision` values to `PullRequestReviewDecision`.
-fn parse_gh_review_decision(raw: Option<&str>) -> PullRequestReviewDecision {
-    match raw
-        .map(str::trim)
-        .unwrap_or("")
-        .to_ascii_uppercase()
-        .as_str()
-    {
-        "APPROVED" => PullRequestReviewDecision::Approved,
-        "CHANGES_REQUESTED" => PullRequestReviewDecision::ChangesRequested,
-        "REVIEW_REQUIRED" => PullRequestReviewDecision::ReviewRequired,
-        _ => PullRequestReviewDecision::None,
-    }
-}
-
-/// Maps GitHub GraphQL `mergeable` values to `PullRequestMergeability`.
-fn parse_gh_mergeability(raw: Option<&str>) -> PullRequestMergeability {
-    match raw
-        .map(str::trim)
-        .unwrap_or("")
-        .to_ascii_uppercase()
-        .as_str()
-    {
-        "MERGEABLE" => PullRequestMergeability::Mergeable,
-        "CONFLICTING" => PullRequestMergeability::Conflicting,
-        _ => PullRequestMergeability::Unknown,
-    }
-}
-
-/// Deduplicates reviewers by login, preferring `latestReviews` when populated and keeping latest verdict.
-fn collect_latest_reviewers(
-    latest_reviews: &[GhReviewJson],
-    all_reviews: &[GhReviewJson],
-) -> Vec<PullRequestReviewer> {
-    let source = if !latest_reviews.is_empty() {
-        latest_reviews
-    } else {
-        all_reviews
-    };
-    let mut by_login: HashMap<String, PullRequestReviewer> = HashMap::new();
-    for review in source {
-        let Some(actor) = review.author.as_ref() else {
-            continue;
-        };
-        let Some(login) = actor
-            .login
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        let state = parse_gh_reviewer_state(review.state.as_deref());
-        let reviewer = PullRequestReviewer {
-            login: login.to_string(),
-            name: actor.name.clone().filter(|s| !s.trim().is_empty()),
-            state,
-            submitted_at: review.submitted_at.clone().filter(|s| !s.trim().is_empty()),
-        };
-        let key = login.to_ascii_lowercase();
-        let replace = match by_login.get(&key) {
-            None => true,
-            Some(existing) => match (
-                reviewer.submitted_at.as_deref(),
-                existing.submitted_at.as_deref(),
-            ) {
-                (Some(new_ts), Some(old_ts)) => {
-                    super::checks::compare_iso_timestamps(new_ts, old_ts).is_ge()
-                }
-                (Some(_), None) => true,
-                (None, Some(_)) => false,
-                (None, None) => true,
-            },
-        };
-        if replace {
-            by_login.insert(key, reviewer);
-        }
-    }
-    let mut out: Vec<PullRequestReviewer> = by_login.into_values().collect();
-    out.sort_by(|left, right| {
-        left.login
-            .to_ascii_lowercase()
-            .cmp(&right.login.to_ascii_lowercase())
-    });
-    out
-}
-
-/// Maps GitHub review state strings to `PullRequestReviewerState`.
-fn parse_gh_reviewer_state(raw: Option<&str>) -> PullRequestReviewerState {
-    match raw
-        .map(str::trim)
-        .unwrap_or("")
-        .to_ascii_uppercase()
-        .as_str()
-    {
-        "APPROVED" => PullRequestReviewerState::Approved,
-        "CHANGES_REQUESTED" => PullRequestReviewerState::ChangesRequested,
-        "DISMISSED" => PullRequestReviewerState::Dismissed,
-        "PENDING" => PullRequestReviewerState::Pending,
-        _ => PullRequestReviewerState::Commented,
-    }
-}
-
-/// Converts one `CheckRun` or `StatusContext` entry from `statusCheckRollup` into `RawPullRequestCheck`.
-fn convert_gh_check(raw: GhCheckJson, sequence: usize) -> Option<RawPullRequestCheck> {
-    let name = raw
-        .name
-        .or(raw.context)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())?;
-    let status = resolve_gh_check_status(
-        raw.status.as_deref(),
-        raw.conclusion.as_deref(),
-        raw.state.as_deref(),
-    );
-    let workflow_name = raw
-        .workflow_name
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    let details_url = raw
-        .details_url
-        .or(raw.target_url)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    let timestamp = raw
-        .completed_at
-        .clone()
-        .or_else(|| raw.started_at.clone())
-        .filter(|value| !value.trim().is_empty());
-
-    Some(RawPullRequestCheck {
-        check: PullRequestCheck {
-            name,
-            workflow_name: workflow_name.clone(),
-            status,
-            group: check_group_for_status(status),
-            description: raw
-                .description
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty()),
-            details_url,
-            is_required: raw.is_required.unwrap_or(false),
-            started_at: raw.started_at.filter(|value| !value.trim().is_empty()),
-            completed_at: raw.completed_at.filter(|value| !value.trim().is_empty()),
-        },
-        workflow_name,
-        timestamp,
-        sequence,
-    })
-}
-
-/// Resolves a `CheckRun` `(status, conclusion)` or `StatusContext` `state` into `PullRequestCheckStatus`.
-fn resolve_gh_check_status(
-    status: Option<&str>,
-    conclusion: Option<&str>,
-    context_state: Option<&str>,
-) -> PullRequestCheckStatus {
-    if let Some(concl) = conclusion.map(str::trim).filter(|s| !s.is_empty()) {
-        return match concl.to_ascii_uppercase().as_str() {
-            "SUCCESS" => PullRequestCheckStatus::Success,
-            "FAILURE" | "STARTUP_FAILURE" => PullRequestCheckStatus::Failure,
-            "CANCELLED" | "STALE" => PullRequestCheckStatus::Cancelled,
-            "TIMED_OUT" => PullRequestCheckStatus::TimedOut,
-            "ACTION_REQUIRED" => PullRequestCheckStatus::ActionRequired,
-            "NEUTRAL" => PullRequestCheckStatus::Neutral,
-            "SKIPPED" => PullRequestCheckStatus::Skipped,
-            _ => PullRequestCheckStatus::Pending,
-        };
-    }
-    if let Some(run_status) = status.map(str::trim).filter(|s| !s.is_empty()) {
-        return match run_status.to_ascii_uppercase().as_str() {
-            "IN_PROGRESS" => PullRequestCheckStatus::InProgress,
-            "QUEUED" | "WAITING" | "REQUESTED" => PullRequestCheckStatus::Queued,
-            "COMPLETED" => PullRequestCheckStatus::Success,
-            _ => PullRequestCheckStatus::Pending,
-        };
-    }
-    match context_state
-        .map(str::trim)
-        .unwrap_or("")
-        .to_ascii_uppercase()
-        .as_str()
-    {
-        "SUCCESS" => PullRequestCheckStatus::Success,
-        "FAILURE" | "ERROR" => PullRequestCheckStatus::Failure,
-        "EXPECTED" | "PENDING" => PullRequestCheckStatus::Pending,
-        _ => PullRequestCheckStatus::Pending,
-    }
 }

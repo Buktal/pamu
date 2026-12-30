@@ -9,7 +9,7 @@ use crate::{
     RuntimeError,
     git_delivery::{
         GIT_PUSH_PREVIEW_MAX_COMMITS, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-        LocalPrGitContext, PullRequestForgeKind, parse_remote_repository,
+        PullRequestForgeKind, parse_remote_repository,
     },
 };
 
@@ -21,8 +21,7 @@ use super::{
     status::{ParsedPorcelainStatus, parse_status_porcelain_v2, read_optional_git_config},
 };
 
-/// Maximum commit summaries collected when pre-filling a pull request title and body.
-const PR_SUGGESTION_MAX_COMMITS: usize = 20;
+pub(crate) use super::remote_status::collect_local_pr_git_context;
 
 /// Resolved push destination derived purely from local Git refs and config.
 #[derive(Clone, Debug)]
@@ -31,6 +30,7 @@ pub(crate) struct ResolvedPushPlan {
     pub remote_name: String,
     pub raw_fetch_url: Option<String>,
     pub raw_remote_url: String,
+    pub all_remote_urls: Vec<String>,
     pub redacted_remote_url: String,
     pub target_branch: String,
     pub upstream_branch: Option<String>,
@@ -53,16 +53,6 @@ struct PushDivergenceInputs<'a> {
     parsed: &'a ParsedPorcelainStatus,
     default_branch: Option<&'a str>,
     uses_existing_own_upstream: bool,
-}
-
-/// Compact context struct supplying inputs to PR branch push-state evaluation.
-struct PrPushStateInputs<'a> {
-    branch: &'a str,
-    remote: &'a str,
-    parsed: &'a ParsedPorcelainStatus,
-    default_branch: Option<&'a str>,
-    pamu_merge_base: Option<&'a str>,
-    remotes: &'a [String],
 }
 
 /// Returns whether `upstream_branch` represents `local_branch`'s own remote branch rather than
@@ -252,6 +242,10 @@ pub(crate) fn resolve_push_plan(
     let raw_remote_url = read_remote_url(cli, repo_root, &remote_name, true)
         .or_else(|| raw_fetch_url.clone())
         .unwrap_or_default();
+    let all_remote_urls = available_remotes
+        .iter()
+        .filter_map(|remote| read_remote_url(cli, repo_root, remote, false))
+        .collect();
     let redacted_remote_url = redact_url(&raw_remote_url, UrlRedactionPolicy::GitRemote);
     let forge_kind = parse_remote_repository(&raw_remote_url)
         .or_else(|| raw_fetch_url.as_deref().and_then(parse_remote_repository))
@@ -280,6 +274,7 @@ pub(crate) fn resolve_push_plan(
         remote_name,
         raw_fetch_url,
         raw_remote_url,
+        all_remote_urls,
         redacted_remote_url,
         target_branch,
         upstream_branch: parsed.upstream_branch,
@@ -333,94 +328,6 @@ pub(crate) fn preview_workspace_push(
         commits_truncated,
         dirty: plan.dirty,
         forge_kind: plan.forge_kind,
-    })
-}
-
-/// Collects pure-local Git metadata needed by `PullRequestService` without any network I/O.
-pub(crate) fn collect_local_pr_git_context(
-    cli: &GitCli,
-    repo_root: &Path,
-) -> Result<LocalPrGitContext, RuntimeError> {
-    let parsed = read_porcelain_branch_status(cli, repo_root)?;
-    let available_remotes = read_local_remotes(cli, repo_root);
-    let primary_remote = resolve_primary_remote(
-        cli,
-        repo_root,
-        parsed.branch_name.as_deref(),
-        &available_remotes,
-    );
-    let raw_remote_url = primary_remote
-        .as_deref()
-        .and_then(|remote| read_remote_url(cli, repo_root, remote, false));
-    let default_branch = read_default_branch(cli, repo_root, primary_remote.as_deref());
-
-    let pamu_merge_base = parsed
-        .branch_name
-        .as_deref()
-        .and_then(|branch| {
-            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
-        })
-        .map(|raw| normalize_base_branch_name(&raw, &available_remotes))
-        .filter(|value| !value.is_empty());
-
-    let (branch_pushed, ahead_count, behind_count) =
-        match (parsed.branch_name.as_deref(), primary_remote.as_deref()) {
-            (Some(branch), Some(remote)) if !parsed.detached_head => compute_pr_branch_push_state(
-                cli,
-                repo_root,
-                PrPushStateInputs {
-                    branch,
-                    remote,
-                    parsed: &parsed,
-                    default_branch: default_branch.as_deref(),
-                    pamu_merge_base: pamu_merge_base.as_deref(),
-                    remotes: &available_remotes,
-                },
-            ),
-            _ => (false, 0, 0),
-        };
-
-    let base_ref = resolve_pr_base_ref(
-        cli,
-        repo_root,
-        primary_remote.as_deref(),
-        pamu_merge_base.as_deref(),
-        parsed.branch_name.as_deref(),
-    )
-    .or_else(|| {
-        resolve_pr_base_ref(
-            cli,
-            repo_root,
-            primary_remote.as_deref(),
-            default_branch.as_deref(),
-            parsed.branch_name.as_deref(),
-        )
-    });
-    let commits_since_base = if parsed.head_oid.is_some() && !parsed.detached_head {
-        let (commits, _) = read_outgoing_commits(
-            cli,
-            repo_root,
-            base_ref.as_deref(),
-            1,
-            PR_SUGGESTION_MAX_COMMITS,
-        );
-        commits
-    } else {
-        Vec::new()
-    };
-
-    Ok(LocalPrGitContext {
-        current_branch: parsed.branch_name,
-        detached_head: parsed.detached_head,
-        available_remotes,
-        primary_remote,
-        raw_remote_url,
-        default_branch,
-        pamu_merge_base,
-        branch_pushed,
-        ahead_count,
-        behind_count,
-        commits_since_base,
     })
 }
 
@@ -531,103 +438,8 @@ fn compute_push_divergence(
     (None, total, 0)
 }
 
-/// Evaluates whether the current branch has been pushed to its remote and its ahead/behind counts.
-fn compute_pr_branch_push_state(
-    cli: &GitCli,
-    repo_root: &Path,
-    inputs: PrPushStateInputs<'_>,
-) -> (bool, u32, u32) {
-    if inputs.parsed.head_oid.is_none() {
-        return (false, 0, 0);
-    }
-    let configured_branch_remote =
-        read_optional_git_config(cli, repo_root, &format!("branch.{}.remote", inputs.branch));
-    if configured_branch_remote.as_deref() != Some(".")
-        && let Some(up_ref) = inputs.parsed.upstream_branch.as_deref()
-        && let Some((_, up_branch)) = split_upstream_ref(up_ref, inputs.remotes)
-        && is_alias_of_upstream_head(inputs.branch, &up_branch, up_ref)
-    {
-        return (true, inputs.parsed.ahead_count, inputs.parsed.behind_count);
-    }
-
-    let target_remote_ref = format!("refs/remotes/{}/{}", inputs.remote, inputs.branch);
-    if git_ref_exists(cli, repo_root, &target_remote_ref) {
-        let ahead = count_commits_range(cli, repo_root, &target_remote_ref, "HEAD").unwrap_or(0);
-        let behind = count_commits_range(cli, repo_root, "HEAD", &target_remote_ref).unwrap_or(0);
-        return (true, ahead, behind);
-    }
-
-    let base_ref = resolve_pr_base_ref(
-        cli,
-        repo_root,
-        Some(inputs.remote),
-        inputs.pamu_merge_base,
-        Some(inputs.branch),
-    )
-    .or_else(|| {
-        resolve_pr_base_ref(
-            cli,
-            repo_root,
-            Some(inputs.remote),
-            inputs.default_branch,
-            Some(inputs.branch),
-        )
-    });
-    let ahead = match base_ref.as_deref() {
-        Some(base) => count_commits_range(cli, repo_root, base, "HEAD").unwrap_or(0),
-        None => count_commits_on_head(cli, repo_root).unwrap_or(0),
-    };
-    (false, ahead, 0)
-}
-
-/// Resolves an existing local or remote-tracking Git ref corresponding to `base_branch` for PR log comparison.
-fn resolve_pr_base_ref(
-    cli: &GitCli,
-    repo_root: &Path,
-    primary_remote: Option<&str>,
-    base_branch: Option<&str>,
-    current_branch: Option<&str>,
-) -> Option<String> {
-    let base = base_branch?.trim();
-    if base.is_empty() || current_branch == Some(base) {
-        return None;
-    }
-    if let Some(remote) = primary_remote {
-        let remote_ref = format!("refs/remotes/{remote}/{base}");
-        if git_ref_exists(cli, repo_root, &remote_ref) {
-            return Some(remote_ref);
-        }
-    }
-    let local_ref = format!("refs/heads/{base}");
-    if git_ref_exists(cli, repo_root, &local_ref) {
-        return Some(local_ref);
-    }
-    git_ref_exists(cli, repo_root, base).then(|| base.to_string())
-}
-
-/// Normalizes a stored `pamu-merge-base` ref (`origin/main`, `refs/heads/main`, `refs/remotes/origin/main`)
-/// into a plain remote branch name (`main`).
-pub(crate) fn normalize_base_branch_name(raw: &str, remotes: &[String]) -> String {
-    let trimmed = raw.trim();
-    if let Some(local) = trimmed.strip_prefix("refs/heads/") {
-        return local.to_string();
-    }
-    if let Some(remote_tail) = trimmed.strip_prefix("refs/remotes/") {
-        if let Some((_, branch)) = split_upstream_ref(remote_tail, remotes) {
-            return branch;
-        }
-        if let Some((_, branch)) = remote_tail.split_once('/') {
-            return branch.to_string();
-        }
-    }
-    if let Some((_, branch)) = split_upstream_ref(trimmed, remotes) {
-        return branch;
-    }
-    trimmed.to_string()
-}
-
 /// Reads up to `limit` outgoing commit summaries using `git log -n <limit + 1>`, reporting truncation accurately.
-fn read_outgoing_commits(
+pub(super) fn read_outgoing_commits(
     cli: &GitCli,
     repo_root: &Path,
     base_ref: Option<&str>,
@@ -699,7 +511,7 @@ fn parse_commit_summaries(stdout: &str) -> Vec<GitPushCommitSummary> {
 }
 
 /// Counts commits reachable from `to_ref` excluding `from_ref` (`<from_ref>..<to_ref>`).
-fn count_commits_range(
+pub(super) fn count_commits_range(
     cli: &GitCli,
     repo_root: &Path,
     from_ref: &str,
@@ -719,7 +531,7 @@ fn count_commits_range(
 }
 
 /// Counts total commits reachable from `HEAD` when publishing an initial branch with no shared base ref.
-fn count_commits_on_head(cli: &GitCli, repo_root: &Path) -> Option<u32> {
+pub(super) fn count_commits_on_head(cli: &GitCli, repo_root: &Path) -> Option<u32> {
     let output = cli
         .run(repo_root, &["rev-list", "--count", "HEAD"], &[], 4096, None)
         .ok()?;

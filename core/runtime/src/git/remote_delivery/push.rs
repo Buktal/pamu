@@ -1,18 +1,9 @@
-//! Controlled non-force `git push` subprocess execution enforcing explicit refspecs,
-//! user-native Git/SSH credential reuse, 5-minute timeout, 2 MiB per-stream output cap,
-//! cooperative cancellation with full process-tree reclamation, and redacted stderr classification.
+//! Controlled non-force `git push` planning, execution via shared remote subprocess runner,
+//! and credential-redacted stderr failure classification.
 
-use std::{collections::VecDeque, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc};
 
-use pamu_platform::process::{
-    DEFAULT_PIPE_DRAIN_TIMEOUT, ManagedChild, command as build_tokio_process_command,
-};
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-};
-use tokio_util::task::AbortOnDropHandle;
 
 use crate::{
     GitError, RuntimeError,
@@ -24,20 +15,16 @@ use crate::{
     workspace::ResolvedExecutionRoot,
 };
 
-use super::{
-    cli::{GitCli, ResolvedRepository, apply_interactive_remote_git_env_async},
+use super::runner::{
+    RemoteCommandOutcome, RemoteGitCommandParams, refresh_snapshot_blocking,
+    run_interactive_remote_git_command,
+};
+use crate::git::{
+    cli::{GitCli, ResolvedRepository, run_git_blocking},
     diff::unavailable_reason_to_error,
     remote::{ResolvedPushPlan, resolve_push_plan},
-    status::collect_status_for_resolved,
     types::{GitPushBranchResult, GitStatusSummary},
 };
-
-/// Maximum UTF-8 bytes returned inside `GitPushBranchResult.output_excerpt` for UI diagnostics.
-const PUSH_OUTPUT_EXCERPT_MAX_BYTES: usize = 32 * 1024;
-
-/// Maximum time to drain stdout/stderr pipes after cancelling or timing out a `git push` child tree,
-/// preventing detached hook descendants that keep pipe FDs open from stalling cancellation indefinitely.
-const CANCELLED_STREAM_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Parameters required to execute one controlled non-force `git push` subprocess.
 pub(crate) struct ControlledPushParams<'a> {
@@ -73,22 +60,17 @@ async fn resolve_repo_and_plan_blocking(
     exec_path: std::path::PathBuf,
     remote_override: Option<String>,
 ) -> Result<(ResolvedRepository, Result<ResolvedPushPlan, GitPushPreview>), RuntimeError> {
-    tokio::task::spawn_blocking(move || {
+    run_git_blocking("git resolve push plan task failed", move || {
         let repo = cli
             .resolve_repository(&exec_path)
             .map_err(unavailable_reason_to_error)?;
         let plan = resolve_push_plan(&cli, &repo.repo_root, remote_override.as_deref())?;
-        Ok::<_, RuntimeError>((repo, plan))
+        Ok((repo, plan))
     })
     .await
-    .map_err(|_| {
-        RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-            "git resolve push plan task failed",
-        )))
-    })?
 }
 
-/// Collects deduplicated fetch/push remote URLs and local/target branch names for PR cache invalidation.
+/// Collects deduplicated fetch/push and sibling remote URLs plus branch names for PR cache invalidation.
 pub(crate) fn build_push_invalidation_targets(plan: &ResolvedPushPlan) -> PushInvalidationTargets {
     let mut remote_urls = Vec::new();
     for candidate in [
@@ -97,6 +79,7 @@ pub(crate) fn build_push_invalidation_targets(plan: &ResolvedPushPlan) -> PushIn
     ]
     .into_iter()
     .flatten()
+    .chain(plan.all_remote_urls.iter().map(String::as_str))
     {
         let trimmed = candidate.trim();
         if !trimmed.is_empty() && !remote_urls.iter().any(|existing| existing == trimmed) {
@@ -171,24 +154,18 @@ pub(crate) async fn run_push_for_resolved_root(
     let plan = match plan_or_unavailable {
         Ok(plan) => plan,
         Err(unavailable) => {
-            let repo_root_str = repo.repo_root_str.clone();
-            let summary = refresh_summary_blocking(cli, resolved_root.workspace_id, repo).await?;
-            return Ok(PushExecutionReport {
-                result: build_unavailable_push_result(operation_id, unavailable, summary),
-                repo_root_str,
-                invalidation: None,
-            });
+            return build_early_push_report(cli, resolved_root, repo, |summary| {
+                build_unavailable_push_result(operation_id, unavailable, summary)
+            })
+            .await;
         }
     };
 
     if plan.local_branch != expected_branch {
-        let repo_root_str = repo.repo_root_str.clone();
-        let summary = refresh_summary_blocking(cli, resolved_root.workspace_id, repo).await?;
-        return Ok(PushExecutionReport {
-            result: build_branch_changed_push_result(operation_id, plan, expected_branch, summary),
-            repo_root_str,
-            invalidation: None,
-        });
+        return build_early_push_report(cli, resolved_root, repo, |summary| {
+            build_branch_changed_push_result(operation_id, plan, expected_branch, summary)
+        })
+        .await;
     }
 
     if plan.is_default_branch && !request.confirm_default_branch {
@@ -228,32 +205,132 @@ pub(crate) async fn run_push_for_resolved_root(
     }
 
     let repo_root_str = repo.repo_root_str.clone();
-    let summary = refresh_summary_blocking(cli, resolved_root.workspace_id, repo).await?;
+    let snapshot = refresh_snapshot_blocking(
+        cli,
+        resolved_root.workspace_id,
+        repo,
+        resolved_root.worktree_path.clone(),
+        resolved_root.execution_root_key.clone(),
+        "git post-push status task failed",
+    )
+    .await?;
     Ok(build_settled_push_report(
         operation_id,
         repo_root_str,
         plan,
         outcome,
         request.set_upstream,
-        summary,
+        snapshot.summary,
     ))
 }
 
-/// Refreshes `GitStatusSummary` on Tokio's blocking pool after a push attempt settles.
-async fn refresh_summary_blocking(
-    cli: Arc<GitCli>,
-    workspace_id: uuid::Uuid,
-    repo: ResolvedRepository,
-) -> Result<GitStatusSummary, RuntimeError> {
-    tokio::task::spawn_blocking(move || {
-        Ok::<_, RuntimeError>(collect_status_for_resolved(&cli, workspace_id, &repo)?.summary)
+/// Executes a non-force `git push` using explicit refspecs via the shared remote runner.
+pub(crate) async fn execute_controlled_push(
+    params: ControlledPushParams<'_>,
+    delivery_guard: &ActiveGitDeliveryGuard,
+) -> Result<ControlledPushOutcome, RuntimeError> {
+    let mut args = vec!["push".to_string()];
+    // Never allow `--force` or `--force-with-lease`; only optional `--set-upstream` is permitted.
+    if params.set_upstream {
+        args.push("--set-upstream".to_string());
+    }
+    let refspec = format!(
+        "refs/heads/{}:refs/heads/{}",
+        params.expected_branch, params.target_branch
+    );
+    args.push("--".to_string());
+    args.push(params.remote_name.to_string());
+    args.push(refspec);
+
+    let outcome = run_interactive_remote_git_command(
+        RemoteGitCommandParams {
+            git_binary: params.git_binary,
+            repo_root: params.repo_root,
+            args: &args,
+            timeout: params.bounds.timeout,
+            max_output_bytes: params.bounds.max_output_bytes,
+            is_push: true,
+        },
+        delivery_guard,
+    )
+    .await?;
+
+    Ok(match outcome {
+        RemoteCommandOutcome::Cancelled {
+            output_excerpt,
+            output_truncated,
+        } => ControlledPushOutcome {
+            ok: false,
+            failure_kind: Some(GitPushFailureKind::Cancelled),
+            output_excerpt,
+            output_truncated,
+            message: Some("Git push was cancelled".to_string()),
+        },
+        RemoteCommandOutcome::TimedOut {
+            output_excerpt,
+            output_truncated,
+        } => ControlledPushOutcome {
+            ok: false,
+            failure_kind: Some(GitPushFailureKind::Timeout),
+            output_excerpt,
+            output_truncated,
+            message: Some(format!(
+                "Git push timed out after {} seconds",
+                params.bounds.timeout.as_secs().max(1)
+            )),
+        },
+        RemoteCommandOutcome::Exited {
+            exit_code: Some(0),
+            output_excerpt,
+            output_truncated,
+            ..
+        } => ControlledPushOutcome {
+            ok: true,
+            failure_kind: None,
+            output_excerpt,
+            output_truncated,
+            message: None,
+        },
+        RemoteCommandOutcome::Exited {
+            stderr,
+            output_excerpt,
+            output_truncated,
+            ..
+        } => {
+            let (failure_kind, message) = classify_git_push_failure(&stderr);
+            ControlledPushOutcome {
+                ok: false,
+                failure_kind: Some(failure_kind),
+                output_excerpt,
+                output_truncated,
+                message: Some(message.to_string()),
+            }
+        }
     })
-    .await
-    .map_err(|_| {
-        RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-            "git post-push status task failed",
-        )))
-    })?
+}
+
+/// Refreshes status and builds an early non-push `PushExecutionReport` with no cache invalidation.
+async fn build_early_push_report(
+    cli: Arc<GitCli>,
+    resolved_root: &ResolvedExecutionRoot,
+    repo: ResolvedRepository,
+    build_result: impl FnOnce(GitStatusSummary) -> GitPushBranchResult,
+) -> Result<PushExecutionReport, RuntimeError> {
+    let repo_root_str = repo.repo_root_str.clone();
+    let snapshot = refresh_snapshot_blocking(
+        cli,
+        resolved_root.workspace_id,
+        repo,
+        resolved_root.worktree_path.clone(),
+        resolved_root.execution_root_key.clone(),
+        "git post-push status task failed",
+    )
+    .await?;
+    Ok(PushExecutionReport {
+        result: build_result(snapshot.summary),
+        repo_root_str,
+        invalidation: None,
+    })
 }
 
 /// Builds a non-throwing failed `GitPushBranchResult` when pre-flight push planning is unavailable.
@@ -304,295 +381,6 @@ fn build_branch_changed_push_result(
         )),
         summary,
     }
-}
-
-/// Captured bounded stream result from one subprocess pipe.
-pub(super) struct BoundedStreamResult {
-    pub(super) text: String,
-    pub(super) truncated: bool,
-}
-
-/// Spawns and monitors a non-force `git push` using explicit refspecs, reclaiming the entire
-/// child process tree on user cancellation or timeout while redacting embedded URL credentials.
-pub(crate) async fn execute_controlled_push(
-    params: ControlledPushParams<'_>,
-    delivery_guard: &ActiveGitDeliveryGuard,
-) -> Result<ControlledPushOutcome, RuntimeError> {
-    if delivery_guard.is_cancelled() {
-        return Ok(cancelled_push_outcome(None, false));
-    }
-
-    let command = build_push_command(&params);
-    let mut child = ManagedChild::spawn(command).map_err(|error| {
-        RuntimeError::Git(GitError::PushFailed(redact_url(
-            &error,
-            UrlRedactionPolicy::GitRemote,
-        )))
-    })?;
-
-    let stdout_pipe = child.take_stdout();
-    let stderr_pipe = child.take_stderr();
-    let max_bytes = params.bounds.max_output_bytes;
-    let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
-        read_bounded_push_stream(stdout_pipe, max_bytes).await
-    }));
-    let stderr_task = AbortOnDropHandle::new(tokio::spawn(async move {
-        read_bounded_push_stream(stderr_pipe, max_bytes).await
-    }));
-
-    let wait_state = tokio::select! {
-        biased;
-        _ = delivery_guard.cancelled() => PushWaitState::Cancelled,
-        _ = tokio::time::sleep(params.bounds.timeout) => PushWaitState::TimedOut,
-        status = child.wait() => PushWaitState::Exited(status),
-    };
-
-    settle_controlled_push_outcome(
-        wait_state,
-        &mut child,
-        stdout_task,
-        stderr_task,
-        params.bounds.timeout,
-    )
-    .await
-}
-
-/// Wait outcome for one spawned `git push` child process.
-enum PushWaitState {
-    Exited(std::io::Result<std::process::ExitStatus>),
-    Cancelled,
-    TimedOut,
-}
-
-/// Reclaims any running child tree, drains bounded pipe tasks, and classifies push outcomes.
-async fn settle_controlled_push_outcome(
-    wait_state: PushWaitState,
-    child: &mut ManagedChild,
-    stdout_task: AbortOnDropHandle<BoundedStreamResult>,
-    stderr_task: AbortOnDropHandle<BoundedStreamResult>,
-    push_timeout: Duration,
-) -> Result<ControlledPushOutcome, RuntimeError> {
-    match wait_state {
-        PushWaitState::Cancelled => {
-            let _ = child.kill_tree().await;
-            let (stdout, stderr) = drain_push_streams_bounded(
-                stdout_task,
-                stderr_task,
-                CANCELLED_STREAM_DRAIN_TIMEOUT,
-            )
-            .await;
-            Ok(cancelled_push_outcome(
-                format_redacted_output_excerpt(&stdout.text, &stderr.text),
-                stdout.truncated || stderr.truncated,
-            ))
-        }
-        PushWaitState::TimedOut => {
-            let _ = child.kill_tree().await;
-            let (stdout, stderr) = drain_push_streams_bounded(
-                stdout_task,
-                stderr_task,
-                CANCELLED_STREAM_DRAIN_TIMEOUT,
-            )
-            .await;
-            Ok(ControlledPushOutcome {
-                ok: false,
-                failure_kind: Some(GitPushFailureKind::Timeout),
-                output_excerpt: format_redacted_output_excerpt(&stdout.text, &stderr.text),
-                output_truncated: stdout.truncated || stderr.truncated,
-                message: Some(format!(
-                    "Git push timed out after {} seconds",
-                    push_timeout.as_secs().max(1)
-                )),
-            })
-        }
-        PushWaitState::Exited(Ok(status)) => {
-            let (stdout, stderr) =
-                drain_push_streams_bounded(stdout_task, stderr_task, DEFAULT_PIPE_DRAIN_TIMEOUT)
-                    .await;
-            let output_truncated = stdout.truncated || stderr.truncated;
-            let output_excerpt = format_redacted_output_excerpt(&stdout.text, &stderr.text);
-            if status.success() {
-                return Ok(ControlledPushOutcome {
-                    ok: true,
-                    failure_kind: None,
-                    output_excerpt,
-                    output_truncated,
-                    message: None,
-                });
-            }
-            let (failure_kind, message) = classify_git_push_failure(&stderr.text);
-            Ok(ControlledPushOutcome {
-                ok: false,
-                failure_kind: Some(failure_kind),
-                output_excerpt,
-                output_truncated,
-                message: Some(message.to_string()),
-            })
-        }
-        PushWaitState::Exited(Err(error)) => {
-            let _ = child.kill_tree().await;
-            let _ = drain_push_streams_bounded(
-                stdout_task,
-                stderr_task,
-                CANCELLED_STREAM_DRAIN_TIMEOUT,
-            )
-            .await;
-            Err(RuntimeError::Git(GitError::PushFailed(redact_url(
-                &error.to_string(),
-                UrlRedactionPolicy::GitRemote,
-            ))))
-        }
-    }
-}
-
-/// Builds a non-force `git push` `Command` with explicit refspec and user-native credential env.
-fn build_push_command(params: &ControlledPushParams<'_>) -> Command {
-    let mut command = build_tokio_process_command(params.git_binary);
-    command
-        .current_dir(params.repo_root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .arg("-c")
-        .arg("safe.bareRepository=explicit")
-        .arg("-c")
-        .arg("core.longpaths=true")
-        .arg("push");
-
-    // Never allow `--force` or `--force-with-lease`; only optional `--set-upstream` is permitted.
-    if params.set_upstream {
-        command.arg("--set-upstream");
-    }
-
-    let refspec = format!(
-        "refs/heads/{}:refs/heads/{}",
-        params.expected_branch, params.target_branch
-    );
-    command.arg("--").arg(params.remote_name).arg(refspec);
-
-    apply_interactive_remote_git_env_async(&mut command);
-
-    command
-}
-
-/// Reads an async pipe up to `max_bytes`, draining overflow without deadlocking the child process.
-/// When overflow occurs, retains a bounded diagnostic tail (up to `PUSH_OUTPUT_EXCERPT_MAX_BYTES`)
-/// within the `max_bytes` memory budget so trailing Git rejection/error lines remain classifiable.
-async fn read_bounded_push_stream<R: AsyncRead + Unpin>(
-    mut pipe: Option<R>,
-    max_bytes: usize,
-) -> BoundedStreamResult {
-    let Some(ref mut reader) = pipe else {
-        return BoundedStreamResult {
-            text: String::new(),
-            truncated: false,
-        };
-    };
-    let mut collected = Vec::new();
-    let tail_budget = max_bytes.min(PUSH_OUTPUT_EXCERPT_MAX_BYTES);
-    let mut tail: VecDeque<u8> = VecDeque::new();
-    let mut truncated = false;
-    let mut chunk = [0u8; 8192];
-
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if collected.len() < max_bytes {
-                    let take = (max_bytes - collected.len()).min(n);
-                    collected.extend_from_slice(&chunk[..take]);
-                    if take < n {
-                        truncated = true;
-                        push_bounded_tail(&mut tail, &chunk[take..n], tail_budget);
-                    }
-                } else if n > 0 {
-                    truncated = true;
-                    push_bounded_tail(&mut tail, &chunk[..n], tail_budget);
-                }
-            }
-        }
-    }
-
-    if truncated && !tail.is_empty() {
-        let keep_head = max_bytes.saturating_sub(tail.len().saturating_add(1));
-        collected.truncate(keep_head);
-        if keep_head > 0 {
-            collected.push(b'\n');
-        }
-        collected.extend(tail);
-    }
-
-    BoundedStreamResult {
-        text: String::from_utf8_lossy(&collected).into_owned(),
-        truncated,
-    }
-}
-
-/// Appends `bytes` into a bounded ring buffer retaining at most the last `cap` bytes.
-fn push_bounded_tail(tail: &mut VecDeque<u8>, bytes: &[u8], cap: usize) {
-    if cap == 0 || bytes.is_empty() {
-        return;
-    }
-    let slice = if bytes.len() >= cap {
-        tail.clear();
-        &bytes[bytes.len() - cap..]
-    } else {
-        let overflow = tail.len().saturating_add(bytes.len()).saturating_sub(cap);
-        if overflow > 0 {
-            tail.drain(..overflow);
-        }
-        bytes
-    };
-    tail.extend(slice.iter().copied());
-}
-
-/// Awaits stdout/stderr capture tasks independently up to `drain_timeout`, aborting hung readers via
-/// `AbortOnDropHandle` while preserving any sibling stream that completed before expiry.
-pub(super) async fn drain_push_streams_bounded(
-    stdout_task: AbortOnDropHandle<BoundedStreamResult>,
-    stderr_task: AbortOnDropHandle<BoundedStreamResult>,
-    drain_timeout: Duration,
-) -> (BoundedStreamResult, BoundedStreamResult) {
-    let empty = || BoundedStreamResult {
-        text: String::new(),
-        truncated: false,
-    };
-    let (out, err) = tokio::join!(
-        pamu_platform::process::drain_pipe_task_within(stdout_task, drain_timeout),
-        pamu_platform::process::drain_pipe_task_within(stderr_task, drain_timeout),
-    );
-    (out.unwrap_or_else(empty), err.unwrap_or_else(empty))
-}
-
-/// Builds a cancelled `ControlledPushOutcome`.
-fn cancelled_push_outcome(
-    output_excerpt: Option<String>,
-    output_truncated: bool,
-) -> ControlledPushOutcome {
-    ControlledPushOutcome {
-        ok: false,
-        failure_kind: Some(GitPushFailureKind::Cancelled),
-        output_excerpt,
-        output_truncated,
-        message: Some("Git push was cancelled".to_string()),
-    }
-}
-
-/// Combines stdout and stderr into a credential-redacted, UTF-8-safe diagnostic excerpt.
-pub(crate) fn format_redacted_output_excerpt(stdout: &str, stderr: &str) -> Option<String> {
-    let combined = match (stderr.trim(), stdout.trim()) {
-        ("", "") => return None,
-        (err, "") => err.to_string(),
-        ("", out) => out.to_string(),
-        (err, out) => format!("{err}\n{out}"),
-    };
-    let redacted = redact_url(&combined, UrlRedactionPolicy::GitRemote);
-    if redacted.len() <= PUSH_OUTPUT_EXCERPT_MAX_BYTES {
-        return Some(redacted);
-    }
-    // Keep the diagnostic tail where Git reports the final rejection/error summary.
-    let start = redacted.ceil_char_boundary(redacted.len() - PUSH_OUTPUT_EXCERPT_MAX_BYTES);
-    Some(redacted[start..].to_string())
 }
 
 /// Classifies `git push` stderr into a stable `GitPushFailureKind` and controlled English summary

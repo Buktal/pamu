@@ -5,6 +5,7 @@
 pub mod cache;
 pub mod checks;
 pub mod github_cli;
+pub mod github_pr_parse;
 pub mod github_provider;
 mod prepare;
 pub mod provider;
@@ -50,6 +51,6 @@ pub use types::{
     PullRequestCheck, PullRequestCheckGroup, PullRequestCheckStatus, PullRequestChecksState,
     PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
     PullRequestMergeability, PullRequestReviewDecision, PullRequestReviewer,
-    PullRequestReviewerState, PullRequestSnapshot, PullRequestState, PullRequestUnavailableReason,
-    ThreadPullRequestLink,
+    PullRequestReviewerState, PullRequestSnapshot, PullRequestState, PullRequestTargetRemote,
+    PullRequestUnavailableReason, ThreadPullRequestLink,
 };

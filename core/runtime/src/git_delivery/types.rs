@@ -12,6 +12,9 @@ pub const GIT_PUSH_TIMEOUT_MS: u64 = 300_000;
 /// Maximum per-stream output bytes (2 MiB) captured from a `git push` subprocess before truncation.
 pub const GIT_PUSH_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 
+/// Hard timeout (2 minutes) for user-initiated `git fetch` and `git pull` network sync operations.
+pub const GIT_REMOTE_SYNC_TIMEOUT_MS: u64 = 120_000;
+
 /// Maximum number of pending commit summaries returned by `git_preview_push`.
 pub const GIT_PUSH_PREVIEW_MAX_COMMITS: usize = 50;
 
@@ -79,10 +82,73 @@ pub enum PullRequestForgeKind {
 #[serde(rename_all = "snake_case")]
 pub enum GitDeliveryKind {
     Push,
+    Fetch,
+    Pull,
     CreatePullRequest,
 }
 
-/// Summary of one in-flight remote push or pull-request creation blocking clean desktop exit.
+/// Strategy used for the local integration phase of `git_pull`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitPullStrategy {
+    #[default]
+    FfOnly,
+    Merge,
+    Rebase,
+}
+
+/// Structured outcome status returned by user-initiated `git_fetch` and `git_pull`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitRemoteSyncStatus {
+    Ok,
+    Diverged,
+    Conflict,
+    Cancelled,
+    Timeout,
+    Failed,
+}
+
+/// Request payload for user-initiated cancellable `git fetch --prune`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRemoteFetchRequest {
+    pub workspace_id: Uuid,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+}
+
+/// Request payload for user-initiated two-phase cancellable `git pull`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRemotePullRequest {
+    pub workspace_id: Uuid,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+    #[serde(default)]
+    pub strategy: GitPullStrategy,
+}
+
+/// Outcome returned by user-initiated `git_fetch` and `git_pull`, including refreshed full status.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRemoteSyncResult {
+    pub ok: bool,
+    pub status: GitRemoteSyncStatus,
+    pub operation_id: String,
+    pub failure_kind: Option<GitPushFailureKind>,
+    pub message: Option<String>,
+    pub output_excerpt: Option<String>,
+    pub output_truncated: bool,
+    pub summary: crate::git::types::GitStatusSummary,
+    pub snapshot: crate::git::types::GitStatusSnapshot,
+}
+
+/// Summary of one in-flight remote fetch, pull, push, or pull-request creation blocking clean desktop exit.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveGitDeliverySummary {
@@ -164,8 +230,12 @@ pub(crate) struct LocalPrGitContext {
     pub current_branch: Option<String>,
     pub detached_head: bool,
     pub available_remotes: Vec<String>,
-    pub primary_remote: Option<String>,
-    pub raw_remote_url: Option<String>,
+    pub remote_urls: Vec<(String, String)>,
+    pub push_remote: Option<String>,
+    pub push_remote_url: Option<String>,
+    pub pr_target_remote: Option<String>,
+    pub pr_target_remote_url: Option<String>,
+    pub pushed_remote_branch: Option<String>,
     pub default_branch: Option<String>,
     pub pamu_merge_base: Option<String>,
     pub branch_pushed: bool,

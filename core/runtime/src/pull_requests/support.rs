@@ -11,18 +11,126 @@ use crate::{
 
 use super::{
     provider::{
-        ParsedRemoteRepository, ProviderAuthProbe, build_compare_url, parse_remote_repository,
+        ParsedRemoteRepository, ProviderAuthProbe, build_compare_url_for_head,
+        parse_remote_repository,
     },
     types::{
         BranchPullRequestStatus, PreparePullRequestResult, PullRequestSnapshot,
-        PullRequestUnavailableReason,
+        PullRequestTargetRemote, PullRequestUnavailableReason,
     },
 };
 
-/// Extracts `(branch, parsed_repo, compare_url)` from `LocalPrGitContext` or returns an unavailable status.
+/// Resolved push/target remote pair supporting same-repo PRs and cross-repository fork PRs.
+pub(super) struct ResolvedPrRemotes {
+    pub target_repo: ParsedRemoteRepository,
+    pub push_remote_name: Option<String>,
+    pub target_remote_name: String,
+    pub available_target_remotes: Vec<PullRequestTargetRemote>,
+    pub is_cross_repo_fork: bool,
+    pub head_owner: Option<String>,
+}
+
+/// Resolves target remote selection, cross-repo fork coordinates, and candidate target remotes.
+pub(super) fn resolve_pr_remotes(
+    ctx: &LocalPrGitContext,
+    target_remote_override: Option<&str>,
+) -> Result<Option<ResolvedPrRemotes>, String> {
+    if ctx.available_remotes.is_empty() {
+        return Ok(None);
+    }
+    let push_remote_name = ctx.push_remote.clone();
+    let push_repo = ctx
+        .push_remote_url
+        .as_deref()
+        .and_then(parse_remote_repository);
+
+    let trimmed_override = target_remote_override
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let (target_remote_name, target_url) = if let Some(requested) = trimmed_override {
+        let Some((_, url)) = ctx.remote_urls.iter().find(|(name, _)| name == requested) else {
+            return Err(format!("Configured Git remote '{requested}' was not found"));
+        };
+        (requested.to_string(), Some(url.as_str()))
+    } else if let Some(target) = ctx.pr_target_remote.as_deref() {
+        let url = ctx
+            .pr_target_remote_url
+            .as_deref()
+            .or_else(|| {
+                ctx.remote_urls
+                    .iter()
+                    .find(|(name, _)| name == target)
+                    .map(|(_, url)| url.as_str())
+            })
+            .or(ctx.push_remote_url.as_deref());
+        (target.to_string(), url)
+    } else if let Some(push) = ctx.push_remote.as_deref() {
+        (push.to_string(), ctx.push_remote_url.as_deref())
+    } else {
+        return Ok(None);
+    };
+
+    let Some(target_repo) = target_url.and_then(parse_remote_repository) else {
+        return Ok(None);
+    };
+
+    let is_cross_repo_fork = push_repo.as_ref().is_some_and(|push| {
+        push.host.eq_ignore_ascii_case(&target_repo.host)
+            && !push
+                .repository_key
+                .eq_ignore_ascii_case(&target_repo.repository_key)
+    });
+    let head_owner = if is_cross_repo_fork {
+        push_repo
+            .as_ref()
+            .and_then(|push| push.owner().map(str::to_string))
+    } else {
+        None
+    };
+
+    let available_target_remotes = ctx
+        .remote_urls
+        .iter()
+        .filter_map(|(name, url)| {
+            let repo = parse_remote_repository(url)?;
+            if is_known_unsupported_forge(repo.forge_kind) {
+                return None;
+            }
+            if let Some(push) = push_repo.as_ref()
+                && !repo.host.eq_ignore_ascii_case(&push.host)
+            {
+                return None;
+            }
+            let cross_fork = push_repo.as_ref().is_some_and(|push| {
+                push.host.eq_ignore_ascii_case(&repo.host)
+                    && !push
+                        .repository_key
+                        .eq_ignore_ascii_case(&repo.repository_key)
+            });
+            Some(PullRequestTargetRemote {
+                remote_name: name.clone(),
+                host: repo.host,
+                repository_key: repo.repository_key,
+                forge_kind: repo.forge_kind,
+                is_cross_repo_fork: cross_fork,
+            })
+        })
+        .collect();
+
+    Ok(Some(ResolvedPrRemotes {
+        target_repo,
+        push_remote_name,
+        target_remote_name,
+        available_target_remotes,
+        is_cross_repo_fork,
+        head_owner,
+    }))
+}
+
+/// Extracts `(branch, resolved_remotes, compare_url)` from `LocalPrGitContext` or returns an unavailable status.
 pub(super) fn extract_branch_and_remote(
     ctx: &LocalPrGitContext,
-) -> Result<(String, ParsedRemoteRepository, Option<String>), Box<BranchPullRequestStatus>> {
+) -> Result<(String, ResolvedPrRemotes, Option<String>), Box<BranchPullRequestStatus>> {
     if ctx.detached_head || ctx.current_branch.is_none() {
         return Err(Box::new(unavailable_branch_status(
             PullRequestUnavailableReason::DetachedHead,
@@ -33,7 +141,7 @@ pub(super) fn extract_branch_and_remote(
         )));
     }
     let branch = ctx.current_branch.clone().unwrap_or_default();
-    if ctx.available_remotes.is_empty() || ctx.raw_remote_url.is_none() {
+    if ctx.available_remotes.is_empty() || ctx.push_remote_url.is_none() {
         return Err(Box::new(unavailable_branch_status(
             PullRequestUnavailableReason::NoRemote,
             "No Git remote is configured for this repository",
@@ -42,11 +150,7 @@ pub(super) fn extract_branch_and_remote(
             None,
         )));
     }
-    let Some(repo) = ctx
-        .raw_remote_url
-        .as_deref()
-        .and_then(parse_remote_repository)
-    else {
+    let Some(remotes) = resolve_pr_remotes(ctx, None).ok().flatten() else {
         return Err(Box::new(unavailable_branch_status(
             PullRequestUnavailableReason::UnsupportedHost,
             "Remote URL does not point to a supported pull-request host",
@@ -59,18 +163,14 @@ pub(super) fn extract_branch_and_remote(
         .pamu_merge_base
         .as_deref()
         .or(ctx.default_branch.as_deref());
-    let compare_url = build_compare_url(&repo, base_branch, &branch);
-    Ok((branch, repo, compare_url))
-}
-
-/// Parses the primary remote URL for `prepare_pull_request` if any remote is configured.
-pub(super) fn resolve_prepare_remote(ctx: &LocalPrGitContext) -> Option<ParsedRemoteRepository> {
-    if ctx.available_remotes.is_empty() {
-        return None;
-    }
-    ctx.raw_remote_url
-        .as_deref()
-        .and_then(parse_remote_repository)
+    let lookup_head = ctx.pushed_remote_branch.as_deref().unwrap_or(&branch);
+    let compare_url = build_compare_url_for_head(
+        &remotes.target_repo,
+        base_branch,
+        remotes.head_owner.as_deref(),
+        lookup_head,
+    );
+    Ok((branch, remotes, compare_url))
 }
 
 /// Returns whether a forge kind is explicitly non-GitHub and cannot be served by `GitHubCliProvider`.
@@ -254,7 +354,13 @@ pub(super) fn unavailable_prepare(
         forge_kind: PullRequestForgeKind::Unknown,
         host: None,
         repository_key: None,
+        push_remote_name: None,
+        target_remote_name: None,
+        available_target_remotes: Vec::new(),
+        is_cross_repo_fork: false,
+        head_owner: None,
         head_branch: None,
+        pushed_remote_branch: None,
         default_base_branch: None,
         branch_pushed: false,
         ahead_count: 0,
@@ -281,7 +387,13 @@ pub(super) fn build_prepared_outcome(
         forge_kind: base.repo.forge_kind,
         host: Some(base.repo.host.clone()),
         repository_key: Some(base.repo.repository_key.clone()),
+        push_remote_name: base.push_remote_name.clone(),
+        target_remote_name: Some(base.target_remote_name.clone()),
+        available_target_remotes: base.available_target_remotes.clone(),
+        is_cross_repo_fork: base.is_cross_repo_fork,
+        head_owner: base.head_owner.clone(),
         head_branch: Some(base.head_branch.clone()),
+        pushed_remote_branch: base.pushed_remote_branch.clone(),
         default_base_branch: base.default_base.clone(),
         branch_pushed: base.branch_pushed,
         ahead_count: base.ahead_count,
@@ -299,7 +411,13 @@ pub(super) fn build_prepared_outcome(
 /// Shared local Git and remote metadata collected once per `prepare_pull_request` call.
 pub(super) struct PreparedBaseFields {
     pub repo: ParsedRemoteRepository,
+    pub push_remote_name: Option<String>,
+    pub target_remote_name: String,
+    pub available_target_remotes: Vec<PullRequestTargetRemote>,
+    pub is_cross_repo_fork: bool,
+    pub head_owner: Option<String>,
     pub head_branch: String,
+    pub pushed_remote_branch: Option<String>,
     pub default_base: Option<String>,
     pub branch_pushed: bool,
     pub ahead_count: u32,

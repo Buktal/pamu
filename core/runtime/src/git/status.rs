@@ -19,6 +19,9 @@ use super::{
 /// Maximum file size (1 MiB) scanned when counting lines for an untracked file during status refresh.
 const UNTRACKED_LINE_COUNT_MAX_BYTES: usize = 1024 * 1024;
 
+/// Maximum prepared merge/cherry-pick/revert message size (16 KiB) pre-filled into the commit dialog.
+const MAX_PREPARED_COMMIT_MSG_BYTES: usize = 16 * 1024;
+
 /// Maximum number of untracked files whose lines are counted per status refresh to keep large trees responsive.
 const UNTRACKED_LINE_COUNT_MAX_FILES: usize = 512;
 
@@ -55,6 +58,7 @@ struct StatusSummaryInputs<'a> {
     user_name: Option<String>,
     user_email: Option<String>,
     operation_in_progress: Option<super::types::GitOperationInProgress>,
+    prepared_commit_message: Option<String>,
 }
 
 /// One parsed entry from `git status --porcelain=v2 -z`.
@@ -82,6 +86,8 @@ pub(crate) fn collect_status_for_resolved(
     let user_name = read_optional_git_config(cli, &repo.repo_root, "user.name");
     let user_email = read_optional_git_config(cli, &repo.repo_root, "user.email");
     let operation_in_progress = detect_operation_in_progress(&repo.git_dir);
+    let prepared_commit_message =
+        read_prepared_commit_message(&repo.git_dir, operation_in_progress);
     let remote = collect_local_remote_status(cli, &repo.repo_root, &parsed);
 
     let (staged, unstaged, conflicted_count) =
@@ -98,6 +104,7 @@ pub(crate) fn collect_status_for_resolved(
         user_name,
         user_email,
         operation_in_progress,
+        prepared_commit_message,
     });
 
     Ok(GitStatusSnapshot {
@@ -272,7 +279,59 @@ fn build_status_summary(inputs: StatusSummaryInputs<'_>) -> GitStatusSummary {
         user_name: inputs.user_name,
         user_email: inputs.user_email,
         operation_in_progress: inputs.operation_in_progress,
+        prepared_commit_message: inputs.prepared_commit_message,
     }
+}
+
+/// Reads and sanitizes `.git/MERGE_MSG` (or `SQUASH_MSG`) during paused merge/cherry-pick/revert ops.
+fn read_prepared_commit_message(
+    git_dir: &Path,
+    op: Option<super::types::GitOperationInProgress>,
+) -> Option<String> {
+    use super::types::GitOperationInProgress;
+    if !matches!(
+        op,
+        Some(
+            GitOperationInProgress::Merge
+                | GitOperationInProgress::CherryPick
+                | GitOperationInProgress::Revert
+        )
+    ) {
+        return None;
+    }
+    for name in ["MERGE_MSG", "SQUASH_MSG"] {
+        let candidate = git_dir.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if !meta.file_type().is_file()
+            || pamu_platform::paths::is_symlink_or_name_surrogate(&candidate, &meta).unwrap_or(true)
+        {
+            continue;
+        }
+        let Ok(file) = File::open(&candidate) else {
+            continue;
+        };
+        let mut buf = Vec::new();
+        if file
+            .take((MAX_PREPARED_COMMIT_MSG_BYTES + 1) as u64)
+            .read_to_end(&mut buf)
+            .is_err()
+            || buf.len() > MAX_PREPARED_COMMIT_MSG_BYTES
+        {
+            continue;
+        }
+        let raw = String::from_utf8_lossy(&buf);
+        let cleaned: Vec<&str> = raw
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .collect();
+        let trimmed = cleaned.join("\n").trim().to_string();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    None
 }
 
 /// Runs `git status --porcelain=v2 --branch --untracked-files=all -z`, falling back to `normal` if truncated.

@@ -4,11 +4,12 @@
 
 mod branch;
 pub(crate) mod cli;
+mod cli_process;
 mod commit;
 mod diff;
 pub mod locks;
 pub(crate) mod remote;
-pub(crate) mod remote_push;
+pub(crate) mod remote_delivery;
 pub(crate) mod remote_status;
 mod repo_cache;
 mod service;
@@ -20,7 +21,7 @@ mod watcher;
 mod tests;
 
 pub use self::cli::GitBinaryPolicy;
-pub use self::remote_push::classify_git_push_failure;
+pub use self::remote_delivery::classify_git_push_failure;
 pub use self::service::GitService;
 pub(crate) use self::service::{PushSucceededHook, WorktreeBranchSyncHook};
 pub use self::types::{
@@ -30,4 +31,7 @@ pub use self::types::{
     GitOperationInProgress, GitPushBranchResult, GitStatusSnapshot, GitStatusSummary,
     GitUnavailableReason,
 };
-pub use crate::git_delivery::GitPushBounds;
+pub use crate::git_delivery::{
+    GitPullStrategy, GitPushBounds, GitRemoteFetchRequest, GitRemotePullRequest,
+    GitRemoteSyncResult, GitRemoteSyncStatus,
+};

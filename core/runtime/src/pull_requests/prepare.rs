@@ -10,13 +10,13 @@ use crate::{
 
 use super::{
     cache::PullRequestCacheKey,
-    provider::{ProviderAuthProbe, build_compare_url},
+    provider::{ProviderAuthProbe, build_compare_url_for_head},
     service::{PullRequestService, ThreadLinkSync},
     support::{
         PreparedBaseFields, PreparedOutcomeFields, build_prepared_outcome,
         build_suggested_pr_fields, check_probe_readiness, git_unavailable_message,
         is_host_claimed_by_probe, is_known_unsupported_forge, map_provider_error,
-        resolve_prepare_remote, unavailable_prepare,
+        resolve_pr_remotes, unavailable_prepare,
     },
     types::{
         PreparePullRequestRequest, PreparePullRequestResult, PullRequestLinkSource,
@@ -32,8 +32,11 @@ impl PullRequestService {
         request: PreparePullRequestRequest,
     ) -> Result<PreparePullRequestResult, RuntimeError> {
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
-        let (_resolved_root, context_result) =
-            self.inner.git.collect_pr_git_context(target).await?;
+        let (_resolved_root, context_result) = self
+            .inner
+            .git
+            .collect_pr_git_context(target, request.target_remote.clone())
+            .await?;
         let ctx = match context_result {
             Ok(ctx) => ctx,
             Err(reason) => {
@@ -60,42 +63,44 @@ impl PullRequestService {
         let (suggested_title, suggested_body) =
             build_suggested_pr_fields(&head_branch, &ctx.commits_since_base);
 
-        let Some(repo) = resolve_prepare_remote(&ctx) else {
-            let no_remote = ctx.available_remotes.is_empty() || ctx.raw_remote_url.is_none();
-            return Ok(PreparePullRequestResult {
-                ready: false,
-                unavailable_reason: Some(if no_remote {
-                    PullRequestUnavailableReason::NoRemote
-                } else {
-                    PullRequestUnavailableReason::UnsupportedHost
-                }),
-                message: Some(if no_remote {
-                    "No Git remote is configured for this repository".into()
-                } else {
-                    "Remote URL does not point to a supported pull-request host".into()
-                }),
-                forge_kind: PullRequestForgeKind::Unknown,
-                host: None,
-                repository_key: None,
-                head_branch: Some(head_branch),
-                default_base_branch: default_base,
-                branch_pushed: ctx.branch_pushed,
-                ahead_count: ctx.ahead_count,
-                behind_count: ctx.behind_count,
-                head_equals_base,
-                existing_pull_request: None,
-                suggested_title,
-                suggested_body,
-                compare_url: None,
-                gh_version: None,
-                gh_account: None,
-            });
+        let remotes = match resolve_pr_remotes(&ctx, request.target_remote.as_deref()) {
+            Ok(Some(resolved)) => resolved,
+            Ok(None) => {
+                return Ok(build_no_remote_prepare_result(
+                    ctx,
+                    head_branch,
+                    default_base,
+                    head_equals_base,
+                    suggested_title,
+                    suggested_body,
+                ));
+            }
+            Err(message) => {
+                return Ok(unavailable_prepare(
+                    PullRequestUnavailableReason::NoRemote,
+                    &message,
+                ));
+            }
         };
 
-        let compare_url = build_compare_url(&repo, default_base.as_deref(), &head_branch);
+        let lookup_head = ctx.pushed_remote_branch.as_deref().unwrap_or(&head_branch);
+        let head_equals_base =
+            !remotes.is_cross_repo_fork && default_base.as_deref() == Some(lookup_head);
+        let compare_url = build_compare_url_for_head(
+            &remotes.target_repo,
+            default_base.as_deref(),
+            remotes.head_owner.as_deref(),
+            lookup_head,
+        );
         let base = PreparedBaseFields {
-            repo,
+            repo: remotes.target_repo,
+            push_remote_name: remotes.push_remote_name,
+            target_remote_name: remotes.target_remote_name,
+            available_target_remotes: remotes.available_target_remotes,
+            is_cross_repo_fork: remotes.is_cross_repo_fork,
+            head_owner: remotes.head_owner,
             head_branch,
+            pushed_remote_branch: ctx.pushed_remote_branch,
             default_base,
             branch_pushed: ctx.branch_pushed,
             ahead_count: ctx.ahead_count,
@@ -140,8 +145,14 @@ impl PullRequestService {
         if base.repo.forge_kind == PullRequestForgeKind::Unknown {
             if is_host_claimed_by_probe(&probe, &base.repo.host) {
                 base.repo.forge_kind = PullRequestForgeKind::GitHubEnterprise;
-                base.compare_url =
-                    build_compare_url(&base.repo, base.default_base.as_deref(), &base.head_branch);
+                base.compare_url = build_compare_url_for_head(
+                    &base.repo,
+                    base.default_base.as_deref(),
+                    base.head_owner.as_deref(),
+                    base.pushed_remote_branch
+                        .as_deref()
+                        .unwrap_or(&base.head_branch),
+                );
             } else {
                 return build_prepared_outcome(
                     &base,
@@ -173,10 +184,18 @@ impl PullRequestService {
         base: PreparedBaseFields,
         probe: ProviderAuthProbe,
     ) -> PreparePullRequestResult {
+        let lookup_head = base
+            .pushed_remote_branch
+            .as_deref()
+            .unwrap_or(&base.head_branch);
         let existing_pr = match self
             .inner
             .provider
-            .find_open_pull_request(base.repo.branch_ref(&base.head_branch))
+            .find_open_pull_request(
+                base.repo
+                    .branch_ref(lookup_head)
+                    .with_head_owner(base.head_owner.as_deref()),
+            )
             .await
         {
             Ok(existing) => existing,
@@ -196,11 +215,8 @@ impl PullRequestService {
 
         let now_ms = (self.inner.clock)();
         if let Some(pr) = existing_pr.as_ref() {
-            let key = PullRequestCacheKey::new(
-                &base.repo.host,
-                &base.repo.repository_key,
-                &base.head_branch,
-            );
+            let key =
+                PullRequestCacheKey::new(&base.repo.host, &base.repo.repository_key, lookup_head);
             self.inner
                 .cache
                 .lock()
@@ -244,5 +260,51 @@ impl PullRequestService {
                 gh_account: probe.account,
             },
         )
+    }
+}
+
+/// Builds an unavailable `PreparePullRequestResult` when no supported remote URL is configured.
+fn build_no_remote_prepare_result(
+    ctx: crate::git_delivery::LocalPrGitContext,
+    head_branch: String,
+    default_base: Option<String>,
+    head_equals_base: bool,
+    suggested_title: String,
+    suggested_body: String,
+) -> PreparePullRequestResult {
+    let no_remote = ctx.available_remotes.is_empty() || ctx.push_remote_url.is_none();
+    PreparePullRequestResult {
+        ready: false,
+        unavailable_reason: Some(if no_remote {
+            PullRequestUnavailableReason::NoRemote
+        } else {
+            PullRequestUnavailableReason::UnsupportedHost
+        }),
+        message: Some(if no_remote {
+            "No Git remote is configured for this repository".into()
+        } else {
+            "Remote URL does not point to a supported pull-request host".into()
+        }),
+        forge_kind: PullRequestForgeKind::Unknown,
+        host: None,
+        repository_key: None,
+        push_remote_name: ctx.push_remote,
+        target_remote_name: ctx.pr_target_remote,
+        available_target_remotes: Vec::new(),
+        is_cross_repo_fork: false,
+        head_owner: None,
+        head_branch: Some(head_branch),
+        pushed_remote_branch: ctx.pushed_remote_branch,
+        default_base_branch: default_base,
+        branch_pushed: ctx.branch_pushed,
+        ahead_count: ctx.ahead_count,
+        behind_count: ctx.behind_count,
+        head_equals_base,
+        existing_pull_request: None,
+        suggested_title,
+        suggested_body,
+        compare_url: None,
+        gh_version: None,
+        gh_account: None,
     }
 }

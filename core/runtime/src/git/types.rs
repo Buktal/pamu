@@ -85,6 +85,8 @@ pub struct GitStatusSummary {
     pub user_name: Option<String>,
     pub user_email: Option<String>,
     pub operation_in_progress: Option<GitOperationInProgress>,
+    #[serde(default)]
+    pub prepared_commit_message: Option<String>,
 }
 
 impl GitStatusSummary {
@@ -112,6 +114,7 @@ impl GitStatusSummary {
             user_name: None,
             user_email: None,
             operation_in_progress: None,
+            prepared_commit_message: None,
         }
     }
 }

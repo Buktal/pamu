@@ -209,8 +209,8 @@ pub(crate) fn to_workspace_relative_path(
     }
 }
 
-/// Validates a user-supplied relative path against workspace/repository boundaries and `.git` guards,
-/// returning a deduplicated repo-relative POSIX path suitable for `git -- <path>` arguments.
+/// Validates a user-supplied repo-relative path against repository boundaries and `.git` guards,
+/// returning a normalized repo-relative POSIX path suitable for `git -- <path>` arguments.
 pub(crate) fn validate_and_resolve_repo_path(
     repo: &ResolvedRepository,
     raw_path: &str,
@@ -220,25 +220,7 @@ pub(crate) fn validate_and_resolve_repo_path(
             raw_path.to_string(),
         )));
     };
-    let clean_posix = normalize_git_posix_path(&clean_rel.to_string_lossy());
-
-    let repo_relative = if let Some(prefix) = repo.workspace_prefix.as_deref() {
-        let prefix_with_slash = format!("{prefix}/");
-        if clean_posix == prefix || clean_posix.starts_with(&prefix_with_slash) {
-            clean_posix
-        } else {
-            let ws_candidate = repo.workspace_path.join(&clean_rel);
-            let root_candidate = repo.repo_root.join(&clean_rel);
-            if ws_candidate.exists() || !root_candidate.exists() {
-                format!("{prefix}/{clean_posix}")
-            } else {
-                clean_posix
-            }
-        }
-    } else {
-        clean_posix
-    };
-
+    let repo_relative = normalize_git_posix_path(&clean_rel.to_string_lossy());
     let Some(final_rel) = parse_safe_relative_path(&repo_relative) else {
         return Err(RuntimeError::Git(crate::error::GitError::InvalidPath(
             raw_path.to_string(),
