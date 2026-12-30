@@ -6,7 +6,7 @@
 import type { Turn, TurnStatus } from "@pamu/contracts";
 import { isTurnStatusActive } from "@/agent/projection";
 import {
-  findCaseInsensitiveSpans,
+  findNormalizedSpans,
   normalizeSearchNeedle,
 } from "@/components/markdown";
 import {
@@ -129,83 +129,96 @@ export function partitionTimelineRows(
   };
 }
 
-interface ScanRowContext {
-  matches: TimelineSearchMatch[];
-  turnId: string;
-  rowIndex: number;
-  rowKey: string;
-  needle: string;
+interface SearchableField {
+  targetKind: TimelineSearchTargetKind;
+  targetId: string | null;
+  expandKeys: readonly string[];
+  lowerText: string;
 }
 
-// Appends all case-insensitive occurrences of needle in text to matches with the given target metadata.
-function pushFieldMatches(
-  ctx: ScanRowContext,
+interface RowRelativeSearchMatch {
+  targetKind: TimelineSearchTargetKind;
+  targetId: string | null;
+  expandKeys: readonly string[];
+  start: number;
+  end: number;
+}
+
+interface TurnSearchCacheEntry {
+  presentation: TurnWorkPresentation;
+  showUserRow: boolean;
+  turnId: string;
+  fields: readonly SearchableField[];
+  lastNeedle: string | null;
+  lastMatches: readonly RowRelativeSearchMatch[];
+}
+
+// Memoizes query-independent searchable fields and most-recent needle matches per immutable Turn reference.
+const turnSearchCache = new WeakMap<Turn, TurnSearchCacheEntry>();
+
+// Appends one non-empty pre-lowercased searchable field with its target metadata.
+function appendSearchableField(
+  fields: SearchableField[],
   text: string | null | undefined,
   targetKind: TimelineSearchTargetKind,
   targetId: string | null,
   expandKeys: readonly string[],
 ): void {
   if (!text || text.length === 0) return;
-  const spans = findCaseInsensitiveSpans(text, ctx.needle);
-  for (const span of spans) {
-    ctx.matches.push({
-      matchIndex: ctx.matches.length,
-      rowIndex: ctx.rowIndex,
-      rowKey: ctx.rowKey,
-      targetKind,
-      targetId,
-      expandKeys,
-      start: span.start,
-      end: span.end,
-    });
-  }
+  fields.push({
+    targetKind,
+    targetId,
+    expandKeys,
+    lowerText: text.toLowerCase(),
+  });
 }
 
-// Scans one tool call's title, command, and error summary while explicitly excluding 64 KiB output and raw payloads.
-function scanToolCallMatches(
-  ctx: ScanRowContext,
+// Extracts one tool call's deduplicated title, command, and error summary while excluding 64 KiB output and raw payloads.
+function extractToolCallFields(
+  fields: SearchableField[],
+  turnId: string,
   item: ToolCallTurnItem,
   ancestors: readonly string[],
 ): void {
   const summary = deriveToolDisplaySummary(item);
   const seenFields = new Set<string>();
 
-  const scanCandidate = (
+  const pushCandidate = (
     value: string | null | undefined,
     needsToolExpand: boolean,
   ) => {
     const trimmed = value?.trim();
     if (!trimmed) return;
-    const normalizedKey = trimmed.toLowerCase();
-    if (seenFields.has(normalizedKey)) return;
-    seenFields.add(normalizedKey);
-    pushFieldMatches(
-      ctx,
-      trimmed,
-      "tool_call",
-      item.id,
-      needsToolExpand
-        ? [...ancestors, toolDisclosureKey(ctx.turnId, item.id)]
+    const lowerText = trimmed.toLowerCase();
+    if (seenFields.has(lowerText)) return;
+    seenFields.add(lowerText);
+    fields.push({
+      targetKind: "tool_call",
+      targetId: item.id,
+      expandKeys: needsToolExpand
+        ? [...ancestors, toolDisclosureKey(turnId, item.id)]
         : ancestors,
-    );
+      lowerText,
+    });
   };
 
-  scanCandidate(summary, false);
-  scanCandidate(item.title, false);
-  scanCandidate(item.command, true);
-  scanCandidate(item.error, true);
+  pushCandidate(summary, false);
+  pushCandidate(item.title, false);
+  pushCandidate(item.command, true);
+  pushCandidate(item.error, true);
 }
 
-// Walks segmented turn content in visual order, carrying work-fold and activity-group disclosure ancestry.
-function scanSegmentsMatches(
-  ctx: ScanRowContext,
+// Walks segmented turn content in visual order, extracting searchable fields with disclosure ancestry.
+function extractSegmentFields(
+  fields: SearchableField[],
+  turnId: string,
   segments: readonly TurnContentSegment[],
   ancestors: readonly string[],
 ): void {
   for (const segment of segments) {
     if (segment.kind === "assistant_text") {
-      pushFieldMatches(
-        ctx,
+      appendSearchableField(
+        fields,
         projectAssistantCodeComments(segment.text, { streaming: false })
           .visibleText,
         "assistant_text",
@@ -215,18 +228,107 @@ function scanSegmentsMatches(
       continue;
     }
     if (segment.kind === "tool_call") {
-      scanToolCallMatches(ctx, segment.item, ancestors);
+      extractToolCallFields(fields, turnId, segment.item, ancestors);
       continue;
     }
     if (segment.kind === "activity_group") {
       const groupAncestors = [...ancestors, segment.id];
       for (const item of segment.items) {
         if (item.kind === "tool_call") {
-          scanToolCallMatches(ctx, item, groupAncestors);
+          extractToolCallFields(fields, turnId, item, groupAncestors);
         }
       }
     }
   }
+}
+
+// Extracts all query-independent searchable fields for one timeline row in visual order.
+function extractRowSearchableFields(row: TimelineRow): SearchableField[] {
+  const fields: SearchableField[] = [];
+  if (row.showUserRow) {
+    appendSearchableField(
+      fields,
+      row.turn.prompt,
+      "user_prompt",
+      userPromptTargetId(row.turnId),
+      [],
+    );
+  }
+
+  const { presentation } = row;
+  if (presentation.workFold) {
+    extractSegmentFields(fields, row.turnId, presentation.workFold.segments, [
+      presentation.workFold.id,
+    ]);
+  }
+  extractSegmentFields(fields, row.turnId, presentation.segments, []);
+
+  if (row.turn.status === "failed") {
+    const failure = resolveTurnFailure(row.turn);
+    if (failure?.summary) {
+      appendSearchableField(
+        fields,
+        failure.summary,
+        "failure_summary",
+        failureTargetId(row.turnId),
+        [],
+      );
+    }
+  }
+  return fields;
+}
+
+// Returns the cached search entry for a row or extracts and caches searchable fields on first access or invalidation.
+function getOrBuildTurnSearchCacheEntry(
+  row: TimelineRow,
+): TurnSearchCacheEntry {
+  const cached = turnSearchCache.get(row.turn);
+  if (
+    cached &&
+    cached.presentation === row.presentation &&
+    cached.showUserRow === row.showUserRow &&
+    cached.turnId === row.turnId
+  ) {
+    return cached;
+  }
+
+  const entry: TurnSearchCacheEntry = {
+    presentation: row.presentation,
+    showUserRow: row.showUserRow,
+    turnId: row.turnId,
+    fields: extractRowSearchableFields(row),
+    lastNeedle: null,
+    lastMatches: [],
+  };
+  turnSearchCache.set(row.turn, entry);
+  return entry;
+}
+
+// Returns cached row-relative matches for needle or scans the entry's cached pre-lowercased fields.
+function resolveRowRelativeMatches(
+  entry: TurnSearchCacheEntry,
+  needle: string,
+): readonly RowRelativeSearchMatch[] {
+  if (entry.lastNeedle === needle) {
+    return entry.lastMatches;
+  }
+
+  const rowMatches: RowRelativeSearchMatch[] = [];
+  for (const field of entry.fields) {
+    const spans = findNormalizedSpans(field.lowerText, needle);
+    for (const span of spans) {
+      rowMatches.push({
+        targetKind: field.targetKind,
+        targetId: field.targetId,
+        expandKeys: field.expandKeys,
+        start: span.start,
+        end: span.end,
+      });
+    }
+  }
+  entry.lastNeedle = needle;
+  entry.lastMatches = rowMatches;
+  return rowMatches;
 }
 
 // Scans all timeline rows (prompts, raw Markdown, tool title/command/error, and failure summary), including unmounted rows.
@@ -241,42 +343,19 @@ export function findTimelineMatches(
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex];
     if (!row) continue;
-    const ctx: ScanRowContext = {
-      matches,
-      turnId: row.turnId,
-      rowIndex,
-      rowKey: row.key,
-      needle,
-    };
-    if (row.showUserRow) {
-      pushFieldMatches(
-        ctx,
-        row.turn.prompt,
-        "user_prompt",
-        userPromptTargetId(row.turnId),
-        [],
-      );
-    }
-
-    const { presentation } = row;
-    if (presentation.workFold) {
-      scanSegmentsMatches(ctx, presentation.workFold.segments, [
-        presentation.workFold.id,
-      ]);
-    }
-    scanSegmentsMatches(ctx, presentation.segments, []);
-
-    if (row.turn.status === "failed") {
-      const failure = resolveTurnFailure(row.turn);
-      if (failure?.summary) {
-        pushFieldMatches(
-          ctx,
-          failure.summary,
-          "failure_summary",
-          failureTargetId(row.turnId),
-          [],
-        );
-      }
+    const entry = getOrBuildTurnSearchCacheEntry(row);
+    const rowMatches = resolveRowRelativeMatches(entry, needle);
+    for (const match of rowMatches) {
+      matches.push({
+        matchIndex: matches.length,
+        rowIndex,
+        rowKey: row.key,
+        targetKind: match.targetKind,
+        targetId: match.targetId,
+        expandKeys: match.expandKeys,
+        start: match.start,
+        end: match.end,
+      });
     }
   }
   return matches;

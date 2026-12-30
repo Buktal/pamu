@@ -66,6 +66,29 @@ export function normalizeSearchNeedle(rawQuery: string): string {
   return rawQuery.trim().toLowerCase();
 }
 
+// Finds all non-overlapping spans of a pre-normalized lowercase needle inside a pre-lowercased haystack.
+export function findNormalizedSpans(
+  lowerHaystack: string,
+  normalizedNeedle: string,
+): TextMatchSpan[] {
+  if (
+    normalizedNeedle.length === 0 ||
+    lowerHaystack.length < normalizedNeedle.length
+  ) {
+    return [];
+  }
+  const spans: TextMatchSpan[] = [];
+  let cursor = 0;
+  while (cursor <= lowerHaystack.length - normalizedNeedle.length) {
+    const found = lowerHaystack.indexOf(normalizedNeedle, cursor);
+    if (found === -1) break;
+    const end = found + normalizedNeedle.length;
+    spans.push({ start: found, end });
+    cursor = end;
+  }
+  return spans;
+}
+
 // Finds all non-overlapping case-insensitive spans of a pre-normalized lowercase needle inside text.
 export function findCaseInsensitiveSpans(
   text: string,
@@ -74,17 +97,7 @@ export function findCaseInsensitiveSpans(
   if (normalizedNeedle.length === 0 || text.length < normalizedNeedle.length) {
     return [];
   }
-  const haystack = text.toLowerCase();
-  const spans: TextMatchSpan[] = [];
-  let cursor = 0;
-  while (cursor <= haystack.length - normalizedNeedle.length) {
-    const found = haystack.indexOf(normalizedNeedle, cursor);
-    if (found === -1) break;
-    const end = found + normalizedNeedle.length;
-    spans.push({ start: found, end });
-    cursor = end;
-  }
-  return spans;
+  return findNormalizedSpans(text.toLowerCase(), normalizedNeedle);
 }
 
 // Reads the browser's CSS Custom Highlight registry and constructor when supported.

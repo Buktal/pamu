@@ -1,9 +1,14 @@
 /**
  * Behavior tests for timeline row projection, bounded row-height & scroll caches, scroll anchoring, in-thread search, and idempotent turn submission.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { Turn, TurnItem } from "@pamu/contracts";
-import { computeTextRunMatchRanges } from "@/components/markdown";
+import {
+  computeTextRunMatchRanges,
+  findCaseInsensitiveSpans,
+  findNormalizedSpans,
+} from "@/components/markdown";
+import * as markdownFindHighlight from "@/components/markdown/markdownFindHighlight";
 import {
   dispatchIdempotentTurn,
   TurnSubmitGuard,
@@ -468,6 +473,332 @@ describe("timelineModel and in-thread search", () => {
       "turn-awaiting",
     );
     expect(nextRows[0]?.presentation).toBe(rowsWithPending[0]?.presentation);
+  });
+
+  test("findNormalizedSpans matches findCaseInsensitiveSpans offsets on pre-lowercased haystacks", () => {
+    const sample = "Alpha beta ALPHA gamma alpha";
+    expect(findNormalizedSpans(sample.toLowerCase(), "alpha")).toEqual(
+      findCaseInsensitiveSpans(sample, "alpha"),
+    );
+    expect(findNormalizedSpans("abc", "")).toEqual([]);
+    expect(findNormalizedSpans("ab", "abc")).toEqual([]);
+  });
+
+  test("caches frozen historical turns across 200-turn streaming updates without re-extracting or re-scanning", () => {
+    const makeHistoricalTurn = (i: number): Turn => ({
+      id: `hist-${i}`,
+      kind: "standard",
+      ordinal: i + 1,
+      instanceId: null,
+      provider: null,
+      modelId: null,
+      prompt: `Check module ${i} for stream_needle`,
+      response: `Checked module ${i}.`,
+      status: "completed",
+      permissionMode: "read_only",
+      attachments: [],
+      references: [],
+      error: null,
+      items: [
+        {
+          kind: "tool_call",
+          id: `tool-${i}-1`,
+          callId: `call-${i}-1`,
+          toolKind: "command",
+          toolName: "Bash",
+          title: `Run suite ${i}`,
+          status: "completed",
+          command: `bun test --filter stream_needle_${i}`,
+          input: null,
+          inputTruncated: false,
+          output: "stream_needle_excluded_output ".repeat(10),
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: 0,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1000,
+          completedAt: 1200,
+        },
+        {
+          kind: "assistant_text",
+          id: `txt-${i}-0`,
+          text: `Analysis ${i} for stream_needle:\n\n\`\`\`pamu-code-comment\n{"file":"src/m_${i}.ts","line":5,"body":"hidden comment"}\n\`\`\`\n\nSummary alt_token_${i}.`,
+          createdAt: 1300,
+        },
+      ],
+      failure: null,
+      checkpoint: null,
+      startedAt: 1000,
+      completedAt: 1400,
+      skills: [],
+    });
+
+    const frozenTurns = Array.from({ length: 200 }, (_, i) =>
+      makeHistoricalTurn(i),
+    );
+
+    // Instrument one frozen turn's prompt getter to detect any re-extraction during findTimelineMatches.
+    let promptReads = 0;
+    const probedTurn = frozenTurns[0];
+    if (!probedTurn) throw new Error("expected probed turn");
+    const probedPrompt = probedTurn.prompt;
+    Object.defineProperty(probedTurn, "prompt", {
+      get() {
+        promptReads += 1;
+        return probedPrompt;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+
+    const makeActiveTurn = (frame: number): Turn => {
+      const text = `Streaming frame ${frame} ${frame >= 1 ? "stream_needle" : ""}`;
+      return {
+        ...turn("turn-live", "Live prompt", text),
+        status: "running",
+        completedAt: null,
+      };
+    };
+
+    const frame0Rows = buildTimelineRows([...frozenTurns, makeActiveTurn(0)]);
+    promptReads = 0;
+    const frame0Matches = findTimelineMatches(frame0Rows, "stream_needle");
+    // 200 frozen turns * (prompt + command + assistant_text) = 600 matches; active turn has 0 matches on frame 0.
+    expect(frame0Matches).toHaveLength(600);
+    expect(promptReads).toBe(1);
+
+    const spanSpy = spyOn(markdownFindHighlight, "findNormalizedSpans");
+    try {
+      let streamingMatches = frame0Matches;
+      for (let frame = 1; frame <= 5; frame += 1) {
+        const nextRows = buildTimelineRows([
+          ...frozenTurns,
+          makeActiveTurn(frame),
+        ]);
+        promptReads = 0;
+        spanSpy.mockClear();
+        streamingMatches = findTimelineMatches(nextRows, "stream_needle");
+
+        // Frozen historical turns are neither re-extracted nor re-scanned when the needle is unchanged.
+        expect(promptReads).toBe(0);
+        // Only the active turn's fields (user_prompt + assistant_text = 2 fields) are scanned.
+        expect(spanSpy.mock.calls.length).toBe(2);
+        expect(streamingMatches).toHaveLength(601);
+        const tailMatch = streamingMatches[600];
+        expect(tailMatch).toMatchObject({
+          matchIndex: 600,
+          rowIndex: 200,
+          rowKey: "turn-live",
+          targetKind: "assistant_text",
+        });
+      }
+
+      // Changing the query reuses tier-1 cached searchable fields (zero re-extraction) and updates matches.
+      const finalRows = buildTimelineRows([...frozenTurns, makeActiveTurn(5)]);
+      promptReads = 0;
+      const altMatches = findTimelineMatches(finalRows, "alt_token_42");
+      expect(promptReads).toBe(0);
+      expect(altMatches).toHaveLength(1);
+      expect(altMatches[0]).toMatchObject({
+        matchIndex: 0,
+        rowIndex: 42,
+        rowKey: "hist-42",
+        targetKind: "assistant_text",
+        targetId: "txt-42-0",
+      });
+    } finally {
+      spanSpy.mockRestore();
+    }
+  });
+
+  test("stamps updated rowIndex and matchIndex when older historical rows prepend while reusing cached frozen turns", () => {
+    const olderTurn = turn(
+      "t-old",
+      "Older shared_token prompt",
+      "Older response",
+    );
+    const recentTurn = turn(
+      "t-new",
+      "Recent shared_token prompt",
+      "Recent shared_token answer",
+    );
+
+    const initialRows = buildTimelineRows([recentTurn]);
+    const initialMatches = findTimelineMatches(initialRows, "shared_token");
+    expect(initialMatches).toHaveLength(2);
+    expect(
+      initialMatches.map((m) => ({
+        matchIndex: m.matchIndex,
+        rowIndex: m.rowIndex,
+        rowKey: m.rowKey,
+        targetKind: m.targetKind,
+      })),
+    ).toEqual([
+      {
+        matchIndex: 0,
+        rowIndex: 0,
+        rowKey: "t-new",
+        targetKind: "user_prompt",
+      },
+      {
+        matchIndex: 1,
+        rowIndex: 0,
+        rowKey: "t-new",
+        targetKind: "assistant_text",
+      },
+    ]);
+
+    const spanSpy = spyOn(markdownFindHighlight, "findNormalizedSpans");
+    try {
+      const prependedRows = buildTimelineRows([olderTurn, recentTurn]);
+      spanSpy.mockClear();
+      const prependedMatches = findTimelineMatches(
+        prependedRows,
+        "shared_token",
+      );
+
+      // Only the newly prepended turn's 2 fields are scanned; recentTurn reuses its cached row-relative matches.
+      expect(spanSpy.mock.calls.length).toBe(2);
+      expect(
+        prependedMatches.map((m) => ({
+          matchIndex: m.matchIndex,
+          rowIndex: m.rowIndex,
+          rowKey: m.rowKey,
+          targetKind: m.targetKind,
+          start: m.start,
+          end: m.end,
+        })),
+      ).toEqual([
+        {
+          matchIndex: 0,
+          rowIndex: 0,
+          rowKey: "t-old",
+          targetKind: "user_prompt",
+          start: 6,
+          end: 18,
+        },
+        {
+          matchIndex: 1,
+          rowIndex: 1,
+          rowKey: "t-new",
+          targetKind: "user_prompt",
+          start: 7,
+          end: 19,
+        },
+        {
+          matchIndex: 2,
+          rowIndex: 1,
+          rowKey: "t-new",
+          targetKind: "assistant_text",
+          start: 7,
+          end: 19,
+        },
+      ]);
+    } finally {
+      spanSpy.mockRestore();
+    }
+  });
+
+  test("invalidates cached turn search entry when hasPendingInteraction toggles row.presentation", () => {
+    const gatedTurn: Turn = {
+      ...turn("turn-gated", "Deploy service", ""),
+      status: "running",
+      completedAt: null,
+      items: [
+        {
+          kind: "tool_call",
+          id: "tool-1",
+          callId: "c-1",
+          toolKind: "file_read",
+          toolName: "read_file",
+          title: "Read config",
+          status: "completed",
+          command: null,
+          input: null,
+          inputTruncated: false,
+          output: null,
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: 0,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1000,
+          completedAt: 1100,
+        },
+        {
+          kind: "tool_call",
+          id: "tool-2",
+          callId: "c-2",
+          toolKind: "search",
+          toolName: "grep",
+          title: "Search config",
+          status: "completed",
+          command: null,
+          input: null,
+          inputTruncated: false,
+          output: null,
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: 0,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1100,
+          completedAt: 1200,
+        },
+        {
+          kind: "tool_call",
+          id: "tool-3",
+          callId: "c-3",
+          toolKind: "command",
+          toolName: "bash",
+          title: "Run toggle_target_cmd",
+          status: "running",
+          command: "deploy --now",
+          input: null,
+          inputTruncated: false,
+          output: null,
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: null,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1200,
+          completedAt: null,
+        },
+      ],
+    };
+
+    // Without pending interaction, all 3 work items collapse into one activity group.
+    const rowsWithoutPending = buildTimelineRows([gatedTurn], null);
+    const matchesWithoutPending = findTimelineMatches(
+      rowsWithoutPending,
+      "toggle_target_cmd",
+    );
+    expect(matchesWithoutPending).toHaveLength(1);
+    expect(matchesWithoutPending[0]?.expandKeys).toEqual([
+      "turn-gated:group:tool-1",
+    ]);
+
+    // Toggling pendingInteractionTurnId on the exact same Turn reference changes row.presentation and invalidates the cache.
+    const rowsWithPending = buildTimelineRows([gatedTurn], "turn-gated");
+    expect(rowsWithPending[0]?.presentation).not.toBe(
+      rowsWithoutPending[0]?.presentation,
+    );
+    const matchesWithPending = findTimelineMatches(
+      rowsWithPending,
+      "toggle_target_cmd",
+    );
+    expect(matchesWithPending).toHaveLength(1);
+    expect(matchesWithPending[0]?.expandKeys).toEqual([]);
   });
 });
 

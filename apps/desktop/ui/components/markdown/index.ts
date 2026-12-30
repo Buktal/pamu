@@ -22,5 +22,6 @@ export {
   clearMarkdownFindHighlights,
   computeTextRunMatchRanges,
   findCaseInsensitiveSpans,
+  findNormalizedSpans,
   normalizeSearchNeedle,
 } from "./markdownFindHighlight";
