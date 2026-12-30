@@ -4,14 +4,15 @@
  * exited-with-exitCode / start-failure states, and live integration against preview terminal transport.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import "@/i18n";
 import type {
+  HostPlatform,
   TerminalSessionInfo,
   TerminalStreamEvent,
   Workspace,
 } from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
   createCommandFailure,
@@ -20,7 +21,14 @@ import {
 } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
-import { TerminalDrawer } from "@/features/terminal/TerminalDrawer";
+import {
+  focusTerminalTabBarControl,
+  TerminalDrawer,
+} from "@/features/terminal/TerminalDrawer";
+import {
+  attachTerminalKeyboardPolicy,
+  TerminalViewportHints,
+} from "@/features/terminal/TerminalViewport";
 import {
   createTerminalStore,
   useTerminalStore,
@@ -30,6 +38,7 @@ import {
   TerminalViewportController,
   type XtermLike,
 } from "@/features/terminal/terminalViewportController";
+import i18n from "@/i18n";
 import { deriveExecutionRootContext } from "@/lib/executionRoot";
 
 const SAMPLE_WORKSPACE: Workspace = {
@@ -285,6 +294,158 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
     expect(retryableHtml).toContain('data-testid="terminal-inline-notice"');
     expect(retryableHtml).toContain("shell spawn failed");
     expect(retryableHtml).toContain('data-testid="terminal-notice-retry"');
+  });
+
+  test("renders accessible focus-escape hint on terminal focus and moves focus to TerminalTabBar on Shift+Escape", async () => {
+    const store = createTerminalStore({
+      drawerOpen: true,
+      byRoot: {
+        [SAMPLE_ROOT.rootKey]: {
+          tabs: [makeSession({ terminalId: "term-1", label: "Pamu" })],
+          activeTerminalId: "term-1",
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+      },
+    });
+
+    await i18n.changeLanguage("en-US");
+    const unfocusedDrawerHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(TerminalDrawer, {
+            executionRoot: SAMPLE_ROOT,
+            terminalStore: store,
+          }),
+        ),
+      ),
+    );
+    // Screen-reader description is present for aria-describedby while the visual pill stays hidden until focused.
+    expect(unfocusedDrawerHtml).toContain("Press Shift+Esc to leave terminal");
+    expect(unfocusedDrawerHtml).not.toContain(
+      'data-testid="terminal-focus-escape-hint"',
+    );
+
+    const focusedHintsHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(TerminalViewportHints, {
+          platform: "windows",
+          hoveringPathLink: false,
+          terminalFocused: true,
+          escapeHintId: "term-escape-hint",
+        }),
+      ),
+    );
+    expect(focusedHintsHtml).toContain('id="term-escape-hint"');
+    expect(focusedHintsHtml).toContain(
+      'data-testid="terminal-focus-escape-hint"',
+    );
+    expect(focusedHintsHtml).toContain("Press Shift+Esc to leave terminal");
+
+    await i18n.changeLanguage("zh-CN");
+    const focusedHintsZhHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(TerminalViewportHints, {
+          platform: "windows",
+          hoveringPathLink: false,
+          terminalFocused: true,
+          escapeHintId: "term-escape-hint-zh",
+        }),
+      ),
+    );
+    expect(focusedHintsZhHtml).toContain("按 Shift+Esc 退出终端焦点");
+
+    // Verify Shift+Escape blurs xterm, prevents default, and focuses the active tab (with collapse-button fallback).
+    const keyHandlerBox: {
+      current: ((event: KeyboardEvent) => boolean) | null;
+    } = { current: null };
+    let blurCount = 0;
+    let activeTabFocusCount = 0;
+    let collapseButtonFocusCount = 0;
+    let activeTabAvailable = true;
+
+    const fakeDrawerEl = {
+      querySelector(selector: string) {
+        if (selector === '[role="tab"][aria-selected="true"]') {
+          return activeTabAvailable
+            ? {
+                focus() {
+                  activeTabFocusCount += 1;
+                },
+              }
+            : null;
+        }
+        if (selector === '[data-testid="terminal-collapse-drawer"]') {
+          return {
+            focus() {
+              collapseButtonFocusCount += 1;
+            },
+          };
+        }
+        return null;
+      },
+    } as unknown as HTMLElement;
+
+    const platformRef: { current: HostPlatform } = { current: "windows" };
+    attachTerminalKeyboardPolicy(
+      {
+        attachCustomKeyEventHandler(handler) {
+          keyHandlerBox.current = handler;
+        },
+        hasSelection: () => false,
+        getSelection: () => "",
+        blur() {
+          blurCount += 1;
+        },
+      },
+      { writeInput: async () => {} },
+      platformRef,
+      {
+        onOpenFind: () => {},
+        onEscapeFocus: () => {
+          focusTerminalTabBarControl(fakeDrawerEl);
+        },
+      },
+    );
+
+    const handleKey = keyHandlerBox.current;
+    if (!handleKey) throw new Error("Expected custom key handler to attach");
+    let prevented = false;
+    const shiftEscEvent = {
+      type: "keydown",
+      key: "Escape",
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      isComposing: false,
+      keyCode: 27,
+      preventDefault() {
+        prevented = true;
+      },
+    } as unknown as KeyboardEvent;
+
+    const allowed = handleKey(shiftEscEvent);
+    expect(allowed).toBe(false);
+    expect(prevented).toBe(true);
+    expect(blurCount).toBe(1);
+    expect(activeTabFocusCount).toBe(1);
+    expect(collapseButtonFocusCount).toBe(0);
+
+    // Fallback to collapse drawer button when no selected tab element is present.
+    activeTabAvailable = false;
+    handleKey(shiftEscEvent);
+    expect(blurCount).toBe(2);
+    expect(collapseButtonFocusCount).toBe(1);
   });
 });
 
