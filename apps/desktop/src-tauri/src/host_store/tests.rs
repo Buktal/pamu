@@ -486,31 +486,34 @@ mod settings_tests {
         assert_eq!(store.current().auto_archive_after_days, 90);
     }
 
-    /// Verifies legacy custom `autoArchiveAfterDays` values normalize seamlessly to the nearest preset on load.
+    /// Verifies non-preset `autoArchiveAfterDays` values repair to default with a recovery notice.
     #[test]
-    fn normalizes_legacy_custom_auto_archive_retention_days_on_load() {
-        for (legacy_days, expected_preset) in [
-            (1_u16, 3_u16),
-            (5, 7),
-            (20, 14),
-            (22, 30),
-            (45, 60),
-            (75, 90),
-            (365, 90),
-        ] {
+    fn repairs_non_preset_auto_archive_retention_days_on_load() {
+        for invalid_days in [0_u16, 1, 20, 45, 365, 500] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(SETTINGS_FILE_NAME);
             let mut raw = serde_json::to_value(DesktopSettings::default()).unwrap();
-            raw["autoArchiveAfterDays"] = serde_json::json!(legacy_days);
+            raw["autoArchiveAfterDays"] = serde_json::json!(invalid_days);
             fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
 
             let store = SettingsStore::load(dir.path()).unwrap();
-            assert_eq!(store.current().auto_archive_after_days, expected_preset);
-            assert!(store.recovery_notice().is_none());
+            assert_eq!(
+                store.current().auto_archive_after_days,
+                pamu_agent_runtime::host_contracts::DEFAULT_AUTO_ARCHIVE_AFTER_DAYS
+            );
+            let notice = store.recovery_notice().expect("must emit recovery notice");
+            assert!(
+                notice
+                    .dropped_keys
+                    .contains(&"autoArchiveAfterDays".to_string())
+            );
 
             // Subsequent unrelated updates must succeed against preset validation.
             let updated = store.update(|s| s.theme = ThemePreference::Dark).unwrap();
-            assert_eq!(updated.auto_archive_after_days, expected_preset);
+            assert_eq!(
+                updated.auto_archive_after_days,
+                pamu_agent_runtime::host_contracts::DEFAULT_AUTO_ARCHIVE_AFTER_DAYS
+            );
             assert_eq!(updated.theme, ThemePreference::Dark);
         }
     }
@@ -2132,9 +2135,8 @@ mod external_mcp_store_tests {
     #[test]
     fn tolerant_loader_repairs_partial_settings_and_preserves_higher_version_fail_closed() {
         use super::super::settings::{
-            AUTO_ARCHIVE_ALLOWED_DAYS, DesktopSettings, MAX_UI_ZOOM_PERCENT, MIN_UI_FONT_SIZE,
-            PendingSettings, SETTINGS_FILE_NAME, SettingsError, SettingsRecoveryKind,
-            ThemePreference,
+            DesktopSettings, MAX_UI_ZOOM_PERCENT, MIN_UI_FONT_SIZE, PendingSettings,
+            SETTINGS_FILE_NAME, SettingsError, SettingsRecoveryKind, ThemePreference,
         };
 
         let dir = tempfile::tempdir().unwrap();
@@ -2159,7 +2161,7 @@ mod external_mcp_store_tests {
         assert_eq!(loaded.ui_font_size, MIN_UI_FONT_SIZE);
         assert_eq!(
             loaded.auto_archive_after_days,
-            *AUTO_ARCHIVE_ALLOWED_DAYS.last().unwrap()
+            pamu_agent_runtime::host_contracts::DEFAULT_AUTO_ARCHIVE_AFTER_DAYS
         );
         assert!(loaded.provider_instances.contains_key("claude"));
         assert!(!loaded.provider_instances.contains_key("broken"));

@@ -3,7 +3,10 @@
  * Keeps the retention period dropdown enabled while auto-archive is off so users can configure
  * the threshold before turning scanning on.
  */
-import { AUTO_ARCHIVE_ALLOWED_DAYS } from "@pamu/contracts";
+import {
+  AUTO_ARCHIVE_ALLOWED_DAYS,
+  DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
+} from "@pamu/contracts";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AppSelect } from "@/components/FormField";
@@ -16,7 +19,6 @@ import { ToggleSwitch } from "@/components/ToggleSwitch";
 import {
   type AutoArchiveRetentionDays,
   isAutoArchiveRetentionDays,
-  normalizeAutoArchiveRetentionDays,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
@@ -38,7 +40,9 @@ export function AutoArchiveSettingsCardView({
   onSelectDays,
 }: AutoArchiveSettingsCardViewProps) {
   const { t } = useTranslation();
-  const selectedDays = normalizeAutoArchiveRetentionDays(autoArchiveAfterDays);
+  const selectedDays = isAutoArchiveRetentionDays(autoArchiveAfterDays)
+    ? autoArchiveAfterDays
+    : DEFAULT_AUTO_ARCHIVE_AFTER_DAYS;
   const dayOptions = useMemo(
     () =>
       AUTO_ARCHIVE_ALLOWED_DAYS.map((days) => ({

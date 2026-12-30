@@ -45,7 +45,7 @@ pub use settings::{
     MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
     MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings,
     OutboundProxySettingsPatch, ProviderDefaultsPatch, ThemePreference, WindowState,
-    WorkspaceReasoningEffortPatch, normalize_auto_archive_after_days,
+    WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
