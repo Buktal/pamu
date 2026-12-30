@@ -52,6 +52,88 @@ impl CheckpointService {
         self.restore_checkpoint_with(request, |_| Ok(())).await
     }
 
+    /// Pre-flight validates checkpoint restore guards, plan availability, and TOCTOU conflicts
+    /// without mutating disk or SQLite so callers can abort before running a native session fork.
+    pub(crate) async fn validate_restore_preflight(
+        &self,
+        request: &RestoreCheckpointRequest,
+    ) -> Result<(), RuntimeError> {
+        self.inner.runtime.ensure_not_shutting_down().await?;
+        let selected_normalized = normalize_selected_paths(&request.selected_paths)?;
+        let thread = self.inner.runtime.thread_record(request.thread_id).await?;
+        let execution_root = thread.execution_root().to_path_buf();
+        if !execution_root.is_dir() {
+            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+        }
+        let exec_key = normalize_identity_key(&execution_root.to_string_lossy());
+        if self
+            .inner
+            .active_restores
+            .has_active_for(request.thread_id, &exec_key)
+        {
+            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+        }
+        let guards = self
+            .inner
+            .runtime
+            .inspect_thread_checkpoint_guards(request.thread_id)
+            .await?;
+        if guards.has_active_turn || guards.has_pending_interaction {
+            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+        }
+        let plan = self
+            .build_restore_plan(request.thread_id, request.turn_id, request.scope)
+            .await?;
+        let _ = validate_and_build_ops(
+            &plan,
+            &selected_normalized,
+            request.allow_overwrite_conflicts,
+        )?;
+        Ok(())
+    }
+
+    /// Restores selected checkpoint files directly into a freshly created managed worktree
+    /// without mutating the source thread's execution root or its SQLite checkpoint statuses.
+    pub(crate) async fn restore_checkpoint_into_worktree(
+        &self,
+        request: &RestoreCheckpointRequest,
+        target_execution_root: &Path,
+    ) -> Result<RestoreCheckpointResult, RuntimeError> {
+        self.inner.runtime.ensure_not_shutting_down().await?;
+        let selected_normalized = normalize_selected_paths(&request.selected_paths)?;
+        if !target_execution_root.is_dir() {
+            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+        }
+        let plan = self
+            .build_restore_plan(request.thread_id, request.turn_id, request.scope)
+            .await?;
+        let ops = validate_and_build_ops(
+            &plan,
+            &selected_normalized,
+            request.allow_overwrite_conflicts,
+        )?;
+        self.apply_and_verify_ops(target_execution_root, target_execution_root, &ops, |_| {
+            Ok(())
+        })
+        .await?;
+        let now_ms = now_epoch_millis();
+        let overall_status = if ops.skipped_logical_paths.is_empty() {
+            CheckpointStatus::Restored
+        } else {
+            CheckpointStatus::PartiallyRestored
+        };
+        Ok(RestoreCheckpointResult {
+            tx_id: Uuid::new_v4(),
+            thread_id: request.thread_id,
+            turn_id: request.turn_id,
+            scope: request.scope,
+            status: overall_status,
+            restored_paths: ops.applied_logical_paths,
+            skipped_paths: ops.skipped_logical_paths,
+            restored_at: now_ms,
+        })
+    }
+
     /// Core transactional restore entry accepting a post-apply step before post-write verification.
     pub(super) async fn restore_checkpoint_with<F>(
         &self,

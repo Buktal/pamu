@@ -4,6 +4,7 @@
  * and mounts the active streaming tail turn in normal flow outside virtualization.
  */
 
+import type { Turn } from "@pamu/contracts";
 import { cn } from "cn";
 import { ArrowDown } from "lucide-react";
 import { useMemo } from "react";
@@ -59,6 +60,7 @@ interface ConversationTimelineProps {
   onLoadNewerHistory?: () => void;
   onJumpToLatestHistory?: () => void;
   checkpointRestoreContext?: CheckpointRestoreContext;
+  onRequestCheckpointRestore?: (turn: Turn) => void;
   cancellingCompaction?: boolean;
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
@@ -112,6 +114,7 @@ export function ConversationTimeline({
   onLoadNewerHistory,
   onJumpToLatestHistory,
   checkpointRestoreContext,
+  onRequestCheckpointRestore,
   cancellingCompaction = false,
   onCancelCompaction,
   subagentControls,
@@ -246,6 +249,7 @@ export function ConversationTimeline({
                       }
                       showMarkdownFallbackRing={showMarkdownFallbackRing}
                       checkpointRestoreContext={checkpointRestoreContext}
+                      onRequestCheckpointRestore={onRequestCheckpointRestore}
                       cancellingCompaction={cancellingCompaction}
                       onCancelCompaction={onCancelCompaction}
                       subagentControls={subagentControls}
@@ -275,6 +279,7 @@ export function ConversationTimeline({
               latestTurnFailureRecovery={latestTurnFailureRecovery}
               showMarkdownFallbackRing={showMarkdownFallbackRing}
               checkpointRestoreContext={checkpointRestoreContext}
+              onRequestCheckpointRestore={onRequestCheckpointRestore}
               cancellingCompaction={cancellingCompaction}
               onCancelCompaction={onCancelCompaction}
               subagentControls={subagentControls}

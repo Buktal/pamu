@@ -443,7 +443,11 @@ fn write_bytes_chunked(
 }
 
 /// Builds a lightweight inline `data:` thumbnail only when the raster image fits within `MAX_INLINE_THUMBNAIL_BYTES`.
-fn build_lightweight_thumbnail(mime_type: &str, bytes: &[u8], total_bytes: u64) -> Option<String> {
+pub(super) fn build_lightweight_thumbnail(
+    mime_type: &str,
+    bytes: &[u8],
+    total_bytes: u64,
+) -> Option<String> {
     if !is_native_inline_image(mime_type)
         || total_bytes == 0
         || total_bytes > MAX_INLINE_THUMBNAIL_BYTES

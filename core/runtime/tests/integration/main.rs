@@ -44,6 +44,7 @@ mod terminal_lifecycle_acceptance;
 mod terminal_pty_acceptance;
 mod thread_fork;
 mod thread_ops;
+mod thread_rewind;
 mod thread_trace;
 mod usage_foundation;
 mod usage_live_capture;

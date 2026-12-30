@@ -47,6 +47,7 @@ import {
   relocateWorkspace,
   renameThread,
   respondInteraction,
+  rewindThread,
   searchWorkspaceFiles,
   setThreadPinned,
   setWorkspaceAutoRunWorktreeSetup,
@@ -144,6 +145,18 @@ describe("In-memory desktop bridge command wrappers", () => {
           inheritedTurnCount: 2,
           fallbackReason: null,
         }),
+        agent_rewind_thread: () => ({
+          thread: { id: "t-rewind" } as Thread,
+          sourceThreadId: "t-1",
+          targetTurnId: "turn-2",
+          sourceTurnId: "turn-1",
+          sourceTurnOrdinal: 1,
+          createdWorktree: false,
+          worktreeBootstrap: null,
+          restoreResult: null,
+          stagedAttachments: [],
+          skippedAttachmentCount: 0,
+        }),
         agent_get_thread_context_handoff: () => handoff,
       },
     });
@@ -188,6 +201,15 @@ describe("In-memory desktop bridge command wrappers", () => {
     });
     expect(forked.thread.id).toBe("t-fork");
 
+    const rewound = await rewindThread({
+      sourceThreadId: "t-1",
+      targetTurnId: "turn-2",
+      mode: "conversation_only",
+      target: "current_root",
+      checkpoint: null,
+    });
+    expect(rewound.thread.id).toBe("t-rewind");
+
     const loadedHandoff = await getThreadContextHandoff({
       threadId: "t-1",
       handoffId: "handoff-1",
@@ -229,6 +251,18 @@ describe("In-memory desktop bridge command wrappers", () => {
             upToTurnId: "turn-2",
             target: "current_root",
             title: "Branch A",
+          },
+        },
+      },
+      {
+        command: "agent_rewind_thread",
+        args: {
+          request: {
+            sourceThreadId: "t-1",
+            targetTurnId: "turn-2",
+            mode: "conversation_only",
+            target: "current_root",
+            checkpoint: null,
           },
         },
       },

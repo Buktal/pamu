@@ -5,7 +5,8 @@ use pamu_agent_runtime::session_ops::{
     CommitProviderSwitchRequest, CommitProviderSwitchResult, CompactThreadRequest,
     CompactThreadResult, ForkThreadRequest, ForkThreadResult, ImportNativeSessionsRequest,
     ImportNativeSessionsResult, ListNativeSessionsRequest, ListNativeSessionsResult,
-    ProviderSwitchPreview, ProviderSwitchPreviewRequest, ThreadContextHandoffRecord,
+    ProviderSwitchPreview, ProviderSwitchPreviewRequest, RewindThreadRequest, RewindThreadResult,
+    ThreadContextHandoffRecord,
 };
 use tauri::State;
 use uuid::Uuid;
@@ -55,6 +56,24 @@ pub async fn agent_fork_thread(
         .fork_thread(request)
         .await
         .map_err(HostCommandError::from)
+}
+
+/// Non-destructively rewinds conversation history (and optionally workspace files) into a new child thread.
+#[tauri::command]
+pub async fn agent_rewind_thread(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: RewindThreadRequest,
+) -> HostResult<RewindThreadResult> {
+    let services = host.require_services()?;
+    pamu_agent_runtime::rewind_thread_with_services(
+        &services.runtime,
+        &services.worktrees,
+        &services.checkpoints,
+        request,
+    )
+    .await
+    .map_err(HostCommandError::from)
 }
 
 /// Lists external native sessions discoverable for a configured provider instance.
