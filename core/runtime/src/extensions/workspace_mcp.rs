@@ -86,7 +86,6 @@ pub struct WorkspaceMcpDeclaration {
     pub transport_kind: ExternalMcpTransportKind,
     pub command: Option<String>,
     pub args: Vec<String>,
-    pub cwd: Option<String>,
     pub url: Option<String>,
     pub env: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
@@ -326,33 +325,27 @@ pub fn project_workspace_mcp_states(
         .collect()
 }
 
-/// Evaluates `SessionMcpPolicy` for one workspace execution root, collecting only
-/// `.mcp.json` server names explicitly disabled via `workspace_extension_overrides` or invalid.
+/// Evaluates `SessionMcpPolicy` for one workspace execution root, collecting ONLY
+/// `.mcp.json` server names explicitly disabled via `workspace_extension_overrides` or
+/// shadowed by an effectively enabled `UserPamu` MCP server. Unparsed or over-limit
+/// `.mcp.json` entries stay out of `disabled_workspace_mcp_names` so native loaders pass them through.
 pub fn evaluate_workspace_session_trust_policy(
     execution_root: &Path,
     overrides: &[WorkspaceExtensionOverride],
+    enabled_user_names: &BTreeSet<String>,
 ) -> SessionMcpPolicy {
     let discovered = discover_workspace_mcp_declarations(execution_root);
     let mut disabled = Vec::new();
-    let valid_names: BTreeSet<&str> = discovered
-        .declarations
-        .iter()
-        .map(|decl| decl.name.as_str())
-        .collect();
-
     for name in &discovered.all_declared_names {
-        if !valid_names.contains(name.as_str()) {
-            disabled.push(name.clone());
-            continue;
-        }
-        let enabled = overrides
+        let shadowed = enabled_user_names.contains(&name.to_ascii_lowercase());
+        let explicitly_disabled = overrides
             .iter()
             .find(|entry| {
                 entry.extension_kind == WorkspaceExtensionKind::McpServer
                     && entry.extension_key == *name
             })
-            .is_none_or(|entry| entry.is_enabled);
-        if !enabled {
+            .is_some_and(|entry| !entry.is_enabled);
+        if shadowed || explicitly_disabled {
             disabled.push(name.clone());
         }
     }
@@ -378,7 +371,6 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
 
     let command = optional_trimmed_string(obj, "command")?;
     let url = optional_trimmed_string(obj, "url")?;
-    let cwd = optional_trimmed_string(obj, "cwd")?;
     let args = parse_string_array(obj.get("args"), name, "args")?;
     let env = parse_string_map(obj.get("env"), name, "env")?;
     let headers = parse_string_map(obj.get("headers"), name, "headers")?;
@@ -417,9 +409,9 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
                     "Remote MCP server '{name}' is missing required 'url'"
                 ));
             };
-            if !(u.starts_with("http://") || u.starts_with("https://")) {
+            if !pamu_provider_api::is_valid_remote_mcp_url_template(u, true) {
                 return Err(format!(
-                    "Remote MCP server '{name}' URL must start with http:// or https://"
+                    "Remote MCP server '{name}' URL must be a valid http:// or https:// URL or template"
                 ));
             }
         }
@@ -430,7 +422,6 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
         transport_kind,
         command,
         args,
-        cwd,
         url,
         env,
         headers,

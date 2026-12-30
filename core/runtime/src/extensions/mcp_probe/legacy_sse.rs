@@ -178,6 +178,15 @@ async fn open_legacy_sse_response(
             ));
         }
         Ok(Err(err)) => {
+            if err.is_redirect() || err.to_string().to_ascii_lowercase().contains("redirect") {
+                return Err(ctx.simple(
+                    McpFailureKind::InvalidConfig,
+                    McpFailureStage::TransportConnect,
+                    format!(
+                        "Rejected redirect from legacy SSE MCP endpoint to prevent credential leakage: {err}"
+                    ),
+                ));
+            }
             return Err(ctx.simple(
                 McpFailureKind::NetworkUnreachable,
                 McpFailureStage::TransportConnect,

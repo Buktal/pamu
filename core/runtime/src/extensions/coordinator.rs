@@ -7,6 +7,7 @@ use std::{
     num::NonZeroUsize,
     path::PathBuf,
     sync::{Arc, Mutex as StdMutex},
+    time::{Duration, Instant},
 };
 
 use lru::LruCache;
@@ -22,10 +23,11 @@ use crate::{
         GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, McpProbeResult,
         McpServerState, McpServerStatus, ProviderNativeMcpEntry, SkillEntry, SkillScope,
         WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
-        append_provider_native_skills_bounded, discover_project_rules,
-        discover_provider_native_mcps, discover_skills, discover_workspace_mcp_declarations,
+        append_provider_native_skills_bounded, discover_project_rules_with_roots,
+        discover_skills_with_roots, discover_workspace_mcp_declarations,
         fingerprint_user_mcp_config, fingerprint_workspace_mcp, project_user_mcp_state,
-        project_workspace_mcp_states, reconcile_conflict_states, resolve_native_mcp_import_input,
+        project_workspace_mcp_states, reconcile_conflict_states,
+        resolve_native_mcp_import_input_with_roots,
     },
     storage::StoreHandle,
     support::now_epoch_millis,
@@ -35,6 +37,9 @@ use crate::{
 /// Maximum cached `(provider_instance_id, execution_root)` rule/skill discovery snapshots retained.
 pub const MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES: usize = 32;
 
+/// Short TTL keeping rule and skill discovery snapshots fresh without spawning extra OS watchers.
+pub const EXTENSIONS_DISCOVERY_CACHE_TTL_MS: u64 = 20_000;
+
 /// Capability- and adapter-derived policy passed by `AgentRuntime` into `ExtensionsCoordinator`
 /// so extension snapshot projection never branches on provider names.
 #[derive(Clone, Debug)]
@@ -43,6 +48,7 @@ pub(crate) struct ExtensionProviderPolicy {
     pub(crate) provider_supports_external_mcp: bool,
     pub(crate) active_overrides_native_mcp: bool,
     pub(crate) native_override_providers: BTreeSet<String>,
+    pub(crate) config_roots: crate::extensions::ProviderConfigRoots,
 }
 
 /// Supplies live globally disabled user-level skill names owned by the host settings store.
@@ -61,25 +67,29 @@ impl DisabledUserSkillsProvider for NoopDisabledUserSkillsProvider {
     }
 }
 
+type DiscoveryCacheValue = (Instant, DiscoveredProjectRules, DiscoveredSkills);
+
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
 /// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
 pub(crate) struct ExtensionsCoordinator {
     pub(super) store: StoreHandle,
     pub(super) external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
     pub(super) external_mcp_prober: Arc<ExternalMcpProber>,
-    discovery_cache:
-        StdMutex<LruCache<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>>,
+    discovery_cache: StdMutex<LruCache<(String, String), DiscoveryCacheValue>>,
 }
 
 /// Discovers workspace `.mcp.json` declarations and provider native MCPs off-thread.
 async fn discover_workspace_mcp_bundle(
     exec_path: Option<PathBuf>,
     active_provider: Option<&str>,
+    config_roots: crate::extensions::ProviderConfigRoots,
 ) -> Result<(DiscoveredWorkspaceMcp, Vec<ProviderNativeMcpEntry>), RuntimeError> {
     let provider_owned = active_provider.map(str::to_string);
     tokio::task::spawn_blocking(move || {
-        let home = pamu_platform::paths::user_home_dir();
-        let native_mcps = discover_provider_native_mcps(home.as_deref(), provider_owned.as_deref());
+        let native_mcps = crate::extensions::discover_provider_native_mcps_with_roots(
+            &config_roots,
+            provider_owned.as_deref(),
+        );
         match exec_path {
             Some(path) => (discover_workspace_mcp_declarations(&path), native_mcps),
             None => (Default::default(), native_mcps),
@@ -103,16 +113,17 @@ fn collect_snapshot_mcp_servers(
     native_override_providers: &BTreeSet<String>,
 ) -> Vec<McpServerState> {
     let mut pamu_fingerprints: HashMap<String, String> = HashMap::new();
-    let user_server_names: BTreeSet<String> = user_configs
-        .iter()
-        .map(|cfg| cfg.name.to_ascii_lowercase())
-        .collect();
     let mut mcp_servers: Vec<McpServerState> = user_configs
         .into_iter()
         .map(|cfg| {
             pamu_fingerprints.insert(cfg.id.clone(), fingerprint_user_mcp_config(&cfg));
             project_user_mcp_state(&cfg, overrides)
         })
+        .collect();
+    let enabled_user_names: BTreeSet<String> = mcp_servers
+        .iter()
+        .filter(|state| state.enabled)
+        .map(|state| state.name.to_ascii_lowercase())
         .collect();
     for decl in &workspace_mcp.declarations {
         pamu_fingerprints.insert(
@@ -121,7 +132,7 @@ fn collect_snapshot_mcp_servers(
         );
     }
     let workspace_states =
-        project_workspace_mcp_states(&workspace_mcp.declarations, overrides, &user_server_names);
+        project_workspace_mcp_states(&workspace_mcp.declarations, overrides, &enabled_user_names);
     mcp_servers.extend(workspace_states);
     reconcile_conflict_states(
         &mut mcp_servers,
@@ -241,6 +252,7 @@ impl ExtensionsCoordinator {
                 resolved_root.as_ref().map(|r| r.workspace_id),
                 resolved_root.as_ref().map(|r| r.execution_path.clone()),
                 active_provider,
+                provider_policy.config_roots.clone(),
                 request.force_refresh,
             )
             .await?;
@@ -255,6 +267,7 @@ impl ExtensionsCoordinator {
         let (workspace_mcp, native_mcps) = discover_workspace_mcp_bundle(
             resolved_root.as_ref().map(|r| r.execution_path.clone()),
             active_provider,
+            provider_policy.config_roots,
         )
         .await?;
 
@@ -431,10 +444,10 @@ impl ExtensionsCoordinator {
     pub async fn prepare_native_mcp_import(
         &self,
         request: ImportNativeMcpServerRequest,
+        config_roots: crate::extensions::ProviderConfigRoots,
     ) -> Result<(CreateExternalMcpServerInput, Vec<String>), RuntimeError> {
         tokio::task::spawn_blocking(move || {
-            let home = pamu_platform::paths::user_home_dir();
-            resolve_native_mcp_import_input(home.as_deref(), &request)
+            resolve_native_mcp_import_input_with_roots(&config_roots, &request)
                 .map_err(RuntimeError::Extensions)
         })
         .await
@@ -452,31 +465,33 @@ impl ExtensionsCoordinator {
         workspace_id: Option<Uuid>,
         execution_path: Option<PathBuf>,
         active_provider: Option<&str>,
+        config_roots: crate::extensions::ProviderConfigRoots,
         force_refresh: bool,
     ) -> Result<(DiscoveredProjectRules, DiscoveredSkills), RuntimeError> {
+        let ttl = Duration::from_millis(EXTENSIONS_DISCOVERY_CACHE_TTL_MS);
         if !force_refresh
-            && let Some(cached) = self
+            && let Some((fetched_at, rules, skills)) = self
                 .discovery_cache
                 .lock()
                 .expect("lock poisoned")
                 .get(&cache_key)
                 .cloned()
+            && fetched_at.elapsed() < ttl
         {
-            return Ok(cached);
+            return Ok((rules, skills));
         }
         let provider_owned = active_provider.map(str::to_string);
         let computed = tokio::task::spawn_blocking(move || {
-            let home = pamu_platform::paths::user_home_dir();
-            let rules = discover_project_rules(
+            let rules = discover_project_rules_with_roots(
                 workspace_id,
                 execution_path.as_deref(),
                 provider_owned.as_deref(),
-                home.as_deref(),
+                &config_roots,
             );
-            let skills = discover_skills(
+            let skills = discover_skills_with_roots(
                 workspace_id,
                 execution_path.as_deref(),
-                home.as_deref(),
+                &config_roots,
                 &[],
                 provider_owned.as_deref(),
             );
@@ -489,10 +504,10 @@ impl ExtensionsCoordinator {
             ))
         })?;
 
-        self.discovery_cache
-            .lock()
-            .expect("lock poisoned")
-            .put(cache_key, computed.clone());
+        self.discovery_cache.lock().expect("lock poisoned").put(
+            cache_key,
+            (Instant::now(), computed.0.clone(), computed.1.clone()),
+        );
         Ok(computed)
     }
 }

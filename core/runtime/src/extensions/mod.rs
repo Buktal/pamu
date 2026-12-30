@@ -1,6 +1,7 @@
 //! Workspace extensions domain facade covering project rules, skills, workspace extension
 //! overrides, external MCP status/probe contracts, declaration digests, and resolver-backed scrubbing.
 
+mod config_roots;
 mod contracts;
 mod coordinator;
 mod diagnostics;
@@ -14,6 +15,7 @@ pub mod workspace_mcp;
 #[cfg(test)]
 mod tests;
 
+pub use config_roots::ProviderConfigRoots;
 pub use contracts::{
     ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
     GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
@@ -25,7 +27,7 @@ pub use contracts::{
     WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
 };
 pub use coordinator::DisabledUserSkillsProvider;
-pub use coordinator::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES;
+pub use coordinator::{EXTENSIONS_DISCOVERY_CACHE_TTL_MS, MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES};
 pub(crate) use coordinator::{
     ExtensionProviderPolicy, ExtensionsCoordinator, NoopDisabledUserSkillsProvider,
     apply_disabled_workspace_skills,
@@ -33,22 +35,27 @@ pub(crate) use coordinator::{
 pub use mcp_probe::{
     DiagnosticExternalMcpSnapshot, ExternalMcpProber,
     native_discovery::{
-        ProviderNativeMcpEntry, discover_provider_native_mcps, fingerprint_user_mcp_config,
+        ProviderNativeMcpEntry, discover_provider_native_mcps,
+        discover_provider_native_mcps_with_roots, fingerprint_user_mcp_config,
         fingerprint_workspace_mcp, reconcile_conflict_states,
     },
     native_import::{
         build_native_import_preview, build_native_mcp_import_input, is_safe_env_reference_value,
-        resolve_native_mcp_import_input,
+        resolve_native_mcp_import_input, resolve_native_mcp_import_input_with_roots,
     },
     probe::is_same_origin,
     stderr_ring::StderrRingBuffer,
 };
-pub use rules::{DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules};
+pub use rules::{
+    DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules,
+    discover_project_rules_with_roots,
+};
 pub use scrub::scrub_text_with_external_mcp_resolver;
 pub(crate) use session_mcp::PreparedSessionMcps;
 pub use skills::{
     DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, append_provider_native_skills_bounded,
-    discover_skills, resolve_verified_skill_path,
+    discover_skills, discover_skills_with_roots, resolve_verified_skill_path,
+    resolve_verified_skill_path_with_roots,
 };
 pub use workspace_mcp::{
     DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, discover_workspace_mcp_declarations,

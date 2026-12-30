@@ -53,10 +53,10 @@ pub struct DiscoveredSkills {
 }
 
 /// Descriptor for one standard skill root directory.
-struct SkillRootSpec {
-    relative_dir: &'static str,
-    source_label: &'static str,
-    recognized_by: &'static [&'static str],
+pub(super) struct SkillRootSpec {
+    pub(super) relative_dir: &'static str,
+    pub(super) source_label: &'static str,
+    pub(super) recognized_by: &'static [&'static str],
 }
 
 /// Built-in session/control slash commands excluded from provider-native skill entries.
@@ -66,7 +66,7 @@ const NON_SKILL_BUILTIN_COMMANDS: &[&str] = &[
 ];
 
 // Provider-specific roots precede shared fallback roots so per-provider overrides win within a scope.
-const WORKSPACE_SKILL_ROOTS: &[SkillRootSpec] = &[
+pub(super) const WORKSPACE_SKILL_ROOTS: &[SkillRootSpec] = &[
     SkillRootSpec {
         relative_dir: ".codex/skills",
         source_label: ".codex/skills",
@@ -105,7 +105,7 @@ const WORKSPACE_SKILL_ROOTS: &[SkillRootSpec] = &[
 ];
 
 // Provider-specific roots precede shared fallback roots so per-provider overrides win within user scope.
-const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
+pub(super) const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
     SkillRootSpec {
         relative_dir: ".codex/skills",
         source_label: "~/.codex/skills",
@@ -205,6 +205,41 @@ struct SkillRootScanContext<'a> {
     workspace_id: Option<Uuid>,
     scope: SkillScope,
     spec: &'a SkillRootSpec,
+    display_source_label: String,
+}
+
+/// Joins a slash-delimited relative directory onto `base`.
+pub(super) fn join_relative_dir(base: &Path, relative_dir: &str) -> PathBuf {
+    let mut joined = base.to_path_buf();
+    for seg in relative_dir.split('/') {
+        joined.push(seg);
+    }
+    joined
+}
+
+/// Resolves the effective user-global skill directory for `spec` from `roots` and optional canonical home.
+pub(super) fn effective_user_root_for_spec(
+    roots: &crate::extensions::ProviderConfigRoots,
+    canonical_home: Option<&Path>,
+    spec: &SkillRootSpec,
+) -> Option<PathBuf> {
+    match spec.relative_dir {
+        ".claude/skills" => roots.effective_claude_dir().map(|d| d.join("skills")),
+        ".codex/skills" => roots.effective_codex_dir().map(|d| d.join("skills")),
+        ".config/opencode/skills" => roots.effective_opencode_dir().map(|d| d.join("skills")),
+        ".pi/agent/skills" => roots.effective_pi_agent_dir().map(|d| d.join("skills")),
+        ".gemini/antigravity/skills" => roots
+            .antigravity_profile_dir
+            .as_ref()
+            .map(|d| d.join("skills"))
+            .or_else(|| canonical_home.map(|home| join_relative_dir(home, rel_fallback(spec)))),
+        rel => canonical_home.map(|home| join_relative_dir(home, rel)),
+    }
+}
+
+/// Returns the home-relative fallback path for `spec`.
+fn rel_fallback(spec: &SkillRootSpec) -> &str {
+    spec.relative_dir
 }
 
 /// Records the single `skills_truncated` warning diagnostic on `out` when truncation first occurs.
@@ -231,18 +266,37 @@ pub fn discover_skills(
     provider_native_commands: &[SlashCommandInfo],
     active_provider: Option<&str>,
 ) -> DiscoveredSkills {
+    let roots = crate::extensions::ProviderConfigRoots::from_home(home_dir);
+    discover_skills_with_roots(
+        workspace_id,
+        execution_root,
+        &roots,
+        provider_native_commands,
+        active_provider,
+    )
+}
+
+/// Discovers read-only skills using resolved per-instance `ProviderConfigRoots`.
+pub fn discover_skills_with_roots(
+    workspace_id: Option<Uuid>,
+    execution_root: Option<&Path>,
+    roots: &crate::extensions::ProviderConfigRoots,
+    provider_native_commands: &[SlashCommandInfo],
+    active_provider: Option<&str>,
+) -> DiscoveredSkills {
     let mut out = DiscoveredSkills::default();
     let mut ws_acc = SkillScopeAccumulator::new(MAX_WORKSPACE_SKILLS);
     scan_workspace_skill_roots(
         execution_root,
         workspace_id,
+        active_provider,
         &mut ws_acc,
         &mut out.diagnostics,
     );
 
     let remaining_budget = MAX_WORKSPACE_SKILLS.saturating_sub(ws_acc.skills.len());
     let mut user_acc = SkillScopeAccumulator::new(remaining_budget);
-    scan_user_skill_roots(home_dir, &mut user_acc, &mut out.diagnostics);
+    scan_user_skill_roots(roots, active_provider, &mut user_acc, &mut out.diagnostics);
 
     let mut ws_dedup = ws_acc.skills;
     let mut user_dedup = user_acc.skills;
@@ -283,10 +337,36 @@ pub fn append_provider_native_skills_bounded(
     }
 }
 
-/// Scans all workspace-level skill roots beneath `execution_root`.
+/// Orders skill root specs so roots recognized by `active_provider` are scanned first,
+/// preventing unrelated providers from exhausting the `MAX_WORKSPACE_SKILLS` cap.
+fn prioritized_skill_roots(
+    specs: &'static [SkillRootSpec],
+    active_provider: Option<&str>,
+) -> Vec<&'static SkillRootSpec> {
+    let active = active_provider.map(str::trim).filter(|p| !p.is_empty());
+    let mut prioritized = Vec::with_capacity(specs.len());
+    if let Some(provider) = active {
+        for spec in specs {
+            if spec.recognized_by.contains(&provider) {
+                prioritized.push(spec);
+            }
+        }
+        for spec in specs {
+            if !spec.recognized_by.contains(&provider) {
+                prioritized.push(spec);
+            }
+        }
+    } else {
+        prioritized.extend(specs.iter());
+    }
+    prioritized
+}
+
+/// Scans all workspace-level skill roots beneath `execution_root`, prioritizing `active_provider`.
 fn scan_workspace_skill_roots(
     execution_root: Option<&Path>,
     workspace_id: Option<Uuid>,
+    active_provider: Option<&str>,
     acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
@@ -315,60 +395,71 @@ fn scan_workspace_skill_roots(
         }
     };
     let mut seen_files = HashSet::new();
-    for spec in WORKSPACE_SKILL_ROOTS {
+    for spec in prioritized_skill_roots(WORKSPACE_SKILL_ROOTS, active_provider) {
         if acc.truncated {
             break;
         }
-        let mut root = canonical_exec.clone();
-        for seg in spec.relative_dir.split('/') {
-            root.push(seg);
-        }
+        let root = join_relative_dir(&canonical_exec, spec.relative_dir);
         let ctx = SkillRootScanContext {
             workspace_boundary: Some(&canonical_exec),
             workspace_id,
             scope: SkillScope::Workspace,
             spec,
+            display_source_label: spec.source_label.to_string(),
         };
         scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
     }
 }
 
-/// Scans all user-global skill roots beneath `home_dir`.
+/// Scans all user-global skill roots using resolved `ProviderConfigRoots` (honoring `*CONFIG_DIR`/
+/// `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`XDG_CONFIG_HOME`) and prioritizing `active_provider`.
 fn scan_user_skill_roots(
-    home_dir: Option<&Path>,
+    roots: &crate::extensions::ProviderConfigRoots,
+    active_provider: Option<&str>,
     acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
-    let Some(home) = home_dir else {
-        return;
-    };
-    let canonical_home = match resolve_local_canonical_path(home) {
-        Ok((path, _)) => path,
-        Err(LocalPathError::NetworkPath) => {
-            diagnostics.push(skill_diagnostic(
-                "symlink_escape",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(home.to_string_lossy().into_owned()),
-                "Blocked user-global skill discovery for network/UNC home directory",
-            ));
-            return;
-        }
-        Err(_) => home.to_path_buf(),
+    let canonical_home = match roots.home_dir.as_deref() {
+        Some(home) => match resolve_local_canonical_path(home) {
+            Ok((path, _)) => Some(path),
+            Err(LocalPathError::NetworkPath) => {
+                diagnostics.push(skill_diagnostic(
+                    "symlink_escape",
+                    ExtensionDiagnosticSeverity::Warning,
+                    Some(home.to_string_lossy().into_owned()),
+                    "Blocked user-global skill discovery for network/UNC home directory",
+                ));
+                return;
+            }
+            Err(_) => Some(home.to_path_buf()),
+        },
+        None => None,
     };
     let mut seen_files = HashSet::new();
-    for spec in USER_SKILL_ROOTS {
+    for spec in prioritized_skill_roots(USER_SKILL_ROOTS, active_provider) {
         if acc.truncated {
             break;
         }
-        let mut root = canonical_home.clone();
-        for seg in spec.relative_dir.split('/') {
-            root.push(seg);
-        }
+        let Some(root) = effective_user_root_for_spec(roots, canonical_home.as_deref(), spec)
+        else {
+            continue;
+        };
+        let is_home_default = canonical_home.as_ref().is_some_and(|home| {
+            root.strip_prefix(home)
+                .ok()
+                .is_some_and(|rel| rel.to_string_lossy().replace('\\', "/") == spec.relative_dir)
+        });
+        let display_source_label = if is_home_default {
+            spec.source_label.to_string()
+        } else {
+            root.to_string_lossy().replace('\\', "/")
+        };
         let ctx = SkillRootScanContext {
             workspace_boundary: None,
             workspace_id: None,
             scope: SkillScope::UserGlobal,
             spec,
+            display_source_label,
         };
         scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
     }
@@ -411,67 +502,6 @@ fn annotate_skill_shadowing(ws_dedup: &mut [SkillEntry], user_dedup: &mut [Skill
             entry.shadowed_by_workspace = true;
         }
     }
-}
-
-/// Resolves and canonicalizes a client-supplied skill path within allowlisted workspace or
-/// user-global `SKILL.md` roots matching `active_provider`.
-/// Workspace-relative paths follow local non-network symlinks/junctions while blocking traversal,
-/// `.git` paths, and network/UNC targets via `resolve_workspace_path_readonly`.
-pub fn resolve_verified_skill_path(
-    execution_root: Option<&Path>,
-    home_dir: Option<&Path>,
-    raw_path: &str,
-    active_provider: Option<&str>,
-) -> Option<PathBuf> {
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
-        return None;
-    }
-    let (is_user_global, base_dir, rel, allowed_specs) =
-        if let Some(user_rel) = trimmed.strip_prefix("~/") {
-            (true, home_dir?, user_rel, USER_SKILL_ROOTS)
-        } else {
-            (false, execution_root?, trimmed, WORKSPACE_SKILL_ROOTS)
-        };
-    if rel
-        .split('/')
-        .any(|part| part.is_empty() || part == "." || part == "..")
-    {
-        return None;
-    }
-    if !allowed_specs.iter().any(|spec| {
-        rel.strip_prefix(spec.relative_dir)
-            .is_some_and(|rest| rest.starts_with('/'))
-            && active_provider.is_none_or(|provider| {
-                spec.recognized_by.is_empty() || spec.recognized_by.contains(&provider)
-            })
-    }) {
-        return None;
-    }
-    if Path::new(rel).file_name() != Some(std::ffi::OsStr::new("SKILL.md")) {
-        return None;
-    }
-    let (canonical_base, _) = resolve_local_canonical_path(base_dir).ok()?;
-    let canonical_target = if is_user_global {
-        let (target, _) =
-            resolve_local_canonical_path_from_base(&canonical_base, Path::new(rel)).ok()?;
-        if !target.is_file() {
-            return None;
-        }
-        target
-    } else {
-        let resolved = crate::workspace_files::validate::resolve_workspace_path_readonly(
-            &canonical_base,
-            rel,
-            false,
-        )
-        .ok()?;
-        if !resolved.canonical_path.is_file() {
-            return None;
-        }
-        resolved.canonical_path
-    };
-    Some(canonical_target)
 }
 
 /// Appends provider-native skills not already shadowed for `active_provider`, returning whether any were omitted by the cap.
@@ -552,7 +582,7 @@ fn scan_skill_root(
         Err(err) => {
             diagnostics.push(local_path_error_diagnostic(
                 ExtensionDiagnosticDomain::Skill,
-                Some(ctx.spec.source_label.to_string()),
+                Some(ctx.display_source_label.clone()),
                 &err,
                 "skill_root_unreadable",
                 ExtensionDiagnosticSeverity::Error,
@@ -571,7 +601,7 @@ fn scan_skill_root(
             diagnostics.push(skill_diagnostic(
                 "skill_root_unreadable",
                 ExtensionDiagnosticSeverity::Error,
-                Some(ctx.spec.source_label.to_string()),
+                Some(ctx.display_source_label.clone()),
                 format!("Cannot read skill directory: {}", classify_io_err(&err)),
             ));
             return;
@@ -586,7 +616,7 @@ fn scan_skill_root(
                 diagnostics.push(skill_diagnostic(
                     "skill_root_unreadable",
                     ExtensionDiagnosticSeverity::Error,
-                    Some(ctx.spec.source_label.to_string()),
+                    Some(ctx.display_source_label.clone()),
                     format!("Error reading skill directory: {}", classify_io_err(&err)),
                 ));
             }
@@ -605,15 +635,7 @@ fn scan_skill_root(
             }
             continue;
         }
-        if let Some(entry) = load_skill_folder_entry(
-            &folder,
-            ctx.workspace_boundary,
-            ctx.workspace_id,
-            ctx.scope,
-            ctx.spec,
-            seen_files,
-            diagnostics,
-        ) {
+        if let Some(entry) = load_skill_folder_entry(&folder, ctx, seen_files, diagnostics) {
             acc.push(entry);
         }
     }
@@ -652,10 +674,7 @@ fn resolve_contained_skill_file(
 /// Validates and parses `<folder>/SKILL.md`, enforcing local non-network resolution and deduplication.
 fn load_skill_folder_entry(
     folder: &Path,
-    workspace_boundary: Option<&Path>,
-    workspace_id: Option<Uuid>,
-    scope: SkillScope,
-    spec: &SkillRootSpec,
+    ctx: &SkillRootScanContext<'_>,
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<SkillEntry> {
@@ -664,7 +683,7 @@ fn load_skill_folder_entry(
         .and_then(|n| n.to_str())
         .unwrap_or("skill")
         .to_string();
-    let display_rel = format!("{}/{}/SKILL.md", spec.source_label, folder_name);
+    let display_rel = format!("{}/{}/SKILL.md", ctx.display_source_label, folder_name);
     let canonical_file =
         resolve_contained_skill_file(folder, &display_rel, seen_files, diagnostics)?;
 
@@ -694,14 +713,14 @@ fn load_skill_folder_entry(
     };
 
     let (description, description_truncated) = truncate_skill_description(&parsed.description);
-    let relative_path = if scope == SkillScope::Workspace && workspace_boundary.is_some() {
+    let relative_path = if ctx.scope == SkillScope::Workspace && ctx.workspace_boundary.is_some() {
         Some(display_rel.clone())
     } else {
-        workspace_boundary
+        ctx.workspace_boundary
             .and_then(|boundary| canonical_file.strip_prefix(boundary).ok())
             .map(|rel| rel.to_string_lossy().replace('\\', "/"))
     };
-    let scope_prefix = match scope {
+    let scope_prefix = match ctx.scope {
         SkillScope::Workspace => "workspace",
         SkillScope::UserGlobal => "user",
         SkillScope::ProviderNative => "native",
@@ -711,17 +730,18 @@ fn load_skill_folder_entry(
         name: parsed.name,
         description,
         description_truncated,
-        scope,
-        source_label: spec.source_label.to_string(),
+        scope: ctx.scope,
+        source_label: ctx.display_source_label.clone(),
         display_path: Some(display_rel),
         relative_path,
-        workspace_id,
+        workspace_id: ctx.workspace_id,
         shadowed_by_workspace: false,
         shadows_user_global: false,
         disabled_in_workspace: false,
         user_invocable: parsed.user_invocable,
         user_invocation_only: parsed.user_invocation_only,
-        recognized_by: spec
+        recognized_by: ctx
+            .spec
             .recognized_by
             .iter()
             .map(|s| (*s).to_string())
