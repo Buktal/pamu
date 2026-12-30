@@ -494,6 +494,20 @@ export function handleToolUseSummary(
   });
 }
 
+// Extracts background agent launch metadata when an Agent/Task tool_result acknowledges async launch.
+function extractAsyncAgentLaunch(
+  toolUseResult: unknown,
+): { agentId?: string; description?: string } | null {
+  const rec = asRecord(toolUseResult);
+  if (!rec) return null;
+  if (rec.status !== "async_launched" && rec.isAsync !== true) return null;
+  return {
+    agentId: typeof rec.agentId === "string" ? rec.agentId : undefined,
+    description:
+      typeof rec.description === "string" ? rec.description : undefined,
+  };
+}
+
 // Translates top-level user `tool_result` blocks into `toolCallCompleted` events.
 export function handleUserMessage(
   ctx: StructuredMessageContext,
@@ -539,6 +553,18 @@ export function handleUserMessage(
       resultText: text,
       toolUseResult: singleToolUseResult ?? null,
     });
+    const asyncLaunch = !isError
+      ? extractAsyncAgentLaunch(singleToolUseResult)
+      : null;
+    if (asyncLaunch) {
+      ctx.subagents.markAgentBackgrounded(
+        turn,
+        callId,
+        asyncLaunch.agentId,
+        asyncLaunch.description,
+      );
+      continue;
+    }
     const summaryText = isError
       ? text || "Tool call failed"
       : text || formatPayload(singleToolUseResult) || "";

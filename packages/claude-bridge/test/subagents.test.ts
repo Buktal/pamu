@@ -980,4 +980,148 @@ describe("ClaudeSubagentTracker", () => {
     );
     expect(outputDeltas).toHaveLength(1);
   });
+
+  test("keeps background subagent running across async_launched tool_result until task_notification", () => {
+    const { tracker, events } = createTestTracker();
+    const turn = createTurn("turn-bg-1");
+    tracker.registerAgentToolCall(turn, "tool-bg-1", "Agent", {
+      subagent_type: "Explore",
+      description: "Scan backend routes",
+      prompt: "Inspect routes",
+      run_in_background: true,
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "bg-task-1",
+      tool_use_id: "tool-bg-1",
+      task_type: "local_agent",
+      subagent_type: "Explore",
+      is_backgrounded: true,
+      description: "Scan backend routes",
+      uuid: "u-bg-1",
+      session_id: "sess-bg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // Parallel tool_result without tool_use_result must not prematurely complete a background subagent.
+    tracker.completeAgentToolCall(
+      turn,
+      "tool-bg-1",
+      false,
+      "Async agent launched successfully.",
+    );
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+    const lifecyclesBeforeNotification = events.filter(
+      (ev) => ev.type === "subagentLifecycle",
+    );
+    expect(lifecyclesBeforeNotification.at(-1)?.update.status).toBe("running");
+    expect(lifecyclesBeforeNotification.at(-1)?.update.canCancel).toBe(true);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "bg-task-1",
+      tool_use_id: "tool-bg-1",
+      status: "completed",
+      output_file: "",
+      summary: "Found 5 routes",
+      uuid: "u-bg-2",
+      session_id: "sess-bg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+    const lifecyclesAfterNotification = events.filter(
+      (ev) => ev.type === "subagentLifecycle",
+    );
+    expect(lifecyclesAfterNotification.at(-1)?.update.status).toBe("completed");
+    expect(lifecyclesAfterNotification.at(-1)?.update.canCancel).toBe(false);
+  });
+
+  test("tracks background_tasks_changed level semantics and excludes local_bash and ambient tasks", () => {
+    const { tracker } = createTestTracker();
+    const turn = createTurn("turn-bg-level");
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        {
+          task_id: "bash-dev-server",
+          task_type: "local_bash",
+          description: "Run dev server",
+        },
+        {
+          task_id: "ambient-watcher",
+          task_type: "local_agent",
+          description: "Ambient observer",
+          ambient: true,
+        },
+      ],
+      uuid: "u-lvl-1",
+      session_id: "sess-lvl",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        {
+          task_id: "agent-bg-9",
+          task_type: "local_agent",
+          subagent_type: "Explore",
+          description: "Explore codebase",
+        },
+      ],
+      uuid: "u-lvl-2",
+      session_id: "sess-lvl",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // Dropping from background_tasks_changed clears stale background tracking even without task_notification.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [],
+      uuid: "u-lvl-3",
+      session_id: "sess-lvl",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+  });
+
+  test("marks foreground subagent as backgrounded on task_updated patch.is_backgrounded", () => {
+    const { tracker } = createTestTracker();
+    const turn = createTurn("turn-bg-patch");
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "fg-to-bg-1",
+      tool_use_id: "tool-fg-1",
+      task_type: "local_agent",
+      is_backgrounded: false,
+      description: "Foreground task",
+      uuid: "u-fg-1",
+      session_id: "sess-fg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "fg-to-bg-1",
+      patch: { is_backgrounded: true },
+      uuid: "u-fg-2",
+      session_id: "sess-fg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "fg-to-bg-1",
+      patch: { status: "completed" },
+      uuid: "u-fg-3",
+      session_id: "sess-fg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+  });
 });
