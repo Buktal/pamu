@@ -1071,3 +1071,26 @@ fn derive_repo_dir_name_handles_non_ascii_leaf_names_without_panicking() {
         "我的仓库"
     );
 }
+
+/// Verifies `detect_initialized_submodules` returns `false` without spawning `git ls-files`
+/// when neither `<admin_dir>/modules` nor `.gitmodules` exists, and returns `true` when
+/// `<admin_dir>/modules` is present.
+#[test]
+fn detect_initialized_submodules_skips_git_when_gitmodules_absent() {
+    use super::git_ops::detect_initialized_submodules;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let wt_root = tmp.path().join("wt");
+    let admin_dir = tmp.path().join("admin");
+    fs::create_dir_all(&wt_root).unwrap();
+    fs::create_dir_all(&admin_dir).unwrap();
+
+    // With Git disabled, if `detect_initialized_submodules` tried to spawn `git ls-files` it would
+    // fail; here it must short-circuit to `false` immediately because `.gitmodules` is absent.
+    let cli = crate::git::cli::GitCli::new(crate::GitBinaryPolicy::Disabled);
+    assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
+
+    // Presence of `<admin_dir>/modules` short-circuits to `true` without spawning Git.
+    fs::create_dir_all(admin_dir.join("modules")).unwrap();
+    assert!(detect_initialized_submodules(&cli, &wt_root, &admin_dir));
+}

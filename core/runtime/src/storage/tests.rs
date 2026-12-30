@@ -4329,3 +4329,73 @@ async fn advance_thread_seq_coalesced_survives_cancellation() {
     assert_eq!(stored_seq, 9);
     handle.release_handles().await.unwrap();
 }
+
+/// Verifies `list_worktree_threads_for_workspace` returns only worktree-bound threads for the
+/// requested workspace, ordered by `updated_at DESC, id DESC`, projecting only lightweight fields.
+#[test]
+fn list_worktree_threads_for_workspace_projects_and_orders_scoped_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("wt-batch.sqlite3")).unwrap();
+
+    let ws1_dir = dir.path().join("repo-1");
+    let ws2_dir = dir.path().join("repo-2");
+    let wt_a_dir = dir.path().join("wt-a");
+    let wt_b_dir = dir.path().join("wt-b");
+    std::fs::create_dir_all(&ws1_dir).unwrap();
+    std::fs::create_dir_all(&ws2_dir).unwrap();
+    std::fs::create_dir_all(&wt_a_dir).unwrap();
+    std::fs::create_dir_all(&wt_b_dir).unwrap();
+
+    let ws1 = canonicalize_local_workspace(&ws1_dir).unwrap();
+    let ws2 = canonicalize_local_workspace(&ws2_dir).unwrap();
+    let stored_ws1 = store.upsert_workspace(&ws1, 100).unwrap();
+    let _stored_ws2 = store.upsert_workspace(&ws2, 100).unwrap();
+
+    let mut main_thread = sample_thread(ws1.path.clone(), "claude");
+    main_thread.title = Some("Main workspace thread".into());
+    store
+        .insert_thread_with_workspace(Some(&ws1), &mut main_thread, 500)
+        .unwrap();
+
+    let mut wt_a_older = sample_thread(ws1.path.clone(), "claude");
+    wt_a_older.worktree_path = Some(wt_a_dir.clone());
+    wt_a_older.worktree_branch = Some("pamu/aaaa1111".into());
+    wt_a_older.title = Some("Older WT thread".into());
+    wt_a_older.updated_at = 200;
+    store
+        .insert_thread_with_workspace(Some(&ws1), &mut wt_a_older, 200)
+        .unwrap();
+    store.archive_thread(wt_a_older.id, 250, 1).unwrap();
+
+    let mut wt_a_newer = sample_thread(ws1.path.clone(), "claude");
+    wt_a_newer.worktree_path = Some(wt_a_dir.clone());
+    wt_a_newer.worktree_branch = Some("pamu/aaaa1111".into());
+    wt_a_newer.title = Some("Newer WT thread".into());
+    wt_a_newer.updated_at = 400;
+    store
+        .insert_thread_with_workspace(Some(&ws1), &mut wt_a_newer, 400)
+        .unwrap();
+
+    let mut wt_b_other_ws = sample_thread(ws2.path.clone(), "claude");
+    wt_b_other_ws.worktree_path = Some(wt_b_dir.clone());
+    wt_b_other_ws.worktree_branch = Some("pamu/bbbb2222".into());
+    wt_b_other_ws.title = Some("Other workspace WT thread".into());
+    wt_b_other_ws.updated_at = 900;
+    store
+        .insert_thread_with_workspace(Some(&ws2), &mut wt_b_other_ws, 900)
+        .unwrap();
+
+    let rows = store
+        .list_worktree_threads_for_workspace(stored_ws1.id)
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, wt_a_newer.id);
+    assert_eq!(rows[0].title.as_deref(), Some("Newer WT thread"));
+    assert_eq!(rows[0].archived_at, None);
+    assert_eq!(rows[0].updated_at, 400);
+    assert_eq!(rows[1].id, wt_a_older.id);
+    assert_eq!(rows[1].title.as_deref(), Some("Older WT thread"));
+    assert_eq!(rows[1].archived_at, Some(250));
+    assert_eq!(rows[1].updated_at, 200);
+    assert_eq!(rows[0].worktree_identity_key, rows[1].worktree_identity_key);
+}

@@ -378,6 +378,7 @@ impl ManagedWorktreeService {
                 prunable_reason: None,
                 has_submodules: false,
                 dirty: Some(dirty),
+                probe_pending: false,
                 threads: Vec::new(),
                 active_operation_id: None,
                 terminal_count: 0,

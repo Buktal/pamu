@@ -10,6 +10,7 @@ import type {
   ManagedWorktreeListResult,
   RemoveManagedWorktreeResult,
   WorktreeDirtySummary,
+  WorktreeProbeUpdate,
   WorktreeRemovalBlocker,
 } from "@pamu/contracts";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
@@ -27,6 +28,7 @@ import {
   THREADS_QUERY_KEY,
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspace/workspaceCommands";
+import { applyWorktreeProbeUpdate } from "@/features/workspace/worktreeShared";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
@@ -47,6 +49,7 @@ export interface RemoveWorktreeConfirmState {
   locked: boolean;
   lockReason: string | null;
   hasSubmodules: boolean;
+  probePending: boolean;
   serverRequiresForce: boolean;
   forceConfirmed: boolean;
   deleteMergedBranch: boolean;
@@ -159,11 +162,40 @@ function createConfirmTarget(
     locked: worktree.locked,
     lockReason: worktree.lockReason,
     hasSubmodules: worktree.hasSubmodules,
+    probePending: worktree.probePending,
     serverRequiresForce: false,
     forceConfirmed: false,
     deleteMergedBranch: false,
     blockers: [],
     errorMessage: null,
+  };
+}
+
+// Applies one live probe update to both the listed worktree rows and any open confirm modal for that path.
+function applyProbeUpdateToDialogState(
+  state: ManagedWorktreesDialogState,
+  update: WorktreeProbeUpdate,
+): Partial<ManagedWorktreesDialogState> {
+  if (!state.list) return {};
+  const nextWorktrees = applyWorktreeProbeUpdate(state.list.worktrees, update);
+  const nextConfirm =
+    state.confirmTarget && state.confirmTarget.worktree.path === update.path
+      ? {
+          ...state.confirmTarget,
+          worktree: {
+            ...state.confirmTarget.worktree,
+            dirty: update.dirty,
+            hasSubmodules: update.hasSubmodules,
+            probePending: false,
+          },
+          dirty: update.dirty,
+          hasSubmodules: update.hasSubmodules,
+          probePending: false,
+        }
+      : state.confirmTarget;
+  return {
+    list: { ...state.list, worktrees: nextWorktrees },
+    confirmTarget: nextConfirm,
   };
 }
 
@@ -183,6 +215,7 @@ async function executeConfirmRemove(
     dirty: target.dirty,
     locked: target.locked,
     hasSubmodules: target.hasSubmodules,
+    probePending: target.probePending,
     serverRequiresForce: target.serverRequiresForce,
   });
   if (needsForce && !target.forceConfirmed) return false;
@@ -311,6 +344,7 @@ async function settleRemoveResult(
               locked: result.locked,
               lockReason: result.lockReason,
               hasSubmodules: result.hasSubmodules,
+              probePending: false,
               serverRequiresForce: true,
               forceConfirmed: false,
               blockers: [],
@@ -396,12 +430,68 @@ async function executePruneWorktree(
   }
 }
 
+// Fetches the latest live managed worktree listing, applying async probe updates with stale-sequence guards.
+async function executeReloadWorktrees(
+  get: () => ManagedWorktreesDialogState,
+  set: StoreApi<ManagedWorktreesDialogState>["setState"],
+  nextListSeq: () => number,
+  getListSeq: () => number,
+): Promise<void> {
+  const workspaceId = get().workspaceId;
+  if (!workspaceId) return;
+  const seq = nextListSeq();
+  let metadataSettled = false;
+  const bufferedProbes = new Map<string, WorktreeProbeUpdate>();
+  set({ loading: true, loadError: null });
+  try {
+    const result = await listManagedWorktrees(workspaceId, {
+      requestSeq: seq,
+      onProbeUpdate: (update) => {
+        if (
+          seq !== getListSeq() ||
+          update.requestSeq !== seq ||
+          update.workspaceId !== workspaceId ||
+          !get().open
+        ) {
+          return;
+        }
+        if (!metadataSettled) {
+          bufferedProbes.set(update.path, update);
+          return;
+        }
+        set((prev) => applyProbeUpdateToDialogState(prev, update));
+      },
+    });
+    if (seq !== getListSeq()) return;
+    metadataSettled = true;
+    let worktrees = result.worktrees;
+    for (const update of bufferedProbes.values()) {
+      worktrees = applyWorktreeProbeUpdate(worktrees, update);
+    }
+    bufferedProbes.clear();
+    set({
+      list: { ...result, worktrees },
+      loading: false,
+      loadError: null,
+    });
+  } catch (error) {
+    if (seq !== getListSeq()) return;
+    set({
+      loading: false,
+      loadError:
+        extractErrorMessage(error) ?? i18n.t("worktreeManage.loadFailed"),
+    });
+  }
+}
+
 // Creates an isolated Managed Worktrees dialog store backed by the shared desktop transport facade.
 export function createManagedWorktreesDialogStore(): UseBoundStore<
   StoreApi<ManagedWorktreesDialogState>
 > {
   let listSeq = 0;
   let sessionGen = 0;
+  const nextListSeq = () => ++listSeq;
+  const getListSeq = () => listSeq;
   const getSessionGen = () => sessionGen;
 
   return create<ManagedWorktreesDialogState>((set, get) => ({
@@ -429,25 +519,8 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
       set(createIdleDialogSlice());
     },
 
-    // Fetches the latest live managed worktree listing, dropping stale out-of-order responses.
-    reload: async () => {
-      const workspaceId = get().workspaceId;
-      if (!workspaceId) return;
-      const seq = ++listSeq;
-      set({ loading: true, loadError: null });
-      try {
-        const result = await listManagedWorktrees(workspaceId);
-        if (seq !== listSeq) return;
-        set({ list: result, loading: false, loadError: null });
-      } catch (error) {
-        if (seq !== listSeq) return;
-        set({
-          loading: false,
-          loadError:
-            extractErrorMessage(error) ?? i18n.t("worktreeManage.loadFailed"),
-        });
-      }
-    },
+    // Fetches the latest live managed worktree listing, applying async probe updates with stale-sequence guards.
+    reload: () => executeReloadWorktrees(get, set, nextListSeq, getListSeq),
 
     // Stages one managed worktree for confirmation inside the safe removal modal.
     requestRemove: (worktree) => {

@@ -88,6 +88,11 @@ function ForceConfirmationSection({
         {target.hasSubmodules && (
           <p>{t("worktreeManage.confirm.submodulesNotice")}</p>
         )}
+        {target.probePending && (
+          <p data-testid="remove-worktree-probe-pending-notice">
+            {t("worktreeManage.confirm.probePendingNotice")}
+          </p>
+        )}
       </div>
 
       <div className="mt-2 flex items-start gap-2.5 rounded-lg border border-border-subtle bg-background px-3 py-2 text-foreground">
@@ -314,6 +319,7 @@ export function RemoveWorktreeConfirmDialogBody({
     dirty: target.dirty,
     locked: target.locked,
     hasSubmodules: target.hasSubmodules,
+    probePending: target.probePending,
     serverRequiresForce: target.serverRequiresForce,
   });
   const confirmDisabled = removing || (needsForce && !target.forceConfirmed);
@@ -363,6 +369,7 @@ export function RemoveWorktreeConfirmDialog({
         dirty: target.dirty,
         locked: target.locked,
         hasSubmodules: target.hasSubmodules,
+        probePending: target.probePending,
         serverRequiresForce: target.serverRequiresForce,
       })
     : false;

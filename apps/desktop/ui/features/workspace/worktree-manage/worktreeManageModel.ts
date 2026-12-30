@@ -21,6 +21,7 @@ export interface ForceConfirmationInput {
   dirty: WorktreeDirtySummary | null;
   locked: boolean;
   hasSubmodules: boolean;
+  probePending?: boolean;
   serverRequiresForce?: boolean;
 }
 
@@ -61,6 +62,7 @@ export function requiresWorktreeForceConfirmation(
     input.dirty?.isDirty ||
       input.locked ||
       input.hasSubmodules ||
+      input.probePending ||
       input.health === "crash_leftover" ||
       input.serverRequiresForce,
   );

@@ -4,10 +4,12 @@
  */
 import type {
   ManagedWorktreeInfo,
+  WorktreeProbeUpdate,
   WorktreeStartRefsResult,
 } from "@pamu/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listManagedWorktrees, listWorktreeStartRefs } from "@/agent/client";
+import { applyWorktreeProbeUpdate } from "@/features/workspace/worktreeShared";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { filterReusableWorktrees } from "./worktreeCreationModel";
 
@@ -31,6 +33,7 @@ export function useHomeWorktreeOptions(
   >([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
+  const requestSeqRef = useRef(0);
   const retry = useCallback(() => {
     setReloadSeq((n) => n + 1);
   }, []);
@@ -38,6 +41,7 @@ export function useHomeWorktreeOptions(
   // Resets cached branches and worktrees immediately when switching workspaces or disabling Worktree mode.
   useEffect(() => {
     void reloadSeq;
+    const requestSeq = ++requestSeqRef.current;
     setStartRefs(null);
     setReusableWorktrees([]);
     setLoadError(null);
@@ -46,20 +50,45 @@ export function useHomeWorktreeOptions(
       return;
     }
     let disposed = false;
+    let listSettled = false;
+    const bufferedProbes = new Map<string, WorktreeProbeUpdate>();
     setLoading(true);
     void Promise.allSettled([
       listWorktreeStartRefs(workspaceId),
-      listManagedWorktrees(workspaceId),
+      listManagedWorktrees(workspaceId, {
+        requestSeq,
+        onProbeUpdate: (update) => {
+          if (
+            disposed ||
+            update.requestSeq !== requestSeq ||
+            update.workspaceId !== workspaceId
+          ) {
+            return;
+          }
+          if (!listSettled) {
+            bufferedProbes.set(update.path, update);
+            return;
+          }
+          setReusableWorktrees((prev) =>
+            applyWorktreeProbeUpdate(prev, update),
+          );
+        },
+      }),
     ]).then(([refsOutcome, listOutcome]) => {
-      if (disposed) return;
+      if (disposed || requestSeq !== requestSeqRef.current) return;
+      listSettled = true;
       setStartRefs(
         refsOutcome.status === "fulfilled" ? refsOutcome.value : null,
       );
-      setReusableWorktrees(
+      let nextReusable =
         listOutcome.status === "fulfilled"
           ? filterReusableWorktrees(listOutcome.value.worktrees)
-          : [],
-      );
+          : [];
+      for (const update of bufferedProbes.values()) {
+        nextReusable = applyWorktreeProbeUpdate(nextReusable, update);
+      }
+      bufferedProbes.clear();
+      setReusableWorktrees(nextReusable);
       const firstError =
         refsOutcome.status === "rejected"
           ? refsOutcome.reason
@@ -76,6 +105,7 @@ export function useHomeWorktreeOptions(
     });
     return () => {
       disposed = true;
+      requestSeqRef.current += 1;
     };
   }, [enabled, reloadSeq, workspaceId]);
 

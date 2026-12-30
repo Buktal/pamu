@@ -94,6 +94,16 @@ function WorktreeStatusBadges({ worktree }: { worktree: ManagedWorktreeInfo }) {
           {t("worktreeManage.badgeMissing")}
         </StatusBadge>
       )}
+      {worktree.probePending && (
+        <StatusBadge
+          tone="neutral"
+          data-testid="worktree-badge-probe-pending"
+          className="gap-1"
+        >
+          <AppSpinner className="size-3" />
+          <span>{t("worktreeManage.badgeCheckingStatus")}</span>
+        </StatusBadge>
+      )}
       {dirty?.isDirty && (
         <StatusBadge
           tone="warning"

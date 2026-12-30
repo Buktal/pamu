@@ -338,9 +338,12 @@ export const commands = {
 	/** Lists all non-deleted local threads linked to the specified pull request for one-click navigation. */
 	agentPrListLinkedThreads: (request: PullRequestLinkedThreadsRequest, options?: InvokeOptions) =>
 		typedError<PullRequestLinkedThread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_linked_threads", { request }, options)),
-	/** Lists all Pamu-managed worktrees for `workspace_id` reconciled against live Git metadata and threads. */
-	agentListManagedWorktrees: (workspaceId: string, options?: InvokeOptions) =>
-		typedError<ManagedWorktreeListResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_managed_worktrees", { workspaceId }, options)),
+	/**
+	 * Lists all Pamu-managed worktrees for `workspace_id` in two phases: returns fast metadata immediately
+	 * and streams bounded-parallel dirty/submodule probe updates keyed by `request_seq` over `on_probe`.
+	 */
+	agentListManagedWorktrees: (workspaceId: string, requestSeq: number, onProbe: Channel<WorktreeProbeUpdate>, options?: InvokeOptions) =>
+		typedError<ManagedWorktreeListResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_managed_worktrees", { workspaceId, requestSeq, onProbe }, options)),
 	/** Lists local branches, remote-tracking branches, and current HEAD available as start refs without fetching. */
 	agentListWorktreeStartRefs: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<WorktreeStartRefsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_worktree_start_refs", { workspaceId }, options)),
@@ -1937,6 +1940,7 @@ export type ManagedWorktreeInfo = {
 	prunableReason: string | null,
 	hasSubmodules: boolean,
 	dirty: WorktreeDirtySummary | null,
+	probePending: boolean,
 	threads: ManagedWorktreeThreadRef[],
 	activeOperationId: string | null,
 	terminalCount: number,
@@ -3981,6 +3985,15 @@ export type WorktreeDirtySummary = {
 	untrackedCount: number,
 	totalCount: number,
 	isDirty: boolean,
+};
+
+/**  Asynchronous dirty and submodule probe result streamed for one verified managed worktree. */
+export type WorktreeProbeUpdate = {
+	workspaceId: string,
+	requestSeq: number,
+	path: string,
+	dirty: WorktreeDirtySummary | null,
+	hasSubmodules: boolean,
 };
 
 /**  Structured occupancy summary describing one category of active resource blocking worktree removal. */

@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError, model::Thread, support::now_epoch_millis, workspace::normalize_identity_key,
+    worktrees::ManagedWorktreeThreadRef,
 };
 
 use crate::runtime::AgentRuntime;
@@ -331,6 +332,31 @@ impl AgentRuntime {
                 .push("active checkpoint restore".to_string());
         }
         blockers
+    }
+
+    /// Lists compact thread references grouped by `worktree_identity_key` for `workspace_id` in one query.
+    pub(crate) async fn list_worktree_thread_refs_for_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<HashMap<String, Vec<ManagedWorktreeThreadRef>>, RuntimeError> {
+        let rows = self
+            .inner
+            .store
+            .read(move |store| store.list_worktree_threads_for_workspace(workspace_id))
+            .await?;
+        let mut grouped: HashMap<String, Vec<ManagedWorktreeThreadRef>> = HashMap::new();
+        for row in rows {
+            grouped
+                .entry(row.worktree_identity_key)
+                .or_default()
+                .push(ManagedWorktreeThreadRef {
+                    thread_id: row.id,
+                    title: row.title,
+                    archived: row.archived_at.is_some(),
+                    updated_at: row.updated_at,
+                });
+        }
+        Ok(grouped)
     }
 
     /// Finds all persisted threads (active and archived) bound to `worktree_path`.

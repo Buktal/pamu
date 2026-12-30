@@ -18,6 +18,16 @@ use crate::{
 
 use super::lifecycle::MAX_THREAD_TITLE_CHARS;
 
+/// Compact thread projection for workspace-scoped managed worktree listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkspaceWorktreeThreadRow {
+    pub id: Uuid,
+    pub worktree_identity_key: String,
+    pub title: Option<String>,
+    pub archived_at: Option<i64>,
+    pub updated_at: i64,
+}
+
 /// Shared SQL projection selecting all `Thread` columns from `threads t`.
 pub(crate) const THREAD_SELECT: &str = "\
 SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_branch,
@@ -178,6 +188,31 @@ impl Store {
         crate::storage::search::upsert_title_index(&tx, thread.id, normalized_title.as_deref())?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Lists compact thread metadata for all active and archived threads bound to any worktree
+    /// in `workspace_id`, ordered by `updated_at DESC, id DESC` via `idx_threads_workspace_updated`.
+    pub fn list_worktree_threads_for_workspace(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<WorkspaceWorktreeThreadRow>, RuntimeError> {
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT id, worktree_identity_key, title, archived_at, updated_at
+               FROM threads
+              WHERE workspace_id = ?1 AND worktree_identity_key IS NOT NULL
+              ORDER BY updated_at DESC, id DESC",
+        )?;
+        Ok(stmt
+            .query_map(params![workspace_id], |row| {
+                Ok(WorkspaceWorktreeThreadRow {
+                    id: row.get(0)?,
+                    worktree_identity_key: row.get(1)?,
+                    title: row.get(2)?,
+                    archived_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Finds all threads (active and archived) whose indexed `worktree_identity_key` matches `worktree_path`.
