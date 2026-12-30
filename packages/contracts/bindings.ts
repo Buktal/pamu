@@ -23,6 +23,12 @@ export const commands = {
 	/** Confirms exit from the confirmation dialog and starts bounded 15-second shutdown. */
 	shellConfirmExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", undefined, options)),
+	/** Acknowledges that the frontend rendered the exit confirmation prompt. */
+	shellAckExitPrompt: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_exit_prompt", undefined, options)),
+	/** Acknowledges that pending frontend composer drafts finished flushing before shutdown. */
+	shellAckDraftsFlushed: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_drafts_flushed", undefined, options)),
 	/**
 	 * Returns startup recovery metadata combining reconciled interrupted turns and any unclean
 	 * previous host exit detected from a leftover `RunMarker`.
@@ -104,7 +110,7 @@ export const commands = {
 	/** Navigates or creates the child WebView for `tab_id` and returns the normalized URL. */
 	shellBrowserNavigate: (tabId: string, url: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_navigate", { tabId, url, bounds }, options)),
-	/** Synchronizes logical position, size, and visibility for a right-pane child WebView. */
+	/** Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView. */
 	shellBrowserSyncBounds: (tabId: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_sync_bounds", { tabId, bounds }, options)),
 	/** Reloads the current page inside the browser preview child WebView for `tab_id`. */
@@ -284,12 +290,12 @@ export const commands = {
 	/** Pops the latest Git stash entry onto the working tree and returns refreshed status. */
 	agentGitStashPop: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitStatusSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_stash_pop", { workspaceId, worktreePath }, options)),
-	/** Fetches remote refs with `--prune` and returns refreshed status. */
-	agentGitFetch: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
-		typedError<GitStatusSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_fetch", { workspaceId, worktreePath }, options)),
-	/** Fast-forward pulls the current branch (`git pull --ff-only`) and returns refreshed status. */
-	agentGitPull: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
-		typedError<GitStatusSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_pull", { workspaceId, worktreePath }, options)),
+	/** Fetches remote refs with `--prune` lock-free and returns refreshed full status. */
+	agentGitFetch: (request: GitRemoteFetchRequest, options?: InvokeOptions) =>
+		typedError<GitRemoteSyncResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_fetch", { request }, options)),
+	/** Runs a two-phase cancellable `git pull` and returns structured outcome and refreshed status. */
+	agentGitPull: (request: GitRemotePullRequest, options?: InvokeOptions) =>
+		typedError<GitRemoteSyncResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_pull", { request }, options)),
 	/** Commits local repository changes honoring `includeUnstaged` vs `stagedOnly` subset isolation. */
 	agentGitCommit: (request: GitCommitRequest, options?: InvokeOptions) =>
 		typedError<GitCommitResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_commit", { request }, options)),
@@ -314,6 +320,9 @@ export const commands = {
 	/** Cancels an in-flight controlled Git branch push and reclaims its subprocess tree. */
 	agentGitCancelPush: (operationId: string, options?: InvokeOptions) =>
 		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_push", { operationId }, options)),
+	/** Cancels an in-flight controlled Git fetch or pull and reclaims its subprocess tree. */
+	agentGitCancelRemoteSync: (operationId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_remote_sync", { operationId }, options)),
 	/** Returns the current branch's pull-request status, review decision, and deduplicated CI checks. */
 	agentPrGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
 		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_branch_status", { request }, options)),
@@ -350,6 +359,12 @@ export const commands = {
 	/** Rebuilds a missing managed worktree for `thread_id` from its preserved local branch and restores writability. */
 	agentRebuildThreadWorktree: (threadId: string, options?: InvokeOptions) =>
 		typedError<RebuildThreadWorktreeResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_rebuild_thread_worktree", { threadId }, options)),
+	/** Spawns a dedicated Setup PTY executing the verified worktree's `.pamu/worktree-setup.json` script. */
+	agentStartWorktreeSetup: (request: StartWorktreeSetupRequest, options?: InvokeOptions) =>
+		typedError<WorktreeSetupStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_start_worktree_setup", { request }, options)),
+	/** Awaits settlement of a Setup PTY session and returns its authoritative OS exit code and cancel flag. */
+	agentWaitWorktreeSetup: (terminalId: string, options?: InvokeOptions) =>
+		typedError<WorktreeSetupWaitResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_wait_worktree_setup", { terminalId }, options)),
 	/** Returns a bounded unified diff (<= 8 MiB) for one turn's checkpoint or restore impact preview. */
 	agentGetCheckpointDiff: (request: CheckpointDiffRequest, options?: InvokeOptions) =>
 		typedError<CheckpointDiffResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_checkpoint_diff", { request }, options)),
@@ -439,7 +454,7 @@ export const commands = {
 	 * and existing managed worktree strategies) and provider instance.
 	 */
 	agentCreateThread: (input: CreateThreadInput, options?: InvokeOptions) =>
-		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_create_thread", { input }, options)),
+		typedError<CreateThreadResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_create_thread", { input }, options)),
 	/** Updates a thread's persisted permission mode, model, and/or reasoning effort (`apply_on_next_turn`). */
 	agentSetThreadExecutionSettings: (threadId: string, patch: ThreadExecutionSettingsPatch, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_thread_execution_settings", { threadId, patch }, options)),
@@ -524,6 +539,27 @@ export const commands = {
 	/** Cancels an active thread stream subscription by `subscription_id`. */
 	agentUnsubscribe: (subscriptionId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_unsubscribe", { subscriptionId }, options)),
+	/** Appends one follow-up item to `thread_id`'s SQLite-backed queue (claiming staged attachments). */
+	agentEnqueueThreadFollowup: (threadId: string, input: EnqueueThreadFollowupInput, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_enqueue_thread_followup", { threadId, input }, options)),
+	/** Replaces one queued follow-up item's payload in place without changing queue order. */
+	agentUpdateThreadFollowup: (threadId: string, itemId: string, input: UpdateThreadFollowupInput, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_update_thread_followup", { threadId, itemId, input }, options)),
+	/** Removes one queued follow-up item and cleans up its claimed attachments. */
+	agentRemoveThreadFollowup: (threadId: string, itemId: string, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_remove_thread_followup", { threadId, itemId }, options)),
+	/** Moves one queued follow-up item one slot up or down inside `thread_id`'s queue. */
+	agentReorderThreadFollowup: (threadId: string, itemId: string, direction: FollowupReorderDirection, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_reorder_thread_followup", { threadId, itemId, direction }, options)),
+	/** Clears pause/edit state and promotes `item_id` immediately (interrupting any active turn). */
+	agentPromoteThreadFollowup: (threadId: string, itemId: string, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_promote_thread_followup", { threadId, itemId }, options)),
+	/** Resumes a paused follow-up queue and promotes its head item immediately when idle. */
+	agentResumeThreadFollowups: (threadId: string, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_resume_thread_followups", { threadId }, options)),
+	/** Toggles the transient edit-pause guard while the user edits a queued follow-up inline. */
+	agentSetThreadFollowupEditing: (threadId: string, editing: boolean, options?: InvokeOptions) =>
+		typedError<ThreadFollowupQueueState, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_thread_followup_editing", { threadId, editing }, options)),
 	/** Phase-1 attachment staging command writing validated inputs into `<data>/attachments/staged/`. */
 	agentStageAttachment: (scopeKey: string, stagingId: string | null, input: StageAttachmentInput, options?: InvokeOptions) =>
 		typedError<StagedAttachment, CommandFailureEnvelope>(__TAURI_INVOKE("agent_stage_attachment", { scopeKey, stagingId, input }, options)),
@@ -743,7 +779,7 @@ export type ActiveCompactionSummary = {
 	status: CompactionStatus,
 };
 
-/**  Summary of one in-flight remote push or pull-request creation blocking clean desktop exit. */
+/**  Summary of one in-flight remote fetch, pull, push, or pull-request creation blocking clean desktop exit. */
 export type ActiveGitDeliverySummary = {
 	operationId: string,
 	kind: GitDeliveryKind,
@@ -927,7 +963,7 @@ export type CheckpointFileSummary = {
 export type CheckpointRestoreBlockedReason = "turn_active" | "pending_interaction" | "restore_in_progress" | "worktree_unavailable" | "checkpoint_unavailable";
 
 /**  Per-file safety classification computed during `preview_checkpoint_restore` and re-verified before write. */
-export type CheckpointRestoreFileClassification = "safe" | "external_modified" | "unavailable";
+export type CheckpointRestoreFileClassification = "safe" | "already_at_baseline" | "external_modified" | "unavailable";
 
 /**  Structured reason explaining why a previewed checkpoint file has a conflict or is unavailable. */
 export type CheckpointRestoreFileReason = "modified_on_disk" | "deleted_on_disk" | "recreated_on_disk" | "invalid_path" | "checkpoint_ref_missing" | "submodule_unsupported" | "unreadable_disk_entry" | "type_incompatible";
@@ -1008,17 +1044,17 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
  *  Always carries a stable `CommandFailureCode`, the correlated `Pamu 错误编号` (`errorId`),
- *  and sanitized fallback text.
+ *  and an optional redacted, bounded diagnostic `detail` string (`null` for static state errors).
  */
 export type CommandFailureEnvelope = {
 	code: CommandFailureCode,
 	errorId: string,
-	message: string,
+	detail: string | null,
 };
 
 /**  IPC request atomically committing a pending provider instance switch on a thread. */
@@ -1106,6 +1142,7 @@ export type CreatePullRequestRequest = {
 	workspaceId: string,
 	worktreePath?: string | null,
 	threadId?: string | null,
+	targetRemote?: string | null,
 	baseBranch: string,
 	title: string,
 	body: string,
@@ -1162,6 +1199,12 @@ export type CreateThreadInput = {
 	modelId?: string | null,
 	reasoningEffort?: string | null,
 	sideChatParentThreadId?: string | null,
+};
+
+/**  Outcome returned by `agent_create_thread`, attaching worktree bootstrap details when created. */
+export type CreateThreadResult = {
+	thread: Thread,
+	worktreeBootstrap: WorktreeBootstrapSummary | null,
 };
 
 /**  Reports the outcome of resetting `<data_dir>/secrets.enc` and clearing dangling `sec_*` refs in `settings.json`. */
@@ -1228,7 +1271,7 @@ export type DesktopSettings = {
 	onboardingDismissed: boolean,
 	terminalShell: string | null,
 	autoCheckUpdates: boolean,
-	autoDownloadAndInstallUpdates: boolean,
+	autoDownloadUpdates: boolean,
 	autoArchiveEnabled: boolean,
 	autoArchiveAfterDays: number,
 	worktreesDirectory: string | null,
@@ -1256,7 +1299,7 @@ export type DesktopSettingsPatch = {
 	onboardingDismissed?: boolean | null,
 	terminalShell?: string | null,
 	autoCheckUpdates?: boolean | null,
-	autoDownloadAndInstallUpdates?: boolean | null,
+	autoDownloadUpdates?: boolean | null,
 	autoArchiveEnabled?: boolean | null,
 	autoArchiveAfterDays?: number | null,
 	worktreesDirectory?: string | null,
@@ -1265,7 +1308,7 @@ export type DesktopSettingsPatch = {
 	uiFontSize?: number | null,
 	codeFontSize?: number | null,
 	preferredExternalEditor?: string | null,
-	outboundProxy?: OutboundProxySettings | null,
+	outboundProxy?: OutboundProxySettingsPatch | null,
 	disabledUserSkills?: string[] | null,
 	workspaceReasoningEffort?: WorkspaceReasoningEffortPatch | null,
 };
@@ -1324,6 +1367,16 @@ export type DiagnosticBundleExportResult = {
 	truncated: boolean,
 	includedEvents: number,
 	omittedEvents: number,
+};
+
+/**  Request payload appending a follow-up message to a thread's persistent queue. */
+export type EnqueueThreadFollowupInput = {
+	prompt: string,
+	richPromptJson?: string | null,
+	references?: WorkspaceReference[],
+	skills?: SkillReference[],
+	attachments?: TurnAttachmentMeta[],
+	sendNow?: boolean,
 };
 
 /**
@@ -1423,14 +1476,14 @@ export type ExternalMcpServerConfig = {
 };
 
 /**  Persisted, secret-free transport definition for one external MCP server. */
-export type ExternalMcpTransportConfig = { type: "stdio"; command: string; args: string[]; cwd: string | null; env: ProviderEnvVarEntry[] } | {
+export type ExternalMcpTransportConfig = { type: "stdio"; command: string; args: string[]; env: ProviderEnvVarEntry[] } | {
 	type: "streamable_http",
 } & ExternalMcpRemoteTransportConfig | {
 	type: "sse",
 } & ExternalMcpRemoteTransportConfig;
 
 /**  Transport configuration input accepted when creating or updating a user-level external MCP server. */
-export type ExternalMcpTransportInput = { type: "stdio"; command: string; args?: string[]; cwd?: string | null; env?: ProviderEnvVarPatch[] } | {
+export type ExternalMcpTransportInput = { type: "stdio"; command: string; args?: string[]; env?: ProviderEnvVarPatch[] } | {
 	type: "streamable_http",
 } & ExternalMcpRemoteTransportInput | {
 	type: "sse",
@@ -1458,6 +1511,12 @@ export type FailureDetail = {
 	retryAfterMs: number | null,
 };
 
+/**  Reason a thread's persistent follow-up queue is paused awaiting explicit user resumption. */
+export type FollowupQueuePauseReason = "stopped" | "failed" | "restarted";
+
+/**  Direction for reordering one persisted queued follow-up relative to its neighbor. */
+export type FollowupReorderDirection = "up" | "down";
+
 /**  IPC request payload to fork a thread at its latest stable point or at a specific historical turn. */
 export type ForkThreadRequest = {
 	sourceThreadId: string,
@@ -1475,6 +1534,7 @@ export type ForkThreadResult = {
 	sourceTurnId: string | null,
 	sourceTurnOrdinal: number | null,
 	createdWorktree: boolean,
+	worktreeBootstrap: WorktreeBootstrapSummary | null,
 };
 
 /**  Execution root destination selected when forking an existing thread. */
@@ -1561,7 +1621,7 @@ export type GitCommitResult = {
 };
 
 /**  Discriminates in-flight remote delivery operations tracked by the exit and update barriers. */
-export type GitDeliveryKind = "push" | "create_pull_request";
+export type GitDeliveryKind = "push" | "fetch" | "pull" | "create_pull_request";
 
 /**  Bounded single-file unified diff payload enforcing the 8 MiB hard cap and optional full-file context pair. */
 export type GitDiffResult = {
@@ -1589,6 +1649,9 @@ export type GitLocalBranch = {
 
 /**  Identifies an active multi-step Git state-machine operation detected in `.git`. */
 export type GitOperationInProgress = "merge" | "rebase" | "cherry_pick" | "revert" | "bisect";
+
+/**  Strategy used for the local integration phase of `git_pull`. */
+export type GitPullStrategy = "ff_only" | "merge" | "rebase";
 
 /**  Request payload for executing a controlled, non-force Git branch push. */
 export type GitPushBranchRequest = {
@@ -1659,6 +1722,37 @@ export type GitPushPreviewRequest = {
 	remoteOverride?: string | null,
 };
 
+/**  Request payload for user-initiated cancellable `git fetch --prune`. */
+export type GitRemoteFetchRequest = {
+	workspaceId: string,
+	worktreePath?: string | null,
+	operationId?: string | null,
+};
+
+/**  Request payload for user-initiated two-phase cancellable `git pull`. */
+export type GitRemotePullRequest = {
+	workspaceId: string,
+	worktreePath?: string | null,
+	operationId?: string | null,
+	strategy?: GitPullStrategy,
+};
+
+/**  Outcome returned by user-initiated `git_fetch` and `git_pull`, including refreshed full status. */
+export type GitRemoteSyncResult = {
+	ok: boolean,
+	status: GitRemoteSyncStatus,
+	operationId: string,
+	failureKind: GitPushFailureKind | null,
+	message: string | null,
+	outputExcerpt: string | null,
+	outputTruncated: boolean,
+	summary: GitStatusSummary,
+	snapshot: GitStatusSnapshot,
+};
+
+/**  Structured outcome status returned by user-initiated `git_fetch` and `git_pull`. */
+export type GitRemoteSyncStatus = "ok" | "diverged" | "conflict" | "cancelled" | "timeout" | "failed";
+
 /**  Complete aggregated status snapshot returned by a single execution-root Git refresh. */
 export type GitStatusSnapshot = {
 	workspaceId: string,
@@ -1692,6 +1786,7 @@ export type GitStatusSummary = {
 	userName: string | null,
 	userEmail: string | null,
 	operationInProgress: GitOperationInProgress | null,
+	preparedCommitMessage: string | null,
 };
 
 /**  Structured reason explaining why Git status or branch data is unavailable for a workspace. */
@@ -1719,6 +1814,7 @@ export type HostPlatform = "windows" | "macos" | "linux";
 /**  Request payload for `shell_import_native_mcp_server` one-click native MCP import. */
 export type ImportNativeMcpServerRequest = {
 	provider: string,
+	providerInstanceId?: string | null,
 	sourceName: string,
 	targetName?: string | null,
 	enabled?: boolean,
@@ -2004,7 +2100,8 @@ export type NativeMcpImportPreview = {
 	transportKind: ExternalMcpTransportKind,
 	command: string | null,
 	args: string[],
-	cwd: string | null,
+	droppedCwd: boolean,
+	nativeEnabled: boolean,
 	url: string | null,
 	env: NativeMcpKeyValueEntry[],
 	headers: NativeMcpKeyValueEntry[],
@@ -2080,11 +2177,28 @@ export type OpenInExternalEditorRequest = {
 /**  Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`. */
 export type OutboundProxyMode = "system" | "direct" | "custom";
 
-/**  Configured outbound network proxy settings applied to shared HTTP clients and spawned CLI processes. */
+/**
+ *  Configured outbound network proxy settings applied to shared HTTP clients and spawned CLI processes.
+ *  Plaintext passwords are never stored here; only opaque `sec_*` vault references may be persisted.
+ */
 export type OutboundProxySettings = {
 	mode: OutboundProxyMode,
 	customUrl: string | null,
 	noProxy: string | null,
+	username: string | null,
+	passwordSecretRef: string | null,
+};
+
+/**
+ *  Partial update patch for outbound proxy settings accepting an optional plaintext password
+ *  written exclusively into `InstanceSecretStore` (`secrets.enc`).
+ */
+export type OutboundProxySettingsPatch = {
+	mode?: OutboundProxyMode,
+	customUrl?: string | null,
+	noProxy?: string | null,
+	username?: string | null,
+	password?: string | null,
 };
 
 /**  Discriminates pending user interaction categories reported before desktop exit. */
@@ -2161,6 +2275,7 @@ export type PreparePullRequestRequest = {
 	workspaceId: string,
 	worktreePath?: string | null,
 	threadId?: string | null,
+	targetRemote?: string | null,
 };
 
 /**  Pre-flight pull-request creation readiness payload including existing open PR detection and defaults. */
@@ -2171,7 +2286,13 @@ export type PreparePullRequestResult = {
 	forgeKind: PullRequestForgeKind,
 	host: string | null,
 	repositoryKey: string | null,
+	pushRemoteName: string | null,
+	targetRemoteName: string | null,
+	availableTargetRemotes: PullRequestTargetRemote[],
+	isCrossRepoFork: boolean,
+	headOwner: string | null,
 	headBranch: string | null,
+	pushedRemoteBranch: string | null,
 	defaultBaseBranch: string | null,
 	branchPushed: boolean,
 	aheadCount: number,
@@ -2253,7 +2374,7 @@ export type ProviderAuthChangedPushEvent = ProviderAuthChangedEvent;
  *  Account authentication status reported independently of CLI launchability.
  *  Keeps unknown or unsupported probes distinct from confirmed unauthenticated states.
  */
-export type ProviderAuthStatus = { status: "authenticated"; label: string | null; account: string | null } | { status: "unauthenticated"; detail: string | null } | { status: "unknown"; detail: string | null };
+export type ProviderAuthStatus = { status: "authenticated"; label: string | null; account: string | null } | { status: "unauthenticated"; detail: string | null } | { status: "notRequired"; label: string | null } | { status: "unknown"; detail: string | null };
 
 export type ProviderCapabilities = {
 	textStreaming: boolean,
@@ -2332,12 +2453,15 @@ export type ProviderDescription = {
 	supportsServerUrl: boolean,
 };
 
+/**  Strongly typed machine code identifying a structured provider readiness diagnostic item. */
+export type ProviderDiagnosticCode = "claude_node_ready" | "claude_node_missing" | "claude_node_too_old" | "claude_node_error" | "claude_bridge_ready" | "claude_bridge_missing" | "claude_bridge_unreadable" | "claude_cli_ready" | "claude_cli_missing" | "claude_cli_error" | "opencode_v1_unsupported" | "pi_invalid_launch_args" | "codex_shadow_home" | "codex_shadow_link";
+
 /**
  *  Structured readiness diagnostic emitted by provider probes (e.g. Claude Node/Bridge/CLI checks,
- *  OpenCode 1.x upgrade guidance, Pi launchArgs validation, or Antigravity profile warnings).
+ *  OpenCode 1.x upgrade guidance, Pi launchArgs validation, or Codex shadow-home warnings).
  */
 export type ProviderDiagnosticItem = {
-	code: string,
+	code: ProviderDiagnosticCode,
 	severity: ProviderDiagnosticSeverity,
 	summary: string,
 	detail?: string | null,
@@ -2411,7 +2535,7 @@ export type ProviderLaunchSpec = {
 };
 
 /**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
-export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
+export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] } | { kind: "followup_dispatch_failed"; detail: string };
 
 /**  Runtime readiness and latest failure diagnostic card for one configured provider instance. */
 export type ProviderRuntimeStatusItem = {
@@ -2552,6 +2676,7 @@ export type PullRequestSnapshot = {
 	state: PullRequestState,
 	isDraft: boolean,
 	headBranch: string,
+	headOwner: string | null,
 	baseBranch: string,
 	authorLogin: string | null,
 	reviewDecision: PullRequestReviewDecision,
@@ -2569,6 +2694,15 @@ export type PullRequestSnapshot = {
 
 /**  Lifecycle state of a pull request displayed in the workspace delivery UI and persisted in SQLite. */
 export type PullRequestState = "open" | "draft" | "merged" | "closed";
+
+/**  Candidate target remote exposed for dual-remote / fork pull-request creation. */
+export type PullRequestTargetRemote = {
+	remoteName: string,
+	host: string,
+	repositoryKey: string,
+	forgeKind: PullRequestForgeKind,
+	isCrossRepoFork: boolean,
+};
 
 /**  Structured reason explaining why pull-request delivery or status is currently unavailable. */
 export type PullRequestUnavailableReason = "not_repository" | "no_remote" | "detached_head" | "unsupported_host" | "gh_not_installed" | "gh_unauthenticated" | "gh_permission_denied" | "gh_timeout" | "gh_failed";
@@ -2592,6 +2726,18 @@ export type QuestionAnswer = { type: "choices"; optionIds: string[] } | { type: 
 
 export type QuestionTextFormat = "text" | "integer" | "number";
 
+/**  One persisted queued follow-up message owned by a thread in `thread_queued_followups`. */
+export type QueuedFollowupItem = {
+	id: string,
+	prompt: string,
+	richPromptJson: string | null,
+	references: WorkspaceReference[],
+	skills: SkillReference[],
+	attachments: TurnAttachmentMeta[],
+	createdAt: number,
+	updatedAt: number,
+};
+
 /**
  *  Passive in-band quota window reported by a provider (e.g. Claude `rate_limit_event`,
  *  Codex `account/rateLimits/updated`, or on-demand `agy usage --json`), never populated via background polling.
@@ -2607,6 +2753,7 @@ export type QuotaWindowSlot = {
 export type RebuildThreadWorktreeResult = {
 	thread: Thread,
 	worktree: ManagedWorktreeInfo,
+	bootstrap: WorktreeBootstrapSummary,
 };
 
 /**  Describes one unfinished turn reconciled to `interrupted` when reopening the database. */
@@ -2636,6 +2783,7 @@ export type RemoveManagedWorktreeResult = {
 	worktreePath: string,
 	branchPreserved: string | null,
 	deletedBranch: string | null,
+	branchRetentionReason: WorktreeBranchRetentionReason | null,
 	failureCode: CommandFailureCode | null,
 	errorMessage: string | null,
 	blockers: WorktreeRemovalBlocker[],
@@ -2811,6 +2959,17 @@ export type SetWorkspaceExtensionOverrideRequest = {
 	isEnabled: boolean,
 };
 
+/**  Outcome category recorded when startup recovers a partially or fully corrupted `settings.json`. */
+export type SettingsRecoveryKind = "quarantined" | "repaired_partial";
+
+/**  Non-sensitive notice surfaced once via `shell_startup_recovery` after tolerant settings recovery. */
+export type SettingsRecoveryNotice = {
+	kind: SettingsRecoveryKind,
+	droppedKeys: string[],
+	droppedEntries: string[],
+	backupFile: string | null,
+};
+
 /**  Read-only metadata for one discovered skill (`SKILL.md` or provider-native). */
 export type SkillEntry = {
 	id: string,
@@ -2865,19 +3024,33 @@ export type StagedAttachment = {
 	thumbnailDataUrl: string | null,
 };
 
+/**  Request payload launching the discovered `.pamu/worktree-setup.json` script inside a Setup PTY. */
+export type StartWorktreeSetupRequest = {
+	workspaceId: string,
+	worktreePath: string,
+	label?: string | null,
+	cols?: number | null,
+	rows?: number | null,
+};
+
 /**
  *  Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
- *  during SQLite open with any unclean previous exit detected from the host `RunMarker`.
+ *  during SQLite open, any unclean previous exit detected from the host `RunMarker`, and any
+ *  tolerant `settings.json` recovery notice.
  */
 export type StartupRecoveryState = {
 	reconciledTurns: ReconciledTurn[],
 	uncleanExit: UncleanExitInfo | null,
+	settingsRecovery: SettingsRecoveryNotice | null,
 };
 
+/**  Reason a live IPC thread event subscription terminated on the host. */
+export type StreamCloseReason = "shutdown" | "thread_deleted" | "lagged_resync_failed" | "channel_closed";
+
 /**  Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI. */
-export type StreamMessage = { type: "snapshot"; snapshot: ThreadSnapshot } | {
+export type StreamMessage = ({ type: "snapshot"; snapshot: ThreadSnapshot }) & { reason?: never } | {
 	type: "event",
-} & ThreadEvent;
+} & ThreadEvent | ({ type: "closed"; reason: StreamCloseReason }) & { snapshot?: never };
 
 /**  Incremental trace update emitted for one item inside a native subagent's detail stream. */
 export type SubagentItemDelta = {
@@ -3045,7 +3218,7 @@ export type ThreadActivityEvent = {
 /**  Lightweight activity phase of a thread emitted globally without message bodies or secrets. */
 export type ThreadActivityStatus = "running" | "completed" | "failed" | "interrupted" | "idle";
 
-export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; isTitleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSessionId: string | null };
+export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; isTitleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSessionId: string | null } | { type: "compactionStateUpdated"; starting: boolean } | { type: "followupQueueUpdated"; items: QueuedFollowupItem[]; pauseReason: FollowupQueuePauseReason | null; pendingImmediateItemId: string | null };
 
 /**  Persisted audit record of one cross-provider context handoff, including verbatim `carried_text`. */
 export type ThreadContextHandoffRecord = {
@@ -3086,6 +3259,7 @@ export type ThreadDraftRecord = {
 	prompt: string,
 	richPromptJson: string | null,
 	references: WorkspaceReference[],
+	skills: SkillReference[],
 	isTruncated: boolean,
 	updatedAt: number,
 };
@@ -3115,6 +3289,14 @@ export type ThreadExportResult = {
 	format: ThreadExportFormat,
 	turnCount: number,
 	bytesWritten: number,
+};
+
+/**  Full projected follow-up queue state returned by queue mutation IPC commands. */
+export type ThreadFollowupQueueState = {
+	seq: number,
+	items: QueuedFollowupItem[],
+	pauseReason: FollowupQueuePauseReason | null,
+	pendingImmediateItemId: string | null,
 };
 
 /**  One bounded page or target-anchored window of historical turns for a thread. */
@@ -3194,6 +3376,10 @@ export type ThreadSnapshot = {
 	plan: ExecutionPlan | null,
 	capabilities: ProviderCapabilities | null,
 	notices: ProviderNotice[],
+	compactionStarting: boolean,
+	queuedFollowups: QueuedFollowupItem[],
+	followupPauseReason: FollowupQueuePauseReason | null,
+	pendingImmediateFollowupId: string | null,
 	olderCursor: string | null,
 	hasMoreHistory: boolean,
 	totalTurnCount: number,
@@ -3296,6 +3482,7 @@ export type TurnCheckpointSummary = {
 	deletionCount: number,
 	filesTruncated: boolean,
 	headChanged: boolean,
+	concurrentSiblingTurn: boolean,
 	errorCode: string | null,
 	errorMessage: string | null,
 	restoredAt: number | null,
@@ -3417,6 +3604,15 @@ export type UpdateScheduledTaskInput = {
 	enabled?: boolean,
 };
 
+/**  Request payload replacing the contents of an existing queued follow-up message. */
+export type UpdateThreadFollowupInput = {
+	prompt: string,
+	richPromptJson?: string | null,
+	references?: WorkspaceReference[],
+	skills?: SkillReference[],
+	attachments?: TurnAttachmentMeta[],
+};
+
 /**
  *  Stable structured status or failure code for the desktop auto-updater, rendered bilingually
  *  by frontend `ui/i18n/` rather than sending hardcoded user-facing copy from Rust.
@@ -3432,6 +3628,7 @@ export type UpsertThreadDraftInput = {
 	prompt: string,
 	richPromptJson?: string | null,
 	references?: WorkspaceReference[],
+	skills?: SkillReference[],
 };
 
 /**
@@ -3736,6 +3933,19 @@ export type WorkspaceRemovePreview = {
 	scheduledTaskCount: number,
 };
 
+/**  Unified bootstrap report returned directly whenever a managed worktree is created or rebuilt. */
+export type WorktreeBootstrapSummary = {
+	copiedIncludeFiles: string[],
+	skippedIncludeFilesCount: number,
+	truncatedByFileLimit: boolean,
+	truncatedByByteLimit: boolean,
+	setupHook: WorktreeSetupHookInfo | null,
+	setupDiagnostic: WorktreeSetupDiagnostic | null,
+};
+
+/**  Reason a local branch was kept when `delete_merged_branch` was requested during worktree removal. */
+export type WorktreeBranchRetentionReason = "checked_out_elsewhere" | "target_ref_unavailable" | "unmerged_commits" | "delete_failed";
+
 /**  Lifecycle phase of one in-memory managed worktree creation operation. */
 export type WorktreeCreationPhase = "creating" | "completed" | "failed" | "cancelled";
 
@@ -3756,8 +3966,7 @@ export type WorktreeCreationRecord = {
 	branchName: string | null,
 	worktreePath: string | null,
 	executionPath: string | null,
-	copiedIncludeFiles: string[],
-	setupHook: WorktreeSetupHookInfo | null,
+	bootstrap: WorktreeBootstrapSummary | null,
 	output: string,
 	failureCode: CommandFailureCode | null,
 	errorDetail: string | null,
@@ -3784,10 +3993,34 @@ export type WorktreeRemovalBlocker = {
 /**  Classification of one active resource blocking managed worktree removal. */
 export type WorktreeRemovalBlockerKind = "creating" | "active_turn" | "pending_interaction" | "removing";
 
+/**  Structured diagnostic surfaced when `.pamu/worktree-setup.json` exists but cannot be executed. */
+export type WorktreeSetupDiagnostic = {
+	code: WorktreeSetupDiagnosticCode,
+	message: string,
+};
+
+/**  Machine-readable diagnostic reason explaining why `.pamu/worktree-setup.json` was rejected. */
+export type WorktreeSetupDiagnosticCode = "symlink_rejected" | "config_too_large" | "read_failed" | "invalid_json" | "empty_command" | "command_too_long" | "invalid_control_chars";
+
 /**  Discovered `.pamu/worktree-setup.json` hook paired with the workspace auto-run preference. */
 export type WorktreeSetupHookInfo = {
 	command: string,
 	autoRunEnabled: boolean,
+};
+
+/**  Response returned immediately after spawning a dedicated Setup PTY session. */
+export type WorktreeSetupStartResult = {
+	terminal: TerminalSessionInfo,
+	command: string,
+};
+
+/**  Authoritative exit outcome returned when waiting on a Setup PTY session to settle. */
+export type WorktreeSetupWaitResult = {
+	terminalId: string,
+	status: TerminalStatus,
+	exitCode: number | null,
+	exitSignal: string | null,
+	cancelled: boolean,
 };
 
 /**  Current HEAD commit and optional local branch reported as the default start reference. */
