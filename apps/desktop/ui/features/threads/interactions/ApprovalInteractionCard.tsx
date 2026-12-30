@@ -4,6 +4,7 @@
  */
 
 import type {
+  CommandRuleEffect,
   InteractionOption,
   InteractionReply,
   InteractionRequest,
@@ -17,6 +18,8 @@ import {
   Globe,
   Search,
   ShieldAlert,
+  ShieldBan,
+  ShieldCheck,
   Terminal,
   Wrench,
   X,
@@ -37,6 +40,9 @@ import { isImeComposing } from "@/lib/shortcuts";
 import {
   type ApprovalImpactKind,
   classifyApprovalOptionTone,
+  extractCommandRulePattern,
+  selectAllowOnceOptionId,
+  selectDenyOptionId,
   summarizeApprovalRequest,
 } from "./interactionModel";
 import { SubagentOriginBadge } from "./SubagentOriginBadge";
@@ -49,6 +55,11 @@ interface ApprovalInteractionCardProps {
   submitting: boolean;
   errorMessage: string | null;
   onRespond: (reply: InteractionReply) => void;
+  onSaveCommandRule?: (
+    effect: CommandRuleEffect,
+    pattern: string,
+    reply: InteractionReply,
+  ) => void;
 }
 
 const IMPACT_BADGE_TONE: Record<ApprovalImpactKind, StatusBadgeTone> = {
@@ -98,6 +109,7 @@ export function ApprovalInteractionCard({
   submitting,
   errorMessage,
   onRespond,
+  onSaveCommandRule,
 }: ApprovalInteractionCardProps) {
   const { t } = useTranslation();
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -111,6 +123,12 @@ export function ApprovalInteractionCard({
   }, []);
 
   const summary = summarizeApprovalRequest(request.title, request.detail);
+  const commandRulePattern = extractCommandRulePattern(
+    request.title,
+    request.detail,
+  );
+  const allowOnceOptionId = selectAllowOnceOptionId(request.options);
+  const denyOptionId = selectDenyOptionId(request.options);
   const impactMeta = IMPACT_META[summary.impactKind];
   const ImpactIcon = impactMeta.icon;
   const boundedSelectedIndex =
@@ -307,6 +325,50 @@ export function ApprovalInteractionCard({
           );
         })}
       </div>
+
+      {onSaveCommandRule && commandRulePattern && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle pt-2">
+          {allowOnceOptionId && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={submitting}
+              onClick={() =>
+                onSaveCommandRule("allow", commandRulePattern, {
+                  type: "choose",
+                  optionId: allowOnceOptionId,
+                })
+              }
+              className="gap-1.5"
+              data-testid="approval-always-allow-button"
+            >
+              <ShieldCheck className="size-3.5 text-success-surface-foreground" />
+              <span>{t("thread.approvalAlwaysAllowRule")}</span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="approval-never-allow-button"
+            disabled={submitting}
+            onClick={() =>
+              onSaveCommandRule(
+                "deny",
+                commandRulePattern,
+                denyOptionId
+                  ? { type: "choose", optionId: denyOptionId }
+                  : { type: "dismiss" },
+              )
+            }
+            className="gap-1.5 text-destructive-surface-foreground hover:bg-destructive-surface"
+          >
+            <ShieldBan className="size-3.5" />
+            <span>{t("thread.approvalNeverAllowRule")}</span>
+          </Button>
+        </div>
+      )}
 
       {errorMessage && (
         <StatusAlert

@@ -1955,6 +1955,7 @@ mod connection_notices {
             requests: Vec::new(),
             provider_launch: ResolvedProviderLaunch::new("claude"),
             workspace: PathBuf::from("/tmp/ws"),
+            repo_root_key: "/tmp/ws".into(),
             negotiated_capabilities: None,
             active_secret_values: Vec::new(),
             supports_hot_switch_model: true,
@@ -7045,6 +7046,306 @@ mod session_continuity_and_reconfig_tests {
                 "archived thread must never trigger a promotion spin loop"
             );
         }
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn workspace_command_rules_auto_resolve_and_emit_audit_note() {
+        use crate::host_contracts::{CommandRuleEffect, WorkspaceCommandRule};
+        use crate::model::TurnItem;
+        use crate::runtime::WorkspaceCommandRulesProvider;
+        use crate::runtime::tests::ProviderCapabilitiesTestExt;
+        use pamu_provider_api::{
+            Interaction, InteractionOption, InteractionReply, InteractionRequest,
+            ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription,
+            ProviderError, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+            ResolvedProviderLaunch, SessionContext, TurnStatus,
+        };
+        use tokio::sync::{Mutex, mpsc};
+
+        struct StaticRulesProvider {
+            rules: Vec<WorkspaceCommandRule>,
+        }
+
+        impl WorkspaceCommandRulesProvider for StaticRulesProvider {
+            fn command_rules_for_repo(&self, _repo_root_key: &str) -> Vec<WorkspaceCommandRule> {
+                self.rules.clone()
+            }
+        }
+
+        struct CommandApprovalAdapter {
+            recorded_replies: Arc<Mutex<Vec<InteractionReply>>>,
+        }
+
+        impl ProviderAdapter for CommandApprovalAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "cmd-rule-test",
+                    name: "Command Rule Test",
+                    supports_server_url: false,
+                    capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                        caps.text_streaming = true;
+                        caps.approval = true;
+                    }),
+                }
+            }
+
+            fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async {
+                    ProviderStatus::available(
+                        "1.0.0",
+                        None,
+                        ProviderAuthStatus::Unknown { detail: None },
+                    )
+                })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let recorded_replies = Arc::clone(&self.recorded_replies);
+                Box::pin(async move {
+                    let (commands, mut cmd_rx) = mpsc::channel(16);
+                    let (evt_tx, events) = mpsc::channel(32);
+                    tokio::spawn(async move {
+                        let mut active_turn = None;
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, input, .. } => {
+                                    active_turn = Some(turn_id);
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::InteractionOpened {
+                                            request: InteractionRequest {
+                                                id: Uuid::new_v4(),
+                                                turn_id,
+                                                interaction: Interaction::Approval {
+                                                    title: "Run command".into(),
+                                                    detail: serde_json::json!({
+                                                        "command": input.prompt
+                                                    })
+                                                    .to_string(),
+                                                    options: vec![
+                                                        InteractionOption {
+                                                            id: "allow_once".into(),
+                                                            label: "Allow once".into(),
+                                                            description: None,
+                                                        },
+                                                        InteractionOption {
+                                                            id: "allow_always".into(),
+                                                            label: "Allow always".into(),
+                                                            description: None,
+                                                        },
+                                                        InteractionOption {
+                                                            id: "deny".into(),
+                                                            label: "Deny".into(),
+                                                            description: None,
+                                                        },
+                                                    ],
+                                                },
+                                                subagent_origin: None,
+                                            },
+                                        })
+                                        .await;
+                                }
+                                ProviderCommand::Respond { reply, .. } => {
+                                    recorded_replies.lock().await.push(reply);
+                                    if let Some(turn_id) = active_turn.take() {
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::TurnFinished {
+                                                turn_id,
+                                                status: TurnStatus::Completed,
+                                                error: None,
+                                                failure: None,
+                                            })
+                                            .await;
+                                    }
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession { commands, events })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("repo");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let recorded_replies = Arc::new(Mutex::new(Vec::new()));
+        let rules_provider = Arc::new(StaticRulesProvider {
+            rules: vec![
+                WorkspaceCommandRule {
+                    id: "r-allow".into(),
+                    effect: CommandRuleEffect::Allow,
+                    pattern: "cargo test".into(),
+                    created_at: 1,
+                },
+                WorkspaceCommandRule {
+                    id: "r-deny".into(),
+                    effect: CommandRuleEffect::Deny,
+                    pattern: "rm -rf".into(),
+                    created_at: 2,
+                },
+            ],
+        });
+
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(CommandApprovalAdapter {
+                recorded_replies: Arc::clone(&recorded_replies),
+            }) as Arc<dyn ProviderAdapter>],
+        )
+        .workspace_command_rules_provider(rules_provider)
+        .build()
+        .unwrap();
+
+        // 1. Default mode: allow rule auto-resolves with allow_once, suppresses InteractionOpened, emits audit item.
+        let default_thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("cmd-rule-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::default()),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap()
+            .id;
+
+        let mut sub = runtime.subscribe(default_thread).await.unwrap();
+        let turn1 = Uuid::new_v4();
+        runtime
+            .send(default_thread, turn1, "cargo test --lib".into())
+            .await
+            .unwrap();
+
+        let mut saw_interaction_opened = false;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Ok(evt) = sub.events.recv().await {
+                match evt.change {
+                    ThreadChange::InteractionOpened { .. } => saw_interaction_opened = true,
+                    ThreadChange::TurnState {
+                        turn_id,
+                        status: TurnStatus::Completed,
+                        ..
+                    } if turn_id == turn1 => break,
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            !saw_interaction_opened,
+            "auto-allowed command must not broadcast InteractionOpened"
+        );
+        {
+            let replies = recorded_replies.lock().await;
+            assert_eq!(replies.len(), 1);
+            assert!(matches!(
+                &replies[0],
+                InteractionReply::Choose { option_id } if option_id == "allow_once"
+            ));
+        }
+        let snap = runtime.snapshot(default_thread).await.unwrap();
+        let audit_items: Vec<_> = snap.turns[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                TurnItem::PermissionRuleAudit {
+                    effect,
+                    pattern,
+                    command,
+                    ..
+                } => Some((*effect, pattern.as_str(), command.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            audit_items,
+            vec![(CommandRuleEffect::Allow, "cargo test", "cargo test --lib")]
+        );
+
+        // 2. Default mode: deny rule auto-resolves with deny option and emits Deny audit item.
+        let turn2 = Uuid::new_v4();
+        runtime
+            .send(default_thread, turn2, "rm -rf /tmp/foo".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while let Ok(evt) = sub.events.recv().await {
+                if matches!(
+                    evt.change,
+                    ThreadChange::TurnState {
+                        turn_id,
+                        status: TurnStatus::Completed,
+                        ..
+                    } if turn_id == turn2
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        {
+            let replies = recorded_replies.lock().await;
+            assert_eq!(replies.len(), 2);
+            assert!(matches!(
+                &replies[1],
+                InteractionReply::Choose { option_id } if option_id == "deny"
+            ));
+        }
+
+        // 3. ReadOnly mode: allow rule is blocked and InteractionOpened IS broadcast.
+        let readonly_thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("cmd-rule-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::ReadOnly),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        let mut ro_sub = runtime.subscribe(readonly_thread).await.unwrap();
+        runtime
+            .send(readonly_thread, Uuid::new_v4(), "cargo test --lib".into())
+            .await
+            .unwrap();
+        let opened_in_readonly = tokio::time::timeout(Duration::from_secs(3), async {
+            while let Ok(evt) = ro_sub.events.recv().await {
+                if matches!(evt.change, ThreadChange::InteractionOpened { .. }) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap();
+        assert!(
+            opened_in_readonly,
+            "ReadOnly mode must block auto-allow and surface InteractionOpened"
+        );
+
         runtime.shutdown().await;
     }
 

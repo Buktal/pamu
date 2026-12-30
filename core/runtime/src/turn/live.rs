@@ -242,6 +242,28 @@ impl LiveTurnState {
         item
     }
 
+    /// Appends a non-blocking `PermissionRuleAudit` note when a workspace rule auto-resolves a command.
+    pub fn record_permission_rule_audit(
+        &mut self,
+        request_id: Uuid,
+        effect: crate::host_contracts::CommandRuleEffect,
+        pattern: String,
+        command: String,
+        now_ms: i64,
+    ) -> TurnItem {
+        let item = TurnItem::PermissionRuleAudit {
+            id: format!("perm-audit-{request_id}"),
+            effect,
+            pattern,
+            command,
+            created_at: now_ms,
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        item
+    }
+
     /// Upserts one single-line `TurnItem::SubagentSummary` item in place from a provider lifecycle event.
     pub fn upsert_subagent_summary(
         &mut self,

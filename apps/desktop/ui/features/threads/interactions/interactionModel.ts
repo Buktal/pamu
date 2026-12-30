@@ -239,6 +239,116 @@ export function classifyApprovalOptionTone(
   return "neutral";
 }
 
+// Extracts a single-line command pattern suitable for saving as a workspace allow/deny rule.
+export function extractCommandRulePattern(
+  title: string,
+  detail: string,
+): string | null {
+  const summary = summarizeApprovalRequest(title, detail);
+  if (summary.impactKind !== "command") return null;
+  const parsed = tryParseJsonRecord(summary.rawDetail);
+  let candidate: string | null = null;
+  if (parsed && typeof parsed.command === "string") {
+    candidate = parsed.command.trim();
+  } else if (summary.rawDetail.length > 0) {
+    const lines = summary.rawDetail
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    candidate = (lines.length >= 2 ? lines[1] : lines[0]) ?? null;
+  }
+  if (!candidate) return null;
+  // Multi-line scripts cannot be saved as a single-line command rule pattern.
+  if (/[\r\n]/.test(candidate)) return null;
+  return candidate;
+}
+
+const EXACT_ALLOW_ONCE_OPTION_IDS = [
+  "allow",
+  "accept",
+  "once",
+  "turn",
+  "allow_once",
+  "allow-once",
+  "approve_once",
+  "approve-once",
+  "yes",
+] as const;
+
+const EXACT_DENY_OPTION_IDS = [
+  "deny",
+  "decline",
+  "reject",
+  "reject_once",
+  "reject-once",
+  "cancel",
+  "no",
+] as const;
+
+// Selects the provider's safe allow-once option ID (never session/always) for one-click rule approval.
+export function selectAllowOnceOptionId(
+  options: readonly InteractionOption[],
+): string | null {
+  for (const candidate of EXACT_ALLOW_ONCE_OPTION_IDS) {
+    const match = options.find(
+      (option) => option.id.trim().toLowerCase() === candidate,
+    );
+    if (match) return match.id;
+  }
+  const fallback = options.find((option) => {
+    const token = `${option.id} ${option.label}`.toLowerCase();
+    const isPositive =
+      token.includes("allow") ||
+      token.includes("accept") ||
+      token.includes("approve") ||
+      token.includes("once") ||
+      token.includes("允许") ||
+      token.includes("同意");
+    const isPersistentOrNegative =
+      token.includes("session") ||
+      token.includes("always") ||
+      token.includes("forever") ||
+      token.includes("permanent") ||
+      token.includes("deny") ||
+      token.includes("reject") ||
+      token.includes("decline") ||
+      token.includes("cancel") ||
+      token.includes("始终") ||
+      token.includes("永久") ||
+      token.includes("拒绝");
+    return isPositive && !isPersistentOrNegative;
+  });
+  return fallback?.id ?? null;
+}
+
+// Selects the provider's deny/reject option ID for one-click rule denial, or null for Dismiss fallback.
+export function selectDenyOptionId(
+  options: readonly InteractionOption[],
+): string | null {
+  for (const candidate of EXACT_DENY_OPTION_IDS) {
+    const match = options.find(
+      (option) => option.id.trim().toLowerCase() === candidate,
+    );
+    if (match) return match.id;
+  }
+  const fallback = options.find((option) => {
+    const token = `${option.id} ${option.label}`.toLowerCase();
+    const isNegative =
+      token.includes("deny") ||
+      token.includes("reject") ||
+      token.includes("decline") ||
+      token.includes("cancel") ||
+      token.includes("拒绝") ||
+      token.includes("取消");
+    const isPositive =
+      token.includes("allow") ||
+      token.includes("accept") ||
+      token.includes("approve");
+    return isNegative && !isPositive;
+  });
+  return fallback?.id ?? null;
+}
+
 // Creates an empty per-question draft structure matching a Question's allowed input mode.
 export function createEmptyQuestionAnswer(
   question: Question,

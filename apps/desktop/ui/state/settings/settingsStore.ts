@@ -18,6 +18,7 @@ import {
   type ProviderInstanceConfig,
   type ThemePreference,
   type UpdateProviderInstanceInput,
+  type WorkspaceCommandRule,
 } from "@pamu/contracts";
 import { clamp, Mutex } from "es-toolkit";
 import { create, type StoreApi } from "zustand";
@@ -76,6 +77,18 @@ export interface SettingsStoreState {
   setWorkspaceReasoningEffort: (
     scopeKey: string,
     reasoningEffort: string | null,
+  ) => Promise<boolean>;
+  upsertWorkspaceCommandRule: (
+    workspacePath: string,
+    rule: WorkspaceCommandRule,
+  ) => Promise<boolean>;
+  deleteWorkspaceCommandRule: (
+    workspacePath: string,
+    ruleId: string,
+  ) => Promise<boolean>;
+  replaceWorkspaceCommandRules: (
+    workspacePath: string,
+    rules: WorkspaceCommandRule[],
   ) => Promise<boolean>;
   setProviderDefaultPermissionMode: (
     instanceId: string,
@@ -462,6 +475,27 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       workspaceReasoningEffort: {
         scopeKey,
         reasoningEffort: reasoningEffort?.trim() || null,
+      },
+    }),
+  upsertWorkspaceCommandRule: (workspacePath, rule) =>
+    commitSettingsPatch(get, set, {
+      workspaceCommandRules: {
+        workspacePath,
+        action: { type: "upsert", rule },
+      },
+    }),
+  deleteWorkspaceCommandRule: (workspacePath, ruleId) =>
+    commitSettingsPatch(get, set, {
+      workspaceCommandRules: {
+        workspacePath,
+        action: { type: "delete", ruleId },
+      },
+    }),
+  replaceWorkspaceCommandRules: (workspacePath, rules) =>
+    commitSettingsPatch(get, set, {
+      workspaceCommandRules: {
+        workspacePath,
+        action: { type: "replace", rules },
       },
     }),
   setProviderDefaultPermissionMode: (instanceId, permissionMode) =>

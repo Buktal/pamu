@@ -12,6 +12,7 @@ import { SettingsPageContainer } from "@/components/SettingsLayout";
 import { AppearanceSettingsSection } from "@/features/settings/appearance";
 import { ArchiveManagementSection } from "@/features/settings/archive";
 import { GeneralSettingsSection } from "@/features/settings/general";
+import { PermissionsSettingsSection } from "@/features/settings/permissions";
 import { DataStorageSection } from "@/features/settings/storage";
 import {
   type SettingsSection,
@@ -82,6 +83,8 @@ export function SettingsView({
         {section === "extensions-skills" && extensionsSkillsSlot}
 
         {section === "extensions-rules" && extensionsRulesSlot}
+
+        {section === "permissions" && <PermissionsSettingsSection />}
 
         {section === "usage" && usageSlot}
 

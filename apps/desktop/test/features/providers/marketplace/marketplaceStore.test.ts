@@ -243,6 +243,7 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
       "extensions-mcp",
       "extensions-skills",
       "extensions-rules",
+      "permissions",
       "usage",
       "archive",
       "data-storage",

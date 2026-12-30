@@ -9,10 +9,12 @@ use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS,
     host_contracts::{
         AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DesktopSettings, LanguagePreference,
-        MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE,
-        MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE,
-        MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings, SettingsRecoveryKind,
-        SettingsRecoveryNotice, ThemePreference, WindowState,
+        MAX_CODE_FONT_SIZE, MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS,
+        MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+        MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+        MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings,
+        SettingsRecoveryKind, SettingsRecoveryNotice, ThemePreference, WindowState,
+        WorkspaceCommandRule,
     },
     is_valid_terminal_shell, is_valid_worktrees_directory,
 };
@@ -294,6 +296,7 @@ fn apply_collection_fields(
     parse_previous_worktree_dirs(map, settings, tracker);
     parse_disabled_user_skills(map, settings, tracker);
     parse_workspace_reasoning_efforts(map, settings, tracker);
+    parse_workspace_command_rules(map, settings, tracker);
     settings.provider_instances =
         parse_provider_instances(map, settings.provider_instances.clone(), tracker);
     settings.external_mcp_servers = parse_external_mcp_servers(map, tracker);
@@ -405,6 +408,61 @@ fn parse_workspace_reasoning_efforts(
         tracker.drop_entry(format!("workspaceReasoningEfforts.{k}"));
     }
     settings.workspace_reasoning_efforts = kept;
+}
+
+/// Filters `workspaceCommandRules` per scope and per rule, enforcing scope and rule caps.
+fn parse_workspace_command_rules(
+    map: &Map<String, Value>,
+    settings: &mut DesktopSettings,
+    tracker: &mut RecoveryTracker,
+) {
+    let Some(raw_scopes) = map.get("workspaceCommandRules") else {
+        return;
+    };
+    let Some(obj) = raw_scopes.as_object() else {
+        tracker.drop_key("workspaceCommandRules");
+        return;
+    };
+    let mut kept_scopes = BTreeMap::new();
+    for (scope_key, raw_rules) in obj {
+        if kept_scopes.len() >= MAX_WORKSPACE_COMMAND_RULE_SCOPES
+            || !super::settings::is_valid_workspace_rule_scope_key(scope_key)
+        {
+            tracker.drop_entry(format!("workspaceCommandRules.{scope_key}"));
+            continue;
+        }
+        let Some(arr) = raw_rules.as_array() else {
+            tracker.drop_entry(format!("workspaceCommandRules.{scope_key}"));
+            continue;
+        };
+        let mut kept_rules = Vec::new();
+        let mut seen_ids = HashSet::new();
+        let mut dropped_any = false;
+        for raw_rule in arr {
+            if kept_rules.len() >= MAX_COMMAND_RULES_PER_WORKSPACE {
+                dropped_any = true;
+                break;
+            }
+            let Ok(rule) = serde_json::from_value::<WorkspaceCommandRule>(raw_rule.clone()) else {
+                dropped_any = true;
+                continue;
+            };
+            if super::settings::is_valid_workspace_command_rule(&rule)
+                && seen_ids.insert(rule.id.clone())
+            {
+                kept_rules.push(rule);
+            } else {
+                dropped_any = true;
+            }
+        }
+        if dropped_any {
+            tracker.drop_entry(format!("workspaceCommandRules.{scope_key}"));
+        }
+        if !kept_rules.is_empty() {
+            kept_scopes.insert(scope_key.clone(), kept_rules);
+        }
+    }
+    settings.workspace_command_rules = kept_scopes;
 }
 
 /// Parses `providerInstances` per entry, skipping invalid or duplicate-secretRef entries only.

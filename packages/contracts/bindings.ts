@@ -1098,6 +1098,9 @@ export type CommandFailureEnvelope = {
 	detail: string | null,
 };
 
+/**  Effect of a persisted per-workspace command rule. */
+export type CommandRuleEffect = "allow" | "deny";
+
 /**  IPC request atomically committing a pending provider instance switch on a thread. */
 export type CommitProviderSwitchRequest = {
 	threadId: string,
@@ -1338,6 +1341,7 @@ export type DesktopSettings = {
 	outboundProxy: OutboundProxySettings,
 	disabledUserSkills: string[],
 	workspaceReasoningEfforts: { [key in string]: string },
+	workspaceCommandRules: { [key in string]: WorkspaceCommandRule[] },
 };
 
 /**
@@ -1364,6 +1368,7 @@ export type DesktopSettingsPatch = {
 	outboundProxy?: OutboundProxySettingsPatch | null,
 	disabledUserSkills?: string[] | null,
 	workspaceReasoningEffort?: WorkspaceReasoningEffortPatch | null,
+	workspaceCommandRules?: WorkspaceCommandRulesPatch | null,
 };
 
 /**  Streaming byte progress reported while downloading an update artifact. */
@@ -3669,7 +3674,7 @@ export type TurnInput = {
  *  For completed tool and reasoning items inside `ThreadSnapshot`, large text fields are capped
  *  to compact previews (`<= 4 KiB`) and `has_more_detail` signals on-demand IPC loading.
  */
-export type TurnItem = { kind: "assistant_text"; id: string; text: string; createdAt: number } | { kind: "reasoning"; id: string; text: string; truncated: boolean; hasMoreDetail: boolean; createdAt: number; completedAt: number | null } | { kind: "tool_call"; id: string; callId: string; toolKind: ToolKind; toolName: string; title: string; status: ToolCallStatus; command: string | null; input: string | null; inputTruncated: boolean; output: string | null; outputSpans: AnsiSpan[]; outputTruncated: boolean; result: string | null; resultTruncated: boolean; exitCode: number | null; error: string | null; hasMoreDetail: boolean; startedAt: number; completedAt: number | null } | { kind: "plan_update"; id: string; explanation: string | null; steps: PlanStep[]; createdAt: number } | { kind: "failure"; id: string; detail: FailureDetail; createdAt: number } | { kind: "compaction"; id: string; trigger: CompactionTrigger; status: CompactionStatus; summary: string | null; tokensBefore: number | null; tokensAfter: number | null; customInstructions: string | null; error: string | null; createdAt: number; completedAt: number | null } | { kind: "handoff"; id: string; handoffId: string; fromInstanceId: string; fromProviderId: string; toInstanceId: string; toProviderId: string; strategy: ContextHandoffStrategy; carriedTurnCount: number; omittedTurnCount: number; createdAt: number } | { kind: "fork_notice"; id: string; sourceThreadId: string; sourceThreadTitle: string | null; sourceTurnId: string | null; sourceTurnOrdinal: number | null; createdAt: number } | { kind: "subagent_summary"; id: string; subagentId: string; nativeSubagentId: string; name: string; role: string | null; taskTitle: string | null; promptPreview: string | null; status: SubagentStatus; canCancel: boolean; hasDetailedStream: boolean; summary: string | null; error: string | null; traceItems: SubagentTraceEntry[]; traceOmittedCount: number; startedAt: number; endedAt: number | null };
+export type TurnItem = { kind: "assistant_text"; id: string; text: string; createdAt: number } | { kind: "reasoning"; id: string; text: string; truncated: boolean; hasMoreDetail: boolean; createdAt: number; completedAt: number | null } | { kind: "tool_call"; id: string; callId: string; toolKind: ToolKind; toolName: string; title: string; status: ToolCallStatus; command: string | null; input: string | null; inputTruncated: boolean; output: string | null; outputSpans: AnsiSpan[]; outputTruncated: boolean; result: string | null; resultTruncated: boolean; exitCode: number | null; error: string | null; hasMoreDetail: boolean; startedAt: number; completedAt: number | null } | { kind: "plan_update"; id: string; explanation: string | null; steps: PlanStep[]; createdAt: number } | { kind: "failure"; id: string; detail: FailureDetail; createdAt: number } | { kind: "compaction"; id: string; trigger: CompactionTrigger; status: CompactionStatus; summary: string | null; tokensBefore: number | null; tokensAfter: number | null; customInstructions: string | null; error: string | null; createdAt: number; completedAt: number | null } | { kind: "handoff"; id: string; handoffId: string; fromInstanceId: string; fromProviderId: string; toInstanceId: string; toProviderId: string; strategy: ContextHandoffStrategy; carriedTurnCount: number; omittedTurnCount: number; createdAt: number } | { kind: "fork_notice"; id: string; sourceThreadId: string; sourceThreadTitle: string | null; sourceTurnId: string | null; sourceTurnOrdinal: number | null; createdAt: number } | { kind: "subagent_summary"; id: string; subagentId: string; nativeSubagentId: string; name: string; role: string | null; taskTitle: string | null; promptPreview: string | null; status: SubagentStatus; canCancel: boolean; hasDetailedStream: boolean; summary: string | null; error: string | null; traceItems: SubagentTraceEntry[]; traceOmittedCount: number; startedAt: number; endedAt: number | null } | { kind: "permission_rule_audit"; id: string; effect: CommandRuleEffect; pattern: string; command: string; createdAt: number };
 
 /**  Identifies which streaming text field on a turn item is targeted by `ThreadChange::TurnItemDelta`. */
 export type TurnItemDeltaField = "reasoning_text" | "tool_output";
@@ -3943,6 +3948,23 @@ export type Workspace = {
 	defaultModelId: string | null,
 	defaultPermissionMode: PermissionMode | null,
 	autoRunWorktreeSetup: boolean,
+};
+
+/**  One persisted command allow or deny rule scoped to a canonical repository root. */
+export type WorkspaceCommandRule = {
+	id: string,
+	effect: CommandRuleEffect,
+	pattern: string,
+	createdAt: number,
+};
+
+/**  Mutation action applied to one canonical repository root's persisted command rules. */
+export type WorkspaceCommandRuleAction = { type: "upsert"; rule: WorkspaceCommandRule } | { type: "delete"; ruleId: string } | { type: "replace"; rules: WorkspaceCommandRule[] };
+
+/**  Partial update patch mutating persisted command rules for a workspace or Git worktree path. */
+export type WorkspaceCommandRulesPatch = {
+	workspacePath: string,
+	action: WorkspaceCommandRuleAction,
 };
 
 /**  Debounced filesystem change notification emitted for watched expanded workspace directories. */

@@ -343,7 +343,30 @@ fn append_turn_item_markdown(out: &mut String, item: &TurnItem, wrote_text: &mut
         | TurnItem::SubagentSummary { .. } => {
             append_session_ops_item_markdown(out, item);
         }
+        TurnItem::PermissionRuleAudit {
+            effect,
+            pattern,
+            command,
+            ..
+        } => append_permission_rule_audit_markdown(out, *effect, pattern, command),
     }
+}
+
+/// Appends a single-line workspace command rule audit note to Markdown export output.
+fn append_permission_rule_audit_markdown(
+    out: &mut String,
+    effect: crate::host_contracts::CommandRuleEffect,
+    pattern: &str,
+    command: &str,
+) {
+    let verb = match effect {
+        crate::host_contracts::CommandRuleEffect::Allow => "Auto-allowed",
+        crate::host_contracts::CommandRuleEffect::Deny => "Auto-denied",
+    };
+    let _ = writeln!(
+        out,
+        "> **Workspace Rule ({verb})**: `{command}` (matched `{pattern}`)\n"
+    );
 }
 
 /// Appends bounded read-only subagent trace entries and omission notice to Markdown output.

@@ -16,6 +16,7 @@ import {
   MessageSquare,
   MessageSquareText,
   Minimize2,
+  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -59,6 +60,8 @@ export function resolveTraceStepTitle(
       return t("trace.stepHandoff");
     case "fork_notice":
       return t("trace.stepForkNotice");
+    case "permission_rule_audit":
+      return t("trace.stepPermissionRuleAudit");
     case "failure":
       return t("trace.stepFailure");
     case "tool_call":
@@ -111,6 +114,8 @@ export function TraceStepIcon({ step }: { step: TraceStepEntry }) {
       return <ArrowLeftRight className={iconClass} />;
     case "fork_notice":
       return <GitFork className={iconClass} />;
+    case "permission_rule_audit":
+      return <ShieldCheck className={iconClass} />;
     case "failure":
       return (
         <AlertCircle className="size-3.5 shrink-0 text-destructive-surface-foreground" />

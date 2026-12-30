@@ -145,7 +145,9 @@ async fn run_deferred_receive_action(
     action: DeferredReceiveAction,
 ) -> Result<(), RuntimeError> {
     match action {
-        DeferredReceiveAction::None => Ok(()),
+        DeferredReceiveAction::None | DeferredReceiveAction::AutoRespondInteraction { .. } => {
+            Ok(())
+        }
         DeferredReceiveAction::RecordLiveTurnUsage {
             thread_id,
             turn_id,
@@ -451,7 +453,13 @@ async fn forward_messages(
                     } else {
                         persist.detach_with_logging(&runtime_arc);
                     }
-                    if let Err(error) = run_deferred_receive_action(&runtime_arc, deferred).await {
+                    if let DeferredReceiveAction::AutoRespondInteraction { request_id, reply } =
+                        deferred
+                    {
+                        pending_commands.push_back(ProviderCommand::Respond { request_id, reply });
+                    } else if let Err(error) =
+                        run_deferred_receive_action(&runtime_arc, deferred).await
+                    {
                         log::warn!(
                             target: "pamu::runtime",
                             "deferred receive action failed on thread {thread_id}: {error}"

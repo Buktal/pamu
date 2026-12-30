@@ -62,6 +62,7 @@ export type TraceStepKind =
   | "compaction"
   | "handoff"
   | "fork_notice"
+  | "permission_rule_audit"
   | "failure";
 
 export type TraceStepStatus =
@@ -383,6 +384,35 @@ function buildContentOrFailureStep(
   };
 }
 
+// Builds a `TraceStepEntry` from a `permission_rule_audit` item.
+function buildPermissionRuleAuditStep(
+  id: string,
+  turn: Turn,
+  ordinal: number,
+  item: Extract<TurnItem, { kind: "permission_rule_audit" }>,
+  usage: TurnTraceUsage | null,
+): TraceStepEntry {
+  return {
+    id,
+    turnId: turn.id,
+    turnOrdinal: ordinal,
+    kind: "permission_rule_audit",
+    item,
+    turn,
+    status: "completed",
+    isAnomaly: item.effect === "deny",
+    startedAt: item.createdAt,
+    completedAt: item.createdAt,
+    durationMs: 0,
+    title: "permission_rule_audit",
+    preview: `${item.effect}: ${item.command} (${item.pattern})`,
+    searchText: [item.effect, item.pattern, item.command]
+      .join("\n")
+      .toLowerCase(),
+    usage,
+  };
+}
+
 // Builds a `TraceStepEntry` from compaction, plan update, handoff, or fork notice items.
 function buildLifecycleItemStep(
   id: string,
@@ -521,6 +551,9 @@ function buildItemStep(
       nowMs,
       usage,
     );
+  }
+  if (item.kind === "permission_rule_audit") {
+    return buildPermissionRuleAuditStep(id, turn, ordinal, item, usage);
   }
   return buildLifecycleItemStep(id, turn, ordinal, item, nowMs, usage);
 }

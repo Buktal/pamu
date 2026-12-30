@@ -157,6 +157,7 @@ export function SideChatPane({
           threadId={tab.childThreadId}
           requests={session.pendingRequests}
           snapshotHydrated={session.snapshot !== null}
+          workspacePath={parentThread.worktreePath ?? parentThread.workspace}
           compact
         />
       )}

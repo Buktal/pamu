@@ -1,20 +1,28 @@
 //! Atomic desktop settings patch application, validation, proxy-build-before-write rollback
 //! transaction, and provider catalog invalidation scope calculation.
 
+use std::{
+    collections::HashSet,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
 use pamu_agent_runtime::{
     diagnostics::{self, stage},
     host_contracts::{
-        DesktopSettingsPatch, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, OutboundProxyMode,
-        OutboundProxySettings, OutboundProxySettingsPatch, ProviderDefaultsPatch,
-        WorkspaceReasoningEffortPatch,
+        DesktopSettingsPatch, MAX_COMMAND_RULES_PER_WORKSPACE, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
+        MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, OutboundProxyMode, OutboundProxySettings,
+        OutboundProxySettingsPatch, ProviderDefaultsPatch, WorkspaceCommandRule,
+        WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
     },
-    normalize_terminal_shell_input, strip_outer_quotes,
+    normalize_terminal_shell_input, resolve_canonical_repo_root_key, strip_outer_quotes,
 };
 use pamu_platform::http::{
     OutboundProxyConfig, OutboundProxyCredentials, configure_outbound_proxy_with_credentials,
     current_outbound_proxy_with_credentials,
 };
 use pamu_provider_api::PermissionMode;
+use uuid::Uuid;
 
 use super::{
     secrets::{InstanceSecretStore, SecretBatchCommit, SecretBatchPatch, SecretStoreError},
@@ -340,6 +348,9 @@ pub(crate) fn apply_desktop_settings_patch(
     if let Some(effort_patch) = patch.workspace_reasoning_effort {
         apply_workspace_reasoning_effort_patch(settings, effort_patch)?;
     }
+    if let Some(command_rules_patch) = patch.workspace_command_rules {
+        apply_workspace_command_rules_patch(settings, command_rules_patch)?;
+    }
     Ok(())
 }
 
@@ -396,6 +407,131 @@ fn apply_workspace_reasoning_effort_patch(
                     break;
                 };
                 settings.workspace_reasoning_efforts.remove(&victim);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Normalizes a command rule before persistence, trimming fields and minting an ID/timestamp when omitted.
+fn normalize_command_rule(
+    mut rule: WorkspaceCommandRule,
+) -> Result<WorkspaceCommandRule, SettingsError> {
+    rule.id = rule.id.trim().to_string();
+    if rule.id.is_empty() {
+        rule.id = Uuid::new_v4().to_string();
+    }
+    rule.pattern = rule.pattern.trim().to_string();
+    if rule.created_at <= 0 {
+        rule.created_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis() as i64);
+    }
+    if !super::settings::is_valid_workspace_command_rule(&rule) {
+        return Err(SettingsError::InvalidSettings);
+    }
+    Ok(rule)
+}
+
+/// Resolves the canonical repository root key for a workspace command rule mutation,
+/// preserving an existing stored key when the caller addresses a previously saved scope directly.
+fn resolve_command_rule_scope_key(
+    settings: &DesktopSettings,
+    raw_workspace_path: &str,
+) -> Result<String, SettingsError> {
+    let trimmed = raw_workspace_path.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err(SettingsError::InvalidSettings);
+    }
+    let key = if settings.workspace_command_rules.contains_key(trimmed) {
+        trimmed.to_string()
+    } else {
+        resolve_canonical_repo_root_key(Path::new(trimmed))
+    };
+    if !super::settings::is_valid_workspace_rule_scope_key(&key) {
+        return Err(SettingsError::InvalidSettings);
+    }
+    Ok(key)
+}
+
+/// Applies an upsert, delete, or full replacement mutation to one canonical repository root's command rules.
+fn apply_workspace_command_rules_patch(
+    settings: &mut DesktopSettings,
+    patch: WorkspaceCommandRulesPatch,
+) -> Result<(), SettingsPatchError> {
+    let scope_key = resolve_command_rule_scope_key(settings, &patch.workspace_path)?;
+    match patch.action {
+        WorkspaceCommandRuleAction::Upsert { rule } => {
+            let normalized = normalize_command_rule(rule)?;
+            if !settings.workspace_command_rules.contains_key(&scope_key)
+                && settings.workspace_command_rules.len() >= MAX_WORKSPACE_COMMAND_RULE_SCOPES
+            {
+                return Err(SettingsError::InvalidSettings.into());
+            }
+            let entry = settings
+                .workspace_command_rules
+                .entry(scope_key)
+                .or_default();
+            if let Some(existing) = entry.iter_mut().find(|item| item.id == normalized.id) {
+                *existing = normalized.clone();
+                entry.retain(|item| {
+                    item.id == normalized.id
+                        || item.effect != normalized.effect
+                        || item.pattern != normalized.pattern
+                });
+            } else if let Some(dup) = entry
+                .iter_mut()
+                .find(|item| item.effect == normalized.effect && item.pattern == normalized.pattern)
+            {
+                dup.created_at = normalized.created_at;
+            } else {
+                if entry.len() >= MAX_COMMAND_RULES_PER_WORKSPACE {
+                    return Err(SettingsError::InvalidSettings.into());
+                }
+                entry.push(normalized);
+            }
+        }
+        WorkspaceCommandRuleAction::Delete { rule_id } => {
+            let target_id = rule_id.trim();
+            if target_id.is_empty() {
+                return Err(SettingsError::InvalidSettings.into());
+            }
+            if let Some(entry) = settings.workspace_command_rules.get_mut(&scope_key) {
+                entry.retain(|item| item.id != target_id);
+                if entry.is_empty() {
+                    settings.workspace_command_rules.remove(&scope_key);
+                }
+            }
+        }
+        WorkspaceCommandRuleAction::Replace { rules } => {
+            let mut normalized_rules = Vec::with_capacity(rules.len());
+            let mut seen_ids = HashSet::with_capacity(rules.len());
+            for rule in rules {
+                let normalized = normalize_command_rule(rule)?;
+                if !seen_ids.insert(normalized.id.clone()) {
+                    return Err(SettingsError::InvalidSettings.into());
+                }
+                if normalized_rules.iter().any(|item: &WorkspaceCommandRule| {
+                    item.effect == normalized.effect && item.pattern == normalized.pattern
+                }) {
+                    continue;
+                }
+                normalized_rules.push(normalized);
+            }
+            if normalized_rules.len() > MAX_COMMAND_RULES_PER_WORKSPACE {
+                return Err(SettingsError::InvalidSettings.into());
+            }
+            if normalized_rules.is_empty() {
+                settings.workspace_command_rules.remove(&scope_key);
+            } else {
+                if !settings.workspace_command_rules.contains_key(&scope_key)
+                    && settings.workspace_command_rules.len() >= MAX_WORKSPACE_COMMAND_RULE_SCOPES
+                {
+                    return Err(SettingsError::InvalidSettings.into());
+                }
+                settings
+                    .workspace_command_rules
+                    .insert(scope_key, normalized_rules);
             }
         }
     }

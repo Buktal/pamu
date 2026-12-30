@@ -38,14 +38,16 @@ pub use marketplace::{
 };
 pub use settings::{
     AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
-    AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
-    DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
-    DesktopSettingsPatch, LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS,
-    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
-    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
-    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings,
-    OutboundProxySettingsPatch, ProviderDefaultsPatch, ThemePreference, WindowState,
-    WorkspaceReasoningEffortPatch,
+    AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, CommandRuleEffect,
+    DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
+    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LanguagePreference,
+    MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS, MAX_COMMAND_RULES_PER_WORKSPACE,
+    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+    MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+    MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
+    ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, OutboundProxySettingsPatch,
+    ProviderDefaultsPatch, ThemePreference, WindowState, WorkspaceCommandRule,
+    WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,

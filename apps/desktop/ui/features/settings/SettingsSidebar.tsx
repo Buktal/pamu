@@ -18,6 +18,7 @@ import {
   Palette,
   Plug,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   WandSparkles,
   X,
@@ -118,6 +119,12 @@ const SETTINGS_NAV_ITEM_MAP: Readonly<
     group: "agents",
     labelKey: "extensions.navRules",
     icon: FileText,
+  },
+  permissions: {
+    id: "permissions",
+    group: "agents",
+    labelKey: "settings.navPermissions",
+    icon: ShieldCheck,
   },
   usage: {
     id: "usage",

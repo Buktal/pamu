@@ -48,6 +48,7 @@ function buildPaletteLabels(t: SearchTranslator) {
       "extensions-mcp": t("extensions.navExternalMcp"),
       "extensions-skills": t("extensions.navSkills"),
       "extensions-rules": t("extensions.navRules"),
+      permissions: t("settings.navPermissions"),
       usage: t("settings.navUsage"),
       archive: t("settings.navArchive"),
       "data-storage": t("settings.navDataStorage"),

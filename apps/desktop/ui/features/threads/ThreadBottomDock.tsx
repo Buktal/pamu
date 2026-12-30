@@ -234,6 +234,10 @@ export function ThreadBottomDock({
                 threadId={threadId}
                 requests={pendingRequests}
                 snapshotHydrated={snapshotHydrated}
+                workspacePath={
+                  composerProps.workspace.worktreePath ??
+                  composerProps.workspace.path
+                }
                 onInteractionExpired={() => setExpiredNoticeVisible(true)}
               />
             </motion.div>
