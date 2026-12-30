@@ -2,6 +2,8 @@
 //! Enforces dual per-page bounds (<= 200 turns and <= 2 MiB serialized JSON bytes) while always
 //! admitting at least one full turn so oversized turns never deadlock pagination.
 
+use std::collections::VecDeque;
+
 use pamu_provider_api::InteractionRequest;
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
@@ -21,11 +23,42 @@ pub const HISTORY_PAGE_MAX_TURNS: usize = 200;
 /// Maximum serialized JSON byte budget for one snapshot or history page (2 MiB).
 pub const HISTORY_PAGE_MAX_BYTES: usize = 2 * 1024 * 1024;
 
+/// Fixed candidate batch size hydrated per SQLite round-trip during bounded history paging.
+pub(in crate::storage) const HISTORY_HYDRATION_BATCH_SIZE: usize = 16;
+
+/// Per-side candidate batch size for anchor-window expansion (both sides combined <= 1 page batch).
+const ANCHOR_SIDE_HYDRATION_BATCH_SIZE: usize = HISTORY_HYDRATION_BATCH_SIZE / 2;
+
 /// Maximum accepted byte length for an opaque pagination cursor string.
 const MAX_HISTORY_CURSOR_LEN: usize = 128;
 
 /// Prefix identifying version-1 opaque history cursors (`v1:<ordinal>:<turn_uuid>`).
 const HISTORY_CURSOR_PREFIX: &str = "v1:";
+
+/// `io::Write` sink counting serialized UTF-8 bytes without allocating a buffer.
+struct CountingWriter(usize);
+
+impl std::io::Write for CountingWriter {
+    /// Accumulates written byte length directly without storing bytes.
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    /// No-op flush for the in-memory byte counter.
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Returns the exact UTF-8 JSON byte length of one `Turn` without heap allocation.
+pub(in crate::storage) fn encoded_turn_bytes(turn: &Turn) -> usize {
+    let mut counter = CountingWriter(0);
+    match serde_json::to_writer(&mut counter, turn) {
+        Ok(()) => counter.0,
+        Err(_) => 0,
+    }
+}
 
 /// Configurable dual upper bounds for history page selection.
 /// Production callers use `Default` (200 turns / 2 MiB); tests may supply smaller bounds via `RuntimeOptions`.
@@ -59,29 +92,19 @@ fn encode_history_cursor(ordinal: i64, turn_id: Uuid) -> String {
 
 /// Validates and decodes an opaque version-1 history cursor string.
 fn decode_history_cursor(raw: &str) -> Result<HistoryCursor, RuntimeError> {
+    let invalid = || RuntimeError::Storage(crate::error::StorageError::InvalidHistoryCursor);
     if raw.is_empty() || raw.len() > MAX_HISTORY_CURSOR_LEN {
-        return Err(RuntimeError::Storage(
-            crate::error::StorageError::InvalidHistoryCursor,
-        ));
+        return Err(invalid());
     }
     let rest = raw
         .strip_prefix(HISTORY_CURSOR_PREFIX)
-        .ok_or(RuntimeError::Storage(
-            crate::error::StorageError::InvalidHistoryCursor,
-        ))?;
-    let (ordinal_raw, turn_id_raw) = rest.split_once(':').ok_or(RuntimeError::Storage(
-        crate::error::StorageError::InvalidHistoryCursor,
-    ))?;
-    let ordinal: i64 = ordinal_raw
-        .parse()
-        .map_err(|_| RuntimeError::Storage(crate::error::StorageError::InvalidHistoryCursor))?;
+        .ok_or_else(invalid)?;
+    let (ordinal_raw, turn_id_raw) = rest.split_once(':').ok_or_else(invalid)?;
+    let ordinal: i64 = ordinal_raw.parse().map_err(|_| invalid())?;
     if ordinal <= 0 {
-        return Err(RuntimeError::Storage(
-            crate::error::StorageError::InvalidHistoryCursor,
-        ));
+        return Err(invalid());
     }
-    let turn_id = Uuid::parse_str(turn_id_raw)
-        .map_err(|_| RuntimeError::Storage(crate::error::StorageError::InvalidHistoryCursor))?;
+    let turn_id = Uuid::parse_str(turn_id_raw).map_err(|_| invalid())?;
     Ok(HistoryCursor { ordinal, turn_id })
 }
 
@@ -99,11 +122,38 @@ fn encode_edge_cursor(edge: Option<&(i64, Turn)>, has_more: bool) -> Option<Stri
         .flatten()
 }
 
-/// Returns the serialized UTF-8 JSON byte footprint of one turn for page budget enforcement.
-fn encoded_turn_bytes(turn: &Turn) -> usize {
-    serde_json::to_vec(turn)
-        .map(|bytes| bytes.len())
-        .unwrap_or(0)
+/// Shared parameters for incremental batch page selection inside one WAL read snapshot.
+#[derive(Clone, Copy)]
+struct BatchPageQuery<'a> {
+    thread_id: Uuid,
+    db_seq: i64,
+    scan_order: TurnScanOrder,
+    initial_boundary: Option<HistoryCursor>,
+    live: Option<LiveTurnOverlay<'a>>,
+    policy: HistoryPagePolicy,
+    reverse: bool,
+}
+
+/// Result of one incremental batch page selection.
+struct SelectedBatchPage {
+    turns: Vec<(i64, Turn)>,
+    has_more: bool,
+}
+
+/// Result of one symmetric anchor-window expansion around a target turn.
+struct ExpandedAnchorWindow {
+    turns: Vec<(i64, Turn)>,
+    has_more_history: bool,
+    has_newer_history: bool,
+}
+
+/// Shared parameters for symmetric anchor-window side expansion inside one WAL read snapshot.
+#[derive(Clone, Copy)]
+struct AnchorExpandContext<'a> {
+    thread_id: Uuid,
+    db_seq: i64,
+    live: Option<LiveTurnOverlay<'a>>,
+    max_encoded_bytes: usize,
 }
 
 /// In-memory live active turn alongside the sequence number captured under the runtime mutex.
@@ -137,12 +187,18 @@ impl Store {
         let total_turn_count = self.count_turns(thread_id)?;
         let (queued_followups, followup_pause_reason) = self.list_thread_followups(thread_id)?;
 
-        let max_turns = policy.max_turns.max(1);
-        let limit = (max_turns + 1) as i64;
-        let raw_desc = self.load_raw_turns(thread_id, TurnScanOrder::Desc, None, limit)?;
-        let candidates_desc = self.hydrate_turns_with_ordinal(thread_id, seq, raw_desc, live)?;
-
-        let (selected, has_more_history) = select_bounded_turns(candidates_desc, policy, true);
+        let SelectedBatchPage {
+            turns: selected,
+            has_more: has_more_history,
+        } = self.select_page_in_batches(BatchPageQuery {
+            thread_id,
+            db_seq: seq,
+            scan_order: TurnScanOrder::Desc,
+            initial_boundary: None,
+            live,
+            policy,
+            reverse: true,
+        })?;
         let older_cursor = encode_edge_cursor(selected.first(), has_more_history);
 
         let mut turns: Vec<Turn> = selected.into_iter().map(|(_, turn)| turn).collect();
@@ -189,51 +245,25 @@ impl Store {
         let boundary = self.resolve_cursor_boundary(thread_id, decoded)?;
         let total_turn_count = self.count_turns(thread_id)?;
 
-        let max_turns = policy.max_turns.max(1);
-        let limit = (max_turns + 1) as i64;
         let (scan_order, reverse) = match direction {
             HistoryPageDirection::Older => (TurnScanOrder::Desc, true),
             HistoryPageDirection::Newer => (TurnScanOrder::Asc, false),
         };
+        let SelectedBatchPage {
+            turns: selected,
+            has_more: has_more_in_scan,
+        } = self.select_page_in_batches(BatchPageQuery {
+            thread_id,
+            db_seq,
+            scan_order,
+            initial_boundary: Some(boundary),
+            live,
+            policy,
+            reverse,
+        })?;
 
-        let raw_turns = self.load_raw_turns(thread_id, scan_order, Some(boundary), limit)?;
-        let candidates = self.hydrate_turns_with_ordinal(thread_id, db_seq, raw_turns, live)?;
-        let (selected, has_more_in_scan) = select_bounded_turns(candidates, policy, reverse);
-
-        let (older_cursor, has_more_history, newer_cursor, has_newer_history) = match direction {
-            HistoryPageDirection::Older => {
-                let older_cursor = encode_edge_cursor(selected.first(), has_more_in_scan);
-                let has_newer = match selected.last() {
-                    Some((last_ordinal, last_turn)) => self.exists_turn_beyond(
-                        thread_id,
-                        HistoryCursor {
-                            ordinal: *last_ordinal,
-                            turn_id: last_turn.id,
-                        },
-                        TurnScanOrder::Asc,
-                    )?,
-                    None => false,
-                };
-                let newer_cursor = encode_edge_cursor(selected.last(), has_newer);
-                (older_cursor, has_more_in_scan, newer_cursor, has_newer)
-            }
-            HistoryPageDirection::Newer => {
-                let newer_cursor = encode_edge_cursor(selected.last(), has_more_in_scan);
-                let has_older = match selected.first() {
-                    Some((first_ordinal, first_turn)) => self.exists_turn_beyond(
-                        thread_id,
-                        HistoryCursor {
-                            ordinal: *first_ordinal,
-                            turn_id: first_turn.id,
-                        },
-                        TurnScanOrder::Desc,
-                    )?,
-                    None => false,
-                };
-                let older_cursor = encode_edge_cursor(selected.first(), has_older);
-                (older_cursor, has_older, newer_cursor, has_more_in_scan)
-            }
-        };
+        let (older_cursor, has_more_history, newer_cursor, has_newer_history) =
+            self.resolve_page_edge_cursors(thread_id, direction, &selected, has_more_in_scan)?;
 
         Ok(ThreadHistoryPage {
             thread_id,
@@ -279,34 +309,27 @@ impl Store {
             turn_id: target_turn_id,
         };
         let total_turn_count = self.count_turns(thread_id)?;
-        let max_turns = policy.max_turns.max(1);
-        let side_limit = max_turns as i64;
-        let before_raw = self.load_raw_turns(
+        let target = self
+            .hydrate_turns_with_ordinal(
+                thread_id,
+                db_seq,
+                vec![(target_ordinal, target_raw)],
+                live,
+            )?
+            .pop()
+            .expect("single target turn must hydrate");
+
+        let ctx = AnchorExpandContext {
             thread_id,
-            TurnScanOrder::Desc,
-            Some(target_boundary),
-            side_limit,
-        )?;
-        let after_raw = self.load_raw_turns(
-            thread_id,
-            TurnScanOrder::Asc,
-            Some(target_boundary),
-            side_limit,
-        )?;
-
-        let before_len = before_raw.len();
-        let mut combined = Vec::with_capacity(1 + before_len + after_raw.len());
-        combined.push((target_ordinal, target_raw));
-        combined.extend(before_raw);
-        combined.extend(after_raw);
-
-        let mut hydrated = self.hydrate_turns_with_ordinal(thread_id, db_seq, combined, live)?;
-        let target = hydrated.remove(0);
-        let after_hydrated = hydrated.split_off(before_len);
-        let before_hydrated = hydrated;
-
-        let (window, has_more_history, has_newer_history) =
-            build_anchor_window(target, before_hydrated, after_hydrated, policy);
+            db_seq,
+            live,
+            max_encoded_bytes: policy.max_encoded_bytes,
+        };
+        let ExpandedAnchorWindow {
+            turns: window,
+            has_more_history,
+            has_newer_history,
+        } = self.expand_anchor_window(target, target_boundary, policy.max_turns.max(1), ctx)?;
 
         let older_cursor = encode_edge_cursor(window.first(), has_more_history);
         let newer_cursor = encode_edge_cursor(window.last(), has_newer_history);
@@ -321,6 +344,197 @@ impl Store {
             has_newer_history,
             total_turn_count,
             anchor_turn_id: Some(target_turn_id),
+        })
+    }
+
+    /// Computes both older and newer edge cursors for one directional history page.
+    fn resolve_page_edge_cursors(
+        &self,
+        thread_id: Uuid,
+        direction: HistoryPageDirection,
+        selected: &[(i64, Turn)],
+        has_more_in_scan: bool,
+    ) -> Result<(Option<String>, bool, Option<String>, bool), RuntimeError> {
+        let (has_older, has_newer) = match direction {
+            HistoryPageDirection::Older => (
+                has_more_in_scan,
+                self.exists_turn_beyond_edge(thread_id, selected.last(), TurnScanOrder::Asc)?,
+            ),
+            HistoryPageDirection::Newer => (
+                self.exists_turn_beyond_edge(thread_id, selected.first(), TurnScanOrder::Desc)?,
+                has_more_in_scan,
+            ),
+        };
+        Ok((
+            encode_edge_cursor(selected.first(), has_older),
+            has_older,
+            encode_edge_cursor(selected.last(), has_newer),
+            has_newer,
+        ))
+    }
+
+    /// Returns whether any turn exists strictly beyond `edge` in `order`.
+    fn exists_turn_beyond_edge(
+        &self,
+        thread_id: Uuid,
+        edge: Option<&(i64, Turn)>,
+        order: TurnScanOrder,
+    ) -> Result<bool, RuntimeError> {
+        match edge {
+            Some((ordinal, turn)) => self.exists_turn_beyond(
+                thread_id,
+                HistoryCursor {
+                    ordinal: *ordinal,
+                    turn_id: turn.id,
+                },
+                order,
+            ),
+            None => Ok(false),
+        }
+    }
+
+    /// Hydrates candidate turns in fixed-size batches and stops once turn or byte budgets fill.
+    fn select_page_in_batches(
+        &self,
+        query: BatchPageQuery<'_>,
+    ) -> Result<SelectedBatchPage, RuntimeError> {
+        let max_turns = query.policy.max_turns.max(1);
+        let mut selected: Vec<(i64, Turn)> = Vec::new();
+        let mut used_bytes = 0usize;
+        let mut boundary = query.initial_boundary;
+        let mut has_unconsumed = false;
+        let mut exhausted = false;
+
+        while selected.len() < max_turns {
+            let remaining_slots = max_turns - selected.len();
+            let fetch_limit = remaining_slots.min(HISTORY_HYDRATION_BATCH_SIZE);
+            let raw_batch = self.load_raw_turns(
+                query.thread_id,
+                query.scan_order,
+                boundary,
+                fetch_limit as i64,
+            )?;
+            if raw_batch.is_empty() {
+                exhausted = true;
+                break;
+            }
+            if raw_batch.len() < fetch_limit {
+                exhausted = true;
+            }
+            if let Some((last_ordinal, last_turn)) = raw_batch.last() {
+                boundary = Some(HistoryCursor {
+                    ordinal: *last_ordinal,
+                    turn_id: last_turn.id,
+                });
+            }
+
+            let hydrated_batch = self.hydrate_turns_with_ordinal(
+                query.thread_id,
+                query.db_seq,
+                raw_batch,
+                query.live,
+            )?;
+            let mut stopped_on_budget = false;
+            for (ordinal, turn) in hydrated_batch {
+                let turn_bytes = encoded_turn_bytes(&turn);
+                if !selected.is_empty()
+                    && used_bytes.saturating_add(turn_bytes) > query.policy.max_encoded_bytes
+                {
+                    has_unconsumed = true;
+                    stopped_on_budget = true;
+                    break;
+                }
+                used_bytes = used_bytes.saturating_add(turn_bytes);
+                selected.push((ordinal, turn));
+                if selected.len() >= max_turns {
+                    break;
+                }
+            }
+            if stopped_on_budget || exhausted || used_bytes >= query.policy.max_encoded_bytes {
+                break;
+            }
+        }
+
+        let has_more = if has_unconsumed {
+            true
+        } else if exhausted {
+            false
+        } else {
+            self.exists_turn_beyond_edge(query.thread_id, selected.last(), query.scan_order)?
+        };
+
+        if query.reverse {
+            selected.reverse();
+        }
+        Ok(SelectedBatchPage {
+            turns: selected,
+            has_more,
+        })
+    }
+
+    /// Expands a chronological window symmetrically around an already-hydrated `target` turn.
+    fn expand_anchor_window(
+        &self,
+        target: (i64, Turn),
+        target_boundary: HistoryCursor,
+        max_turns: usize,
+        ctx: AnchorExpandContext<'_>,
+    ) -> Result<ExpandedAnchorWindow, RuntimeError> {
+        // Always admit the target turn first so oversized turns remain reachable without deadlocking.
+        let mut used_bytes = encoded_turn_bytes(&target.1);
+        let mut selected_count = 1usize;
+        let mut before_selected: Vec<(i64, Turn)> = Vec::new();
+        let mut after_selected: Vec<(i64, Turn)> = Vec::new();
+        let mut before_side = AnchorSideCursor::new(TurnScanOrder::Desc, target_boundary);
+        let mut after_side = AnchorSideCursor::new(TurnScanOrder::Asc, target_boundary);
+
+        let mut can_expand_before =
+            selected_count < max_turns && used_bytes < ctx.max_encoded_bytes;
+        let mut can_expand_after = can_expand_before;
+
+        while selected_count < max_turns
+            && used_bytes < ctx.max_encoded_bytes
+            && (can_expand_before || can_expand_after)
+        {
+            if can_expand_before {
+                let prev = before_selected.len();
+                can_expand_before = before_side.try_expand(
+                    self,
+                    ctx,
+                    max_turns - selected_count,
+                    &mut before_selected,
+                    &mut used_bytes,
+                )?;
+                selected_count += before_selected.len() - prev;
+            }
+            if selected_count >= max_turns || used_bytes >= ctx.max_encoded_bytes {
+                break;
+            }
+            if can_expand_after {
+                let prev = after_selected.len();
+                can_expand_after = after_side.try_expand(
+                    self,
+                    ctx,
+                    max_turns - selected_count,
+                    &mut after_selected,
+                    &mut used_bytes,
+                )?;
+                selected_count += after_selected.len() - prev;
+            }
+        }
+
+        let has_more_history = before_side.has_more(self, ctx.thread_id)?;
+        let has_newer_history = after_side.has_more(self, ctx.thread_id)?;
+
+        before_selected.reverse();
+        let mut window = Vec::with_capacity(selected_count);
+        window.extend(before_selected);
+        window.push(target);
+        window.extend(after_selected);
+        Ok(ExpandedAnchorWindow {
+            turns: window,
+            has_more_history,
+            has_newer_history,
         })
     }
 
@@ -453,116 +667,84 @@ impl Store {
     }
 }
 
-/// Expands a chronological window symmetrically around `target` under dual turn-count and byte budgets.
-fn build_anchor_window(
-    target: (i64, Turn),
-    before_hydrated: Vec<(i64, Turn)>,
-    after_hydrated: Vec<(i64, Turn)>,
-    policy: HistoryPagePolicy,
-) -> (Vec<(i64, Turn)>, bool, bool) {
-    let max_turns = policy.max_turns.max(1);
-    // Always admit the target turn first so oversized turns remain reachable without deadlocking.
-    let mut used_bytes = encoded_turn_bytes(&target.1);
-    let mut selected_count = 1usize;
-    let mut before_selected: Vec<(i64, Turn)> = Vec::new();
-    let mut after_selected: Vec<(i64, Turn)> = Vec::new();
-
-    let mut before_iter = before_hydrated.into_iter().peekable();
-    let mut after_iter = after_hydrated.into_iter().peekable();
-    let mut can_expand_before = before_iter.peek().is_some();
-    let mut can_expand_after = after_iter.peek().is_some();
-
-    while selected_count < max_turns && (can_expand_before || can_expand_after) {
-        if can_expand_before {
-            can_expand_before = try_expand_anchor_side(
-                &mut before_iter,
-                &mut before_selected,
-                &mut used_bytes,
-                &mut selected_count,
-                policy.max_encoded_bytes,
-            );
-        }
-        if selected_count >= max_turns {
-            break;
-        }
-        if can_expand_after {
-            can_expand_after = try_expand_anchor_side(
-                &mut after_iter,
-                &mut after_selected,
-                &mut used_bytes,
-                &mut selected_count,
-                policy.max_encoded_bytes,
-            );
-        }
-    }
-
-    // Because side_limit == max_turns and target consumed 1 slot, any remaining item on either iterator means more history exists in that direction.
-    let has_more_history = before_iter.peek().is_some();
-    let has_newer_history = after_iter.peek().is_some();
-
-    before_selected.reverse();
-    let mut window = Vec::with_capacity(selected_count);
-    window.extend(before_selected);
-    window.push(target);
-    window.extend(after_selected);
-    (window, has_more_history, has_newer_history)
+/// Buffered incremental cursor hydrating one side (`Desc` older or `Asc` newer) of an anchor window.
+struct AnchorSideCursor {
+    order: TurnScanOrder,
+    boundary: HistoryCursor,
+    buffer: VecDeque<(i64, Turn)>,
+    exhausted: bool,
 }
 
-/// Admits the next turn from one anchor-expansion side if it fits inside `max_encoded_bytes`.
-fn try_expand_anchor_side(
-    iter: &mut std::iter::Peekable<std::vec::IntoIter<(i64, Turn)>>,
-    selected: &mut Vec<(i64, Turn)>,
-    used_bytes: &mut usize,
-    selected_count: &mut usize,
-    max_encoded_bytes: usize,
-) -> bool {
-    let Some((_, candidate)) = iter.peek() else {
-        return false;
-    };
-    let bytes = encoded_turn_bytes(candidate);
-    if used_bytes.saturating_add(bytes) > max_encoded_bytes {
-        return false;
-    }
-    *used_bytes = used_bytes.saturating_add(bytes);
-    *selected_count += 1;
-    if let Some(item) = iter.next() {
-        selected.push(item);
-    }
-    iter.peek().is_some()
-}
-
-/// Selects a bounded chronological page from ordered candidates under turn-count and byte budgets,
-/// always admitting at least one full turn when non-empty and reversing into chronological order when `reverse` is true.
-fn select_bounded_turns(
-    candidates: Vec<(i64, Turn)>,
-    policy: HistoryPagePolicy,
-    reverse: bool,
-) -> (Vec<(i64, Turn)>, bool) {
-    let total_candidates = candidates.len();
-    if total_candidates == 0 {
-        return (Vec::new(), false);
-    }
-
-    let max_turns = policy.max_turns.max(1);
-    let mut selected = Vec::with_capacity(total_candidates.min(max_turns));
-    let mut used_bytes = 0usize;
-
-    for (ordinal, turn) in candidates {
-        if !selected.is_empty() && selected.len() >= max_turns {
-            break;
+impl AnchorSideCursor {
+    /// Creates an empty side cursor starting strictly beyond `target_boundary` in `order`.
+    fn new(order: TurnScanOrder, target_boundary: HistoryCursor) -> Self {
+        Self {
+            order,
+            boundary: target_boundary,
+            buffer: VecDeque::new(),
+            exhausted: false,
         }
-        let turn_bytes = encoded_turn_bytes(&turn);
-        if !selected.is_empty() && used_bytes.saturating_add(turn_bytes) > policy.max_encoded_bytes
-        {
-            break;
-        }
-        used_bytes = used_bytes.saturating_add(turn_bytes);
-        selected.push((ordinal, turn));
     }
 
-    let has_more = selected.len() < total_candidates;
-    if reverse {
-        selected.reverse();
+    /// Admits the next turn from this side if it fits inside `ctx.max_encoded_bytes`, hydrating a small batch on demand.
+    fn try_expand(
+        &mut self,
+        store: &Store,
+        ctx: AnchorExpandContext<'_>,
+        remaining_slots: usize,
+        selected: &mut Vec<(i64, Turn)>,
+        used_bytes: &mut usize,
+    ) -> Result<bool, RuntimeError> {
+        if self.buffer.is_empty() {
+            if self.exhausted || remaining_slots == 0 {
+                return Ok(false);
+            }
+            let fetch_limit = remaining_slots.min(ANCHOR_SIDE_HYDRATION_BATCH_SIZE);
+            let raw_batch = store.load_raw_turns(
+                ctx.thread_id,
+                self.order,
+                Some(self.boundary),
+                fetch_limit as i64,
+            )?;
+            if raw_batch.len() < fetch_limit {
+                self.exhausted = true;
+            }
+            if let Some((last_ordinal, last_turn)) = raw_batch.last() {
+                self.boundary = HistoryCursor {
+                    ordinal: *last_ordinal,
+                    turn_id: last_turn.id,
+                };
+            }
+            if raw_batch.is_empty() {
+                return Ok(false);
+            }
+            let hydrated =
+                store.hydrate_turns_with_ordinal(ctx.thread_id, ctx.db_seq, raw_batch, ctx.live)?;
+            self.buffer.extend(hydrated);
+        }
+
+        let Some((_, candidate)) = self.buffer.front() else {
+            return Ok(false);
+        };
+        let bytes = encoded_turn_bytes(candidate);
+        if used_bytes.saturating_add(bytes) > ctx.max_encoded_bytes {
+            return Ok(false);
+        }
+        *used_bytes = used_bytes.saturating_add(bytes);
+        if let Some(item) = self.buffer.pop_front() {
+            selected.push(item);
+        }
+        Ok(!self.buffer.is_empty() || !self.exhausted)
     }
-    (selected, has_more)
+
+    /// Returns whether additional turns exist beyond the admitted window on this side without hydrating another batch.
+    fn has_more(&self, store: &Store, thread_id: Uuid) -> Result<bool, RuntimeError> {
+        if !self.buffer.is_empty() {
+            return Ok(true);
+        }
+        if self.exhausted {
+            return Ok(false);
+        }
+        store.exists_turn_beyond(thread_id, self.boundary, self.order)
+    }
 }

@@ -4430,3 +4430,545 @@ fn list_worktree_threads_for_workspace_projects_and_orders_scoped_rows() {
         "expected index order to avoid temp B-tree sort, got:\n{plan}"
     );
 }
+
+/// Seeds `turn_count` completed turns with heavy tool outputs and large assistant text into `store`.
+fn seed_heavy_tool_thread(store: &mut Store, turn_count: usize) -> (Uuid, Vec<Uuid>) {
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/heavy-history-bench"),
+        path_str: "/virtual/heavy-history-bench".into(),
+        identity_key: "/virtual/heavy-history-bench".into(),
+        name: "heavy-history-bench".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let tool_input = format!(
+        "{{\"path\":\"src/main.rs\",\"patch\":\"{}\"}}",
+        "I".repeat(8 * 1024)
+    );
+    let tool_output = "O".repeat(32 * 1024);
+    let tool_result = "R".repeat(16 * 1024);
+    let assistant_body = "A".repeat(100 * 1024);
+    let mut turn_ids = Vec::with_capacity(turn_count);
+    let tx = store.connection.transaction().unwrap();
+    {
+        let mut insert_turn = tx
+            .prepare(
+                "INSERT INTO turns (id, thread_id, ordinal, provider_id, instance_id, prompt, status, started_at, completed_at)
+                 VALUES (?, ?, ?, 'claude', 'claude', ?, 'completed', ?, ?)",
+            )
+            .unwrap();
+        let mut insert_item = tx
+            .prepare(
+                "INSERT INTO turn_items (turn_id, id, ordinal, kind, status, payload_json, created_at, completed_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .unwrap();
+        for index in 0..turn_count {
+            let turn_id = Uuid::new_v4();
+            let ordinal = (index + 1) as i64;
+            let started_at = 1_700_000_000_000_i64 + ordinal * 1000;
+            let completed_at = started_at + 500;
+            let prompt = format!("Investigate build failure and run tests for step {index}");
+            insert_turn
+                .execute(params![
+                    turn_id,
+                    thread.id,
+                    ordinal,
+                    prompt,
+                    started_at,
+                    completed_at
+                ])
+                .unwrap();
+
+            for tool_idx in 0..2 {
+                let item = TurnItem::ToolCall {
+                    id: format!("tool-{index}-{tool_idx}"),
+                    call_id: format!("call-{index}-{tool_idx}"),
+                    tool_kind: pamu_provider_api::ToolKind::Command,
+                    tool_name: "Bash".into(),
+                    title: format!("cargo test --step {index}-{tool_idx}"),
+                    status: pamu_provider_api::ToolCallStatus::Completed,
+                    command: Some(format!("cargo test --step {index}-{tool_idx}")),
+                    input: Some(tool_input.clone()),
+                    input_truncated: false,
+                    output: Some(tool_output.clone()),
+                    output_spans: vec![crate::model::AnsiSpan {
+                        text: tool_output.clone(),
+                        fg: Some("var(--terminal-ansi-green)".into()),
+                        ..crate::model::AnsiSpan::default()
+                    }],
+                    output_truncated: false,
+                    result: Some(tool_result.clone()),
+                    result_truncated: false,
+                    exit_code: Some(0),
+                    error: None,
+                    has_more_detail: false,
+                    started_at: started_at + 50 + tool_idx * 100,
+                    completed_at: Some(started_at + 120 + tool_idx * 100),
+                };
+                let payload_json = serde_json::to_string(&item).unwrap();
+                insert_item
+                    .execute(params![
+                        turn_id,
+                        item.id(),
+                        tool_idx,
+                        item.kind_str(),
+                        item.status_str(),
+                        payload_json,
+                        item.created_at(),
+                        item.completed_at()
+                    ])
+                    .unwrap();
+            }
+
+            let assistant = TurnItem::AssistantText {
+                id: format!("assistant-{index}"),
+                text: assistant_body.clone(),
+                created_at: started_at + 300,
+            };
+            let assistant_json = serde_json::to_string(&assistant).unwrap();
+            insert_item
+                .execute(params![
+                    turn_id,
+                    assistant.id(),
+                    2_i64,
+                    assistant.kind_str(),
+                    assistant.status_str(),
+                    assistant_json,
+                    assistant.created_at(),
+                    assistant.completed_at()
+                ])
+                .unwrap();
+
+            turn_ids.push(turn_id);
+        }
+        tx.execute(
+            "UPDATE threads SET seq = ? WHERE id = ?",
+            params![(turn_count * 2) as i64, thread.id],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    (thread.id, turn_ids)
+}
+
+/// Verifies the zero-allocation structural JSON byte estimator matches `serde_json::to_vec`
+/// across all `TurnItem` variants, nested DTOs, optional fields, negative numbers, and JSON escapes.
+#[test]
+fn encoded_turn_bytes_matches_serde_json_across_all_variants_and_escapes() {
+    let tricky_text =
+        "quote:\" slash:\\ nl:\n cr:\r tab:\t bs:\x08 ff:\x0c nul:\x00 ctrl:\x1f utf8:你好🚀";
+    let turn = Turn {
+        id: Uuid::new_v4(),
+        kind: crate::session_ops::TurnKind::Imported,
+        ordinal: 42,
+        instance_id: Some("claude-main".into()),
+        provider: Some("claude".into()),
+        model_id: Some("claude-sonnet-4".into()),
+        prompt: tricky_text.into(),
+        response: tricky_text.into(),
+        status: TurnStatus::Failed,
+        permission_mode: PermissionMode::AutoEdit,
+        attachments: vec![pamu_provider_api::TurnAttachmentMeta {
+            id: "att-1".into(),
+            file_name: "notes\"1.txt".into(),
+            mime_type: "text/plain".into(),
+            size_bytes: 98_765,
+            source: pamu_provider_api::TurnAttachmentSource::OversizedText,
+            delivery: pamu_provider_api::TurnAttachmentDelivery::InlinePdf,
+            claimed_path: Some("/tmp/a\\b".into()),
+            thumbnail_data_url: None,
+        }],
+        references: vec![pamu_provider_api::WorkspaceReference {
+            relative_path: "src/lib.rs".into(),
+            label: "lib.rs".into(),
+            kind: pamu_provider_api::WorkspaceReferenceKind::Directory,
+        }],
+        skills: vec![
+            pamu_provider_api::SkillReference {
+                name: "review".into(),
+                path: Some("skills/review.md".into()),
+                resolved_path: Some("/abs/skills/review.md".into()),
+                user_invocation_only: true,
+            },
+            pamu_provider_api::SkillReference {
+                name: "plain".into(),
+                path: None,
+                resolved_path: None,
+                user_invocation_only: false,
+            },
+        ],
+        error: Some(tricky_text.into()),
+        items: vec![
+            TurnItem::AssistantText {
+                id: "item-text".into(),
+                text: tricky_text.into(),
+                created_at: 1_700_000_001,
+            },
+            TurnItem::Reasoning {
+                id: "item-reason".into(),
+                text: tricky_text.into(),
+                truncated: true,
+                has_more_detail: true,
+                created_at: 1_700_000_002,
+                completed_at: Some(1_700_000_003),
+            },
+            TurnItem::ToolCall {
+                id: "item-tool".into(),
+                call_id: "call-1".into(),
+                tool_kind: pamu_provider_api::ToolKind::FileChange,
+                tool_name: "Edit".into(),
+                title: tricky_text.into(),
+                status: pamu_provider_api::ToolCallStatus::Failed,
+                command: Some("cargo test".into()),
+                input: Some(tricky_text.into()),
+                input_truncated: true,
+                output: Some(tricky_text.into()),
+                output_spans: vec![
+                    crate::model::AnsiSpan {
+                        text: tricky_text.into(),
+                        fg: Some("#ff00aa".into()),
+                        bg: None,
+                        bold: true,
+                        dim: false,
+                        italic: true,
+                        underline: false,
+                        strikethrough: true,
+                    },
+                    crate::model::AnsiSpan {
+                        text: "plain".into(),
+                        fg: None,
+                        bg: Some("#112233".into()),
+                        ..crate::model::AnsiSpan::default()
+                    },
+                ],
+                output_truncated: false,
+                result: Some(tricky_text.into()),
+                result_truncated: true,
+                exit_code: Some(-127),
+                error: Some(tricky_text.into()),
+                has_more_detail: true,
+                started_at: 1_700_000_004,
+                completed_at: None,
+            },
+            TurnItem::PlanUpdate {
+                id: "item-plan".into(),
+                explanation: Some(tricky_text.into()),
+                steps: vec![pamu_provider_api::PlanStep {
+                    id: "step-1".into(),
+                    content: tricky_text.into(),
+                    status: pamu_provider_api::PlanStepStatus::InProgress,
+                }],
+                created_at: 1_700_000_005,
+            },
+            TurnItem::Failure {
+                id: "item-fail".into(),
+                detail: pamu_provider_api::FailureDetail {
+                    category: pamu_provider_api::FailureCategory::RateLimit,
+                    code: Some("429".into()),
+                    summary: tricky_text.into(),
+                    error_id: Uuid::new_v4(),
+                    retryable: true,
+                    raw_detail: Some(tricky_text.into()),
+                    raw_detail_truncated: false,
+                    reset_at_ms: Some(i64::MIN),
+                    retry_after_ms: Some(0),
+                },
+                created_at: 1_700_000_006,
+            },
+            TurnItem::Compaction {
+                id: "item-compact".into(),
+                trigger: pamu_provider_api::CompactionTrigger::SlashCommand,
+                status: crate::session_ops::CompactionStatus::Completed,
+                summary: Some(tricky_text.into()),
+                tokens_before: Some(120_000),
+                tokens_after: Some(18_000),
+                custom_instructions: None,
+                error: None,
+                created_at: 1_700_000_007,
+                completed_at: Some(1_700_000_008),
+            },
+            TurnItem::Handoff {
+                id: "item-handoff".into(),
+                handoff_id: Uuid::new_v4(),
+                from_instance_id: "inst-a".into(),
+                from_provider_id: "claude".into(),
+                to_instance_id: "inst-b".into(),
+                to_provider_id: "codex".into(),
+                strategy: crate::session_ops::ContextHandoffStrategy::SameIdentityResume,
+                carried_turn_count: 12,
+                omitted_turn_count: 3,
+                created_at: 1_700_000_009,
+            },
+            TurnItem::ForkNotice {
+                id: "item-fork".into(),
+                source_thread_id: Uuid::new_v4(),
+                source_thread_title: Some(tricky_text.into()),
+                source_turn_id: Some(Uuid::new_v4()),
+                source_turn_ordinal: Some(7),
+                created_at: 1_700_000_010,
+            },
+            TurnItem::SubagentSummary {
+                id: "item-sub".into(),
+                subagent_id: Uuid::new_v4(),
+                native_subagent_id: "native-1".into(),
+                name: "explorer".into(),
+                role: Some("research".into()),
+                task_title: Some(tricky_text.into()),
+                prompt_preview: None,
+                status: pamu_provider_api::SubagentStatus::Completed,
+                can_cancel: false,
+                has_detailed_stream: true,
+                summary: Some(tricky_text.into()),
+                error: None,
+                trace_items: vec![crate::model::SubagentTraceEntry {
+                    item_id: "trace-1".into(),
+                    kind: pamu_provider_api::SubagentItemKind::ToolCall,
+                    title: Some(tricky_text.into()),
+                    tool_name: Some("Read".into()),
+                    tool_kind: Some(pamu_provider_api::ToolKind::FileRead),
+                    status: Some(pamu_provider_api::ToolCallStatus::Completed),
+                    text: Some(tricky_text.into()),
+                    input_preview: None,
+                    output: Some(tricky_text.into()),
+                    error: None,
+                    truncated: true,
+                    completed: true,
+                }],
+                trace_omitted_count: 4,
+                started_at: 1_700_000_011,
+                ended_at: Some(1_700_000_012),
+            },
+        ],
+        failure: Some(pamu_provider_api::FailureDetail {
+            category: pamu_provider_api::FailureCategory::Process,
+            code: None,
+            summary: "failed".into(),
+            error_id: Uuid::new_v4(),
+            retryable: false,
+            raw_detail: None,
+            raw_detail_truncated: false,
+            reset_at_ms: None,
+            retry_after_ms: None,
+        }),
+        checkpoint: Some(Box::new(crate::checkpoints::TurnCheckpointSummary {
+            turn_id: Uuid::new_v4(),
+            status: crate::checkpoints::CheckpointStatus::PartiallyRestored,
+            execution_root: "/repo/worktree".into(),
+            files: vec![crate::checkpoints::CheckpointFileSummary {
+                path: "src/main.rs".into(),
+                old_path: Some("src/old.rs".into()),
+                kind: crate::checkpoints::CheckpointFileChangeKind::Renamed,
+                additions: 15,
+                deletions: 3,
+                is_binary: false,
+                before_blob: Some("abc".into()),
+                after_blob: None,
+            }],
+            file_count: 1,
+            addition_count: 15,
+            deletion_count: 3,
+            files_truncated: false,
+            head_changed: true,
+            concurrent_sibling_turn: false,
+            error_code: None,
+            error_message: None,
+            restored_at: Some(1_700_000_020),
+            updated_at: 1_700_000_021,
+        })),
+        started_at: 0,
+        completed_at: Some(-42),
+    };
+
+    let estimated = super::turns::history::encoded_turn_bytes(&turn);
+    let actual = serde_json::to_vec(&turn).unwrap().len();
+    assert_eq!(estimated, actual);
+}
+
+/// Regression test verifying `snapshot_page`, `history_page`, and `history_around_turn`
+/// hydrate at most one batch beyond the selected turns on a 400-turn heavy-payload thread.
+#[test]
+fn history_pagination_hydrates_at_most_one_batch_beyond_selected_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("batch-hydration.sqlite3")).unwrap();
+    let (thread_id, turn_ids) = seed_heavy_tool_thread(&mut store, 400);
+    let policy = HistoryPagePolicy::default();
+    let batch_size = super::turns::history::HISTORY_HYDRATION_BATCH_SIZE;
+
+    // 1. Latest snapshot respects the 2 MiB budget and stops before hydrating old turns.
+    let snap = store
+        .snapshot_page(thread_id, Vec::new(), None, policy)
+        .unwrap();
+    assert!(snap.turns.len() < 20);
+    assert!(snap.has_more_history);
+    let snap_actual_bytes: usize = snap
+        .turns
+        .iter()
+        .map(|turn| serde_json::to_vec(turn).unwrap().len())
+        .sum();
+    assert!(snap_actual_bytes <= policy.max_encoded_bytes);
+
+    // 2. Older history page respects the 2 MiB budget and exposes both edges.
+    let older_cursor = snap.older_cursor.as_deref().unwrap();
+    let older_page = store
+        .history_page(
+            thread_id,
+            older_cursor,
+            crate::model::HistoryPageDirection::Older,
+            800,
+            None,
+            policy,
+        )
+        .unwrap();
+    assert!(!older_page.turns.is_empty());
+    assert!(older_page.has_more_history);
+    let older_actual_bytes: usize = older_page
+        .turns
+        .iter()
+        .map(|turn| serde_json::to_vec(turn).unwrap().len())
+        .sum();
+    assert!(older_actual_bytes <= policy.max_encoded_bytes);
+
+    // 3. Newer history page respects the 2 MiB budget.
+    let newer_cursor = older_page.newer_cursor.as_deref().unwrap();
+    let newer_page = store
+        .history_page(
+            thread_id,
+            newer_cursor,
+            crate::model::HistoryPageDirection::Newer,
+            800,
+            None,
+            policy,
+        )
+        .unwrap();
+    assert!(!newer_page.turns.is_empty());
+    let newer_actual_bytes: usize = newer_page
+        .turns
+        .iter()
+        .map(|turn| serde_json::to_vec(turn).unwrap().len())
+        .sum();
+    assert!(newer_actual_bytes <= policy.max_encoded_bytes);
+
+    // 4. Anchor window includes the target turn and respects the 2 MiB budget.
+    let anchor_page = store
+        .history_around_turn(thread_id, turn_ids[200], 800, None, policy)
+        .unwrap();
+    assert!(
+        anchor_page
+            .turns
+            .iter()
+            .any(|turn| turn.id == turn_ids[200])
+    );
+    assert!(anchor_page.has_more_history);
+    assert!(anchor_page.has_newer_history);
+    let anchor_actual_bytes: usize = anchor_page
+        .turns
+        .iter()
+        .map(|turn| serde_json::to_vec(turn).unwrap().len())
+        .sum();
+    assert!(anchor_actual_bytes <= policy.max_encoded_bytes);
+
+    // 5. Oversized anchor target (> 2 MiB) stops after hydrating ONLY the target turn without touching neighbors.
+    let oversized_turn_id = turn_ids[150];
+    let huge_item = TurnItem::AssistantText {
+        id: "huge-anchor".into(),
+        text: "Z".repeat(1_250 * 1024),
+        created_at: 1_700_000_000_999,
+    };
+    store
+        .connection
+        .execute(
+            "UPDATE turn_items SET payload_json = ? WHERE turn_id = ? AND ordinal = 2",
+            params![
+                serde_json::to_string(&huge_item).unwrap(),
+                oversized_turn_id
+            ],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE turn_items SET payload_json = '{}' WHERE turn_id IN (?1, ?2)",
+            params![turn_ids[149], turn_ids[151]],
+        )
+        .unwrap();
+    let huge_anchor = store
+        .history_around_turn(thread_id, oversized_turn_id, 800, None, policy)
+        .unwrap();
+    assert_eq!(huge_anchor.turns.len(), 1);
+    assert_eq!(huge_anchor.turns[0].id, oversized_turn_id);
+    assert!(huge_anchor.has_more_history);
+    assert!(huge_anchor.has_newer_history);
+
+    // 6. Replacing payload_json with invalid TurnItem JSON well outside one batch proves lazy batching.
+    let max_corrupt_ordinal = (400 - snap.turns.len() - batch_size - 1) as i64;
+    store
+        .connection
+        .execute(
+            "UPDATE turn_items SET payload_json = '{}'
+             WHERE turn_id IN (SELECT id FROM turns WHERE thread_id = ?1 AND ordinal <= ?2)",
+            params![thread_id, max_corrupt_ordinal],
+        )
+        .unwrap();
+    let snap_after_corrupt = store
+        .snapshot_page(thread_id, Vec::new(), None, policy)
+        .unwrap();
+    assert_eq!(snap_after_corrupt.turns.len(), snap.turns.len());
+}
+
+/// Benchmarks `snapshot_page`, `history_page`, and `history_around_turn` on a fixed 400-turn heavy-tool-output fixture.
+#[test]
+#[ignore = "manual performance benchmark invoked with --ignored --nocapture"]
+fn benchmark_history_pagination_400_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("bench-400.sqlite3")).unwrap();
+    let (thread_id, turn_ids) = seed_heavy_tool_thread(&mut store, 400);
+    let policy = HistoryPagePolicy::default();
+    let iterations = 5;
+
+    let snap_start = std::time::Instant::now();
+    let mut snap_selected = 0;
+    let mut older_cursor = String::new();
+    for _ in 0..iterations {
+        let snap = store
+            .snapshot_page(thread_id, Vec::new(), None, policy)
+            .unwrap();
+        snap_selected = snap.turns.len();
+        older_cursor = snap.older_cursor.unwrap();
+    }
+    let snap_ms = snap_start.elapsed().as_secs_f64() * 1000.0 / (iterations as f64);
+
+    let page_start = std::time::Instant::now();
+    let mut page_selected = 0;
+    for _ in 0..iterations {
+        let page = store
+            .history_page(
+                thread_id,
+                &older_cursor,
+                crate::model::HistoryPageDirection::Older,
+                800,
+                None,
+                policy,
+            )
+            .unwrap();
+        page_selected = page.turns.len();
+    }
+    let page_ms = page_start.elapsed().as_secs_f64() * 1000.0 / (iterations as f64);
+
+    let anchor_start = std::time::Instant::now();
+    let mut anchor_selected = 0;
+    for _ in 0..iterations {
+        let anchor = store
+            .history_around_turn(thread_id, turn_ids[200], 800, None, policy)
+            .unwrap();
+        anchor_selected = anchor.turns.len();
+    }
+    let anchor_ms = anchor_start.elapsed().as_secs_f64() * 1000.0 / (iterations as f64);
+
+    println!(
+        "BENCHMARK(400 turns): snapshot_page={snap_ms:.2}ms (selected={snap_selected}), history_page={page_ms:.2}ms (selected={page_selected}), history_around_turn={anchor_ms:.2}ms (selected={anchor_selected})"
+    );
+}
