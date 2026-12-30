@@ -6,26 +6,19 @@ export {
   beginQueuedFollowupEdit,
   enqueueComposerFollowup,
   finishQueuedFollowupEditInComposer,
-  flushQueuedFollowupOnTransition,
   removeQueuedFollowupFromComposer,
   reorderQueuedFollowupInComposer,
   resumePausedFollowupQueue,
+  sendComposerFollowupNow,
   sendQueuedFollowupNow,
 } from "./followupQueueOperations";
 export {
-  dequeueFollowup,
-  enqueueFollowup,
   followupEditAttachmentScope,
   followupEditQuoteScope,
-  MAX_QUEUED_FOLLOWUPS,
-  MAX_QUEUED_THREADS,
-  type QueuedFollowupItem,
-  removeQueuedFollowup,
-  reorderQueuedFollowup,
+  MAX_QUEUED_FOLLOWUPS_PER_THREAD,
   useFollowupQueueStore,
 } from "./followupQueueStore";
 export {
-  type DirectPromptSendOutcome,
   formatFailedSubmissionCopyText,
   recoverFailedTurnSubmission,
 } from "./submissionRecovery";
@@ -34,5 +27,6 @@ export {
   handoffFailedHomeSubmission,
   readComposerSubmissionSnapshot,
   submitComposerTurn,
+  submitRetryTurn,
 } from "./turnSubmission";
 export { TurnSubmitGuard, threadSubmitRegistry } from "./turnSubmitGuard";

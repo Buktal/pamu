@@ -185,7 +185,7 @@ describe("per-thread model & effort isolation and catalog client transport", () 
             updatedAt: 1_000,
           };
           threads.set(thread.id, thread);
-          return thread;
+          return { thread, worktreeBootstrap: null };
         },
         setThreadExecutionSettings: async (patch) => {
           const current = threads.get(patch.threadId);
@@ -216,6 +216,10 @@ describe("per-thread model & effort isolation and catalog client transport", () 
             olderCursor: null,
             hasMoreHistory: false,
             totalTurnCount: 0,
+            compactionStarting: false,
+            queuedFollowups: [],
+            followupPauseReason: null,
+            pendingImmediateFollowupId: null,
           };
         },
       },
@@ -226,13 +230,13 @@ describe("per-thread model & effort isolation and catalog client transport", () 
       executablePath: null,
       serverUrl: null,
     };
-    const threadA = await createThread({
+    const { thread: threadA } = await createThread({
       workspace: "/repo",
       provider,
       modelId: "claude-sonnet-4-6",
       reasoningEffort: "medium",
     });
-    const threadB = await createThread({
+    const { thread: threadB } = await createThread({
       workspace: "/repo",
       provider,
       modelId: "claude-sonnet-4-6",

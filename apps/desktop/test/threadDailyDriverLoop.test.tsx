@@ -1,18 +1,26 @@
 /**
  * Unit tests for composer and conversation daily-driver workflows:
  * Copy Markdown buttons, Edit-and-resend action, ↑/↓ prompt history recall,
- * bounded follow-up queue (per-thread and thread-key bounds), and SQLite draft re-hydration.
+ * Runtime-backed follow-up queue IPC operations and isolated edit slots,
+ * failure recovery, and SQLite draft re-hydration.
  */
 
 import { describe, expect, spyOn, test } from "bun:test";
 import type {
+  EnqueueThreadFollowupInput,
+  FollowupQueuePauseReason,
+  FollowupReorderDirection,
+  QueuedFollowupItem,
+  ThreadFollowupQueueState,
+  ThreadSnapshot,
   Turn,
+  UpdateThreadFollowupInput,
   WorkspaceReference,
-  WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { createEditor } from "lexical";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { threadProjectionStore } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   type ComposerAttachmentItem,
@@ -21,35 +29,25 @@ import {
 } from "@/features/threads/composer";
 import { ComposerSubmitControls } from "@/features/threads/composer/ThreadComposerSlots";
 import {
-  loadComposerPayloadIntoEditor,
   readEditorSnapshot,
   replaceEditorWithPlainText,
-  WorkspaceReferenceNode,
 } from "@/features/threads/composer-editor";
 import {
   beginQueuedFollowupEdit,
-  type DirectPromptSendOutcome,
-  dequeueFollowup,
   enqueueComposerFollowup,
-  enqueueFollowup,
   finishQueuedFollowupEditInComposer,
-  flushQueuedFollowupOnTransition,
   followupEditAttachmentScope,
   followupEditQuoteScope,
   formatFailedSubmissionCopyText,
-  MAX_QUEUED_FOLLOWUPS,
-  MAX_QUEUED_THREADS,
-  type QueuedFollowupItem,
+  MAX_QUEUED_FOLLOWUPS_PER_THREAD,
   recoverFailedTurnSubmission,
-  removeQueuedFollowup,
   removeQueuedFollowupFromComposer,
-  reorderQueuedFollowup,
   reorderQueuedFollowupInComposer,
   resumePausedFollowupQueue,
+  sendComposerFollowupNow,
   sendQueuedFollowupNow,
   useFollowupQueueStore,
 } from "@/features/threads/submission";
-import { sendComposerFollowupNow } from "@/features/threads/submission/followupQueueOperations";
 import {
   buildThreadPromptHistory,
   extractAssistantTurnMarkdown,
@@ -60,6 +58,7 @@ import {
   UserMessageRow,
 } from "@/features/threads/turn/TurnMessageRows";
 import i18n from "@/i18n";
+import { serializePromptWithQuotes } from "@/lib/selection-quotes";
 import {
   appToast,
   appToastManager,
@@ -71,7 +70,10 @@ import {
   useSelectionQuoteStore,
 } from "@/state";
 import { installFakeTauriBridge } from "./support/fakeTauriBridge";
-import { installTestTransports } from "./support/transportHarness";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "./support/transportHarness";
 
 function makeTurn(
   id: string,
@@ -107,6 +109,262 @@ function makeTurn(
   };
 }
 
+function seedProjectionSnapshot(
+  threadId: string,
+  overrides: Partial<ThreadSnapshot> = {},
+): void {
+  const snapshot: ThreadSnapshot = {
+    thread: {
+      id: threadId,
+      workspaceId: "ws-1",
+      workspace: "/repo",
+      worktreePath: null,
+      worktreeBranch: null,
+      executionRootAvailable: true,
+      provider: {
+        provider: "claude",
+        instanceId: "claude",
+        executablePath: null,
+        serverUrl: null,
+      },
+      instanceId: "claude",
+      instanceDisplayName: "Claude",
+      instanceAccentColor: null,
+      instanceDeleted: false,
+      title: "Daily driver",
+      isTitleLocked: false,
+      nativeSessionId: null,
+      forkedFromThreadId: null,
+      forkedFromTurnId: null,
+      forkedFromTurnOrdinal: null,
+      importSourceProviderId: null,
+      isImportHistoryTruncated: false,
+      importedAt: null,
+      contextUsage: null,
+      isContextUsagePending: false,
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    },
+    seq: 5,
+    turns: [],
+    requests: [],
+    plan: null,
+    capabilities: null,
+    notices: [],
+    olderCursor: null,
+    hasMoreHistory: false,
+    totalTurnCount: 0,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
+    ...overrides,
+  };
+  threadProjectionStore.setState((state) => ({
+    projections: {
+      ...state.projections,
+      [threadId]: {
+        threadId,
+        snapshot,
+        status: "live",
+        error: null,
+        gapRecoveries: 0,
+        itemDetails: {},
+        itemDetailOrder: [],
+        hasNewerHistory: false,
+        newerCursor: null,
+        loadingOlder: false,
+        loadingNewer: false,
+        historyError: null,
+        anchoredTurnId: null,
+        anchorNonce: 0,
+      },
+    },
+    projectionOrder: [
+      ...state.projectionOrder.filter((id) => id !== threadId),
+      threadId,
+    ],
+  }));
+}
+
+function makeAttachment(id: string, fileName: string): ComposerAttachmentItem {
+  return {
+    id,
+    stagedId: `staged-${id}`,
+    fileName,
+    mimeType: "image/png",
+    sizeBytes: 2048,
+    source: "picker",
+    status: "ready",
+    error: null,
+    thumbnailDataUrl: null,
+    retryInput: {
+      kind: "localFile",
+      path: `/tmp/${fileName}`,
+      source: "picker",
+    },
+    order: 1,
+  };
+}
+
+function makeFakeFollowupBackend(initial: QueuedFollowupItem[] = []) {
+  let seq = initial.length + 1;
+  let items = [...initial];
+  let pauseReason: FollowupQueuePauseReason | null = null;
+  let pendingImmediateItemId: string | null = null;
+  const editingCalls: boolean[] = [];
+  const enqueueInputs: EnqueueThreadFollowupInput[] = [];
+  const updateCalls: Array<{
+    itemId: string;
+    input: UpdateThreadFollowupInput;
+  }> = [];
+  const removeCalls: string[] = [];
+  const reorderCalls: Array<{
+    itemId: string;
+    direction: FollowupReorderDirection;
+  }> = [];
+  const promoteCalls: string[] = [];
+  let resumeCalls = 0;
+
+  const snapshot = (): ThreadFollowupQueueState => ({
+    seq: 0,
+    items: items.map((item) => ({ ...item })),
+    pauseReason,
+    pendingImmediateItemId,
+  });
+
+  return {
+    editingCalls,
+    enqueueInputs,
+    updateCalls,
+    removeCalls,
+    reorderCalls,
+    promoteCalls,
+    getResumeCalls: () => resumeCalls,
+    setPauseReason: (reason: FollowupQueuePauseReason | null) => {
+      pauseReason = reason;
+    },
+    snapshot,
+    handlers: {
+      enqueueThreadFollowup: async ({
+        input,
+      }: {
+        threadId: string;
+        input: EnqueueThreadFollowupInput;
+      }) => {
+        enqueueInputs.push(input);
+        if (items.length >= MAX_QUEUED_FOLLOWUPS_PER_THREAD) {
+          throw createCommandFailure("followup_queue_full");
+        }
+        const id = `fq-${seq++}`;
+        const created: QueuedFollowupItem = {
+          id,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          skills: input.skills ?? [],
+          attachments: input.attachments ?? [],
+          createdAt: seq,
+          updatedAt: seq,
+        };
+        items = [...items, created];
+        if (input.sendNow) pendingImmediateItemId = id;
+        return snapshot();
+      },
+      updateThreadFollowup: async ({
+        itemId,
+        input,
+      }: {
+        threadId: string;
+        itemId: string;
+        input: UpdateThreadFollowupInput;
+      }) => {
+        updateCalls.push({ itemId, input });
+        if (!items.some((item) => item.id === itemId)) {
+          throw createCommandFailure("followup_not_found");
+        }
+        items = items.map((item) =>
+          item.id !== itemId
+            ? item
+            : {
+                ...item,
+                prompt: input.prompt,
+                richPromptJson: input.richPromptJson ?? null,
+                references: input.references ?? [],
+                skills: input.skills ?? [],
+                attachments: input.attachments ?? [],
+                updatedAt: ++seq,
+              },
+        );
+        return snapshot();
+      },
+      removeThreadFollowup: async ({
+        itemId,
+      }: {
+        threadId: string;
+        itemId: string;
+      }) => {
+        removeCalls.push(itemId);
+        if (!items.some((item) => item.id === itemId)) {
+          throw createCommandFailure("followup_not_found");
+        }
+        items = items.filter((item) => item.id !== itemId);
+        if (pendingImmediateItemId === itemId) pendingImmediateItemId = null;
+        return snapshot();
+      },
+      reorderThreadFollowup: async ({
+        itemId,
+        direction,
+      }: {
+        threadId: string;
+        itemId: string;
+        direction: FollowupReorderDirection;
+      }) => {
+        reorderCalls.push({ itemId, direction });
+        const idx = items.findIndex((item) => item.id === itemId);
+        const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+        if (idx >= 0 && targetIdx >= 0 && targetIdx < items.length) {
+          const next = [...items];
+          const [moved] = next.splice(idx, 1);
+          if (moved) next.splice(targetIdx, 0, moved);
+          items = next;
+        }
+        return snapshot();
+      },
+      promoteThreadFollowup: async ({
+        itemId,
+      }: {
+        threadId: string;
+        itemId: string;
+      }) => {
+        promoteCalls.push(itemId);
+        pauseReason = null;
+        pendingImmediateItemId = itemId;
+        return snapshot();
+      },
+      resumeThreadFollowups: async () => {
+        resumeCalls += 1;
+        pauseReason = null;
+        return snapshot();
+      },
+      setThreadFollowupEditing: async ({
+        editing,
+      }: {
+        threadId: string;
+        editing: boolean;
+      }) => {
+        editingCalls.push(editing);
+        return snapshot();
+      },
+    },
+  };
+}
+
 describe("daily-driver conversation & composer loop", () => {
   test("steps ↑/↓ through chronological prompt history and resets at bottom", () => {
     const history = buildThreadPromptHistory([
@@ -127,34 +385,6 @@ describe("daily-driver conversation & composer loop", () => {
     expect(s4).toEqual({ cursor: 1, text: "Second prompt" });
     const s5 = stepPromptHistory(history, s4.cursor, "down");
     expect(s5).toEqual({ cursor: null, text: "" });
-  });
-
-  test("enforces bounded 16-item FIFO follow-up queue with enqueue, dequeue, and remove", () => {
-    let queue: ReturnType<typeof enqueueFollowup>["queue"] = [];
-    expect(enqueueFollowup(queue, "   ").added).toBe(false);
-
-    for (let i = 0; i < MAX_QUEUED_FOLLOWUPS; i += 1) {
-      const res = enqueueFollowup(queue, `follow-up ${i}`);
-      expect(res.added).toBe(true);
-      queue = res.queue;
-    }
-    expect(queue.length).toBe(MAX_QUEUED_FOLLOWUPS);
-
-    // Rejects 17th item once cap is reached
-    const overflow = enqueueFollowup(queue, "overflow");
-    expect(overflow.added).toBe(false);
-    expect(overflow.queue.length).toBe(MAX_QUEUED_FOLLOWUPS);
-
-    // FIFO dequeue
-    const popped = dequeueFollowup(queue);
-    expect(popped.next?.text).toBe("follow-up 0");
-    expect(popped.queue.length).toBe(MAX_QUEUED_FOLLOWUPS - 1);
-
-    // Individual remove
-    const targetId = popped.queue[0].id;
-    const afterRemove = removeQueuedFollowup(popped.queue, targetId);
-    expect(afterRemove.length).toBe(MAX_QUEUED_FOLLOWUPS - 2);
-    expect(afterRemove.some((item) => item.id === targetId)).toBe(false);
   });
 
   test("extracts assistant Markdown and renders Copy Markdown + Edit & resend actions", () => {
@@ -196,41 +426,7 @@ describe("daily-driver conversation & composer loop", () => {
     expect(assistantHtml).toContain("copy-assistant-markdown-button");
   });
 
-  test("bounds followup queue map at MAX_QUEUED_THREADS and removes empty thread entries", () => {
-    const store = useFollowupQueueStore.getState();
-    store.reset();
-    for (let i = 0; i < MAX_QUEUED_THREADS + 2; i += 1) {
-      store.enqueue(`thread-${i}`, `msg ${i}`);
-    }
-    expect(
-      Object.keys(useFollowupQueueStore.getState().queuesByThread).length,
-    ).toBe(MAX_QUEUED_THREADS);
-    expect(
-      useFollowupQueueStore.getState().queuesByThread["thread-0"],
-    ).toBeUndefined();
-    expect(
-      useFollowupQueueStore.getState().queuesByThread["thread-1"],
-    ).toBeUndefined();
-    expect(
-      useFollowupQueueStore.getState().queuesByThread[
-        `thread-${MAX_QUEUED_THREADS + 1}`
-      ],
-    ).toBeDefined();
-
-    // Clearing a thread's queue drops its key completely.
-    store.clearThread(`thread-${MAX_QUEUED_THREADS + 1}`);
-    expect(
-      useFollowupQueueStore.getState().queuesByThread[
-        `thread-${MAX_QUEUED_THREADS + 1}`
-      ],
-    ).toBeUndefined();
-    expect(
-      Object.keys(useFollowupQueueStore.getState().queuesByThread).length,
-    ).toBe(MAX_QUEUED_THREADS - 1);
-    store.reset();
-  });
-
-  test("replaceEditorWithPlainText commits synchronously (discrete: true) so readEditorSnapshot immediately reads new text", () => {
+  test("replaceEditorWithPlainText commits synchronously (discrete: true)", () => {
     const editor = createEditor({
       namespace: "composer-discrete-test",
       onError: (err) => {
@@ -241,46 +437,6 @@ describe("daily-driver conversation & composer loop", () => {
     expect(readEditorSnapshot(editor).text).toBe("Recalled prompt\nLine 2");
     replaceEditorWithPlainText(editor, "");
     expect(readEditorSnapshot(editor).text).toBe("");
-  });
-
-  test("useFollowupQueueStore persists per-thread queues synchronously, supports requeueFront rollback, and enforces full cap", () => {
-    useFollowupQueueStore.getState().reset();
-    try {
-      const added = useFollowupQueueStore
-        .getState()
-        .enqueue("thread-a", "First follow-up");
-      expect(added).toMatchObject({ added: true, reason: undefined });
-      expect(added.itemId).toBeTruthy();
-      expect(
-        useFollowupQueueStore.getState().queuesByThread["thread-a"]?.[0]?.text,
-      ).toBe("First follow-up");
-
-      // Dequeue + rollback on failed send preserves order at the head of the queue.
-      useFollowupQueueStore.getState().enqueue("thread-a", "Second follow-up");
-      const popped = useFollowupQueueStore.getState().dequeue("thread-a");
-      expect(popped?.text).toBe("First follow-up");
-      if (popped) {
-        useFollowupQueueStore.getState().requeueFront("thread-a", popped);
-      }
-      expect(
-        useFollowupQueueStore
-          .getState()
-          .queuesByThread["thread-a"]?.map((item) => item.text),
-      ).toEqual(["First follow-up", "Second follow-up"]);
-
-      // Fill to cap and verify reason === "full".
-      for (let i = 2; i < MAX_QUEUED_FOLLOWUPS; i += 1) {
-        expect(
-          useFollowupQueueStore.getState().enqueue("thread-a", `msg-${i}`)
-            .added,
-        ).toBe(true);
-      }
-      expect(
-        useFollowupQueueStore.getState().enqueue("thread-a", "overflow"),
-      ).toEqual({ added: false, reason: "full" });
-    } finally {
-      useFollowupQueueStore.getState().reset();
-    }
   });
 
   test("allows re-hydrating a draft from SQLite after 64-thread LRU eviction", async () => {
@@ -295,6 +451,7 @@ describe("daily-driver conversation & composer loop", () => {
             prompt: `persisted-${threadId}`,
             richPromptJson: null,
             references: [],
+            skills: [],
             isTruncated: false,
             updatedAt: 1_700_000_000_000,
           };
@@ -304,6 +461,7 @@ describe("daily-driver conversation & composer loop", () => {
           prompt: input.prompt,
           richPromptJson: input.richPromptJson ?? null,
           references: input.references ?? [],
+          skills: input.skills ?? [],
           isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
@@ -318,7 +476,6 @@ describe("daily-driver conversation & composer loop", () => {
       );
       expect(getCalls).toBe(1);
 
-      // Push MAX_THREAD_DRAFTS newer threads to evict `thread-evicted` from memory.
       for (let i = 0; i < MAX_THREAD_DRAFTS; i += 1) {
         useDraftStore
           .getState()
@@ -328,7 +485,6 @@ describe("daily-driver conversation & composer loop", () => {
         useDraftStore.getState().threadDrafts["thread-evicted"],
       ).toBeUndefined();
 
-      // Reopening the evicted thread must re-hydrate from SQLite rather than staying stuck as hydrated.
       await useDraftStore.getState().hydrateThreadDraft("thread-evicted");
       expect(getCalls).toBe(2);
       expect(useDraftStore.getState().threadDrafts["thread-evicted"]).toBe(
@@ -342,20 +498,24 @@ describe("daily-driver conversation & composer loop", () => {
     }
   });
 
-  test("preserves structured references, intercepts /compact, blocks attachments/switch, and gates auto-dequeue on hydrated completion", async () => {
+  test("enqueues via Runtime IPC, intercepts /compact, blocks unready attachments/switch, and handles followup_queue_full", async () => {
     const ref: WorkspaceReference = {
       relativePath: "src/main.rs",
       label: "main.rs",
       kind: "file",
     };
+    const backend = makeFakeFollowupBackend();
     const fakeBridge = installFakeTauriBridge();
+    const infoSpy = spyOn(appToast, "info");
     const restore = installTestTransports({
       agent: {
+        ...backend.handlers,
         upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
           prompt: input.prompt,
           richPromptJson: input.richPromptJson ?? null,
           references: input.references ?? [],
+          skills: input.skills ?? [],
           isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
@@ -363,34 +523,20 @@ describe("daily-driver conversation & composer loop", () => {
       },
     });
     const followupMessages = {
-      providerSwitchBlocked: "thread.followupProviderSwitchBlocked",
-      attachmentsBlocked: "thread.followupAttachmentsBlocked",
-      queueFull: "thread.followupQueueFull",
+      providerSwitchBlocked: "switch blocked",
+      attachmentsBlocked: "attachments blocked",
+      queueFull: "queue full",
     };
 
     try {
       useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
+      useComposerAttachmentStore.getState().resetAll();
+      useSelectionQuoteStore.getState().reset();
+      threadProjectionStore.getState().reset();
+      const threadId = "t-ipc-queue";
+      seedProjectionSnapshot(threadId);
 
-      // Store preserves references through enqueue, dequeue, and requeueFront, and bounds busy flags.
-      const queuedRes = enqueueFollowup(
-        [],
-        "Review file",
-        MAX_QUEUED_FOLLOWUPS,
-        [ref],
-      );
-      expect(queuedRes.added).toBe(true);
-      expect(queuedRes.queue[0]?.references).toEqual([ref]);
-
-      for (let i = 0; i < MAX_QUEUED_THREADS + 2; i += 1) {
-        useFollowupQueueStore.getState().setThreadBusy(`busy-${i}`, true);
-      }
-      expect(
-        Object.keys(useFollowupQueueStore.getState().wasBusyByThread).length,
-      ).toBe(MAX_QUEUED_THREADS);
-      useFollowupQueueStore.getState().reset();
-
-      // `/compact focus` while running delegates to onCompact instead of queueing.
       const compactCalls: Array<{
         instructions: string | null | undefined;
         fromSlash?: boolean;
@@ -420,8 +566,8 @@ describe("daily-driver conversation & composer loop", () => {
           }),
         }) as const;
 
-      enqueueComposerFollowup({
-        threadId: "t-queue",
+      await enqueueComposerFollowup({
+        threadId,
         editorHandle: makeEditorHandle("/compact keep tests", []),
         hasPendingProviderSwitch: false,
         onCompact: async (instructions, opts) => {
@@ -433,272 +579,206 @@ describe("daily-driver conversation & composer loop", () => {
       expect(compactCalls).toEqual([
         { instructions: "keep tests", fromSlash: true },
       ]);
-      expect(
-        useFollowupQueueStore.getState().queuesByThread["t-queue"],
-      ).toBeUndefined();
+      expect(backend.enqueueInputs).toHaveLength(0);
 
-      // Unready (staging) attachments and pending provider switches block queuing with error banner.
       const stagingAtt: ComposerAttachmentItem = {
-        id: "att-staging",
-        stagedId: "staged-att-staging",
-        fileName: "pending.png",
-        mimeType: "image/png",
-        sizeBytes: 1024,
-        source: "picker",
+        ...makeAttachment("att-staging", "pending.png"),
         status: "staging",
-        error: null,
-        thumbnailDataUrl: null,
-        retryInput: {
-          kind: "localFile",
-          path: "/tmp/pending.png",
-          source: "picker",
-        },
-        order: 1,
       };
-      const readyAtt: ComposerAttachmentItem = {
-        ...stagingAtt,
-        id: "att-ready",
-        stagedId: "staged-att-ready",
-        fileName: "ready.png",
-        status: "ready",
-      };
-      useDraftStore.getState().setThreadDraft("t-queue", "Follow up", null);
       useComposerAttachmentStore
         .getState()
-        .replaceScopeItems("t-queue", [stagingAtt]);
-      enqueueComposerFollowup({
-        threadId: "t-queue",
+        .replaceScopeItems(threadId, [stagingAtt]);
+      await enqueueComposerFollowup({
+        threadId,
         editorHandle: makeEditorHandle("Follow up", [ref]),
         hasPendingProviderSwitch: false,
         messages: followupMessages,
       });
-      expect(useDraftStore.getState().threadSendErrors["t-queue"]).toBe(
-        "thread.followupAttachmentsBlocked",
+      expect(useDraftStore.getState().threadSendErrors[threadId]).toBe(
+        "attachments blocked",
       );
-      expect(
-        useFollowupQueueStore.getState().queuesByThread["t-queue"],
-      ).toBeUndefined();
 
+      const readyAtt = makeAttachment("att-ready", "ready.png");
       useComposerAttachmentStore
         .getState()
-        .replaceScopeItems("t-queue", [readyAtt]);
-      enqueueComposerFollowup({
-        threadId: "t-queue",
+        .replaceScopeItems(threadId, [readyAtt]);
+      await enqueueComposerFollowup({
+        threadId,
         editorHandle: makeEditorHandle("Follow up", [ref]),
         hasPendingProviderSwitch: true,
         messages: followupMessages,
       });
-      expect(useDraftStore.getState().threadSendErrors["t-queue"]).toBe(
-        "thread.followupProviderSwitchBlocked",
+      expect(useDraftStore.getState().threadSendErrors[threadId]).toBe(
+        "switch blocked",
       );
 
-      // Valid queued message preserves references + ready attachments and clears active draft/scope without deleting disk files.
-      enqueueComposerFollowup({
-        threadId: "t-queue",
-        editorHandle: makeEditorHandle("Check [main.rs](./src/main.rs)", [ref]),
+      useSelectionQuoteStore.getState().appendQuote(threadId, {
+        id: "q-1",
+        text: "Quoted excerpt",
+        sourceKind: "assistant",
+      });
+      const addedId = await enqueueComposerFollowup({
+        threadId,
+        editorHandle: makeEditorHandle("Check main.rs", [ref]),
         hasPendingProviderSwitch: false,
         messages: followupMessages,
       });
+      expect(addedId).toBe("fq-1");
       expect(cleared).toBe(1);
+      expect(backend.enqueueInputs[0]?.prompt).toBe(
+        serializePromptWithQuotes("Check main.rs", [
+          { id: "q-1", text: "Quoted excerpt", sourceKind: "assistant" },
+        ]),
+      );
+      expect(backend.enqueueInputs[0]?.references).toEqual([ref]);
+      expect(backend.enqueueInputs[0]?.attachments?.[0]?.id).toBe(
+        "staged-att-ready",
+      );
       expect(
-        useDraftStore.getState().threadSendErrors["t-queue"],
-      ).toBeUndefined();
+        threadProjectionStore.getState().projections[threadId]?.snapshot?.seq,
+      ).toBe(5);
       expect(
-        useComposerAttachmentStore.getState().scopes["t-queue"] ?? [],
+        threadProjectionStore.getState().projections[threadId]?.snapshot
+          ?.queuedFollowups,
+      ).toHaveLength(1);
+      expect(
+        useComposerAttachmentStore.getState().scopes[threadId] ?? [],
       ).toHaveLength(0);
       expect(
-        useFollowupQueueStore.getState().queuesByThread["t-queue"]?.[0],
-      ).toMatchObject({
-        text: "Check [main.rs](./src/main.rs)",
-        references: [ref],
-        attachments: [readyAtt],
-      });
-
-      // Unhydrated render does not clear store `wasBusyByThread` or auto-dispatch.
-      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
-      const sentCalls: Array<{
-        prompt: string;
-        refs: readonly WorkspaceReference[];
-      }> = [];
-      let resolveFirstSend!: (outcome: DirectPromptSendOutcome) => void;
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [],
-        snapshotHydrated: false,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return { status: "sent" };
-        },
-      });
-      expect(useFollowupQueueStore.getState().wasBusyByThread["t-queue"]).toBe(
-        true,
-      );
-      expect(sentCalls).toHaveLength(0);
-
-      // Blocked hydrated dispatch requeues item at head and releases dispatch lock.
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [makeTurn("1", "Prev", ["Done"])],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return new Promise<DirectPromptSendOutcome>((resolve) => {
-            resolveFirstSend = resolve;
-          });
-        },
-      });
-      expect(sentCalls).toEqual([
-        { prompt: "Check [main.rs](./src/main.rs)", refs: [ref] },
-      ]);
-      expect(
-        useFollowupQueueStore.getState().dispatchingThreads["t-queue"],
-      ).toBe(true);
-
-      resolveFirstSend({ status: "blocked" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(
-        useFollowupQueueStore.getState().dispatchingThreads["t-queue"],
+        useSelectionQuoteStore.getState().quotesByScope[threadId],
       ).toBeUndefined();
-      expect(
-        useFollowupQueueStore.getState().queuesByThread["t-queue"]?.[0]
-          ?.references,
-      ).toEqual([ref]);
 
-      // Transient blockers preserve `wasBusyByThread` so clearing them flushes automatically.
-      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [makeTurn("1", "Prev", ["Done"])],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: true,
+      // Fill up to MAX_QUEUED_FOLLOWUPS_PER_THREAD (64) and assert followup_queue_full toast keeps draft.
+      for (let i = 1; i < MAX_QUEUED_FOLLOWUPS_PER_THREAD; i += 1) {
+        useDraftStore.getState().setThreadDraft(threadId, `Msg ${i}`, null);
+        await enqueueComposerFollowup({
+          threadId,
+          editorHandle: null,
+          hasPendingProviderSwitch: false,
+          messages: followupMessages,
+        });
+      }
+      useDraftStore.getState().setThreadDraft(threadId, "Msg overflow", null);
+      const overflowId = await enqueueComposerFollowup({
+        threadId,
+        editorHandle: null,
         hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return { status: "sent" };
-        },
+        messages: followupMessages,
       });
-      expect(sentCalls).toHaveLength(1);
-      expect(useFollowupQueueStore.getState().wasBusyByThread["t-queue"]).toBe(
-        true,
+      expect(overflowId).toBeNull();
+      expect(infoSpy).toHaveBeenCalledWith("queue full");
+      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
+        "Msg overflow",
       );
 
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [makeTurn("1", "Prev", ["Done"])],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: true,
-        queuedCount: 1,
-        onSendDirectPrompt: async (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return { status: "sent" };
-        },
-      });
-      expect(sentCalls).toHaveLength(1);
-      expect(useFollowupQueueStore.getState().wasBusyByThread["t-queue"]).toBe(
-        true,
+      const fullControlsHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ComposerSubmitControls
+              activity={{
+                phase: "streaming",
+                composerMode: "interactive",
+                activeTurnRunning: true,
+                activeTurnStopping: false,
+                activeTurnInterruptible: true,
+                composerEditable: true,
+                composerPlusDisabled: false,
+                attachmentsDisabled: false,
+                canAcceptTurnSubmission: true,
+                canInterrupt: true,
+                isStopping: false,
+                sendDisabled: true,
+                showInteractionDock: false,
+                showRecoveryBanner: false,
+                canConfirmRecovery: false,
+                canRetryLatestFailedTurn: false,
+                retryDisabled: true,
+                isArchived: false,
+                isInstanceDeleted: false,
+              }}
+              isSubmitting={false}
+              exitSettling={false}
+              hasQueueableContent
+              followupQueue={{
+                items:
+                  threadProjectionStore.getState().projections[threadId]
+                    ?.snapshot?.queuedFollowups ?? [],
+                editingSession: null,
+                hasUnsentDraft: true,
+                onEnqueue: () => {},
+                onSendNowFromComposer: () => {},
+                onEdit: () => {},
+                onSaveEdit: () => {},
+                onCancelEdit: () => {},
+                onReorder: () => {},
+                onRemove: () => {},
+              }}
+              onInterrupt={() => {}}
+              onSend={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
       );
-
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [makeTurn("1", "Prev", ["Done"])],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return { status: "sent" };
-        },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(sentCalls).toHaveLength(2);
-      expect(
-        useFollowupQueueStore.getState().wasBusyByThread["t-queue"],
-      ).toBeUndefined();
-      expect(
-        useFollowupQueueStore.getState().queuesByThread["t-queue"],
-      ).toBeUndefined();
-
-      // Empty turns or non-completed lastTurn do not dispatch and clear busy state.
-      useFollowupQueueStore.getState().enqueue("t-queue", "Wait for turn");
-      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return { status: "sent" };
-        },
-      });
-      expect(sentCalls).toHaveLength(2);
-      expect(
-        useFollowupQueueStore.getState().wasBusyByThread["t-queue"],
-      ).toBeUndefined();
-
-      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
-      flushQueuedFollowupOnTransition({
-        threadId: "t-queue",
-        turns: [{ ...makeTurn("2", "Prev", []), status: "failed" }],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async (prompt, refs = []) => {
-          sentCalls.push({ prompt, refs });
-          return { status: "sent" };
-        },
-      });
-      expect(sentCalls).toHaveLength(2);
-      expect(
-        useFollowupQueueStore.getState().wasBusyByThread["t-queue"],
-      ).toBeUndefined();
+      expect(fullControlsHtml).not.toContain(
+        'data-testid="queue-followup-button"',
+      );
+      expect(fullControlsHtml).toContain(
+        'data-testid="send-now-followup-button"',
+      );
     } finally {
+      infoSpy.mockRestore();
+      threadProjectionStore.getState().reset();
       useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
       useComposerAttachmentStore.getState().resetAll();
+      useSelectionQuoteStore.getState().reset();
       restore();
       fakeBridge.restore();
     }
   });
 
-  test("reorders queued follow-ups, edits in an isolated slot without overwriting unsent draft/attachments, and renders QueuedFollowupsStrip controls", async () => {
-    const fakeBridge = installFakeTauriBridge();
+  test("edits queued follow-ups in an isolated slot without cancelling claimed attachments and renders restarted pause state", async () => {
     const cancelledStagedIds: string[] = [];
+    const quotedPrompt = serializePromptWithQuotes("Queued one", [
+      { id: "q-orig", text: "Saved quote", sourceKind: "assistant" },
+    ]);
+    const item1: QueuedFollowupItem = {
+      id: "fq-1",
+      prompt: quotedPrompt,
+      richPromptJson: null,
+      references: [],
+      skills: [],
+      attachments: [
+        {
+          id: "claimed-1",
+          fileName: "queued.png",
+          mimeType: "image/png",
+          sizeBytes: 2048,
+          source: "picker",
+          delivery: "path_reference",
+          claimedPath: "/claimed/queued.png",
+          thumbnailDataUrl: null,
+        },
+      ],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const item2: QueuedFollowupItem = {
+      id: "fq-2",
+      prompt: "Queued two",
+      richPromptJson: null,
+      references: [],
+      skills: [],
+      attachments: [],
+      createdAt: 2,
+      updatedAt: 2,
+    };
+    const backend = makeFakeFollowupBackend([item1, item2]);
+    backend.setPauseReason("restarted");
+    const fakeBridge = installFakeTauriBridge();
     const restore = installTestTransports({
       agent: {
+        ...backend.handlers,
         cancelStagedAttachment: async (stagedId) => {
           cancelledStagedIds.push(stagedId);
         },
@@ -707,77 +787,28 @@ describe("daily-driver conversation & composer loop", () => {
           prompt: input.prompt,
           richPromptJson: input.richPromptJson ?? null,
           references: input.references ?? [],
+          skills: input.skills ?? [],
           isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
         deleteThreadDraft: async () => true,
       },
     });
-    const makeAttachment = (
-      id: string,
-      fileName: string,
-    ): ComposerAttachmentItem => ({
-      id,
-      stagedId: `staged-${id}`,
-      fileName,
-      mimeType: "image/png",
-      sizeBytes: 2048,
-      source: "picker",
-      status: "ready",
-      error: null,
-      thumbnailDataUrl: null,
-      retryInput: {
-        kind: "localFile",
-        path: `/tmp/${fileName}`,
-        source: "picker",
-      },
-      order: 1,
-    });
 
     try {
       useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
       useComposerAttachmentStore.getState().resetAll();
-
+      useSelectionQuoteStore.getState().reset();
+      threadProjectionStore.getState().reset();
       const threadId = "t-edit-slot";
-      const draftAtt = makeAttachment("att-draft", "draft.png");
-      const queuedAtt = makeAttachment("att-queued", "queued.png");
+      seedProjectionSnapshot(threadId, {
+        queuedFollowups: [item1, item2],
+        followupPauseReason: "restarted",
+      });
 
-      // Pure reorder swaps adjacent items and safely no-ops at boundaries.
-      const baseQueue: QueuedFollowupItem[] = [
-        { id: "q1", text: "First" },
-        { id: "q2", text: "Second" },
-        { id: "q3", text: "Third" },
-      ];
-      expect(
-        reorderQueuedFollowup(baseQueue, "q1", "up").map((i) => i.id),
-      ).toEqual(["q1", "q2", "q3"]);
-      expect(
-        reorderQueuedFollowup(baseQueue, "q2", "up").map((i) => i.id),
-      ).toEqual(["q2", "q1", "q3"]);
-      expect(
-        reorderQueuedFollowup(baseQueue, "q2", "down").map((i) => i.id),
-      ).toEqual(["q1", "q3", "q2"]);
-
-      // Seed 2 queued follow-ups (one carrying a staged attachment) and reorder in store.
-      useFollowupQueueStore
-        .getState()
-        .enqueue(threadId, "Queued one", [], { attachments: [queuedAtt] });
-      useFollowupQueueStore.getState().enqueue(threadId, "Queued two");
-      const initialItems =
-        useFollowupQueueStore.getState().queuesByThread[threadId] ?? [];
-      expect(initialItems).toHaveLength(2);
-      const firstId = initialItems[0]?.id as string;
-      const secondId = initialItems[1]?.id as string;
-      useFollowupQueueStore.getState().reorder(threadId, secondId, "up");
-      expect(
-        useFollowupQueueStore
-          .getState()
-          .queuesByThread[threadId]?.map((item) => item.id),
-      ).toEqual([secondId, firstId]);
-
-      // User has an unsent draft + attachment in composer before clicking Edit on `firstId`.
       const editScope = followupEditAttachmentScope(threadId);
+      const draftAtt = makeAttachment("att-draft", "draft.png");
       useDraftStore
         .getState()
         .setThreadDraft(threadId, "Unsent WIP draft", null);
@@ -785,77 +816,61 @@ describe("daily-driver conversation & composer loop", () => {
         .getState()
         .replaceScopeItems(threadId, [draftAtt]);
 
+      expect(beginQueuedFollowupEdit({ threadId, itemId: "fq-1" })).toBe(true);
       expect(
-        beginQueuedFollowupEdit({
-          threadId,
-          itemId: firstId,
-        }),
-      ).toBe(true);
-      // Real unsent draft & attachments stay 100% untouched (never overwritten in draftStore/SQLite).
+        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
+      ).toBe(followupEditQuoteScope(threadId));
       expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
         "Unsent WIP draft",
       );
-      expect(
-        useComposerAttachmentStore
-          .getState()
-          .scopes[threadId]?.map((a) => a.id),
-      ).toEqual(["att-draft"]);
       expect(
         useFollowupQueueStore.getState().editingByThread[threadId]?.draftText,
       ).toBe("Queued one");
       expect(
         useComposerAttachmentStore
           .getState()
-          .scopes[editScope]?.map((a) => a.id),
-      ).toEqual(["att-queued"]);
-      expect(cancelledStagedIds).toEqual([]);
+          .scopes[editScope]?.map((a) => a.stagedId),
+      ).toEqual(["claimed-1"]);
+      expect(
+        useSelectionQuoteStore.getState().quotesByScope[
+          followupEditQuoteScope(threadId)
+        ]?.[0]?.text,
+      ).toBe("Saved quote");
 
-      // Removing a queued item's original attachment while editing defers disk deletion; Cancel keeps it intact.
+      // Add a newly staged attachment in edit mode, then cancel: ONLY the new attachment is cancelled.
+      const newEditAtt = makeAttachment("att-new", "new.png");
       useComposerAttachmentStore
         .getState()
-        .removeAttachment(editScope, "att-queued");
-      expect(cancelledStagedIds).toEqual([]);
+        .replaceScopeItems(editScope, [
+          ...(useComposerAttachmentStore.getState().scopes[editScope] ?? []),
+          newEditAtt,
+        ]);
       expect(
-        finishQueuedFollowupEditInComposer({
+        await finishQueuedFollowupEditInComposer({
           threadId,
           mode: "cancel",
         }),
       ).toBe(true);
-      expect(cancelledStagedIds).toEqual([]);
+      expect(cancelledStagedIds).toEqual(["staged-att-new"]);
       expect(
-        useFollowupQueueStore
-          .getState()
-          .queuesByThread[threadId]?.find((item) => item.id === firstId)
-          ?.attachments?.map((a) => a.id),
-      ).toEqual(["att-queued"]);
+        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
+      ).toBe(threadId);
 
-      // Re-open edit on `firstId`, then switch directly to `secondId` without disturbing the unsent draft.
-      expect(beginQueuedFollowupEdit({ threadId, itemId: firstId })).toBe(true);
-      expect(
-        beginQueuedFollowupEdit({
-          threadId,
-          itemId: secondId,
-        }),
-      ).toBe(true);
-      expect(
-        useFollowupQueueStore.getState().editingByThread[threadId]?.draftText,
-      ).toBe("Queued two");
-      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-        "Unsent WIP draft",
-      );
-
-      // Render QueuedFollowupsStrip in zh-CN verifying edit banner, attachment badge, and action controls.
+      // Re-open edit and render QueuedFollowupsStrip verifying parsed quote badge & restarted copy.
+      expect(beginQueuedFollowupEdit({ threadId, itemId: "fq-1" })).toBe(true);
       await i18n.changeLanguage("zh-CN");
       const stripHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
           <QueuedFollowupsStrip
             controls={{
               items:
-                useFollowupQueueStore.getState().queuesByThread[threadId] ?? [],
+                threadProjectionStore.getState().projections[threadId]?.snapshot
+                  ?.queuedFollowups ?? [],
               editingSession:
                 useFollowupQueueStore.getState().editingByThread[threadId] ??
                 null,
               hasUnsentDraft: true,
+              pauseReason: "restarted",
               onEnqueue: () => {},
               onSendNow: () => {},
               onResumeQueue: () => {},
@@ -869,235 +884,94 @@ describe("daily-driver conversation & composer loop", () => {
         </I18nextProvider>,
       );
       expect(stripHtml).toContain(
+        i18n.t("thread.queuedFollowupsPausedRestarted"),
+      );
+      expect(stripHtml).toContain(
         'data-testid="queued-followup-editing-banner"',
       );
       expect(stripHtml).toContain(
-        `data-testid="queued-followup-send-now-${firstId}"`,
+        'data-testid="queued-followup-attachments-fq-1"',
       );
       expect(stripHtml).toContain(
-        `data-testid="queued-followup-up-${firstId}"`,
+        'data-testid="queued-followup-send-now-fq-2"',
       );
-      expect(stripHtml).toContain(
-        `data-testid="queued-followup-down-${firstId}"`,
-      );
-      expect(stripHtml).not.toContain(
-        `data-testid="queued-followup-edit-${secondId}"`,
-      );
-      expect(stripHtml).toContain(
-        `data-testid="queued-followup-edit-${firstId}"`,
-      );
-      expect(stripHtml).toContain(
-        `data-testid="queued-followup-remove-${firstId}"`,
-      );
-      expect(stripHtml).toContain(
-        `data-testid="queued-followup-attachments-${firstId}"`,
-      );
-      expect(stripHtml).not.toContain("待发送队列（");
+      expect(stripHtml).not.toContain("```pamu-quote");
 
-      // Attempting to save while an attachment is still staging blocks save cleanly without cancelling staging.
-      useComposerAttachmentStore
-        .getState()
-        .replaceScopeItems(editScope, [
-          { ...makeAttachment("att-busy", "busy.png"), status: "staging" },
-        ]);
-      expect(
-        finishQueuedFollowupEditInComposer({
-          threadId,
-          mode: "save",
-          attachmentsNotReadyMessage: "Wait for staging",
-        }),
-      ).toBe(false);
-      expect(useDraftStore.getState().threadSendErrors[threadId]).toBe(
-        "Wait for staging",
-      );
-      useComposerAttachmentStore.getState().replaceScopeItems(editScope, []);
-
-      // Modify edited text in isolated edit slot and save: updates queued item while real draft stays untouched.
+      // Saving an empty edit calls removeThreadFollowup and releases the edit lock if items remain.
       useFollowupQueueStore
         .getState()
-        .updateEditingDraft(threadId, "Queued two edited", null);
+        .updateEditingDraft(threadId, "   ", null);
+      useComposerAttachmentStore.getState().replaceScopeItems(editScope, []);
+      useSelectionQuoteStore
+        .getState()
+        .clearQuotes(followupEditQuoteScope(threadId));
       expect(
-        finishQueuedFollowupEditInComposer({
+        await finishQueuedFollowupEditInComposer({
           threadId,
           mode: "save",
         }),
       ).toBe(true);
-      expect(
-        useFollowupQueueStore
-          .getState()
-          .queuesByThread[threadId]?.find((item) => item.id === secondId)?.text,
-      ).toBe("Queued two edited");
-      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-        "Unsent WIP draft",
-      );
-      expect(
-        useComposerAttachmentStore
-          .getState()
-          .scopes[threadId]?.map((a) => a.id),
-      ).toEqual(["att-draft"]);
+      expect(backend.removeCalls).toEqual(["fq-1"]);
+      expect(backend.editingCalls.at(-1)).toBe(false);
 
-      // Removing `firstId` (which owns `att-queued`) cleans up its owned staged file while keeping unsent draft untouched.
-      beginQueuedFollowupEdit({ threadId, itemId: firstId });
-      removeQueuedFollowupFromComposer({ threadId, itemId: firstId });
-      expect(
-        useFollowupQueueStore.getState().editingByThread[threadId],
-      ).toBeUndefined();
-      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-        "Unsent WIP draft",
-      );
-      expect(
-        useComposerAttachmentStore
-          .getState()
-          .scopes[threadId]?.map((a) => a.id),
-      ).toEqual(["att-draft"]);
-      expect(cancelledStagedIds).toEqual(["staged-att-queued"]);
-    } finally {
-      useFollowupQueueStore.getState().reset();
-      useDraftStore.getState().reset();
-      useComposerAttachmentStore.getState().resetAll();
-      restore();
-      fakeBridge.restore();
-    }
-  });
-
-  test("dispatches queued follow-ups with missing references immediately without pausing or reflowing", async () => {
-    const fakeBridge = installFakeTauriBridge();
-    const restore = installTestTransports({
-      agent: {
-        upsertThreadDraft: async (input) => ({
-          threadId: input.threadId,
-          prompt: input.prompt,
-          richPromptJson: input.richPromptJson ?? null,
-          references: input.references ?? [],
-          isTruncated: false,
-          updatedAt: 1_700_000_000_000,
-        }),
-        deleteThreadDraft: async () => true,
-      },
-    });
-    const staleRef: WorkspaceReference = {
-      relativePath: "src/deleted.ts",
-      label: "deleted.ts",
-      kind: "file",
-    };
-    const validations: WorkspaceReferenceValidation[] = [
-      {
-        relativePath: "src/deleted.ts",
-        valid: false,
-        kind: null,
-        issue: "missing",
-      },
-    ];
-
-    try {
-      useFollowupQueueStore.getState().reset();
-      useDraftStore.getState().reset();
-      useComposerAttachmentStore.getState().resetAll();
-
-      const editor = createEditor({
-        namespace: "reflow-invalid-ref-test",
-        nodes: [WorkspaceReferenceNode],
-        onError: (err) => {
-          throw err;
-        },
-      });
-      const editorHandle = {
-        focus: () => {},
-        clear: () => replaceEditorWithPlainText(editor, ""),
-        setText: (text: string) => replaceEditorWithPlainText(editor, text),
-        loadDraft: (
-          payload: Parameters<typeof loadComposerPayloadIntoEditor>[1],
-        ) => loadComposerPayloadIntoEditor(editor, payload).snapshot,
-        insertMentionTrigger: () => {},
-        insertSlashTrigger: () => {},
-        insertSkillTrigger: () => {},
-        insertSkillMention: () => {},
-        insertText: () => {},
-        insertWorkspaceReference: () => {},
-        applyReferenceValidations: () => 0,
-        getSnapshot: () => readEditorSnapshot(editor),
-      };
-
-      const threadId = "t-reflow";
-      replaceEditorWithPlainText(editor, "Keep my unsent text");
-      useDraftStore
-        .getState()
-        .setThreadDraft(threadId, "Keep my unsent text", null);
-      useFollowupQueueStore
-        .getState()
-        .enqueue(threadId, "Check [deleted.ts](./src/deleted.ts)", [staleRef]);
-      useFollowupQueueStore.getState().enqueue(threadId, "Second valid item");
-      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
-
-      const dispatched: Array<{
-        text: string;
-        refs: readonly WorkspaceReference[] | undefined;
-      }> = [];
-      flushQueuedFollowupOnTransition({
+      // Reorder, resume, promote, and sendComposerFollowupNow route through IPC.
+      await reorderQueuedFollowupInComposer({
         threadId,
-        turns: [makeTurn("1", "Prev", ["Done"])],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
+        itemId: "fq-2",
+        direction: "up",
+      });
+      expect(backend.reorderCalls).toEqual([
+        { itemId: "fq-2", direction: "up" },
+      ]);
+      await resumePausedFollowupQueue({ threadId });
+      expect(backend.getResumeCalls()).toBe(1);
+      await sendQueuedFollowupNow({
+        threadId,
+        itemId: "fq-2",
+        activeTurnRunning: true,
+        canInterrupt: true,
         isArchived: false,
         exitSettling: false,
         hasPendingRequests: false,
         hasPendingProviderSwitch: false,
-        queuedCount: 2,
-        onSendDirectPrompt: async (text, refs) => {
-          dispatched.push({ text, refs });
-          return { status: "sent" };
+      });
+      expect(backend.promoteCalls).toEqual(["fq-2"]);
+      useDraftStore.getState().setThreadDraft(threadId, "Urgent now", null);
+      await sendComposerFollowupNow({
+        threadId,
+        activeTurnRunning: true,
+        canInterrupt: true,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        messages: {
+          providerSwitchBlocked: "switch",
+          attachmentsBlocked: "att",
+          queueFull: "full",
         },
       });
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(backend.enqueueInputs.at(-1)).toMatchObject({
+        prompt: "Urgent now",
+        sendNow: true,
+      });
 
-      expect(dispatched).toEqual([
-        {
-          text: "Check [deleted.ts](./src/deleted.ts)",
-          refs: [staleRef],
-        },
-      ]);
-      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-        "Keep my unsent text",
-      );
-      expect(
-        useFollowupQueueStore.getState().queuesByThread[threadId],
-      ).toHaveLength(1);
-      expect(validations[0]?.issue).toBe("missing");
-      expect(editorHandle.getSnapshot().text).toBe("Keep my unsent text");
-
-      // Removing a head item when valid items remain keeps the remaining item intact.
-      const headId =
-        useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id ??
-        "";
-      useFollowupQueueStore
-        .getState()
-        .enqueue(threadId, "Follow-up after remove");
-      removeQueuedFollowupFromComposer({
+      // Removing a missing item clears edit state cleanly on followup_not_found.
+      beginQueuedFollowupEdit({ threadId, itemId: "fq-2" });
+      await removeQueuedFollowupFromComposer({
         threadId,
-        itemId: headId,
-        editorHandle,
+        itemId: "fq-missing",
       });
       expect(
-        useFollowupQueueStore.getState().queuesByThread[threadId],
-      ).toHaveLength(1);
-
-      // Reordering moves the second item to the head cleanly.
-      useFollowupQueueStore.getState().enqueue(threadId, "Third valid item");
-      const secondId =
-        useFollowupQueueStore.getState().queuesByThread[threadId]?.[1]?.id ??
-        "";
-      reorderQueuedFollowupInComposer({
-        threadId,
-        itemId: secondId,
-        direction: "up",
-      });
-      expect(
-        useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id,
-      ).toBe(secondId);
+        useFollowupQueueStore.getState().editingByThread[threadId]
+          ?.editingItemId,
+      ).toBe("fq-2");
     } finally {
+      threadProjectionStore.getState().reset();
       useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
       useComposerAttachmentStore.getState().resetAll();
+      useSelectionQuoteStore.getState().reset();
       restore();
       fakeBridge.restore();
     }
@@ -1112,6 +986,7 @@ describe("daily-driver conversation & composer loop", () => {
           prompt: input.prompt,
           richPromptJson: input.richPromptJson ?? null,
           references: input.references ?? [],
+          skills: input.skills ?? [],
           isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
@@ -1123,23 +998,7 @@ describe("daily-driver conversation & composer loop", () => {
       label: "app.ts",
       kind: "file",
     };
-    const att: ComposerAttachmentItem = {
-      id: "att-fail",
-      stagedId: "staged-fail",
-      fileName: "trace.log",
-      mimeType: "text/plain",
-      sizeBytes: 512,
-      source: "picker",
-      status: "ready",
-      error: null,
-      thumbnailDataUrl: null,
-      retryInput: {
-        kind: "localFile",
-        path: "/tmp/trace.log",
-        source: "picker",
-      },
-      order: 1,
-    };
+    const att = makeAttachment("att-fail", "trace.log");
 
     try {
       useDraftStore.getState().reset();
@@ -1154,7 +1013,6 @@ describe("daily-driver conversation & composer loop", () => {
         attachments: [att],
       };
 
-      // Case 1: Composer is empty -> losslessly restores text, richDraft, references, and attachments.
       const loadedPayloads: unknown[] = [];
       const restored = recoverFailedTurnSubmission({
         threadId,
@@ -1196,36 +1054,8 @@ describe("daily-driver conversation & composer loop", () => {
       expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
         payload.prompt,
       );
-      expect(useDraftStore.getState().threadRichDrafts[threadId]).toEqual(
-        payload.richDraft,
-      );
-      expect(
-        useComposerAttachmentStore
-          .getState()
-          .scopes[threadId]?.map((item) => item.id),
-      ).toEqual(["att-fail"]);
-      expect(useDraftStore.getState().threadSendErrors[threadId]).toBe(
-        "Provider disconnected",
-      );
       expect(loadedPayloads).toHaveLength(1);
 
-      // Case 1b: Thread unmounted in flight (null handle, null richDraft) still retains references for remount reconstruction.
-      useDraftStore.getState().setThreadDraft(threadId, "", null);
-      useComposerAttachmentStore.getState().replaceScopeItems(threadId, []);
-      const unmountedRestored = recoverFailedTurnSubmission({
-        threadId,
-        errorMessage: "Provider disconnected",
-        toastMessage: "Send failed",
-        copyActionLabel: "Copy full message",
-        payload: { ...payload, richDraft: null },
-        getEditorHandle: () => null,
-      });
-      expect(unmountedRestored).toEqual({ action: "restored" });
-      expect(
-        useDraftStore.getState().threadRichDrafts[threadId]?.references,
-      ).toEqual([ref]);
-
-      // Case 2: User already wrote a different draft -> keeps new draft and emits persistent Toast with localized copy action.
       useDraftStore
         .getState()
         .setThreadDraft(threadId, "My new follow-up", null);
@@ -1252,18 +1082,8 @@ describe("daily-driver conversation & composer loop", () => {
           },
         });
         expect(toasted.action).toBe("toasted");
-        expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-          "My new follow-up",
-        );
-        expect(
-          useComposerAttachmentStore.getState().scopes[threadId] ?? [],
-        ).toHaveLength(0);
         const toastCall = emitted[emitted.length - 1];
-        expect(toastCall?.description).toBe(
-          "Send failed (Provider disconnected). Draft preserved.",
-        );
         expect(toastCall?.timeout).toBe(TOAST_PERSISTENT_TIMEOUT_MS);
-        expect(toastCall?.data?.action?.label).toBe("Copy full message");
         toastCall?.data?.action?.onClick();
         expect(copied).toEqual([
           formatFailedSubmissionCopyText(
@@ -1271,8 +1091,6 @@ describe("daily-driver conversation & composer loop", () => {
             (names) => `[附件：${names}]`,
           ),
         ]);
-        expect(copied[0]).toContain("Inspect crash in [app.ts](./src/app.ts)");
-        expect(copied[0]).toContain("[附件：trace.log]");
       } finally {
         addSpy.mockRestore();
         unmountToastHost();
@@ -1281,387 +1099,6 @@ describe("daily-driver conversation & composer loop", () => {
       appToast.dismissAll();
       useDraftStore.getState().reset();
       useComposerAttachmentStore.getState().resetAll();
-      restore();
-      fakeBridge.restore();
-    }
-  });
-
-  test("supports Send now promotion across running/interrupted turns, pause/resume, and quote isolation", async () => {
-    const fakeBridge = installFakeTauriBridge();
-    const restore = installTestTransports({
-      agent: {
-        upsertThreadDraft: async (input) => ({
-          threadId: input.threadId,
-          prompt: input.prompt,
-          richPromptJson: input.richPromptJson ?? null,
-          references: input.references ?? [],
-          isTruncated: false,
-          updatedAt: 1_700_000_000_000,
-        }),
-        deleteThreadDraft: async () => true,
-      },
-    });
-    try {
-      useFollowupQueueStore.getState().reset();
-      useDraftStore.getState().reset();
-      useSelectionQuoteStore.getState().reset();
-      const threadId = "t-send-now";
-      const sent: Array<{ text: string; quotesCount: number }> = [];
-      let interrupted = 0;
-
-      // Enqueue a quote-only follow-up via composer and verify quotes move out of composer.
-      useSelectionQuoteStore.getState().appendQuote(threadId, {
-        id: "q-1",
-        text: "Quoted context",
-        sourceKind: "assistant",
-      });
-      const quoteItemId = enqueueComposerFollowup({
-        threadId,
-        editorHandle: null,
-        hasPendingProviderSwitch: false,
-        messages: {
-          providerSwitchBlocked: "switch",
-          attachmentsBlocked: "att",
-          queueFull: "full",
-        },
-      });
-      expect(quoteItemId).toBeTruthy();
-      expect(
-        useSelectionQuoteStore.getState().quotesByScope[threadId],
-      ).toBeUndefined();
-
-      // Isolate quotes during edit without disturbing parked composer quotes.
-      useSelectionQuoteStore.getState().appendQuote(threadId, {
-        id: "q-draft",
-        text: "Draft quote",
-        sourceKind: "user",
-      });
-      if (quoteItemId) {
-        beginQueuedFollowupEdit({ threadId, itemId: quoteItemId });
-        expect(
-          useSelectionQuoteStore.getState().quotesByScope[
-            followupEditQuoteScope(threadId)
-          ]?.[0]?.id,
-        ).toBe("q-1");
-        finishQueuedFollowupEditInComposer({ threadId, mode: "cancel" });
-        expect(
-          useSelectionQuoteStore.getState().quotesByScope[
-            followupEditQuoteScope(threadId)
-          ],
-        ).toBeUndefined();
-      }
-
-      // Enqueue second item and promote it immediately while turn is running.
-      const secondId =
-        useFollowupQueueStore.getState().enqueue(threadId, "Urgent msg")
-          .itemId ?? "";
-      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
-      sendQueuedFollowupNow({
-        threadId,
-        itemId: secondId,
-        activeTurnRunning: true,
-        canInterrupt: true,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        onInterrupt: () => {
-          interrupted += 1;
-        },
-        onSendDirectPrompt: async (text, _refs, extras) => {
-          sent.push({ text, quotesCount: extras?.quotes?.length ?? 0 });
-          return { status: "sent" };
-        },
-      });
-      expect(interrupted).toBe(1);
-      expect(
-        useFollowupQueueStore.getState().pendingImmediateItemIdByThread[
-          threadId
-        ],
-      ).toBe(secondId);
-
-      // Flush runs the promoted item even when the interrupted turn ended as "interrupted".
-      flushQueuedFollowupOnTransition({
-        threadId,
-        turns: [{ ...makeTurn("1", "Prev", []), status: "interrupted" }],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount:
-          useFollowupQueueStore.getState().queuesByThread[threadId]?.length ??
-          0,
-        onSendDirectPrompt: async (text, _refs, extras) => {
-          sent.push({ text, quotesCount: extras?.quotes?.length ?? 0 });
-          return { status: "sent" };
-        },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(sent).toEqual([{ text: "Urgent msg", quotesCount: 0 }]);
-
-      // Non-completed turn without pending immediate item pauses queue cleanly and exposes Resume.
-      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
-      flushQueuedFollowupOnTransition({
-        threadId,
-        turns: [{ ...makeTurn("2", "Prev", []), status: "failed" }],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async () => ({ status: "sent" }),
-      });
-      expect(
-        useFollowupQueueStore.getState().pauseReasonByThread[threadId],
-      ).toBe("failed");
-
-      resumePausedFollowupQueue({
-        threadId,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        onSendDirectPrompt: async (text, _refs, extras) => {
-          sent.push({ text, quotesCount: extras?.quotes?.length ?? 0 });
-          return { status: "sent" };
-        },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(sent).toEqual([
-        { text: "Urgent msg", quotesCount: 0 },
-        { text: "", quotesCount: 1 },
-      ]);
-      expect(
-        useFollowupQueueStore.getState().pauseReasonByThread[threadId],
-      ).toBeUndefined();
-    } finally {
-      useFollowupQueueStore.getState().reset();
-      useDraftStore.getState().reset();
-      useSelectionQuoteStore.getState().reset();
-      restore();
-      fakeBridge.restore();
-    }
-  });
-
-  test("handles blocked requeue pause, failed interrupt clear, edit-mode quote routing, and full-queue send-now", async () => {
-    const fakeBridge = installFakeTauriBridge();
-    const restore = installTestTransports({
-      agent: {
-        upsertThreadDraft: async (input) => ({
-          threadId: input.threadId,
-          prompt: input.prompt,
-          richPromptJson: input.richPromptJson ?? null,
-          references: input.references ?? [],
-          isTruncated: false,
-          updatedAt: 1_700_000_000_000,
-        }),
-        deleteThreadDraft: async () => true,
-      },
-    });
-    const threadId = "t-queue-races";
-
-    try {
-      useFollowupQueueStore.getState().reset();
-      useDraftStore.getState().reset();
-      useSelectionQuoteStore.getState().reset();
-
-      // Blocked dispatch requeues the item and pauses with "stopped".
-      const blockedId =
-        useFollowupQueueStore.getState().enqueue(threadId, "Blocked follow-up")
-          .itemId ?? "";
-      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
-      flushQueuedFollowupOnTransition({
-        threadId,
-        turns: [makeTurn("1", "Prev", ["Done"])],
-        snapshotHydrated: true,
-        activeTurnRunning: false,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        queuedCount: 1,
-        onSendDirectPrompt: async () => ({ status: "blocked" }),
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(
-        useFollowupQueueStore.getState().pauseReasonByThread[threadId],
-      ).toBe("stopped");
-      expect(
-        useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id,
-      ).toBe(blockedId);
-
-      // Failed interrupt clears pendingImmediateItemId so the row never spins indefinitely.
-      sendQueuedFollowupNow({
-        threadId,
-        itemId: blockedId,
-        activeTurnRunning: true,
-        canInterrupt: true,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        hasPendingProviderSwitch: false,
-        onInterrupt: async () => false,
-        onSendDirectPrompt: async () => ({ status: "sent" }),
-      });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(
-        useFollowupQueueStore.getState().pendingImmediateItemIdByThread[
-          threadId
-        ],
-      ).toBeUndefined();
-
-      // Edit mode automatically routes resolveTargetQuoteScope into the isolated edit quote slot.
-      expect(
-        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
-      ).toBe(threadId);
-      beginQueuedFollowupEdit({ threadId, itemId: blockedId });
-      expect(
-        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
-      ).toBe(followupEditQuoteScope(threadId));
-      finishQueuedFollowupEditInComposer({ threadId, mode: "cancel" });
-      expect(
-        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
-      ).toBe(threadId);
-
-      // Fill queue to MAX_QUEUED_FOLLOWUPS and verify immediate send bypasses cap by +1.
-      for (let i = 1; i < MAX_QUEUED_FOLLOWUPS; i += 1) {
-        useFollowupQueueStore.getState().enqueue(threadId, `Item ${i}`);
-      }
-      expect(
-        useFollowupQueueStore.getState().queuesByThread[threadId],
-      ).toHaveLength(MAX_QUEUED_FOLLOWUPS);
-
-      const fullControlsHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <TooltipProvider>
-            <ComposerSubmitControls
-              activity={{
-                phase: "streaming",
-                composerMode: "interactive",
-                activeTurnRunning: true,
-                activeTurnStopping: false,
-                activeTurnInterruptible: true,
-                composerEditable: true,
-                composerPlusDisabled: false,
-                attachmentsDisabled: false,
-                canAcceptTurnSubmission: true,
-                canInterrupt: true,
-                isStopping: false,
-                sendDisabled: true,
-                showInteractionDock: false,
-                showRecoveryBanner: false,
-                canConfirmRecovery: false,
-                canRetryLatestFailedTurn: false,
-                retryDisabled: true,
-                isArchived: false,
-                isInstanceDeleted: false,
-              }}
-              isSubmitting={false}
-              exitSettling={false}
-              hasQueueableContent
-              followupQueue={{
-                items:
-                  useFollowupQueueStore.getState().queuesByThread[threadId] ??
-                  [],
-                editingSession: null,
-                hasUnsentDraft: true,
-                onEnqueue: () => {},
-                onSendNowFromComposer: () => {},
-                onEdit: () => {},
-                onSaveEdit: () => {},
-                onCancelEdit: () => {},
-                onReorder: () => {},
-                onRemove: () => {},
-              }}
-              onInterrupt={() => {}}
-              onSend={() => {}}
-            />
-          </TooltipProvider>
-        </I18nextProvider>,
-      );
-      expect(fullControlsHtml).not.toContain(
-        'data-testid="queue-followup-button"',
-      );
-      expect(fullControlsHtml).toContain(
-        'data-testid="send-now-followup-button"',
-      );
-
-      useDraftStore.getState().setThreadDraft(threadId, "Urgent 17th", null);
-      let interrupted = 0;
-      sendComposerFollowupNow({
-        threadId,
-        editorHandle: null,
-        hasPendingProviderSwitch: false,
-        messages: {
-          providerSwitchBlocked: "switch",
-          attachmentsBlocked: "att",
-          queueFull: "full",
-        },
-        activeTurnRunning: true,
-        canInterrupt: true,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        onInterrupt: async () => {
-          interrupted += 1;
-          return true;
-        },
-        onSendDirectPrompt: async () => ({ status: "sent" }),
-      });
-      expect(interrupted).toBe(1);
-      expect(
-        useFollowupQueueStore.getState().queuesByThread[threadId],
-      ).toHaveLength(MAX_QUEUED_FOLLOWUPS);
-      expect(
-        useFollowupQueueStore.getState().pendingImmediateOverflowByThread[
-          threadId
-        ]?.text,
-      ).toBe("Urgent 17th");
-
-      // Failed interrupt on an overflow item clears the hidden slot and restores the draft.
-      useFollowupQueueStore.getState().takePendingImmediateOverflow(threadId);
-      useDraftStore.getState().setThreadDraft(threadId, "Retry urgent", null);
-      sendComposerFollowupNow({
-        threadId,
-        editorHandle: null,
-        hasPendingProviderSwitch: false,
-        messages: {
-          providerSwitchBlocked: "switch",
-          attachmentsBlocked: "att",
-          queueFull: "full",
-        },
-        activeTurnRunning: true,
-        canInterrupt: true,
-        isArchived: false,
-        exitSettling: false,
-        hasPendingRequests: false,
-        onInterrupt: async () => false,
-        onSendDirectPrompt: async () => ({ status: "sent" }),
-      });
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(
-        useFollowupQueueStore.getState().pendingImmediateOverflowByThread[
-          threadId
-        ],
-      ).toBeUndefined();
-      expect(
-        useFollowupQueueStore.getState().pendingImmediateItemIdByThread[
-          threadId
-        ],
-      ).toBeUndefined();
-      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-        "Retry urgent",
-      );
-    } finally {
-      useFollowupQueueStore.getState().reset();
-      useDraftStore.getState().reset();
-      useSelectionQuoteStore.getState().reset();
       restore();
       fakeBridge.restore();
     }

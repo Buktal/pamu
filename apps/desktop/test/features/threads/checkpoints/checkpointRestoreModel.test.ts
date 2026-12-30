@@ -106,6 +106,7 @@ function makeTurn(
               deletionCount: 0,
               filesTruncated: false,
               headChanged: false,
+              concurrentSiblingTurn: false,
               errorCode: null,
               errorMessage: null,
               restoredAt: null,
@@ -165,6 +166,12 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
       unavailable,
       safeModified,
       unsaved,
+      makePreviewFile({
+        path: "src/unchanged.ts",
+        kind: "modified",
+        classification: "already_at_baseline",
+        defaultSelected: false,
+      }),
     ];
     const groups = groupCheckpointRestoreFiles(files);
     expect(groups.safe.map((f) => f.path)).toEqual([
@@ -175,7 +182,16 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
       "src/ext.ts",
       "src/draft.ts",
     ]);
+    expect(groups.unchanged.map((f) => f.path)).toEqual(["src/unchanged.ts"]);
     expect(groups.unavailable.map((f) => f.path)).toEqual(["sub/mod"]);
+
+    const toggled = toggleRestoreFileSelection(
+      files,
+      new Set(["src/app.ts"]),
+      "src/unchanged.ts",
+    );
+    expect([...toggled]).toEqual(["src/app.ts"]);
+    expect(requiresConflictOverwriteConfirmation(files, toggled)).toBe(false);
 
     const selected = createDefaultRestoreSelection(files);
     expect([...selected]).toEqual(["src/new.ts", "src/app.ts"]);
@@ -350,6 +366,13 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
     expect(hasLaterRestorableCheckpoint(turns, "t1", "D:\\Other\\Repo")).toBe(
       false,
     );
+    const withRestored: Turn[] = [
+      makeTurn("t1", { status: "ready", executionRoot: "D:\\Repo\\Pamu" }),
+      makeTurn("t2", { status: "restored", executionRoot: "D:\\Repo\\Pamu" }),
+    ];
+    expect(
+      hasLaterRestorableCheckpoint(withRestored, "t1", "D:\\Repo\\Pamu"),
+    ).toBe(true);
   });
 
   test("parses structured CommandFailure errors including TOCTOU conflict confirmation and Pamu Error ID", async () => {

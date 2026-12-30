@@ -531,9 +531,7 @@ export function ThreadComposerArea({
             referenceInserterEnabled={activity.composerEditable}
             plusDisabled={activity.composerPlusDisabled}
             permissionDisabled={
-              activity.activeTurnRunning ||
-              execution.exitSettling ||
-              execution.permissionModeUpdating
+              execution.exitSettling || execution.permissionModeUpdating
             }
             modelDisabled={
               execution.exitSettling ||

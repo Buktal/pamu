@@ -130,6 +130,10 @@ function makeSnapshot(turns: Turn[]): ThreadSnapshot {
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: turns.length,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
   };
 }
 

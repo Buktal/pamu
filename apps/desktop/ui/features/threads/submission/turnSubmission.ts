@@ -32,6 +32,7 @@ import {
 } from "@/lib/selection-quotes";
 import { deduplicateSkillReferences } from "@/lib/skillUtils";
 import {
+  clampGlobalSeedPermissionMode,
   homeQuoteScope,
   useDraftStore,
   useSelectionQuoteStore,
@@ -123,6 +124,7 @@ export interface SubmitRetryTurnParams {
   onDismissRecovery: (turnId: string) => void;
   onFailure: (message: string) => void;
   fallbackError: string;
+  persistExecutionDefaults?: boolean;
 }
 
 export interface SubmitRecoveryContinuationParams {
@@ -136,6 +138,7 @@ export interface SubmitRecoveryContinuationParams {
   onDismissRecovery: (turnId: string) => void;
   onFailure: (message: string) => void;
   fallbackError: string;
+  persistExecutionDefaults?: boolean;
 }
 
 // Reads a consistent prompt, reference list, and rich draft payload from a live Lexical handle with store fallbacks.
@@ -175,9 +178,9 @@ export async function persistTurnExecutionDefaults(
   await useSettingsStore
     .getState()
     .setProviderExecutionDefaults(execution.instanceId, {
-      ...(execution.permissionMode !== "full_access"
-        ? { lastPermissionMode: execution.permissionMode }
-        : {}),
+      lastPermissionMode: clampGlobalSeedPermissionMode(
+        execution.permissionMode,
+      ),
       lastModelId: execution.modelId,
       lastReasoningEffort: execution.reasoningEffort,
     });
@@ -200,15 +203,17 @@ export function handoffFailedHomeSubmission({
   useSelectionQuoteStore
     .getState()
     .moveQuotes(homeQuoteScope(workspaceId), threadId);
-  threadSubmitRegistry.seedPending(
-    threadId,
-    submission.prompt,
-    submission.turnId,
-  );
+  if (submission.turnId) {
+    threadSubmitRegistry.seedPending(
+      threadId,
+      submission.prompt,
+      submission.turnId,
+    );
+  }
   const { visiblePrompt } = parsePromptSelectionQuotes(submission.prompt);
   const drafts = useDraftStore.getState();
   drafts.setThreadDraft(threadId, visiblePrompt, richDraft);
-  drafts.setThreadSendError(threadId, errorMessage);
+  drafts.setThreadSendError(threadId, errorMessage || null);
 }
 
 // Re-attaches to the live history tail before sending a turn so new output streams visibly.
@@ -410,7 +415,9 @@ export async function submitRetryTurn(
     onSuccess: () => {
       // Latch the retried turnId BEFORE unlocking submitGuard so rapid clicks before turnAdded cannot fire a duplicate turn.
       params.onLatchRetriedTurn(params.failedTurnId);
-      void persistTurnExecutionDefaults(params.execution);
+      if (params.persistExecutionDefaults !== false) {
+        void persistTurnExecutionDefaults(params.execution);
+      }
       if (params.pendingRecoveryTurnId) {
         params.onDismissRecovery(params.pendingRecoveryTurnId);
       }

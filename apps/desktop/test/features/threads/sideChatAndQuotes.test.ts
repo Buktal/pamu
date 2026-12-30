@@ -25,10 +25,8 @@ import {
   SelectionQuotesStrip,
 } from "@/features/threads/selection-quotes";
 import {
-  MAX_QUEUED_THREADS,
   submitComposerTurn,
   TurnSubmitGuard,
-  useFollowupQueueStore,
 } from "@/features/threads/submission";
 import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { WorkspaceSidePaneView } from "@/features/workspace/pane/WorkspaceSidePane";
@@ -477,20 +475,7 @@ describe("ephemeral cleanup, true LRU order, and unified submission invariants",
     ).toBeUndefined();
   });
 
-  test("preserves true recency LRU order in followup queue and attachment scope errors", () => {
-    const queueStore = useFollowupQueueStore.getState();
-    for (let i = 0; i < MAX_QUEUED_THREADS; i += 1) {
-      queueStore.enqueue(`ft-${i}`, `msg-${i}`);
-    }
-    // Re-touch ft-0 so ft-1 becomes the least-recently-used eviction victim.
-    queueStore.enqueue("ft-0", "msg-0-again");
-    queueStore.enqueue("ft-overflow", "msg-new");
-
-    const queues = useFollowupQueueStore.getState().queuesByThread;
-    expect(queues["ft-0"]).toBeDefined();
-    expect(queues["ft-1"]).toBeUndefined();
-    expect(queues["ft-overflow"]).toBeDefined();
-
+  test("preserves true recency LRU order in attachment scope errors", () => {
     const attachStore = useComposerAttachmentStore.getState();
     for (let i = 0; i < MAX_CACHED_THREADS; i += 1) {
       attachStore.setScopeError(`att-${i}`, "attachments.countLimitExceeded");

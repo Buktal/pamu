@@ -526,10 +526,13 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
       items: [
         {
           id: "fq-1",
-          text: "Follow up after approval",
-          richDraft: null,
+          prompt: "Follow up after approval",
+          richPromptJson: null,
+          references: [],
+          skills: [],
           attachments: [],
           createdAt: 1,
+          updatedAt: 1,
         },
       ],
       editingSession: null,

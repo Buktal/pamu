@@ -37,7 +37,7 @@ import { buildTimelineRows } from "@/features/threads/timeline/timelineModel";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { THREADS_QUERY_KEY } from "@/features/workspace";
 import i18n from "@/i18n";
-import { appToast, useNavigationStore } from "@/state";
+import { appToast, useNavigationStore, useWorkbenchSyncStore } from "@/state";
 
 // Builds a minimal Workspace fixture for fork availability tests.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -430,6 +430,14 @@ describe("executeForkThread command seam", () => {
             sourceTurnId: "turn-1",
             sourceTurnOrdinal: 1,
             createdWorktree: true,
+            worktreeBootstrap: {
+              copiedIncludeFiles: [".env.local"],
+              skippedIncludeFilesCount: 0,
+              truncatedByFileLimit: false,
+              truncatedByByteLimit: false,
+              setupHook: { command: "bun install", autoRunEnabled: true },
+              setupDiagnostic: null,
+            },
           };
         },
       },
@@ -444,6 +452,20 @@ describe("executeForkThread command seam", () => {
     );
 
     expect(result?.thread.id).toBe("th-child");
+    expect(
+      useWorkbenchSyncStore.getState().pendingWorktreeBootstrap?.worktreePath,
+    ).toBe("/repo/.worktrees/pamu-fork");
+    expect(
+      useWorkbenchSyncStore.getState().pendingWorktreeBootstrap?.bootstrap
+        .copiedIncludeFiles,
+    ).toEqual([".env.local"]);
+    const pendingBootstrap =
+      useWorkbenchSyncStore.getState().pendingWorktreeBootstrap;
+    if (pendingBootstrap) {
+      useWorkbenchSyncStore
+        .getState()
+        .consumePendingWorktreeBootstrap(pendingBootstrap.seq);
+    }
     expect(captured).toHaveLength(1);
     expect(captured[0]).toMatchObject({
       sourceThreadId: parent.id,

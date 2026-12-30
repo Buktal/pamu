@@ -23,6 +23,7 @@ import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
 export interface GroupedCheckpointRestoreFiles {
   safe: CheckpointRestorePreviewFile[];
   conflicts: CheckpointRestorePreviewFile[];
+  unchanged: CheckpointRestorePreviewFile[];
   unavailable: CheckpointRestorePreviewFile[];
 }
 
@@ -68,23 +69,26 @@ export function isConflictClassification(
   return classification === "external_modified";
 }
 
-// Partitions preview files into `safe`, `conflicts`, and `unavailable` groups while preserving server order.
+// Partitions preview files into `safe`, `conflicts`, `unchanged` (`already_at_baseline`), and `unavailable`.
 export function groupCheckpointRestoreFiles(
   files: readonly CheckpointRestorePreviewFile[],
 ): GroupedCheckpointRestoreFiles {
   const safe: CheckpointRestorePreviewFile[] = [];
   const conflicts: CheckpointRestorePreviewFile[] = [];
+  const unchanged: CheckpointRestorePreviewFile[] = [];
   const unavailable: CheckpointRestorePreviewFile[] = [];
   for (const file of files) {
     if (file.classification === "safe") {
       safe.push(file);
     } else if (isConflictClassification(file.classification)) {
       conflicts.push(file);
+    } else if (file.classification === "already_at_baseline") {
+      unchanged.push(file);
     } else {
       unavailable.push(file);
     }
   }
-  return { safe, conflicts, unavailable };
+  return { safe, conflicts, unchanged, unavailable };
 }
 
 // Derives the initial checked path set: `safe` files selected by default, conflict and unavailable files unchecked.
@@ -100,14 +104,18 @@ export function createDefaultRestoreSelection(
   return selected;
 }
 
-// Toggles selection for a single selectable file path, ignoring `unavailable` or unknown paths.
+// Toggles selection for a single selectable file path, ignoring `unavailable`, `already_at_baseline`, or unknown paths.
 export function toggleRestoreFileSelection(
   files: readonly CheckpointRestorePreviewFile[],
   selectedPaths: ReadonlySet<string>,
   targetPath: string,
 ): Set<string> {
   const entry = files.find((item) => item.path === targetPath);
-  if (!entry || entry.classification === "unavailable") {
+  if (
+    !entry ||
+    entry.classification === "unavailable" ||
+    entry.classification === "already_at_baseline"
+  ) {
     return new Set(selectedPaths);
   }
   const next = new Set(selectedPaths);
@@ -220,6 +228,9 @@ export function getRestoreFileReasonKey(
   reason: CheckpointRestoreFileReason | null,
 ): TranslationKey | null {
   if (classification === "safe") return null;
+  if (classification === "already_at_baseline") {
+    return "checkpoints.restoreReasonAlreadyAtBaseline";
+  }
   if (reason) {
     return FILE_REASON_KEYS[reason];
   }
@@ -248,7 +259,13 @@ export function hasLaterRestorableCheckpoint(
   for (let i = targetIdx + 1; i < turns.length; i += 1) {
     const cp = turns[i]?.checkpoint;
     if (!cp) continue;
-    if (cp.status !== "ready" && cp.status !== "partially_restored") continue;
+    if (
+      cp.status !== "ready" &&
+      cp.status !== "restored" &&
+      cp.status !== "partially_restored"
+    ) {
+      continue;
+    }
     if (normalizeExecutionRootPathKey(cp.executionRoot) === targetRootKey) {
       return true;
     }

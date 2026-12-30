@@ -1,9 +1,10 @@
 /**
  * Pure domain helpers for turn attachments: sorting (images before generic files),
- * 8-file / 50 MiB submission guards, 15 KiB oversized-paste detection, byte formatting,
+ * 32-file / 50 MiB submission guards, 32 KiB oversized-paste detection, byte formatting,
  * and proactive Provider inline-limit / path-fallback warning classification.
  */
 import {
+  MAX_INLINE_EXPAND_TEXT_BYTES,
   MAX_STAGING_CONCURRENCY_PER_SCOPE,
   MAX_TURN_ATTACHMENTS,
   MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
@@ -17,6 +18,7 @@ import { formatByteSize } from "@/lib/format";
 import { utf8ByteLength } from "@/lib/utils";
 
 export {
+  MAX_INLINE_EXPAND_TEXT_BYTES,
   MAX_STAGING_CONCURRENCY_PER_SCOPE,
   MAX_TURN_ATTACHMENTS,
   MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
@@ -81,7 +83,7 @@ export function sortComposerAttachments<
     .map((entry) => entry.item);
 }
 
-// Returns whether pasted plain text meets or exceeds the 15 KiB auto-attachment threshold.
+// Returns whether pasted plain text meets or exceeds the 32 KiB auto-attachment threshold.
 export function shouldConvertPastedTextToAttachment(text: string): boolean {
   return utf8ByteLength(text) >= OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES;
 }
@@ -126,7 +128,7 @@ export function inferTentativeMime(fileName: string): string {
   }
 }
 
-// Evaluates whether the current composer attachments satisfy readiness, 8-file, and 50 MiB submission bounds.
+// Evaluates whether the current composer attachments satisfy readiness, 32-file, and 50 MiB submission bounds.
 export function evaluateAttachmentSubmissionGuard(
   items: readonly ComposerAttachmentItem[],
 ): AttachmentSubmissionGuard {

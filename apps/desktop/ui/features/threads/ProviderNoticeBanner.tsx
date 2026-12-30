@@ -99,6 +99,16 @@ function formatProviderNotice(
                 serverUrl: notice.serverUrl,
               }),
       };
+    case "followup_dispatch_failed":
+      return {
+        title: t("thread.providerNoticeFollowupDispatchFailedTitle"),
+        description: t(
+          "thread.providerNoticeFollowupDispatchFailedDescription",
+          {
+            detail: notice.detail,
+          },
+        ),
+      };
   }
 }
 

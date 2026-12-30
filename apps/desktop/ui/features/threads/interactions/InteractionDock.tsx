@@ -29,6 +29,8 @@ interface InteractionDockProps {
   threadId: string;
   requests: readonly InteractionRequest[];
   snapshotHydrated: boolean;
+  /** Optional compact padding used when mounted inside right-pane SideChat. */
+  compact?: boolean;
   /** Optional lifted expired-request handler so 5s notices survive dock unmount on request settlement. */
   onInteractionExpired?: () => void;
 }
@@ -40,6 +42,7 @@ export function InteractionDock({
   threadId,
   requests,
   snapshotHydrated,
+  compact = false,
   onInteractionExpired,
 }: InteractionDockProps) {
   const { t } = useTranslation();
@@ -89,7 +92,7 @@ export function InteractionDock({
         } else {
           setExpiredNoticeVisible(true);
         }
-        void threadProjectionStore.getState().syncActiveThreadSnapshot();
+        void threadProjectionStore.getState().syncThreadSnapshot(threadId);
       } else {
         setResponseError({
           requestId,
@@ -110,7 +113,10 @@ export function InteractionDock({
   }
 
   return (
-    <div data-interaction-dock="true" className="shrink-0 px-6 pb-4">
+    <div
+      data-interaction-dock="true"
+      className={compact ? "shrink-0 px-2.5 pb-2.5" : "shrink-0 px-6 pb-4"}
+    >
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
         {expiredNoticeVisible && (
           <StatusAlert

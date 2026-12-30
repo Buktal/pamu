@@ -58,9 +58,13 @@ export interface ComposerTrayAttachments {
   isDragOver: boolean;
   readyMetas?: readonly unknown[];
   handlePickAttachments: () => Promise<void> | void;
-  handleNativePaste?: (event: ClipboardEvent) => void;
+  handleNativePaste?: (
+    event: ClipboardEvent,
+    bypassOversizedText?: boolean,
+  ) => void;
   removeAttachment: (id: string) => void;
   retryAttachment: (id: string) => void;
+  expandAttachmentToText?: (id: string) => void;
   dismissError: () => void;
 }
 
@@ -245,6 +249,7 @@ export function ComposerTray({
         providerLabel={providerLabel}
         onRemove={attachments?.removeAttachment ?? NOOP}
         onRetry={attachments?.retryAttachment ?? NOOP}
+        onExpandToText={attachments?.expandAttachmentToText}
         onDismissError={attachments?.dismissError ?? NOOP}
       />
 

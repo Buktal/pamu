@@ -54,6 +54,7 @@ function makeCheckpoint() {
     deletionCount: 1,
     filesTruncated: false,
     headChanged: false,
+    concurrentSiblingTurn: false,
     errorCode: null,
     errorMessage: null,
     restoredAt: null,

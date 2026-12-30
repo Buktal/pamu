@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createImeCompositionGuard } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   type ActiveComposerTokenSnapshot,
@@ -79,10 +80,14 @@ export function createTokenPopoverKeyController(params: {
   setSelectedIndex: (index: number) => void;
   onCommitIndex: (index: number) => void;
   onDismiss: () => void;
+  isStepBlocked?: () => boolean;
+  isCommitOrEscapeBlocked?: () => boolean;
 }) {
   return {
     step(event: KeyboardEvent | null, delta: 1 | -1): boolean {
-      if (event && isImeComposing(event)) return false;
+      if ((event && isImeComposing(event)) || params.isStepBlocked?.()) {
+        return false;
+      }
       const count = params.getItemCount();
       if (count <= 0) return false;
       event?.preventDefault();
@@ -91,7 +96,12 @@ export function createTokenPopoverKeyController(params: {
       return true;
     },
     commit(event: KeyboardEvent | null): boolean {
-      if (event && isImeComposing(event)) return false;
+      if (
+        (event && isImeComposing(event)) ||
+        params.isCommitOrEscapeBlocked?.()
+      ) {
+        return false;
+      }
       const count = params.getItemCount();
       if (count <= 0) return false;
       event?.preventDefault();
@@ -101,7 +111,12 @@ export function createTokenPopoverKeyController(params: {
       return true;
     },
     escape(event: KeyboardEvent | null): boolean {
-      if (event && isImeComposing(event)) return false;
+      if (
+        (event && isImeComposing(event)) ||
+        params.isCommitOrEscapeBlocked?.()
+      ) {
+        return false;
+      }
       event?.preventDefault();
       params.onDismiss();
       return true;
@@ -112,7 +127,8 @@ export function createTokenPopoverKeyController(params: {
 interface TokenPopoverMutableRefs {
   activeTokenRef: MutableRefObject<ActiveComposerTokenSnapshot | null>;
   dismissedSignatureRef: MutableRefObject<string | null>;
-  composingRef: MutableRefObject<boolean>;
+  activeComposingRef: MutableRefObject<boolean>;
+  imeGuardRef: MutableRefObject<ReturnType<typeof createImeCompositionGuard>>;
   getItemCountRef: MutableRefObject<() => number>;
   selectedIndexRef: MutableRefObject<number>;
   readNextTokenRef: MutableRefObject<
@@ -136,7 +152,8 @@ function useTokenPopoverEditorListeners(
     const unregisterStart = editor.registerCommand(
       COMPOSITION_START_COMMAND,
       () => {
-        refs.composingRef.current = true;
+        refs.activeComposingRef.current = true;
+        refs.imeGuardRef.current.onCompositionStart();
         return false;
       },
       COMMAND_PRIORITY_LOW,
@@ -144,7 +161,8 @@ function useTokenPopoverEditorListeners(
     const unregisterEnd = editor.registerCommand(
       COMPOSITION_END_COMMAND,
       () => {
-        refs.composingRef.current = false;
+        refs.activeComposingRef.current = false;
+        refs.imeGuardRef.current.onCompositionEnd();
         return false;
       },
       COMMAND_PRIORITY_LOW,
@@ -175,7 +193,8 @@ function useTokenPopoverEditorListeners(
           }
           return;
         }
-        const isComposing = refs.composingRef.current || editor.isComposing();
+        const isComposing =
+          refs.activeComposingRef.current || editor.isComposing();
         if (shouldFreezeTriggerWhileComposing(isComposing)) return;
 
         const selectionOnly =
@@ -233,6 +252,11 @@ function useTokenPopoverKeyCommands(
       getSelectedIndex: () => refs.selectedIndexRef.current,
       setSelectedIndex: updateSelectedIndex,
       onCommitIndex: (index) => refs.onCommitIndexRef.current(index),
+      isStepBlocked: () =>
+        refs.activeComposingRef.current || editor.isComposing(),
+      isCommitOrEscapeBlocked: () =>
+        refs.imeGuardRef.current.isComposingOrRecentlyEnded() ||
+        editor.isComposing(),
       onDismiss: () => {
         refs.dismissedSignatureRef.current = getComposerTriggerSignature(
           refs.activeTokenRef.current,
@@ -295,7 +319,8 @@ export function useLexicalTokenPopover({
 
   const activeTokenRef = useRef<ActiveComposerTokenSnapshot | null>(null);
   const dismissedSignatureRef = useRef<string | null>(null);
-  const composingRef = useRef(false);
+  const activeComposingRef = useRef(false);
+  const imeGuardRef = useRef(createImeCompositionGuard());
   const getItemCountRef = useRef(getItemCount);
   getItemCountRef.current = getItemCount;
   const clampedSelectedIndex = resolveSafeSelectedIndex(
@@ -314,7 +339,8 @@ export function useLexicalTokenPopover({
   const refs = useRef<TokenPopoverMutableRefs>({
     activeTokenRef,
     dismissedSignatureRef,
-    composingRef,
+    activeComposingRef,
+    imeGuardRef,
     getItemCountRef,
     selectedIndexRef,
     readNextTokenRef,

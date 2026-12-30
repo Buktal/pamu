@@ -441,6 +441,14 @@ function CheckpointExpandedBody({
           {t("checkpoints.headChangedNotice")}
         </div>
       )}
+      {checkpoint.concurrentSiblingTurn && (
+        <div
+          data-testid="turn-checkpoint-concurrent-notice"
+          className="border-b border-border-subtle bg-surface px-3 py-1.5 text-xs text-muted-foreground"
+        >
+          {t("checkpoints.concurrentSiblingNotice")}
+        </div>
+      )}
       {showTruncatedBanner && (
         <div
           data-testid="turn-checkpoint-files-truncated"
@@ -517,6 +525,15 @@ function CheckpointHeaderTrigger({
           <span className="text-git-added">+{checkpoint.additionCount}</span>
           <span className="text-git-deleted">-{checkpoint.deletionCount}</span>
         </span>
+      )}
+      {checkpoint.concurrentSiblingTurn && (
+        <StatusBadge
+          tone="info"
+          data-testid="turn-checkpoint-concurrent-badge"
+          className="shrink-0"
+        >
+          {t("checkpoints.concurrentSiblingBadge")}
+        </StatusBadge>
       )}
       {statusBadge && (
         <StatusBadge

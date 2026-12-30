@@ -148,6 +148,7 @@ function makeCheckpointSummary(
     deletionCount: 2,
     filesTruncated: false,
     headChanged: false,
+    concurrentSiblingTurn: false,
     errorCode: null,
     errorMessage: null,
     restoredAt,
@@ -228,6 +229,10 @@ function makeSnapshot(
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
   };
 }
 
@@ -259,6 +264,7 @@ function makeGitStatus(unstagedPaths: string[]): GitStatusSnapshot {
       userName: "Pamu",
       userEmail: "pamu@local",
       operationInProgress: null,
+      preparedCommitMessage: null,
     },
     unstaged: unstagedPaths.map((path) => ({
       path,

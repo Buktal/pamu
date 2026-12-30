@@ -23,7 +23,7 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
-  MAX_QUEUED_FOLLOWUPS,
+  MAX_QUEUED_FOLLOWUPS_PER_THREAD,
   type ThreadFollowupQueueControls,
 } from "@/features/threads/submission/followupQueueStore";
 import type { ThreadActivityState } from "@/features/threads/submission/threadActivityModel";
@@ -188,7 +188,7 @@ export function ComposerSubmitControls({
       <div className="flex items-center gap-1.5">
         {followupQueue && hasQueueableContent && (
           <>
-            {queuedCount < MAX_QUEUED_FOLLOWUPS && (
+            {queuedCount < MAX_QUEUED_FOLLOWUPS_PER_THREAD && (
               <Tooltip>
                 <TooltipTrigger
                   render={

@@ -4,6 +4,7 @@
  * `ComposerTray` inheriting the parent thread's initial permission mode with independent switching.
  */
 import type { ProviderCapabilities, Thread } from "@pamu/contracts";
+import { cn } from "cn";
 import { ArrowUp, MessageSquareMore, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -11,6 +12,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { AppSelect } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
 import { ComposerTray } from "@/features/threads/composer";
+import { InteractionDock } from "@/features/threads/interactions/InteractionDock";
 import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
 import { ConversationTimeline } from "@/features/threads/timeline/ConversationTimeline";
 import type { SideChatSidePaneTab } from "@/state";
@@ -50,10 +52,41 @@ export function SideChatPane({
   }
 
   const isRunning = session.activeTurn !== null;
+  const hasPendingInteraction = Boolean(
+    tab.childThreadId && session.pendingRequests.length > 0,
+  );
   const providerLabel =
     parentThread.instanceDisplayName ?? parentThread.provider.provider;
   const showHistoryBar =
     session.history.length > 0 || tab.childThreadId !== null;
+  const submitControl = isRunning ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon-sm"
+      aria-label={t("thread.stopLabel")}
+      onClick={session.handleInterrupt}
+      className="size-7 rounded-full"
+    >
+      <Square className="size-3 fill-current" />
+    </Button>
+  ) : (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon-sm"
+      disabled={session.submitting || !session.canSubmitPayload}
+      aria-label={t("thread.sendLabel")}
+      onClick={() => void session.handleSend()}
+      className="size-7 rounded-full"
+    >
+      {session.submitting ? (
+        <AppSpinner className="size-3.5" />
+      ) : (
+        <ArrowUp className="size-3.5" />
+      )}
+    </Button>
+  );
 
   return (
     <div
@@ -107,8 +140,8 @@ export function SideChatPane({
             rows={session.rows}
             isStreaming={isRunning}
             isSideChat
-            retryDisabled
-            onRetryTurn={() => {}}
+            retryDisabled={isRunning || session.submitting}
+            onRetryTurn={session.handleRetryTurn}
             searchQuery=""
             matches={[]}
             activeMatchIndex={-1}
@@ -118,7 +151,16 @@ export function SideChatPane({
         )}
       </div>
 
-      <div className="shrink-0 p-2.5">
+      {hasPendingInteraction && tab.childThreadId && (
+        <InteractionDock
+          threadId={tab.childThreadId}
+          requests={session.pendingRequests}
+          snapshotHydrated={session.snapshot !== null}
+          compact
+        />
+      )}
+
+      <div className={cn("shrink-0 p-2.5", hasPendingInteraction && "hidden")}>
         <ComposerTray
           editorKey={`side-chat:${tab.tabId}`}
           editorRef={session.editorRef}
@@ -139,8 +181,9 @@ export function SideChatPane({
           minRows={2}
           submitOnEnter={!isRunning}
           referenceInserterEnabled={false}
-          plusDisabled
+          plusDisabled={false}
           shortcutsEnabled={false}
+          attachments={session.attachments}
           hasQuotes={session.quotes.length > 0}
           topNotices={
             <SelectionQuotesStrip
@@ -159,36 +202,7 @@ export function SideChatPane({
             void session.handleExecutionSettingsChange(next)
           }
           className="relative flex flex-col gap-2.5 rounded-xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
-          submitControl={
-            isRunning ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("thread.stopLabel")}
-                onClick={session.handleInterrupt}
-                className="size-7 rounded-full"
-              >
-                <Square className="size-3 fill-current" />
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                disabled={session.submitting || !session.canSubmitPayload}
-                aria-label={t("thread.sendLabel")}
-                onClick={() => void session.handleSend()}
-                className="size-7 rounded-full"
-              >
-                {session.submitting ? (
-                  <AppSpinner className="size-3.5" />
-                ) : (
-                  <ArrowUp className="size-3.5" />
-                )}
-              </Button>
-            )
-          }
+          submitControl={submitControl}
         />
       </div>
     </div>

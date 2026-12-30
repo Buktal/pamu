@@ -50,7 +50,9 @@ function deriveThreadProjectionSummary(
     ) ?? false;
   const compactionState: ComposerCompactionState = hasQueuedCompactionItem
     ? "queued"
-    : activeCompactionTurn !== null || hasInlineRunningCompaction
+    : activeCompactionTurn !== null ||
+        hasInlineRunningCompaction ||
+        snapshot?.compactionStarting
       ? "running"
       : "idle";
   const workspaceMissing = workspace !== null && !workspace.available;

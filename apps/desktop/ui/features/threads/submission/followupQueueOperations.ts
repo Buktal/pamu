@@ -1,46 +1,75 @@
 /**
- * Composer follow-up queue dispatch, isolated edit-slot controller, and invalid-reference reflow.
+ * Runtime-backed follow-up queue IPC operations and isolated inline edit-slot controller.
  */
 
 import type {
-  ThreadSnapshot,
-  Turn,
-  WorkspaceReference,
+  FollowupReorderDirection,
+  ThreadFollowupQueueState,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
-import { cancelStagedAttachment } from "@/agent/client";
+import {
+  cancelStagedAttachment,
+  enqueueThreadFollowup,
+  promoteThreadFollowup,
+  removeThreadFollowup,
+  reorderThreadFollowup,
+  resumeThreadFollowups,
+  setThreadFollowupEditing,
+  updateThreadFollowup,
+} from "@/agent/client";
+import { hasCommandFailureCode } from "@/agent/errors";
+import { threadProjectionStore } from "@/agent/projection";
 import {
   type ComposerAttachmentItem,
   evaluateAttachmentSubmissionGuard,
+  toTurnAttachmentMetas,
 } from "@/features/threads/composer-attachments/attachmentModel";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import { parseCompactSlashCommand } from "@/features/threads/composer-editor/slashCommandHelpers";
-import i18n from "@/i18n";
-import { writeClipboardText } from "@/lib/clipboard";
+import { extractErrorMessage } from "@/i18n";
+import { serializePromptWithQuotes } from "@/lib/selection-quotes";
+import { appToast, useDraftStore, useSelectionQuoteStore } from "@/state";
 import {
-  appToast,
-  snapshotHasActiveTurn,
-  TOAST_PERSISTENT_TIMEOUT_MS,
-  useDraftStore,
-  useSelectionQuoteStore,
-} from "@/state";
-import {
+  EMPTY_FOLLOWUP_QUEUE,
   followupEditAttachmentScope,
   followupEditQuoteScope,
-  MAX_QUEUED_FOLLOWUPS,
+  mapClaimedAttachmentToComposerItem,
   type QueuedFollowupItem,
-  type QueuedFollowupPayload,
   useFollowupQueueStore,
 } from "./followupQueueStore";
 import {
   buildComposerRichDraftFallback,
-  type DirectPromptSendExtras,
-  type DirectPromptSendOutcome,
-  formatFailedSubmissionCopyText,
-  isComposerDraftEmpty,
+  isSubmissionPayloadEmpty,
 } from "./submissionRecovery";
 import { readComposerSubmissionSnapshot } from "./turnSubmission";
+
+const inFlightFollowupOps = new Set<string>();
+const pendingEditStartByThread = new Map<string, Promise<unknown>>();
+
+// Awaits any in-flight `setThreadFollowupEditing(true)` RPC so a subsequent release cannot race ahead.
+async function awaitPendingEditStart(threadId: string): Promise<void> {
+  const pending = pendingEditStartByThread.get(threadId);
+  if (!pending) return;
+  await pending.catch(() => {});
+  if (pendingEditStartByThread.get(threadId) === pending) {
+    pendingEditStartByThread.delete(threadId);
+  }
+}
+
+// Releases the backend follow-up edit lock strictly after any in-flight edit-start RPC settles.
+async function releaseFollowupEditLock(threadId: string): Promise<void> {
+  await awaitPendingEditStart(threadId);
+  try {
+    const released = await setThreadFollowupEditing({
+      threadId,
+      editing: false,
+    });
+    syncQueueState(threadId, released);
+  } catch {
+    // Edit pause is transient in Runtime memory and clears automatically on stream disconnect.
+  }
+}
 
 export interface FollowupEnqueueMessages {
   providerSwitchBlocked: string;
@@ -48,19 +77,42 @@ export interface FollowupEnqueueMessages {
   queueFull: string;
 }
 
-export type DirectFollowupSender = (
-  prompt: string,
-  references?: readonly WorkspaceReference[],
-  extras?: DirectPromptSendExtras,
-) => Promise<DirectPromptSendOutcome>;
+export interface FollowupDispatchContext {
+  threadId: string;
+  activeTurnRunning: boolean;
+  canInterrupt?: boolean;
+  isArchived: boolean;
+  exitSettling: boolean;
+  hasPendingRequests: boolean;
+  hasPendingProviderSwitch: boolean;
+  editorHandle?: ComposerEditorHandle | null;
+  getEditorHandle?: () => ComposerEditorHandle | null;
+  attachmentsNotReadyMessage?: string;
+}
 
-// Cancels staged disk files for attachments not retained in `keepStagedIds`.
-function cancelDetachedStagedAttachments(
+// Reads the projected persisted follow-up queue items for one thread.
+function getQueuedFollowups(threadId: string): readonly QueuedFollowupItem[] {
+  return (
+    threadProjectionStore.getState().projections[threadId]?.snapshot
+      ?.queuedFollowups ?? EMPTY_FOLLOWUP_QUEUE
+  );
+}
+
+// Applies a Runtime-returned queue state snapshot directly into the thread projection without changing `seq`.
+function syncQueueState(
+  threadId: string,
+  nextState: ThreadFollowupQueueState,
+): void {
+  threadProjectionStore.getState().applyFollowupQueueState(threadId, nextState);
+}
+
+// Cancels staged disk files only for items NOT owned as already-claimed follow-up attachments.
+function cancelNonClaimedStagedAttachments(
   candidates: readonly ComposerAttachmentItem[],
-  keepStagedIds: ReadonlySet<string>,
+  originalClaimedIds: ReadonlySet<string>,
 ): void {
   for (const item of candidates) {
-    if (!keepStagedIds.has(item.stagedId)) {
+    if (!originalClaimedIds.has(item.stagedId)) {
       void cancelStagedAttachment(item.stagedId).catch(() => {});
     }
   }
@@ -83,7 +135,34 @@ function reloadPersistedDraftIntoEditor(
   });
 }
 
-// Loads a queued follow-up into the isolated edit slot without modifying the persisted unsent draft or its attachments.
+// Tears down the isolated edit slot, optionally cancelling non-claimed staged attachments, and restores the real draft.
+function teardownEditSlot(params: {
+  threadId: string;
+  editorHandle?: ComposerEditorHandle | null;
+  cancelNewAttachments: boolean;
+}): void {
+  const { threadId, editorHandle, cancelNewAttachments } = params;
+  const editScope = followupEditAttachmentScope(threadId);
+  const editAttachments =
+    useComposerAttachmentStore.getState().scopes[editScope] ?? [];
+  const session = useFollowupQueueStore.getState().finishEditing(threadId);
+  if (cancelNewAttachments) {
+    cancelNonClaimedStagedAttachments(
+      editAttachments,
+      new Set(session?.originalClaimedIds ?? []),
+    );
+  }
+  useComposerAttachmentStore
+    .getState()
+    .clearScope(editScope, { cancelRemote: false });
+  useSelectionQuoteStore
+    .getState()
+    .clearQuotes(followupEditQuoteScope(threadId));
+  reloadPersistedDraftIntoEditor(threadId, editorHandle);
+  useDraftStore.getState().setThreadSendError(threadId, null);
+}
+
+// Loads a queued follow-up into the isolated edit slot without modifying the persisted unsent draft.
 export function beginQueuedFollowupEdit(params: {
   threadId: string;
   itemId: string;
@@ -98,6 +177,7 @@ export function beginQueuedFollowupEdit(params: {
     invalidValidations,
     invalidErrorMessage,
   } = params;
+  if (inFlightFollowupOps.has(threadId)) return false;
   const store = useFollowupQueueStore.getState();
   const existingEdit = store.editingByThread[threadId];
   if (
@@ -108,33 +188,42 @@ export function beginQueuedFollowupEdit(params: {
     return true;
   }
 
+  const target = getQueuedFollowups(threadId).find(
+    (item) => item.id === itemId,
+  );
+  if (!target) return false;
+
   const editScope = followupEditAttachmentScope(threadId);
   if (existingEdit && existingEdit.editingItemId !== itemId) {
     const previousEditItems =
       useComposerAttachmentStore.getState().scopes[editScope] ?? [];
-    const originalIds = new Set(
-      existingEdit.originalAttachments.map((att) => att.stagedId),
+    cancelNonClaimedStagedAttachments(
+      previousEditItems,
+      new Set(existingEdit.originalClaimedIds),
     );
-    cancelDetachedStagedAttachments(previousEditItems, originalIds);
   }
 
-  const target = store.startEditing(threadId, itemId, invalidValidations);
-  if (!target) return false;
-
+  const nextSession = store.startEditing(threadId, target, invalidValidations);
+  const editItems = target.attachments.map((meta, idx) =>
+    mapClaimedAttachmentToComposerItem(meta, idx),
+  );
   useComposerAttachmentStore
     .getState()
-    .replaceScopeItems(editScope, target.attachments ?? [], {
+    .replaceScopeItems(editScope, editItems, {
       protectExistingStagedIds: true,
     });
   useSelectionQuoteStore
     .getState()
-    .replaceQuotes(followupEditQuoteScope(threadId), target.quotes ?? []);
+    .replaceQuotes(
+      followupEditQuoteScope(threadId),
+      nextSession.originalQuotes,
+    );
   const loaded =
     editorHandle?.loadDraft({
-      text: target.text,
-      richDraft: target.richDraft ?? null,
-      references: target.references ?? [],
-      skills: target.skills ?? target.richDraft?.skills ?? [],
+      text: nextSession.draftText,
+      richDraft: nextSession.draftRichDraft,
+      references: target.references,
+      skills: target.skills,
       validations: invalidValidations,
     }) ?? null;
   if (loaded) {
@@ -148,38 +237,59 @@ export function beginQueuedFollowupEdit(params: {
     .getState()
     .setThreadSendError(threadId, invalidErrorMessage ?? null);
   editorHandle?.focus();
+
+  const priorEditStart = pendingEditStartByThread.get(threadId);
+  const requestEditStart = () =>
+    setThreadFollowupEditing({ threadId, editing: true });
+  const editStartPromise = (
+    priorEditStart ? priorEditStart.then(requestEditStart) : requestEditStart()
+  )
+    .then((nextState) => {
+      if (
+        useFollowupQueueStore.getState().editingByThread[threadId]
+          ?.editingItemId === itemId
+      ) {
+        syncQueueState(threadId, nextState);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (pendingEditStartByThread.get(threadId) === editStartPromise) {
+        pendingEditStartByThread.delete(threadId);
+      }
+    });
+  pendingEditStartByThread.set(threadId, editStartPromise);
   return true;
 }
 
-// Commits or cancels the active queued-follow-up edit slot and restores the real unsent draft into the editor.
-export function finishQueuedFollowupEditInComposer(params: {
+// Commits or cancels the active queued-follow-up edit slot against Runtime IPC and restores the real draft.
+export async function finishQueuedFollowupEditInComposer(params: {
   threadId: string;
   mode: "save" | "cancel";
   editorHandle?: ComposerEditorHandle | null;
-  resumeIdleAfterInvalidSave?: boolean;
   attachmentsNotReadyMessage?: string;
-}): boolean {
-  const {
-    threadId,
-    mode,
-    editorHandle,
-    resumeIdleAfterInvalidSave = false,
-    attachmentsNotReadyMessage,
-  } = params;
-  const store = useFollowupQueueStore.getState();
-  const existingSession = store.editingByThread[threadId] ?? null;
+}): Promise<boolean> {
+  const { threadId, mode, editorHandle, attachmentsNotReadyMessage } = params;
+  const existingSession =
+    useFollowupQueueStore.getState().editingByThread[threadId] ?? null;
   if (!existingSession) return false;
+  if (inFlightFollowupOps.has(threadId)) return false;
 
-  const drafts = useDraftStore.getState();
-  const editScope = followupEditAttachmentScope(threadId);
-  const editQuoteScope = followupEditQuoteScope(threadId);
-  const editAttachments =
-    useComposerAttachmentStore.getState().scopes[editScope] ?? [];
-  const editQuotes =
-    useSelectionQuoteStore.getState().quotesByScope[editQuoteScope] ?? [];
+  inFlightFollowupOps.add(threadId);
+  try {
+    if (mode === "cancel") {
+      teardownEditSlot({ threadId, editorHandle, cancelNewAttachments: true });
+      await releaseFollowupEditLock(threadId);
+      return true;
+    }
 
-  let updated: QueuedFollowupPayload | undefined;
-  if (mode === "save") {
+    const drafts = useDraftStore.getState();
+    const editScope = followupEditAttachmentScope(threadId);
+    const editQuoteScope = followupEditQuoteScope(threadId);
+    const editAttachments =
+      useComposerAttachmentStore.getState().scopes[editScope] ?? [];
+    const editQuotes =
+      useSelectionQuoteStore.getState().quotesByScope[editQuoteScope] ?? [];
     const attachmentGuard = evaluateAttachmentSubmissionGuard(editAttachments);
     if (!attachmentGuard.canSubmit) {
       if (attachmentsNotReadyMessage) {
@@ -187,80 +297,75 @@ export function finishQueuedFollowupEditInComposer(params: {
       }
       return false;
     }
+
     const snapshot = readComposerSubmissionSnapshot({
       editorHandle,
       fallbackText: existingSession.draftText,
       fallbackRichDraft: existingSession.draftRichDraft,
     });
-    updated = {
+    const skills = snapshot.skills ?? [];
+    const richDraft = buildComposerRichDraftFallback(
+      snapshot.richDraft,
+      snapshot.references,
+      skills,
+    );
+    const isEmpty = isSubmissionPayloadEmpty({
       text: snapshot.prompt,
       references: snapshot.references,
-      skills: snapshot.skills ?? [],
-      richDraft: buildComposerRichDraftFallback(
-        snapshot.richDraft,
-        snapshot.references,
-        snapshot.skills,
-      ),
+      skills,
       attachments: editAttachments,
       quotes: editQuotes,
-    };
-  }
+    });
 
-  const hadInvalidAnnotations = Boolean(
-    existingSession.invalidValidations?.length,
-  );
-  const session = store.finishEditing(threadId, mode, updated);
-  if (!session) return false;
-
-  if (mode === "save") {
-    const keptIds = new Set(editAttachments.map((att) => att.stagedId));
-    cancelDetachedStagedAttachments(session.originalAttachments, keptIds);
-  } else {
-    const originalIds = new Set(
-      session.originalAttachments.map((att) => att.stagedId),
-    );
-    cancelDetachedStagedAttachments(editAttachments, originalIds);
-  }
-  useComposerAttachmentStore
-    .getState()
-    .clearScope(editScope, { cancelRemote: false });
-  useSelectionQuoteStore.getState().clearQuotes(editQuoteScope);
-
-  reloadPersistedDraftIntoEditor(threadId, editorHandle);
-  drafts.setThreadSendError(threadId, null);
-
-  if (mode === "save" && hadInvalidAnnotations) {
-    const nextStore = useFollowupQueueStore.getState();
-    if (
-      resumeIdleAfterInvalidSave &&
-      (nextStore.queuesByThread[threadId]?.length ?? 0) > 0
-    ) {
-      nextStore.setThreadBusy(threadId, true);
+    try {
+      await awaitPendingEditStart(threadId);
+      const nextState = isEmpty
+        ? await removeThreadFollowup({
+            threadId,
+            itemId: existingSession.editingItemId,
+          })
+        : await updateThreadFollowup({
+            threadId,
+            itemId: existingSession.editingItemId,
+            input: {
+              prompt: serializePromptWithQuotes(snapshot.prompt, editQuotes),
+              richPromptJson: richDraft?.editorStateJson || null,
+              references: snapshot.references,
+              skills,
+              attachments: toTurnAttachmentMetas(editAttachments),
+            },
+          });
+      syncQueueState(threadId, nextState);
+      teardownEditSlot({
+        threadId,
+        editorHandle,
+        cancelNewAttachments: isEmpty,
+      });
+      if (isEmpty) {
+        await releaseFollowupEditLock(threadId);
+      }
+      return true;
+    } catch (error) {
+      if (hasCommandFailureCode(error, "followup_not_found")) {
+        teardownEditSlot({
+          threadId,
+          editorHandle,
+          cancelNewAttachments: true,
+        });
+        await releaseFollowupEditLock(threadId);
+        appToast.errorFromUnknown(error, "errors.sendTurnFailed");
+        return false;
+      }
+      drafts.setThreadSendError(threadId, extractErrorMessage(error));
+      return false;
     }
+  } finally {
+    inFlightFollowupOps.delete(threadId);
   }
-  return true;
 }
 
-export type FollowupInterruptHandler =
-  (() => Promise<boolean>) | (() => boolean) | (() => void);
-
-export interface FollowupDispatchContext {
-  threadId: string;
-  activeTurnRunning: boolean;
-  canInterrupt?: boolean;
-  isArchived: boolean;
-  exitSettling: boolean;
-  hasPendingRequests: boolean;
-  hasPendingProviderSwitch: boolean;
-  editorHandle?: ComposerEditorHandle | null;
-  getEditorHandle?: () => ComposerEditorHandle | null;
-  attachmentsNotReadyMessage?: string;
-  onInterrupt?: FollowupInterruptHandler;
-  onSendDirectPrompt: DirectFollowupSender;
-}
-
-// Validates and enqueues a composer snapshot (including attachments and quotes) or saves an active edit.
-export function enqueueComposerFollowup(params: {
+// Validates and enqueues a composer snapshot via Runtime IPC (or saves the active inline edit).
+export async function enqueueComposerFollowup(params: {
   threadId: string;
   editorHandle: ComposerEditorHandle | null | undefined;
   hasPendingProviderSwitch: boolean;
@@ -269,20 +374,20 @@ export function enqueueComposerFollowup(params: {
     options?: { fromSlash?: boolean },
   ) => Promise<boolean> | boolean;
   messages: FollowupEnqueueMessages;
-  routeFullToImmediateOverflow?: boolean;
-}): string | null {
+  sendNow?: boolean;
+}): Promise<string | null> {
   const {
     threadId,
     editorHandle,
     hasPendingProviderSwitch,
     onCompact,
     messages,
-    routeFullToImmediateOverflow = false,
+    sendNow = false,
   } = params;
   const existingEdit =
     useFollowupQueueStore.getState().editingByThread[threadId];
   if (existingEdit) {
-    const saved = finishQueuedFollowupEditInComposer({
+    const saved = await finishQueuedFollowupEditInComposer({
       threadId,
       mode: "save",
       editorHandle,
@@ -290,6 +395,10 @@ export function enqueueComposerFollowup(params: {
     });
     return saved ? existingEdit.editingItemId : null;
   }
+  if (inFlightFollowupOps.has(threadId)) {
+    return null;
+  }
+
   const drafts = useDraftStore.getState();
   const snapshot = readComposerSubmissionSnapshot({
     editorHandle,
@@ -305,6 +414,7 @@ export function enqueueComposerFollowup(params: {
     drafts.setThreadSendError(threadId, messages.providerSwitchBlocked);
     return null;
   }
+
   const scopeAttachments =
     useComposerAttachmentStore.getState().scopes[threadId] ?? [];
   const scopeQuotes =
@@ -314,28 +424,42 @@ export function enqueueComposerFollowup(params: {
     drafts.setThreadSendError(threadId, messages.attachmentsBlocked);
     return null;
   }
-  const store = useFollowupQueueStore.getState();
-  const extras = {
-    richDraft: buildComposerRichDraftFallback(
-      snapshot.richDraft,
-      snapshot.references,
-      snapshot.skills,
-    ),
-    attachments: scopeAttachments,
-    quotes: scopeQuotes,
-  };
-  const isQueueFull =
-    (store.queuesByThread[threadId]?.length ?? 0) >= MAX_QUEUED_FOLLOWUPS;
-  const outcome =
-    routeFullToImmediateOverflow && isQueueFull
-      ? store.stagePendingImmediateOverflow(
-          threadId,
-          snapshot.prompt,
-          snapshot.references,
-          extras,
-        )
-      : store.enqueue(threadId, snapshot.prompt, snapshot.references, extras);
-  if (outcome.added) {
+
+  const skills = snapshot.skills ?? [];
+  if (
+    isSubmissionPayloadEmpty({
+      text: snapshot.prompt,
+      references: snapshot.references,
+      skills,
+      attachments: scopeAttachments,
+      quotes: scopeQuotes,
+    })
+  ) {
+    return null;
+  }
+
+  const richDraft = buildComposerRichDraftFallback(
+    snapshot.richDraft,
+    snapshot.references,
+    skills,
+  );
+  inFlightFollowupOps.add(threadId);
+  try {
+    const previousIds = new Set(
+      getQueuedFollowups(threadId).map((item) => item.id),
+    );
+    const nextState = await enqueueThreadFollowup({
+      threadId,
+      input: {
+        prompt: serializePromptWithQuotes(snapshot.prompt, scopeQuotes),
+        richPromptJson: richDraft?.editorStateJson || null,
+        references: snapshot.references,
+        skills,
+        attachments: toTurnAttachmentMetas(scopeAttachments),
+        sendNow,
+      },
+    });
+    syncQueueState(threadId, nextState);
     drafts.setThreadDraft(threadId, "", null);
     drafts.setThreadSendError(threadId, null);
     editorHandle?.clear();
@@ -345,219 +469,29 @@ export function enqueueComposerFollowup(params: {
     if (scopeQuotes.length > 0) {
       useSelectionQuoteStore.getState().clearQuotes(threadId);
     }
-    return outcome.itemId ?? null;
-  }
-  if (outcome.reason === "full") {
-    appToast.info(messages.queueFull);
-  }
-  return null;
-}
-
-// Dispatches one dequeued follow-up item under the single-flight dispatch lock with rollback on block.
-function dispatchDequeuedFollowupItem(params: {
-  threadId: string;
-  item: QueuedFollowupItem;
-  onSendDirectPrompt: DirectFollowupSender;
-}): void {
-  const { threadId, item, onSendDirectPrompt } = params;
-  void onSendDirectPrompt(item.text, item.references ?? [], {
-    richDraft: item.richDraft ?? null,
-    attachments: item.attachments ?? [],
-    quotes: item.quotes ?? [],
-  })
-    .then(
-      (outcome) => {
-        const nextStore = useFollowupQueueStore.getState();
-        if (outcome.status === "blocked") {
-          nextStore.requeueFront(threadId, item);
-          nextStore.setPauseReason(threadId, "stopped");
-        }
-      },
-      () => {
-        const nextStore = useFollowupQueueStore.getState();
-        nextStore.requeueFront(threadId, item);
-        nextStore.setPauseReason(threadId, "failed");
-      },
-    )
-    .finally(() => {
-      useFollowupQueueStore.getState().endDispatch(threadId);
-    });
-}
-
-// Dispatches the pending immediate item or oldest queued follow-up once a running thread settles.
-export function flushQueuedFollowupOnTransition(params: {
-  threadId: string;
-  turns: readonly Turn[];
-  snapshotHydrated: boolean;
-  activeTurnRunning: boolean;
-  isArchived: boolean;
-  exitSettling: boolean;
-  hasPendingRequests: boolean;
-  hasPendingProviderSwitch: boolean;
-  queuedCount: number;
-  onSendDirectPrompt: DirectFollowupSender;
-}): void {
-  const {
-    threadId,
-    turns,
-    snapshotHydrated,
-    activeTurnRunning,
-    isArchived,
-    exitSettling,
-    hasPendingRequests,
-    hasPendingProviderSwitch,
-    queuedCount,
-    onSendDirectPrompt,
-  } = params;
-  if (!snapshotHydrated) return;
-  const store = useFollowupQueueStore.getState();
-  if (activeTurnRunning) {
-    store.setThreadBusy(threadId, true);
-    if (store.pauseReasonByThread[threadId]) {
-      store.setPauseReason(threadId, null);
-    }
-    return;
-  }
-  const immediateItemId =
-    store.pendingImmediateItemIdByThread[threadId] ?? null;
-  const overflowItem = store.pendingImmediateOverflowByThread[threadId] ?? null;
-  const wasBusy = Boolean(store.wasBusyByThread[threadId]);
-  if (!wasBusy && !immediateItemId && !overflowItem) return;
-  if (isArchived || (queuedCount === 0 && !overflowItem)) {
-    store.setThreadBusy(threadId, false);
-    store.setPendingImmediateItem(threadId, null);
-    store.setPauseReason(threadId, null);
-    return;
-  }
-  // Keep armed across transient blockers (including active follow-up editing unless sending immediately).
-  if (
-    exitSettling ||
-    hasPendingRequests ||
-    hasPendingProviderSwitch ||
-    (store.editingByThread[threadId] && !immediateItemId && !overflowItem)
-  ) {
-    return;
-  }
-  const lastTurn = turns[turns.length - 1];
-  if (!immediateItemId && lastTurn?.status !== "completed") {
-    store.setThreadBusy(threadId, false);
-    store.setPauseReason(
-      threadId,
-      lastTurn?.status === "failed" ? "failed" : "stopped",
+    const added = nextState.items.find((item) => !previousIds.has(item.id));
+    return (
+      added?.id ??
+      nextState.pendingImmediateItemId ??
+      nextState.items[nextState.items.length - 1]?.id ??
+      null
     );
-    return;
+  } catch (error) {
+    if (hasCommandFailureCode(error, "followup_queue_full")) {
+      appToast.info(messages.queueFull);
+    } else {
+      drafts.setThreadSendError(threadId, extractErrorMessage(error));
+    }
+    return null;
+  } finally {
+    inFlightFollowupOps.delete(threadId);
   }
-  if (!store.beginDispatch(threadId)) return;
-  store.setThreadBusy(threadId, false);
-  store.setPendingImmediateItem(threadId, null);
-  store.setPauseReason(threadId, null);
-  const next = immediateItemId
-    ? (store.dequeueById(threadId, immediateItemId) ??
-      store.takePendingImmediateOverflow(threadId) ??
-      store.dequeue(threadId))
-    : (store.takePendingImmediateOverflow(threadId) ?? store.dequeue(threadId));
-  if (!next) {
-    store.endDispatch(threadId);
-    return;
-  }
-  dispatchDequeuedFollowupItem({
-    threadId,
-    item: next,
-    onSendDirectPrompt,
-  });
 }
 
-// Clears immediate promotion state and restores any unrendered overflow item after a failed interrupt.
-function handleFailedImmediateInterrupt(
-  threadId: string,
-  itemId: string,
-  getEditorHandle?: () => ComposerEditorHandle | null,
-): void {
-  const nextStore = useFollowupQueueStore.getState();
-  if (nextStore.pendingImmediateItemIdByThread[threadId] === itemId) {
-    nextStore.setPendingImmediateItem(threadId, null);
-  }
-  if (nextStore.pendingImmediateOverflowByThread[threadId]?.id !== itemId) {
-    return;
-  }
-  const overflow = nextStore.takePendingImmediateOverflow(threadId);
-  if (!overflow) return;
-  const liveEditor = getEditorHandle?.() ?? null;
-  const drafts = useDraftStore.getState();
-  const currentSnapshot = readComposerSubmissionSnapshot({
-    editorHandle: liveEditor,
-    fallbackText: drafts.threadDrafts[threadId] ?? "",
-    fallbackRichDraft: drafts.threadRichDrafts[threadId] ?? null,
-  });
-  const currentAttachments =
-    useComposerAttachmentStore.getState().scopes[threadId] ?? [];
-  const currentQuotes =
-    useSelectionQuoteStore.getState().quotesByScope[threadId] ?? [];
-  if (
-    isComposerDraftEmpty(
-      currentSnapshot,
-      currentAttachments,
-      currentQuotes.length,
-    )
-  ) {
-    const skills = overflow.skills ?? overflow.richDraft?.skills ?? [];
-    const references = overflow.references ?? [];
-    const loaded =
-      liveEditor?.loadDraft({
-        text: overflow.text,
-        richDraft: overflow.richDraft ?? null,
-        references,
-        skills,
-      }) ?? null;
-    drafts.setThreadDraft(
-      threadId,
-      loaded ? loaded.text : overflow.text,
-      loaded
-        ? {
-            editorStateJson: loaded.editorStateJson,
-            references: loaded.references,
-            ...(loaded.skills.length > 0 ? { skills: loaded.skills } : {}),
-          }
-        : (overflow.richDraft ??
-            buildComposerRichDraftFallback(null, references, skills)),
-    );
-    if (overflow.attachments && overflow.attachments.length > 0) {
-      useComposerAttachmentStore
-        .getState()
-        .replaceScopeItems(threadId, overflow.attachments, {
-          protectExistingStagedIds: true,
-        });
-    }
-    if (overflow.quotes && overflow.quotes.length > 0) {
-      useSelectionQuoteStore
-        .getState()
-        .replaceQuotes(threadId, overflow.quotes);
-    }
-    return;
-  }
-  const copyPayload = formatFailedSubmissionCopyText({
-    prompt: overflow.text,
-    richDraft: overflow.richDraft ?? null,
-    references: overflow.references ?? [],
-    skills: overflow.skills ?? overflow.richDraft?.skills ?? [],
-    attachments: overflow.attachments ?? [],
-    quotes: overflow.quotes ?? [],
-  });
-  appToast.error(i18n.t("thread.followupInterruptRestoreFailed"), {
-    timeout: TOAST_PERSISTENT_TIMEOUT_MS,
-    action: {
-      label: i18n.t("thread.copyFailedMessageAction"),
-      onClick: () => {
-        void writeClipboardText(copyPayload);
-      },
-    },
-  });
-}
-
-// Immediately dispatches a queued follow-up item when idle/paused, or interrupts the active turn and promotes it next.
-export function sendQueuedFollowupNow(
+// Immediately promotes a queued follow-up item when idle/paused or interrupts the active turn to promote it next.
+export async function sendQueuedFollowupNow(
   params: FollowupDispatchContext & { itemId: string },
-): void {
+): Promise<void> {
   const {
     threadId,
     itemId,
@@ -570,10 +504,7 @@ export function sendQueuedFollowupNow(
     editorHandle,
     getEditorHandle,
     attachmentsNotReadyMessage,
-    onInterrupt,
-    onSendDirectPrompt,
   } = params;
-  const resolvedEditor = getEditorHandle?.() ?? editorHandle;
   if (
     isArchived ||
     exitSettling ||
@@ -585,52 +516,48 @@ export function sendQueuedFollowupNow(
   if (activeTurnRunning && !canInterrupt) {
     return;
   }
-  const store = useFollowupQueueStore.getState();
-  if (store.editingByThread[threadId]?.editingItemId === itemId) {
-    const saved = finishQueuedFollowupEditInComposer({
+  if (inFlightFollowupOps.has(threadId)) {
+    return;
+  }
+  if (
+    useFollowupQueueStore.getState().editingByThread[threadId]
+      ?.editingItemId === itemId
+  ) {
+    const saved = await finishQueuedFollowupEditInComposer({
       threadId,
       mode: "save",
-      editorHandle: resolvedEditor,
+      editorHandle: getEditorHandle?.() ?? editorHandle,
       attachmentsNotReadyMessage,
     });
     if (!saved) return;
-  }
-  const latestStore = useFollowupQueueStore.getState();
-  latestStore.setPauseReason(threadId, null);
-  if (activeTurnRunning) {
-    latestStore.setPendingImmediateItem(threadId, itemId);
-    latestStore.setThreadBusy(threadId, true);
-    const interruptResult = onInterrupt?.();
-    if (interruptResult !== undefined) {
-      const resolveEditor = getEditorHandle ?? (() => editorHandle ?? null);
-      void Promise.resolve(interruptResult).then(
-        (ok) => {
-          if (ok === false) {
-            handleFailedImmediateInterrupt(threadId, itemId, resolveEditor);
-          }
-        },
-        () => {
-          handleFailedImmediateInterrupt(threadId, itemId, resolveEditor);
-        },
-      );
+    if (!getQueuedFollowups(threadId).some((item) => item.id === itemId)) {
+      return;
     }
+  }
+  if (inFlightFollowupOps.has(threadId)) {
     return;
   }
-  if (!latestStore.beginDispatch(threadId)) return;
-  const item = latestStore.dequeueById(threadId, itemId);
-  if (!item) {
-    latestStore.endDispatch(threadId);
-    return;
+  inFlightFollowupOps.add(threadId);
+  try {
+    await awaitPendingEditStart(threadId);
+    const nextState = await promoteThreadFollowup({ threadId, itemId });
+    syncQueueState(threadId, nextState);
+    if (useFollowupQueueStore.getState().editingByThread[threadId]) {
+      teardownEditSlot({
+        threadId,
+        editorHandle: getEditorHandle?.() ?? editorHandle,
+        cancelNewAttachments: true,
+      });
+    }
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.sendTurnFailed");
+  } finally {
+    inFlightFollowupOps.delete(threadId);
   }
-  dispatchDequeuedFollowupItem({
-    threadId,
-    item,
-    onSendDirectPrompt,
-  });
 }
 
-// Stages the active composer draft into the queue and immediately promotes it ahead of remaining items.
-export function sendComposerFollowupNow(
+// Atomically enqueues the active composer draft and promotes it ahead of remaining queued items.
+export async function sendComposerFollowupNow(
   params: FollowupDispatchContext & {
     onCompact?: (
       customInstructions?: string | null,
@@ -638,103 +565,111 @@ export function sendComposerFollowupNow(
     ) => Promise<boolean> | boolean;
     messages: FollowupEnqueueMessages;
   },
-): void {
-  const itemId = enqueueComposerFollowup({
+): Promise<void> {
+  if (
+    params.isArchived ||
+    params.exitSettling ||
+    params.hasPendingRequests ||
+    params.hasPendingProviderSwitch
+  ) {
+    return;
+  }
+  if (params.activeTurnRunning && !(params.canInterrupt ?? true)) {
+    return;
+  }
+  const existingEdit =
+    useFollowupQueueStore.getState().editingByThread[params.threadId];
+  if (existingEdit) {
+    await sendQueuedFollowupNow({
+      ...params,
+      itemId: existingEdit.editingItemId,
+    });
+    return;
+  }
+  await enqueueComposerFollowup({
     threadId: params.threadId,
     editorHandle: params.getEditorHandle?.() ?? params.editorHandle,
     hasPendingProviderSwitch: params.hasPendingProviderSwitch,
     onCompact: params.onCompact,
     messages: params.messages,
-    routeFullToImmediateOverflow: true,
-  });
-  if (!itemId) return;
-  sendQueuedFollowupNow({ ...params, itemId });
-}
-
-// Clears paused queue state and dispatches the oldest queued follow-up immediately when idle.
-export function resumePausedFollowupQueue(
-  params: FollowupDispatchContext,
-): void {
-  const store = useFollowupQueueStore.getState();
-  store.setPauseReason(params.threadId, null);
-  if (params.activeTurnRunning) return;
-  const headId =
-    store.pendingImmediateOverflowByThread[params.threadId]?.id ??
-    store.queuesByThread[params.threadId]?.[0]?.id;
-  if (!headId) return;
-  sendQueuedFollowupNow({ ...params, itemId: headId });
-}
-
-// Evaluates one hydrated thread projection snapshot and triggers follow-up dispatch if eligible.
-export function flushFollowupFromProjectionSnapshot(params: {
-  threadId: string;
-  snapshot: ThreadSnapshot;
-  isArchived: boolean;
-  exitSettling: boolean;
-  hasPendingProviderSwitch: boolean;
-  onSendDirectPrompt: DirectFollowupSender;
-}): void {
-  const {
-    threadId,
-    snapshot,
-    isArchived,
-    exitSettling,
-    hasPendingProviderSwitch,
-    onSendDirectPrompt,
-  } = params;
-  const queuedCount =
-    useFollowupQueueStore.getState().queuesByThread[threadId]?.length ?? 0;
-  flushQueuedFollowupOnTransition({
-    threadId,
-    turns: snapshot.turns,
-    snapshotHydrated: true,
-    activeTurnRunning: snapshotHasActiveTurn(snapshot),
-    isArchived,
-    exitSettling,
-    hasPendingRequests: snapshot.requests.length > 0,
-    hasPendingProviderSwitch,
-    queuedCount,
-    onSendDirectPrompt,
+    sendNow: true,
   });
 }
 
-// Removes a queued follow-up item, cleans up owned staged files, restores the real draft if editing, and resumes paused queues.
-export function removeQueuedFollowupFromComposer(params: {
-  threadId: string;
-  itemId: string;
-  editorHandle?: ComposerEditorHandle | null;
-  resumeIdleIfPaused?: boolean;
-}): void {
-  const { threadId, itemId, editorHandle } = params;
-  const store = useFollowupQueueStore.getState();
-  const { removedItem, clearedEdit } = store.remove(threadId, itemId);
-  const removedAttachments = removedItem?.attachments ?? [];
-  cancelDetachedStagedAttachments(removedAttachments, new Set());
-
-  if (clearedEdit) {
-    const editScope = followupEditAttachmentScope(threadId);
-    const editItems =
-      useComposerAttachmentStore.getState().scopes[editScope] ?? [];
-    const removedIds = new Set(removedAttachments.map((att) => att.stagedId));
-    cancelDetachedStagedAttachments(editItems, removedIds);
-    useComposerAttachmentStore
-      .getState()
-      .clearScope(editScope, { cancelRemote: false });
-    useSelectionQuoteStore
-      .getState()
-      .clearQuotes(followupEditQuoteScope(threadId));
-    reloadPersistedDraftIntoEditor(threadId, editorHandle);
-    useDraftStore.getState().setThreadSendError(threadId, null);
+// Clears paused queue state via Runtime IPC and promotes the head queued item when idle.
+export async function resumePausedFollowupQueue(
+  params: Pick<
+    FollowupDispatchContext,
+    "threadId" | "editorHandle" | "getEditorHandle"
+  >,
+): Promise<void> {
+  if (inFlightFollowupOps.has(params.threadId)) return;
+  inFlightFollowupOps.add(params.threadId);
+  try {
+    await awaitPendingEditStart(params.threadId);
+    const nextState = await resumeThreadFollowups(params.threadId);
+    syncQueueState(params.threadId, nextState);
+    if (useFollowupQueueStore.getState().editingByThread[params.threadId]) {
+      teardownEditSlot({
+        threadId: params.threadId,
+        editorHandle: params.getEditorHandle?.() ?? params.editorHandle,
+        cancelNewAttachments: true,
+      });
+    }
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.sendTurnFailed");
+  } finally {
+    inFlightFollowupOps.delete(params.threadId);
   }
 }
 
-// Reorders a queued follow-up item within the thread's pending queue.
-export function reorderQueuedFollowupInComposer(params: {
+// Removes a queued follow-up item via Runtime IPC and tears down any active inline edit for that item.
+export async function removeQueuedFollowupFromComposer(params: {
   threadId: string;
   itemId: string;
-  direction: "up" | "down";
-  resumeIdleIfPaused?: boolean;
-}): void {
-  const { threadId, itemId, direction } = params;
-  useFollowupQueueStore.getState().reorder(threadId, itemId, direction);
+  editorHandle?: ComposerEditorHandle | null;
+}): Promise<void> {
+  const { threadId, itemId, editorHandle } = params;
+  if (inFlightFollowupOps.has(threadId)) return;
+  inFlightFollowupOps.add(threadId);
+  const wasEditingItem =
+    useFollowupQueueStore.getState().editingByThread[threadId]
+      ?.editingItemId === itemId;
+  try {
+    if (wasEditingItem) {
+      await awaitPendingEditStart(threadId);
+    }
+    const nextState = await removeThreadFollowup({ threadId, itemId });
+    syncQueueState(threadId, nextState);
+    if (wasEditingItem) {
+      teardownEditSlot({ threadId, editorHandle, cancelNewAttachments: true });
+      await releaseFollowupEditLock(threadId);
+    }
+  } catch (error) {
+    if (wasEditingItem && hasCommandFailureCode(error, "followup_not_found")) {
+      teardownEditSlot({ threadId, editorHandle, cancelNewAttachments: true });
+      await releaseFollowupEditLock(threadId);
+    }
+    appToast.errorFromUnknown(error, "errors.sendTurnFailed");
+  } finally {
+    inFlightFollowupOps.delete(threadId);
+  }
+}
+
+// Swaps a queued follow-up item with its adjacent neighbor via Runtime IPC.
+export async function reorderQueuedFollowupInComposer(params: {
+  threadId: string;
+  itemId: string;
+  direction: FollowupReorderDirection;
+}): Promise<void> {
+  try {
+    const nextState = await reorderThreadFollowup({
+      threadId: params.threadId,
+      itemId: params.itemId,
+      direction: params.direction,
+    });
+    syncQueueState(params.threadId, nextState);
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.sendTurnFailed");
+  }
 }

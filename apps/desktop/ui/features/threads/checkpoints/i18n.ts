@@ -30,6 +30,9 @@ export const checkpointsLocale = defineLocaleBundle({
         "仅展示前 {{shown}} 个文件（共更改 {{total}} 个文件）；恢复操作仍覆盖完整检查点。",
       headChangedNotice:
         "期间 Git HEAD 发生变更；以下展示检查点前后工作区快照的真实差异。",
+      concurrentSiblingBadge: "并行改动",
+      concurrentSiblingNotice:
+        "此回合执行期间同一目录存在其他并行任务，差异可能包含同期改动；恢复前请核对文件列表。",
       skippedTimeoutDetail:
         "开始前基线捕获超过 5 秒上限，已自动跳过检查点以保持启动流畅。",
       skippedTimeoutBackoffDetail:
@@ -94,6 +97,9 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreGroupConflictsTitle: "存在外部修改（{{count}}）",
       restoreGroupConflictsHint:
         "默认不勾选以保留当前版本；展开对比差异后可按需勾选覆盖。",
+      restoreGroupUnchangedTitle: "已与检查点前一致（{{count}}）",
+      restoreGroupUnchangedHint:
+        "以下文件在磁盘上已与检查点前状态一致，无需恢复。",
       restoreGroupUnavailableTitle: "不可自动恢复（{{count}}）",
       restoreGroupUnavailableHint: "以下路径当前无法自动恢复，已禁用勾选。",
       restoreSelectAllSafe: "全选安全项",
@@ -105,6 +111,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreClassificationSafe: "可安全恢复",
       restoreClassificationExternal: "外部已修改",
       restoreClassificationUnavailable: "不可恢复",
+      restoreReasonAlreadyAtBaseline: "当前磁盘内容已与检查点前状态一致",
       restoreReasonModifiedOnDisk: "该检查点结束后磁盘文件已被再次修改",
       restoreReasonDeletedOnDisk: "该检查点结束后磁盘文件已被删除",
       restoreReasonRecreatedOnDisk: "该检查点结束后同路径文件被重新创建",
@@ -158,6 +165,9 @@ export const checkpointsLocale = defineLocaleBundle({
         "Showing the first {{shown}} of {{total}} changed files; restore still covers the full checkpoint.",
       headChangedNotice:
         "Git HEAD changed during this reply; showing the exact tree diff between before and after snapshots.",
+      concurrentSiblingBadge: "Concurrent",
+      concurrentSiblingNotice:
+        "Another task ran concurrently in this folder during this reply, so the diff may include overlapping changes. Review files before restoring.",
       skippedTimeoutDetail:
         "Baseline capture exceeded the 5-second budget before this reply started, so checkpoint capture was skipped to avoid blocking execution.",
       skippedTimeoutBackoffDetail:
@@ -239,6 +249,9 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreGroupConflictsTitle: "External changes detected ({{count}})",
       restoreGroupConflictsHint:
         "Unchecked by default to preserve your current version. Inspect the diff and check individual files to overwrite.",
+      restoreGroupUnchangedTitle: "Already at baseline ({{count}})",
+      restoreGroupUnchangedHint:
+        "These files already match their pre-checkpoint state on disk and need no restore.",
       restoreGroupUnavailableTitle: "Cannot restore automatically ({{count}})",
       restoreGroupUnavailableHint:
         "These paths cannot be restored automatically and remain disabled.",
@@ -251,6 +264,8 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreClassificationSafe: "Safe",
       restoreClassificationExternal: "Modified externally",
       restoreClassificationUnavailable: "Unavailable",
+      restoreReasonAlreadyAtBaseline:
+        "Disk content already matches the pre-checkpoint state",
       restoreReasonModifiedOnDisk:
         "Modified on disk after this checkpoint completed",
       restoreReasonDeletedOnDisk:

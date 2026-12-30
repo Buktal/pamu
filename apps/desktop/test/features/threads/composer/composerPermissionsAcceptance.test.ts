@@ -103,22 +103,22 @@ afterEach(() => {
 });
 
 describe("Composer Acceptance Matrix — Attachments (Normal / Interrupted / At-limit / Over-limit)", () => {
-  test("verifies exact 8 vs 9 count, exact 50 MiB vs 50 MiB + 1 B, >= 15 KiB paste, cancel/retry, and provider warnings", async () => {
+  test("verifies exact 32 vs 33 count, exact 50 MiB vs 50 MiB + 1 B, >= 32 KiB paste, cancel/retry, and provider warnings", async () => {
     // Production constants locked to ADR 0006.
-    expect(MAX_TURN_ATTACHMENTS).toBe(8);
+    expect(MAX_TURN_ATTACHMENTS).toBe(32);
     expect(MAX_TURN_ATTACHMENTS_TOTAL_BYTES).toBe(52_428_800);
-    expect(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES).toBe(15_360);
+    expect(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES).toBe(32_768);
 
-    // At-limit: exact 8 files totaling exact 50 MiB (52,428,800 B) -> allowed.
-    const atLimit = Array.from({ length: 8 }, (_, idx) =>
+    // At-limit: exact 32 files totaling exact 50 MiB (52,428,800 B) -> allowed.
+    const atLimit = Array.from({ length: 32 }, (_, idx) =>
       makeReadyAttachment(`f${idx}`, idx === 0 ? 52_428_800 : 0),
     );
     expect(evaluateAttachmentSubmissionGuard(atLimit).canSubmit).toBe(true);
 
-    // Over-limit count: 9th file rejected.
+    // Over-limit count: 33rd file rejected.
     const overCount = evaluateAttachmentSubmissionGuard([
       ...atLimit,
-      makeReadyAttachment("f8", 1),
+      makeReadyAttachment("f32", 1),
     ]);
     expect(overCount.canSubmit).toBe(false);
     expect(overCount.exceedsCount).toBe(true);
@@ -131,7 +131,7 @@ describe("Composer Acceptance Matrix — Attachments (Normal / Interrupted / At-
     expect(overSize.canSubmit).toBe(false);
     expect(overSize.exceedsSize).toBe(true);
 
-    // Oversized paste threshold: 15 KiB - 1 stays text, exact 15 KiB converts.
+    // Oversized paste threshold: 32 KiB - 1 stays text, exact 32 KiB converts.
     expect(
       shouldConvertPastedTextToAttachment(
         "a".repeat(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES - 1),
