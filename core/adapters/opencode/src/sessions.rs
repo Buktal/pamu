@@ -65,22 +65,16 @@ pub(crate) async fn run_list_native_sessions(
         NativeSessionOpError::Protocol("Invalid OpenCode session list response format".into())
     })?;
 
-    let mut summaries = Vec::with_capacity(list.len());
-    for entry in list {
-        if has_parent_session(entry) {
-            continue;
-        }
-        let Some(summary) = parse_opencode_summary(entry) else {
-            continue;
-        };
-        if !sessions::workspace_matches(
-            summary.workspace_path.as_deref(),
-            request.workspace.as_deref(),
-        ) {
-            continue;
-        }
-        summaries.push(summary);
-    }
+    let parsed: Vec<NativeSessionSummary> = list
+        .iter()
+        .filter(|entry| !has_parent_session(entry))
+        .filter_map(parse_opencode_summary)
+        .collect();
+    let summaries =
+        sessions::filter_by_workspace(parsed, request.workspace.as_deref(), |summary| {
+            summary.workspace_path.as_deref()
+        })
+        .await;
 
     let limit = if request.limit == 0 {
         DEFAULT_SCAN_PAGE_SIZE
