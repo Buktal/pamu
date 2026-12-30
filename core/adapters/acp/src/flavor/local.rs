@@ -10,10 +10,7 @@ use pamu_provider_api::{
     ProviderFuture, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
 };
 
-use crate::{
-    HANDSHAKE,
-    ephemeral::{AcpEphemeralClient, AcpEphemeralError},
-};
+use crate::ephemeral::{AcpEphemeralClient, AcpEphemeralError};
 
 use super::{
     AcpFlavor, GENERIC_ACP_BASELINE_CAPABILITIES, ResolvedAcpCommand, build_initialize_request,
@@ -27,8 +24,11 @@ pub fn resolve_acp_entry(path: &Path) -> Option<PathBuf> {
         .or_else(|| process::cmd_shim_entry(path))
 }
 
-/// Resolves a custom command string that may be either a file path or a bare command name in `PATH`.
-pub(crate) fn resolve_local_command_path(raw: &str) -> Result<PathBuf, CliProbeError> {
+/// Resolves a custom command or bare CLI name using an optional custom `PATH` env override.
+pub(crate) fn resolve_local_command_path_with_env(
+    raw: &str,
+    custom_path: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, CliProbeError> {
     let cleaned = process::sanitize_configured_path(Some(Path::new(raw)))
         .ok_or_else(|| "Enter a valid local ACP executable path".to_string())?;
     let looks_like_path = cleaned.is_absolute()
@@ -41,10 +41,24 @@ pub(crate) fn resolve_local_command_path(raw: &str) -> Result<PathBuf, CliProbeE
             message: format!("ACP executable not found: {}", cleaned.display()),
         });
     }
-    let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     let name = cleaned
         .to_str()
         .ok_or_else(|| "ACP command name is not valid UTF-8".to_string())?;
+    let mut path_parts: Vec<PathBuf> = custom_path
+        .map(std::env::split_paths)
+        .map(|it| it.collect())
+        .or_else(|| std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()))
+        .unwrap_or_default();
+    if let Some(local_bin) = platform_paths::local_bin_dir()
+        && !path_parts.contains(&local_bin)
+    {
+        path_parts.push(local_bin);
+    }
+    let joined_path = std::env::join_paths(&path_parts).ok();
+    if let Some(resolved) = process::resolve_command_for_spawn(name, joined_path.as_deref()) {
+        return Ok(resolved);
+    }
+    let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     process::resolve_executable_with_fallbacks(name, None, &fallbacks, resolve_acp_entry)
         .map_err(CliProbeError::from)
 }
@@ -132,7 +146,11 @@ impl AcpFlavor for GenericLocalFlavor {
                         "Configure a local executable command for this generic ACP instance"
                             .to_string()
                     })?;
-                let executable = resolve_local_command_path(&cmd)?;
+                let custom_path = launch
+                    .runtime
+                    .env_value_non_empty("PATH")
+                    .map(std::ffi::OsStr::new);
+                let executable = resolve_local_command_path_with_env(&cmd, custom_path)?;
                 Ok(ResolvedAcpCommand {
                     executable,
                     args: cfg.command_args.clone(),
@@ -154,7 +172,11 @@ impl AcpFlavor for GenericLocalFlavor {
                         "Configure a local executable command for this generic ACP instance"
                             .to_string()
                     })?;
-                let executable = resolve_local_command_path(&cmd)?;
+                let custom_path = launch
+                    .runtime
+                    .env_value_non_empty("PATH")
+                    .map(std::ffi::OsStr::new);
+                let executable = resolve_local_command_path_with_env(&cmd, custom_path)?;
                 Ok(ResolvedAcpCommand {
                     executable,
                     args: Vec::new(),
@@ -171,12 +193,20 @@ impl AcpFlavor for GenericLocalFlavor {
     fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         let baseline = self.baseline_capabilities();
         let resolved = self.resolve_command(&launch);
+        let handshake_budget = self.handshake_timeout();
         Box::pin(async move {
             let resolved = match resolved {
                 Ok(cmd) => cmd,
                 Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
-            match probe_via_initialize(&resolved, baseline, &launch.runtime.secret_values).await {
+            match probe_via_initialize(
+                &resolved,
+                baseline,
+                handshake_budget,
+                &launch.runtime.secret_values,
+            )
+            .await
+            {
                 Ok(handshake) => {
                     let auth = derive_acp_auth_status(&handshake.auth_methods, &resolved.env_set);
                     ProviderStatus::Available {
@@ -226,8 +256,12 @@ fn resolve_registry_acp_command(
         });
 
     let hint = launch.runtime.acp_registry_launch.as_ref();
+    let custom_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
     let executable = if let Some(cmd) = explicit_cmd {
-        resolve_local_command_path(&cmd)?
+        resolve_local_command_path_with_env(&cmd, custom_path)?
     } else {
         let mut candidates: Vec<String> = hint
             .map(|h| h.executable_candidates.clone())
@@ -242,7 +276,7 @@ fn resolve_registry_acp_command(
         }
         candidates
             .iter()
-            .find_map(|name| resolve_local_command_path(name).ok())
+            .find_map(|name| resolve_local_command_path_with_env(name, custom_path).ok())
             .ok_or_else(|| CliProbeError {
                 kind: ProviderUnavailableKind::NotOnPath,
                 message: format!(
@@ -288,9 +322,10 @@ pub(crate) struct AcpProbeHandshake {
 pub(crate) async fn probe_via_initialize(
     resolved: &ResolvedAcpCommand,
     baseline: ProviderCapabilities,
+    budget: std::time::Duration,
     secret_values: &[String],
 ) -> Result<AcpProbeHandshake, CliProbeError> {
-    let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
+    let client = AcpEphemeralClient::new(resolved, None, budget, secret_values);
     let response = client
         .run(
             "ACP initialize probe failed",

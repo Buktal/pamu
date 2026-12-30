@@ -7,6 +7,7 @@
 
 pub mod attachments;
 pub mod auth;
+pub mod elicitation;
 pub mod failure;
 pub mod models;
 pub mod policy;

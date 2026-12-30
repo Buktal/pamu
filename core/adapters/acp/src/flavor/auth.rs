@@ -1,16 +1,13 @@
 //! Standard ACP v1 authentication method classification, decoupled auth status derivation,
 //! and short-lived `authenticate(methodId)` RPC execution.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use agent_client_protocol::v1::schema::{AuthMethod, AuthMethodId, AuthenticateRequest};
 
 use pamu_provider_api::{AcpAuthMethodInfo, AcpAuthMethodKind, ProviderAuthStatus, ProviderError};
 
-use crate::{
-    HANDSHAKE,
-    ephemeral::{AcpEphemeralClient, AcpEphemeralError},
-};
+use crate::ephemeral::{AcpEphemeralClient, AcpEphemeralError};
 
 use super::{ResolvedAcpCommand, build_initialize_request};
 
@@ -153,7 +150,7 @@ pub fn derive_acp_auth_status(
     env_set: &[(String, String)],
 ) -> ProviderAuthStatus {
     if auth_methods.is_empty() {
-        return ProviderAuthStatus::Unknown { detail: None };
+        return ProviderAuthStatus::NotRequired { label: None };
     }
     let mut has_interactive_login = false;
     for method in auth_methods {
@@ -195,6 +192,7 @@ pub fn derive_acp_auth_status(
 pub(crate) async fn authenticate_via_acp(
     resolved: &ResolvedAcpCommand,
     method_id: &str,
+    handshake_budget: Duration,
     secret_values: &[String],
 ) -> Result<ProviderAuthStatus, ProviderError> {
     let trimmed = method_id.trim();
@@ -204,7 +202,7 @@ pub(crate) async fn authenticate_via_acp(
         ));
     }
     let target_method = trimmed.to_string();
-    let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
+    let client = AcpEphemeralClient::new(resolved, None, handshake_budget, secret_values);
 
     client
         .run(

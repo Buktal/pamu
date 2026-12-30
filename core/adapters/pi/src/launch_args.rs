@@ -31,8 +31,6 @@ const RESERVED_FLAGS: &[&str] = &[
     "--session-id",
     "--version",
     "-v",
-    "--extension",
-    "-e",
     "--no-extensions",
     "-ne",
 ];
@@ -41,6 +39,8 @@ const RESERVED_FLAGS: &[&str] = &[
 const VALUE_FLAGS: &[&str] = &[
     "--api-key",
     "--append-system-prompt",
+    "--extension",
+    "-e",
     "--exclude-tools",
     "-xt",
     "--model",
@@ -241,9 +241,9 @@ fn normalize_builtin_equals_args(tokens: Vec<String>) -> Vec<String> {
     normalized
 }
 
-/// Splits a shell-like CLI argument string into tokens via `shlex`, rejecting unmatched quotes.
+/// Splits a CLI argument string into tokens while preserving Windows path backslashes.
 fn tokenize_cli_args(raw: &str) -> Result<Vec<String>, String> {
-    shlex::split(raw).ok_or_else(|| {
+    pamu_platform::process::tokenize_cli_args(raw).map_err(|_| {
         "Pi launch arguments contain an unmatched quote or invalid shell escape.".into()
     })
 }

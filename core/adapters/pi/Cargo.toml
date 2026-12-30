@@ -19,7 +19,6 @@ dunce = { workspace = true }
 log = { workspace = true }
 lru = { workspace = true }
 serde_json = { workspace = true }
-shlex = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["serde"] }

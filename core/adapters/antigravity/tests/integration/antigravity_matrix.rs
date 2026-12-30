@@ -725,7 +725,6 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
         transport: ExternalMcpTransportConfig::Stdio {
             command: "node".into(),
             args: vec!["server.js".into()],
-            cwd: None,
             env: Vec::new(),
         },
     };
@@ -751,8 +750,9 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
                 transport: HydratedExternalMcpTransport::Stdio {
                     command: "node".into(),
                     args: vec!["server.js".into()],
-                    cwd: None,
-                    env: vec![("MCP_MODE".into(), "test".into())],
+                    env: vec![pamu_provider_api::HydratedMcpEnvEntry::plain(
+                        "MCP_MODE", "test",
+                    )],
                 },
                 secret_values: Vec::new(),
             },

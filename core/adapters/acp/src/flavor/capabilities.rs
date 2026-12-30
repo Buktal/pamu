@@ -48,6 +48,16 @@ pub trait AcpFlavor: Send + Sync {
     /// Returns the honest static capability baseline advertised before a live `initialize` handshake.
     fn baseline_capabilities(&self) -> ProviderCapabilities;
 
+    /// Returns the bounded timeout used for ACP `initialize` and session setup handshakes.
+    fn handshake_timeout(&self) -> std::time::Duration {
+        crate::default_handshake_timeout()
+    }
+
+    /// Returns an adapter-owned isolated profile/config directory for native extension discovery, if any.
+    fn native_config_dir(&self, _launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+        None
+    }
+
     /// Resolves the concrete executable, literal argument vector, and process environment for `launch`.
     fn resolve_command(
         &self,

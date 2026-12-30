@@ -33,7 +33,7 @@ fn is_valid_materialized_extension(path: &Path, expected: &[u8]) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if platform_paths::is_symlink_or_reparse_point(&meta)
+    if platform_paths::is_symlink_or_name_surrogate(path, &meta).unwrap_or(true)
         || !meta.file_type().is_file()
         || meta.len() != expected.len() as u64
     {
@@ -54,8 +54,8 @@ fn is_valid_private_dir(dir: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(dir) else {
         return false;
     };
-    let is_regular_dir =
-        !platform_paths::is_symlink_or_reparse_point(&meta) && meta.file_type().is_dir();
+    let is_regular_dir = !platform_paths::is_symlink_or_name_surrogate(dir, &meta).unwrap_or(true)
+        && meta.file_type().is_dir();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -74,7 +74,9 @@ fn ensure_private_extension_dir(dir: &Path) -> std::io::Result<()> {
     }
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
-            if platform_paths::is_symlink_or_reparse_point(&meta) || !meta.file_type().is_dir() {
+            if platform_paths::is_symlink_or_name_surrogate(dir, &meta).unwrap_or(true)
+                || !meta.file_type().is_dir()
+            {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "extension directory is not a regular directory",

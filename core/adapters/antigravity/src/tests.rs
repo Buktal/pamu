@@ -463,6 +463,10 @@ mod catalog_cache {
         .unwrap();
 
         let flavor = AntigravityFlavor;
+        assert_eq!(
+            flavor.native_config_dir(&settings),
+            Some(profile_dir.clone())
+        );
         let hydrated = flavor
             .load_cached_catalog(&settings)
             .expect("disk cache should hydrate offline without spawning agy");

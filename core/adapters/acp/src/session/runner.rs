@@ -18,7 +18,6 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    HANDSHAKE,
     catalog::{
         authenticate_if_configured, extract_catalog_from_config_options, extract_slash_commands,
     },
@@ -94,7 +93,8 @@ async fn initialize_conversation(
     events: mpsc::Sender<ProviderEvent>,
     dead: Arc<AtomicBool>,
 ) -> Result<AcpConversation, agent_client_protocol::Error> {
-    let initialize = timeout(HANDSHAKE, async {
+    let handshake_budget = flavor.handshake_timeout();
+    let initialize = timeout(handshake_budget, async {
         cx.send_request(build_initialize_request())
             .block_task()
             .await
@@ -102,7 +102,7 @@ async fn initialize_conversation(
     .await
     .map_err(|_| agent_client_protocol::Error::internal_error())??;
     let capabilities = initialize.agent_capabilities;
-    authenticate_if_configured(&cx, &context.launch.spec).await?;
+    authenticate_if_configured(&cx, &context.launch.spec, handshake_budget).await?;
     let negotiated =
         negotiate_initialize_capabilities(flavor.baseline_capabilities(), &capabilities);
     let supports_vision = negotiated.image_inline;

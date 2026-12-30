@@ -374,9 +374,32 @@ fn resolve_launch_args_splits_quoted_tokens_and_rejects_reserved_or_unmatched() 
     );
 
     assert!(crate::launch_args::resolve_launch_args("--mode rpc").is_err());
-    assert!(crate::launch_args::resolve_launch_args("-e /tmp/evil.js").is_err());
+    assert!(crate::launch_args::resolve_launch_args("--no-extensions").is_err());
+    assert!(crate::launch_args::resolve_launch_args("-ne").is_err());
+    let ext_args = crate::launch_args::resolve_launch_args("-e /tmp/user-ext.js")
+        .expect("-e/--extension must be permitted");
+    assert_eq!(ext_args, vec!["-e", "/tmp/user-ext.js"]);
     assert!(crate::launch_args::resolve_launch_args("--provider anthropic").is_err());
     assert!(crate::launch_args::resolve_launch_args("--system-prompt \"unclosed").is_err());
+
+    // Passing Pamu's own extension path in user args must not emit duplicate `--extension` flags.
+    let ext_path = std::path::Path::new("/tmp/pamu-pi-approval.js");
+    let connect_args = crate::launch::build_pi_connect_args(
+        None,
+        &[
+            "--extension".into(),
+            ext_path.to_string_lossy().into_owned(),
+            "-e".into(),
+            "/tmp/user-ext.js".into(),
+        ],
+        ext_path,
+    );
+    let pamu_ext_count = connect_args
+        .iter()
+        .filter(|a| a.as_str() == ext_path.to_string_lossy())
+        .count();
+    assert_eq!(pamu_ext_count, 1);
+    assert!(connect_args.iter().any(|a| a == "/tmp/user-ext.js"));
 }
 
 /// Verifies `resolve_model_slug_checked` keeps exact multi-slash pairs when refreshed, rejects

@@ -30,8 +30,24 @@ use crate::{
     version_cache,
 };
 
-/// Antigravity's one-file PyInstaller binary unpacks on cold start; allow bounded cold-miss budget.
-const ANTIGRAVITY_VERSION_TIMEOUT: Duration = Duration::from_secs(12);
+/// Returns the bounded Antigravity cold-start version probe timeout (default 90 s).
+fn antigravity_version_timeout() -> Duration {
+    process::bounded_timeout_from_env(
+        "PAMU_ANTIGRAVITY_VERSION_TIMEOUT_SECS",
+        Duration::from_secs(90),
+        Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
+
+/// Returns the bounded Antigravity on-demand usage timeout (default 60 s).
+fn antigravity_usage_timeout() -> Duration {
+    process::bounded_timeout_from_env(
+        "PAMU_ANTIGRAVITY_USAGE_TIMEOUT_SECS",
+        Duration::from_secs(60),
+        Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
+
 const ANTIGRAVITY_USAGE_MAX_BYTES: u64 = 256 * 1024;
 
 /// Baseline capabilities declared for the curated Google Antigravity built-in flavor.
@@ -60,6 +76,15 @@ impl AcpFlavor for AntigravityFlavor {
     /// Returns the static capability baseline advertised before live ACP negotiation.
     fn baseline_capabilities(&self) -> ProviderCapabilities {
         ANTIGRAVITY_CAPABILITIES
+    }
+
+    /// Extends ACP handshake timeout for Antigravity's cold-unpacking binary (default 90 s).
+    fn handshake_timeout(&self) -> Duration {
+        process::bounded_timeout_from_env(
+            "PAMU_ANTIGRAVITY_HANDSHAKE_TIMEOUT_SECS",
+            Duration::from_secs(90),
+            Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+        )
     }
 
     /// Neutralizes standalone `/command` tokens in handoff context while keeping paths and closing tags intact.
@@ -150,6 +175,11 @@ impl AcpFlavor for AntigravityFlavor {
             .map_or(&[][..], ProviderConfig::custom_models);
         pamu_adapter_support::models::merge_custom_models(&mut catalog.models, custom_models);
         (!catalog.models.is_empty() || !catalog.slash_commands.is_empty()).then_some(catalog)
+    }
+
+    /// Returns the deterministic isolated `--gemini-dir` profile directory for native MCP discovery.
+    fn native_config_dir(&self, launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+        Some(resolve_profile_dir(launch))
     }
 
     /// Persists models or slash commands observed during live sessions into `<profile_dir>/model-catalog-cache.json`
@@ -274,9 +304,6 @@ fn is_slash_trigger_boundary(text: &str, slash_idx: usize) -> bool {
     prev.is_whitespace() || matches!(prev, '(' | '[' | '{' | '"' | '\'')
 }
 
-/// Bounded timeout for on-demand `agy usage --json` manual quota refresh.
-const ANTIGRAVITY_USAGE_TIMEOUT: Duration = Duration::from_secs(8);
-
 /// Runs `agy usage --json` on explicit user refresh and parses any reported quota windows.
 async fn probe_usage_windows(
     launch: &ResolvedProviderLaunch,
@@ -303,7 +330,7 @@ async fn probe_usage_windows(
         let (stdout_bytes, _, status) = process::read_bounded_output_within(
             command,
             "Antigravity CLI",
-            ANTIGRAVITY_USAGE_TIMEOUT,
+            antigravity_usage_timeout(),
             ANTIGRAVITY_USAGE_MAX_BYTES + 1,
             false,
         )
@@ -474,7 +501,7 @@ async fn probe_version_cold(
         for (key, value) in &env_set {
             command.env(key, value);
         }
-        process::read_version_within(command, "Google Antigravity", ANTIGRAVITY_VERSION_TIMEOUT)
+        process::read_version_within(command, "Google Antigravity", antigravity_version_timeout())
             .await
             .map_err(CliProbeError::from)
     }

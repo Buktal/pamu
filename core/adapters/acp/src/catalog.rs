@@ -25,13 +25,12 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    HANDSHAKE,
     ephemeral::{AcpEphemeralClient, AcpEphemeralError},
     flavor::{AcpFlavor, build_initialize_request},
 };
 
 /// Total bounded time budget for one standalone ACP catalog probe.
-const ACP_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+const ACP_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Quiet window after `session/new` to collect immediate `available_commands_update` pushes.
 const ACP_CATALOG_SETTLE_WINDOW: Duration = Duration::from_millis(250);
@@ -231,11 +230,12 @@ pub(crate) fn configured_acp_auth_method_id(spec: &ProviderLaunchSpec) -> Option
 pub(crate) async fn authenticate_if_configured(
     cx: &v1::ConnectionTo<agent_client_protocol::Agent>,
     spec: &ProviderLaunchSpec,
+    handshake_budget: Duration,
 ) -> Result<(), agent_client_protocol::Error> {
     let Some(method_id) = configured_acp_auth_method_id(spec) else {
         return Ok(());
     };
-    timeout(HANDSHAKE, async {
+    timeout(handshake_budget, async {
         cx.send_request(AuthenticateRequest::new(AuthMethodId::from(method_id)))
             .block_task()
             .await
@@ -361,14 +361,14 @@ pub async fn probe_acp_catalog(
     options: AcpCatalogProbeOptions,
 ) -> Result<AcpCatalogProbeResult, ProviderError> {
     let resolved = flavor.resolve_command(launch)?;
-    let effort_deadline = Instant::now()
-        + options
-            .total_timeout
-            .saturating_sub(EFFORT_PROBE_DEADLINE_RESERVE);
+    let handshake_budget = flavor.handshake_timeout();
+    let total_timeout = options.total_timeout.max(handshake_budget);
+    let effort_deadline =
+        Instant::now() + total_timeout.saturating_sub(EFFORT_PROBE_DEADLINE_RESERVE);
     let client = AcpEphemeralClient::new(
         &resolved,
         Some(workspace),
-        options.total_timeout,
+        total_timeout,
         &launch.runtime.secret_values,
     );
     let fail_label = format!("{} model catalog lookup failed", options.error_label);
@@ -376,7 +376,7 @@ pub async fn probe_acp_catalog(
 
     client
         .run(&fail_label, &timeout_label, async |cx| {
-            let initialize = timeout(HANDSHAKE, async {
+            let initialize = timeout(handshake_budget, async {
                 cx.send_request(build_initialize_request())
                     .block_task()
                     .await
@@ -384,9 +384,9 @@ pub async fn probe_acp_catalog(
             .await
             .map_err(|_| agent_client_protocol::Error::internal_error())??;
             let supports_vision = initialize.agent_capabilities.prompt_capabilities.image;
-            authenticate_if_configured(&cx, &launch.spec).await?;
+            authenticate_if_configured(&cx, &launch.spec, handshake_budget).await?;
 
-            let setup = timeout(HANDSHAKE, async {
+            let setup = timeout(handshake_budget, async {
                 cx.build_session(workspace)
                     .block_task()
                     .start_session()

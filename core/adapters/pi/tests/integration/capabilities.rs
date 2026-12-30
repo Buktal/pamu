@@ -80,8 +80,6 @@ async fn validates_launch_args_and_forwards_custom_args_and_env() {
     for bad_args in [
         "--mode text",
         "--mode=json",
-        "--extension /tmp/evil.js",
-        "-e /tmp/evil.js",
         "--no-extensions",
         "-ne",
         "--session /tmp/other.jsonl",
@@ -117,10 +115,9 @@ async fn validates_launch_args_and_forwards_custom_args_and_env() {
                 let items =
                     diagnostics.expect("expected structured diagnostic for bad launch_args");
                 assert!(
-                    items
-                        .iter()
-                        .any(|item| item.code == "pi_invalid_launch_args"),
-                    "expected pi_invalid_launch_args diagnostic for `{bad_args}`, got {items:?}"
+                    items.iter().any(|item| item.code
+                        == pamu_provider_api::ProviderDiagnosticCode::PiInvalidLaunchArgs),
+                    "expected PiInvalidLaunchArgs diagnostic for `{bad_args}`, got {items:?}"
                 );
             }
             ProviderStatus::Available { .. } => {
