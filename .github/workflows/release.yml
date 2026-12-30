@@ -15,6 +15,11 @@ on:
         required: false
         default: true
         type: boolean
+      skip_packaging_gate:
+        description: "Bypass Desktop packages check-run gate (draft workflow_dispatch only)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -93,28 +98,18 @@ jobs:
             --input-draft "$INPUT_DRAFT" \
             --ref-name "$REF_NAME" \
             --github-output "$GITHUB_OUTPUT"
-      - name: Fail fast on duplicate release tag and verify CI Gate
+      - name: Fail fast on duplicate release tag and verify CI & packaging gates
         shell: bash
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          RELEASE_DRAFT: ${{ steps.resolve.outputs.draft }}
           COMMIT_SHA: ${{ steps.resolve.outputs.commit_sha }}
-        run: |
-          set -euo pipefail
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "A GitHub Release with tag ${RELEASE_TAG} already exists." >&2
-            exit 1
-          fi
-          passed_count="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?check_name=CI%20Gate&per_page=100" \
-            --jq '[.check_runs[] | select(.name == "CI Gate" and .status == "completed" and .conclusion == "success")] | length' \
-            | awk '{s += $1} END {print s + 0}')"
-          if [[ "$passed_count" -lt 1 ]]; then
-            echo "Release commit ${COMMIT_SHA} does not have a passing 'CI Gate' check run." >&2
-            exit 1
-          fi
-          echo "Verified tag ${RELEASE_TAG} is unused and CI Gate passed (${passed_count})."
+          SKIP_PACKAGING_GATE: ${{ inputs.skip_packaging_gate }}
+        run: bash scripts/release/verify-release-checks.sh
       - name: Upload Linux xtask binary for intra-run reuse
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 3

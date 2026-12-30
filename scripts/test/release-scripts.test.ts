@@ -4,18 +4,30 @@
  * bans, digest-pinned GHCR images, workflow_call gating, and Rust/Bun job separation.
  */
 import { describe, expect, test } from "bun:test";
-import { readRepoUtf8 } from "./support";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { REPO_ROOT, readRepoUtf8, useTempDirFactory } from "./support";
+
+interface WorkflowInput {
+  type?: string;
+  required?: boolean;
+  default?: unknown;
+}
 
 interface WorkflowStep {
   id?: string;
   if?: string;
+  name?: string;
   uses?: string;
   run?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, string>;
 }
 
 interface WorkflowJob {
+  name?: string;
   permissions?: Record<string, string>;
+  "timeout-minutes"?: number;
   steps?: WorkflowStep[];
   uses?: string;
   needs?: string[];
@@ -25,9 +37,85 @@ interface ParsedWorkflow {
   on?: {
     push?: unknown;
     workflow_call?: unknown;
+    workflow_dispatch?: {
+      inputs?: Record<string, WorkflowInput>;
+    };
   };
   permissions?: Record<string, string>;
   jobs?: Record<string, WorkflowJob>;
+}
+
+const makeTempDir = useTempDirFactory("pamu-release-checks-");
+
+interface FakeCheckRun {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+// Runs `scripts/release/verify-release-checks.sh` against a stub `gh` binary in an isolated PATH.
+function runVerifyReleaseChecks(options: {
+  env?: Record<string, string>;
+  tagExists?: boolean;
+  checkRuns?: FakeCheckRun[];
+}): { exitCode: number | null; stdout: string; stderr: string } {
+  const binDir = makeTempDir();
+  const payloadPath = join(binDir, "check-runs.json");
+  writeFileSync(
+    payloadPath,
+    JSON.stringify({ check_runs: options.checkRuns ?? [] }),
+  );
+  const ghPath = join(binDir, "gh");
+  const tagExitCode = options.tagExists ? 0 : 1;
+  writeFileSync(
+    ghPath,
+    `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${1:-}" == "release" && "\${2:-}" == "view" ]]; then
+  exit ${tagExitCode}
+fi
+if [[ "\${1:-}" == "api" ]]; then
+  jq_expr=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--jq" ]]; then
+      jq_expr="$2"
+      shift 2
+      continue
+    fi
+    shift
+  done
+  exec jq -r "$jq_expr" "${payloadPath}"
+fi
+echo "Unexpected gh invocation: $*" >&2
+exit 2
+`,
+  );
+  chmodSync(ghPath, 0o755);
+  mkdirSync(join(binDir, "work"), { recursive: true });
+
+  const proc = Bun.spawnSync(
+    ["bash", join(REPO_ROOT, "scripts/release/verify-release-checks.sh")],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+        GITHUB_REPOSITORY: "Buktal/pamu",
+        EVENT_NAME: "push",
+        RELEASE_TAG: "v0.1.0",
+        RELEASE_DRAFT: "false",
+        COMMIT_SHA: "056c3be0deadbeef",
+        SKIP_PACKAGING_GATE: "",
+        ...options.env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  return {
+    exitCode: proc.exitCode,
+    stdout: new TextDecoder().decode(proc.stdout),
+    stderr: new TextDecoder().decode(proc.stderr),
+  };
 }
 
 const WORKFLOW_FILES = [
@@ -212,5 +300,191 @@ describe("workflows and supply-chain security invariants", () => {
       );
       expect(attestStep?.with?.["push-to-registry"]).toBe(true);
     }
+  });
+
+  test("release.yml preflight enforces four-platform Desktop packages check runs and draft-only override", () => {
+    const releaseParsed = Bun.YAML.parse(
+      readRepoUtf8(".github", "workflows", "release.yml"),
+    ) as ParsedWorkflow;
+    const skipInput =
+      releaseParsed.on?.workflow_dispatch?.inputs?.skip_packaging_gate;
+    expect(skipInput?.type).toBe("boolean");
+    expect(skipInput?.required).toBe(false);
+    expect(skipInput?.default).toBe(false);
+
+    const preflight = releaseParsed.jobs?.preflight;
+    expect(preflight?.permissions).toEqual({
+      contents: "read",
+      checks: "read",
+    });
+    expect(preflight?.["timeout-minutes"]).toBeLessThanOrEqual(10);
+
+    const checkStep = preflight?.steps?.find((step) =>
+      step.run?.includes("scripts/release/verify-release-checks.sh"),
+    );
+    expect(checkStep).toBeDefined();
+    expect(checkStep?.env?.EVENT_NAME).toBe(`\${{ github.event_name }}`);
+    expect(checkStep?.env?.RELEASE_DRAFT).toBe(
+      `\${{ steps.resolve.outputs.draft }}`,
+    );
+    expect(checkStep?.env?.SKIP_PACKAGING_GATE).toBe(
+      `\${{ inputs.skip_packaging_gate }}`,
+    );
+
+    const desktopPackages = Bun.YAML.parse(
+      readRepoUtf8(".github", "workflows", "desktop-packages.yml"),
+    ) as ParsedWorkflow;
+    const ciParsed = Bun.YAML.parse(
+      readRepoUtf8(".github", "workflows", "ci.yml"),
+    ) as ParsedWorkflow;
+    const scriptRaw = readRepoUtf8(
+      "scripts",
+      "release",
+      "verify-release-checks.sh",
+    );
+
+    const reusableJobName = ciParsed.jobs?.["desktop-packages"]?.name;
+    expect(reusableJobName).toBe("Desktop packages");
+    expect(scriptRaw).toContain(`"${reusableJobName} / "`);
+
+    for (const jobId of [
+      "package-windows",
+      "package-macos",
+      "package-ubuntu",
+      "smoke-ubuntu",
+    ]) {
+      const jobName = desktopPackages.jobs?.[jobId]?.name;
+      expect(jobName).toBeTruthy();
+      expect(scriptRaw).toContain(`"${jobName}"`);
+    }
+  });
+});
+
+describe("verify-release-checks.sh", () => {
+  const PACKAGING_JOBS = [
+    "Package windows-x64",
+    "Package macos (arm64 + x64)",
+    "Package ubuntu-x64",
+    "Smoke Ubuntu (24.04 + 26.04)",
+  ] as const;
+
+  const passingCheck = (name: string): FakeCheckRun => ({
+    name,
+    status: "completed",
+    conclusion: "success",
+  });
+
+  test("succeeds when CI Gate and all four checks pass from ci.yml reusable workflow", () => {
+    const res = runVerifyReleaseChecks({
+      checkRuns: [
+        passingCheck("CI Gate"),
+        ...PACKAGING_JOBS.map((name) =>
+          passingCheck(`Desktop packages / ${name}`),
+        ),
+      ],
+    });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toContain("all four Desktop packages check runs passed");
+  });
+
+  test("succeeds when CI Gate and all four checks pass from standalone desktop-packages.yml", () => {
+    const res = runVerifyReleaseChecks({
+      checkRuns: [
+        passingCheck("CI Gate"),
+        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+      ],
+    });
+    expect(res.exitCode).toBe(0);
+  });
+
+  test("fails and reports each missing or non-passing packaging check name on stderr", () => {
+    const res = runVerifyReleaseChecks({
+      checkRuns: [
+        passingCheck("CI Gate"),
+        {
+          name: "Desktop packages / Package windows-x64",
+          status: "completed",
+          conclusion: "failure",
+        },
+        passingCheck("Desktop packages / Package macos (arm64 + x64)"),
+        passingCheck("Desktop packages / Package ubuntu-x64"),
+        {
+          name: "Desktop packages / Smoke Ubuntu (24.04 + 26.04)",
+          status: "in_progress",
+          conclusion: null,
+        },
+      ],
+    });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("Package windows-x64");
+    expect(res.stderr).toContain("Smoke Ubuntu (24.04 + 26.04)");
+    expect(res.stderr).not.toContain("Package macos (arm64 + x64)");
+    expect(res.stderr).not.toContain("Package ubuntu-x64");
+  });
+
+  test("allows workflow_dispatch with draft=true and skip_packaging_gate=true to bypass only packaging checks", () => {
+    const allowed = runVerifyReleaseChecks({
+      env: {
+        EVENT_NAME: "workflow_dispatch",
+        RELEASE_DRAFT: "true",
+        SKIP_PACKAGING_GATE: "true",
+      },
+      checkRuns: [passingCheck("CI Gate")],
+    });
+    expect(allowed.exitCode).toBe(0);
+    expect(allowed.stderr).toContain("::warning::");
+
+    const missingCiGate = runVerifyReleaseChecks({
+      env: {
+        EVENT_NAME: "workflow_dispatch",
+        RELEASE_DRAFT: "true",
+        SKIP_PACKAGING_GATE: "true",
+      },
+      checkRuns: [],
+    });
+    expect(missingCiGate.exitCode).toBe(1);
+    expect(missingCiGate.stderr).toContain("CI Gate");
+  });
+
+  test("rejects skip_packaging_gate=true for non-draft workflow_dispatch and tag pushes", () => {
+    const nonDraft = runVerifyReleaseChecks({
+      env: {
+        EVENT_NAME: "workflow_dispatch",
+        RELEASE_DRAFT: "false",
+        SKIP_PACKAGING_GATE: "true",
+      },
+      checkRuns: [
+        passingCheck("CI Gate"),
+        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+      ],
+    });
+    expect(nonDraft.exitCode).toBe(1);
+    expect(nonDraft.stderr).toContain("skip_packaging_gate=true");
+
+    const tagPush = runVerifyReleaseChecks({
+      env: {
+        EVENT_NAME: "push",
+        RELEASE_DRAFT: "false",
+        SKIP_PACKAGING_GATE: "true",
+      },
+      checkRuns: [
+        passingCheck("CI Gate"),
+        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+      ],
+    });
+    expect(tagPush.exitCode).toBe(1);
+    expect(tagPush.stderr).toContain("skip_packaging_gate=true");
+  });
+
+  test("fails fast when release tag already exists", () => {
+    const res = runVerifyReleaseChecks({
+      tagExists: true,
+      checkRuns: [
+        passingCheck("CI Gate"),
+        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+      ],
+    });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("already exists");
   });
 });
