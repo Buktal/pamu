@@ -11,16 +11,11 @@ import {
 import xlsxWasmUrl from "@extend-ai/react-xlsx/duke_sheets_wasm_bg.wasm?url";
 import { cn } from "cn";
 import { AlertCircle } from "lucide-react";
-import {
-  type KeyboardEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { useHorizontalScrollFade } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import { useResolvedThemeMode } from "@/lib/theme";
 import {
@@ -76,30 +71,14 @@ function WorkbookSheetTabs({
 }) {
   const { t } = useTranslation();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const [fadeLeft, setFadeLeft] = useState(false);
-  const [fadeRight, setFadeRight] = useState(false);
   const visibleTabs = controller.tabs.filter(
     (tab) => tab.visibility !== "hidden" && tab.visibility !== "veryHidden",
   );
-  useEffect(() => {
-    void visibleTabs.length;
-    const el = listRef.current;
-    if (!el) return;
-    const update = () => {
-      setFadeLeft(el.scrollLeft > 2);
-      setFadeRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer?.disconnect();
-    };
-  }, [visibleTabs.length]);
+  const {
+    scrollRef: listRef,
+    fadeLeft,
+    fadeRight,
+  } = useHorizontalScrollFade({ deps: [visibleTabs.length] });
   if (visibleTabs.length === 0) return null;
 
   return (

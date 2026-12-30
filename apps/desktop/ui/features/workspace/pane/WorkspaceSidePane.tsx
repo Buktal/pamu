@@ -14,11 +14,12 @@ import {
   Minimize2,
   Plus,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
+import { useHorizontalScrollFade } from "@/components/motion";
 import {
   AppTooltipContent,
   ShortcutTooltipContent,
@@ -328,9 +329,6 @@ function WorkspaceSidePaneBody(props: WorkspaceSidePaneViewProps) {
 // Pure controlled presentation for the single-layer dynamic right sibling workspace sheet.
 export function WorkspaceSidePaneView(props: WorkspaceSidePaneViewProps) {
   const { t } = useTranslation();
-  const tabStripRef = useRef<HTMLDivElement | null>(null);
-  const [tabsOverflowLeft, setTabsOverflowLeft] = useState(false);
-  const [tabsOverflowRight, setTabsOverflowRight] = useState(false);
 
   const shortcutLabel = formatShortcutLabel(
     TOGGLE_SIDE_PANE_SPEC,
@@ -341,27 +339,14 @@ export function WorkspaceSidePaneView(props: WorkspaceSidePaneViewProps) {
   );
 
   const tabCount = props.sidePaneTabOrder.length;
-  useEffect(() => {
-    void tabCount;
-    const el = tabStripRef.current;
-    if (!el) return;
-    const update = () => {
-      setTabsOverflowLeft(el.scrollLeft > 2);
-      setTabsOverflowRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    const tablistNode =
-      el.querySelector('[role="tablist"]') ?? el.firstElementChild;
-    if (tablistNode) observer?.observe(tablistNode);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer?.disconnect();
-    };
-  }, [tabCount]);
+  const {
+    scrollRef: tabStripRef,
+    fadeLeft: tabsOverflowLeft,
+    fadeRight: tabsOverflowRight,
+  } = useHorizontalScrollFade({
+    deps: [tabCount],
+    observeChildSelector: '[role="tablist"]',
+  });
 
   const shellChrome = resolvePlatformShellChrome(props.platform);
 
