@@ -302,12 +302,6 @@ impl StderrCapture {
         self.format_snapshot(extra_secrets, Some(MAX_STDERR_SNIPPET_CHARS))
     }
 
-    /// Formats the full retained trailing 4 KiB stderr after secret redaction without char truncation.
-    pub async fn redacted_tail(&self, extra_secrets: &[String]) -> Option<String> {
-        self.wait_settled().await;
-        self.format_snapshot(extra_secrets, None)
-    }
-
     /// Appends a compact redacted stderr snippet to `base_message` when stderr output was captured.
     pub async fn format_error(
         &self,
@@ -440,11 +434,6 @@ impl JsonProcess {
             Ok(frame) => Ok(frame),
             Err(error) => Err(self.format_error(error).await),
         }
-    }
-
-    /// Returns a compact redacted tail of the child process stderr stream when present.
-    pub async fn stderr_snippet(&self) -> Option<String> {
-        self.stderr.redacted_snippet(&self.extra_secrets).await
     }
 
     /// Appends any captured redacted stderr snippet to `message`.

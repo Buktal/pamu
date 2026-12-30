@@ -101,14 +101,6 @@ impl StorageError {
         }
     }
 
-    /// Returns the structured `StorageOpenFailure` when this error originated from startup database opening.
-    pub fn open_failure(&self) -> Option<&crate::storage::StorageOpenFailure> {
-        match self {
-            Self::OpenFailed(failure) => Some(failure.as_ref()),
-            _ => None,
-        }
-    }
-
     /// Maps this storage error exhaustively to its stable `CommandFailureCode`.
     pub fn code(&self) -> CommandFailureCode {
         match self {

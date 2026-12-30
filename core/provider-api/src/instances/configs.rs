@@ -186,18 +186,6 @@ impl ProviderConfig {
         }
     }
 
-    /// Sets or clears the primary binary/command path override on this typed config.
-    pub fn set_binary_or_command_path(&mut self, path: Option<String>) {
-        match self {
-            Self::Claude(cfg) => cfg.binary_path = path,
-            Self::Codex(cfg) => cfg.binary_path = path,
-            Self::Antigravity(cfg) => cfg.binary_path = path,
-            Self::OpenCode(cfg) => cfg.binary_path = path,
-            Self::Pi(cfg) => cfg.binary_path = path,
-            Self::Acp(cfg) => cfg.command_path = path,
-        }
-    }
-
     /// Returns the configured external server URL (OpenCode only).
     pub fn server_url(&self) -> Option<&str> {
         match self {
