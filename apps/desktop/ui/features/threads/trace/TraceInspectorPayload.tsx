@@ -17,12 +17,15 @@ import {
   Bug,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Copy,
 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownContent } from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
@@ -44,32 +47,81 @@ import {
   type TraceStepEntry,
 } from "./traceModel";
 
-// Renders one hairline-separated labeled payload section directly on `bg-background`.
+// Renders one full-width hairline-separated payload section with optional collapse and copy controls.
 function PayloadSection({
   title,
   first = false,
+  copyText,
+  collapsible = false,
   children,
 }: {
   title: string;
   first?: boolean;
+  copyText?: string | null;
+  collapsible?: boolean;
   children: React.ReactNode;
 }) {
+  const { t } = useTranslation();
+  const [copied, copy] = useCopyFeedback();
+  const [collapsed, setCollapsed] = useState(false);
+
   return (
     <section
-      className={cn(first ? "mt-4" : "mt-5 border-t border-border-subtle pt-4")}
+      className={cn(
+        "w-full min-w-0",
+        first ? "mt-0" : "mt-4 border-t border-border-subtle pt-4",
+      )}
     >
-      <h3 className="mb-2 text-sm font-medium text-muted-foreground">
-        {title}
-      </h3>
-      {children}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        {collapsible ? (
+          <Pressable
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={t("trace.toggleSection")}
+            onClick={() => setCollapsed((prev) => !prev)}
+            className="flex min-w-0 items-center gap-1 rounded-sm py-0.5 text-left text-xs font-medium text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {collapsed ? (
+              <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" />
+            ) : (
+              <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
+            )}
+            <span className="truncate">{title}</span>
+          </Pressable>
+        ) : (
+          <h3 className="m-0 truncate text-xs font-medium text-muted-foreground">
+            {title}
+          </h3>
+        )}
+        {copyText && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-testid="trace-section-copy"
+            aria-label={
+              copied ? t("trace.copiedPayload") : t("trace.copyPayload")
+            }
+            onClick={() => void copy(copyText)}
+            className="size-6 shrink-0 text-subtle-foreground hover:text-foreground"
+          >
+            {copied ? (
+              <Check className="size-3 text-success" />
+            ) : (
+              <Copy className="size-3" />
+            )}
+          </Button>
+        )}
+      </div>
+      {!collapsed && <div className="w-full min-w-0">{children}</div>}
     </section>
   );
 }
 
-// Renders a flat monospace code block using Pamu's synced `--code-font-size` rules.
+// Renders a flat full-width monospace code block using Pamu's synced `--code-font-size` rules.
 function CodePayloadBlock({ text }: { text: string }) {
   return (
-    <pre className="pamu-code-body m-0 max-h-[28rem] overflow-auto rounded-lg bg-surface-recessed px-3.5 py-2.5 font-mono whitespace-pre-wrap break-words text-foreground">
+    <pre className="pamu-code-body m-0 max-h-[28rem] w-full min-w-0 overflow-auto rounded-lg border border-border-subtle bg-surface-recessed px-3.5 py-2.5 font-mono whitespace-pre-wrap break-words text-foreground">
       {text}
     </pre>
   );
@@ -137,7 +189,7 @@ function TraceFailureAlert({
   const canReportIssue = Boolean(reportableErrorId || failureCategory);
 
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mb-4 w-full min-w-0 space-y-3">
       <StatusAlert
         tone="destructive"
         icon={<AlertCircle />}
@@ -268,6 +320,22 @@ function UserTurnPayload({
 }) {
   const { t } = useTranslation();
   const parsedPrompt = parsePromptSelectionQuotes(step.turn.prompt);
+  const hasExtraSections =
+    step.turn.references.length > 0 || step.turn.attachments.length > 0;
+  const promptBody = (
+    <>
+      <SentSelectionQuotesList quotes={parsedPrompt.quotes} />
+      {parsedPrompt.visiblePrompt ? (
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground">
+          {parsedPrompt.visiblePrompt}
+        </p>
+      ) : parsedPrompt.quotes.length === 0 ? (
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-subtle-foreground">
+          {t("trace.emptyPayload")}
+        </p>
+      ) : null}
+    </>
+  );
   return (
     <>
       {step.turn.failure && (
@@ -281,21 +349,17 @@ function UserTurnPayload({
           failureCategory={step.turn.failure.category}
         />
       )}
-      <PayloadSection
-        title={t("trace.sectionPrompt")}
-        first={!step.turn.failure}
-      >
-        <SentSelectionQuotesList quotes={parsedPrompt.quotes} />
-        {parsedPrompt.visiblePrompt ? (
-          <p className="m-0 whitespace-pre-wrap break-words text-base leading-[1.65] text-foreground">
-            {parsedPrompt.visiblePrompt}
-          </p>
-        ) : parsedPrompt.quotes.length === 0 ? (
-          <p className="m-0 whitespace-pre-wrap break-words text-base leading-[1.65] text-foreground">
-            {t("trace.emptyPayload")}
-          </p>
-        ) : null}
-      </PayloadSection>
+      {hasExtraSections || step.turn.failure ? (
+        <PayloadSection
+          title={t("trace.sectionPrompt")}
+          first={!step.turn.failure}
+          copyText={parsedPrompt.visiblePrompt || null}
+        >
+          {promptBody}
+        </PayloadSection>
+      ) : (
+        <div className="w-full min-w-0">{promptBody}</div>
+      )}
       {step.turn.references.length > 0 && (
         <PayloadSection title={t("trace.sectionReferences")}>
           <ul className="m-0 list-none space-y-1 p-0 font-mono text-sm text-muted-foreground">
@@ -361,6 +425,18 @@ function ToolCallPayload({
       resolved.result ||
       resolved.error,
   );
+  const sectionCount =
+    Number(Boolean(item.command)) +
+    Number(Boolean(resolved.input)) +
+    Number(Boolean(resolved.output || resolved.outputSpans.length > 0)) +
+    Number(Boolean(resolved.result));
+  const collapsible = sectionCount > 1;
+  const formattedInput = resolved.input
+    ? formatStructuredJsonText(resolved.input)
+    : null;
+  const formattedResult = resolved.result
+    ? formatStructuredJsonText(resolved.result)
+    : null;
   return (
     <>
       <DetailFetchNotice entry={detailEntry} onRetry={onRetryDetail} />
@@ -379,22 +455,28 @@ function ToolCallPayload({
         <PayloadSection
           title={t("trace.sectionCommand")}
           first={!resolved.error}
+          copyText={item.command}
+          collapsible={collapsible}
         >
           <CodePayloadBlock text={`$ ${item.command}`} />
         </PayloadSection>
       )}
-      {resolved.input && (
+      {formattedInput && (
         <PayloadSection
           title={t("trace.sectionInput")}
           first={!resolved.error && !item.command}
+          copyText={formattedInput}
+          collapsible={collapsible}
         >
-          <CodePayloadBlock text={formatStructuredJsonText(resolved.input)} />
+          <CodePayloadBlock text={formattedInput} />
         </PayloadSection>
       )}
       {(resolved.output || resolved.outputSpans.length > 0) && (
         <PayloadSection
           title={t("trace.sectionOutput")}
-          first={!resolved.error && !item.command && !resolved.input}
+          first={!resolved.error && !item.command && !formattedInput}
+          copyText={resolved.output || null}
+          collapsible={collapsible}
         >
           <AnsiOutputBox
             text={resolved.output ?? ""}
@@ -402,26 +484,28 @@ function ToolCallPayload({
             streaming={item.status === "running"}
             truncated={resolved.outputTruncated}
             maxHeightClassName="max-h-[28rem]"
-            className="pamu-terminal-body border-0 bg-surface-recessed"
+            className="pamu-terminal-body w-full min-w-0 border border-border-subtle bg-surface-recessed"
           />
         </PayloadSection>
       )}
-      {resolved.result && (
+      {formattedResult && (
         <PayloadSection
           title={t("trace.sectionResult")}
           first={
             !resolved.error &&
             !item.command &&
-            !resolved.input &&
+            !formattedInput &&
             !resolved.output &&
             resolved.outputSpans.length === 0
           }
+          copyText={formattedResult}
+          collapsible={collapsible}
         >
-          <CodePayloadBlock text={formatStructuredJsonText(resolved.result)} />
+          <CodePayloadBlock text={formattedResult} />
         </PayloadSection>
       )}
       {!hasAny && (
-        <p className="mt-5 text-sm text-subtle-foreground">
+        <p className="m-0 text-sm text-subtle-foreground">
           {t("trace.emptyPayload")}
         </p>
       )}
@@ -471,26 +555,27 @@ export function TraceInspectorPayload({
   if (item.kind === "reasoning") {
     const resolved = resolveReasoningDetailOverlay(item, detailEntry);
     return (
-      <>
+      <div className="w-full min-w-0">
         <DetailFetchNotice entry={detailEntry} onRetry={onRetryDetail} />
         {resolved.truncated && (
-          <p className="mt-3 text-xs text-subtle-foreground">
+          <p className="m-0 mb-3 text-xs text-subtle-foreground">
             {t("trace.detailTruncatedNotice")}
           </p>
         )}
-        <PayloadSection title={t("trace.sectionContent")} first>
-          <div className="max-w-prose whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground">
-            {resolved.text || t("trace.emptyPayload")}
-          </div>
-        </PayloadSection>
-      </>
+        <div
+          data-testid="trace-reasoning-content"
+          className="w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground"
+        >
+          {resolved.text || t("trace.emptyPayload")}
+        </div>
+      </div>
     );
   }
   if (item.kind === "assistant_text") {
     return (
-      <PayloadSection title={t("trace.sectionContent")} first>
+      <div className="w-full min-w-0">
         <MarkdownContent content={item.text} />
-      </PayloadSection>
+      </div>
     );
   }
   if (item.kind === "subagent_summary") {
@@ -595,16 +680,21 @@ export function TraceInspectorPayload({
             failureCategory={null}
           />
         )}
-        {item.summary && (
-          <PayloadSection title={t("trace.sectionContent")} first={!item.error}>
-            <MarkdownContent content={item.summary} />
-          </PayloadSection>
-        )}
+        {item.summary &&
+          (item.error ? (
+            <PayloadSection title={t("trace.sectionContent")}>
+              <MarkdownContent content={item.summary} />
+            </PayloadSection>
+          ) : (
+            <div className="w-full min-w-0">
+              <MarkdownContent content={item.summary} />
+            </div>
+          ))}
       </>
     );
   }
   return (
-    <p className="mt-5 text-sm text-subtle-foreground">
+    <p className="m-0 text-sm text-subtle-foreground">
       {step.preview || t("trace.emptyPayload")}
     </p>
   );

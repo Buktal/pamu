@@ -26,6 +26,18 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
   const state = useThreadTraceState(thread.id);
   const displayThread = state.activeThread ?? thread;
 
+  const selectedIndex = state.selectedStepId
+    ? state.filtered.visibleSteps.findIndex(
+        (step) => step.id === state.selectedStepId,
+      )
+    : -1;
+  const previousStep =
+    selectedIndex > 0 ? state.filtered.visibleSteps[selectedIndex - 1] : null;
+  const nextStep =
+    selectedIndex >= 0 && selectedIndex < state.filtered.visibleSteps.length - 1
+      ? state.filtered.visibleSteps[selectedIndex + 1]
+      : null;
+
   return (
     <div
       data-testid="thread-trace-view"
@@ -100,7 +112,7 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
           />
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border @[720px]/trace:grid-cols-[minmax(16.5rem,2fr)_minmax(0,3fr)] @[720px]/trace:divide-x @[720px]/trace:divide-y-0">
+        <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,40%)_minmax(0,1fr)] divide-y divide-border @[720px]/trace:grid-cols-[clamp(16rem,34%,23rem)_minmax(0,1fr)] @[720px]/trace:grid-rows-1 @[720px]/trace:divide-x @[720px]/trace:divide-y-0">
           <TraceStepTree
             groups={state.filtered.groups}
             selectedStepId={state.selectedStepId}
@@ -114,9 +126,27 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
               step={state.selectedStep}
               totalActiveMs={state.waterfall.totalActiveMs}
               totalTurnCount={state.totalTurnCount}
+              stepPosition={
+                selectedIndex >= 0
+                  ? {
+                      index: selectedIndex + 1,
+                      total: state.filtered.visibleSteps.length,
+                    }
+                  : undefined
+              }
+              onSelectPreviousStep={
+                previousStep
+                  ? () => state.setSelectedStepId(previousStep.id)
+                  : undefined
+              }
+              onSelectNextStep={
+                nextStep
+                  ? () => state.setSelectedStepId(nextStep.id)
+                  : undefined
+              }
             />
           ) : (
-            <div className="min-h-0 flex-1 bg-background" />
+            <div className="min-h-0 min-w-0 flex-1 bg-background" />
           )}
         </div>
       )}

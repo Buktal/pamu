@@ -1,7 +1,7 @@
 /**
- * Left 40% chronological reply and step tree for the Call Trace workbench.
+ * Left chronological reply and step tree for the Call Trace workbench.
  * Renders fixed-geometry Pressable rows along a crisp hairline guide rail with
- * roving tabindex Arrow/Home/End keyboard navigation and focus/scroll sync.
+ * collapsible turn groups, roving tabindex Arrow/Home/End keyboard navigation, and scroll sync.
  */
 
 import { cn } from "cn";
@@ -9,13 +9,15 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Brain,
+  ChevronDown,
+  ChevronRight,
   GitFork,
   ListTodo,
   MessageSquare,
   MessageSquareText,
   Minimize2,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { SubagentStatusAvatar } from "@/features/threads/turn/SubagentSummaryRow";
@@ -153,7 +155,7 @@ function TraceStepRow({
       data-trace-step-id={step.id}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         selected ? "bg-selected text-foreground" : "hover:bg-hover",
       )}
     >
@@ -191,19 +193,108 @@ function TraceStepRow({
           </span>
         )}
       </span>
-      <span
+      {durationLabel && (
+        <span
+          className={cn(
+            "mt-0.5 shrink-0 font-mono text-xs tabular-nums",
+            showRunning
+              ? "text-info-surface-foreground"
+              : step.isAnomaly
+                ? "text-destructive-surface-foreground"
+                : "text-subtle-foreground",
+          )}
+        >
+          {durationLabel}
+        </span>
+      )}
+    </Pressable>
+  );
+}
+
+// Renders one sticky-headed collapsible turn group with its prompt and nested execution steps.
+function TraceTurnSection({
+  group,
+  isFirst,
+  collapsed,
+  selectedStepId,
+  onToggleCollapse,
+  onSelectStep,
+}: {
+  group: TraceTurnGroup;
+  isFirst: boolean;
+  collapsed: boolean;
+  selectedStepId: string | null;
+  onToggleCollapse: () => void;
+  onSelectStep: (stepId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const promptStep = group.steps.find((s) => s.kind === "user_turn");
+  const childSteps = group.steps.filter((s) => s.kind !== "user_turn");
+  const hasRunningChild = childSteps.some((s) => s.status === "running");
+
+  return (
+    <section className={cn(!collapsed && "pb-1.5")}>
+      <Pressable
+        type="button"
+        aria-expanded={!collapsed}
+        aria-label={t("trace.toggleTurnGroup")}
+        onClick={onToggleCollapse}
         className={cn(
-          "mt-0.5 shrink-0 font-mono text-xs tabular-nums",
-          showRunning
-            ? "text-info-surface-foreground"
-            : step.isAnomaly
-              ? "text-destructive-surface-foreground"
-              : "text-subtle-foreground",
+          "sticky top-0 z-10 flex w-full min-w-0 items-center justify-between gap-2 border-b border-border-subtle bg-panel px-3 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          !isFirst && "border-t",
         )}
       >
-        {durationLabel}
-      </span>
-    </Pressable>
+        <span className="flex min-w-0 items-center gap-1.5">
+          {collapsed ? (
+            <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" />
+          ) : (
+            <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
+          )}
+          <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-muted-foreground">
+            #{group.ordinal}
+          </span>
+          <span className="truncate text-xs text-subtle-foreground">
+            {formatTracePromptPreview(group.turn.prompt) ||
+              t("trace.stepUserTurn")}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums text-subtle-foreground">
+          {group.usage && (
+            <span>
+              {t("trace.turnTokensCompact", {
+                tokens: formatCompactTokens(group.usage.tokens.totalTokens),
+              })}
+            </span>
+          )}
+          <span>{formatTraceDuration(group.durationMs)}</span>
+        </span>
+      </Pressable>
+      {!collapsed && (
+        <div className="space-y-0.5 px-2 pt-1.5">
+          {promptStep && (
+            <TraceStepRow
+              step={promptStep}
+              selected={promptStep.id === selectedStepId}
+              onSelect={() => onSelectStep(promptStep.id)}
+              hidePreview
+              suppressRunningIndicator={hasRunningChild}
+            />
+          )}
+          {childSteps.length > 0 && (
+            <div className="ml-3 space-y-0.5 border-l border-border-subtle pl-2">
+              {childSteps.map((step) => (
+                <TraceStepRow
+                  key={step.id}
+                  step={step}
+                  selected={step.id === selectedStepId}
+                  onSelect={() => onSelectStep(step.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -217,6 +308,24 @@ export function TraceStepTree({
 }: TraceStepTreeProps) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement | null>(null);
+  const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  // Automatically expand a turn group when selection moves inside it via waterfall or prev/next controls.
+  useEffect(() => {
+    if (!selectedStepId) return;
+    const ownerGroup = groups.find((group) =>
+      group.steps.some((step) => step.id === selectedStepId),
+    );
+    if (!ownerGroup) return;
+    setCollapsedTurns((prev) => {
+      if (!prev.has(ownerGroup.turn.id)) return prev;
+      const next = new Set(prev);
+      next.delete(ownerGroup.turn.id);
+      return next;
+    });
+  }, [groups, selectedStepId]);
 
   useEffect(() => {
     if (!selectedStepId || !listRef.current) return;
@@ -233,6 +342,15 @@ export function TraceStepTree({
     }
   }, [selectedStepId]);
 
+  const toggleTurn = (turnId: string) => {
+    setCollapsedTurns((prev) => {
+      const next = new Set(prev);
+      if (next.has(turnId)) next.delete(turnId);
+      else next.add(turnId);
+      return next;
+    });
+  };
+
   return (
     <div
       ref={listRef}
@@ -240,12 +358,12 @@ export function TraceStepTree({
       aria-label={t("trace.treeAria")}
       data-testid="trace-step-tree"
       onKeyDown={onKeyDown}
-      className="min-h-0 overflow-y-auto overscroll-y-contain focus-visible:outline-none"
+      className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain focus-visible:outline-none"
     >
       {omittedOlderTurnCount > 0 && (
         <div
           data-testid="trace-omitted-notice"
-          className="border-b border-border-subtle px-4 py-1.5 text-xs text-subtle-foreground"
+          className="border-b border-border-subtle px-3.5 py-1.5 text-xs text-subtle-foreground"
         >
           {t("trace.omittedOlderTurnsNotice", {
             shown: groups.length,
@@ -253,61 +371,17 @@ export function TraceStepTree({
           })}
         </div>
       )}
-      {groups.map((group) => {
-        const promptStep = group.steps.find((s) => s.kind === "user_turn");
-        const childSteps = group.steps.filter((s) => s.kind !== "user_turn");
-        const hasRunningChild = childSteps.some((s) => s.status === "running");
-        return (
-          <section key={group.turn.id} className="pb-2">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-border-subtle bg-panel px-4 py-1.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-muted-foreground">
-                  #{group.ordinal}
-                </span>
-                <span className="truncate text-xs text-subtle-foreground">
-                  {formatTracePromptPreview(group.turn.prompt) ||
-                    t("trace.stepUserTurn")}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums text-subtle-foreground">
-                {group.usage && (
-                  <span>
-                    {t("trace.turnTokensCompact", {
-                      tokens: formatCompactTokens(
-                        group.usage.tokens.totalTokens,
-                      ),
-                    })}
-                  </span>
-                )}
-                <span>{formatTraceDuration(group.durationMs)}</span>
-              </div>
-            </div>
-            <div className="space-y-0.5 px-2.5 pt-1.5">
-              {promptStep && (
-                <TraceStepRow
-                  step={promptStep}
-                  selected={promptStep.id === selectedStepId}
-                  onSelect={() => onSelectStep(promptStep.id)}
-                  hidePreview
-                  suppressRunningIndicator={hasRunningChild}
-                />
-              )}
-              {childSteps.length > 0 && (
-                <div className="ml-3.5 space-y-0.5 border-l border-border-subtle pl-2">
-                  {childSteps.map((step) => (
-                    <TraceStepRow
-                      key={step.id}
-                      step={step}
-                      selected={step.id === selectedStepId}
-                      onSelect={() => onSelectStep(step.id)}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
-        );
-      })}
+      {groups.map((group, idx) => (
+        <TraceTurnSection
+          key={group.turn.id}
+          group={group}
+          isFirst={idx === 0 && omittedOlderTurnCount === 0}
+          collapsed={collapsedTurns.has(group.turn.id)}
+          selectedStepId={selectedStepId}
+          onToggleCollapse={() => toggleTurn(group.turn.id)}
+          onSelectStep={onSelectStep}
+        />
+      ))}
     </div>
   );
 }
