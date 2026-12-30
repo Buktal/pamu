@@ -1,6 +1,7 @@
 /**
  * Extracted presentational sections for `NativeSessionImportDialog`:
- * provider instance rail, filter toolbar, paginated candidates list, and selection footer.
+ * provider instance rail, single-row filter toolbar, aligned list selection header,
+ * hairline-divided candidates list, and selection footer.
  */
 
 import type { NativeSessionImportCandidate } from "@pamu/contracts";
@@ -11,8 +12,11 @@ import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import {
+  AppCheckbox,
   AppInputGroup,
   AppInputGroupInput,
+  AppSelect,
+  type AppSelectOption,
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
@@ -51,54 +55,49 @@ export function ProviderInstanceRail({
     <nav
       aria-label={t("sessionImport.providerRailLabel")}
       data-testid="native-session-provider-rail"
-      className="flex w-full shrink-0 flex-col gap-1 border-b border-border-subtle pb-3 md:w-52 md:border-r md:border-b-0 md:pr-3 md:pb-0"
+      className="flex w-full shrink-0 flex-row gap-1 overflow-x-auto border-b border-border-subtle bg-surface/40 p-2.5 md:w-48 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-r md:border-b-0"
     >
-      <span className="px-2 py-1 text-xs font-medium text-subtle-foreground">
-        {t("sessionImport.providerRailLabel")}
-      </span>
-      <div className="flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-y-auto">
-        {instances.map((entry) => {
-          const isSelected = entry.instance.id === selectedInstanceId;
-          const count = sessionCounts?.[entry.instance.id];
-          return (
-            <Pressable
-              key={entry.instance.id}
-              type="button"
-              disabled={disabled}
-              aria-pressed={isSelected}
-              data-testid={`import-provider-item-${entry.instance.id}`}
-              onClick={() => onSelectInstance(entry.instance.id)}
-              className={cn(
-                "flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
-                isSelected
-                  ? "border-border-hover bg-selected font-medium text-foreground"
-                  : "border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-              )}
-            >
-              <AgentAvatar
-                color={entry.instance.accentColor}
-                providerKind={entry.instance.providerKind}
-                state="idle"
-                motionPaused={disabled || !entry.instance.enabled}
-                className="size-5"
-              />
-              <span className="min-w-0 flex-1 truncate">
-                {entry.instance.displayName}
+      {instances.map((entry) => {
+        const isSelected = entry.instance.id === selectedInstanceId;
+        const count = sessionCounts?.[entry.instance.id];
+        return (
+          <Pressable
+            key={entry.instance.id}
+            type="button"
+            disabled={disabled}
+            aria-pressed={isSelected}
+            data-testid={`import-provider-item-${entry.instance.id}`}
+            onClick={() => onSelectInstance(entry.instance.id)}
+            className={cn(
+              "flex shrink-0 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+              isSelected
+                ? "bg-selected font-medium text-foreground"
+                : "text-muted-foreground hover:bg-hover hover:text-foreground",
+            )}
+          >
+            <AgentAvatar
+              color={entry.instance.accentColor}
+              providerKind={entry.instance.providerKind}
+              state="idle"
+              motionPaused={disabled || !entry.instance.enabled}
+              className="size-5"
+            />
+            <span className="min-w-0 flex-1 truncate">
+              {entry.instance.displayName}
+            </span>
+            {count !== undefined && (
+              <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
+                {count}
               </span>
-              {count !== undefined && (
-                <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
-                  {count}
-                </span>
-              )}
-            </Pressable>
-          );
-        })}
-      </div>
+            )}
+          </Pressable>
+        );
+      })}
     </nav>
   );
 }
 
-// Renders top workspace scope, time-range, keyword search, select-all, and refresh controls.
+// Renders single-row keyword search, conditional workspace scope, time-range dropdown, and refresh trigger.
 export function ImportFilterToolbar({
   hasWorkspaceScope,
   scopedWorkspaceName,
@@ -107,13 +106,9 @@ export function ImportFilterToolbar({
   keyword,
   loading,
   importing,
-  visibleSelectableIds,
-  visibleSelectedCount,
   onChangeScope,
   onChangeTimeRange,
   onChangeKeyword,
-  onSelectAllVisible,
-  onClearSelection,
   onReload,
 }: {
   hasWorkspaceScope: boolean;
@@ -123,30 +118,23 @@ export function ImportFilterToolbar({
   keyword: string;
   loading: boolean;
   importing: boolean;
-  visibleSelectableIds: readonly string[];
-  visibleSelectedCount: number;
   onChangeScope: (scope: SessionImportScope) => void;
   onChangeTimeRange: (timeRange: SessionImportTimeRange) => void;
   onChangeKeyword: (keyword: string) => void;
-  onSelectAllVisible: (nativeSessions: readonly string[]) => void;
-  onClearSelection: () => void;
   onReload: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const isZh = i18n.language.startsWith("zh");
   const truncatedWsName =
-    scopedWorkspaceName && scopedWorkspaceName.length > 18
-      ? `${scopedWorkspaceName.slice(0, 17)}…`
+    scopedWorkspaceName && scopedWorkspaceName.length > 14
+      ? `${scopedWorkspaceName.slice(0, 13)}…`
       : scopedWorkspaceName;
-  const allVisibleSelected =
-    visibleSelectableIds.length > 0 &&
-    visibleSelectedCount === visibleSelectableIds.length;
 
   const scopeOptions: SegmentedControlOption<SessionImportScope>[] = [
     {
       value: "current",
       label: truncatedWsName ? (
-        <span className="inline-flex max-w-44 min-w-0 items-center gap-0.5">
+        <span className="inline-flex max-w-52 min-w-0 items-center gap-0.5">
           <span className="shrink-0">
             {t("sessionImport.scopeCurrentWorkspace")}
           </span>
@@ -168,7 +156,7 @@ export function ImportFilterToolbar({
     },
   ];
 
-  const timeOptions: SegmentedControlOption<SessionImportTimeRange>[] = [
+  const timeOptions: AppSelectOption<SessionImportTimeRange>[] = [
     {
       value: "all",
       label: t("sessionImport.timeRangeAll"),
@@ -192,99 +180,161 @@ export function ImportFilterToolbar({
   ];
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          value={scope}
-          onValueChange={onChangeScope}
-          options={scopeOptions}
-          ariaLabel={t("sessionImport.scopeAriaLabel")}
-          size="xs"
-          testId="import-scope-control"
+    <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-4 py-2.5">
+      <AppInputGroup className="h-8 min-w-36 flex-1 rounded-lg border-input-border bg-input hover:border-border-hover">
+        <InputGroupAddon align="inline-start">
+          <Search className="size-3.5 text-subtle-foreground" />
+        </InputGroupAddon>
+        <AppInputGroupInput
+          type="text"
+          value={keyword}
+          disabled={importing}
+          spellCheck={false}
+          autoComplete="off"
+          data-testid="import-keyword-input"
+          aria-label={t("sessionImport.searchAriaLabel")}
+          placeholder={t("sessionImport.searchPlaceholder")}
+          onChange={(event) => onChangeKeyword(event.target.value)}
+          onKeyDown={(event) =>
+            handleImeSafeSearchEscape(event, keyword, () => onChangeKeyword(""))
+          }
         />
-
-        <div className="flex items-center gap-1.5">
-          <SegmentedControl
-            value={timeRange}
-            onValueChange={onChangeTimeRange}
-            options={timeOptions}
-            ariaLabel={t("sessionImport.timeRangeAriaLabel")}
-            size="xs"
-            testId="import-time-control"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            disabled={loading || importing}
-            data-testid="import-refresh-button"
-            aria-label={t("sessionImport.refreshAria")}
-            onClick={onReload}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            {loading ? <AppSpinner className="size-3.5" /> : <RefreshCw />}
-          </Button>
-        </div>
-      </div>
+        {keyword.trim().length > 0 && (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              size="icon-xs"
+              aria-label={t("marketplace.clearSearch")}
+              onClick={() => onChangeKeyword("")}
+            >
+              <X className="size-3" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        )}
+      </AppInputGroup>
 
       <div className="flex flex-wrap items-center gap-2">
-        <AppInputGroup className="h-8 min-w-44 flex-1 rounded-lg border-input-border bg-input hover:border-border-hover">
-          <InputGroupAddon align="inline-start">
-            <Search className="size-3.5 text-subtle-foreground" />
-          </InputGroupAddon>
-          <AppInputGroupInput
-            type="text"
-            value={keyword}
-            disabled={importing}
-            data-testid="import-keyword-input"
-            aria-label={t("sessionImport.searchAriaLabel")}
-            placeholder={t("sessionImport.searchPlaceholder")}
-            onChange={(event) => onChangeKeyword(event.target.value)}
-            onKeyDown={(event) =>
-              handleImeSafeSearchEscape(event, keyword, () =>
-                onChangeKeyword(""),
-              )
-            }
-          />
-          {keyword.trim().length > 0 && (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                size="icon-xs"
-                aria-label={t("marketplace.clearSearch")}
-                onClick={() => onChangeKeyword("")}
-              >
-                <X className="size-3" />
-              </InputGroupButton>
-            </InputGroupAddon>
-          )}
-        </AppInputGroup>
-        {visibleSelectableIds.length > 0 && (
-          <Button
-            type="button"
-            variant="outline"
+        {hasWorkspaceScope && (
+          <SegmentedControl
+            value={scope}
+            onValueChange={onChangeScope}
+            options={scopeOptions}
+            ariaLabel={t("sessionImport.scopeAriaLabel")}
+            variant="recessed"
             size="sm"
-            disabled={importing}
-            data-testid="import-select-all-button"
-            onClick={() =>
-              allVisibleSelected
-                ? onClearSelection()
-                : onSelectAllVisible(visibleSelectableIds)
-            }
-            className="shrink-0 tabular-nums"
-          >
-            {allVisibleSelected
-              ? t("sessionImport.clearSelection")
-              : t("sessionImport.selectAllVisible", {
-                  count: visibleSelectableIds.length,
-                })}
-          </Button>
+            testId="import-scope-control"
+          />
         )}
+
+        <AppSelect
+          value={timeRange}
+          onValueChange={onChangeTimeRange}
+          options={timeOptions}
+          ariaLabel={t("sessionImport.timeRangeAriaLabel")}
+          disabled={importing}
+          align="end"
+          testId="import-time-control"
+          triggerClassName="h-8 w-auto min-w-28 text-sm"
+        />
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={loading || importing}
+          data-testid="import-refresh-button"
+          aria-label={t("sessionImport.refreshAria")}
+          onClick={onReload}
+          className="text-muted-foreground hover:text-foreground"
+        >
+          {loading ? (
+            <AppSpinner className="size-3.5" />
+          ) : (
+            <RefreshCw className="size-3.5" />
+          )}
+        </Button>
       </div>
     </div>
   );
 }
 
-// Scrollable candidate list with loading, error, empty, and cursor pagination controls.
+// Slim selection header aligned directly above candidate row checkboxes for visual direct manipulation.
+export function ImportListSelectionBar({
+  visibleCount,
+  visibleSelectableIds,
+  visibleSelectedCount,
+  loading,
+  loadError,
+  importing,
+  onSelectAllVisible,
+  onClearSelection,
+}: {
+  visibleCount: number;
+  visibleSelectableIds: readonly string[];
+  visibleSelectedCount: number;
+  loading: boolean;
+  loadError: string | null;
+  importing: boolean;
+  onSelectAllVisible: (nativeSessions: readonly string[]) => void;
+  onClearSelection: () => void;
+}) {
+  const { t } = useTranslation();
+
+  if (loading || loadError || visibleCount === 0) {
+    return null;
+  }
+
+  const hasSelectable = visibleSelectableIds.length > 0;
+  const allVisibleSelected =
+    hasSelectable && visibleSelectedCount === visibleSelectableIds.length;
+  const toggleAll = () => {
+    if (allVisibleSelected) {
+      onClearSelection();
+    } else {
+      onSelectAllVisible(visibleSelectableIds);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-3 border-b border-border-subtle/70 px-4 py-2 text-xs text-muted-foreground">
+      <AppCheckbox
+        checked={allVisibleSelected}
+        disabled={!hasSelectable || importing}
+        aria-label={
+          allVisibleSelected
+            ? t("sessionImport.clearSelection")
+            : t("sessionImport.selectAllVisible", {
+                count: visibleSelectableIds.length,
+              })
+        }
+        onCheckedChange={toggleAll}
+      />
+      {hasSelectable ? (
+        <Pressable
+          type="button"
+          disabled={importing}
+          data-testid="import-select-all-button"
+          onClick={toggleAll}
+          className="cursor-pointer rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {allVisibleSelected
+            ? t("sessionImport.clearSelection")
+            : t("sessionImport.selectAllVisible", {
+                count: visibleSelectableIds.length,
+              })}
+        </Pressable>
+      ) : (
+        <span className="text-xs text-subtle-foreground">
+          {t("sessionImport.selectedCountSummary", {
+            selected: 0,
+            selectable: 0,
+          })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+// Scrollable hairline-divided candidate list with loading, error, empty, and cursor pagination controls.
 export function ImportCandidatesList({
   visibleCandidates,
   selectedSet,
@@ -320,7 +370,7 @@ export function ImportCandidatesList({
 
   if (loading) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-muted-foreground">
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 py-12 text-muted-foreground">
         <AppSpinner className="size-4" />
         <span className="text-sm">{t("sessionImport.loadingSessions")}</span>
       </div>
@@ -329,49 +379,60 @@ export function ImportCandidatesList({
 
   if (loadError) {
     return (
-      <StatusAlert
-        tone="destructive"
-        icon={<AlertCircle />}
-        title={t("sessionImport.loadErrorTitle")}
-        description={loadError}
-        className="rounded-xl px-4 py-3"
-        action={
-          <Button type="button" size="xs" variant="outline" onClick={onReload}>
-            {t("sessionImport.retryLoadAction")}
-          </Button>
-        }
-      />
+      <div className="p-4">
+        <StatusAlert
+          tone="destructive"
+          icon={<AlertCircle />}
+          title={t("sessionImport.loadErrorTitle")}
+          description={loadError}
+          className="rounded-lg px-4 py-3"
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={onReload}
+            >
+              {t("sessionImport.retryLoadAction")}
+            </Button>
+          }
+        />
+      </div>
     );
   }
 
   if (visibleCandidates.length === 0) {
     return (
-      <EmptyState
-        icon={<Download className="size-5" />}
-        title={t("sessionImport.emptyListTitle")}
-        description={t("sessionImport.emptyListDescription")}
-      />
+      <div className="flex flex-1 items-center justify-center px-6 py-12">
+        <EmptyState
+          icon={<Download className="size-5" />}
+          title={t("sessionImport.emptyListTitle")}
+          description={t("sessionImport.emptyListDescription")}
+        />
+      </div>
     );
   }
 
   return (
-    <>
-      {visibleCandidates.map((candidate) => (
-        <NativeSessionCandidateRow
-          key={candidate.nativeSessionId}
-          candidate={candidate}
-          selected={selectedSet.has(candidate.nativeSessionId)}
-          locale={locale}
-          importing={importing}
-          importingCopy={importingCopySessionId === candidate.nativeSessionId}
-          onToggleSelect={onToggleSelect}
-          onJumpExisting={(threadId) => onJumpToThread(threadId, null)}
-          onImportAsCopy={onImportAsCopy}
-        />
-      ))}
+    <div className="flex flex-col">
+      <div className="divide-y divide-border-subtle/70">
+        {visibleCandidates.map((candidate) => (
+          <NativeSessionCandidateRow
+            key={candidate.nativeSessionId}
+            candidate={candidate}
+            selected={selectedSet.has(candidate.nativeSessionId)}
+            locale={locale}
+            importing={importing}
+            importingCopy={importingCopySessionId === candidate.nativeSessionId}
+            onToggleSelect={onToggleSelect}
+            onJumpExisting={(threadId) => onJumpToThread(threadId, null)}
+            onImportAsCopy={onImportAsCopy}
+          />
+        ))}
+      </div>
 
       {nextCursor !== null && (
-        <div className="flex justify-center pt-1 pb-2">
+        <div className="flex justify-center border-t border-border-subtle/70 py-3">
           <Button
             type="button"
             variant="outline"
@@ -389,7 +450,7 @@ export function ImportCandidatesList({
           </Button>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -415,15 +476,13 @@ export function ImportSelectionFooter({
   const canImport = !importing && totalSelectedCount > 0;
 
   return (
-    <AppDialogFooter className="shrink-0 sm:justify-between">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-        <span>
-          {t("sessionImport.selectedCountSummary", {
-            selected: visibleSelectedCount,
-            selectable: visibleSelectableIds.length,
-          })}
-        </span>
-      </div>
+    <AppDialogFooter flush={false} className="shrink-0 sm:justify-between">
+      <span className="text-sm text-muted-foreground tabular-nums">
+        {t("sessionImport.selectedCountSummary", {
+          selected: visibleSelectedCount,
+          selectable: visibleSelectableIds.length,
+        })}
+      </span>
 
       <div className="flex items-center gap-2">
         <Button
@@ -437,7 +496,7 @@ export function ImportSelectionFooter({
         </Button>
         <Button
           type="button"
-          variant={canImport ? "default" : "outline"}
+          variant="default"
           size="default"
           disabled={!canImport}
           data-testid="import-submit-selected-button"
