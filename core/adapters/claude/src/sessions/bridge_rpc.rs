@@ -43,6 +43,7 @@ pub(crate) async fn build_bridge_command(
         command.current_dir(dir);
     }
     env::apply_claude_env(&mut command, launch);
+    crate::runner::prepend_node_dir_to_path(&mut command, &paths.node, launch);
     Ok(command)
 }
 

@@ -22,7 +22,7 @@ use pamu_provider_api::{
 };
 
 pub(crate) use self::runner::{
-    check_bridge_file, locate, resolve_claude_binary, resolve_node_runtime,
+    check_bridge_file, locate, resolve_claude_binary, resolve_node_runtime_for_launch,
 };
 
 /// Protocol adapter driving Anthropic Claude Code via the bundled Agent SDK bridge.
@@ -112,6 +112,11 @@ impl ProviderAdapter for ClaudeAdapter {
 
     fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
         Some(env::continuation_identity(launch))
+    }
+
+    /// Returns the effective `CLAUDE_CONFIG_DIR` for per-instance read-only discovery isolation.
+    fn native_config_dir(&self, launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+        env::effective_config_dir(launch)
     }
 
     /// Reads optional local `.claude.json` cached quota windows on explicit user refresh (zero polling).

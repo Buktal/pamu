@@ -6,7 +6,12 @@
 )]
 
 mod node_version {
-    use crate::runner::is_supported_node_version;
+    use std::path::PathBuf;
+
+    use crate::runner::{
+        MAX_NODE_VERSION_CACHE_ENTRIES, insert_node_version_cache_entry, is_supported_node_version,
+        new_node_version_cache,
+    };
 
     /// Verifies the Claude SDK Node.js floor accepts >= 18.14.0 and rejects older releases.
     #[test]
@@ -18,6 +23,34 @@ mod node_version {
         assert!(is_supported_node_version("v18.20.4"));
         assert!(is_supported_node_version("v20.11.1"));
         assert!(is_supported_node_version("v24.0.0"));
+    }
+
+    /// Verifies the Node.js version LRU cache retains at-bound entries and evicts the oldest entry on overflow.
+    #[test]
+    fn caps_node_version_cache_entries() {
+        let mut cache = new_node_version_cache();
+        let key_0 = (PathBuf::from("/node-0"), 0, None);
+        let key_1 = (PathBuf::from("/node-1"), 1, None);
+        for idx in 0..MAX_NODE_VERSION_CACHE_ENTRIES {
+            insert_node_version_cache_entry(
+                &mut cache,
+                (PathBuf::from(format!("/node-{idx}")), idx as u64, None),
+                "v22.0.0".into(),
+            );
+        }
+        assert_eq!(cache.len(), MAX_NODE_VERSION_CACHE_ENTRIES);
+
+        // Promote node-0 so node-1 is evicted on overflow.
+        assert_eq!(cache.get(&key_0).map(String::as_str), Some("v22.0.0"));
+        let overflow_key = (PathBuf::from("/node-overflow"), 999, None);
+        insert_node_version_cache_entry(&mut cache, overflow_key.clone(), "v22.1.0".into());
+        assert_eq!(cache.len(), MAX_NODE_VERSION_CACHE_ENTRIES);
+        assert_eq!(cache.peek(&key_0).map(String::as_str), Some("v22.0.0"));
+        assert_eq!(cache.peek(&key_1), None);
+        assert_eq!(
+            cache.peek(&overflow_key).map(String::as_str),
+            Some("v22.1.0")
+        );
     }
 }
 
@@ -492,8 +525,10 @@ mod trust {
                     transport: HydratedExternalMcpTransport::Stdio {
                         command: "npx".into(),
                         args: vec!["-y".into(), "mcp-github".into()],
-                        cwd: None,
-                        env: vec![("GITHUB_TOKEN".into(), "ghp_123".into())],
+                        env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                            "GITHUB_TOKEN",
+                            "ghp_123",
+                        )],
                     },
                     secret_values: vec!["ghp_123".into()],
                 },
@@ -933,5 +968,88 @@ mod sessions {
         assert!(history.omitted_turns >= 1);
         let total_bytes: usize = history.turns.iter().map(imported_turn_utf8_bytes).sum();
         assert!(total_bytes <= DEFAULT_IMPORT_MAX_BYTES);
+    }
+
+    /// Verifies `build_claude_mcp_servers_value` skips `workspace:*` servers so Claude's native
+    /// project loader remains the single owner of `.mcp.json`.
+    #[test]
+    fn claude_mcp_overrides_skip_workspace_declared_servers() {
+        use pamu_provider_api::{
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, SessionMcpPolicy,
+        };
+
+        let policy = SessionMcpPolicy {
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "workspace:local-fs".into(),
+                    name: "local-fs".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec![],
+                        env: vec![],
+                    },
+                    secret_values: vec![],
+                },
+                ResolvedExternalMcpServer {
+                    id: "user-gh".into(),
+                    name: "github".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec![],
+                        env: vec![],
+                    },
+                    secret_values: vec![],
+                },
+            ],
+            ..Default::default()
+        };
+        let built = crate::mcp_overrides::build_claude_mcp_servers_value(&policy)
+            .expect("user server should be included");
+        assert!(built.get("github").is_some());
+        assert!(built.get("local-fs").is_none());
+    }
+
+    /// Verifies `detect_claude_instance_env_auth` inspects env var values for Bedrock/Vertex flags
+    /// and recognizes API-key auth while rejecting falsy flag values.
+    #[test]
+    fn detects_claude_instance_env_auth_for_api_key_bedrock_and_vertex() {
+        use pamu_provider_api::ProviderAuthStatus;
+
+        let auth = |pairs: &[(&str, &str)]| {
+            let env: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect();
+            crate::probe::detect_claude_instance_env_auth(&env)
+        };
+
+        assert!(matches!(
+            auth(&[("ANTHROPIC_API_KEY", "sk-test")]),
+            Some(ProviderAuthStatus::Authenticated { label: Some(label), .. })
+                if label == "Anthropic API Key"
+        ));
+        for truthy in ["1", "true", "YES", " on "] {
+            assert!(
+                matches!(
+                    auth(&[("CLAUDE_CODE_USE_BEDROCK", truthy)]),
+                    Some(ProviderAuthStatus::Authenticated { label: Some(label), .. })
+                        if label == "AWS Bedrock"
+                ),
+                "expected Bedrock auth for {truthy:?}"
+            );
+        }
+        assert!(matches!(
+            auth(&[("CLAUDE_CODE_USE_VERTEX", "on")]),
+            Some(ProviderAuthStatus::Authenticated { label: Some(label), .. })
+                if label == "Google Vertex AI"
+        ));
+        for falsy in ["0", "false", "no", ""] {
+            assert!(
+                auth(&[("CLAUDE_CODE_USE_BEDROCK", falsy)]).is_none(),
+                "expected no auth for {falsy:?}"
+            );
+        }
     }
 }

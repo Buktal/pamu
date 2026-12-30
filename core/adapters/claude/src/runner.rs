@@ -2,8 +2,10 @@
 
 use std::{
     fs::File,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::{Mutex as StdMutex, OnceLock},
+    time::{Duration, SystemTime},
 };
 
 use tokio::{
@@ -43,6 +45,7 @@ pub(crate) async fn connect_bridge(
         .arg(paths.claude)
         .current_dir(context.workspace);
     env::apply_claude_env(&mut command, &context.launch);
+    prepend_node_dir_to_path(&mut command, &paths.node, &context.launch);
     if let Some(ref guard) = trust_guard {
         command.env(
             mcp_overrides::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV,
@@ -78,6 +81,12 @@ pub(crate) async fn connect_bridge(
     Ok(session)
 }
 
+/// Maximum entries retained in the process-wide verified Node.js version cache.
+pub(crate) const MAX_NODE_VERSION_CACHE_ENTRIES: usize = 16;
+
+/// Bounded catalog probe timeout kept above the bridge's internal 20 s timeout.
+const CLAUDE_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
+
 /// Runs the Claude SDK bridge in standalone `--catalog` mode to discover models and slash commands on demand.
 pub(crate) async fn run_catalog_probe(
     bridge: &Path,
@@ -90,7 +99,7 @@ pub(crate) async fn run_catalog_probe(
     let parsed = sessions::run_bridge_json_command_with_timeout(
         command,
         None,
-        Duration::from_secs(15),
+        CLAUDE_CATALOG_PROBE_TIMEOUT,
         "Claude model catalog lookup timed out",
         &launch.runtime.secret_values,
     )
@@ -134,24 +143,152 @@ pub(crate) fn is_supported_node_version(version: &str) -> bool {
     process::is_semver_at_least(version, major, minor, patch)
 }
 
-/// Resolves system Node.js and verifies it meets the Node 18.14+ minimum required by the Claude Agent SDK.
-pub(crate) async fn resolve_node_runtime() -> Result<(PathBuf, String), CliProbeError> {
-    let node = process::resolve_executable("node", None, process::native_entry)?;
-    let version = process::read_version(process::command(&node), "Node.js").await?;
+pub(crate) type NodeVersionCacheKey = (PathBuf, u64, Option<SystemTime>);
+
+/// Creates a bounded LRU cache retaining verified Node.js version checks.
+pub(crate) fn new_node_version_cache() -> lru::LruCache<NodeVersionCacheKey, String> {
+    lru::LruCache::new(
+        NonZeroUsize::new(MAX_NODE_VERSION_CACHE_ENTRIES).expect("non-zero node version cache cap"),
+    )
+}
+
+/// Inserts a verified Node.js version entry into the bounded LRU cache.
+pub(crate) fn insert_node_version_cache_entry(
+    cache: &mut lru::LruCache<NodeVersionCacheKey, String>,
+    key: NodeVersionCacheKey,
+    version: String,
+) {
+    cache.put(key, version);
+}
+
+/// Returns the bounded process-wide cache of verified Node.js versions keyed by file metadata.
+fn node_version_cache() -> &'static StdMutex<lru::LruCache<NodeVersionCacheKey, String>> {
+    static CACHE: OnceLock<StdMutex<lru::LruCache<NodeVersionCacheKey, String>>> = OnceLock::new();
+    CACHE.get_or_init(|| StdMutex::new(new_node_version_cache()))
+}
+
+/// Prepends the verified Node.js directory onto child `PATH` so SDK `executable: "node"` uses it.
+pub(crate) fn prepend_node_dir_to_path(
+    command: &mut tokio::process::Command,
+    node_path: &Path,
+    launch: &ResolvedProviderLaunch,
+) {
+    let Some(node_dir) = node_path.parent() else {
+        return;
+    };
+    let base_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let mut dirs = vec![node_dir.to_path_buf()];
+    dirs.extend(std::env::split_paths(&base_path).filter(|dir| dir != node_dir));
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        command.env("PATH", joined);
+    }
+}
+
+/// Structured failure returned while resolving or verifying the system Node.js runtime.
+pub(crate) enum NodeRuntimeError {
+    Missing(CliProbeError),
+    TooOld { message: String },
+    ProbeFailed(CliProbeError),
+}
+
+impl NodeRuntimeError {
+    /// Returns the human-readable diagnostic summary for this failure.
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Missing(err) | Self::ProbeFailed(err) => &err.message,
+            Self::TooOld { message } => message,
+        }
+    }
+
+    /// Converts into a generic `CliProbeError` for session launch paths.
+    pub(crate) fn into_probe_error(self) -> CliProbeError {
+        match self {
+            Self::Missing(err) | Self::ProbeFailed(err) => err,
+            Self::TooOld { message } => CliProbeError::other(message),
+        }
+    }
+}
+
+/// Structured failure returned while verifying the bundled Claude SDK bridge file.
+pub(crate) enum BridgeFileError {
+    Missing(String),
+    Unreadable(String),
+}
+
+impl BridgeFileError {
+    /// Returns the human-readable diagnostic summary for this failure.
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Missing(msg) | Self::Unreadable(msg) => msg,
+        }
+    }
+}
+
+/// Resolves Node.js using an optional instance `PATH` override and caches verified versions by
+/// `(canonical_path, size, modified_time)`.
+pub(crate) async fn resolve_node_runtime_for_launch(
+    launch: &ResolvedProviderLaunch,
+) -> Result<(PathBuf, String), NodeRuntimeError> {
+    let custom_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let node = match custom_path {
+        Some(path_env) => {
+            process::resolve_command_for_spawn("node", Some(path_env)).ok_or_else(|| {
+                NodeRuntimeError::Missing(CliProbeError {
+                    kind: pamu_provider_api::ProviderUnavailableKind::NotOnPath,
+                    message: "Node.js runtime (`node`) not found on PATH".into(),
+                })
+            })?
+        }
+        None => process::resolve_executable("node", None, process::native_entry)
+            .map_err(|err| NodeRuntimeError::Missing(CliProbeError::from(err)))?,
+    };
+    let canonical = dunce::canonicalize(&node).unwrap_or_else(|_| node.clone());
+    let cache_key = std::fs::metadata(&canonical)
+        .ok()
+        .map(|meta| (canonical.clone(), meta.len(), meta.modified().ok()));
+    if let Some(ref key) = cache_key
+        && let Some(cached) = node_version_cache()
+            .lock()
+            .expect("node version cache poisoned")
+            .get(key)
+            .cloned()
+    {
+        return Ok((node, cached));
+    }
+    let version = process::read_version(process::probe_command(&node), "Node.js")
+        .await
+        .map_err(|err| NodeRuntimeError::ProbeFailed(CliProbeError::from(err)))?;
     if !is_supported_node_version(&version) {
-        return Err(CliProbeError::other(format!(
-            "Claude SDK requires Node.js 18.14 or newer (found {version})"
-        )));
+        return Err(NodeRuntimeError::TooOld {
+            message: format!("Claude SDK requires Node.js 18.14 or newer (found {version})"),
+        });
+    }
+    if let Some(key) = cache_key {
+        let mut guard = node_version_cache()
+            .lock()
+            .expect("node version cache poisoned");
+        insert_node_version_cache_entry(&mut guard, key, version.clone());
     }
     Ok((node, version))
 }
 
 /// Verifies the bundled Claude SDK bridge file exists and can be opened for reading.
-pub(crate) fn check_bridge_file(bridge: &Path) -> Result<(), String> {
+pub(crate) fn check_bridge_file(bridge: &Path) -> Result<(), BridgeFileError> {
     if !bridge.is_file() {
-        return Err("Claude SDK bridge file is missing".into());
+        return Err(BridgeFileError::Missing(
+            "Claude SDK bridge file is missing".into(),
+        ));
     }
-    File::open(bridge).map_err(|_| "Could not read Claude SDK bridge file".to_string())?;
+    File::open(bridge)
+        .map_err(|_| BridgeFileError::Unreadable("Could not read Claude SDK bridge file".into()))?;
     Ok(())
 }
 
@@ -161,8 +298,11 @@ pub(crate) async fn locate(
     launch: &ResolvedProviderLaunch,
 ) -> Result<Paths, ProviderError> {
     let claude = resolve_claude_binary(launch)?;
-    let (node, _node_version) = resolve_node_runtime().await?;
-    check_bridge_file(bridge).map_err(ProviderError::ExecutableNotFound)?;
+    let (node, _node_version) = resolve_node_runtime_for_launch(launch)
+        .await
+        .map_err(NodeRuntimeError::into_probe_error)?;
+    check_bridge_file(bridge)
+        .map_err(|err| ProviderError::ExecutableNotFound(err.message().to_string()))?;
     Ok(Paths { claude, node })
 }
 

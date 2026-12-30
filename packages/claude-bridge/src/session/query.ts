@@ -3,13 +3,16 @@ import { PassThrough } from "node:stream";
 import {
   type SDKMessage,
   type SDKUserMessage,
+  type PermissionMode as SdkPermissionMode,
   query as sdkQuery,
 } from "@anthropic-ai/claude-agent-sdk";
 import { INLINE_CODE_COMMENT_INSTRUCTIONS } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
 import {
+  buildClaudePolicyKeys,
   type ClaudeQueryPolicy,
   resolveBridgeRestrictedSettingsPath,
+  sdkPermissionModeToPamuMode,
 } from "@/policy";
 import {
   collectCatalogFromQuery,
@@ -39,6 +42,10 @@ import type { BridgeSessionState, ClaudeQueryLike } from "./context";
 export type QueryRun = {
   policyKey: string;
   basePolicyKey: string;
+  sdkPermissionMode: SdkPermissionMode;
+  readOnly: boolean;
+  allowDangerouslySkipPermissions: boolean;
+  effort: ClaudeQueryPolicy["effort"];
   modelId: string | undefined;
   boundTurnId: string | undefined;
   catalogSynced: boolean;
@@ -161,6 +168,39 @@ function consumeMessage(
       turnId: turn.id,
       nativeSessionId: message.session_id,
     });
+    const initMode = (message as { permissionMode?: SdkPermissionMode })
+      .permissionMode;
+    if (
+      initMode &&
+      ctx.activePermissionMode === "full_access" &&
+      initMode !== "bypassPermissions"
+    ) {
+      const effectiveMode = sdkPermissionModeToPamuMode(initMode);
+      const readOnly = effectiveMode === "read_only";
+      const { baseKey, key } = buildClaudePolicyKeys({
+        mode: effectiveMode,
+        sdkPermissionMode: initMode,
+        readOnly,
+        allowDangerouslySkipPermissions: false,
+        effort: run.effort,
+        modelId: run.modelId,
+      });
+      ctx.activePermissionMode = effectiveMode;
+      run.sdkPermissionMode = initMode;
+      run.readOnly = readOnly;
+      run.allowDangerouslySkipPermissions = false;
+      run.basePolicyKey = baseKey;
+      run.policyKey = key;
+      ctx.emit({
+        type: "notice",
+        turnId: turn.id,
+        notice: {
+          kind: "permission_downgraded",
+          requestedMode: "full_access",
+          effectiveMode,
+        },
+      });
+    }
     syncCatalogForQuery(ctx, run);
     ctx.markStarted(turn);
     return;
@@ -260,17 +300,34 @@ async function consume(ctx: BridgeSessionState, run: QueryRun) {
   }
 }
 
-// Reconciles an idle query against `policy` (hot-switching model when possible, else closing for reopen).
+// Reconciles an idle query against `policy`, hot-switching model and compatible permission modes
+// before falling back to closing and resuming.
 export async function reconcileIdleQueryForPolicy(
   ctx: BridgeSessionState,
   policy: ClaudeQueryPolicy,
 ): Promise<void> {
   const idle = ctx.current;
   if (!idle || idle.policyKey === policy.key) return;
-  if (idle.basePolicyKey === policy.baseKey) {
+  const canHotSwitchMode =
+    idle.readOnly === policy.readOnly &&
+    idle.effort === policy.effort &&
+    (policy.sdkPermissionMode !== "bypassPermissions" ||
+      idle.allowDangerouslySkipPermissions);
+  if (idle.basePolicyKey === policy.baseKey || canHotSwitchMode) {
     try {
-      await idle.handle.setModel(policy.modelId);
-      idle.modelId = policy.modelId;
+      if (idle.sdkPermissionMode !== policy.sdkPermissionMode) {
+        if (typeof idle.handle.setPermissionMode !== "function") {
+          await closeIdleQuery(ctx, idle);
+          return;
+        }
+        await idle.handle.setPermissionMode(policy.sdkPermissionMode);
+        idle.sdkPermissionMode = policy.sdkPermissionMode;
+        idle.basePolicyKey = policy.baseKey;
+      }
+      if (idle.modelId !== policy.modelId) {
+        await idle.handle.setModel(policy.modelId);
+        idle.modelId = policy.modelId;
+      }
       idle.policyKey = policy.key;
       return;
     } catch {
@@ -295,7 +352,6 @@ export function openQuery(
   const childEnv: Record<string, string | undefined> = {
     ...ctx.env,
     DISABLE_AUTOUPDATER: "1",
-    MISE_OFFLINE: "1",
   };
   delete childEnv.PAMU_CLAUDE_MCP_SERVERS_JSON;
   const resolvedExecutable = requireClaudeExecutable(ctx.executable);
@@ -334,6 +390,10 @@ export function openQuery(
   const run: QueryRun = {
     policyKey: policy.key,
     basePolicyKey: policy.baseKey,
+    sdkPermissionMode: policy.sdkPermissionMode,
+    readOnly: policy.readOnly,
+    allowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
+    effort: policy.effort,
     modelId: policy.modelId,
     boundTurnId: undefined,
     catalogSynced: false,

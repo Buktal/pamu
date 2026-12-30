@@ -16,8 +16,9 @@ import { type BridgeEvent, MAX_PENDING_INTERACTION_REQUESTS } from "@/state";
 import type { ClaudeSubagentTracker } from "@/subagents";
 import type { Turn } from "./turns";
 
-// The approval option ID builds the request and validates the reply; one shared constant keeps the two literals from drifting.
+// Approval option IDs shared between outgoing requests and reply validation.
 const ALLOW_OPTION_ID = "allow";
+const ALLOW_SESSION_OPTION_ID = "allow_session";
 
 /** Instance-scoped runtime surface required by the SDK `canUseTool` hook. */
 export interface InteractionHostContext {
@@ -136,7 +137,18 @@ function mapQuestionReply(
 
 // Builds an instance-scoped SDK `canUseTool` permission hook enforcing read-only mode and request caps.
 export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
-  return async (tool, input, { signal, agentID, blockedPath }) => {
+  return async (
+    tool,
+    input,
+    {
+      signal,
+      agentID,
+      blockedPath,
+      suggestions,
+      suppressAlwaysAllowRule,
+      autoModeUnchecked,
+    },
+  ) => {
     const turn = ctx.active;
     if (!turn || turn.stopping || ctx.closing) return denied();
     if (ctx.requests.size >= MAX_PENDING_INTERACTION_REQUESTS) {
@@ -188,6 +200,25 @@ export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
       }
     }
 
+    const canAllowSession =
+      Array.isArray(suggestions) &&
+      suggestions.length > 0 &&
+      !suppressAlwaysAllowRule &&
+      !autoModeUnchecked;
+    const options = [
+      { id: ALLOW_OPTION_ID, label: "允许一次", description: null },
+      ...(canAllowSession
+        ? [
+            {
+              id: ALLOW_SESSION_OPTION_ID,
+              label: "本会话允许",
+              description: null,
+            },
+          ]
+        : []),
+      { id: "deny", label: "拒绝", description: null },
+    ];
+
     let reply: InteractionReply;
     try {
       reply = await collectReply(
@@ -198,10 +229,7 @@ export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
           kind: "approval",
           title: tool,
           detail: JSON.stringify(input, null, 2),
-          options: [
-            { id: ALLOW_OPTION_ID, label: "允许一次", description: null },
-            { id: "deny", label: "拒绝", description: null },
-          ],
+          options,
           ...(subagentOrigin ? { subagentOrigin } : {}),
         },
         signal,
@@ -209,12 +237,17 @@ export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
     } finally {
       ctx.subagents.endInteraction(turn, id);
     }
-    if (
-      reply.type !== "choose" ||
-      reply.optionId !== ALLOW_OPTION_ID ||
-      turn.stopping ||
-      ctx.closing
-    ) {
+    if (turn.stopping || ctx.closing || reply.type !== "choose") {
+      return denied();
+    }
+    if (reply.optionId === ALLOW_SESSION_OPTION_ID && canAllowSession) {
+      return {
+        behavior: "allow",
+        updatedInput: input,
+        updatedPermissions: suggestions,
+      };
+    }
+    if (reply.optionId !== ALLOW_OPTION_ID) {
       return denied();
     }
     return { behavior: "allow", updatedInput: input };
