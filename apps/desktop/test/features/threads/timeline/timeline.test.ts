@@ -36,6 +36,7 @@ import {
   MAX_ROW_HEIGHT_CACHE_ENTRIES,
   TimelineRowHeightCache,
 } from "@/features/threads/timeline/timelineRowHeightCache";
+import { findActiveNavIndexInViewport } from "@/features/threads/timeline/useTimelineViewport";
 import { toolDisclosureKey } from "@/features/threads/turn/turnWorkModel";
 
 // Builds a Turn fixture for timeline and search tests.
@@ -878,5 +879,256 @@ describe("history pagination scroll compensation and Mod+F scope notice", () => 
     expect(events).toEqual(["measure:cached=342", "resize:2:342"]);
     expect(resized).toEqual([{ index: 2, size: 342 }]);
     expect(localCache.get("row-remeasure-test")).toBe(342);
+  });
+});
+
+// Builds a minimal row element stub for findActiveNavIndexInViewport tests.
+function makeRowStub(
+  rowKey: string | null,
+  top: number,
+  onRectRead?: () => void,
+) {
+  return {
+    getAttribute: (name: string) => (name === "data-row-key" ? rowKey : null),
+    getBoundingClientRect: () => {
+      onRectRead?.();
+      return { top };
+    },
+  };
+}
+
+// Builds a minimal container stub exposing direct child row elements.
+function makeContainerStub(
+  children: ReturnType<typeof makeRowStub>[],
+  options?: {
+    top?: number;
+    onQuerySelector?: () => void;
+    onRectRead?: () => void;
+  },
+): HTMLElement {
+  return {
+    children,
+    getBoundingClientRect: () => {
+      options?.onRectRead?.();
+      return { top: options?.top ?? 0 };
+    },
+    querySelector: () => {
+      options?.onQuerySelector?.();
+      return null;
+    },
+  } as unknown as HTMLElement;
+}
+
+describe("findActiveNavIndexInViewport", () => {
+  test("resolves active index across frozen-only rows when liveTailContainer is null", () => {
+    const scrollContainer = makeContainerStub([], { top: 0 });
+    const frozenContainer = makeContainerStub([
+      makeRowStub("turn-0", -120),
+      makeRowStub("turn-1", 40),
+      makeRowStub("turn-2", 220),
+    ]);
+    const navMap = new Map([
+      ["turn-0", 0],
+      ["turn-1", 1],
+      ["turn-2", 2],
+    ]);
+
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        frozenContainer,
+        null,
+        navMap,
+      ),
+    ).toBe(1);
+  });
+
+  test("resolves active index across live-tail-only rows when frozenContainer is null", () => {
+    const scrollContainer = makeContainerStub([], { top: 20 });
+    // containerTop = 20 + 96 = 116
+    const liveTailContainer = makeContainerStub([
+      makeRowStub("turn-0", -10),
+      makeRowStub("turn-1", 116),
+      makeRowStub("turn-2", 180),
+    ]);
+    const navMap = new Map([
+      ["turn-0", 0],
+      ["turn-1", 1],
+      ["turn-2", 2],
+    ]);
+
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        null,
+        liveTailContainer,
+        navMap,
+      ),
+    ).toBe(1);
+  });
+
+  test("resolves active index across mixed frozen and live-tail rows", () => {
+    const scrollContainer = makeContainerStub([], { top: 0 });
+    const frozenContainer = makeContainerStub([
+      makeRowStub("turn-0", -300),
+      makeRowStub("turn-1", -40),
+    ]);
+    const liveTailContainer = makeContainerStub([
+      makeRowStub("turn-2", 80),
+      makeRowStub("turn-3", 260),
+    ]);
+    const navMap = new Map([
+      ["turn-0", 0],
+      ["turn-1", 1],
+      ["turn-2", 2],
+      ["turn-3", 3],
+    ]);
+
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        frozenContainer,
+        liveTailContainer,
+        navMap,
+      ),
+    ).toBe(2);
+
+    // When all frozen rows are above containerTop and the first live-tail row is below it, keep the last frozen nav index.
+    const lowerLiveTail = makeContainerStub([makeRowStub("turn-2", 200)]);
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        frozenContainer,
+        lowerLiveTail,
+        navMap,
+      ),
+    ).toBe(1);
+  });
+
+  test("skips non-user rows absent from navIndexByRowKey without calling getBoundingClientRect", () => {
+    let skippedRectReads = 0;
+    const scrollContainer = makeContainerStub([], { top: 0 });
+    const frozenContainer = makeContainerStub([
+      makeRowStub("system-row-0", -200, () => {
+        skippedRectReads += 1;
+      }),
+      makeRowStub(null, -150, () => {
+        skippedRectReads += 1;
+      }),
+      makeRowStub("turn-0", 20),
+      makeRowStub("hidden-user-row", 60, () => {
+        skippedRectReads += 1;
+      }),
+      makeRowStub("turn-1", 200),
+    ]);
+    const navMap = new Map([
+      ["turn-0", 0],
+      ["turn-1", 1],
+    ]);
+
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        frozenContainer,
+        null,
+        navMap,
+      ),
+    ).toBe(0);
+    expect(skippedRectReads).toBe(0);
+  });
+
+  test("returns first mounted nav row index immediately when it is below containerTop", () => {
+    let secondRowRectReads = 0;
+    const scrollContainer = makeContainerStub([], { top: 0 });
+    const frozenContainer = makeContainerStub([
+      makeRowStub("turn-10", 140),
+      makeRowStub("turn-11", 320, () => {
+        secondRowRectReads += 1;
+      }),
+    ]);
+    const navMap = new Map([
+      ["turn-10", 10],
+      ["turn-11", 11],
+    ]);
+
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        frozenContainer,
+        null,
+        navMap,
+      ),
+    ).toBe(10);
+    expect(secondRowRectReads).toBe(0);
+  });
+
+  test("returns -1 for null containers, empty containers, or empty nav map", () => {
+    const scrollContainer = makeContainerStub([], { top: 0 });
+    const emptyContainer = makeContainerStub([]);
+    const navMap = new Map([["turn-0", 0]]);
+
+    expect(
+      findActiveNavIndexInViewport(scrollContainer, null, null, navMap),
+    ).toBe(-1);
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        emptyContainer,
+        emptyContainer,
+        navMap,
+      ),
+    ).toBe(-1);
+    expect(
+      findActiveNavIndexInViewport(
+        scrollContainer,
+        makeContainerStub([makeRowStub("turn-0", 10)]),
+        null,
+        new Map(),
+      ),
+    ).toBe(-1);
+  });
+
+  test("scans only mounted rows with zero querySelector calls and early exit on 500 navItems", () => {
+    let querySelectorCalls = 0;
+    let rowRectReads = 0;
+    const navMap = new Map<string, number>();
+    for (let i = 0; i < 500; i += 1) {
+      navMap.set(`turn-${i}`, i);
+    }
+
+    // Mount 15 rows (240..254): first 5 (240..244) are <= containerTop (96), row 245 is > 96.
+    const mountedRows = Array.from({ length: 15 }, (_, offset) =>
+      makeRowStub(`turn-${240 + offset}`, (offset - 4) * 120, () => {
+        rowRectReads += 1;
+      }),
+    );
+    const scrollContainer = makeContainerStub([], {
+      top: 0,
+      onQuerySelector: () => {
+        querySelectorCalls += 1;
+      },
+    });
+    const frozenContainer = makeContainerStub(mountedRows.slice(0, 12), {
+      onQuerySelector: () => {
+        querySelectorCalls += 1;
+      },
+    });
+    const liveTailContainer = makeContainerStub(mountedRows.slice(12), {
+      onQuerySelector: () => {
+        querySelectorCalls += 1;
+      },
+    });
+
+    const activeIndex = findActiveNavIndexInViewport(
+      scrollContainer,
+      frozenContainer,
+      liveTailContainer,
+      navMap,
+    );
+
+    expect(activeIndex).toBe(244);
+    expect(querySelectorCalls).toBe(0);
+    // Stops immediately after reading row 245 (6th mounted row: 5 above/at containerTop + 1 below).
+    expect(rowRectReads).toBe(6);
   });
 });
