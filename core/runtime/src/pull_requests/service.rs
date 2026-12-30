@@ -31,8 +31,10 @@ use super::{
     types::{
         BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
         CreatePullRequestRequest, CreatePullRequestResult, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
-        PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
-        PullRequestSnapshot, PullRequestUnavailableReason, ThreadPullRequestLink,
+        PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestLinkSource,
+        PullRequestLinkedThread, PullRequestLinkedThreadsRequest, PullRequestReviewThreadsRequest,
+        PullRequestReviewThreadsResult, PullRequestSnapshot, PullRequestUnavailableReason,
+        ThreadPullRequestLink,
     },
 };
 
@@ -443,6 +445,41 @@ impl PullRequestService {
                 request.pr_number,
             )
             .await
+    }
+
+    /// Fetches unresolved inline review threads for a pull request on demand via the active provider.
+    pub async fn list_pull_request_review_threads(
+        &self,
+        request: PullRequestReviewThreadsRequest,
+    ) -> Result<PullRequestReviewThreadsResult, RuntimeError> {
+        let host = request.host.trim();
+        let repository_key = request.repository_key.trim();
+        if host.is_empty() || repository_key.is_empty() || request.pr_number == 0 {
+            return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                "Invalid pull request review threads request".into(),
+            )));
+        }
+        self.inner
+            .provider
+            .list_review_threads(host, repository_key, request.pr_number)
+            .await
+    }
+
+    /// Fetches a bounded tail log excerpt for a failing CI check on demand via the active provider.
+    pub async fn get_pull_request_check_log(
+        &self,
+        request: PullRequestCheckLogRequest,
+    ) -> Result<PullRequestCheckLogResult, RuntimeError> {
+        if request.host.trim().is_empty()
+            || request.repository_key.trim().is_empty()
+            || request.pr_number == 0
+            || request.check_name.trim().is_empty()
+        {
+            return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                "Invalid pull request check log request".into(),
+            )));
+        }
+        self.inner.provider.get_check_log(request).await
     }
 
     /// Attempts to satisfy a branch status request from fresh cache or active failure backoff.

@@ -5,6 +5,7 @@
 pub mod cache;
 pub mod checks;
 pub mod github_cli;
+pub mod github_feedback;
 pub mod github_pr_parse;
 pub mod github_provider;
 mod prepare;
@@ -47,10 +48,14 @@ pub use service::{PullRequestClock, PullRequestService};
 pub use types::{
     BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
     CreatePullRequestRequest, CreatePullRequestResult, GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS,
-    PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PreparePullRequestRequest, PreparePullRequestResult,
-    PullRequestCheck, PullRequestCheckGroup, PullRequestCheckStatus, PullRequestChecksState,
-    PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
-    PullRequestMergeability, PullRequestReviewDecision, PullRequestReviewer,
-    PullRequestReviewerState, PullRequestSnapshot, PullRequestState, PullRequestTargetRemote,
-    PullRequestUnavailableReason, ThreadPullRequestLink,
+    PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES,
+    PR_REVIEW_COMMENTS_PER_THREAD_MAX, PR_REVIEW_THREADS_MAX_ITEMS, PreparePullRequestRequest,
+    PreparePullRequestResult, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogRequest,
+    PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason, PullRequestCheckStatus,
+    PullRequestChecksState, PullRequestLinkSource, PullRequestLinkedThread,
+    PullRequestLinkedThreadsRequest, PullRequestMergeability, PullRequestReviewComment,
+    PullRequestReviewDecision, PullRequestReviewThread, PullRequestReviewThreadsRequest,
+    PullRequestReviewThreadsResult, PullRequestReviewer, PullRequestReviewerState,
+    PullRequestSnapshot, PullRequestState, PullRequestTargetRemote, PullRequestUnavailableReason,
+    ThreadPullRequestLink,
 };

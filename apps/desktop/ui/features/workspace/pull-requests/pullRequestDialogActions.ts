@@ -458,6 +458,7 @@ export function createPullRequestDialogActions(
       if (open) {
         void ctx.get().refreshBranchStatus({ forceRefresh: false });
         void ctx.get().loadLinkedThreads();
+        void ctx.get().loadReviewThreads();
       }
     },
 
@@ -476,6 +477,7 @@ export function createPullRequestDialogActions(
       }
       void ctx.get().refreshBranchStatus({ forceRefresh: false });
       void ctx.get().loadLinkedThreads();
+      void ctx.get().loadReviewThreads();
     },
 
     // Updates the target base branch input and clears stale submission errors.

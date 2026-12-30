@@ -50,6 +50,7 @@ import {
   getCheckpointDiff,
   getGitDiff,
   getGitStatus,
+  getPullRequestCheckLog,
   getThreadDraft,
   getThreadHistoryAroundTurn,
   getThreadTrace,
@@ -61,6 +62,7 @@ import {
   listNativeSessions,
   listProviderCatalog,
   listPullRequestLinkedThreads,
+  listPullRequestReviewThreads,
   listSideChats,
   listTerminals,
   listWorkspaceDirectory,
@@ -367,6 +369,18 @@ describe("generated IPC bindings dispatch coverage", () => {
       repositoryKey: "org/repo",
       prNumber: 1,
     });
+    await listPullRequestReviewThreads({
+      host: "github.com",
+      repositoryKey: "org/repo",
+      prNumber: 1,
+    });
+    await getPullRequestCheckLog({
+      host: "github.com",
+      repositoryKey: "org/repo",
+      prNumber: 1,
+      checkName: "CI",
+      detailsUrl: "https://github.com/org/repo/actions/runs/100/job/200",
+    });
 
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_workspaces",
@@ -398,6 +412,8 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_pr_prepare_create",
       "agent_pr_create",
       "agent_pr_list_linked_threads",
+      "agent_pr_list_review_threads",
+      "agent_pr_get_check_log",
     ]);
   });
 

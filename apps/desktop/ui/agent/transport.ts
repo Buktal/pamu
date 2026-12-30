@@ -98,8 +98,12 @@ import type {
   ProviderSwitchPreview,
   ProviderSwitchPreviewRequest,
   PruneManagedWorktreesResult,
+  PullRequestCheckLogRequest,
+  PullRequestCheckLogResult,
   PullRequestLinkedThread,
   PullRequestLinkedThreadsRequest,
+  PullRequestReviewThreadsRequest,
+  PullRequestReviewThreadsResult,
   RebuildThreadWorktreeResult,
   RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
@@ -451,6 +455,12 @@ export interface AgentTransport {
   listPullRequestLinkedThreads(
     request: PullRequestLinkedThreadsRequest,
   ): Promise<PullRequestLinkedThread[]>;
+  listPullRequestReviewThreads(
+    request: PullRequestReviewThreadsRequest,
+  ): Promise<PullRequestReviewThreadsResult>;
+  getPullRequestCheckLog(
+    request: PullRequestCheckLogRequest,
+  ): Promise<PullRequestCheckLogResult>;
   listManagedWorktrees(
     workspaceId: string,
     options?: {

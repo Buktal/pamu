@@ -344,6 +344,12 @@ export const commands = {
 	/** Lists all non-deleted local threads linked to the specified pull request for one-click navigation. */
 	agentPrListLinkedThreads: (request: PullRequestLinkedThreadsRequest, options?: InvokeOptions) =>
 		typedError<PullRequestLinkedThread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_linked_threads", { request }, options)),
+	/** Fetches unresolved inline review comment threads for a pull request on demand. */
+	agentPrListReviewThreads: (request: PullRequestReviewThreadsRequest, options?: InvokeOptions) =>
+		typedError<PullRequestReviewThreadsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_review_threads", { request }, options)),
+	/** Fetches a bounded tail log excerpt for a failing CI check on demand. */
+	agentPrGetCheckLog: (request: PullRequestCheckLogRequest, options?: InvokeOptions) =>
+		typedError<PullRequestCheckLogResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_check_log", { request }, options)),
 	/**
 	 * Lists all Pamu-managed worktrees for `workspace_id` in two phases: returns fast metadata immediately
 	 * and streams bounded-parallel dirty/submodule probe updates keyed by `request_seq` over `on_probe`.
@@ -2640,6 +2646,32 @@ export type PullRequestCheck = {
 /**  Visual priority group for sorting and displaying CI checks in the PR review popover. */
 export type PullRequestCheckGroup = "attention" | "running" | "completed";
 
+/**  Request payload for on-demand fetching of a failing GitHub Actions check log excerpt. */
+export type PullRequestCheckLogRequest = {
+	host: string,
+	repositoryKey: string,
+	prNumber: number,
+	checkName: string,
+	workflowName?: string | null,
+	detailsUrl?: string | null,
+};
+
+/**  Bounded tail log excerpt (or graceful unavailable notice) for one failing CI check. */
+export type PullRequestCheckLogResult = {
+	available: boolean,
+	unavailableReason: PullRequestCheckLogUnavailableReason | null,
+	message: string | null,
+	runId: number | null,
+	jobId: number | null,
+	excerpt: string | null,
+	truncated: boolean,
+	totalLines: number,
+	fetchedAt: number,
+};
+
+/**  Structured reason explaining why in-app CI failure logs could not be fetched for a check. */
+export type PullRequestCheckLogUnavailableReason = "non_github_actions" | "logs_expired" | "logs_unavailable";
+
 /**  Normalized execution/conclusion status for one CI check run or commit status context. */
 export type PullRequestCheckStatus = "success" | "failure" | "cancelled" | "timed_out" | "action_required" | "pending" | "in_progress" | "queued" | "neutral" | "skipped";
 
@@ -2676,8 +2708,44 @@ export type PullRequestLinkedThreadsRequest = {
 /**  Mergeability status reported by the hosting platform for a pull request. */
 export type PullRequestMergeability = "mergeable" | "conflicting" | "unknown";
 
+/**  One inline review comment inside a pull-request review thread. */
+export type PullRequestReviewComment = {
+	id: string,
+	authorLogin: string,
+	authorName: string | null,
+	body: string,
+	createdAt: string | null,
+	url: string | null,
+};
+
 /**  Aggregate review verdict reported for a pull request. */
 export type PullRequestReviewDecision = "approved" | "changes_requested" | "review_required" | "none";
+
+/**  One inline pull-request review thread anchored to a file path and optional line number. */
+export type PullRequestReviewThread = {
+	id: string,
+	path: string,
+	line: number | null,
+	originalLine: number | null,
+	isResolved: boolean,
+	isOutdated: boolean,
+	comments: PullRequestReviewComment[],
+};
+
+/**  Request payload for on-demand fetching of unresolved pull-request review threads. */
+export type PullRequestReviewThreadsRequest = {
+	host: string,
+	repositoryKey: string,
+	prNumber: number,
+};
+
+/**  Bounded unresolved review threads returned for one pull request. */
+export type PullRequestReviewThreadsResult = {
+	threads: PullRequestReviewThread[],
+	totalUnresolvedCount: number,
+	truncated: boolean,
+	fetchedAt: number,
+};
 
 /**  Latest review verdict submitted by one reviewer on a pull request. */
 export type PullRequestReviewer = {

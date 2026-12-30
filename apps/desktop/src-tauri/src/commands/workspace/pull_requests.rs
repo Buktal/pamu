@@ -4,7 +4,9 @@
 use pamu_agent_runtime::pull_requests::{
     BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestRequest,
     CreatePullRequestResult, PreparePullRequestRequest, PreparePullRequestResult,
-    PullRequestLinkedThread, PullRequestLinkedThreadsRequest, ThreadPullRequestLink,
+    PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestLinkedThread,
+    PullRequestLinkedThreadsRequest, PullRequestReviewThreadsRequest,
+    PullRequestReviewThreadsResult, ThreadPullRequestLink,
 };
 use tauri::State;
 use uuid::Uuid;
@@ -78,6 +80,34 @@ pub async fn agent_pr_list_linked_threads(
     host.require_services()?
         .pull_requests
         .list_pull_request_linked_threads(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Fetches unresolved inline review comment threads for a pull request on demand.
+#[tauri::command]
+pub async fn agent_pr_list_review_threads(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: PullRequestReviewThreadsRequest,
+) -> HostResult<PullRequestReviewThreadsResult> {
+    host.require_services()?
+        .pull_requests
+        .list_pull_request_review_threads(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Fetches a bounded tail log excerpt for a failing CI check on demand.
+#[tauri::command]
+pub async fn agent_pr_get_check_log(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: PullRequestCheckLogRequest,
+) -> HostResult<PullRequestCheckLogResult> {
+    host.require_services()?
+        .pull_requests
+        .get_pull_request_check_log(request)
         .await
         .map_err(HostCommandError::from)
 }

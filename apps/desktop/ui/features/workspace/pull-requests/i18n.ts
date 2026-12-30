@@ -104,7 +104,33 @@ export const pullRequestsLocale = defineLocaleBundle({
       checksRequiredBadge: "必需",
       sectionReviewTitle: "审查状态",
       sectionReviewersEmpty: "暂无审阅人记录。",
+      sectionReviewThreadsTitle: "未解决审查评论（{{count}}）",
+      reviewThreadsLoading: "正在加载未解决审查评论…",
+      reviewThreadsErrorTitle: "无法加载审查评论",
+      reviewThreadsEmpty: "当前 PR 没有未解决的行内审查评论。",
+      reviewThreadOutdatedBadge: "已过期",
+      reviewThreadsTruncatedNotice: "仅展示前 {{count}} 条未解决评论线程。",
       sectionChecksTitle: "CI 检查",
+      checkLogLoading: "正在加载失败日志节选…",
+      checkLogErrorTitle: "无法加载检查日志",
+      checkLogUnavailableExternal:
+        "外部状态检查暂不支持在应用内查看日志，请点击「详情」在浏览器打开或直接发送给智能体排查。",
+      checkLogUnavailableExpired:
+        "该次运行的 GitHub Actions 日志已过期，请点击「详情」查看或直接发送给智能体排查。",
+      checkLogUnavailableGeneric:
+        "当前无法获取该检查的失败日志，请点击「详情」在浏览器查看。",
+      checkLogTruncatedNotice: "仅展示日志末尾节选（共 {{totalLines}} 行）。",
+      checkLogExpandAria: "展开 {{name}} 失败日志",
+      checkLogCollapseAria: "收起 {{name}} 失败日志",
+      sendToAgentAction: "发给智能体",
+      autoFixAllAction: "一键自动修复",
+      autoFixAllSending: "正在发送…",
+      sendToAgentDisabledNoThread:
+        "请先打开或创建一个对话，再将 PR 反馈发送给智能体。",
+      sendToAgentDisabledBusy:
+        "当前对话正在执行或等待确认，请待其空闲后再发送。",
+      sendToAgentSuccess: "已将 PR 反馈发送至当前对话。",
+      sendToAgentFailed: "无法将 PR 反馈发送至当前对话。",
       sectionLinkedThreadsTitle: "关联对话",
       linkedThreadsLoading: "正在加载关联对话…",
       linkedThreadsErrorTitle: "无法加载关联对话",
@@ -265,7 +291,35 @@ export const pullRequestsLocale = defineLocaleBundle({
       checksRequiredBadge: "Required",
       sectionReviewTitle: "Reviews",
       sectionReviewersEmpty: "No reviewers yet.",
+      sectionReviewThreadsTitle: "Unresolved comments ({{count}})",
+      reviewThreadsLoading: "Loading unresolved review comments…",
+      reviewThreadsErrorTitle: "Unable to load review comments",
+      reviewThreadsEmpty: "No unresolved inline review comments on this PR.",
+      reviewThreadOutdatedBadge: "Outdated",
+      reviewThreadsTruncatedNotice:
+        "Showing the first {{count}} unresolved review threads.",
       sectionChecksTitle: "CI Checks",
+      checkLogLoading: "Loading failure log excerpt…",
+      checkLogErrorTitle: "Unable to load check log",
+      checkLogUnavailableExternal:
+        "In-app failure logs are unavailable for external checks. Use Details to view externally or send check metadata to the agent.",
+      checkLogUnavailableExpired:
+        "GitHub Actions logs for this run have expired. Use Details or send check metadata to the agent.",
+      checkLogUnavailableGeneric:
+        "Failure logs could not be loaded for this check. Use Details to inspect externally.",
+      checkLogTruncatedNotice:
+        "Showing bounded tail excerpt ({{totalLines}} total lines).",
+      checkLogExpandAria: "Expand failure log for {{name}}",
+      checkLogCollapseAria: "Collapse failure log for {{name}}",
+      sendToAgentAction: "Send to agent",
+      autoFixAllAction: "Auto-fix all",
+      autoFixAllSending: "Sending…",
+      sendToAgentDisabledNoThread:
+        "Open or select an active chat thread before sending PR feedback to the agent.",
+      sendToAgentDisabledBusy:
+        "The active chat thread is busy or awaiting approval. Wait until it finishes before sending.",
+      sendToAgentSuccess: "Sent PR feedback to the active chat.",
+      sendToAgentFailed: "Failed to send PR feedback to the active chat.",
       sectionLinkedThreadsTitle: "Linked chats",
       linkedThreadsLoading: "Loading linked chats…",
       linkedThreadsErrorTitle: "Unable to load linked chats",

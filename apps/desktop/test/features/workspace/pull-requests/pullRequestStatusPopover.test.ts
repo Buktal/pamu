@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type {
   PullRequestCheck,
   PullRequestLinkedThread,
+  PullRequestReviewThread,
   PullRequestSnapshot,
   ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -17,10 +18,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  buildAutoFixAllPrompt,
+  buildCheckFailurePrompt,
+  buildPullRequestCheckLogKey,
+  buildReviewThreadPrompt,
+  getPullRequestCheckRowKey,
   isMatchingActiveBranchPullRequest,
   navigateToPullRequestLinkedThread,
+  PR_AGENT_PROMPT_MAX_CHARS,
   PullRequestStatusPopoverBody,
   type PullRequestStatusPopoverBodyProps,
+  resolveAgentDispatchAvailability,
   ThreadPullRequestsPanelBody,
   type ThreadPullRequestsPanelBodyProps,
 } from "@/features/workspace/pull-requests";
@@ -277,6 +285,212 @@ describe("PullRequestStatusPopoverBody", () => {
     expect(nav.activeThreadId).toBe("thread-target-42");
     expect(nav.activeWorkspaceId).toBe("ws-target");
   });
+
+  test("renders unresolved review threads, expandable failure logs, non-Actions degradation, and guarded agent buttons", async () => {
+    const pr = makePr();
+    const failingCheck = pr.checks[0];
+    if (!failingCheck) throw new Error("expected failing check");
+    const expandedKey = getPullRequestCheckRowKey(failingCheck);
+
+    const reviewThreads: PullRequestReviewThread[] = [
+      {
+        id: "PRRT_99",
+        path: "core/runtime/src/lib.rs",
+        line: 88,
+        originalLine: 88,
+        isResolved: false,
+        isOutdated: true,
+        comments: [
+          {
+            id: "PRRC_1",
+            authorLogin: "alice",
+            authorName: "Alice",
+            body: "Avoid unwrap here",
+            url: "https://github.com/Buktal/pamu/pull/114#discussion_r1",
+            createdAt: "2026-12-03T09:55:00Z",
+          },
+        ],
+      },
+    ];
+
+    const html = await renderPopover(
+      "en-US",
+      makeProps({
+        pullRequest: pr,
+        reviewThreads,
+        reviewThreadsTruncated: true,
+        expandedCheckKeys: new Set([expandedKey]),
+        getCheckLogSlice: () => ({
+          loaded: true,
+          loading: false,
+          error: null,
+          result: {
+            available: true,
+            unavailableReason: null,
+            message: null,
+            excerpt: "error[E0382]: borrow of moved value",
+            truncated: true,
+            totalLines: 412,
+            runId: 101,
+            jobId: 202,
+            fetchedAt: 1_700_000_000_000,
+          },
+        }),
+        agentAvailability: resolveAgentDispatchAvailability({
+          activeThreadId: "thread-current",
+          activeThreadBusy: false,
+        }),
+        onToggleCheckLog: NOOP,
+        onSendReviewThreadToAgent: NOOP,
+        onSendCheckToAgent: NOOP,
+        onAutoFixAll: NOOP,
+      }),
+    );
+
+    expect(html).toContain('data-testid="pr-auto-fix-all"');
+    expect(html).toContain('data-testid="pr-review-thread-PRRT_99"');
+    expect(html).toContain("core/runtime/src/lib.rs:88");
+    expect(html).toContain("Avoid unwrap here");
+    expect(html).toContain(i18n.t("pullRequests.reviewThreadOutdatedBadge"));
+    expect(html).toContain('data-testid="pr-review-thread-send-PRRT_99"');
+    expect(html).toContain('data-testid="pr-check-log-excerpt-clippy-lint"');
+    expect(html).toContain("error[E0382]: borrow of moved value");
+    expect(html).toContain("412");
+    expect(html).toContain('data-testid="pr-check-send-clippy-lint"');
+
+    // Non-Actions external check degrades cleanly and busy thread disables agent actions.
+    const degradedHtml = await renderPopover(
+      "en-US",
+      makeProps({
+        pullRequest: pr,
+        reviewThreads,
+        expandedCheckKeys: new Set([expandedKey]),
+        getCheckLogSlice: () => ({
+          loaded: true,
+          loading: false,
+          error: null,
+          result: {
+            available: false,
+            unavailableReason: "non_github_actions",
+            message: "External check",
+            excerpt: null,
+            truncated: false,
+            totalLines: 0,
+            runId: null,
+            jobId: null,
+            fetchedAt: 1_700_000_000_000,
+          },
+        }),
+        agentAvailability: resolveAgentDispatchAvailability({
+          activeThreadId: "thread-current",
+          activeThreadBusy: true,
+        }),
+        onToggleCheckLog: NOOP,
+        onSendReviewThreadToAgent: NOOP,
+        onSendCheckToAgent: NOOP,
+        onAutoFixAll: NOOP,
+      }),
+    );
+
+    expect(degradedHtml).toContain(
+      'data-testid="pr-check-log-unavailable-clippy-lint"',
+    );
+    expect(degradedHtml).toContain(
+      i18n.t("pullRequests.checkLogUnavailableExternal"),
+    );
+    expect(degradedHtml).toContain("disabled");
+  });
+
+  test("assembles bounded structured prompts for review threads, check failures, and Auto-fix all", () => {
+    const pr = makePr();
+    const failingCheck = pr.checks[0];
+    if (!failingCheck) throw new Error("expected failing check");
+    const thread: PullRequestReviewThread = {
+      id: "PRRT_1",
+      path: "src/main.rs",
+      line: 12,
+      originalLine: 12,
+      isResolved: false,
+      isOutdated: false,
+      comments: [
+        {
+          id: "PRRC_1",
+          authorLogin: "bob",
+          authorName: null,
+          body: "Handle error path",
+          url: "https://github.com/Buktal/pamu/pull/114#discussion_r1",
+          createdAt: "2026-12-03T10:00:00Z",
+        },
+      ],
+    };
+
+    const threadPrompt = buildReviewThreadPrompt(pr, thread);
+    expect(threadPrompt).toContain("PR #114");
+    expect(threadPrompt).toContain("src/main.rs:12");
+    expect(threadPrompt).toContain("Handle error path");
+
+    const checkPrompt = buildCheckFailurePrompt(pr, failingCheck, {
+      available: true,
+      unavailableReason: null,
+      message: null,
+      excerpt: "clippy warning: unused variable",
+      truncated: false,
+      totalLines: 1,
+      runId: 101,
+      jobId: null,
+      fetchedAt: 1_700_000_000_000,
+    });
+    expect(checkPrompt).toContain("clippy-lint");
+    expect(checkPrompt).toContain("clippy warning: unused variable");
+
+    const hugeLog = "x".repeat(PR_AGENT_PROMPT_MAX_CHARS + 5_000);
+    const logKey = buildPullRequestCheckLogKey(pr, failingCheck);
+    const autoFixPrompt = buildAutoFixAllPrompt({
+      pr,
+      reviewThreads: [thread],
+      failingChecks: [failingCheck],
+      checkLogsByKey: {
+        [logKey]: {
+          loaded: true,
+          loading: false,
+          error: null,
+          result: {
+            available: true,
+            unavailableReason: null,
+            message: null,
+            excerpt: hugeLog,
+            truncated: true,
+            totalLines: 999,
+            runId: 101,
+            jobId: null,
+            fetchedAt: 1_700_000_000_000,
+          },
+        },
+      },
+    });
+    expect(autoFixPrompt.length).toBeLessThanOrEqual(PR_AGENT_PROMPT_MAX_CHARS);
+    expect(autoFixPrompt).toContain("Failing CI checks (1)");
+    expect(autoFixPrompt).toContain("Unresolved review comments (1)");
+
+    expect(
+      resolveAgentDispatchAvailability({
+        activeThreadId: null,
+        activeThreadBusy: false,
+      }),
+    ).toEqual({
+      disabled: true,
+      reasonKey: "pullRequests.sendToAgentDisabledNoThread",
+    });
+    expect(
+      resolveAgentDispatchAvailability({
+        activeThreadId: "th-1",
+        activeThreadBusy: true,
+      }),
+    ).toEqual({
+      disabled: true,
+      reasonKey: "pullRequests.sendToAgentDisabledBusy",
+    });
+  });
 });
 
 // Renders `ThreadPullRequestsPanelBody` in the requested locale.
@@ -351,6 +565,7 @@ describe("ThreadPullRequestsPanelBody", () => {
       onRefresh: NOOP,
       onOpenExternalUrl: NOOP,
       onInspectActivePullRequest: NOOP,
+      onAutoFixActivePullRequest: NOOP,
     });
 
     expect(html).toContain('data-testid="thread-linked-prs-panel"');
@@ -366,6 +581,8 @@ describe("ThreadPullRequestsPanelBody", () => {
     expect(html).toContain(i18n.t("pullRequests.checksPassing"));
     expect(html).toContain('data-testid="thread-linked-pr-conflict-114"');
     expect(html).not.toContain('data-testid="thread-linked-pr-conflict-98"');
+    expect(html).toContain('data-testid="thread-linked-pr-autofix-114"');
+    expect(html).not.toContain('data-testid="thread-linked-pr-autofix-98"');
     expect(html).toContain('data-testid="thread-linked-pr-inspect-114"');
     expect(html).not.toContain('data-testid="thread-linked-pr-inspect-98"');
     expect(html).toContain('data-testid="thread-linked-pr-open-114"');

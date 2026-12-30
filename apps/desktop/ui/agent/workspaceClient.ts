@@ -331,6 +331,17 @@ export const listPullRequestLinkedThreads = bindCommand(
     unwrapCommand(() => ipcCommands.agentPrListLinkedThreads(request)),
 );
 
+export const listPullRequestReviewThreads = bindCommand(
+  "listPullRequestReviewThreads",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentPrListReviewThreads(request)),
+);
+
+export const getPullRequestCheckLog = bindCommand(
+  "getPullRequestCheckLog",
+  (request) => unwrapCommand(() => ipcCommands.agentPrGetCheckLog(request)),
+);
+
 // Managed worktrees
 export const listManagedWorktrees = bindCommand(
   "listManagedWorktrees",
