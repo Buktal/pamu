@@ -131,6 +131,7 @@ import {
   pickDatabaseSnapshot,
   pickTerminalShell,
   pickWorkspaceDirectory,
+  popupBrowserMoreMenu,
   prepareBrowserWorkspaceFile,
   reloadBrowserPreview,
   resetLocalData,
@@ -195,6 +196,19 @@ describe("generated IPC bindings dispatch coverage", () => {
     await startBrowserElementPicker("browser:1");
     await cancelBrowserElementPicker("browser:1");
     await closeBrowserPreview("browser:1");
+    await popupBrowserMoreMenu({
+      tabId: "browser:1",
+      x: 1080,
+      y: 88,
+      items: [
+        {
+          action: "open_external",
+          label: "Open in default browser",
+          enabled: true,
+          separatorBefore: false,
+        },
+      ],
+    });
     await prepareBrowserWorkspaceFile({
       workspaceId: "ws-1",
       relativePath: "index.html",

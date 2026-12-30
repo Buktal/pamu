@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { MAX_OPEN_BROWSER_TABS, type PickedWebElement } from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
+import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { MarkdownExternalLink } from "@/components/markdown/MarkdownExternalLink";
 import {
@@ -15,6 +16,11 @@ import {
 import { BrowserPreviewPane } from "@/features/workspace/browser";
 import { BrowserToolbar } from "@/features/workspace/browser/BrowserToolbar";
 import {
+  buildBrowserMoreMenuItems,
+  computeBrowserMoreMenuAnchor,
+  dispatchBrowserMoreMenuAction,
+} from "@/features/workspace/browser/browserMoreMenu";
+import {
   clipViewportRectToContainer,
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
@@ -22,6 +28,7 @@ import {
   type OverlayRectNode,
 } from "@/features/workspace/browser/browserViewportSync";
 import { tryParseQuickUrl } from "@/features/workspace/pane/SidePaneNewTabLauncher";
+import i18n from "@/i18n";
 import {
   buildWebElementSelectionQuote,
   formatBrowserTabTitle,
@@ -312,6 +319,150 @@ describe("browser UI and Markdown external link routing SSR", () => {
     );
     expect(toolbarHtml).toContain('aria-pressed="true"');
     expect(toolbarHtml).toContain('data-testid="browser-more-actions"');
+    expect(toolbarHtml).toContain('data-menu-mode="dom"');
+
+    const fakeBridge = installFakeTauriBridge();
+    try {
+      const nativeToolbarHtml = renderToStaticMarkup(
+        <BrowserToolbar
+          addressDraft="http://localhost:5173/"
+          canInteractWithPage
+          isLoading={false}
+          isPickingElement={false}
+          onAddressChange={() => {}}
+          onSubmitAddress={() => {}}
+          onResetAddress={() => {}}
+          onGoBack={() => {}}
+          onGoForward={() => {}}
+          onReload={() => {}}
+          onTogglePicker={() => {}}
+          onOpenExternal={() => {}}
+          onOpenNativeMoreMenu={() => {}}
+        />,
+      );
+      expect(nativeToolbarHtml).toContain('data-menu-mode="native"');
+      expect(nativeToolbarHtml).toContain('aria-haspopup="menu"');
+      expect(useDialogStore.getState().activeFloatingOverlays.size).toBe(0);
+    } finally {
+      fakeBridge.restore();
+    }
+  });
+
+  test("builds localized platform-aware more-menu items, scales anchors, and dispatches actions", () => {
+    const tZh = i18n.getFixedT("zh-CN");
+    const tEn = i18n.getFixedT("en-US");
+
+    const macLocalZh = buildBrowserMoreMenuItems({
+      canInteractWithPage: true,
+      hasViewSource: true,
+      hasRevealFile: true,
+      platform: "macos",
+      t: tZh,
+    });
+    expect(macLocalZh).toEqual([
+      {
+        action: "view_source",
+        label: "查看源码",
+        enabled: true,
+        separatorBefore: false,
+      },
+      {
+        action: "open_external",
+        label: "在默认浏览器打开",
+        enabled: true,
+        separatorBefore: false,
+      },
+      {
+        action: "reveal_file",
+        label: "在访达中显示",
+        enabled: true,
+        separatorBefore: true,
+      },
+    ]);
+
+    const winLocalZh = buildBrowserMoreMenuItems({
+      canInteractWithPage: true,
+      hasViewSource: true,
+      hasRevealFile: true,
+      platform: "windows",
+      t: tZh,
+    });
+    expect(winLocalZh[2]?.label).toBe("在文件资源管理器中显示");
+
+    const linuxLocalZh = buildBrowserMoreMenuItems({
+      canInteractWithPage: true,
+      hasViewSource: true,
+      hasRevealFile: true,
+      platform: "linux",
+      t: tZh,
+    });
+    expect(linuxLocalZh[2]?.label).toBe("在文件管理器中显示");
+
+    const webOnlyEn = buildBrowserMoreMenuItems({
+      canInteractWithPage: true,
+      hasViewSource: false,
+      hasRevealFile: false,
+      platform: "linux",
+      t: tEn,
+    });
+    expect(webOnlyEn).toEqual([
+      {
+        action: "open_external",
+        label: "Open in default browser",
+        enabled: true,
+        separatorBefore: false,
+      },
+    ]);
+
+    const linuxLocalEn = buildBrowserMoreMenuItems({
+      canInteractWithPage: false,
+      hasViewSource: true,
+      hasRevealFile: true,
+      platform: "linux",
+      t: tEn,
+    });
+    expect(linuxLocalEn).toEqual([
+      {
+        action: "view_source",
+        label: "View source",
+        enabled: true,
+        separatorBefore: false,
+      },
+      {
+        action: "open_external",
+        label: "Open in default browser",
+        enabled: false,
+        separatorBefore: false,
+      },
+      {
+        action: "reveal_file",
+        label: "Reveal in File Manager",
+        enabled: true,
+        separatorBefore: true,
+      },
+    ]);
+
+    expect(computeBrowserMoreMenuAnchor({ left: 800, bottom: 84 }, 1)).toEqual({
+      x: 800,
+      y: 88,
+    });
+    expect(
+      computeBrowserMoreMenuAnchor({ left: 800, bottom: 84 }, 1.25),
+    ).toEqual({
+      x: 1000,
+      y: 110,
+    });
+
+    const called: string[] = [];
+    const handlers = {
+      onViewSource: () => called.push("view_source"),
+      onOpenExternal: () => called.push("open_external"),
+      onRevealFile: () => called.push("reveal_file"),
+    };
+    dispatchBrowserMoreMenuAction("view_source", handlers);
+    dispatchBrowserMoreMenuAction("open_external", handlers);
+    dispatchBrowserMoreMenuAction("reveal_file", handlers);
+    expect(called).toEqual(["view_source", "open_external", "reveal_file"]);
   });
 
   test("marks localhost links for built-in browser and public URLs for system browser", () => {

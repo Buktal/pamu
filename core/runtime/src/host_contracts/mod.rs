@@ -17,10 +17,10 @@ mod tests;
 
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
 pub use browser::{
-    BROWSER_PREVIEW_EVENT, BrowserPreviewEventPayload, BrowserViewportBounds,
-    MAX_BROWSER_LOCAL_ASSET_BYTES, MAX_BROWSER_URL_CHARS, MAX_OPEN_BROWSER_TABS,
-    MAX_WEB_ELEMENT_HTML_CHARS, MAX_WEB_ELEMENT_TEXT_CHARS, PickedWebElement, PickedWebElementRect,
-    PickedWebElementStyle,
+    BROWSER_PREVIEW_EVENT, BrowserMoreMenuAction, BrowserMoreMenuItem, BrowserPreviewEventPayload,
+    BrowserViewportBounds, MAX_BROWSER_LOCAL_ASSET_BYTES, MAX_BROWSER_URL_CHARS,
+    MAX_OPEN_BROWSER_TABS, MAX_WEB_ELEMENT_HTML_CHARS, MAX_WEB_ELEMENT_TEXT_CHARS,
+    PickedWebElement, PickedWebElementRect, PickedWebElementStyle,
 };
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,

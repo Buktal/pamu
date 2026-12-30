@@ -1,7 +1,11 @@
 /**
  * Compact browser navigation toolbar with IME-safe URL input, history/reload actions,
- * element-picker toggle, and system-browser handoff.
+ * element-picker toggle, and native-safe "more actions" menu.
  */
+import type {
+  BrowserMoreMenuAction,
+  BrowserMoreMenuItem,
+} from "@pamu/contracts";
 import { cn } from "cn";
 import {
   ArrowLeft,
@@ -13,7 +17,9 @@ import {
   MousePointerClick,
   RotateCw,
 } from "lucide-react";
+import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
+import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
@@ -28,9 +34,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { resolveRevealInFileManagerKey } from "@/lib/executionRoot";
 import { isImeComposing } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
+import {
+  type BrowserMoreMenuAnchor,
+  buildBrowserMoreMenuItems,
+  computeBrowserMoreMenuAnchor,
+  dispatchBrowserMoreMenuAction,
+} from "./browserMoreMenu";
 
 export interface BrowserToolbarProps {
   addressDraft: string;
@@ -48,6 +59,28 @@ export interface BrowserToolbarProps {
   onOpenExternal: () => void;
   onViewSource?: () => void;
   onRevealFile?: () => void;
+  onOpenNativeMoreMenu?: (
+    anchor: BrowserMoreMenuAnchor,
+    items: BrowserMoreMenuItem[],
+  ) => void;
+}
+
+const MENU_ITEM_TEST_IDS: Record<BrowserMoreMenuAction, string> = {
+  view_source: "browser-action-view-source",
+  open_external: "browser-action-open-external",
+  reveal_file: "browser-action-reveal-file",
+};
+
+// Renders the matching Lucide icon for one browser toolbar "more actions" item.
+function MoreMenuItemIcon({ action }: { action: BrowserMoreMenuAction }) {
+  switch (action) {
+    case "view_source":
+      return <Code2 />;
+    case "open_external":
+      return <ExternalLink />;
+    case "reveal_file":
+      return <FolderOpen />;
+  }
 }
 
 // Renders one tooltip-wrapped square toolbar button matching the right-pane header density.
@@ -91,6 +124,103 @@ function ToolbarIconButton({
   );
 }
 
+// Renders the three-dots trigger as a native OS popup menu in desktop mode or a styled fallback menu otherwise.
+function BrowserMoreActionsButton({
+  label,
+  disabled,
+  items,
+  zoomFactor,
+  onOpenNativeMoreMenu,
+  onSelectAction,
+}: {
+  label: string;
+  disabled: boolean;
+  items: BrowserMoreMenuItem[];
+  zoomFactor: number;
+  onOpenNativeMoreMenu?: (
+    anchor: BrowserMoreMenuAnchor,
+    items: BrowserMoreMenuItem[],
+  ) => void;
+  onSelectAction: (action: BrowserMoreMenuAction) => void;
+}) {
+  if (isDesktopHost() && onOpenNativeMoreMenu) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="browser-more-actions"
+              data-menu-mode="native"
+              aria-label={label}
+              aria-haspopup="menu"
+              disabled={disabled}
+              onClick={(event) => {
+                const anchor = computeBrowserMoreMenuAnchor(
+                  event.currentTarget.getBoundingClientRect(),
+                  zoomFactor,
+                );
+                onOpenNativeMoreMenu(anchor, items);
+              }}
+            />
+          }
+        >
+          <MoreHorizontal />
+        </TooltipTrigger>
+        <AppTooltipContent side="bottom">
+          <span className="text-sm">{label}</span>
+        </AppTooltipContent>
+      </Tooltip>
+    );
+  }
+
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-testid="browser-more-actions"
+                  data-menu-mode="dom"
+                  aria-label={label}
+                  disabled={disabled}
+                />
+              }
+            />
+          }
+        >
+          <MoreHorizontal />
+        </TooltipTrigger>
+        <AppTooltipContent side="bottom">
+          <span className="text-sm">{label}</span>
+        </AppTooltipContent>
+      </Tooltip>
+      <AppDropdownMenuContent align="end" sideOffset={4}>
+        {items.map((item) => (
+          <Fragment key={item.action}>
+            {item.separatorBefore && <DropdownMenuSeparator />}
+            <AppDropdownMenuItem
+              disabled={!item.enabled}
+              data-testid={MENU_ITEM_TEST_IDS[item.action]}
+              onClick={() => onSelectAction(item.action)}
+            >
+              <MoreMenuItemIcon action={item.action} />
+              <span>{item.label}</span>
+            </AppDropdownMenuItem>
+          </Fragment>
+        ))}
+      </AppDropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 // Renders the compact top control strip for one built-in browser preview tab.
 export function BrowserToolbar({
   addressDraft,
@@ -108,9 +238,21 @@ export function BrowserToolbar({
   onOpenExternal,
   onViewSource,
   onRevealFile,
+  onOpenNativeMoreMenu,
 }: BrowserToolbarProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const zoomPercent = useSettingsStore((state) => state.settings.uiZoomPercent);
+  const zoomFactor = (zoomPercent > 0 ? zoomPercent : 100) / 100;
+  const moreMenuItems = buildBrowserMoreMenuItems({
+    canInteractWithPage,
+    hasViewSource: Boolean(onViewSource),
+    hasRevealFile: Boolean(onRevealFile),
+    platform,
+    t,
+  });
+  const moreMenuDisabled =
+    !canInteractWithPage && !onViewSource && !onRevealFile;
 
   return (
     <div
@@ -179,53 +321,20 @@ export function BrowserToolbar({
       >
         <MousePointerClick />
       </ToolbarIconButton>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid="browser-more-actions"
-              aria-label={t("browserPreview.moreActions")}
-              disabled={!canInteractWithPage && !onViewSource && !onRevealFile}
-            />
-          }
-        >
-          <MoreHorizontal />
-        </DropdownMenuTrigger>
-        <AppDropdownMenuContent align="end">
-          {onViewSource && (
-            <AppDropdownMenuItem
-              data-testid="browser-action-view-source"
-              onClick={onViewSource}
-            >
-              <Code2 />
-              <span>{t("browserPreview.viewSource")}</span>
-            </AppDropdownMenuItem>
-          )}
-          <AppDropdownMenuItem
-            disabled={!canInteractWithPage}
-            data-testid="browser-action-open-external"
-            onClick={onOpenExternal}
-          >
-            <ExternalLink />
-            <span>{t("browserPreview.openInSystemBrowser")}</span>
-          </AppDropdownMenuItem>
-          {onRevealFile && (
-            <>
-              <DropdownMenuSeparator />
-              <AppDropdownMenuItem
-                data-testid="browser-action-reveal-file"
-                onClick={onRevealFile}
-              >
-                <FolderOpen />
-                <span>{t(resolveRevealInFileManagerKey(platform))}</span>
-              </AppDropdownMenuItem>
-            </>
-          )}
-        </AppDropdownMenuContent>
-      </DropdownMenu>
+      <BrowserMoreActionsButton
+        label={t("browserPreview.moreActions")}
+        disabled={moreMenuDisabled}
+        items={moreMenuItems}
+        zoomFactor={zoomFactor}
+        onOpenNativeMoreMenu={onOpenNativeMoreMenu}
+        onSelectAction={(action) =>
+          dispatchBrowserMoreMenuAction(action, {
+            onViewSource,
+            onOpenExternal,
+            onRevealFile,
+          })
+        }
+      />
       {isLoading && (
         <div
           aria-hidden="true"

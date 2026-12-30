@@ -2,6 +2,7 @@
  * Per-tab controller hook synchronizing address bar input, navigation/history commands,
  * element-picker toggle state, and zoom-adjusted native child WebView bounds.
  */
+import type { BrowserMoreMenuItem } from "@pamu/contracts";
 import {
   type RefObject,
   useCallback,
@@ -17,6 +18,7 @@ import {
   cancelBrowserElementPicker,
   navigateBrowserPreview,
   openExternalUrl,
+  popupBrowserMoreMenu,
   reloadBrowserPreview,
   startBrowserElementPicker,
   subscribeBrowserPreviewEvents,
@@ -36,6 +38,11 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
+import {
+  type BrowserMoreMenuAnchor,
+  type BrowserMoreMenuHandlers,
+  dispatchBrowserMoreMenuAction,
+} from "./browserMoreMenu";
 import {
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
@@ -329,8 +336,70 @@ function useBrowserNavigationEffect(params: {
   ]);
 }
 
+// Routes native popup-menu selections targeting `tabId` to the active toolbar handlers.
+function useBrowserMoreMenuEvents(
+  tabId: string,
+  handlers: BrowserMoreMenuHandlers,
+): void {
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
+  useEffect(
+    () =>
+      attachAsyncSubscription((isActive) =>
+        subscribeBrowserPreviewEvents((event) => {
+          if (
+            !isActive() ||
+            event.tabId !== tabId ||
+            event.type !== "more_menu_action"
+          ) {
+            return;
+          }
+          dispatchBrowserMoreMenuAction(event.action, handlersRef.current);
+        }),
+      ),
+    [tabId],
+  );
+}
+
+// Wires native popup-menu invocation and action routing for a browser tab.
+function useBrowserMoreMenuController(
+  tabId: string,
+  tabUrl: string,
+  fileHandlers?: Pick<BrowserMoreMenuHandlers, "onViewSource" | "onRevealFile">,
+) {
+  const openCurrentExternal = useCallback(() => {
+    if (tabUrl !== DEFAULT_BROWSER_URL) {
+      void openExternalUrl(tabUrl).catch(() => {});
+    }
+  }, [tabUrl]);
+
+  useBrowserMoreMenuEvents(tabId, {
+    onViewSource: fileHandlers?.onViewSource,
+    onOpenExternal: openCurrentExternal,
+    onRevealFile: fileHandlers?.onRevealFile,
+  });
+
+  const openNativeMoreMenu = useCallback(
+    (anchor: BrowserMoreMenuAnchor, items: BrowserMoreMenuItem[]) => {
+      void popupBrowserMoreMenu({
+        tabId,
+        x: anchor.x,
+        y: anchor.y,
+        items,
+      }).catch(() => {});
+    },
+    [tabId],
+  );
+
+  return { openCurrentExternal, openNativeMoreMenu };
+}
+
 // Manages native child WebView bounds sync, navigation commands, and picker state for one tab.
-export function useBrowserPaneController(tab: BrowserSidePaneTab) {
+export function useBrowserPaneController(
+  tab: BrowserSidePaneTab,
+  fileHandlers?: Pick<BrowserMoreMenuHandlers, "onViewSource" | "onRevealFile">,
+) {
   const { t } = useTranslation();
   const [addressDraft, setAddressDraft] = useState(
     tab.url === DEFAULT_BROWSER_URL ? "" : tab.url,
@@ -415,6 +484,9 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
     [picker.setIsPickingElement, t, tab.tabId, tab.url],
   );
 
+  const { openCurrentExternal, openNativeMoreMenu } =
+    useBrowserMoreMenuController(tab.tabId, tab.url, fileHandlers);
+
   return {
     viewportRef,
     addressDraft,
@@ -438,10 +510,7 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
       void reloadBrowserPreview(tab.tabId).catch(() => {});
     },
     toggleElementPicker: picker.toggleElementPicker,
-    openCurrentExternal: () => {
-      if (tab.url !== DEFAULT_BROWSER_URL) {
-        void openExternalUrl(tab.url).catch(() => {});
-      }
-    },
+    openCurrentExternal,
+    openNativeMoreMenu,
   };
 }

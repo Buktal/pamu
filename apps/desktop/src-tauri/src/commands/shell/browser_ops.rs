@@ -6,7 +6,7 @@ use std::path::Path;
 use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot,
     diagnostics::stage,
-    host_contracts::{BrowserViewportBounds, MAX_BROWSER_LOCAL_ASSET_BYTES},
+    host_contracts::{BrowserMoreMenuItem, BrowserViewportBounds, MAX_BROWSER_LOCAL_ASSET_BYTES},
 };
 use tauri::State;
 use uuid::Uuid;
@@ -126,6 +126,29 @@ pub async fn shell_browser_close(
 ) -> HostResult<()> {
     host.browser_preview
         .close_tab(&tab_id)
+        .map_err(|msg| browser_err(CommandFailureCode::HostCommandFailed, msg))
+}
+
+/// Displays an OS-native popup menu for the right-pane browser toolbar without hiding the child WebView.
+#[tauri::command]
+pub async fn shell_browser_popup_more_menu(
+    main: MainWindow,
+    host: State<'_, DesktopHost>,
+    tab_id: String,
+    x: f64,
+    y: f64,
+    items: Vec<BrowserMoreMenuItem>,
+) -> HostResult<()> {
+    host.browser_preview
+        .popup_more_menu(
+            main.window().clone(),
+            main.app_handle().clone(),
+            tab_id,
+            x,
+            y,
+            items,
+        )
+        .await
         .map_err(|msg| browser_err(CommandFailureCode::HostCommandFailed, msg))
 }
 
