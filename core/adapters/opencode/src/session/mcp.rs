@@ -4,9 +4,11 @@
 use std::{
     collections::{BTreeSet, HashMap},
     num::NonZeroUsize,
+    pin::pin,
     sync::{Arc, Mutex},
 };
 
+use futures_util::stream::{self, StreamExt};
 use lru::LruCache;
 
 use pamu_adapter_support::session;
@@ -28,6 +30,9 @@ pub(crate) const MAX_REMOTE_MCP_REGISTRY_ENDPOINTS: usize = 64;
 /// Maximum tracked external MCP server names stored per remote endpoint origin.
 pub(crate) const MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT: usize =
     MAX_USER_EXTERNAL_MCP_SERVERS + MAX_WORKSPACE_EXTERNAL_MCP_SERVERS;
+
+/// Maximum number of concurrent OpenCode MCP registration or disconnect HTTP requests in flight.
+pub(crate) const MAX_CONCURRENT_MCP_HTTP_REQUESTS: usize = 8;
 
 /// Bounded LRU registry mapping each remote OpenCode server origin to previously registered MCP names,
 /// active per-session leases, and per-origin async reconciliation locks.
@@ -283,20 +288,41 @@ pub(crate) async fn sync_external_mcp_servers(
         None => None,
     };
 
-    let mut configured_names = BTreeSet::new();
+    let configured_names: BTreeSet<String> = context
+        .workspace_trust
+        .external_mcp_servers
+        .iter()
+        .map(|mcp_server| mcp_server.name.clone())
+        .collect();
+    let registration_requests: Vec<(String, serde_json::Value)> = context
+        .workspace_trust
+        .external_mcp_servers
+        .iter()
+        .map(|mcp_server| {
+            (
+                mcp_server.name.clone(),
+                build_opencode_mcp_payload(mcp_server),
+            )
+        })
+        .collect();
     let mut registered_names = BTreeSet::new();
-    for mcp_server in &context.workspace_trust.external_mcp_servers {
-        configured_names.insert(mcp_server.name.clone());
-        let payload = build_opencode_mcp_payload(mcp_server);
-        match api.call(Method::POST, &["api", "mcp"], Some(payload)).await {
+    let mut registrations = pin!(
+        stream::iter(registration_requests)
+            .map(|(server_name, payload)| async move {
+                let result = api.call(Method::POST, &["api", "mcp"], Some(payload)).await;
+                (server_name, result)
+            })
+            .buffered(MAX_CONCURRENT_MCP_HTTP_REQUESTS)
+    );
+    while let Some((server_name, result)) = registrations.next().await {
+        match result {
             Ok(_) => {
-                registered_names.insert(mcp_server.name.clone());
+                registered_names.insert(server_name);
             }
             Err(raw_detail) => {
                 let detail = redact_secrets_with_values(&raw_detail, &secrets);
                 log::warn!(
-                    "Failed to register OpenCode external MCP server '{}': {detail}",
-                    mcp_server.name
+                    "Failed to register OpenCode external MCP server '{server_name}': {detail}"
                 );
                 session::emit(
                     events,
@@ -304,7 +330,7 @@ pub(crate) async fn sync_external_mcp_servers(
                     ProviderEvent::Notice {
                         turn_id: None,
                         notice: ProviderNotice::ExternalMcpRegistrationFailed {
-                            server_name: mcp_server.name.clone(),
+                            server_name,
                             detail,
                         },
                     },
@@ -365,18 +391,25 @@ async fn sync_remote_mcp_state(
     };
 
     let mut unsynced_servers = Vec::new();
-    for removed in &removed_names {
-        if let Err(err) = ctx
-            .api
-            .call(Method::POST, &["api", "mcp", removed, "disconnect"], None)
-            .await
-        {
+    let api = ctx.api;
+    let mut disconnects = pin!(
+        stream::iter(removed_names.clone())
+            .map(|removed| async move {
+                let result = api
+                    .call(Method::POST, &["api", "mcp", &removed, "disconnect"], None)
+                    .await;
+                (removed, result)
+            })
+            .buffered(MAX_CONCURRENT_MCP_HTTP_REQUESTS)
+    );
+    while let Some((removed, result)) = disconnects.next().await {
+        if let Err(err) = result {
             let scrubbed = redact_secrets_with_values(&err, ctx.secrets);
             log::warn!(
                 "Failed to disconnect disabled remote OpenCode MCP server '{removed}' on {}: {scrubbed}",
                 ctx.origin
             );
-            unsynced_servers.push(removed.clone());
+            unsynced_servers.push(removed);
         }
     }
     ctx.registry
