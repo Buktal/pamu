@@ -4,13 +4,23 @@
  */
 import type { ProviderNotice } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { AlertTriangle, ChevronDown, ChevronRight, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Settings,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { providerNoticeKey } from "@/agent/projection";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
-import { providerNoticeDismissKey, useLifecycleStore } from "@/state";
+import {
+  providerNoticeDismissKey,
+  useLifecycleStore,
+  useNavigationStore,
+} from "@/state";
 import { getPermissionModeSpec } from "./composer";
 
 interface ProviderNoticeBannerProps {
@@ -112,6 +122,22 @@ function formatProviderNotice(
   }
 }
 
+// Identifies external MCP configuration notices that link directly to Settings -> External MCP.
+function isExternalMcpSettingsNotice(notice: ProviderNotice): boolean {
+  return (
+    notice.kind === "external_mcp_registration_failed" ||
+    notice.kind === "external_mcp_transport_unsupported" ||
+    notice.kind === "external_mcp_env_collision"
+  );
+}
+
+// Opens Settings directly on the External MCP section so users can repair failing server configs.
+function openExternalMcpSettings(): void {
+  const nav = useNavigationStore.getState();
+  nav.setSettingsSection("extensions-mcp");
+  nav.setActiveView("settings");
+}
+
 // Filters out notices already dismissed for `threadId` in persisted lifecycle state.
 export function filterVisibleProviderNotices(
   threadId: string,
@@ -174,6 +200,21 @@ export function ProviderNoticeBanner({
               data-testid={`provider-notice-${notice.kind}`}
               action={
                 <div className="flex shrink-0 items-center gap-1">
+                  {isExternalMcpSettingsNotice(notice) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="provider-notice-open-mcp-settings"
+                      onClick={openExternalMcpSettings}
+                      className="gap-1.5"
+                    >
+                      <Settings />
+                      <span>
+                        {t("thread.providerNoticeOpenExternalMcpSettings")}
+                      </span>
+                    </Button>
+                  )}
                   {visibleNotices.length > 1 &&
                     notice === displayedNotices[0] && (
                       <Button

@@ -40,11 +40,21 @@ import { ReasoningRow } from "@/features/threads/turn/TurnWorkSection";
 import { planDisclosureKey } from "@/features/threads/turn/turnWorkModel";
 import { executeSubagentCancellation } from "@/features/threads/useThreadActions";
 import { DEFAULT_PROVIDER_CAPABILITIES } from "@/lib/providerDescriptors";
-import { MAX_DISMISSED_PROVIDER_NOTICE_KEYS, useLifecycleStore } from "@/state";
+import {
+  MAX_DISMISSED_PROVIDER_NOTICE_KEYS,
+  useLifecycleStore,
+  useNavigationStore,
+} from "@/state";
 
 afterEach(() => {
   resetAppStateForTests();
 });
+
+// Module-level SSR probe component executing a render callback under React's hook dispatcher.
+function RenderProbe({ run }: { run: () => void }) {
+  run();
+  return null;
+}
 
 // Wraps rendered test trees in TooltipProvider so Base UI Tooltip primitives render identically to App.tsx.
 function renderWithTooltip(node: ReactElement): string {
@@ -943,6 +953,116 @@ describe("ProviderNoticeBanner", () => {
         "thread-overflow\0notice-overflow"
       ],
     ).toBe(true);
+  });
+
+  test("renders Open External MCP Settings action only for external MCP failure/collision notices and navigates to extensions-mcp", () => {
+    const mcpNotices: ProviderNotice[] = [
+      {
+        kind: "external_mcp_registration_failed",
+        serverName: "linear-ext",
+        detail: "HTTP 500",
+      },
+      {
+        kind: "external_mcp_transport_unsupported",
+        serverName: "linear-http",
+        transport: "http",
+      },
+      {
+        kind: "external_mcp_env_collision",
+        serverName: "slack-ext",
+        envName: "SHARED_TOKEN",
+        protectedVar: false,
+      },
+    ];
+
+    for (const notice of mcpNotices) {
+      const html = renderToStaticMarkup(
+        createElement(ProviderNoticeBanner, {
+          threadId: "t-mcp",
+          notices: [notice],
+        }),
+      );
+      expect(html).toContain('data-testid="provider-notice-open-mcp-settings"');
+    }
+
+    const nonMcpNotices: ProviderNotice[] = [
+      {
+        kind: "permission_downgraded",
+        requestedMode: "full_access",
+        effectiveMode: "auto_edit",
+      },
+      {
+        kind: "model_catalog_refresh_failed",
+        detail: "timeout",
+      },
+      {
+        kind: "remote_mcp_isolation_notice",
+        serverUrl: "http://127.0.0.1:4096",
+        unsyncedServers: [],
+      },
+      {
+        kind: "followup_dispatch_failed",
+        detail: "queue error",
+      },
+    ];
+
+    for (const notice of nonMcpNotices) {
+      const html = renderToStaticMarkup(
+        createElement(ProviderNoticeBanner, {
+          threadId: "t-other",
+          notices: [notice],
+        }),
+      );
+      expect(html).not.toContain(
+        'data-testid="provider-notice-open-mcp-settings"',
+      );
+    }
+
+    // Clicking the External MCP Settings button switches navigationStore to settings -> extensions-mcp.
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+    let capturedTree: ReturnType<typeof ProviderNoticeBanner> = null;
+    renderToStaticMarkup(
+      createElement(RenderProbe, {
+        run: () => {
+          capturedTree = ProviderNoticeBanner({
+            threadId: "t-mcp",
+            notices: [mcpNotices[0]],
+          });
+        },
+      }),
+    );
+
+    const findButton = (node: unknown): Record<string, unknown> | null => {
+      if (!node || typeof node !== "object") return null;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          const match = findButton(item);
+          if (match) return match;
+        }
+        return null;
+      }
+      const el = node as { props?: Record<string, unknown> };
+      if (el.props?.["data-testid"] === "provider-notice-open-mcp-settings") {
+        return el.props;
+      }
+      if (el.props?.action) {
+        const match = findButton(el.props.action);
+        if (match) return match;
+      }
+      if (el.props?.children) {
+        return findButton(el.props.children);
+      }
+      return null;
+    };
+
+    const buttonProps = findButton(capturedTree);
+    expect(buttonProps).not.toBeNull();
+    if (!buttonProps) return;
+    (buttonProps.onClick as () => void)();
+
+    const nav = useNavigationStore.getState();
+    expect(nav.activeView).toBe("settings");
+    expect(nav.settingsSection).toBe("extensions-mcp");
   });
 });
 

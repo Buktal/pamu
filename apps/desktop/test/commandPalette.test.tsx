@@ -3,7 +3,7 @@
  * command-only prefix (`>`), unified row ordering, and row rendering.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   ThreadSearchHit,
   Workspace,
@@ -24,8 +24,9 @@ import {
   groupCommandPaletteEntries,
   parsePaletteQuery,
 } from "@/features/shell/command-palette/commandPaletteModel";
+import { useThreadSearchPaletteEntries } from "@/features/shell/command-palette/useThreadSearchPaletteEntries";
 import i18n from "@/i18n";
-import { useNavigationStore } from "@/state";
+import { useDialogStore, useNavigationStore } from "@/state";
 
 const SAMPLE_LABELS: CommandPaletteActionLabels = {
   newThread: "New thread",
@@ -41,6 +42,7 @@ const SAMPLE_LABELS: CommandPaletteActionLabels = {
   zoomOut: "Zoom out",
   zoomReset: "Reset zoom",
   openSettings: "Open settings",
+  exportDiagnostics: "Export diagnostic bundle",
   openAbout: "About Pamu",
   settingsSectionLabels: {
     general: "General",
@@ -86,6 +88,16 @@ const SAMPLE_WORKSPACES: Workspace[] = [
   },
 ];
 
+// Module-level SSR probe component executing a render callback under React's hook dispatcher.
+function RenderProbe({ run }: { run: () => void }) {
+  run();
+  return null;
+}
+
+afterEach(() => {
+  useDialogStore.setState({ diagnosticBundleOpen: false, aboutOpen: false });
+});
+
 describe("unified Mod+K Command Palette", () => {
   test("parses leading '>' into command-only mode and trims query text", () => {
     expect(parsePaletteQuery("  > zoom in  ")).toEqual({
@@ -124,6 +136,7 @@ describe("unified Mod+K Command Palette", () => {
         onZoomReset: () => invoked.push("zoom-reset"),
         onOpenSettingsSection: (s) => invoked.push(`settings:${s}`),
         onSelectWorkspace: (id) => invoked.push(`workspace:${id}`),
+        onExportDiagnostics: () => invoked.push("export-diagnostics"),
         onOpenAbout: () => invoked.push("about"),
       },
     });
@@ -134,6 +147,20 @@ describe("unified Mod+K Command Palette", () => {
 
     const allCommands = filterCommandPaletteEntries(entries, ">");
     expect(allCommands.length).toBe(entries.length);
+
+    const diagnosticMatch = filterCommandPaletteEntries(entries, "diagnostics");
+    expect(diagnosticMatch.map((e) => e.id)).toContain(
+      "action:export-diagnostics",
+    );
+    diagnosticMatch
+      .find((e) => e.id === "action:export-diagnostics")
+      ?.execute();
+    expect(invoked).toContain("export-diagnostics");
+
+    const zhDiagnosticMatch = filterCommandPaletteEntries(entries, "诊断包");
+    expect(zhDiagnosticMatch.map((e) => e.id)).toContain(
+      "action:export-diagnostics",
+    );
 
     const workspaceMatch = filterCommandPaletteEntries(entries, "beta");
     expect(workspaceMatch.map((e) => e.id)).toContain("workspace:ws-beta");
@@ -166,6 +193,7 @@ describe("unified Mod+K Command Palette", () => {
         onZoomReset: noop,
         onOpenSettingsSection: noop,
         onSelectWorkspace: noop,
+        onExportDiagnostics: noop,
         onOpenAbout: noop,
       },
     });
@@ -282,5 +310,39 @@ describe("unified Mod+K Command Palette", () => {
     expect(updated.activeWorkspaceId).toBe("ws-beta");
     expect(updated.activeThreadId).toBeNull();
     useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+  });
+
+  test("useThreadSearchPaletteEntries wires action:export-diagnostics to close palette and open diagnostic bundle dialog", () => {
+    let paletteClosed = false;
+    let capturedEntries: ReturnType<typeof useThreadSearchPaletteEntries> = [];
+
+    renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <RenderProbe
+          run={() => {
+            capturedEntries = useThreadSearchPaletteEntries({
+              workspaces: SAMPLE_WORKSPACES,
+              activeWorkspace: SAMPLE_WORKSPACES[0],
+              activeWorkspaceId: SAMPLE_WORKSPACES[0].id,
+              activeWorktreePath: null,
+              setSearchDialogOpen: (open) => {
+                if (!open) paletteClosed = true;
+              },
+              t: i18n.t.bind(i18n),
+            });
+          }}
+        />
+      </I18nextProvider>,
+    );
+
+    const exportEntry = capturedEntries.find(
+      (entry) => entry.id === "action:export-diagnostics",
+    );
+    expect(exportEntry).toBeDefined();
+    expect(useDialogStore.getState().diagnosticBundleOpen).toBe(false);
+
+    exportEntry?.execute();
+    expect(paletteClosed).toBe(true);
+    expect(useDialogStore.getState().diagnosticBundleOpen).toBe(true);
   });
 });

@@ -14,6 +14,7 @@ import {
   Check,
   Clock,
   ExternalLink,
+  FileArchive,
   Folder,
   FolderGit2,
   FolderTree,
@@ -120,6 +121,7 @@ const ACTION_ICON_BY_ID: Readonly<Record<string, typeof Terminal>> = {
   "action:zoom-in": ZoomIn,
   "action:zoom-out": ZoomOut,
   "action:zoom-reset": RotateCcw,
+  "action:export-diagnostics": FileArchive,
   "action:open-about": Info,
 };
 

@@ -38,6 +38,7 @@ function buildPaletteLabels(t: SearchTranslator) {
     zoomOut: t("threadSearch.actionZoomOut"),
     zoomReset: t("threadSearch.actionZoomReset"),
     openSettings: t("threadSearch.actionOpenSettings"),
+    exportDiagnostics: t("threadSearch.actionExportDiagnostics"),
     openAbout: t("threadSearch.actionOpenAbout"),
     settingsSectionLabels: {
       general: t("settings.navGeneral"),
@@ -139,6 +140,10 @@ function buildPaletteHandlers(params: {
       closeAndRun(() => {
         useNavigationStore.getState().startNewThread(workspaceId);
       }),
+    onExportDiagnostics: () =>
+      closeAndRun(() =>
+        useDialogStore.getState().setDiagnosticBundleOpen(true),
+      ),
     onOpenAbout: () =>
       closeAndRun(() => useDialogStore.getState().setAboutOpen(true)),
   };
