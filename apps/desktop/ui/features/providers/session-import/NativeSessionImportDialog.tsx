@@ -37,6 +37,7 @@ import { NativeSessionImportReportView } from "./NativeSessionImportReportView";
 import {
   ImportCandidatesList,
   ImportFilterToolbar,
+  ImportListSelectionBar,
   ImportSelectionFooter,
   ProviderInstanceRail,
 } from "./NativeSessionImportSections";
@@ -113,38 +114,47 @@ function ImportScanWorkspacePane({
         keyword={props.keyword}
         loading={props.loading}
         importing={props.importing}
-        visibleSelectableIds={visibleSelectableIds}
-        visibleSelectedCount={visibleSelectedCount}
         onChangeScope={props.onChangeScope}
         onChangeTimeRange={props.onChangeTimeRange}
         onChangeKeyword={props.onChangeKeyword}
-        onSelectAllVisible={props.onSelectAllVisible}
-        onClearSelection={props.onClearSelection}
         onReload={props.onReload}
       />
 
       {props.importError && (
         <StatusAlert
           tone="destructive"
+          flush={true}
           icon={<AlertCircle />}
           title={props.importError}
-          className="rounded-xl px-3.5 py-2.5"
+          className="px-4 py-2.5"
         />
       )}
 
       {props.truncated && props.nextCursor === null && (
         <StatusAlert
           tone="info"
+          flush={true}
           icon={<Info />}
           title={t("sessionImport.truncatedBannerTitle")}
           description={t("sessionImport.truncatedBannerDescription", {
             count: props.sessions.length,
           })}
-          className="rounded-xl px-3.5 py-2.5"
+          className="px-4 py-2.5"
         />
       )}
 
-      <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col gap-2 pr-1 [scrollbar-gutter:auto]">
+      <ImportListSelectionBar
+        visibleCount={visibleCandidates.length}
+        visibleSelectableIds={visibleSelectableIds}
+        visibleSelectedCount={visibleSelectedCount}
+        loading={props.loading}
+        loadError={props.loadError}
+        importing={props.importing}
+        onSelectAllVisible={props.onSelectAllVisible}
+        onClearSelection={props.onClearSelection}
+      />
+
+      <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col [scrollbar-gutter:auto]">
         <ImportCandidatesList
           visibleCandidates={visibleCandidates}
           selectedSet={selectedSet}
@@ -209,14 +219,14 @@ export function NativeSessionImportDialogBody(
         data-testid="native-session-import-empty-instances"
         className="flex min-h-0 flex-1 flex-col"
       >
-        <div className="flex flex-1 flex-col items-center justify-center py-8">
+        <div className="flex flex-1 flex-col items-center justify-center px-6 py-10">
           <EmptyState
             icon={<Download className="size-5" />}
             title={t("sessionImport.noEligibleInstancesTitle")}
             description={t("sessionImport.noEligibleInstancesDescription")}
           />
         </div>
-        <AppDialogFooter className="shrink-0">
+        <AppDialogFooter flush={false} className="shrink-0">
           <Button
             type="button"
             variant="outline"
@@ -242,8 +252,8 @@ export function NativeSessionImportDialogBody(
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <ProviderInstanceRail
           instances={props.eligibleInstances}
           selectedInstanceId={props.selectedInstanceId}
@@ -252,7 +262,7 @@ export function NativeSessionImportDialogBody(
           onSelectInstance={props.onSelectInstance}
         />
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <ImportScanWorkspacePane
             props={props}
             visibleCandidates={visibleCandidates}
@@ -337,11 +347,11 @@ export function NativeSessionImportDialog() {
         data-testid="native-session-import-dialog"
         className={
           eligibleInstances.length === 0
-            ? "flex max-h-[85dvh] max-w-4xl flex-col gap-4 overflow-hidden sm:max-w-4xl"
-            : "flex h-[min(82vh,680px)] max-w-4xl flex-col gap-4 overflow-hidden sm:max-w-4xl"
+            ? "flex max-h-[85dvh] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
+            : "flex h-[min(82vh,680px)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
         }
       >
-        <AppDialogHeader className="shrink-0">
+        <AppDialogHeader flush={true} className="shrink-0 gap-1">
           <AppDialogTitle>{t("sessionImport.dialogTitle")}</AppDialogTitle>
           <AppDialogDescription>
             {t("sessionImport.dialogDescription")}

@@ -9,8 +9,7 @@ export const sessionImportLocale = defineLocaleBundle({
   "zh-CN": {
     sessionImport: {
       dialogTitle: "导入外部对话",
-      dialogDescription:
-        "从本机工具导入已有对话，默认设为「变更前确认」，不修改本地文件。",
+      dialogDescription: "将本机工具里的历史对话带入 Pamu，本地文件保持原样。",
       providerRailLabel: "智能体",
       noEligibleInstancesTitle: "暂无可导入外部对话的智能体",
       noEligibleInstancesDescription:
@@ -80,7 +79,7 @@ export const sessionImportLocale = defineLocaleBundle({
     sessionImport: {
       dialogTitle: "Import external chats",
       dialogDescription:
-        "Import existing chats from your local tools. Workspace files stay untouched and permission defaults to Ask.",
+        "Bring chats from your local tools into Pamu without modifying workspace files.",
       providerRailLabel: "Agents",
       noEligibleInstancesTitle: "No enabled agents support chat import",
       noEligibleInstancesDescription:

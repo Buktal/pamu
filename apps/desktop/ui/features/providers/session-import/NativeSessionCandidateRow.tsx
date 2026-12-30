@@ -1,25 +1,16 @@
 /**
- * Renders one discoverable external native session candidate card inside the Native Session Import wizard.
- * Displays multi-select checkbox, title, short native session ID, workspace path, updated time,
- * already-imported convergence jump badge, and Claude external-lock warning row with inline copy import.
+ * Renders one discoverable external native session candidate row inside the Native Session Import wizard.
+ * Uses a flat hairline-divided layout with multi-select checkbox, clean title, right-aligned timestamp
+ * or convergence jump action, quiet middot-separated metadata, and borderless inline external-lock strip.
  */
 
 import type { NativeSessionImportCandidate } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  Clock,
-  CopyPlus,
-  FolderOpen,
-  MessageSquare,
-} from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CopyPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppCheckbox } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatRelativeTime } from "@/lib/format";
 import {
@@ -41,8 +32,8 @@ export interface NativeSessionCandidateRowProps {
   onImportAsCopy: (candidate: NativeSessionImportCandidate) => void;
 }
 
-// Renders the warning strip and inline copy-import CTA for externally locked native sessions.
-function CandidateExternalLockBanner({
+// Renders a borderless left-accented inline warning strip with copy-import CTA for externally locked sessions.
+function CandidateExternalLockStrip({
   candidate,
   lockPid,
   importing,
@@ -58,44 +49,107 @@ function CandidateExternalLockBanner({
   const { t } = useTranslation();
 
   return (
-    <StatusAlert
-      tone="warning"
-      density="compact"
+    <div
+      role="alert"
       data-testid={`native-session-lock-warning-${candidate.nativeSessionId}`}
-      icon={<AlertTriangle />}
-      description={
-        lockPid !== null
-          ? t("sessionImport.externalLockWarning", { pid: lockPid })
-          : t("sessionImport.externalLockWarningUnknownPid")
-      }
-      action={
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          disabled={importing}
-          data-testid={`native-session-import-copy-${candidate.nativeSessionId}`}
-          onClick={() => onImportAsCopy(candidate)}
-          className="shrink-0 gap-1 border-warning/30 text-foreground"
-        >
-          {importingCopy ? (
-            <AppSpinner className="size-3" />
-          ) : (
-            <CopyPlus className="size-3" />
-          )}
-          <span>
-            {importingCopy
-              ? t("sessionImport.importingCopyAction")
-              : t("sessionImport.importAsCopyAction")}
-          </span>
-        </Button>
-      }
-      className="items-center px-3 py-2"
-    />
+      className="ml-7 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border-l-2 border-warning bg-warning-surface/50 px-3 py-1.5 text-xs text-warning-surface-foreground"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 leading-snug">
+          {lockPid !== null
+            ? t("sessionImport.externalLockWarning", { pid: lockPid })
+            : t("sessionImport.externalLockWarningUnknownPid")}
+        </span>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        disabled={importing}
+        data-testid={`native-session-import-copy-${candidate.nativeSessionId}`}
+        onClick={() => onImportAsCopy(candidate)}
+        className="shrink-0 gap-1 border-warning/30 text-foreground"
+      >
+        {importingCopy ? (
+          <AppSpinner className="size-3" />
+        ) : (
+          <CopyPlus className="size-3" />
+        )}
+        <span>
+          {importingCopy
+            ? t("sessionImport.importingCopyAction")
+            : t("sessionImport.importAsCopyAction")}
+        </span>
+      </Button>
+    </div>
   );
 }
 
-// Renders one candidate card with selection, already-imported convergence link, and external-lock warning row.
+// Renders quiet middot-separated secondary metadata without icon or badge clutter.
+function CandidateMetadataLine({
+  candidate,
+  shortId,
+}: {
+  candidate: NativeSessionImportCandidate;
+  shortId: string;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+      {candidate.workspacePath && (
+        <span
+          title={candidate.workspacePath}
+          className="min-w-0 truncate font-mono"
+        >
+          {truncatePathMiddle(candidate.workspacePath, 42)}
+        </span>
+      )}
+      {candidate.messageCount !== null && (
+        <>
+          {candidate.workspacePath && (
+            <span aria-hidden="true" className="text-subtle-foreground">
+              ·
+            </span>
+          )}
+          <span className="shrink-0 tabular-nums">
+            {t("sessionImport.messageCountBadge", {
+              count: candidate.messageCount,
+            })}
+          </span>
+        </>
+      )}
+      {candidate.modelId && (
+        <>
+          {(candidate.workspacePath || candidate.messageCount !== null) && (
+            <span aria-hidden="true" className="text-subtle-foreground">
+              ·
+            </span>
+          )}
+          <span className="shrink-0 font-mono text-subtle-foreground">
+            {candidate.modelId}
+          </span>
+        </>
+      )}
+      {(candidate.workspacePath ||
+        candidate.messageCount !== null ||
+        candidate.modelId) && (
+        <span aria-hidden="true" className="text-subtle-foreground">
+          ·
+        </span>
+      )}
+      <span
+        title={candidate.nativeSessionId}
+        className="shrink-0 font-mono text-subtle-foreground"
+      >
+        {shortId}
+      </span>
+    </div>
+  );
+}
+
+// Renders one flat hairline-divided candidate row with selection, convergence jump, and lock strip.
 export function NativeSessionCandidateRow({
   candidate,
   selected,
@@ -117,56 +171,31 @@ export function NativeSessionCandidateRow({
   const lockPid = getCandidateExternalLockPid(candidate);
   const selectable = isCandidateDirectlySelectable(candidate);
 
-  const rowSummary = (
-    <>
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-base font-medium text-foreground">
-          {title}
+  const trailingSlot =
+    candidate.existingThreadId !== null ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        data-testid={`native-session-jump-${candidate.nativeSessionId}`}
+        onClick={() =>
+          candidate.existingThreadId &&
+          onJumpExisting(candidate.existingThreadId)
+        }
+        className="-my-1 shrink-0 gap-1 text-primary-surface-foreground hover:bg-hover"
+      >
+        <span>
+          {candidate.existingThreadArchived
+            ? t("sessionImport.alreadyImportedArchivedBadge")
+            : t("sessionImport.alreadyImportedBadge")}
         </span>
-        <span
-          title={candidate.nativeSessionId}
-          className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
-        >
-          {shortId}
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        {candidate.workspacePath && (
-          <span
-            title={candidate.workspacePath}
-            className="inline-flex min-w-0 items-center gap-1"
-          >
-            <FolderOpen className="size-3 shrink-0 text-subtle-foreground" />
-            <span className="truncate font-mono">
-              {truncatePathMiddle(candidate.workspacePath, 42)}
-            </span>
-          </span>
-        )}
-        {candidate.updatedAt !== null && (
-          <span className="inline-flex shrink-0 items-center gap-1">
-            <Clock className="size-3 shrink-0 text-subtle-foreground" />
-            <span>{formatRelativeTime(candidate.updatedAt, locale)}</span>
-          </span>
-        )}
-        {candidate.messageCount !== null && (
-          <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
-            <MessageSquare className="size-3 shrink-0 text-subtle-foreground" />
-            <span>
-              {t("sessionImport.messageCountBadge", {
-                count: candidate.messageCount,
-              })}
-            </span>
-          </span>
-        )}
-        {candidate.modelId && (
-          <StatusBadge tone="neutral" className="font-mono">
-            {candidate.modelId}
-          </StatusBadge>
-        )}
-      </div>
-    </>
-  );
+        <ArrowUpRight className="size-3 shrink-0" />
+      </Button>
+    ) : candidate.updatedAt !== null ? (
+      <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">
+        {formatRelativeTime(candidate.updatedAt, locale)}
+      </span>
+    ) : null;
 
   return (
     <div
@@ -175,10 +204,12 @@ export function NativeSessionCandidateRow({
       data-locked={externallyLocked ? "true" : "false"}
       data-already-imported={alreadyImported ? "true" : "false"}
       className={cn(
-        "flex flex-col gap-2 rounded-lg border px-3.5 py-3 transition-colors",
+        "flex flex-col px-4 py-3 transition-colors",
         selected
-          ? "border-border-hover bg-selected"
-          : "border-transparent bg-surface-recessed hover:bg-surface-hover",
+          ? "bg-selected/70"
+          : selectable && !importing
+            ? "hover:bg-hover"
+            : "bg-transparent",
       )}
     >
       <div className="flex items-start gap-3">
@@ -192,43 +223,36 @@ export function NativeSessionCandidateRow({
           />
         </div>
 
-        {selectable && !importing ? (
-          <Pressable
-            type="button"
-            aria-label={t("sessionImport.checkboxAria", { label: title })}
-            onClick={() => onToggleSelect(candidate.nativeSessionId)}
-            className="flex min-w-0 flex-1 flex-col gap-1 rounded-md text-left"
-          >
-            {rowSummary}
-          </Pressable>
-        ) : (
-          <div className="flex min-w-0 flex-1 flex-col gap-1">{rowSummary}</div>
-        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex items-center justify-between gap-3">
+            {selectable && !importing ? (
+              <Pressable
+                type="button"
+                aria-label={t("sessionImport.checkboxAria", { label: title })}
+                onClick={() => onToggleSelect(candidate.nativeSessionId)}
+                className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {title}
+              </Pressable>
+            ) : (
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-sm font-medium",
+                  alreadyImported ? "text-muted-foreground" : "text-foreground",
+                )}
+              >
+                {title}
+              </span>
+            )}
+            {trailingSlot}
+          </div>
 
-        {candidate.existingThreadId !== null && (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid={`native-session-jump-${candidate.nativeSessionId}`}
-            onClick={() =>
-              candidate.existingThreadId &&
-              onJumpExisting(candidate.existingThreadId)
-            }
-            className="shrink-0 gap-1 border-success/30 bg-success-surface text-success-surface-foreground transition-colors hover:border-success/50 hover:bg-success-surface/80"
-          >
-            <span>
-              {candidate.existingThreadArchived
-                ? t("sessionImport.alreadyImportedArchivedBadge")
-                : t("sessionImport.alreadyImportedBadge")}
-            </span>
-            <ArrowUpRight className="size-3 shrink-0" />
-          </Button>
-        )}
+          <CandidateMetadataLine candidate={candidate} shortId={shortId} />
+        </div>
       </div>
 
       {externallyLocked && !alreadyImported && (
-        <CandidateExternalLockBanner
+        <CandidateExternalLockStrip
           candidate={candidate}
           lockPid={lockPid}
           importing={importing}
