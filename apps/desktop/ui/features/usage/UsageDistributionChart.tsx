@@ -113,7 +113,7 @@ export default function UsageDistributionChart({
       <div className="relative mx-auto h-56 w-full max-w-64 self-center md:h-64 md:max-w-72">
         <ChartContainer
           config={chartConfig}
-          role="img"
+          role="region"
           aria-label={ariaLabel}
           className="relative z-20 aspect-auto h-56 w-full md:h-64"
         >

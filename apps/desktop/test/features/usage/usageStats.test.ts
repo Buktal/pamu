@@ -820,7 +820,9 @@ describe("UsageDashboardBody presentation", () => {
     );
     expect(chartHtml).toContain('data-testid="usage-trend-chart-canvas"');
     expect(chartHtml).toContain('data-slot="chart"');
-    expect(chartHtml).toContain('role="img"');
+    expect(chartHtml).toContain('role="region"');
+    expect(chartHtml).not.toContain('role="img"');
+    expect(chartHtml).toContain('data-testid="usage-trend-data-table"');
     expect(chartHtml).toContain("recharts-responsive-container");
     expect(chartHtml).toContain("claude-sonnet-4-6");
     expect(chartHtml).toContain("codex-mini");
