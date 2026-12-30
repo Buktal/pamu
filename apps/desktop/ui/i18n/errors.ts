@@ -98,6 +98,11 @@ const zhErrorCodes = {
   workspace_path_not_file: "目标路径不是文件。",
   workspace_path_not_directory: "目标路径不是目录。",
   workspace_entry_unreadable: "无法读取指定的工作区文件或目录。",
+  workspace_file_conflict:
+    "文件在磁盘上已被外部修改，请选择覆盖保存或放弃更改并重新加载。",
+  workspace_write_too_large:
+    "文件超过 8 MB 内置编辑上限，请使用外部编辑器修改。",
+  workspace_entry_unwritable: "无法保存工作区文件，请检查文件权限或磁盘状态。",
   invalid_workspace_path: "工作区路径越界或包含不允许访问的路径。",
   attachment_count_limit_exceeded: "单次发送最多可附带 32 个附件。",
   attachment_size_limit_exceeded: "单次发送附件合计体积不能超过 50 MB。",
@@ -363,6 +368,12 @@ const enErrorCodes = {
   workspace_path_not_directory: "The target workspace path is not a directory.",
   workspace_entry_unreadable:
     "Unable to read the requested workspace file or directory.",
+  workspace_file_conflict:
+    "This file changed on disk since it was opened. Choose Overwrite or Discard & reload.",
+  workspace_write_too_large:
+    "File exceeds the 8 MB inline editing limit. Open it in an external editor to edit.",
+  workspace_entry_unwritable:
+    "Unable to save the workspace file. Check file permissions or disk space.",
   invalid_workspace_path:
     "The workspace path is outside the allowed workspace boundary.",
   attachment_count_limit_exceeded:

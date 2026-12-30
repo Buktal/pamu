@@ -14,10 +14,13 @@ import {
 } from "./filePreviewModel";
 import {
   getExecutionRootFilePreviewSlice,
+  isPreviewEditable,
+  isTabDirty,
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
   type WorkspaceFilePreviewTab,
 } from "./filePreviewStore";
+import { resolvePreviewEditDisabledReason } from "./quickEditHelpers";
 
 export interface WorkspaceFilePreviewPaneProps {
   executionRoot: ExecutionRootContext;
@@ -68,6 +71,67 @@ function describeActivePreview(
   };
 }
 
+// Manages save, cancel, and discard-confirmation callbacks for an active preview tab.
+function useQuickEditActions({
+  actions,
+  activeTab,
+  rootKey,
+  onNotice,
+  onError,
+}: {
+  actions: WorkspaceFilePreviewStoreState;
+  activeTab: WorkspaceFilePreviewTab | undefined;
+  rootKey: string;
+  onNotice?: (message: string) => void;
+  onError?: (message: string) => void;
+}) {
+  const { t } = useTranslation();
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+
+  const saveEdit = useCallback(
+    async (forceOverwrite = false) => {
+      if (!activeTab) return;
+      const result = await actions.saveFileTab(
+        rootKey,
+        activeTab.relativePath,
+        { forceOverwrite },
+      );
+      if (result.ok) {
+        const segments = splitBreadcrumbSegments(activeTab.relativePath);
+        onNotice?.(
+          t("files.savedNotice", { name: segments[segments.length - 1] }),
+        );
+      } else if (result.error) {
+        onError?.(result.error);
+      }
+    },
+    [actions, activeTab, onError, onNotice, rootKey, t],
+  );
+
+  const requestCancelEdit = useCallback(() => {
+    if (!activeTab?.edit) return;
+    if (isTabDirty(activeTab)) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    actions.cancelEditMode(rootKey, activeTab.relativePath);
+  }, [actions, activeTab, rootKey]);
+
+  const confirmDiscardEdit = useCallback(() => {
+    setDiscardConfirmOpen(false);
+    if (!activeTab) return;
+    actions.cancelEditMode(rootKey, activeTab.relativePath);
+  }, [actions, activeTab, rootKey]);
+
+  return {
+    discardConfirmOpen,
+    setDiscardConfirmOpen,
+    saveEdit,
+    requestCancelEdit,
+    confirmDiscardEdit,
+  };
+}
+
 // Binds shared preview state and root-scoped path actions for a single top-level file tab.
 export function usePreviewPaneModel({
   executionRoot,
@@ -76,6 +140,7 @@ export function usePreviewPaneModel({
   onNotice,
   onError,
 }: WorkspaceFilePreviewPaneProps) {
+  const { t } = useTranslation();
   const byRoot = previewStore((state) => state.byRoot);
   const actions = previewStore.getState();
   const { rootKey } = executionRoot;
@@ -95,6 +160,18 @@ export function usePreviewPaneModel({
     height: number;
   } | null>(null);
   const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
+  const canEdit = isPreviewEditable(preview);
+  const disabledReasonKey = resolvePreviewEditDisabledReason(classified);
+  const editDisabledReason =
+    !canEdit && disabledReasonKey ? t(disabledReasonKey) : null;
+  const isDirty = activeTab ? isTabDirty(activeTab) : false;
+  const editActions = useQuickEditActions({
+    actions,
+    activeTab,
+    rootKey,
+    onNotice,
+    onError,
+  });
 
   // Loads missing or LRU-evicted preview content when a top-level file tab is shown or reopened.
   useEffect(() => {
@@ -142,6 +219,10 @@ export function usePreviewPaneModel({
     paths,
     imageDimensions,
     setImageDimensions,
+    canEdit,
+    editDisabledReason,
+    isDirty,
+    ...editActions,
     onNotice,
     onError,
     active: activeTab

@@ -17,6 +17,7 @@ import {
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
 import { useHorizontalScrollFade } from "@/components/motion";
@@ -48,6 +49,7 @@ import {
 } from "@/state";
 import { SidePaneDynamicTabStrip } from "./SidePaneDynamicTabStrip";
 import { SidePaneTabOverview } from "./SidePaneTabOverview";
+import { useDirtyFileTabCloseGuard } from "./useDirtyFileTabCloseGuard";
 
 const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
 
@@ -492,31 +494,76 @@ export function WorkspaceSidePane(props: WorkspaceSidePaneProps) {
   );
   const setSidePaneOpen = useLayoutStore((state) => state.setSidePaneOpen);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const closeGuard = useDirtyFileTabCloseGuard({
+    fileTabs,
+    onCloseTab: closeSidePaneTab,
+    onCloseOtherTabs: closeOtherSidePaneTabs,
+    onCloseAllTabs: closeAllSidePaneTabs,
+  });
+  const { t } = useTranslation();
+  const dirtyTabs = closeGuard.pendingClose?.dirtyTabs ?? [];
 
   return (
-    <WorkspaceSidePaneView
-      {...props}
-      activeSidePaneTabId={activeSidePaneTabId}
-      sidePaneTabOrder={sidePaneTabOrder}
-      fileTabs={fileTabs}
-      diffTabs={diffTabs}
-      recentClosedTabs={recentClosedTabs}
-      subagentTabs={subagentTabs}
-      sideChatTabs={sideChatTabs}
-      browserTabs={browserTabs}
-      subagentDirectoryThreadId={subagentDirectoryThreadId}
-      builtinTabOpenedAt={builtinTabOpenedAt}
-      sidePaneFullView={sidePaneFullView}
-      platform={platform}
-      onSelectTab={setActiveSidePaneTabId}
-      onOpenNewTabLauncher={openNewTabLauncher}
-      onCloseTab={closeSidePaneTab}
-      onCloseOtherTabs={closeOtherSidePaneTabs}
-      onCloseAllTabs={closeAllSidePaneTabs}
-      onReopenClosedTab={reopenClosedSidePaneTab}
-      onToggleFullView={toggleSidePaneFullView}
-      onReturnToConversation={() => setFullViewSurface("conversation")}
-      onClosePane={() => setSidePaneOpen(false)}
-    />
+    <>
+      <WorkspaceSidePaneView
+        {...props}
+        activeSidePaneTabId={activeSidePaneTabId}
+        sidePaneTabOrder={sidePaneTabOrder}
+        fileTabs={fileTabs}
+        diffTabs={diffTabs}
+        recentClosedTabs={recentClosedTabs}
+        subagentTabs={subagentTabs}
+        sideChatTabs={sideChatTabs}
+        browserTabs={browserTabs}
+        subagentDirectoryThreadId={subagentDirectoryThreadId}
+        builtinTabOpenedAt={builtinTabOpenedAt}
+        sidePaneFullView={sidePaneFullView}
+        platform={platform}
+        onSelectTab={setActiveSidePaneTabId}
+        onOpenNewTabLauncher={openNewTabLauncher}
+        onCloseTab={closeGuard.guardedCloseTab}
+        onCloseOtherTabs={closeGuard.guardedCloseOtherTabs}
+        onCloseAllTabs={closeGuard.guardedCloseAllTabs}
+        onReopenClosedTab={reopenClosedSidePaneTab}
+        onToggleFullView={toggleSidePaneFullView}
+        onReturnToConversation={() => setFullViewSurface("conversation")}
+        onClosePane={() => setSidePaneOpen(false)}
+      />
+      <ConfirmDialog
+        open={closeGuard.pendingClose !== null}
+        onOpenChange={(open) => {
+          if (!open) closeGuard.cancelPendingClose();
+        }}
+        tone="warning"
+        contentTestId="dirty-file-tab-close-dialog"
+        title={t("files.closeDirtyTabTitle")}
+        description={
+          dirtyTabs.length === 1
+            ? t("files.closeDirtyTabDescription", { name: dirtyTabs[0].title })
+            : t("files.closeDirtyTabsDescription", { count: dirtyTabs.length })
+        }
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={closeGuard.cancelPendingClose}
+            >
+              {t("files.keepEditing")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              data-testid="dirty-file-tab-close-confirm"
+              onClick={closeGuard.confirmPendingClose}
+            >
+              {t("files.discardAndClose")}
+            </Button>
+          </>
+        }
+      />
+    </>
   );
 }

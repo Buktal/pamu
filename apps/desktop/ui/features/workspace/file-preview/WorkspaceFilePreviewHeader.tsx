@@ -12,6 +12,8 @@ import {
   Eye,
   FolderOpen,
   Globe,
+  Pencil,
+  Save,
   WrapText,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
@@ -29,6 +31,7 @@ import {
   type OpenSplitButtonMenuItem,
 } from "@/components/open-split-button";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { resolveRevealInFileManagerKey } from "@/lib/executionRoot";
 import { useSettingsStore } from "@/state";
@@ -44,12 +47,129 @@ export interface WorkspaceFilePreviewHeaderProps {
   wrapLines: boolean;
   canCopyContent: boolean;
   copied: boolean;
+  canEdit: boolean;
+  editDisabledReason: string | null;
+  isEditing: boolean;
+  isDirty: boolean;
+  isSaving: boolean;
+  hasConflict: boolean;
   onViewModeChange: (mode: PreviewViewMode) => void;
   onToggleWrapLines: () => void;
   onCopyContent: () => void;
+  onEnterEdit: () => void;
+  onSave: () => void;
+  onCancelEdit: () => void;
   onPreviewInBrowser?: () => void;
   onRevealInFileManager: () => void;
   onOpenExternal: () => void;
+}
+
+// Renders quick-edit entry or active Save/Cancel controls in the preview header.
+function PreviewEditControls({
+  canEdit,
+  editDisabledReason,
+  isEditing,
+  isDirty,
+  isSaving,
+  hasConflict,
+  onEnterEdit,
+  onSave,
+  onCancelEdit,
+}: Pick<
+  WorkspaceFilePreviewHeaderProps,
+  | "canEdit"
+  | "editDisabledReason"
+  | "isEditing"
+  | "isDirty"
+  | "isSaving"
+  | "hasConflict"
+  | "onEnterEdit"
+  | "onSave"
+  | "onCancelEdit"
+>) {
+  const { t } = useTranslation();
+
+  if (isEditing) {
+    return (
+      <div className="flex shrink-0 items-center gap-1">
+        {isDirty ? (
+          <StatusBadge
+            tone="warning"
+            data-testid="file-preview-unsaved-badge"
+            className="font-normal"
+          >
+            {t("files.unsavedBadge")}
+          </StatusBadge>
+        ) : null}
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={isSaving}
+          data-testid="file-preview-cancel"
+          onClick={onCancelEdit}
+        >
+          <span>
+            {isDirty ? t("files.cancelEditAction") : t("files.doneEditAction")}
+          </span>
+        </Button>
+        <Button
+          type="button"
+          variant={isDirty || hasConflict ? "default" : "outline"}
+          size="xs"
+          disabled={isSaving || (!isDirty && !hasConflict)}
+          data-testid="file-preview-save"
+          onClick={onSave}
+        >
+          {isSaving ? <AppSpinner className="size-3" /> : <Save />}
+          <span>
+            {isSaving ? t("files.savingAction") : t("files.saveAction")}
+          </span>
+        </Button>
+      </div>
+    );
+  }
+
+  if (canEdit) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        data-testid="file-preview-edit"
+        onClick={onEnterEdit}
+      >
+        <Pencil />
+        <span>{t("files.editAction")}</span>
+      </Button>
+    );
+  }
+
+  if (!editDisabledReason) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="inline-flex">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled
+              data-testid="file-preview-edit"
+              aria-label={editDisabledReason}
+            >
+              <Pencil />
+              <span>{t("files.editAction")}</span>
+            </Button>
+          </span>
+        }
+      />
+      <AppTooltipContent side="bottom">
+        <span className="text-sm">{editDisabledReason}</span>
+      </AppTooltipContent>
+    </Tooltip>
+  );
 }
 
 // Renders one labeled tooltip action using the shared button composition.
@@ -162,7 +282,7 @@ export function WorkspaceFilePreviewHeader(
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {props.supportsModeToggle && (
+        {!props.isEditing && props.supportsModeToggle && (
           <SegmentedControl
             value={props.viewMode}
             onValueChange={props.onViewModeChange}
@@ -182,7 +302,7 @@ export function WorkspaceFilePreviewHeader(
             ]}
           />
         )}
-        {props.showingCodeView && (
+        {(props.showingCodeView || props.isEditing) && (
           <PreviewAction
             label={t("files.toggleWrap")}
             onClick={props.onToggleWrapLines}
@@ -191,7 +311,7 @@ export function WorkspaceFilePreviewHeader(
             <WrapText />
           </PreviewAction>
         )}
-        {props.canCopyContent && (
+        {!props.isEditing && props.canCopyContent && (
           <PreviewAction
             label={t("files.copyContent")}
             onClick={props.onCopyContent}
@@ -199,6 +319,17 @@ export function WorkspaceFilePreviewHeader(
             {props.copied ? <Check className="text-success" /> : <Copy />}
           </PreviewAction>
         )}
+        <PreviewEditControls
+          canEdit={props.canEdit}
+          editDisabledReason={props.editDisabledReason}
+          isEditing={props.isEditing}
+          isDirty={props.isDirty}
+          isSaving={props.isSaving}
+          hasConflict={props.hasConflict}
+          onEnterEdit={props.onEnterEdit}
+          onSave={props.onSave}
+          onCancelEdit={props.onCancelEdit}
+        />
         <OpenSplitButton
           label={t("previewCards.openAction")}
           size="xs"

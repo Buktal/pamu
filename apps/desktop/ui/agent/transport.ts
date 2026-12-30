@@ -156,6 +156,7 @@ import type {
   WorkspaceExtensionsSnapshot,
   WorkspaceFilePreview,
   WorkspaceFileSearchResponse,
+  WorkspaceFileWriteRequest,
   WorkspaceGrepRequest,
   WorkspaceGrepResponse,
   WorkspaceReference,
@@ -244,6 +245,11 @@ export interface AgentTransport {
   readWorkspaceFilePreview(params: {
     workspaceId: string;
     relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceFilePreview>;
+  writeWorkspaceFile(params: {
+    workspaceId: string;
+    request: WorkspaceFileWriteRequest;
     worktreePath?: string | null;
   }): Promise<WorkspaceFilePreview>;
   watchWorkspaceDirectories(params: {

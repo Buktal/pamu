@@ -89,6 +89,8 @@ function makeTextPreview(
     truncated: false,
     limitBytes: 8 * 1024 * 1024,
     extension: "ts",
+    contentSha256: `sha256-${relativePath}-${_revision}`,
+    modifiedUnixMs: 1_700_000_000_000,
   };
 }
 

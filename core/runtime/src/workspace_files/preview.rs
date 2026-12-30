@@ -4,12 +4,14 @@
 //! CJK/emoji characters are never misclassified as binary), base64 raster/document delivery, and SVG text.
 
 use std::{
-    fs::File,
+    fs::{File, Metadata},
     io::{ErrorKind, Read},
     path::Path,
+    time::UNIX_EPOCH,
 };
 
 use pamu_provider_api::util::encode_base64;
+use sha2::{Digest, Sha256};
 
 use crate::RuntimeError;
 
@@ -68,6 +70,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
         RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
     })?;
     let reported_size = metadata.len();
+    let modified_unix_ms = metadata_modified_unix_ms(&metadata);
 
     let extension = extract_lowercase_extension(&resolved.canonical_path);
 
@@ -106,6 +109,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
             true,
             max_bytes,
             extension,
+            modified_unix_ms,
         );
     }
 
@@ -127,6 +131,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
             true,
             max_bytes,
             extension,
+            modified_unix_ms,
         );
     }
 
@@ -138,6 +143,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
         false,
         max_bytes,
         extension,
+        modified_unix_ms,
     )
 }
 
@@ -215,6 +221,7 @@ fn classify_text_or_binary(
     truncated: bool,
     limit_bytes: u64,
     extension: Option<String>,
+    modified_unix_ms: Option<u64>,
 ) -> Result<WorkspaceFilePreview, RuntimeError> {
     if bytes.contains(&0) {
         let mime_type = binary_hint_mime_type(bytes, extension.as_deref());
@@ -246,6 +253,8 @@ fn classify_text_or_binary(
     };
 
     let display_text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    // Compute SHA-256 over the exact raw disk bytes only for complete (non-truncated) text files.
+    let content_sha256 = (!truncated).then(|| sha256_hex(bytes));
 
     Ok(WorkspaceFilePreview::Text {
         relative_path,
@@ -255,11 +264,25 @@ fn classify_text_or_binary(
         truncated,
         limit_bytes,
         extension,
+        content_sha256,
+        modified_unix_ms,
     })
 }
 
+/// Computes the lowercase hex SHA-256 digest of a byte slice.
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// Extracts a file's last-modified timestamp in whole Unix milliseconds when available.
+pub(super) fn metadata_modified_unix_ms(metadata: &Metadata) -> Option<u64> {
+    let modified = metadata.modified().ok()?;
+    let duration = modified.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(duration.as_millis()).ok()
+}
+
 /// Extracts a lowercase file extension without leading dot, if present and valid UTF-8.
-fn extract_lowercase_extension(path: &Path) -> Option<String> {
+pub(super) fn extract_lowercase_extension(path: &Path) -> Option<String> {
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(str::trim)

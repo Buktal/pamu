@@ -9,6 +9,7 @@ mod service;
 mod types;
 pub(crate) mod validate;
 mod watcher;
+mod write;
 
 #[cfg(test)]
 mod tests;
@@ -33,8 +34,9 @@ pub use self::{
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
         WorkspaceDocumentPreviewKind, WorkspaceFileEntry, WorkspaceFilePreview,
-        WorkspaceFileSearchResponse, WorkspaceGrepMatch, WorkspaceGrepRequest,
-        WorkspaceGrepResponse, WorkspaceReferenceIssue, WorkspaceReferenceValidation,
+        WorkspaceFileSearchResponse, WorkspaceFileWriteRequest, WorkspaceGrepMatch,
+        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceIssue,
+        WorkspaceReferenceValidation,
     },
     watcher::MAX_WATCHED_DIRS,
 };
@@ -48,4 +50,5 @@ pub(crate) use self::{
         validate_workspace_references,
     },
     watcher::{WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher},
+    write::write_workspace_file,
 };

@@ -13,7 +13,10 @@ import {
 } from "@/features/workspace/file-preview/filePreviewModel";
 
 const EIGHT_MIB = 8 * 1024 * 1024;
-const BASE_TEXT_META = {};
+const BASE_TEXT_META = {
+  contentSha256: "sha256-fixture",
+  modifiedUnixMs: 1_700_000_000_000,
+};
 
 describe("filePreviewModel", () => {
   test("routes normal code and high-line code with automatic highLineMode toggle", () => {
