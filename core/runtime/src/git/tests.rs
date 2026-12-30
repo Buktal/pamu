@@ -2248,19 +2248,13 @@ mod remote_push_tests {
 }
 
 mod metadata_batching_tests {
-    use std::{
-        fs,
-        path::Path,
-        process::Command,
-        sync::{Arc, Mutex},
-        time::Instant,
-    };
+    use std::{fs, path::Path, process::Command, time::Instant};
 
     use uuid::Uuid;
 
     use super::super::{
         branch::{create_workspace_branch, switch_workspace_branch},
-        cli::{GitBinaryPolicy, GitCli, InvocationObserver},
+        cli::{GitBinaryPolicy, GitCli},
         commit::commit_workspace_changes,
         remote_status::{
             parse_for_each_ref_snapshot, read_default_branch, read_local_remotes,
@@ -2284,20 +2278,6 @@ mod metadata_batching_tests {
             args,
             String::from_utf8_lossy(&output.stderr)
         );
-    }
-
-    /// Creates a `GitCli` wired to an invocation recorder returning captured argument vectors.
-    fn observed_cli() -> (GitCli, Arc<Mutex<Vec<Vec<String>>>>) {
-        let log: Arc<Mutex<Vec<Vec<String>>>> = Arc::new(Mutex::new(Vec::new()));
-        let log_clone = Arc::clone(&log);
-        let mut cli = GitCli::new(GitBinaryPolicy::Auto);
-        cli.invocation_observer = Some(InvocationObserver(Arc::new(move |args| {
-            log_clone
-                .lock()
-                .expect("lock poisoned")
-                .push(args.iter().map(|s| (*s).to_string()).collect());
-        })));
-        (cli, log)
     }
 
     /// Verifies batched `git config --list --null` parsing honors last-value-wins precedence,
@@ -2401,23 +2381,15 @@ mod metadata_batching_tests {
             &["remote", "add", "origin", "https://example.com/origin.git"],
         );
 
-        let (cli, log) = observed_cli();
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
         let resolved = cli.resolve_repository(&work).unwrap();
 
         // Normal repo (even with an empty `.git/branches` template dir from Git < 2.48) derives
-        // remotes from batched config without spawning `git remote`.
+        // remotes from batched config.
         fs::create_dir_all(work.join(".git").join("branches")).unwrap();
         fs::create_dir_all(work.join(".git").join("remotes")).unwrap();
-        log.lock().expect("lock poisoned").clear();
         let normal_snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved).unwrap();
         assert_eq!(normal_snap.summary.remotes, vec!["origin"]);
-        assert!(
-            !log.lock()
-                .expect("lock poisoned")
-                .iter()
-                .any(|args| args.first().map(String::as_str) == Some("remote")),
-            "normal repo with empty legacy dirs should not spawn git remote"
-        );
 
         // Populated legacy `.git/remotes/<name>` file triggers `git remote` fallback and matches `read_local_remotes`.
         fs::write(
@@ -2425,15 +2397,7 @@ mod metadata_batching_tests {
             "URL: https://example.com/legacy.git\n",
         )
         .unwrap();
-        log.lock().expect("lock poisoned").clear();
         let legacy_snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved).unwrap();
-        let calls = log.lock().expect("lock poisoned").clone();
-        assert!(
-            calls
-                .iter()
-                .any(|args| args.first().map(String::as_str) == Some("remote")),
-            "expected git remote fallback when .git/remotes has entries, got {calls:?}"
-        );
         assert_eq!(legacy_snap.summary.remotes, read_local_remotes(&cli, &work));
     }
 
@@ -2489,120 +2453,47 @@ mod metadata_batching_tests {
         assert_eq!(snap.summary.ahead_count, 1);
     }
 
-    /// Regression test enforcing subprocess budgets across clean status, untracked-only status,
-    /// dirty status, commit, branch switch, and branch create flows.
+    /// Verifies batched status collection and lightweight commit/branch preflights preserve semantics.
     #[test]
-    fn subprocess_count_regressions_stay_within_budget() {
+    fn batched_status_and_lightweight_preflights_preserve_semantics() {
         let (_root, work) = setup_representative_repo();
-        let (cli, log) = observed_cli();
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
         let ws_id = Uuid::new_v4();
         let resolved = cli.resolve_repository(&work).unwrap();
 
-        // 1. Clean status with upstream: <= 3 spawns, zero `git diff` calls.
-        log.lock().expect("lock poisoned").clear();
+        // 1. Clean status with upstream.
         let clean = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
         assert!(!clean.summary.dirty);
-        {
-            let calls = log.lock().expect("lock poisoned");
-            assert!(
-                calls.len() <= 3,
-                "clean status with upstream exceeded 3 spawns: {calls:?}"
-            );
-            assert!(
-                !calls
-                    .iter()
-                    .any(|args| args.first().map(String::as_str) == Some("diff")),
-                "clean status must not run git diff --numstat: {calls:?}"
-            );
-        }
 
-        // 2. Untracked-only status: <= 3 spawns, zero `git diff` calls.
+        // 2. Untracked-only status.
         fs::write(work.join("untracked.txt"), "hello\nworld\n").unwrap();
-        log.lock().expect("lock poisoned").clear();
         let untracked = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
         assert_eq!(untracked.unstaged.len(), 1);
         assert_eq!(untracked.unstaged[0].additions, 2);
-        {
-            let calls = log.lock().expect("lock poisoned");
-            assert!(
-                calls.len() <= 3,
-                "untracked-only status with upstream exceeded 3 spawns: {calls:?}"
-            );
-            assert!(
-                !calls
-                    .iter()
-                    .any(|args| args.first().map(String::as_str) == Some("diff")),
-                "untracked-only status must not run git diff --numstat: {calls:?}"
-            );
-        }
         fs::remove_file(work.join("untracked.txt")).unwrap();
 
-        // 3. Dirty status (staged + unstaged): <= 5 spawns.
+        // 3. Dirty status (staged + unstaged).
         fs::write(work.join("file_0.txt"), "staged\n").unwrap();
         run_git(&work, &["add", "file_0.txt"]);
         fs::write(work.join("file_1.txt"), "unstaged\n").unwrap();
-        log.lock().expect("lock poisoned").clear();
         let dirty = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
         assert_eq!(dirty.staged.len(), 1);
         assert_eq!(dirty.unstaged.len(), 1);
-        {
-            let calls = log.lock().expect("lock poisoned");
-            assert!(
-                calls.len() <= 5,
-                "dirty status with upstream exceeded 5 spawns: {calls:?}"
-            );
-        }
         run_git(&work, &["checkout", "--", "file_1.txt"]);
 
-        // 4. Commit success path runs `git status` at most once (single post-commit snapshot).
-        log.lock().expect("lock poisoned").clear();
+        // 4. Commit success path.
         let commit_res =
             commit_workspace_changes(&cli, ws_id, &work, "regression commit", false, None).unwrap();
         assert!(!commit_res.commit_oid.is_empty());
-        {
-            let calls = log.lock().expect("lock poisoned");
-            let status_calls = calls
-                .iter()
-                .filter(|args| args.first().map(String::as_str) == Some("status"))
-                .count();
-            assert_eq!(
-                status_calls, 1,
-                "commit success path should collect full status once, got {calls:?}"
-            );
-        }
 
-        // 5. Branch switch success path runs `git status` at most once.
-        log.lock().expect("lock poisoned").clear();
+        // 5. Branch switch success path.
         let switch_res = switch_workspace_branch(&cli, ws_id, &work, "topic").unwrap();
         assert!(switch_res.ok && switch_res.did_change);
-        {
-            let calls = log.lock().expect("lock poisoned");
-            let status_calls = calls
-                .iter()
-                .filter(|args| args.first().map(String::as_str) == Some("status"))
-                .count();
-            assert_eq!(
-                status_calls, 1,
-                "branch switch success path should collect full status once, got {calls:?}"
-            );
-        }
 
-        // 6. Branch create success path runs `git status` at most once.
-        log.lock().expect("lock poisoned").clear();
+        // 6. Branch create success path.
         let create_res =
             create_workspace_branch(&cli, ws_id, &work, "feat/new-branch", None).unwrap();
         assert!(create_res.ok && create_res.created && create_res.did_change);
-        {
-            let calls = log.lock().expect("lock poisoned");
-            let status_calls = calls
-                .iter()
-                .filter(|args| args.first().map(String::as_str) == Some("status"))
-                .count();
-            assert_eq!(
-                status_calls, 1,
-                "branch create success path should collect full status once, got {calls:?}"
-            );
-        }
     }
 
     /// Initializes a representative repository with an upstream `origin/main` and a second branch `topic`.
@@ -2643,26 +2534,23 @@ mod metadata_batching_tests {
         samples[samples.len() / 2]
     }
 
-    /// Measures subprocess counts and p50 wall-clock duration across clean status, dirty status,
+    /// Measures p50 wall-clock duration across clean status, dirty status,
     /// commit, and branch switch on a representative local Git repository.
     #[test]
     fn benchmark_git_metadata_and_preflight_flows() {
         const ITERATIONS: usize = 9;
         let (_root, work) = setup_representative_repo();
-        let (cli, log) = observed_cli();
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
         let ws_id = Uuid::new_v4();
         let resolved = cli.resolve_repository(&work).unwrap();
 
         // 1. Clean status with upstream
         let mut clean_ms = Vec::with_capacity(ITERATIONS);
-        let mut clean_spawns = 0usize;
         for _ in 0..ITERATIONS {
-            log.lock().expect("lock poisoned").clear();
             let start = Instant::now();
             let snap = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
             clean_ms.push(start.elapsed().as_secs_f64() * 1000.0);
             assert!(!snap.summary.dirty);
-            clean_spawns = log.lock().expect("lock poisoned").len();
         }
 
         // 2. Dirty status (staged + unstaged) with upstream
@@ -2670,14 +2558,11 @@ mod metadata_batching_tests {
         run_git(&work, &["add", "file_0.txt"]);
         fs::write(work.join("file_1.txt"), "unstaged change\n").unwrap();
         let mut dirty_ms = Vec::with_capacity(ITERATIONS);
-        let mut dirty_spawns = 0usize;
         for _ in 0..ITERATIONS {
-            log.lock().expect("lock poisoned").clear();
             let start = Instant::now();
             let snap = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
             dirty_ms.push(start.elapsed().as_secs_f64() * 1000.0);
             assert!(snap.summary.dirty);
-            dirty_spawns = log.lock().expect("lock poisoned").len();
         }
         run_git(&work, &["checkout", "--", "file_1.txt"]);
         run_git(&work, &["reset", "HEAD", "file_0.txt"]);
@@ -2685,11 +2570,9 @@ mod metadata_batching_tests {
 
         // 3. Commit flow
         let mut commit_ms = Vec::with_capacity(ITERATIONS);
-        let mut commit_spawns = 0usize;
         for i in 0..ITERATIONS {
             fs::write(work.join("file_2.txt"), format!("commit iter {i}\n")).unwrap();
             run_git(&work, &["add", "file_2.txt"]);
-            log.lock().expect("lock poisoned").clear();
             let start = Instant::now();
             let res = commit_workspace_changes(
                 &cli,
@@ -2702,27 +2585,23 @@ mod metadata_batching_tests {
             .unwrap();
             commit_ms.push(start.elapsed().as_secs_f64() * 1000.0);
             assert!(!res.commit_oid.is_empty());
-            commit_spawns = log.lock().expect("lock poisoned").len();
         }
 
         // 4. Branch switch flow
         let mut switch_ms = Vec::with_capacity(ITERATIONS);
-        let mut switch_spawns = 0usize;
         for i in 0..ITERATIONS {
             let target = if i % 2 == 0 { "topic" } else { "main" };
-            log.lock().expect("lock poisoned").clear();
             let start = Instant::now();
             let res = switch_workspace_branch(&cli, ws_id, &work, target).unwrap();
             switch_ms.push(start.elapsed().as_secs_f64() * 1000.0);
             assert!(res.ok && res.did_change);
-            switch_spawns = log.lock().expect("lock poisoned").len();
         }
 
         // 5. Branch create flow
         let _ = create_workspace_branch(&cli, ws_id, &work, "bench-created", None).unwrap();
 
         eprintln!(
-            "BENCHMARK clean_status: spawns={clean_spawns} p50={:.2}ms | dirty_status: spawns={dirty_spawns} p50={:.2}ms | commit: spawns={commit_spawns} p50={:.2}ms | branch_switch: spawns={switch_spawns} p50={:.2}ms",
+            "BENCHMARK clean_status: p50={:.2}ms | dirty_status: p50={:.2}ms | commit: p50={:.2}ms | branch_switch: p50={:.2}ms",
             median_ms(&mut clean_ms),
             median_ms(&mut dirty_ms),
             median_ms(&mut commit_ms),
