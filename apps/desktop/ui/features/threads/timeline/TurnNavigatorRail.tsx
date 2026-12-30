@@ -24,7 +24,7 @@ export const TURN_NAVIGATOR_MIN_TURNS = 2;
 export const TURN_NAVIGATOR_MIN_WIDTH_PX = 800;
 
 /** Vertical center-to-center spacing in pixels between navigator ticks. */
-export const TURN_NAVIGATOR_TICK_PITCH_PX = 10;
+export const TURN_NAVIGATOR_TICK_PITCH_PX = 24;
 
 export interface TurnNavigatorItem {
   /** 1-based real user turn index shown in accessible labels. */
@@ -222,7 +222,7 @@ export function TurnNavigatorRail({
             return (
               <div
                 key={item.turnId}
-                className="absolute top-0 left-0 h-2.5 w-6"
+                className="absolute top-0 left-0 h-6 w-6"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <HoverCard>
@@ -250,7 +250,7 @@ export function TurnNavigatorRail({
                         }
                         onKeyDown={handleTickKeyDown}
                         onClick={() => onSelectTurn(item, navIndex)}
-                        className="relative flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="relative flex h-6 min-h-6 w-6 min-w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     }
                   >

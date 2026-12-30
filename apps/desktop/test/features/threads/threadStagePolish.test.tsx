@@ -656,8 +656,8 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
     expect(hoveredFar.scaleX).toBe(1);
   });
 
-  test("renders dense 10px virtualized turn navigator rail and skips stale queued summaries on lag", () => {
-    expect(TURN_NAVIGATOR_TICK_PITCH_PX).toBe(10);
+  test("renders 24px virtualized turn navigator rail and skips stale queued summaries on lag", () => {
+    expect(TURN_NAVIGATOR_TICK_PITCH_PX).toBe(24);
     expect(resolveQueuedSummaryPlaybackQueue(["a", "b", "c"], 100)).toEqual([
       "a",
       "b",
@@ -711,8 +711,10 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
     );
 
     expect(html).toContain('data-testid="turn-navigator-rail"');
-    expect(html).toContain("h-2.5");
-    expect(html).toContain("height:20px");
+    expect(html).toContain("h-6");
+    expect(html).toContain("min-h-6");
+    expect(html).toContain("min-w-6");
+    expect(html).toContain("height:48px");
     expect(html).toContain("pamu-turn-nav-enter");
   });
 
