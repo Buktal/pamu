@@ -22,8 +22,7 @@ use crate::{
     git::cli::GitCli,
     host_contracts::CommandFailureCode,
     support::{
-        WindowsFileSymlinkUnlinkMode, clear_readonly_if_needed, remove_file_clearing_readonly,
-        unlink_symlink_or_junction,
+        clear_readonly_if_needed, remove_file_clearing_readonly, unlink_symlink_or_junction,
     },
     workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
@@ -208,11 +207,7 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
     };
 
     if is_symlink_or_name_surrogate(path, &meta).unwrap_or(true) {
-        return unlink_symlink_or_junction(
-            path,
-            &meta,
-            WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront,
-        );
+        return unlink_symlink_or_junction(path, &meta);
     }
 
     if meta.is_dir() {
