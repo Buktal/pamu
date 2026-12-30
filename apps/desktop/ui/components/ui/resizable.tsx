@@ -21,13 +21,17 @@ function ResizablePanel({ ...props }: ResizablePrimitive.PanelProps) {
   return <ResizablePrimitive.Panel data-slot="resizable-panel" {...props} />
 }
 
+type ResizableHandleAccessibleName =
+  | { "aria-label": string; "aria-labelledby"?: string }
+  | { "aria-label"?: string; "aria-labelledby": string }
+
 function ResizableHandle({
   withHandle,
   className,
   ...props
 }: ResizablePrimitive.SeparatorProps & {
   withHandle?: boolean
-}) {
+} & ResizableHandleAccessibleName) {
   return (
     <ResizablePrimitive.Separator
       data-slot="resizable-handle"

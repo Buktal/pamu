@@ -82,6 +82,8 @@ export const gitLocale = defineLocaleBundle({
       diffSelectFileDescription:
         "从变更列表中选择任一文件，即可在此对比修改细节并按文件暂存。",
       diffViewerAriaLabel: "文件 {{path}} 的 Git 差异对比",
+      changesResizeHorizontalLabel: "调整变更列表与差异视图宽度",
+      changesResizeVerticalLabel: "调整变更列表与差异视图高度",
       diffStyleAriaLabel: "差异布局",
       diffStyleUnified: "统一",
       diffStyleSplit: "分栏",
@@ -387,6 +389,8 @@ export const gitLocale = defineLocaleBundle({
       diffSelectFileDescription:
         "Choose any file from the change list to review its diff and stage or unstage it.",
       diffViewerAriaLabel: "Git diff for {{path}}",
+      changesResizeHorizontalLabel: "Resize change list and diff viewer width",
+      changesResizeVerticalLabel: "Resize change list and diff viewer height",
       diffStyleAriaLabel: "Diff layout",
       diffStyleUnified: "Unified",
       diffStyleSplit: "Split",
