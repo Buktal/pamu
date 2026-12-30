@@ -22,7 +22,6 @@ import i18n from "@/i18n";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   isAutoArchiveRetentionDays,
-  normalizeAutoArchiveRetentionDays,
   useSettingsStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
@@ -345,24 +344,15 @@ describe("ArchiveManagementSection", () => {
     ).toContain("archive");
   });
 
-  test("validates and normalizes legacy non-preset retention days to the nearest preset", async () => {
+  test("validates fixed retention presets and falls back to default on non-preset values", async () => {
     for (const preset of [3, 7, 14, 30, 60, 90] as const) {
       expect(isAutoArchiveRetentionDays(preset)).toBe(true);
-      expect(normalizeAutoArchiveRetentionDays(preset)).toBe(preset);
     }
     for (const nonPreset of [0, 1, 20, 45, 365, Number.NaN]) {
       expect(isAutoArchiveRetentionDays(nonPreset)).toBe(false);
     }
-    expect(normalizeAutoArchiveRetentionDays(1)).toBe(3);
-    expect(normalizeAutoArchiveRetentionDays(5)).toBe(7);
-    expect(normalizeAutoArchiveRetentionDays(20)).toBe(14);
-    expect(normalizeAutoArchiveRetentionDays(22)).toBe(30);
-    expect(normalizeAutoArchiveRetentionDays(45)).toBe(60);
-    expect(normalizeAutoArchiveRetentionDays(75)).toBe(90);
-    expect(normalizeAutoArchiveRetentionDays(365)).toBe(90);
-    expect(normalizeAutoArchiveRetentionDays(Number.NaN)).toBe(30);
 
-    const htmlLegacy20 = await renderArchive(
+    const htmlInvalid20 = await renderArchive(
       "en-US",
       createElement(AutoArchiveSettingsCardView, {
         autoArchiveEnabled: true,
@@ -372,12 +362,12 @@ describe("ArchiveManagementSection", () => {
         onSelectDays: () => {},
       }),
     );
-    expect(htmlLegacy20).not.toContain(
+    expect(htmlInvalid20).not.toContain(
       'data-testid="archive-auto-archive-custom-days"',
     );
-    expect(htmlLegacy20).toContain("After 14 days");
+    expect(htmlInvalid20).toContain("After 30 days");
 
-    const htmlLegacy45 = await renderArchive(
+    const htmlInvalid45 = await renderArchive(
       "en-US",
       createElement(AutoArchiveSettingsCardView, {
         autoArchiveEnabled: true,
@@ -387,6 +377,6 @@ describe("ArchiveManagementSection", () => {
         onSelectDays: () => {},
       }),
     );
-    expect(htmlLegacy45).toContain("After 60 days");
+    expect(htmlInvalid45).toContain("After 30 days");
   });
 });
