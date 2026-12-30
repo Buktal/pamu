@@ -7,6 +7,7 @@
 //! (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`) over `tokio::task::spawn_blocking`.
 
 use std::{
+    collections::HashMap,
     future::Future,
     path::Path,
     pin::Pin,
@@ -22,6 +23,7 @@ use r2d2::{ManageConnection, Pool};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::OpenFlags;
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
+use uuid::Uuid;
 
 use crate::{RuntimeError, error::StorageError, model::ReconciledTurn};
 
@@ -133,6 +135,22 @@ impl StoreWriterInner {
         }
     }
 
+    /// Reserves a bounded FIFO writer channel permit asynchronously so cancellation cannot leak state.
+    async fn reserve_job_permit(&self) -> Result<tokio_mpsc::OwnedPermit<WriterJob>, StorageError> {
+        let tx = {
+            let guard = self.tx.lock().expect("lock poisoned");
+            guard.clone()
+        };
+        let Some(tx) = tx else {
+            return Err(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread closed",
+            )));
+        };
+        tx.reserve_owned()
+            .await
+            .map_err(|_| StorageError::Io(std::io::Error::other("sqlite writer thread closed")))
+    }
+
     /// Asynchronously enqueues a writer job with genuine async backpressure (never blocks Tokio workers).
     async fn send_job_async(&self, job: WriterJob) -> Result<(), StorageError> {
         let tx = {
@@ -192,6 +210,7 @@ pub(crate) struct StoreHandle {
     readers: Arc<StdRwLock<Option<Pool<ReadOnlyStoreManager>>>>,
     writer: Arc<StoreWriterInner>,
     closed: Arc<AtomicBool>,
+    pending_seq_advances: Arc<StdMutex<HashMap<Uuid, i64>>>,
 }
 
 impl StoreHandle {
@@ -228,6 +247,7 @@ impl StoreHandle {
                 }),
                 readers: Arc::new(StdRwLock::new(pool)),
                 closed: Arc::new(AtomicBool::new(false)),
+                pending_seq_advances: Arc::new(StdMutex::new(HashMap::new())),
             },
             reconciled,
         ))
@@ -270,9 +290,49 @@ impl StoreHandle {
         PendingStoreWrite { rx: reply_rx }
     }
 
-    /// Non-blockingly enqueues an ordered SQLite write without requiring the caller to await it;
-    /// errors (including bounded-queue overflow) are logged and `flush()`/`Drop` wait for completion.
-    pub fn enqueue_write_detached<F>(&self, context: &'static str, f: F)
+    /// Coalesces monotonic `threads.seq` advances per `thread_id` onto a single in-flight FIFO
+    /// writer job with genuine async backpressure so rapid metadata updates never drop writes.
+    pub async fn advance_thread_seq_coalesced(
+        &self,
+        thread_id: Uuid,
+        seq: i64,
+    ) -> Result<(), RuntimeError> {
+        self.ensure_open()?;
+        {
+            let mut pending = self.pending_seq_advances.lock().expect("lock poisoned");
+            if let Some(existing) = pending.get_mut(&thread_id) {
+                *existing = (*existing).max(seq);
+                return Ok(());
+            }
+        }
+        // Reserve the writer permit before inserting into `pending_seq_advances` so cancelling
+        // while waiting for backpressure never leaves a stranded map entry behind.
+        let permit = self.writer.reserve_job_permit().await?;
+        {
+            let mut pending = self.pending_seq_advances.lock().expect("lock poisoned");
+            if let Some(existing) = pending.get_mut(&thread_id) {
+                *existing = (*existing).max(seq);
+                return Ok(());
+            }
+            pending.insert(thread_id, seq);
+        }
+        let pending_map = Arc::clone(&self.pending_seq_advances);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let job = WriterJob::Run(Box::new(move |store| {
+            let latest_seq = pending_map
+                .lock()
+                .expect("lock poisoned")
+                .remove(&thread_id)
+                .unwrap_or(seq);
+            let _ = reply_tx.send(store.advance_thread_seq(thread_id, latest_seq));
+        }));
+        permit.send(job);
+        PendingStoreWrite { rx: reply_rx }.await
+    }
+
+    /// Synchronously enqueues a write closure onto the FIFO writer lane from a non-Tokio context
+    /// with blocking backpressure (never drops silently).
+    pub(crate) fn write_blocking<F>(&self, context: &'static str, f: F)
     where
         F: FnOnce(&mut Store) -> Result<(), RuntimeError> + Send + 'static,
     {
@@ -284,7 +344,7 @@ impl StoreHandle {
                 log::warn!(target: "pamu::storage", "{context} failed: {err}");
             }
         }));
-        if let Err(err) = self.writer.try_send_job(job) {
+        if let Err(err) = self.writer.blocking_send_job(job) {
             log::warn!(target: "pamu::storage", "failed to enqueue {context}: {err}");
         }
     }
@@ -315,6 +375,32 @@ impl StoreHandle {
         R: Send + 'static,
     {
         self.ensure_open()?;
+        let (reply_tx, reply_rx) = std_mpsc::sync_channel(1);
+        let job = WriterJob::Run(Box::new(move |store| {
+            let _ = reply_tx.send(f(store));
+        }));
+        self.writer
+            .try_send_job(job)
+            .map_err(RuntimeError::Storage)?;
+        reply_rx.recv().map_err(|_| {
+            RuntimeError::Storage(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread terminated",
+            )))
+        })?
+    }
+
+    /// Synchronously executes a read-only closure on a pooled WAL connection, or routes
+    /// through the writer lane when running against an in-memory store.
+    pub(crate) fn read_sync<R, F>(&self, f: F) -> Result<R, RuntimeError>
+    where
+        F: FnOnce(&Store) -> Result<R, RuntimeError> + Send + 'static,
+        R: Send + 'static,
+    {
+        self.ensure_open()?;
+        let has_pool = self.readers.read().expect("lock poisoned").is_some();
+        if has_pool {
+            return self.with_reader_sync(f);
+        }
         let (reply_tx, reply_rx) = std_mpsc::sync_channel(1);
         let job = WriterJob::Run(Box::new(move |store| {
             let _ = reply_tx.send(f(store));

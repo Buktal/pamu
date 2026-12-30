@@ -7,6 +7,7 @@ mod backup;
 mod checkpoints;
 pub(crate) mod drafts;
 mod extensions;
+mod followups;
 mod handle;
 mod pull_requests;
 pub(crate) mod scheduled_tasks;

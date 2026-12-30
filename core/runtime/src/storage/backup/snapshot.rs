@@ -1,5 +1,5 @@
 //! Atomic SQLite binary snapshot backup engine,
-//! dual-bound backup retention (max 5 snapshots / 1 GiB), orphan temp cleanup,
+//! dual-bound backup retention (max 5 snapshots / 2 GiB), orphan temp cleanup,
 //! and structured storage failure / disk-full status contracts.
 
 use std::{
@@ -23,8 +23,8 @@ pub const BACKUP_TEMP_PREFIX: &str = ".pamu-backup-";
 /// Maximum number of managed database snapshots retained under `<data_dir>/backups/`.
 pub const MAX_BACKUP_COUNT: usize = 5;
 
-/// Maximum aggregate size (1 GiB) of managed database snapshots retained under `<data_dir>/backups/`.
-pub const MAX_BACKUP_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+/// Maximum aggregate size (2 GiB) of managed database snapshots retained under `<data_dir>/backups/`.
+pub const MAX_BACKUP_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Minimum age (24 hours) before crashed `.pamu-backup-*.tmp` files are swept on startup.
 pub const ORPHAN_TEMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);

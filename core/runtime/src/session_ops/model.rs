@@ -7,7 +7,11 @@ use pamu_provider_api::{CompactionTrigger, ExternalSessionLockStatus};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{host_contracts::CommandFailureCode, model::Thread, worktrees::WorktreeStartHead};
+use crate::{
+    host_contracts::CommandFailureCode,
+    model::Thread,
+    worktrees::{WorktreeBootstrapSummary, WorktreeStartHead},
+};
 
 /// Structural kind of a persisted turn row (`standard` chat, `compaction` maintenance, or `imported`).
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
@@ -144,6 +148,8 @@ pub struct ForkThreadResult {
     pub source_turn_id: Option<Uuid>,
     pub source_turn_ordinal: Option<u32>,
     pub created_worktree: bool,
+    #[serde(default)]
+    pub worktree_bootstrap: Option<WorktreeBootstrapSummary>,
 }
 
 /// IPC request payload scanning external native sessions belonging to one provider instance.

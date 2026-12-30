@@ -1,5 +1,5 @@
-//! Single-baseline SQLite schema initialization (`user_version = 1`, 17 `STRICT` tables,
-//! 33 explicit indexes, FTS5 delete trigger) and startup crash reconciliation facade.
+//! Single-baseline SQLite schema initialization (`user_version = 1`, 18 `STRICT` tables,
+//! 34 explicit indexes, FTS5 delete trigger) and startup crash reconciliation facade.
 
 mod ddl;
 pub(super) mod reconcile;
@@ -22,12 +22,12 @@ pub(super) fn read_schema_version(connection: &Connection) -> Result<i64, rusqli
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
-/// Verifies all 17 baseline tables exist read-only before switching WAL or restoring a snapshot.
+/// Verifies all 18 baseline tables exist read-only before switching WAL or restoring a snapshot.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     ddl::verify_required_tables(connection)
 }
 
-/// Initializes a fresh schema when requested, confirms all 17 baseline tables, and reconciles unfinished state.
+/// Initializes a fresh schema when requested, confirms all 18 baseline tables, and reconciles unfinished state.
 pub(super) fn initialize_and_reconcile(
     tx: &Transaction<'_>,
     initialize: bool,

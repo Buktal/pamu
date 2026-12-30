@@ -1,12 +1,15 @@
 //! SQLite persistence for per-thread Lexical composer drafts (`thread_drafts`), enforcing the
-//! 256 KiB UTF-8 payload bound (degrading oversized rich documents to bounded plain text) and
-//! bounded 64-thread LRU eviction ordered by `updated_at ASC`.
+//! 256 KiB UTF-8 payload bound (budgeted `prompt -> references -> skills -> rich_prompt_json`)
+//! and bounded 64-thread LRU eviction ordered by `updated_at ASC`.
 
-use pamu_provider_api::WorkspaceReference;
+use pamu_provider_api::{SkillReference, WorkspaceReference};
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
-use crate::{RuntimeError, error::RuntimeCoreError, model::ThreadDraftRecord, storage::Store};
+use crate::{
+    RuntimeError, error::RuntimeCoreError, model::ThreadDraftRecord, storage::Store,
+    support::normalize_and_strip_turn_skills,
+};
 
 /// Maximum UTF-8 byte footprint allowed for one persisted thread draft (`256 KiB`).
 pub const MAX_THREAD_DRAFT_BYTES: usize = 256 * 1024;
@@ -28,30 +31,45 @@ struct SanitizedDraftPayload<'a> {
     rich_prompt_json: Option<&'a str>,
     references: Vec<WorkspaceReference>,
     references_json: String,
+    skills: Vec<SkillReference>,
+    skills_json: String,
     is_truncated: bool,
 }
 
-/// Enforces `MAX_THREAD_DRAFT_BYTES` across plain prompt, optional Lexical JSON, and serialized references.
+/// Fits a serializable optional slice into the remaining `MAX_THREAD_DRAFT_BYTES` budget.
+fn fit_bounded_json_slice<T: serde::Serialize + Clone>(
+    items: &[T],
+    total_bytes: &mut usize,
+) -> Result<(Vec<T>, String, bool), rusqlite::Error> {
+    if items.is_empty() {
+        return Ok((Vec::new(), "[]".to_string(), false));
+    }
+    let encoded = serde_json::to_string(items)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+    if total_bytes.saturating_add(encoded.len()) <= MAX_THREAD_DRAFT_BYTES {
+        *total_bytes += encoded.len();
+        Ok((items.to_vec(), encoded, false))
+    } else {
+        Ok((Vec::new(), "[]".to_string(), true))
+    }
+}
+
+/// Enforces `MAX_THREAD_DRAFT_BYTES` across `prompt`, `references_json`, `skills_json`, and `rich_prompt_json`.
 fn sanitize_draft_payload<'a>(
     prompt: &'a str,
     rich_prompt_json: Option<&'a str>,
     references: &'a [WorkspaceReference],
+    skills: &[SkillReference],
 ) -> Result<SanitizedDraftPayload<'a>, rusqlite::Error> {
     let (bounded_prompt, text_truncated) = truncate_utf8_to_bytes(prompt, MAX_THREAD_DRAFT_BYTES);
     let mut total_bytes = bounded_prompt.len();
 
-    let (kept_refs, refs_json, dropped_refs) = if references.is_empty() {
-        (Vec::new(), "[]".to_string(), false)
-    } else {
-        let encoded_refs = serde_json::to_string(references)
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        if total_bytes.saturating_add(encoded_refs.len()) <= MAX_THREAD_DRAFT_BYTES {
-            total_bytes += encoded_refs.len();
-            (references.to_vec(), encoded_refs, false)
-        } else {
-            (Vec::new(), "[]".to_string(), true)
-        }
-    };
+    let (kept_refs, refs_json, dropped_refs) =
+        fit_bounded_json_slice(references, &mut total_bytes)?;
+    let mut normalized_skills = skills.to_vec();
+    normalize_and_strip_turn_skills(&mut normalized_skills);
+    let (kept_skills, skills_json, dropped_skills) =
+        fit_bounded_json_slice(&normalized_skills, &mut total_bytes)?;
     let kept_rich = rich_prompt_json
         .filter(|rich| total_bytes.saturating_add(rich.len()) <= MAX_THREAD_DRAFT_BYTES);
     let dropped_rich = rich_prompt_json.is_some() && kept_rich.is_none();
@@ -61,7 +79,9 @@ fn sanitize_draft_payload<'a>(
         rich_prompt_json: kept_rich,
         references: kept_refs,
         references_json: refs_json,
-        is_truncated: text_truncated || dropped_rich || dropped_refs,
+        skills: kept_skills,
+        skills_json,
+        is_truncated: text_truncated || dropped_refs || dropped_skills || dropped_rich,
     })
 }
 
@@ -72,7 +92,7 @@ impl Store {
         thread_id: Uuid,
     ) -> Result<Option<ThreadDraftRecord>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT thread_id, prompt, rich_prompt_json, references_json, is_truncated, updated_at
+            "SELECT thread_id, prompt, rich_prompt_json, references_json, skills_json, is_truncated, updated_at
              FROM thread_drafts
              WHERE thread_id = ?",
         )?;
@@ -86,9 +106,10 @@ impl Store {
         prompt: &str,
         rich_prompt_json: Option<&str>,
         references: &[WorkspaceReference],
+        skills: &[SkillReference],
         updated_at: i64,
     ) -> Result<ThreadDraftRecord, RuntimeError> {
-        let sanitized = sanitize_draft_payload(prompt, rich_prompt_json, references)?;
+        let sanitized = sanitize_draft_payload(prompt, rich_prompt_json, references, skills)?;
         let tx = self.write_tx()?;
         let exists: Option<Uuid> = {
             let mut stmt = tx.prepare_cached("SELECT id FROM threads WHERE id = ?")?;
@@ -100,12 +121,13 @@ impl Store {
 
         {
             let mut upsert = tx.prepare_cached(
-                "INSERT INTO thread_drafts (thread_id, prompt, rich_prompt_json, references_json, is_truncated, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?)
+                "INSERT INTO thread_drafts (thread_id, prompt, rich_prompt_json, references_json, skills_json, is_truncated, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(thread_id) DO UPDATE SET
                      prompt = excluded.prompt,
                      rich_prompt_json = excluded.rich_prompt_json,
                      references_json = excluded.references_json,
+                     skills_json = excluded.skills_json,
                      is_truncated = excluded.is_truncated,
                      updated_at = excluded.updated_at",
             )?;
@@ -114,6 +136,7 @@ impl Store {
                 sanitized.prompt,
                 sanitized.rich_prompt_json,
                 sanitized.references_json,
+                sanitized.skills_json,
                 i64::from(sanitized.is_truncated),
                 updated_at,
             ])?;
@@ -127,6 +150,7 @@ impl Store {
             prompt: sanitized.prompt.to_string(),
             rich_prompt_json: sanitized.rich_prompt_json.map(str::to_string),
             references: sanitized.references,
+            skills: sanitized.skills,
             is_truncated: sanitized.is_truncated,
             updated_at,
         })
@@ -164,12 +188,17 @@ fn read_thread_draft(row: &Row<'_>) -> rusqlite::Result<ThreadDraftRecord> {
     let references_json: String = row.get(3)?;
     let references: Vec<WorkspaceReference> = serde_json::from_str(&references_json)
         .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
+    let skills_json: String = row.get(4)?;
+    let mut skills: Vec<SkillReference> = serde_json::from_str(&skills_json)
+        .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
+    normalize_and_strip_turn_skills(&mut skills);
     Ok(ThreadDraftRecord {
         thread_id: row.get(0)?,
         prompt: row.get(1)?,
         rich_prompt_json: row.get(2)?,
         references,
-        is_truncated: row.get::<_, i64>(4)? != 0,
-        updated_at: row.get(5)?,
+        skills,
+        is_truncated: row.get::<_, i64>(5)? != 0,
+        updated_at: row.get(6)?,
     })
 }

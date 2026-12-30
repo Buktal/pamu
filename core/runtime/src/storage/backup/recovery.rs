@@ -337,7 +337,7 @@ fn try_create_pre_restore_backup(
 }
 
 /// Checks before host shutdown whether the live database has an unsupported higher schema version
-/// or would exceed the 1 GiB safety-backup retention budget (including WAL and protected snapshots).
+/// or would exceed the 2 GiB safety-backup retention budget (including WAL and protected snapshots).
 fn precheck_pre_restore_backup_retention(
     db_path: &Path,
     data_dir: &Path,

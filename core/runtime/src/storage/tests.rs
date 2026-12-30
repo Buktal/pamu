@@ -216,10 +216,10 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
     }
 }
 
-/// Verifies fresh 1.0 databases initialize all 17 baseline tables (`STRICT` / `WITHOUT ROWID`),
+/// Verifies fresh 1.0 databases initialize all 18 baseline tables (`STRICT` / `WITHOUT ROWID`),
 /// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 1`.
 #[test]
-fn baseline_v1_initializes_17_tables_strict_without_rowid_and_pragmas() {
+fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
     let (store, reconciled) = Store::open(&path).unwrap();
@@ -294,6 +294,7 @@ fn baseline_v1_initializes_17_tables_strict_without_rowid_and_pragmas() {
         "thread_drafts",
         "thread_plans",
         "thread_pull_requests",
+        "thread_queued_followups",
         "thread_search_docs",
         "thread_search_fts",
         "thread_session_cursors",
@@ -371,6 +372,7 @@ fn thread_drafts_bounds_lru_and_workspace_defaults_roundtrip() {
                 &format!("draft-{idx}"),
                 Some(r#"{"root":{}}"#),
                 &[],
+                &[],
                 1000 + idx as i64,
             )
             .unwrap();
@@ -395,6 +397,7 @@ fn thread_drafts_bounds_lru_and_workspace_defaults_roundtrip() {
             thread_ids[1],
             &huge_text,
             Some(r#"{"root":{"children":[]}}"#),
+            &[],
             &[],
             9999,
         )
@@ -474,7 +477,7 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
         )
         .unwrap();
     store
-        .upsert_thread_draft(thread.id, "unsent", None, &[], 130)
+        .upsert_thread_draft(thread.id, "unsent", None, &[], &[], 130)
         .unwrap();
 
     let snap = snapshot_default(&store, thread.id, Vec::new()).unwrap();
@@ -1659,6 +1662,7 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
             deletion_count: 3,
             error_code: None,
             error_message: None,
+            concurrent_sibling_turn: false,
             restored_at: None,
             created_at: 210,
             updated_at: 215,
@@ -1683,6 +1687,7 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
             deletion_count: 0,
             error_code: None,
             error_message: None,
+            concurrent_sibling_turn: false,
             restored_at: None,
             created_at: 310,
             updated_at: 310,
@@ -4007,4 +4012,320 @@ fn rejects_legacy_18_table_db_and_snapshot() {
             crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables
         )) | RuntimeError::Storage(crate::error::StorageError::OpenFailed(_))
     ));
+}
+
+/// Verifies `thread_drafts.skills` strips `resolved_path`, caps at `MAX_TURN_SKILLS`, and survives
+/// `rich_prompt_json` overflow past `MAX_THREAD_DRAFT_BYTES`.
+#[test]
+fn thread_draft_skills_round_trip_strip_paths_and_survive_rich_overflow() {
+    use pamu_provider_api::{MAX_TURN_SKILLS, SkillReference};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("draft-skills.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/draft-skills-ws"),
+        path_str: "/tmp/draft-skills-ws".into(),
+        identity_key: "/tmp/draft-skills-ws".into(),
+        name: "draft-skills-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let skills: Vec<SkillReference> = (0..(MAX_TURN_SKILLS + 4))
+        .map(|idx| SkillReference {
+            name: format!("skill-{idx}"),
+            path: Some(format!(".agents/skills/skill-{idx}/SKILL.md")),
+            resolved_path: Some(format!("/host/abs/skill-{idx}/SKILL.md")),
+            user_invocation_only: idx % 2 == 0,
+        })
+        .collect();
+    let oversized_rich = format!(r#"{{"pad":"{}"}}"#, "x".repeat(MAX_THREAD_DRAFT_BYTES));
+    let saved = store
+        .upsert_thread_draft(
+            thread.id,
+            "use skills",
+            Some(&oversized_rich),
+            &[],
+            &skills,
+            200,
+        )
+        .unwrap();
+    assert!(saved.is_truncated);
+    assert_eq!(saved.rich_prompt_json, None);
+    assert_eq!(saved.skills.len(), MAX_TURN_SKILLS);
+    assert!(saved.skills.iter().all(|s| s.resolved_path.is_none()));
+
+    let reloaded = store.get_thread_draft(thread.id).unwrap().unwrap();
+    assert_eq!(reloaded.skills, saved.skills);
+    assert_eq!(reloaded.rich_prompt_json, None);
+}
+
+/// Verifies `thread_queued_followups` 64-item bound, reorder, cold-restart pause reconciliation,
+/// atomic `insert_turn_and_delete_followup`, and cascade deletion.
+#[test]
+fn thread_queued_followups_enforce_cap_reorder_restart_pause_and_cascade() {
+    use crate::error::RuntimeCoreError;
+    use crate::model::{
+        FollowupQueuePauseReason, FollowupReorderDirection, MAX_QUEUED_FOLLOWUPS_PER_THREAD,
+        QueuedFollowupItem,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("followups.sqlite3");
+    let (mut store, _) = Store::open(&db_path).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/followups-ws"),
+        path_str: "/tmp/followups-ws".into(),
+        identity_key: "/tmp/followups-ws".into(),
+        name: "followups-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let mk_item = |prompt: &str| QueuedFollowupItem {
+        id: Uuid::new_v4(),
+        prompt: prompt.to_string(),
+        rich_prompt_json: None,
+        references: Vec::new(),
+        skills: Vec::new(),
+        attachments: Vec::new(),
+        created_at: 100,
+        updated_at: 100,
+    };
+    let mut inserted_ids = Vec::new();
+    for idx in 0..MAX_QUEUED_FOLLOWUPS_PER_THREAD {
+        let item = mk_item(&format!("queued-{idx}"));
+        inserted_ids.push(item.id);
+        store.enqueue_thread_followup(thread.id, &item).unwrap();
+    }
+    let overflow = store.enqueue_thread_followup(thread.id, &mk_item("overflow"));
+    assert!(matches!(
+        overflow,
+        Err(RuntimeError::Core(RuntimeCoreError::FollowupQueueFull))
+    ));
+
+    let (reordered, _) = store
+        .reorder_thread_followup(thread.id, inserted_ids[1], FollowupReorderDirection::Up)
+        .unwrap();
+    assert_eq!(reordered[0].id, inserted_ids[1]);
+    assert_eq!(reordered[1].id, inserted_ids[0]);
+    drop(store);
+
+    // Cold reopen must pause non-empty queues as `Restarted`.
+    let (mut reopened, _) = Store::open(&db_path).unwrap();
+    let (items, pause) = reopened.list_thread_followups(thread.id).unwrap();
+    assert_eq!(items.len(), MAX_QUEUED_FOLLOWUPS_PER_THREAD);
+    assert_eq!(pause, Some(FollowupQueuePauseReason::Restarted));
+
+    // Atomic promote deletes the targeted item and inserts the turn in one transaction.
+    let head = items[0].clone();
+    let turn = Turn {
+        id: Uuid::new_v4(),
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("claude".into()),
+        provider: Some("claude".into()),
+        model_id: None,
+        prompt: head.prompt.clone(),
+        response: String::new(),
+        status: TurnStatus::Starting,
+        permission_mode: PermissionMode::Ask,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        skills: Vec::new(),
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: 200,
+        completed_at: None,
+    };
+    let (remaining, pause_after_one) = reopened
+        .insert_turn_and_delete_followup(thread.id, &turn, head.id, 200)
+        .unwrap();
+    assert_eq!(remaining.len(), MAX_QUEUED_FOLLOWUPS_PER_THREAD - 1);
+    assert_eq!(pause_after_one, Some(FollowupQueuePauseReason::Restarted));
+
+    // Deleting the thread cascades cleanly.
+    reopened.delete_thread(thread.id).unwrap();
+    let count: i64 = reopened
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_queued_followups WHERE thread_id = ?",
+            [thread.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+/// Verifies `StoreHandle::advance_thread_seq_coalesced` preserves the highest monotonic watermark.
+#[tokio::test]
+async fn advance_thread_seq_coalesced_persists_highest_watermark() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("coalesced-seq.sqlite3");
+    let (handle, _) = StoreHandle::open(&db_path).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/seq-ws"),
+        path_str: "/tmp/seq-ws".into(),
+        identity_key: "/tmp/seq-ws".into(),
+        name: "seq-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    let thread_id = thread.id;
+    handle
+        .write(move |store| store.insert_thread_with_workspace(Some(&ws), &mut thread, 100))
+        .await
+        .unwrap();
+
+    for seq in 1..=25_i64 {
+        handle
+            .advance_thread_seq_coalesced(thread_id, seq)
+            .await
+            .unwrap();
+    }
+    let stored_seq = handle
+        .read(move |store| store.thread_seq(thread_id))
+        .await
+        .unwrap();
+    assert_eq!(stored_seq, 25);
+    handle.release_handles().await.unwrap();
+}
+
+/// Verifies `verify_required_tables` rejects backups missing `turn_checkpoints.concurrent_sibling_turn`.
+#[test]
+fn verify_required_tables_rejects_missing_concurrent_sibling_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("missing-col.sqlite3");
+    let (store, _) = Store::open(&db_path).unwrap();
+    store
+        .connection
+        .execute_batch("ALTER TABLE turn_checkpoints DROP COLUMN concurrent_sibling_turn;")
+        .unwrap();
+    let err = crate::storage::schema::verify_required_tables(&store.connection)
+        .expect_err("schema missing concurrent_sibling_turn must be rejected");
+    assert!(matches!(err, crate::StorageError::InvalidBackup(_)));
+}
+
+/// Verifies `rollback_unstarted_followup_turn` deletes the unstarted turn and restores the follow-up at FIFO head.
+#[test]
+fn rollback_unstarted_followup_turn_restores_fifo_head() {
+    let (mut store, _) = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let mut thread = sample_thread(PathBuf::from("/tmp/fifo-ws"), "claude");
+    let thread_id = thread.id;
+    store
+        .insert_thread_with_workspace(None, &mut thread, 1_000)
+        .unwrap();
+
+    let first = crate::model::QueuedFollowupItem {
+        id: Uuid::new_v4(),
+        prompt: "first".into(),
+        rich_prompt_json: None,
+        references: Vec::new(),
+        skills: Vec::new(),
+        attachments: Vec::new(),
+        created_at: 1_001,
+        updated_at: 1_001,
+    };
+    let second = crate::model::QueuedFollowupItem {
+        id: Uuid::new_v4(),
+        prompt: "second".into(),
+        rich_prompt_json: None,
+        references: Vec::new(),
+        skills: Vec::new(),
+        attachments: Vec::new(),
+        created_at: 1_002,
+        updated_at: 1_002,
+    };
+    store.enqueue_thread_followup(thread_id, &first).unwrap();
+    store.enqueue_thread_followup(thread_id, &second).unwrap();
+
+    let turn_id = Uuid::new_v4();
+    let turn = Turn {
+        id: turn_id,
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some(thread.instance_id.clone()),
+        provider: Some(thread.provider.provider.clone()),
+        model_id: None,
+        prompt: "first".into(),
+        response: String::new(),
+        status: TurnStatus::Starting,
+        permission_mode: thread.permission_mode,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        skills: Vec::new(),
+        items: Vec::new(),
+        error: None,
+        failure: None,
+        checkpoint: None,
+        started_at: 1_010,
+        completed_at: None,
+    };
+    store
+        .insert_turn_and_delete_followup(thread_id, &turn, first.id, 1_010)
+        .unwrap();
+    let (restored, _) = store
+        .rollback_unstarted_followup_turn(thread_id, turn_id, &first, true)
+        .unwrap()
+        .expect("unstarted turn rollback must restore follow-up");
+    let prompts: Vec<&str> = restored.iter().map(|i| i.prompt.as_str()).collect();
+    assert_eq!(prompts, vec!["first", "second"]);
+    assert!(store.turn(thread_id, turn_id).unwrap().is_none());
+}
+
+/// Verifies cancelling `advance_thread_seq_coalesced` during writer backpressure does not strand the key.
+#[tokio::test]
+async fn advance_thread_seq_coalesced_survives_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("cancel-seq.sqlite3");
+    let (handle, _) = StoreHandle::open_with_queue_capacity(&db_path, 1).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/cancel-seq-ws"),
+        path_str: "/tmp/cancel-seq-ws".into(),
+        identity_key: "/tmp/cancel-seq-ws".into(),
+        name: "cancel-seq-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    let thread_id = thread.id;
+    handle
+        .write(move |store| store.insert_thread_with_workspace(Some(&ws), &mut thread, 100))
+        .await
+        .unwrap();
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let _blocker = handle.enqueue_write(move |_| {
+        let _ = entered_tx.send(());
+        let _ = release_rx.recv();
+        Ok(())
+    });
+    entered_rx.await.unwrap();
+    let _filler = handle.enqueue_write(|_| Ok(()));
+
+    let cancelled = tokio::time::timeout(
+        std::time::Duration::from_millis(50),
+        handle.advance_thread_seq_coalesced(thread_id, 5),
+    )
+    .await;
+    assert!(
+        cancelled.is_err(),
+        "seq advance must wait for full queue permit"
+    );
+
+    let _ = release_tx.send(());
+    handle
+        .advance_thread_seq_coalesced(thread_id, 9)
+        .await
+        .unwrap();
+    let stored_seq = handle
+        .read(move |store| store.thread_seq(thread_id))
+        .await
+        .unwrap();
+    assert_eq!(stored_seq, 9);
+    handle.release_handles().await.unwrap();
 }

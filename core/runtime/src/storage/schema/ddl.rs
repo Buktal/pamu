@@ -1,11 +1,11 @@
-//! Single-source SQLite baseline DDL (17 `STRICT` tables, 33 explicit indexes, 1 FTS5 trigger).
+//! Single-source SQLite baseline DDL (18 `STRICT` tables, 34 explicit indexes, 1 FTS5 trigger).
 //! Single-baseline schema contract: missing baseline tables fail closed without recreation.
 
 use rusqlite::{Connection, Transaction};
 
 use crate::error::StorageError;
 
-/// All 17 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
+/// All 18 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
 pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "workspaces",
     "workspace_extension_overrides",
@@ -16,6 +16,7 @@ pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "turn_checkpoints",
     "thread_plans",
     "thread_drafts",
+    "thread_queued_followups",
     "thread_pull_requests",
     "thread_context_handoffs",
     "thread_search_docs",
@@ -61,7 +62,7 @@ CREATE TABLE workspace_extension_overrides (
 ) WITHOUT ROWID, STRICT;
 ";
 
-/// Core thread, turn, item, checkpoint, plan, draft, PR, handoff, and FTS5 tables (tables 3-13).
+/// Core thread, turn, item, checkpoint, plan, draft, follow-up, PR, handoff, and FTS5 tables (tables 3-14).
 const THREAD_DOMAIN_SQL: &str = r"
 CREATE TABLE threads (
     id BLOB PRIMARY KEY CHECK (typeof(id) = 'blob' AND length(id) = 16),
@@ -111,6 +112,10 @@ CREATE TABLE threads (
     imported_at INTEGER,
     title TEXT CHECK (title IS NULL OR length(trim(title)) > 0),
     is_title_locked INTEGER NOT NULL DEFAULT 0 CHECK (is_title_locked IN (0, 1)),
+    followup_pause_reason TEXT CHECK (
+        followup_pause_reason IS NULL
+        OR followup_pause_reason IN ('stopped', 'failed', 'restarted')
+    ),
     pinned_at INTEGER,
     archived_at INTEGER,
     created_at INTEGER NOT NULL,
@@ -223,6 +228,7 @@ CREATE TABLE turn_checkpoints (
     deletion_count INTEGER NOT NULL DEFAULT 0 CHECK (deletion_count >= 0),
     error_code TEXT,
     error_message TEXT,
+    concurrent_sibling_turn INTEGER NOT NULL DEFAULT 0 CHECK (concurrent_sibling_turn IN (0, 1)),
     restored_at INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -248,12 +254,35 @@ CREATE TABLE thread_drafts (
     rich_prompt_json TEXT CHECK (rich_prompt_json IS NULL OR json_valid(rich_prompt_json)),
     references_json TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(references_json) AND json_type(references_json) = 'array'),
+    skills_json TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(skills_json) AND json_type(skills_json) = 'array'),
     is_truncated INTEGER NOT NULL DEFAULT 0 CHECK (is_truncated IN (0, 1)),
     updated_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE INDEX idx_thread_drafts_updated
     ON thread_drafts(updated_at ASC, thread_id ASC);
+
+CREATE TABLE thread_queued_followups (
+    id BLOB PRIMARY KEY CHECK (typeof(id) = 'blob' AND length(id) = 16),
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE
+        CHECK (typeof(thread_id) = 'blob' AND length(thread_id) = 16),
+    position INTEGER NOT NULL CHECK (position >= 0),
+    prompt TEXT NOT NULL DEFAULT '',
+    rich_prompt_json TEXT CHECK (rich_prompt_json IS NULL OR json_valid(rich_prompt_json)),
+    references_json TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(references_json) AND json_type(references_json) = 'array'),
+    skills_json TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(skills_json) AND json_type(skills_json) = 'array'),
+    attachments_json TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(attachments_json) AND json_type(attachments_json) = 'array'),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (thread_id, position)
+) STRICT;
+
+CREATE INDEX idx_thread_queued_followups_thread_pos
+    ON thread_queued_followups(thread_id, position ASC, id ASC);
 
 CREATE TABLE thread_pull_requests (
     thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE
@@ -363,7 +392,7 @@ BEGIN
 END;
 ";
 
-/// Scheduled automation and usage telemetry tables (tables 14-17).
+/// Scheduled automation and usage telemetry tables (tables 15-18).
 const AUTOMATION_AND_USAGE_SQL: &str = r"
 CREATE TABLE scheduled_tasks (
     id BLOB PRIMARY KEY CHECK (typeof(id) = 'blob' AND length(id) = 16),
@@ -520,7 +549,7 @@ CREATE INDEX idx_usage_daily_rollups_workspace_date
     ON usage_daily_rollups(workspace_id, local_date DESC);
 ";
 
-/// Creates the full 17-table baseline schema inside a fresh-database transaction.
+/// Creates the full 18-table baseline schema inside a fresh-database transaction.
 pub(super) fn initialize_schema(
     tx: &Transaction<'_>,
     schema_version: i64,
@@ -532,7 +561,24 @@ pub(super) fn initialize_schema(
     Ok(())
 }
 
-/// Verifies all 17 baseline tables exist, retired tables are absent, and required baseline
+/// Checks whether `table` exposes a column named `column_name`.
+fn table_has_column(
+    connection: &Connection,
+    table: &str,
+    column_name: &str,
+) -> Result<bool, StorageError> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = connection.prepare(&sql)?;
+    let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for col in columns {
+        if col? == column_name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Verifies all 18 baseline tables exist, retired tables are absent, and required baseline
 /// columns are present on a connection, transaction, or candidate snapshot.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     for table in REQUIRED_BASELINE_TABLES {
@@ -557,19 +603,18 @@ pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), Stor
             crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables,
         ));
     }
-    let mut stmt = connection.prepare("PRAGMA table_info(workspaces)")?;
-    let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
-    let mut has_auto_run_col = false;
-    for col in columns {
-        if col? == "auto_run_worktree_setup" {
-            has_auto_run_col = true;
-            break;
+    let required_columns = [
+        ("workspaces", "auto_run_worktree_setup"),
+        ("threads", "followup_pause_reason"),
+        ("thread_drafts", "skills_json"),
+        ("turn_checkpoints", "concurrent_sibling_turn"),
+    ];
+    for (table, column) in required_columns {
+        if !table_has_column(connection, table, column)? {
+            return Err(StorageError::InvalidBackup(
+                crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables,
+            ));
         }
-    }
-    if !has_auto_run_col {
-        return Err(StorageError::InvalidBackup(
-            crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables,
-        ));
     }
     Ok(())
 }
