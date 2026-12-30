@@ -31,3 +31,4 @@
 - **实例级路由**：Runtime 全链路按 `instanceId`（非 `ProviderKind`）定位会话与配置，允许同一 Provider 并存多隔离实例。
 - **动态协商**：标记 `dynamicCapabilities: true` 的 `antigravity` 与 `acp` 在连接握手（`initialize`）后按实际声明更新能力，未声明能力保持保守禁用。
 - **能力驱动 UI**：前端与编排层仅消费 `ProviderCapabilities` 布尔与上界字段，禁止基于 Provider 名称硬编码功能开关。
+- **结构化探测与免登录状态**：探测结果通过闭集枚举 `ProviderDiagnosticCode` 输出诊断项，并通过 `ProviderAuthStatus::NotRequired` 表示无需登录的 Provider（视为就绪）。

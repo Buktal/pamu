@@ -9,7 +9,7 @@
 ### 同进程子系统与单基线存储
 
 - `ScheduledTaskService` 作为 `RuntimeServices` 第 8 个同级子系统与 `agent.sqlite3` 共存，零独立调度子进程、零第二 SQLite 库。
-- `agent.sqlite3` 维护 `scheduled_tasks`（将 `schedule_kind` 与 `worktree_mode` 提升为显式受约束列，与 `schedule_json`/`worktree_config_json` 并存）与 `scheduled_task_runs` 两张 `STRICT` 表（单一基线共 17 表，见 ADR 0003）；保存 Lexical 结构化 `rich_prompt_json` 与 `references_json`，完整保留 `/` 命令、`$` 技能与 `@` 工作区引用。
+- `agent.sqlite3` 维护 `scheduled_tasks`（将 `schedule_kind` 与 `worktree_mode` 提升为显式受约束列，与 `schedule_json`/`worktree_config_json` 并存）与 `scheduled_task_runs` 两张 `STRICT` 表（单一基线共 18 表，见 ADR 0003）；保存 Lexical 结构化 `rich_prompt_json` 与 `references_json`，完整保留 `/` 命令、`$` 技能与 `@` 工作区引用。
 - 启动对账将残留 `running` 的 `scheduled_task_runs` 结算为 `interrupted`，同步回填所属任务 `last_run_status`。
 - 绑定工作区迁移/合并时重归属 `scheduled_tasks`；空工作区驱逐保护持有定时任务的工作区，但用户显式确认移除非空工作区时支持原子级联清理（先中断在途任务，再级联删除数据库记录与线程附件，绝不触碰本地磁盘源码与受管 Worktree 目录，且 `usage_records` 自动 `SET NULL` 保留用量统计）。
 

@@ -78,10 +78,10 @@ mise install
 
 # 安装依赖并启动桌面端开发模式
 bun install
-bun run tauri dev
+mise run tauri:dev
 ```
 
-`bun run tauri dev` 会先构建 Claude 桥（`bun run build:claude`），再启动 Vite 前端开发服务与 Tauri Rust 宿主。
+`mise run tauri:dev` 会通过 `mise run dev:desktop` 构建 Claude 桥并启动 Vite 前端开发服务，随后拉起启用 `src-tauri/tauri.dev.conf.json`（`~/.pamu/dev`）的 Tauri Rust 宿主。
 
 ### 测试与校验
 
@@ -100,7 +100,7 @@ bun run build
 ```
 
 - 真实 Claude CLI 端到端测试默认忽略，需手动执行：`cargo test -p pamu-adapter-claude -- --ignored`。
-- 本机打包可在仓库根执行 `bun install --frozen-lockfile && bun run tauri build`；发布、签名与坏版本撤回流程见[文档](#文档)中的发布、代码签名与坏版本撤回手册。
+- 本机打包可在仓库根执行 `bun install --frozen-lockfile && mise run tauri:build`；发布、签名与坏版本撤回流程见[文档](#文档)中的发布、代码签名与坏版本撤回手册。
 
 ## 文档
 

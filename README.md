@@ -78,10 +78,10 @@ mise install
 
 # Install dependencies and start the desktop app in dev mode
 bun install
-bun run tauri dev
+mise run tauri:dev
 ```
 
-`bun run tauri dev` builds the Claude bridge first (`bun run build:claude`), then starts the Vite frontend dev server and the Tauri Rust host.
+`mise run tauri:dev` runs `mise run dev:desktop` (building the Claude bridge and starting Vite), then launches the Tauri Rust host with `src-tauri/tauri.dev.conf.json` (`~/.pamu/dev`).
 
 ### Testing & Verification
 
@@ -100,7 +100,7 @@ bun run build
 ```
 
 - Live Claude CLI end-to-end tests are ignored by default: `cargo test -p pamu-adapter-claude -- --ignored`.
-- Local desktop packaging runs via `bun install --frozen-lockfile && bun run tauri build`; see the Release, Code Signing & Rollback Runbook via [Documentation](#documentation) for maintainer release workflows.
+- Local desktop packaging runs via `bun install --frozen-lockfile && mise run tauri:build`; see the Release, Code Signing & Rollback Runbook via [Documentation](#documentation) for maintainer release workflows.
 
 ## Documentation
 

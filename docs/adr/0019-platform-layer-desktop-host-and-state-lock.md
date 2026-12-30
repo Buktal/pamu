@@ -8,7 +8,7 @@
 
 ### `core/platform` 与严格单向 DAG
 
-- **`pamu-platform`（`core/platform/`）**：与 `pamu-provider-api` 保持**互相零依赖**平级叶 crate；统一承载 `process-wrap` 进程树托管（含 `process_tree.rs` FFI 隔离）、唯一共享 `reqwest::Client` 与出站代理池、`fs_atomic`（Win 瞬态锁重试 + symlink 安全删）、`dirs` 路径解析（兼容显式 env 覆盖）与修复 Unix 缺失父级 symlink 绕过的 `canonicalize_future_path`。
+- **`pamu-platform`（`core/platform/`）**：与 `pamu-provider-api` 保持**互相零依赖**平级叶 crate；唯一允许受控 FFI（`unsafe_code = "deny"`），统一承载：`process-wrap` 进程树托管（含 `process_tree.rs`）、`resolve_command_for_spawn`（`PATH`/`PATHEXT`、`WindowsApps` 过滤、`SET "VAR=%~dp0\..."` `.cmd` 解包直启 `node` 与 stdlib BatBadBut 防护）、将 `MISE_OFFLINE=1` 严格隔离于后台探活的 `probe_command()`、跨平台保留 Windows 反斜杠的 `tokenize_cli_args`、唯一共享 `reqwest::Client` 与同源 3 跳重定向客户端/回环 `is_loopback_url`、出站代理池（支持独立认证凭据与默认回环 `NO_PROXY` 旁路）、`fs_atomic`（Win 瞬态锁重试 + symlink 安全删）、`dirs` 路径解析（兼容显式 env 覆盖）、Windows 零水合 `is_symlink_or_name_surrogate`（`desired_access = 0` + `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS` + `IsReparseTagNameSurrogate` 位判定，放行 OneDrive/WOF/ProjFS 等非重定向重解析点）以及 `canonicalize_future_path`。
 - **单向依赖 DAG**：`apps/desktop/src-tauri/` → `core/runtime/` & `core/adapters/` → `core/provider-api/` & `core/platform/`（`core/runtime/` 零依赖 `core/adapters/support/`）。
 - **纯契约 `core/provider-api/`**：仅含契约、类型化错误（`ProviderError`、`InstanceResolveError`，禁 `Result<_, String>`）、启动配置与运行凭据分离（`ProviderLaunchSpec` vs `ResolvedProviderLaunch`）、`ToolKind` 与脱敏原语。
 

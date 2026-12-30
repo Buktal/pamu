@@ -6,44 +6,50 @@
 
 ### 设置、界面与实例
 
-| 常量                                                                      | 值                     |
-| ------------------------------------------------------------------------- | ---------------------- |
-| `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
-| `MAX_PROVIDER_INSTANCES`                                                  | `64`                   |
-| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`       | `64` / `8`             |
-| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                      | `256`                  |
-| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `80` / `150` % |
-| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`          | `14` / `12` / `20` px  |
-| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`    | `13` / `12` / `20` px  |
-| `MAX_DISABLED_USER_SKILLS`                                                | `256`                  |
-| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                  | `256`                  |
-| `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
-| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
-| `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
-| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS`                                         | `30` 天                |
-| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`         | `10 s` / `5 min`       |
-| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                          | `256`                  |
+| 常量                                                                                              | 值                     |
+| ------------------------------------------------------------------------------------------------- | ---------------------- |
+| `CURRENT_SETTINGS_VERSION`                                                                        | `1`                    |
+| `MAX_PROVIDER_INSTANCES`                                                                          | `64`                   |
+| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`                               | `64` / `8`             |
+| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                                              | `256`                  |
+| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT`                         | `100` / `50` / `250` % |
+| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`                                  | `14` / `10` / `36` px  |
+| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`                            | `13` / `10` / `36` px  |
+| `MAX_IPC_ERROR_DETAIL_BYTES`                                                                      | `1024` B               |
+| `MAX_DISABLED_USER_SKILLS`                                                                        | `256`                  |
+| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                                          | `256`                  |
+| `MAX_EXTERNAL_EDITOR_CHARS`                                                                       | `512` 字符             |
+| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`                                       | `1024` / `1024` 字符   |
+| `MAX_CONNECTION_NOTICES`                                                                          | `16`                   |
+| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS` / `MIN_AUTO_ARCHIVE_AFTER_DAYS` / `MAX_AUTO_ARCHIVE_AFTER_DAYS` | `30` / `1` / `365` 天  |
+| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`                                 | `10 s` / `5 min`       |
+| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                                                  | `256`                  |
 
 ### 线程、历史分页、检索与草稿
 
-| 常量                                                                      | 值                    |
-| ------------------------------------------------------------------------- | --------------------- |
-| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                  | `120` / `80` 字符     |
-| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                       | `200` 轮 / `2 MiB`    |
-| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`          | `500` 轮 / `400` 段   |
-| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                     | `64` 条               |
-| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                              | `50` 条               |
-| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                         | `200` / `3` 字符      |
-| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                         | `50` / `240`          |
-| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                            | `256 KiB` / `64` 线程 |
-| `MAX_QUEUED_FOLLOWUPS` / `MAX_QUEUED_THREADS`（`followupQueueStore.ts`）  | `16` 条 / `64` 线程   |
-| `MAX_CONCURRENT_PROJECTION_STREAMS`（`ui/agent/projection/slots.ts`）     | `16` 路               |
-| `MAX_RETIRED_PROJECTION_GENERATIONS`（`ui/agent/projection/slots.ts`）    | `128` 线程            |
-| `MAX_TRACKED_ANCHOR_SEQUENCES`（`ui/agent/projection/historyActions.ts`） | `64` 线程             |
-| `MAX_TRACKED_PERSISTED_WORKSPACES`（`workspaceExecutionPresets.ts`）      | `128` 工作区          |
-| `MAX_WORKSPACE_PRESET_MUTEXES`（`workspaceExecutionPresets.ts`）          | `64` 工作区           |
-| `MAX_ROLLBACK_SEQUENCE_KEYS`（`workspaceExecutionPresets.ts`）            | `512` 键              |
-| `MAX_WORKSPACES`（`storage/workspaces.rs`）                               | `200`                 |
+| 常量                                                                                      | 值                                  |
+| ----------------------------------------------------------------------------------------- | ----------------------------------- |
+| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                                  | `120` / `80` 字符                   |
+| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                                       | `200` 轮 / `2 MiB`                  |
+| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`                          | `500` 轮 / `400` 段                 |
+| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                                     | `64` 条                             |
+| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                                              | `50` 条                             |
+| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                                         | `200` / `3` 字符                    |
+| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                                         | `50` / `240`                        |
+| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                                            | `256 KiB` / `64` 线程               |
+| `MAX_QUEUED_FOLLOWUPS_PER_THREAD`                                                         | `64` 条 / 线程                      |
+| `MAX_FOLLOWUP_PROMPT_BYTES` / `MAX_FOLLOWUP_RICH_PROMPT_BYTES`（`followups/commands.rs`） | `256 KiB` / `512 KiB`               |
+| `MAX_FOLLOWUP_REFERENCES`（`followups/commands.rs`）                                      | `64` 条                             |
+| `MAX_EDITING_FOLLOWUP_THREADS`                                                            | `64` 线程                           |
+| `MAX_CONCURRENT_PROJECTION_STREAMS`（`ui/agent/projection/slots.ts`）                     | `16` 路                             |
+| `MAX_RETIRED_PROJECTION_GENERATIONS`（`ui/agent/projection/slots.ts`）                    | `128` 线程                          |
+| `MAX_RECOVERY_BUFFER_FRAMES`（`ui/agent/projection/slots.ts`）                            | `512` 帧                            |
+| `STREAM_RECONNECT_BACKOFF_MS`（`ui/agent/projection/slots.ts`）                           | `250 / 500 / 1000 / 2000 / 4000 ms` |
+| `MAX_TRACKED_ANCHOR_SEQUENCES`（`ui/agent/projection/historyActions.ts`）                 | `64` 线程                           |
+| `MAX_TRACKED_PERSISTED_WORKSPACES`（`workspaceExecutionPresets.ts`）                      | `128` 工作区                        |
+| `MAX_WORKSPACE_PRESET_MUTEXES`（`workspaceExecutionPresets.ts`）                          | `64` 工作区                         |
+| `MAX_ROLLBACK_SEQUENCE_KEYS`（`workspaceExecutionPresets.ts`）                            | `512` 键                            |
+| `MAX_WORKSPACES`（`storage/workspaces.rs`）                                               | `200`                               |
 
 ### 本地定时任务
 
@@ -64,11 +70,12 @@
 
 | 常量                                                                                                               | 值                           |
 | ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                                                        | `8` 个 / `50 MiB`            |
+| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                                                        | `32` 个 / `50 MiB`           |
 | `MAX_IMAGE_ANNOTATIONS` / `MAX_IMAGE_ANNOTATION_HISTORY`                                                           | `200` 条 / `64` 步           |
 | `MAX_IMAGE_ANNOTATION_EXPORT_PIXELS` / `MAX_IMAGE_ANNOTATION_TEXT_CHARS`                                           | `32,000,000` px / `200` 字符 |
 | `MAX_IMAGE_ANNOTATION_PEN_POINTS`                                                                                  | `2,048` 点                   |
-| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_STAGING_CONCURRENCY_PER_SCOPE`                                       | `15 KiB` / `2`               |
+| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_INLINE_EXPAND_TEXT_BYTES`                                            | `32 KiB` / `128 KiB`         |
+| `MAX_STAGING_CONCURRENCY_PER_SCOPE`                                                                                | `2`                          |
 | `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS`                                   | `2,000` / `8 MiB` / `64`     |
 | `WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES`                                                                             | `25 MiB`                     |
 | `MAX_DOCUMENT_ATTACHMENT_CACHE_ENTRIES` / `MAX_DOCUMENT_ATTACHMENT_CACHE_BYTES`                                    | `16` 条 / `64 MiB`           |
@@ -82,9 +89,14 @@
 | 常量                                                                                 | 值                            |
 | ------------------------------------------------------------------------------------ | ----------------------------- |
 | `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                        | `120 s` / `16`                |
+| `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                          | `64` / `16 MiB`               |
+| `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                   | `8,192` 字符                  |
 | `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                    | `5 s` / `30 s`                |
+| 检查点超时退避阶梯（`CHECKPOINT_TIMEOUT_BACKOFF_SCHEDULE_MS`）                       | `60 s / 120 s / 300 s`        |
 | `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                        | `64` / `500`                  |
 | `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                     | `8 MiB` / `"\n\n[truncated]"` |
+| `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                   | `16 KiB`                      |
+| `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                         | `120 s`                       |
 | `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS` | `300 s` / `2 MiB` / `50`      |
 | `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                       | `30 s` / `4`                  |
 | `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                           | `128` / `60 s`                |
@@ -130,30 +142,40 @@
 
 ### 扩展、外部 MCP、市场与用量定价
 
-| 常量                                                                                   | 值                             |
-| -------------------------------------------------------------------------------------- | ------------------------------ |
-| `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                 | `64` / `64`                    |
-| `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                       | `32` / `100 KiB`               |
-| `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`             | `128` / `16` / `250` 字符      |
-| `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                 | `4 KiB` / `4`                  |
-| `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                       | `30 s` / `5 s`                 |
-| `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS` | `1 MiB` / `512` / `15 s`       |
-| `MARKETPLACE_CACHE_TTL_MS` / `MARKETPLACE_PROBE_MAX_CONCURRENCY`                       | `10 min` / `6`                 |
-| `MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS` / `MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS`         | `5 s` / `10 s`                 |
-| `USAGE_RAW_RETENTION_DAYS` / `USAGE_RAW_MAX_ROWS` / `USAGE_THREAD_RANKING_LIMIT`       | `90` 天 / `200,000` 行 / `100` |
-| `PRICING_CATALOG_MAX_BYTES` / `PRICING_CATALOG_TTL_SECS`                               | `16 MiB` / `24 h`              |
-| `PRICING_SYNC_COOLDOWN_SECS` / `PRICING_FETCH_TIMEOUT_SECS`                            | `60 s` / `15 s`                |
+| 常量                                                                                           | 值                                              |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                         | `64` / `64`                                     |
+| `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                               | `32` / `100 KiB`                                |
+| `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                     | `128` / `16` / `250` 字符                       |
+| `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                         | `4 KiB` / `4`                                   |
+| `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                               | `30 s` / `5 s`                                  |
+| `EXTENSIONS_DISCOVERY_CACHE_TTL_MS`                                                            | `20 s`                                          |
+| `MAX_CLAUDE_RULES_DEPTH` / `MAX_ELICITATION_QUESTIONS`                                         | `4` 层 / `32` 项                                |
+| `MAX_BYPASS_CACHE_ENTRIES` / `BYPASS_CACHE_TTL_MS`（`claude-bridge/src/policy.ts`）            | `32` 条 / `15 s`                                |
+| `MAX_NODE_VERSION_CACHE_ENTRIES`（`adapters/claude/src/runner.rs`）                            | `16` 条                                         |
+| `CLAUDE_CATALOG_PROBE_TIMEOUT` / `STANDALONE_CATALOG_TIMEOUT_MS` / `ACP_CATALOG_PROBE_TIMEOUT` | `25 s` / `20 s` / `30 s`                        |
+| `IDLE_LOCAL_SERVER_TTL` / `MAX_IDLE_LOCAL_SERVERS`（OpenCode 本地常驻池）                      | `30 s` / `4` 个                                 |
+| `MAX_PROBE_TIMEOUT_SECS`（全部探测 / 握手超时环境变量夹紧上限）                                | `180 s`                                         |
+| 探测与握手默认超时：Legacy SSE / 版本 / Claude 登录 / Codex app-server & login                 | `15 s` / `15 s` / `20 s` / `20 s` & `15 s`      |
+| 探测与握手默认超时：OpenCode 远程 / ACP 握手 / Antigravity（握手、版本、配额、目录）           | `8 s` / `30 s` / `90 s`、`90 s`、`60 s`、`90 s` |
+| `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS`         | `1 MiB` / `512` / `15 s`                        |
+| `MARKETPLACE_CACHE_TTL_MS` / `MARKETPLACE_PROBE_MAX_CONCURRENCY`                               | `10 min` / `6`                                  |
+| `MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS` / `MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS`                 | `5 s` / `10 s`                                  |
+| `USAGE_RAW_RETENTION_DAYS` / `USAGE_RAW_MAX_ROWS` / `USAGE_THREAD_RANKING_LIMIT`               | `90` 天 / `200,000` 行 / `100`                  |
+| `PRICING_CATALOG_MAX_BYTES` / `PRICING_CATALOG_TTL_SECS`                                       | `16 MiB` / `24 h`                               |
+| `PRICING_SYNC_COOLDOWN_SECS` / `PRICING_FETCH_TIMEOUT_SECS`                                    | `60 s` / `15 s`                                 |
 
 ### 诊断包、自动更新、日志与启停预算
 
-| 常量 / 项                                                                       | 值                                |
-| ------------------------------------------------------------------------------- | --------------------------------- |
-| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                   | `10 MiB`                          |
-| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                | `15 s` / `6 h`                    |
-| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT` | `512 MiB` / `60 s` / `600 s`      |
-| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                  | `5 MiB` / `9` / `7` 天 / `50 MiB` |
-| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                | `5 MiB` / `2` / `64 KiB`          |
-| 启动与退出（`startup.rs` / `exit.rs`）：首屏 / 显式退出 / 会话结束              | `20 s` / `15 s` / `4 s`           |
+| 常量 / 项                                                                                | 值                                            |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                            | `10 MiB`                                      |
+| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                         | `15 s` / `6 h`                                |
+| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT`          | `512 MiB` / `60 s` / `600 s`                  |
+| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                           | `5 MiB` / `9` / `7` 天 / `50 MiB`             |
+| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                         | `5 MiB` / `2` / `64 KiB`                      |
+| 启动与退出（`startup.rs` / `exit.rs`）：首屏 / 显式退出 / 会话结束 / 草稿刷新 / 弹窗 ACK | `20 s` / `15 s` / `4 s` / `500 ms` / `800 ms` |
+| 快照保留上限（`snapshot.rs`）：`MAX_BACKUP_COUNT` / `MAX_BACKUP_TOTAL_BYTES`             | `5` 份 / `2 GiB`                              |
 
 ## 默认远端端点
 
