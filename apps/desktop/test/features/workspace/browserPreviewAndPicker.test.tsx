@@ -25,7 +25,9 @@ import {
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
   HIDDEN_BROWSER_BOUNDS,
+  measureClippedViewportBounds,
   type OverlayRectNode,
+  subscribeBrowserWindowVisibilitySync,
 } from "@/features/workspace/browser/browserViewportSync";
 import { tryParseQuickUrl } from "@/features/workspace/pane/SidePaneNewTabLauncher";
 import i18n from "@/i18n";
@@ -613,7 +615,175 @@ describe("browser viewport geometry, overlay occlusion, and bounds pump", () => 
     expect(sent).toHaveLength(3);
     expect(sent[2]).toEqual(HIDDEN_BROWSER_BOUNDS);
     resolvers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Restoring to the same visible bounds via forceSyncNow bypasses stale lastSent deduplication.
+    pump.syncNow();
+    expect(sent).toHaveLength(4);
+    expect(sent[3]).toEqual(liveRect);
+    resolvers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Normal syncNow deduplicates identical bounds, while forceSyncNow dispatches fresh bounds.
+    pump.syncNow();
+    expect(sent).toHaveLength(4);
+    pump.forceSyncNow();
+    expect(sent).toHaveLength(5);
+    expect(sent[4]).toEqual(liveRect);
+    resolvers.shift()?.();
     pump.dispose();
+  });
+
+  test("hides bounds while document is hidden and force-resyncs on visibilitychange and focus restore", () => {
+    const originalDocument = globalThis.document;
+    const originalWindow = globalThis.window;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+    const docListeners = new Map<string, Set<() => void>>();
+    const winListeners = new Map<string, Set<() => void>>();
+    const rafCallbacks = new Map<number, () => void>();
+    let rafSeq = 0;
+    let hidden = false;
+
+    const fakeDoc = {
+      get hidden() {
+        return hidden;
+      },
+      addEventListener(type: string, fn: () => void) {
+        const set = docListeners.get(type) ?? new Set();
+        set.add(fn);
+        docListeners.set(type, set);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        docListeners.get(type)?.delete(fn);
+      },
+    };
+    const fakeWin = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      addEventListener(type: string, fn: () => void) {
+        const set = winListeners.get(type) ?? new Set();
+        set.add(fn);
+        winListeners.set(type, set);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        winListeners.get(type)?.delete(fn);
+      },
+    };
+
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      writable: true,
+      value: fakeDoc,
+    });
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: fakeWin,
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      writable: true,
+      value: (cb: () => void) => {
+        rafSeq += 1;
+        rafCallbacks.set(rafSeq, cb);
+        return rafSeq;
+      },
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      configurable: true,
+      writable: true,
+      value: (id: number) => {
+        rafCallbacks.delete(id);
+      },
+    });
+
+    try {
+      const fakeViewport = {
+        getBoundingClientRect: () => ({
+          left: 700,
+          top: 88,
+          right: 1180,
+          bottom: 760,
+          width: 480,
+          height: 672,
+          x: 700,
+          y: 88,
+          toJSON: () => ({}),
+        }),
+        closest: () => null,
+      } as unknown as HTMLDivElement;
+
+      expect(measureClippedViewportBounds(fakeViewport, true, 1)).toEqual({
+        x: 700,
+        y: 88,
+        width: 480,
+        height: 672,
+        visible: true,
+      });
+
+      hidden = true;
+      expect(measureClippedViewportBounds(fakeViewport, true, 1)).toEqual(
+        HIDDEN_BROWSER_BOUNDS,
+      );
+
+      hidden = false;
+      const calls: string[] = [];
+      const unsubscribe = subscribeBrowserWindowVisibilitySync({
+        syncNow: () => calls.push("sync"),
+        forceSyncNow: () => calls.push("forceSync"),
+        hideNow: () => calls.push("hide"),
+      });
+
+      // Minimize sets document.hidden -> hides child WebView.
+      hidden = true;
+      for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+      expect(calls).toEqual(["hide"]);
+
+      // Window focus while still hidden is ignored.
+      for (const fn of winListeners.get("focus") ?? []) fn();
+      expect(calls).toEqual(["hide"]);
+
+      // Restore clears document.hidden -> forceSyncNow immediately plus follow-up animation frame sync.
+      hidden = false;
+      for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+      expect(calls).toEqual(["hide", "forceSync"]);
+      for (const cb of [...rafCallbacks.values()]) cb();
+      rafCallbacks.clear();
+      expect(calls).toEqual(["hide", "forceSync", "sync"]);
+
+      // Subsequent window focus triggers a sync check.
+      for (const fn of winListeners.get("focus") ?? []) fn();
+      expect(calls).toEqual(["hide", "forceSync", "sync", "sync"]);
+
+      unsubscribe();
+      expect(docListeners.get("visibilitychange")?.size ?? 0).toBe(0);
+      expect(winListeners.get("focus")?.size ?? 0).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        writable: true,
+        value: originalDocument,
+      });
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        writable: true,
+        value: originalWindow,
+      });
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        configurable: true,
+        writable: true,
+        value: originalRaf,
+      });
+      Object.defineProperty(globalThis, "cancelAnimationFrame", {
+        configurable: true,
+        writable: true,
+        value: originalCancelRaf,
+      });
+    }
   });
 
   test("detects occlusion from cascading submenu dialogs inside a non-overlapping popup", () => {

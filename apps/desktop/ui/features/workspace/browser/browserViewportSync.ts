@@ -174,6 +174,9 @@ export function measureClippedViewportBounds(
   zoomFactor: number,
 ): BrowserViewportBounds {
   if (!element || !visible) return HIDDEN_BROWSER_BOUNDS;
+  if (typeof document !== "undefined" && document.hidden) {
+    return HIDDEN_BROWSER_BOUNDS;
+  }
   const clipped = measureClippedCssViewportRect(element);
   if (!clipped) return HIDDEN_BROWSER_BOUNDS;
   return {
@@ -202,6 +205,7 @@ export function areBrowserBoundsRoughlyEqual(
 
 export interface BrowserBoundsPump {
   syncNow: () => void;
+  forceSyncNow: () => void;
   hideNow: () => void;
   dispose: () => void;
 }
@@ -241,6 +245,16 @@ export function createBrowserBoundsPump(options: {
     dispatch(options.measure());
   };
 
+  const forceSyncNow = () => {
+    if (disposed) return;
+    lastSent = null;
+    if (inFlight) {
+      dirty = true;
+      return;
+    }
+    dispatch(options.measure());
+  };
+
   const hideNow = () => {
     if (disposed) return;
     if (lastSent && !lastSent.visible && !inFlight) return;
@@ -256,5 +270,50 @@ export function createBrowserBoundsPump(options: {
     dirty = false;
   };
 
-  return { syncNow, hideNow, dispose };
+  return { syncNow, forceSyncNow, hideNow, dispose };
+}
+
+// Subscribes to document visibility and window focus transitions so restored windows re-sync native WebView bounds.
+export function subscribeBrowserWindowVisibilitySync(
+  pump: Pick<BrowserBoundsPump, "syncNow" | "forceSyncNow" | "hideNow">,
+): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+  let restoreRafId: number | null = null;
+  const cancelRestoreRaf = () => {
+    if (restoreRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(restoreRafId);
+      restoreRafId = null;
+    }
+  };
+  const scheduleRestoreSync = () => {
+    cancelRestoreRaf();
+    pump.forceSyncNow();
+    if (typeof requestAnimationFrame === "function") {
+      restoreRafId = requestAnimationFrame(() => {
+        restoreRafId = null;
+        pump.syncNow();
+      });
+    }
+  };
+  const handleVisibilityChange = () => {
+    if (document.hidden) {
+      cancelRestoreRaf();
+      pump.hideNow();
+      return;
+    }
+    scheduleRestoreSync();
+  };
+  const handleWindowFocus = () => {
+    if (document.hidden) return;
+    pump.syncNow();
+  };
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("focus", handleWindowFocus);
+  return () => {
+    cancelRestoreRaf();
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    window.removeEventListener("focus", handleWindowFocus);
+  };
 }

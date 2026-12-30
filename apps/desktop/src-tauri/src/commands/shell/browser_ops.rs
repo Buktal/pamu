@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
+    lifecycle::window::is_window_minimized_or_hidden,
 };
 
 /// Maps a browser-preview validation or runtime error string to a structured host failure.
@@ -30,6 +31,7 @@ pub async fn shell_browser_navigate(
     url: String,
     bounds: BrowserViewportBounds,
 ) -> HostResult<String> {
+    let window_hidden = is_window_minimized_or_hidden(main.window());
     host.browser_preview
         .navigate(
             main.window().clone(),
@@ -37,6 +39,7 @@ pub async fn shell_browser_navigate(
             tab_id,
             url,
             bounds,
+            window_hidden,
         )
         .await
         .map_err(|msg| browser_err(CommandFailureCode::InvalidExternalUrl, msg))
@@ -51,8 +54,9 @@ pub async fn shell_browser_sync_bounds(
     bounds: BrowserViewportBounds,
 ) -> HostResult<()> {
     let scale_factor = main.window().scale_factor().unwrap_or(1.0);
+    let window_hidden = is_window_minimized_or_hidden(main.window());
     host.browser_preview
-        .sync_bounds(&tab_id, bounds, scale_factor)
+        .sync_bounds(&tab_id, bounds, scale_factor, window_hidden)
         .await
         .map_err(|msg| browser_err(CommandFailureCode::HostCommandFailed, msg))
 }

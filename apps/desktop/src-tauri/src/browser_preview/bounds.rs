@@ -36,7 +36,21 @@ pub(super) struct BoundsDrainWork {
     pub(super) applied_ver: u64,
     pub(super) bounds: BrowserViewportBounds,
     pub(super) scale: f64,
+    pub(super) window_hidden: bool,
+    pub(super) force_reapply: bool,
     pub(super) applied_state: AppliedWebviewState,
+}
+
+/// Computes effective physical bounds, returning `None` whenever the host window is minimized or hidden.
+pub(super) fn effective_physical_bounds(
+    bounds: &BrowserViewportBounds,
+    scale_factor: f64,
+    window_hidden: bool,
+) -> Option<PhysicalBoundsRect> {
+    if window_hidden {
+        return None;
+    }
+    compute_physical_bounds(bounds, scale_factor)
 }
 
 /// Converts logical bounds to edge-snapped physical pixels, returning `None` when hidden or degenerate.
@@ -82,12 +96,13 @@ pub(super) fn plan_webview_bounds_ops(
             show: false,
             hide: applied.visible,
             next_state: AppliedWebviewState {
-                rect: applied.rect,
+                rect: None,
                 visible: false,
             },
         },
         Some(rect) => WebviewBoundsOps {
-            set_bounds: (applied.rect != Some(rect)).then_some(rect),
+            // Re-apply bounds whenever transitioning from hidden to visible so native WebView controllers re-composite.
+            set_bounds: (!applied.visible || applied.rect != Some(rect)).then_some(rect),
             show: !applied.visible,
             hide: false,
             next_state: AppliedWebviewState {
@@ -107,7 +122,7 @@ pub(super) fn apply_bounds_ops(
     if ops.hide {
         return if webview.hide().is_ok() {
             AppliedWebviewState {
-                rect: prev.rect,
+                rect: None,
                 visible: false,
             }
         } else {

@@ -162,6 +162,24 @@ pub fn first_frame_appearance_script(
     )
 }
 
+/// Returns whether the primary window is currently minimized, hidden, or collapsed to zero size.
+pub(crate) fn is_window_minimized_or_hidden(window: &tauri::Window) -> bool {
+    if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(true) {
+        return true;
+    }
+    window
+        .inner_size()
+        .is_ok_and(|size| size.width == 0 || size.height == 0)
+}
+
+/// Synchronizes child browser preview WebViews with the primary window's minimized/hidden state.
+fn sync_browser_preview_window_visibility(window: &WebviewWindow, host: &DesktopHost) {
+    let hidden = is_window_minimized_or_hidden(&window.as_ref().window());
+    let scale_factor = window.scale_factor().unwrap_or(1.0);
+    host.browser_preview
+        .sync_window_visibility(hidden, scale_factor);
+}
+
 /// Persists debounced window geometry on move/resize via a single resettable timer task and
 /// routes close requests through the unified exit barrier.
 pub fn attach_window_state_listener(window: &WebviewWindow) {
@@ -173,18 +191,23 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
         WindowEvent::CloseRequested { api, .. } => {
             handle_window_close_requested(&handle, api);
         }
-        WindowEvent::Focused(true) => {
+        WindowEvent::Focused(focused) => {
             if let Some(host) = handle.app_handle().try_state::<DesktopHost>() {
-                host.startup.set_pending_fullscreen_hide(false);
+                if *focused {
+                    host.startup.set_pending_fullscreen_hide(false);
+                }
+                sync_browser_preview_window_visibility(&handle, &host);
             }
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            if let Some(host) = handle.app_handle().try_state::<DesktopHost>()
-                && host.startup.has_pending_fullscreen_hide()
-                && !handle.is_fullscreen().unwrap_or(false)
-                && host.startup.take_pending_fullscreen_hide()
-            {
-                let _ = handle.hide();
+            if let Some(host) = handle.app_handle().try_state::<DesktopHost>() {
+                if host.startup.has_pending_fullscreen_hide()
+                    && !handle.is_fullscreen().unwrap_or(false)
+                    && host.startup.take_pending_fullscreen_hide()
+                {
+                    let _ = handle.hide();
+                }
+                sync_browser_preview_window_visibility(&handle, &host);
             }
             debounce_notify.notify_one();
         }
@@ -282,6 +305,7 @@ fn handle_window_close_requested(handle: &WebviewWindow, api: &tauri::CloseReque
         }
         WindowCloseBehavior::HideWindow => {
             let _ = handle.hide();
+            sync_browser_preview_window_visibility(handle, &host);
         }
         WindowCloseBehavior::RequestExit => {
             request_exit(app);
