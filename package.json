@@ -54,6 +54,7 @@
     "check:all": "mise run check:all",
     "automation-lint": "mise run automation-lint",
     "hooks:install": "lefthook install",
+    "prepare": "bun -e \"if (!process.env.CI && require('node:fs').existsSync('.git')) { const p = Bun.spawnSync(['lefthook', 'install'], { stdio: ['inherit', 'inherit', 'inherit'] }); process.exit(p.exitCode ?? 1); }\"",
     "lint": "mise run lint",
     "lint:fix": "mise run lint:fix",
     "test": "mise run test",
