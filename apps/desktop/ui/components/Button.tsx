@@ -16,13 +16,13 @@ export const appButtonVariants = cva(
         default:
           "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
         outline:
-          "border-border bg-transparent text-foreground hover:border-border-hover hover:bg-hover aria-expanded:bg-hover",
+          "border-control-border bg-transparent text-foreground hover:border-input-border-hover hover:bg-hover aria-expanded:bg-hover",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
         ghost:
           "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
         destructive:
-          "bg-destructive-solid text-destructive-foreground hover:bg-destructive-solid-hover focus-visible:border-ring focus-visible:ring-ring/50 disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
+          "bg-destructive-solid text-destructive-solid-foreground hover:bg-destructive-solid-hover focus-visible:border-ring focus-visible:ring-ring/50 disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
         "destructive-outline":
           "border-destructive/40 bg-transparent text-destructive-surface-foreground hover:border-destructive/60 hover:bg-destructive-surface aria-expanded:bg-destructive-surface",
         link: "text-primary-surface-foreground underline-offset-4 hover:underline",

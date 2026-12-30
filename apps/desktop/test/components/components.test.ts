@@ -136,6 +136,9 @@ describe("components/ composition layer", () => {
       createElement(Button, { type: "button", variant: "outline" }, "Add"),
     );
     expect(outline).toContain("bg-transparent");
+    expect(outline).toContain("border-control-border");
+    expect(outline).toContain("hover:border-input-border-hover");
+    expect(outline).not.toContain("border-border");
     expect(outline).toContain("hover:bg-hover");
     expect(outline).not.toContain("bg-primary");
 
@@ -158,6 +161,7 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(destructiveSolid).toContain("bg-destructive-solid");
+    expect(destructiveSolid).toContain("text-destructive-solid-foreground");
     expect(destructiveSolid).toContain("hover:bg-destructive-solid-hover");
   });
 
