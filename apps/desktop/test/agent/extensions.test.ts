@@ -69,7 +69,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       const decoded = decodeCommandFailure({
         code,
         errorId: "err-ext-1",
-        message: "test",
+        detail: "test",
       });
       expect(decoded).toBeInstanceOf(CommandFailure);
       expect(decoded.code).toBe(code);
@@ -107,7 +107,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         type: "stdio",
         command: "npx",
         args: ["-y", "demo-mcp"],
-        cwd: null,
         env: [],
       },
     });
@@ -160,7 +159,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
             type: "stdio",
             command: "npx",
             args: [],
-            cwd: null,
             env: [],
           },
         }),
@@ -172,7 +170,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
             type: "stdio",
             command: "npx",
             args: [],
-            cwd: null,
             env: [],
           },
         }),
@@ -184,7 +181,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
             type: "stdio",
             command: "npx",
             args: [],
-            cwd: null,
             env: [],
           },
         }),
@@ -233,7 +229,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         type: "stdio",
         command: "npx",
         args: [],
-        cwd: null,
         env: [],
       },
     });

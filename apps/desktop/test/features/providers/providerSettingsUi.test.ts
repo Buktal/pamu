@@ -72,6 +72,7 @@ import {
   AntigravityLoginButtons,
   AntigravityLoginStatus,
 } from "@/features/providers/status/AntigravityLoginActions";
+import { localizeProviderDiagnostic } from "@/features/providers/status/localizeProviderProbe";
 import { ProviderLoginLine } from "@/features/providers/status/ProviderLoginLine";
 import { ProviderStatusLine } from "@/features/providers/status/ProviderStatusLine";
 import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
@@ -553,7 +554,7 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
               summary: "Node.js v16.20.0 detected; Node 18.14+ required",
             },
             {
-              code: "claude_bridge_ok",
+              code: "claude_bridge_ready",
               severity: "info",
               summary: "Bundled Claude SDK bridge ready",
             },
@@ -655,7 +656,7 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
           reason: "Claude SDK requires Node.js 18.14 or newer (found v16.20.0)",
           diagnostics: [
             {
-              code: "claude_node",
+              code: "claude_node_too_old",
               severity: "error",
               summary:
                 "Claude SDK requires Node.js 18.14 or newer (found v16.20.0)",
@@ -831,13 +832,13 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
           },
           diagnostics: [
             {
-              code: "claude_bridge",
+              code: "claude_bridge_ready",
               severity: "info",
               summary: "Claude SDK bridge ready",
               detail: "\\\\?\\D:\\app\\claude-bridge.mjs",
             },
             {
-              code: "claude_cli",
+              code: "claude_cli_ready",
               severity: "info",
               summary: "Claude CLI ready",
               detail: "\\\\?\\E:\\Nvm\\nodejs\\claude.exe",
@@ -868,6 +869,41 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
     expect(statusHtml).not.toContain("\\\\?\\");
     expect(statusHtml).not.toContain("claude.exe");
     expect(statusHtml).not.toContain("claude_bridge");
+
+    const notRequiredLoginHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderLoginLine, {
+          active: makeInstanceState(claudeInstance, {
+            readiness: deriveProviderReadiness({
+              status: {
+                status: "available",
+                version: "1.0.0",
+                executablePath: "/usr/bin/agy",
+                auth: { status: "notRequired", label: "Local" },
+              },
+              isFetching: false,
+              configuredPath: null,
+              probeError: null,
+            }),
+          }),
+        }),
+      ),
+    );
+    expect(notRequiredLoginHtml).toContain(
+      `${i18n.t("provider.authNotRequired")} · Local`,
+    );
+
+    const shadowDiag = localizeProviderDiagnostic(
+      {
+        code: "codex_shadow_link",
+        severity: "warning",
+        summary: "Could not link Codex shared entry: config.toml",
+      },
+      i18n.t,
+    );
+    expect(shadowDiag.summary).toContain("config.toml");
     expect(statusHtml).not.toContain("provider-cli-guidance-card");
     expect(statusHtml).not.toContain('data-slot="collapsible"');
 

@@ -53,8 +53,14 @@ export function ProviderConfigForm({
 }: ProviderConfigFormProps) {
   const { t } = useTranslation();
   const providerKind = active.instance.providerKind;
+  const acpSource =
+    active.instance.config.providerKind === "acp"
+      ? active.instance.config.source
+      : undefined;
   const dirty = isDirty ?? isInstanceDraftDirty(active.instance, draft);
-  const validationError = validateEditInstanceDraft(providerKind, draft);
+  const validationError = validateEditInstanceDraft(providerKind, draft, {
+    acpSource,
+  });
   const managedKeys = getManagedApiCredentialEnvKeys(providerKind);
   const managedEnvRows = draft.environment.filter((row) =>
     managedKeys.has(row.name.trim()),

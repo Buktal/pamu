@@ -125,6 +125,9 @@ export function ProviderSetupPanel({
         open={addOpen}
         initialProviderKind={addInitialKind}
         existingInstanceCount={instanceCount}
+        hostActionsAvailable={hostActionsAvailable}
+        onBrowseExecutable={browseExecutable}
+        onBrowseDirectory={browseDirectory}
         onClose={() => setAddOpen(false)}
         onCreate={async (input) => {
           const created = await createInstance(input);

@@ -49,6 +49,7 @@ const AUTH_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   "Anthropic API Key": "provider.authLabelAnthropicApiKey",
   "OpenAI API Key": "provider.authLabelOpenAiApiKey",
   "API Key (--api-key)": "provider.authLabelApiKey",
+  "Custom Provider": "provider.authLabelCustomProvider",
 };
 
 const EXACT_UNAVAILABLE_REASON_KEYS: Readonly<Record<string, TranslationKey>> =
@@ -219,64 +220,70 @@ export function localizeProviderDiagnostic(
   t: TFunction,
 ): { summary: string; detail: string | null } {
   const detail = diag.detail ? stripWindowsVerbatimPrefix(diag.detail) : null;
-  if (diag.code === "claude_node" || diag.code === "claude_node_too_old") {
-    const found =
-      diag.summary.match(/found ([^)]+)\)/i)?.[1] ??
-      diag.summary.match(/Node\.js\s+(v?\d+\.\d+[^\s;]*)/i)?.[1];
-    return {
-      summary:
-        (found && t("provider.diagClaudeNodeTooOld", { version: found })) ||
-        localizePlatformProbeError(diag.summary.trim(), t) ||
-        t("provider.diagClaudeNodeMissing"),
-      detail: t("provider.diagNodeInstallHint"),
-    };
+  switch (diag.code) {
+    case "claude_node_too_old": {
+      const found =
+        diag.summary.match(/found ([^)]+)\)/i)?.[1] ??
+        diag.summary.match(/Node\.js\s+(v?\d+\.\d+[^\s;]*)/i)?.[1];
+      return {
+        summary:
+          (found && t("provider.diagClaudeNodeTooOld", { version: found })) ||
+          localizePlatformProbeError(diag.summary.trim(), t) ||
+          t("provider.diagClaudeNodeMissing"),
+        detail: t("provider.diagNodeInstallHint"),
+      };
+    }
+    case "claude_node_missing":
+      return {
+        summary: t("provider.diagClaudeNodeMissing"),
+        detail: t("provider.diagNodeInstallHint"),
+      };
+    case "claude_node_error":
+      return {
+        summary:
+          localizePlatformProbeError(diag.summary.trim(), t) ??
+          t("provider.diagClaudeNodeError"),
+        detail: t("provider.diagNodeInstallHint"),
+      };
+    case "claude_bridge_missing":
+      return { summary: t("provider.diagClaudeBridgeMissing"), detail };
+    case "claude_bridge_unreadable":
+      return { summary: t("provider.diagClaudeBridgeUnreadable"), detail };
+    case "claude_cli_missing":
+    case "claude_cli_error":
+      return {
+        summary:
+          localizePlatformProbeError(diag.summary.trim(), t) ??
+          t("provider.diagClaudeCliError"),
+        detail,
+      };
+    case "codex_shadow_home":
+      return { summary: t("provider.diagCodexShadowHome"), detail };
+    case "codex_shadow_link": {
+      const dir = diag.summary
+        .match(/(?:directory|entry):\s*(.+)$/)?.[1]
+        ?.trim();
+      return {
+        summary: dir
+          ? t("provider.diagCodexShadowLink", { dir })
+          : t("provider.diagCodexShadowHome"),
+        detail,
+      };
+    }
+    case "opencode_v1_unsupported":
+      return localizeOpenCodeV1(diag.summary, t);
+    case "pi_invalid_launch_args":
+      return { summary: localizePiLaunchArgs(diag.summary, t), detail: null };
+    case "claude_node_ready":
+    case "claude_bridge_ready":
+    case "claude_cli_ready":
+      return {
+        summary:
+          localizePlatformProbeError(diag.summary.trim(), t) ??
+          stripWindowsVerbatimPrefix(diag.summary),
+        detail,
+      };
   }
-  if (diag.code === "claude_node_missing") {
-    return {
-      summary: t("provider.diagClaudeNodeMissing"),
-      detail: t("provider.diagNodeInstallHint"),
-    };
-  }
-  if (diag.code === "claude_bridge" || diag.code === "claude_bridge_missing") {
-    return {
-      summary: diag.summary.includes("Could not read")
-        ? t("provider.diagClaudeBridgeUnreadable")
-        : t("provider.diagClaudeBridgeMissing"),
-      detail,
-    };
-  }
-  if (diag.code === "claude_cli" || diag.code === "claude_cli_missing") {
-    return {
-      summary:
-        localizePlatformProbeError(diag.summary.trim(), t) ??
-        t("provider.diagClaudeCliError"),
-      detail,
-    };
-  }
-  if (diag.code === "codex_shadow_home") {
-    return { summary: t("provider.diagCodexShadowHome"), detail };
-  }
-  if (diag.code === "codex_shadow_link") {
-    const dir = diag.summary.match(/directory:\s*(.+)$/)?.[1]?.trim();
-    return {
-      summary: dir
-        ? t("provider.diagCodexShadowLink", { dir })
-        : t("provider.diagCodexShadowHome"),
-      detail,
-    };
-  }
-  if (diag.code === "opencode_v1_unsupported") {
-    return localizeOpenCodeV1(diag.summary, t);
-  }
-  if (diag.code === "pi_invalid_launch_args") {
-    return { summary: localizePiLaunchArgs(diag.summary, t), detail: null };
-  }
-  return {
-    summary:
-      localizePlatformProbeError(diag.summary.trim(), t) ??
-      stripWindowsVerbatimPrefix(diag.summary),
-    detail,
-  };
 }
 
 // Localizes a backend ProviderAuthStatus detail message when it matches a known English pattern.

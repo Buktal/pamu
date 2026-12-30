@@ -543,7 +543,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       type: "stdio",
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
-      cwd: null,
       env: [],
     });
   });
@@ -626,7 +625,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         type: "stdio",
         command: "npx",
         args: [],
-        cwd: null,
         env: [],
       },
     };
@@ -669,7 +667,8 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       transportKind: "stdio",
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-github"],
-      cwd: "/repo/app",
+      droppedCwd: true,
+      nativeEnabled: true,
       url: null,
       env: [
         {
@@ -866,7 +865,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
           type: "stdio",
           command: "npx",
           args: ["-y", "@modelcontextprotocol/server-github"],
-          cwd: null,
           env: [],
         },
       },
@@ -1121,7 +1119,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
             type: "stdio",
             command: "uvx",
             args: ["server-github"],
-            cwd: null,
             env: [],
           },
         },
@@ -1280,5 +1277,180 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     );
 
     expect(html).toContain('data-testid="external-mcp-unsupported-notice"');
+  });
+
+  test("validates env URL templates, drops headers for auth=none, and renders override/disabled/droppedCwd states", () => {
+    // `${env:VAR}` template URLs pass validation while invalid schemes/whitespace fail.
+    expect(
+      validateExternalMcpDraft({
+        ...createEmptyExternalMcpDraft(),
+        name: "tpl-remote",
+        transportKind: "streamable_http",
+        url: `https://\${env:MCP_HOST}/mcp`,
+      }),
+    ).toBeNull();
+    expect(
+      validateExternalMcpDraft({
+        ...createEmptyExternalMcpDraft(),
+        name: "bad-remote",
+        transportKind: "streamable_http",
+        url: "ftp://example.com/mcp",
+      }),
+    ).toBe("validationUrlRequired");
+    expect(
+      validateExternalMcpDraft({
+        ...createEmptyExternalMcpDraft(),
+        name: "ws-remote",
+        transportKind: "streamable_http",
+        url: "https://example.com/has space",
+      }),
+    ).toBe("validationUrlRequired");
+
+    // Switching authKind to "none" always submits `headers: []`.
+    const noneInput = buildCreateExternalMcpInput({
+      ...createEmptyExternalMcpDraft(),
+      name: "no-auth",
+      transportKind: "streamable_http",
+      url: "https://example.com/mcp",
+      authKind: "none",
+      headerRows: [
+        {
+          rowId: "h-stale",
+          name: "X-Stale",
+          sensitive: false,
+          value: "old",
+          hasStoredSecret: false,
+          secretAction: "set",
+        },
+      ],
+    });
+    expect(noneInput.transport.type).toBe("streamable_http");
+    if (noneInput.transport.type === "streamable_http") {
+      expect(noneInput.transport.headers).toEqual([]);
+    }
+
+    // Override badge for user_pamu + native disabled badge for provider_native.
+    const overrideHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        userConfigs: [
+          {
+            id: "user-gh",
+            name: "github",
+            enabled: false,
+            transport: { type: "stdio", command: "npx", args: [], env: [] },
+          },
+        ],
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          mcpServers: SAMPLE_SNAPSHOT.mcpServers.map((srv) =>
+            srv.id === "native:claude:github"
+              ? {
+                  ...srv,
+                  enabled: false,
+                  status: "disabled" as const,
+                  nativeImportPreview: {
+                    provider: "claude",
+                    sourceName: "github",
+                    sourceLabel: "Claude",
+                    sourcePath: "~/.claude.json",
+                    transportKind: "stdio" as const,
+                    command: "npx",
+                    args: [],
+                    droppedCwd: true,
+                    nativeEnabled: false,
+                    url: null,
+                    env: [],
+                    headers: [],
+                    redactedFields: [],
+                    overridesNativeOnSameName: true,
+                  },
+                }
+              : srv,
+          ),
+        },
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+      }),
+    );
+    expect(overrideHtml).toContain(
+      'data-testid="mcp-workspace-override-badge-user-gh"',
+    );
+    expect(overrideHtml).not.toContain(
+      'data-testid="mcp-native-disabled-badge-native:claude:github"',
+    );
+    expect(overrideHtml).toContain("原配置已停用");
+
+    // Import dialog displays droppedCwd notice and disabled hint when nativeEnabled is false.
+    const importHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(NativeMcpImportDialogBody, {
+          preview: {
+            provider: "claude",
+            sourceName: "disabled-srv",
+            sourceLabel: "Claude",
+            sourcePath: "~/.claude.json",
+            transportKind: "stdio",
+            command: "npx",
+            args: [],
+            droppedCwd: true,
+            nativeEnabled: false,
+            url: null,
+            env: [],
+            headers: [],
+            redactedFields: [],
+            overridesNativeOnSameName: true,
+          },
+          existingUserServers: [],
+          workspaceServers: [],
+          onSubmitImport: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(importHtml).toContain(
+      'data-testid="native-import-dropped-cwd-notice"',
+    );
+    expect(importHtml).toContain('data-testid="native-import-disabled-hint"');
+  });
+
+  test("validateExternalMcpDraft mirrors Rust remote MCP URL template rules", async () => {
+    const { createEmptyExternalMcpDraft, validateExternalMcpDraft } =
+      await import("@/features/extensions/mcp/mcpHelpers");
+    const tok = (inner: string) => ["$", "{", inner, "}"].join("");
+    const check = (url: string) =>
+      validateExternalMcpDraft({
+        ...createEmptyExternalMcpDraft(),
+        name: "remote",
+        transportKind: "streamable_http",
+        url,
+      });
+
+    expect(check(`https://${tok("env:MCP_HOST")}/mcp`)).toBeNull();
+    expect(check(tok("env:MCP_URL"))).toBeNull();
+    expect(check(`http://localhost:${tok("env:MCP_PORT")}/mcp`)).toBeNull();
+    expect(
+      check(`https://${tok("env:HOST")}:${tok("env:PORT")}/mcp`),
+    ).toBeNull();
+    expect(check(`https://[::1]:${tok("env:PORT")}/mcp`)).toBeNull();
+    expect(check(`https://user:${tok("env:PASS")}@example.com/mcp`)).toBeNull();
+    expect(check("https://api.example.com/mcp")).toBeNull();
+    expect(check(`http://localhost:${tok("env:PORT")}:extra/mcp`)).toBe(
+      "validationUrlRequired",
+    );
+    expect(check(`https://api.example.com/${["$", "{env:FOO"].join("")}`)).toBe(
+      "validationUrlRequired",
+    );
+    expect(check(`https://${tok("FOO")}/mcp`)).toBe("validationUrlRequired");
+    expect(check(`https://${tok("env:")}/mcp`)).toBe("validationUrlRequired");
   });
 });

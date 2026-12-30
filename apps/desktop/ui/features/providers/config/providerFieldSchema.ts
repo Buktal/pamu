@@ -5,6 +5,7 @@
  */
 
 import type {
+  AcpSourceKind,
   AntigravityAuthMethod,
   CreateProviderInstanceInput,
   CustomModelConfig,
@@ -587,10 +588,14 @@ export function validateAddInstanceDraft(
 export function validateEditInstanceDraft(
   providerKind: ProviderKind,
   draft: ProviderInstanceFormDraft,
+  options?: { acpSource?: AcpSourceKind },
 ): EditInstanceValidationError | null {
   const schema = PROVIDER_FIELD_SCHEMA[providerKind];
+  const isRegistryAcp =
+    providerKind === "acp" && options?.acpSource === "registry";
   for (const field of [schema.executableField, ...schema.fields]) {
     if (!field.showInEdit) continue;
+    if (isRegistryAcp && field.id === "commandPath") continue;
     const rawValue = readEditDraftStringValue(draft, field.id);
     if (rawValue === null) continue;
     const error = validateSchemaField(field, rawValue);

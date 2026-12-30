@@ -1,6 +1,6 @@
 /**
  * Create/Edit modal dialog for user-level Pamu external MCP servers.
- * Supports `Stdio` (command, args, cwd, env rows) and remote `StreamableHttp` / `Sse` (URL,
+ * Supports `Stdio` (command, args, env rows) and remote `StreamableHttp` / `Sse` (URL,
  * auth mode None/Bearer/CustomHeaders, header rows) with 3-state secret placeholders
  * (`keep` / `set` / `clear`) so stored secrets are never echoed back in plaintext.
  */
@@ -10,14 +10,10 @@ import type {
   ExternalMcpTransportKind,
   UpdateExternalMcpServerInput,
 } from "@pamu/contracts";
-import { FolderOpen, FolderSearch, Plus, Trash2 } from "lucide-react";
+import { FolderSearch, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  isDesktopHost,
-  pickProviderExecutable,
-  pickWorkspaceDirectory,
-} from "@/agent/shell";
+import { isDesktopHost, pickProviderExecutable } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { CommandArgsEditor } from "@/components/command-args";
 import { FormFieldError, FormFieldLabel } from "@/components/FormField";
@@ -51,7 +47,6 @@ export interface ExternalMcpFormDialogBodyProps {
   submitting?: boolean;
   hostActionsAvailable?: boolean;
   onBrowseExecutable?: () => Promise<string | null>;
-  onBrowseDirectory?: () => Promise<string | null>;
   onSubmitCreate?: (input: CreateExternalMcpServerInput) => void;
   onSubmitUpdate?: (input: UpdateExternalMcpServerInput) => void;
   onCancel: () => void;
@@ -213,18 +208,16 @@ function KeyValueRowsEditor({
   );
 }
 
-// Renders stdio transport inputs (command, literal args, cwd, and environment variables).
+// Renders stdio transport inputs (command, literal args, and environment variables).
 function StdioTransportFields({
   draft,
   hostActionsAvailable,
   onBrowseExecutable,
-  onBrowseDirectory,
   onPatch,
 }: {
   draft: ExternalMcpFormDraft;
   hostActionsAvailable: boolean;
   onBrowseExecutable?: () => Promise<string | null>;
-  onBrowseDirectory?: () => Promise<string | null>;
   onPatch: (patch: Partial<ExternalMcpFormDraft>) => void;
 }) {
   const { t } = useTranslation();
@@ -279,37 +272,6 @@ function StdioTransportFields({
         addButtonTestId="mcp-add-arg-button"
         inputTestIdPrefix="mcp-arg-input"
       />
-
-      <div className="flex flex-col gap-1.5">
-        <FormFieldLabel htmlFor="mcp-form-cwd">
-          {t("extensions.mcp.form.cwdLabel")}
-        </FormFieldLabel>
-        <div className="flex items-center gap-2">
-          <Input
-            id="mcp-form-cwd"
-            value={draft.cwd}
-            placeholder={t("extensions.mcp.form.cwdPlaceholder")}
-            className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-            onChange={(event) => onPatch({ cwd: event.target.value })}
-          />
-          {hostActionsAvailable && onBrowseDirectory && (
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              onClick={() => {
-                void onBrowseDirectory().then((picked) => {
-                  if (picked) onPatch({ cwd: picked });
-                });
-              }}
-              className="shrink-0"
-            >
-              <FolderOpen data-icon="inline-start" />
-              {t("extensions.mcp.form.browse")}
-            </Button>
-          )}
-        </div>
-      </div>
 
       <KeyValueRowsEditor
         label={t("extensions.mcp.form.envLabel")}
@@ -412,7 +374,6 @@ export function ExternalMcpFormDialogBody({
   submitting = false,
   hostActionsAvailable = false,
   onBrowseExecutable,
-  onBrowseDirectory,
   onSubmitCreate,
   onSubmitUpdate,
   onCancel,
@@ -509,7 +470,6 @@ export function ExternalMcpFormDialogBody({
               draft={draft}
               hostActionsAvailable={hostActionsAvailable}
               onBrowseExecutable={onBrowseExecutable}
-              onBrowseDirectory={onBrowseDirectory}
               onPatch={patchDraft}
             />
           ) : (
@@ -599,7 +559,6 @@ export function ExternalMcpFormDialog({
           submitting={submitting}
           hostActionsAvailable={desktopHost}
           onBrowseExecutable={pickProviderExecutable}
-          onBrowseDirectory={pickWorkspaceDirectory}
           onSubmitCreate={(input) => void onSubmitCreate(input)}
           onSubmitUpdate={(input) => void onSubmitUpdate(input)}
           onCancel={onClose}

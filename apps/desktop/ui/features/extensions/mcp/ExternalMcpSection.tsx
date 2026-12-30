@@ -270,7 +270,11 @@ export function ExternalMcpSection({
 
   const handleConfirmImport = (request: ImportNativeMcpServerRequest) =>
     runBusyMutation(async () => {
-      const result = await importNativeMcpServer(request);
+      const result = await importNativeMcpServer({
+        ...request,
+        providerInstanceId:
+          request.providerInstanceId ?? effectiveProviderId ?? null,
+      });
       setImportingServer(null);
       await invalidateAll();
       notifyMcpImportOutcome(result, t);
@@ -279,10 +283,19 @@ export function ExternalMcpSection({
   const handleToggle = (server: McpServerState, nextEnabled: boolean) =>
     runBusyMutation(async () => {
       if (server.source === "user_pamu") {
-        await updateExternalMcpServer({
-          id: server.id,
-          enabled: nextEnabled,
-        });
+        if (validWorkspaceId !== null) {
+          await setWorkspaceExtensionOverride({
+            workspaceId: validWorkspaceId,
+            extensionKind: "mcp_server",
+            extensionKey: server.id,
+            isEnabled: nextEnabled,
+          });
+        } else {
+          await updateExternalMcpServer({
+            id: server.id,
+            enabled: nextEnabled,
+          });
+        }
       } else if (
         server.source === "workspace_declaration" &&
         validWorkspaceId

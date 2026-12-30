@@ -299,15 +299,13 @@ function ExtractedConfigPreviewCard({
                 {commandSummary}
               </dd>
             </div>
-            {preview.cwd && (
-              <div className="flex flex-wrap items-baseline gap-2">
-                <dt className="shrink-0 text-muted-foreground">
-                  {t("extensions.mcp.form.cwdLabel")}:
-                </dt>
-                <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
-                  {preview.cwd}
-                </dd>
-              </div>
+            {preview.droppedCwd && (
+              <p
+                data-testid="native-import-dropped-cwd-notice"
+                className="m-0 text-xs text-subtle-foreground"
+              >
+                {t("extensions.mcp.importDialog.droppedCwdNotice")}
+              </p>
             )}
           </>
         ) : (
@@ -345,7 +343,7 @@ export function NativeMcpImportDialogBody({
 }: NativeMcpImportDialogBodyProps) {
   const { t } = useTranslation();
   const [targetName, setTargetName] = useState(preview.sourceName);
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(preview.nativeEnabled);
   const [overwriteExisting, setOverwriteExisting] = useState(false);
   const [envFillValues, setEnvFillValues] = useState<Record<string, string>>(
     () => ({}),
@@ -446,6 +444,14 @@ export function NativeMcpImportDialogBody({
               setOverwriteExisting(false);
             }}
           />
+          {!preview.nativeEnabled && (
+            <p
+              data-testid="native-import-disabled-hint"
+              className="m-0 text-xs text-subtle-foreground"
+            >
+              {t("extensions.mcp.nativeDisabledBadge")}
+            </p>
+          )}
         </div>
 
         {conflict.matchingUserServer && (

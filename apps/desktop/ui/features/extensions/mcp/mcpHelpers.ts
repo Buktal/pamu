@@ -1,5 +1,7 @@
 /**
  * Pure form, grouping, and mutation helpers for External MCP management UI.
+ * Mirrors URL validation rules from `core/provider-api/src/external_mcp/config.rs`
+ * (placeholder substitution ensures `${env:...}` URL templates parse cleanly).
  */
 import type {
   CreateExternalMcpServerInput,
@@ -40,7 +42,6 @@ export interface ExternalMcpFormDraft {
   transportKind: ExternalMcpTransportKind;
   command: string;
   args: string[];
-  cwd: string;
   envRows: EditableKeyValueRow[];
   url: string;
   authKind: "none" | "bearer" | "custom_headers";
@@ -65,7 +66,6 @@ export function createEmptyExternalMcpDraft(): ExternalMcpFormDraft {
     transportKind: "stdio",
     command: "",
     args: [],
-    cwd: "",
     envRows: [],
     url: "",
     authKind: "none",
@@ -87,7 +87,6 @@ export function draftFromExternalMcpConfig(
       transportKind: "stdio",
       command: config.transport.command,
       args: [...config.transport.args],
-      cwd: config.transport.cwd ?? "",
       envRows: config.transport.env.map((entry, idx) => ({
         rowId: `env-${idx}-${entry.name}`,
         name: entry.name,
@@ -121,7 +120,6 @@ export function draftFromExternalMcpConfig(
     transportKind: config.transport.type,
     command: "",
     args: [],
-    cwd: "",
     envRows: [],
     url: config.transport.url,
     authKind,
@@ -139,6 +137,76 @@ export function draftFromExternalMcpConfig(
   };
 }
 
+// Checks whether a URL string contains ASCII/Unicode whitespace or control characters.
+function hasWhitespaceOrControlChar(value: string): boolean {
+  if (/\s/.test(value)) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+// Mirrors `core/provider-api/src/external_mcp/config.rs::is_valid_remote_mcp_url_template(raw, false)`.
+const MAX_EXTERNAL_MCP_URL_LEN = 2048;
+
+// Returns whether `${...}` sits in the authority port position of an HTTP(S) URL template.
+function isUrlPortPlaceholderPosition(prefix: string, suffix: string): boolean {
+  if (!prefix.endsWith(":")) return false;
+  const schemeSep = prefix.indexOf("://");
+  if (schemeSep === -1) return false;
+  const authority = prefix.slice(schemeSep + 3);
+  if (/[/?#]/.test(authority)) return false;
+  return !suffix || /^[/?#]/.test(suffix);
+}
+
+// Validates a remote MCP URL template permitting `${env:VAR}` placeholders and HTTP(S) schemes.
+function isValidRemoteMcpUrlTemplate(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_EXTERNAL_MCP_URL_LEN ||
+    hasWhitespaceOrControlChar(trimmed)
+  ) {
+    return false;
+  }
+  let substituted = "";
+  let rest = trimmed;
+  let index = 0;
+  while (true) {
+    const start = rest.indexOf("${");
+    if (start === -1) break;
+    substituted += rest.slice(0, start);
+    const after = rest.slice(start + 2);
+    const end = after.indexOf("}");
+    if (end === -1) return false;
+    const inner = after.slice(0, end).trim();
+    if (!inner.startsWith("env:") || !inner.slice(4).trim()) {
+      return false;
+    }
+    const suffix = after.slice(end + 1);
+    if (index === 0 && !substituted) {
+      substituted += "https://placeholder.invalid";
+    } else if (isUrlPortPlaceholderPosition(substituted, suffix)) {
+      substituted += "8080";
+    } else {
+      substituted += "placeholder";
+    }
+    index += 1;
+    rest = suffix;
+  }
+  substituted += rest;
+  try {
+    const parsed = new URL(substituted);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Validates form draft fields and returns the translation key suffix on error, or null when valid.
 export function validateExternalMcpDraft(
   draft: ExternalMcpFormDraft,
@@ -152,9 +220,9 @@ export function validateExternalMcpDraft(
     if (!draft.command.trim()) return "validationCommandRequired";
     return null;
   }
-  const url = draft.url.trim();
-  if (!/^https?:\/\/\S+/i.test(url)) return "validationUrlRequired";
-  return null;
+  return isValidRemoteMcpUrlTemplate(draft.url)
+    ? null
+    : "validationUrlRequired";
 }
 
 // Converts an `ExternalMcpFormDraft` into the typed `ExternalMcpTransportInput` contract payload.
@@ -190,32 +258,34 @@ function buildTransportInput(
       type: "stdio",
       command: draft.command.trim(),
       args,
-      cwd: draft.cwd.trim() || null,
       env,
     };
   }
 
-  const headers: ExternalMcpHeaderPatch[] = draft.headerRows
-    .filter((row) => row.name.trim().length > 0)
-    .map((row) =>
-      row.sensitive
-        ? {
-            name: row.name.trim(),
-            sensitive: true,
-            value: null,
-            secret: compileSecretFieldPatch({
-              hasStoredSecret: row.hasStoredSecret,
-              mode: row.secretAction,
-              inputValue: row.value,
-            }),
-          }
-        : {
-            name: row.name.trim(),
-            sensitive: false,
-            value: row.value,
-            secret: { action: "clear" },
-          },
-    );
+  const headers: ExternalMcpHeaderPatch[] =
+    draft.authKind === "none"
+      ? []
+      : draft.headerRows
+          .filter((row) => row.name.trim().length > 0)
+          .map((row) =>
+            row.sensitive
+              ? {
+                  name: row.name.trim(),
+                  sensitive: true,
+                  value: null,
+                  secret: compileSecretFieldPatch({
+                    hasStoredSecret: row.hasStoredSecret,
+                    mode: row.secretAction,
+                    inputValue: row.value,
+                  }),
+                }
+              : {
+                  name: row.name.trim(),
+                  sensitive: false,
+                  value: row.value,
+                  secret: { action: "clear" },
+                },
+          );
 
   const auth: ExternalMcpAuthPatch =
     draft.authKind === "bearer"
