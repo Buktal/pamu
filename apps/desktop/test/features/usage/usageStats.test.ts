@@ -5,7 +5,13 @@
  * single-purpose Usage navigation, and SettingsSidebar keyword search.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { UsageCostSummary, UsageDashboardSnapshot } from "@pamu/contracts";
+import {
+  PRICING_CATALOG_TTL_SECS,
+  type PricingSyncStatus,
+  type UsageCostSummary,
+  type UsageDashboardSnapshot,
+} from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -19,6 +25,10 @@ import {
 } from "@/features/usage/heatmapModel";
 import { UsageDashboardBody } from "@/features/usage/UsageDashboardBody";
 import { UsageDistributionChartSlot } from "@/features/usage/UsageDistributionChartSlot";
+import {
+  refreshUsageDashboard,
+  shouldSyncModelPricingOnRefresh,
+} from "@/features/usage/UsageStatsSection";
 import { UsageTrendChartSlot } from "@/features/usage/UsageTrendChartSlot";
 import {
   buildDailyModelTrendViewModel,
@@ -39,7 +49,11 @@ import {
   formatUsageUsd,
   resolveRemainingRateLimitMs,
 } from "@/lib/format";
-import { resolveExistingWorkspaceId, useNavigationStore } from "@/state";
+import {
+  resolveExistingWorkspaceId,
+  usageQueryKey,
+  useNavigationStore,
+} from "@/state";
 
 function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {
   return {
@@ -898,5 +912,203 @@ describe("Settings navigation and sidebar search for Usage and Providers", () =>
     expect(
       resolveExistingWorkspaceId("ws-2", [{ id: "ws-1" }, { id: "ws-2" }]),
     ).toBe("ws-2");
+  });
+});
+
+describe("UsageStatsSection non-blocking refresh orchestration", () => {
+  test("shouldSyncModelPricingOnRefresh skips remote sync only when pricing is fresh, error-free, and all turns are priced", () => {
+    const nowMs = 1_765_000_100_000;
+    const ttlMs = PRICING_CATALOG_TTL_SECS * 1_000;
+    const freshFullyPriced = makeDashboard({
+      summary: {
+        ...makeDashboard().summary,
+        cost: makeCost({ unknownCostTurns: 0 }),
+      },
+      pricingStatus: {
+        syncedAtMs: nowMs - 60_000,
+        modelCount: 420,
+        sourceUrl: "https://example.invalid/pricing.json",
+        usingCachedFallback: false,
+        cooldownUntilMs: null,
+        lastError: null,
+      },
+    });
+
+    expect(shouldSyncModelPricingOnRefresh(null, nowMs)).toBe(true);
+    expect(shouldSyncModelPricingOnRefresh(freshFullyPriced, nowMs)).toBe(
+      false,
+    );
+    expect(
+      shouldSyncModelPricingOnRefresh(
+        {
+          ...freshFullyPriced,
+          pricingStatus: {
+            ...freshFullyPriced.pricingStatus,
+            syncedAtMs: null,
+          },
+        },
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSyncModelPricingOnRefresh(
+        {
+          ...freshFullyPriced,
+          pricingStatus: {
+            ...freshFullyPriced.pricingStatus,
+            lastError: "timeout",
+          },
+        },
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSyncModelPricingOnRefresh(
+        {
+          ...freshFullyPriced,
+          summary: {
+            ...freshFullyPriced.summary,
+            cost: makeCost({ unknownCostTurns: 1 }),
+          },
+        },
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(
+      shouldSyncModelPricingOnRefresh(
+        {
+          ...freshFullyPriced,
+          pricingStatus: {
+            ...freshFullyPriced.pricingStatus,
+            syncedAtMs: nowMs - ttlMs,
+          },
+        },
+        nowMs,
+      ),
+    ).toBe(true);
+  });
+
+  test("refreshUsageDashboard resolves immediately without blocking on slow pricing sync, deduplicates clicks, and re-invalidates on fresh pricing", async () => {
+    const queryClient = new QueryClient();
+    const invalidatedKeys: unknown[] = [];
+    const originalInvalidate = queryClient.invalidateQueries.bind(queryClient);
+    queryClient.invalidateQueries = ((filters?: {
+      queryKey?: readonly unknown[];
+    }) => {
+      invalidatedKeys.push(filters?.queryKey);
+      return originalInvalidate(filters);
+    }) as typeof queryClient.invalidateQueries;
+
+    let resolvePricing!: (status: PricingSyncStatus) => void;
+    let pricingCalls = 0;
+    const syncPricing = () => {
+      pricingCalls += 1;
+      return new Promise<PricingSyncStatus>((resolve) => {
+        resolvePricing = resolve;
+      });
+    };
+
+    const snapshot = makeDashboard();
+    const pricingSyncInFlight = { current: false };
+
+    // Must resolve immediately even while syncPricing() is still pending.
+    await refreshUsageDashboard({
+      queryClient,
+      snapshot,
+      pricingSyncInFlight,
+      syncPricing,
+      nowMs: 1_765_000_100_000,
+    });
+    expect(pricingCalls).toBe(1);
+    expect(pricingSyncInFlight.current).toBe(true);
+    expect(invalidatedKeys).toEqual([usageQueryKey({ kind: "dashboard" })]);
+
+    // A second rapid click refreshes local dashboard queries immediately without stacking a second pricing sync.
+    await refreshUsageDashboard({
+      queryClient,
+      snapshot,
+      pricingSyncInFlight,
+      syncPricing,
+      nowMs: 1_765_000_100_500,
+    });
+    expect(pricingCalls).toBe(1);
+    expect(invalidatedKeys).toHaveLength(2);
+
+    // Once background pricing completes with a newer syncedAtMs, dashboard queries re-invalidate automatically.
+    resolvePricing({
+      syncedAtMs: 1_765_000_101_000,
+      modelCount: 425,
+      sourceUrl: "https://example.invalid/pricing.json",
+      usingCachedFallback: false,
+      cooldownUntilMs: null,
+      lastError: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pricingSyncInFlight.current).toBe(false);
+    expect(invalidatedKeys).toHaveLength(3);
+    expect(invalidatedKeys).not.toContainEqual(
+      usageQueryKey({ kind: "runtime-status" }),
+    );
+  });
+
+  test("refreshUsageDashboard skips remote pricing sync when fresh and priced, and ignores failed background syncs", async () => {
+    const queryClient = new QueryClient();
+    const invalidatedKeys: unknown[] = [];
+    queryClient.invalidateQueries = (async (filters?: {
+      queryKey?: unknown;
+    }) => {
+      invalidatedKeys.push(filters?.queryKey);
+    }) as typeof queryClient.invalidateQueries;
+
+    let pricingCalls = 0;
+    const nowMs = 1_765_000_100_000;
+    const freshSnapshot = makeDashboard({
+      summary: {
+        ...makeDashboard().summary,
+        cost: makeCost({ unknownCostTurns: 0 }),
+      },
+      pricingStatus: {
+        syncedAtMs: nowMs - 60_000,
+        modelCount: 420,
+        sourceUrl: "https://example.invalid/pricing.json",
+        usingCachedFallback: false,
+        cooldownUntilMs: null,
+        lastError: null,
+      },
+    });
+    const pricingSyncInFlight = { current: false };
+
+    await refreshUsageDashboard({
+      queryClient,
+      snapshot: freshSnapshot,
+      pricingSyncInFlight,
+      syncPricing: async () => {
+        pricingCalls += 1;
+        return freshSnapshot.pricingStatus;
+      },
+      nowMs,
+    });
+    expect(pricingCalls).toBe(0);
+    expect(invalidatedKeys).toEqual([usageQueryKey({ kind: "dashboard" })]);
+
+    // When a background sync returns an error, it must not trigger a second dashboard invalidation.
+    const unpricedSnapshot = makeDashboard();
+    await refreshUsageDashboard({
+      queryClient,
+      snapshot: unpricedSnapshot,
+      pricingSyncInFlight,
+      syncPricing: async () => {
+        pricingCalls += 1;
+        return {
+          ...unpricedSnapshot.pricingStatus,
+          lastError: "Pricing catalog fetch timed out after 15s",
+        };
+      },
+      nowMs,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pricingCalls).toBe(1);
+    expect(pricingSyncInFlight.current).toBe(false);
+    expect(invalidatedKeys).toHaveLength(2);
   });
 });

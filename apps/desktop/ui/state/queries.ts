@@ -178,6 +178,7 @@ export function useWorkspaceExtensionsQuery(params: {
 // Builds the React Query key for usage dashboard aggregation queries, or the root usage prefix when omitted.
 export function usageQueryKey(
   scope?:
+    | { kind: "dashboard" }
     | {
         kind: "dashboard";
         dateRange: UsageDateRange;
@@ -187,6 +188,7 @@ export function usageQueryKey(
 ) {
   if (!scope) return USAGE_QUERY_KEY;
   if (scope.kind === "runtime-status") return USAGE_RUNTIME_STATUS_QUERY_KEY;
+  if (!("dateRange" in scope)) return ["usage", "dashboard"] as const;
   return ["usage", "dashboard", scope.dateRange, scope.workspaceId] as const;
 }
 
