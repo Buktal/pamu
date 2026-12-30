@@ -7,7 +7,14 @@
 import type { HostPlatform, TerminalSessionInfo } from "@pamu/contracts";
 import { cn } from "cn";
 import { MessageSquareQuote, Search, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
@@ -215,6 +222,7 @@ interface TerminalDrawerPaneProps {
   isResizing: boolean;
   onSelectTab: (rootKey: string, terminalId: string) => void;
   onFocusAndSelectTab: (terminalId: string) => void;
+  onEscapeFocus: () => void;
   onTriggerSearch: (terminalId: string) => void;
   onTriggerQuote: (terminalId: string) => void;
   onSelectionChange: (terminalId: string, hasSelection: boolean) => void;
@@ -250,6 +258,7 @@ function TerminalDrawerPane({
   isResizing,
   onSelectTab,
   onFocusAndSelectTab,
+  onEscapeFocus,
   onTriggerSearch,
   onTriggerQuote,
   onSelectionChange,
@@ -302,6 +311,7 @@ function TerminalDrawerPane({
         onFocusPane={() => {
           if (rootKey && !isFocused) onSelectTab(rootKey, pane.terminalId);
         }}
+        onEscapeFocus={onEscapeFocus}
         onSelectionStateChange={(hasSelection) =>
           onSelectionChange(pane.terminalId, hasSelection)
         }
@@ -491,6 +501,21 @@ function bumpPaneNonce(
   }));
 }
 
+// Moves keyboard focus from a terminal viewport to the active tab or drawer collapse button.
+export function focusTerminalTabBarControl(
+  drawerEl: HTMLElement | null,
+): boolean {
+  if (!drawerEl) return false;
+  const target =
+    drawerEl.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+    drawerEl.querySelector<HTMLElement>(
+      '[data-testid="terminal-collapse-drawer"]',
+    );
+  if (!target) return false;
+  target.focus();
+  return true;
+}
+
 // Bottom integrated terminal drawer scoped to the active execution root without overlapping the right side pane.
 export function TerminalDrawer({
   executionRoot,
@@ -498,6 +523,7 @@ export function TerminalDrawer({
   terminalStore = useTerminalStore,
 }: TerminalDrawerProps) {
   const { t } = useTranslation();
+  const drawerRef = useRef<HTMLElement | null>(null);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const drawerOpen = terminalStore((state) => state.drawerOpen);
   const byRoot = terminalStore((state) => state.byRoot);
@@ -651,6 +677,10 @@ export function TerminalDrawer({
     }
   }, [activeSession, restartSession, rootKey]);
 
+  const handleEscapeFocus = useCallback(() => {
+    focusTerminalTabBarControl(drawerRef.current);
+  }, []);
+
   const activePaneState = activeTerminalId
     ? (paneStateById[activeTerminalId] ?? DEFAULT_PANE_STATE)
     : DEFAULT_PANE_STATE;
@@ -662,6 +692,7 @@ export function TerminalDrawer({
 
   return (
     <section
+      ref={drawerRef}
       data-testid="terminal-drawer"
       aria-label={t("terminal.drawerLabel")}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t border-border-subtle bg-terminal-background text-foreground"
@@ -730,6 +761,7 @@ export function TerminalDrawer({
           paneCallbacks={{
             onSelectTab: selectTab,
             onFocusAndSelectTab: focusAndSelectTab,
+            onEscapeFocus: handleEscapeFocus,
             onTriggerSearch: triggerPaneSearch,
             onTriggerQuote: triggerPaneQuote,
             onSelectionChange: handlePaneSelectionChange,

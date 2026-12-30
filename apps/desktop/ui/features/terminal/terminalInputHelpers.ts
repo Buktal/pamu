@@ -1,7 +1,7 @@
 /**
  * Pure keyboard shortcut policy and safe external web-link validation for integrated terminal viewports.
- * Preserves CJK IME composition safety, bubbles shell-level shortcuts out of xterm.js, and maps
- * Ctrl/Cmd+C (copy vs SIGINT) and Ctrl/Cmd+V (single paste) consistently across platforms.
+ * Preserves CJK IME composition safety, releases focus on Shift+Escape, bubbles shell-level shortcuts
+ * out of xterm.js, and maps Ctrl/Cmd+C (copy vs SIGINT) and Ctrl/Cmd+V (single paste) across platforms.
  */
 import type { HostPlatform } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
@@ -15,10 +15,16 @@ import {
 export interface TerminalKeyDecision {
   allowXterm: boolean;
   preventDefault: boolean;
-  action: "none" | "copy" | "paste" | "find" | "bubble-app-shortcut";
+  action:
+    | "none"
+    | "copy"
+    | "paste"
+    | "find"
+    | "bubble-app-shortcut"
+    | "escape-focus";
 }
 
-// Evaluates keyboard events inside xterm.js for IME safety, app shortcut bubbling, Mod+F find, Ctrl+C copy/SIGINT, and single Ctrl+V paste.
+// Evaluates keyboard events inside xterm.js for IME safety, Shift+Escape focus escape, app shortcut bubbling, Mod+F find, Ctrl+C copy/SIGINT, and single Ctrl+V paste.
 export function evaluateTerminalKeyEvent(params: {
   event: KeyboardEvent;
   platform: HostPlatform;
@@ -30,8 +36,26 @@ export function evaluateTerminalKeyEvent(params: {
     return { allowXterm: true, preventDefault: false, action: "none" };
   }
 
-  // Only intercept custom actions on keydown; let keyup/keypress follow without duplicating clipboard calls.
+  // Only intercept custom actions on keydown; let keyup/keypress follow without duplicating actions.
   const isKeyDown = event.type === "keydown";
+  const key = event.key.toLowerCase();
+
+  // Shift+Escape: release keyboard focus from xterm.js unless a blocking modal owns focus.
+  if (
+    !modalOpen &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    key === "escape"
+  ) {
+    return {
+      allowXterm: false,
+      preventDefault: true,
+      action: isKeyDown ? "escape-focus" : "none",
+    };
+  }
+
   const matchedAppShortcut = matchAppShortcut(event, platform);
   if (
     matchedAppShortcut &&
@@ -54,7 +78,6 @@ export function evaluateTerminalKeyEvent(params: {
   }
 
   const modPressed = isModKeyPressed(event, platform);
-  const key = event.key.toLowerCase();
 
   // Ctrl+C (or Cmd+C on macOS, or Ctrl+Shift+C): copy when text is selected, otherwise send SIGINT (\x03).
   if (modPressed && !event.altKey && key === "c") {

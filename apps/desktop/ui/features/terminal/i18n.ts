@@ -69,6 +69,7 @@ export const terminalLocale = defineLocaleBundle({
       focusPaneAria: "切换到终端窗格 {{label}}",
       pathLinkHoverHint: "单击预览代码 · Alt+单击用外部编辑器打开",
       pathLinkHoverHintMac: "单击预览代码 · Option+单击用外部编辑器打开",
+      escapeFocusHint: "按 Shift+Esc 退出终端焦点",
     },
   },
   "en-US": {
@@ -143,6 +144,7 @@ export const terminalLocale = defineLocaleBundle({
         "Click to preview · Alt+Click to open in external editor",
       pathLinkHoverHintMac:
         "Click to preview · Option+Click to open in external editor",
+      escapeFocusHint: "Press Shift+Esc to leave terminal",
     },
   },
 });

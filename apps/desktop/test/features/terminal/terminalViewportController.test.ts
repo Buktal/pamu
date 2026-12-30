@@ -640,6 +640,76 @@ describe("TerminalViewportController", () => {
     ]);
   });
 
+  test("returns escape-focus on Shift+Escape across platforms while yielding to IME, blocking modals, keyup, and unmodified terminal keys", () => {
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      expect(
+        evaluateTerminalKeyEvent({
+          event: keyEvent({ key: "Escape", shiftKey: true }),
+          platform,
+          hasSelection: false,
+        }),
+      ).toEqual({
+        allowXterm: false,
+        preventDefault: true,
+        action: "escape-focus",
+      });
+    }
+
+    // Active IME composition yields completely to browser/xterm.
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({
+          key: "Escape",
+          shiftKey: true,
+          isComposing: true,
+        }),
+        platform: "windows",
+        hasSelection: false,
+      }),
+    ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
+
+    // Blocking modal prevents terminal focus escape from hijacking modal keyboard handling.
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({ key: "Escape", shiftKey: true }),
+        platform: "linux",
+        hasSelection: false,
+        modalOpen: true,
+      }),
+    ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
+
+    // Keyup is suppressed from xterm without re-triggering the focus-escape action.
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({
+          type: "keyup",
+          key: "Escape",
+          shiftKey: true,
+        }),
+        platform: "macos",
+        hasSelection: false,
+      }),
+    ).toEqual({ allowXterm: false, preventDefault: true, action: "none" });
+
+    // Extra modifiers and unmodified Escape/Tab/Shift+Tab remain unaffected for the PTY.
+    for (const event of [
+      keyEvent({ key: "Escape" }),
+      keyEvent({ key: "Tab" }),
+      keyEvent({ key: "Tab", shiftKey: true }),
+      keyEvent({ key: "Escape", shiftKey: true, ctrlKey: true }),
+      keyEvent({ key: "Escape", shiftKey: true, metaKey: true }),
+      keyEvent({ key: "Escape", shiftKey: true, altKey: true }),
+    ]) {
+      expect(
+        evaluateTerminalKeyEvent({
+          event,
+          platform: "windows",
+          hasSelection: false,
+        }),
+      ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
+    }
+  });
+
   test("drains queued resize for a newly attached tab after a prior tab's in-flight resize settles", async () => {
     const fakeTerm = createFakeXterm();
     const timers = createManualTimers();
