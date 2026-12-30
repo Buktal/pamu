@@ -1,21 +1,28 @@
 /**
  * Offline Diagnostic Bundle export modal dialog.
- * Pairs one recessed split-scope container (included vs excluded items) with borderless
- * key-value redaction/limit specification rows, then delegates streaming `.zip` export to the host.
+ * Focuses each step on one primary job: pre-export scope & privacy clarity (one recessed
+ * primary inventory block paired with open exclusions and a concise redaction note), then
+ * a dedicated post-export saved view with copyable file path and issue-reporting actions.
  */
 import { DIAGNOSTIC_BUNDLE_MAX_BYTES } from "@pamu/contracts";
-import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
   Bug,
   Check,
   CheckCircle2,
+  Copy,
   Download,
+  FileArchive,
   Lock,
+  type LucideIcon,
   Minus,
+  Monitor,
+  Plug,
+  ScrollText,
+  SlidersHorizontal,
 } from "lucide-react";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -30,6 +37,7 @@ import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
 import type { TranslationKey } from "@/i18n";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatByteSize } from "@/lib/format";
 import { openBugReport, useDialogStore } from "@/state";
@@ -43,65 +51,52 @@ const DIAGNOSTIC_LIMIT_LABEL = formatByteSize(DIAGNOSTIC_BUNDLE_MAX_BYTES, {
   decimals: { M: 0 },
 });
 
-const INCLUDED_ITEM_KEYS: readonly TranslationKey[] = [
-  "diagnostics.includedManifest",
-  "diagnostics.includedEnvironment",
-  "diagnostics.includedRedactedSettings",
-  "diagnostics.includedRedactedProviders",
-  "diagnostics.includedRedactedMcp",
-  "diagnostics.includedLogs",
+interface IncludedScopeItem {
+  key: TranslationKey;
+  icon: LucideIcon;
+}
+
+const INCLUDED_ITEMS: readonly IncludedScopeItem[] = [
+  { key: "diagnostics.includedLogs", icon: ScrollText },
+  { key: "diagnostics.includedEnvironment", icon: Monitor },
+  { key: "diagnostics.includedConfig", icon: SlidersHorizontal },
+  { key: "diagnostics.includedMcpAndManifest", icon: Plug },
 ];
 
 const EXCLUDED_ITEM_KEYS: readonly TranslationKey[] = [
   "diagnostics.excludedCredentials",
-  "diagnostics.excludedChatHistoryDb",
+  "diagnostics.excludedChatHistory",
   "diagnostics.excludedWorkspaceSource",
   "diagnostics.excludedTerminalOutput",
 ];
 
-// Renders one inventory column (included or excluded) inside the recessed split-scope container.
-function ScopeInventoryColumn({
-  headingId,
-  title,
-  itemKeys,
-  tone,
-}: {
-  headingId: string;
-  title: string;
-  itemKeys: readonly TranslationKey[];
-  tone: "included" | "excluded";
-}) {
+// Renders the primary recessed inventory block showing what the diagnostic archive contains.
+function IncludedScopeSection({ headingId }: { headingId: string }) {
   const { t } = useTranslation();
-  const isIncluded = tone === "included";
 
   return (
     <section
       aria-labelledby={headingId}
-      className="flex flex-col gap-2 px-4 py-3.5"
+      className="flex flex-col gap-3 rounded-lg bg-surface-recessed px-4 py-3.5"
     >
-      <h2 id={headingId} className="text-sm font-medium text-foreground">
-        {title}
-      </h2>
-      <ul className="m-0 flex flex-col gap-1.5">
-        {itemKeys.map((key) => (
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 id={headingId} className="text-sm font-medium text-foreground">
+          {t("diagnostics.includedListTitle")}
+        </h2>
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          {t("diagnostics.sizeCapLabel", { limit: DIAGNOSTIC_LIMIT_LABEL })}
+        </span>
+      </div>
+      <ul className="m-0 grid grid-cols-1 gap-x-6 gap-y-2.5 min-[440px]:grid-cols-2">
+        {INCLUDED_ITEMS.map(({ key, icon: Icon }) => (
           <li
             key={key}
-            className={cn(
-              "flex items-center gap-2 text-sm",
-              isIncluded ? "text-foreground" : "text-muted-foreground",
-            )}
+            className="flex items-center gap-2 text-sm text-foreground"
           >
-            {isIncluded ? (
-              <Check
-                aria-hidden="true"
-                className="size-3.5 shrink-0 text-muted-foreground"
-              />
-            ) : (
-              <Minus
-                aria-hidden="true"
-                className="size-3.5 shrink-0 text-muted-foreground"
-              />
-            )}
+            <Icon
+              aria-hidden="true"
+              className="size-4 shrink-0 text-muted-foreground"
+            />
             <span>{t(key)}</span>
           </li>
         ))}
@@ -110,85 +105,113 @@ function ScopeInventoryColumn({
   );
 }
 
-// Renders one borderless key-value specification row inside the redaction/limits definition list.
-function SpecRow({
-  label,
-  value,
-  tabular = false,
-}: {
-  label: string;
-  value: ReactNode;
-  tabular?: boolean;
-}) {
+// Renders the secondary open privacy section: excluded stores plus concise automatic redaction note.
+function PrivacyScopeSection({ headingId }: { headingId: string }) {
+  const { t } = useTranslation();
+
   return (
-    <div className="grid grid-cols-1 gap-1 py-2 first:pt-0.5 last:pb-0.5 sm:grid-cols-[6rem_minmax(0,1fr)] sm:items-baseline sm:gap-4">
-      <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
-      <dd
-        className={cn(
-          "m-0 text-sm leading-relaxed text-muted-foreground",
-          tabular && "tabular-nums",
-        )}
-      >
-        {value}
-      </dd>
-    </div>
+    <section aria-labelledby={headingId} className="flex flex-col gap-3 px-0.5">
+      <div className="flex flex-col gap-2">
+        <h2 id={headingId} className="text-sm font-medium text-foreground">
+          {t("diagnostics.excludedListTitle")}
+        </h2>
+        <ul className="m-0 grid grid-cols-2 gap-x-6 gap-y-1.5">
+          {EXCLUDED_ITEM_KEYS.map((key) => (
+            <li
+              key={key}
+              className="flex items-center gap-2 text-sm text-muted-foreground"
+            >
+              <Minus
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground"
+              />
+              <span>{t(key)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <p className="m-0 border-t border-border-subtle pt-3 text-sm leading-relaxed text-muted-foreground">
+        <Trans
+          i18nKey="diagnostics.redactionNote"
+          values={{ limit: DIAGNOSTIC_LIMIT_LABEL }}
+          components={{
+            home: <code className="font-mono text-foreground">~</code>,
+            workspace: (
+              <code className="font-mono text-foreground">
+                {"<workspace-N>"}
+              </code>
+            ),
+          }}
+        />
+      </p>
+    </section>
   );
 }
 
-// Renders export-saved confirmation with path, size, optional truncation notice, and issue-report action.
-function DiagnosticBundleSavedCard({
+// Renders the focused post-export saved view with summary, copyable file path, and optional trim notice.
+function DiagnosticBundleSavedView({
   result,
-  onReportIssue,
 }: {
   result: Extract<
     DiagnosticBundleDialogState["exportPhase"],
     { kind: "saved" }
   >["result"];
-  onReportIssue?: () => void;
 }) {
   const { t } = useTranslation();
+  const [copiedPath, copyPath] = useCopyFeedback();
+  const formattedSize = formatByteSize(result.bytesWritten);
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex flex-col gap-3.5">
       <StatusAlert
         tone="success"
         role="status"
         data-testid="diagnostic-bundle-export-saved"
         icon={<CheckCircle2 />}
         title={t("diagnostics.exportSavedTitle")}
-        action={
-          onReportIssue ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="diagnostic-bundle-report-issue-button"
-              onClick={onReportIssue}
-            >
-              <Bug data-icon="inline-start" />
-              {t("diagnostics.reportIssueAction")}
-            </Button>
-          ) : undefined
+        description={
+          result.filePath
+            ? t("diagnostics.exportSavedSummary", { size: formattedSize })
+            : t("diagnostics.exportSavedGeneric", { size: formattedSize })
         }
-        className="rounded-xl px-3.5 py-2.5"
-      >
-        <span
-          title={result.filePath ?? undefined}
-          className="break-all font-mono text-sm"
+        className="rounded-lg px-3.5 py-2.5"
+      />
+
+      {result.filePath && (
+        <div
+          data-testid="diagnostic-bundle-saved-path"
+          className="flex items-center gap-2.5 rounded-lg bg-surface-recessed px-3.5 py-2.5"
         >
-          {result.filePath
-            ? t("diagnostics.exportSavedDetail", {
-                path: truncatePathMiddle(result.filePath, 52),
-                size: formatByteSize(result.bytesWritten),
-              })
-            : t("diagnostics.exportSavedGeneric", {
-                size: formatByteSize(result.bytesWritten),
-              })}
-        </span>
-        <span className="pt-0.5 text-sm">
-          {t("diagnostics.exportSavedAttachHint")}
-        </span>
-      </StatusAlert>
+          <FileArchive
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <span
+            title={result.filePath}
+            className="min-w-0 flex-1 truncate font-mono text-sm text-foreground"
+          >
+            {truncatePathMiddle(result.filePath, 36)}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="diagnostic-bundle-copy-path-button"
+            onClick={() => void copyPath(result.filePath ?? "")}
+            className="shrink-0"
+          >
+            {copiedPath ? (
+              <Check data-icon="inline-start" className="text-success" />
+            ) : (
+              <Copy data-icon="inline-start" />
+            )}
+            {copiedPath
+              ? t("diagnostics.pathCopied")
+              : t("diagnostics.copyPathAction")}
+          </Button>
+        </div>
+      )}
 
       {result.truncated && (
         <StatusAlert
@@ -202,144 +225,86 @@ function DiagnosticBundleSavedCard({
           description={t("diagnostics.truncatedDescription", {
             omitted: result.omittedEvents,
           })}
-          className="rounded-xl px-3.5 py-2.5"
+          className="rounded-lg px-3.5 py-2.5"
         />
       )}
     </div>
   );
 }
 
-// Renders saved, cancelled, or error status feedback after invoking direct offline `.zip` export.
-function DiagnosticBundleExportFeedback({
-  exportPhase,
-  onReportIssue,
+// Pure header displaying the diagnostic bundle title and concise state-aware description.
+export function DiagnosticBundleDialogHeader({
+  saved = false,
 }: {
-  exportPhase: DiagnosticBundleDialogState["exportPhase"];
-  onReportIssue?: () => void;
+  saved?: boolean;
 }) {
   const { t } = useTranslation();
 
-  if (exportPhase.kind === "saved") {
-    return (
-      <DiagnosticBundleSavedCard
-        result={exportPhase.result}
-        onReportIssue={onReportIssue}
-      />
-    );
-  }
-  if (exportPhase.kind === "cancelled") {
-    return null;
-  }
-  if (exportPhase.kind === "error") {
-    return (
-      <StatusAlert
-        tone="destructive"
-        role="alert"
-        data-testid="diagnostic-bundle-export-error"
-        icon={<AlertCircle />}
-        title={t("diagnostics.exportFailedTitle")}
-        description={
-          exportPhase.message || t("diagnostics.exportFailedFallback")
-        }
-        className="rounded-xl px-3.5 py-2.5"
-      />
-    );
-  }
-  return null;
-}
-
-// Pure header displaying the diagnostic bundle title and concise single-line description.
-export function DiagnosticBundleDialogHeader() {
-  const { t } = useTranslation();
-
   return (
-    <AppDialogHeader className="shrink-0 gap-1 border-b border-border px-5 pt-4 pb-3.5 pr-12">
+    <AppDialogHeader flush className="shrink-0 gap-1">
       <AppDialogTitle>{t("diagnostics.dialogTitle")}</AppDialogTitle>
       <AppDialogDescription>
-        {t("diagnostics.dialogDescription")}
+        {saved
+          ? t("diagnostics.savedDescription")
+          : t("diagnostics.dialogDescription")}
       </AppDialogDescription>
     </AppDialogHeader>
   );
 }
 
-// Pure presentational body presenting export feedback, split included/excluded scope, and redaction specs.
+// Pure presentational body presenting either the pre-export scope/privacy view or the saved result view.
 export function DiagnosticBundleDialogBody({
   state,
-  onReportIssue,
 }: {
   state: DiagnosticBundleDialogState;
-  onReportIssue?: () => void;
 }) {
   const { t } = useTranslation();
   const includedHeadingId = useId();
   const excludedHeadingId = useId();
 
+  if (state.exportPhase.kind === "saved") {
+    return (
+      <AppDialogBody className="flex flex-col px-5 py-4 [scrollbar-gutter:auto]">
+        <DiagnosticBundleSavedView result={state.exportPhase.result} />
+      </AppDialogBody>
+    );
+  }
+
   return (
-    <AppDialogBody className="flex flex-col gap-3.5 px-5 py-3.5 [scrollbar-gutter:auto]">
-      <DiagnosticBundleExportFeedback
-        exportPhase={state.exportPhase}
-        onReportIssue={onReportIssue}
-      />
-
-      <div className="grid grid-cols-1 divide-y divide-border-subtle rounded-lg bg-surface-recessed sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-        <ScopeInventoryColumn
-          headingId={includedHeadingId}
-          title={t("diagnostics.includedListTitle")}
-          itemKeys={INCLUDED_ITEM_KEYS}
-          tone="included"
+    <AppDialogBody className="flex flex-col gap-5 px-5 py-4 [scrollbar-gutter:auto]">
+      {state.exportPhase.kind === "error" && (
+        <StatusAlert
+          tone="destructive"
+          role="alert"
+          data-testid="diagnostic-bundle-export-error"
+          icon={<AlertCircle />}
+          title={t("diagnostics.exportFailedTitle")}
+          description={
+            state.exportPhase.message || t("diagnostics.exportFailedFallback")
+          }
+          className="rounded-lg px-3.5 py-2.5"
         />
-        <ScopeInventoryColumn
-          headingId={excludedHeadingId}
-          title={t("diagnostics.excludedListTitle")}
-          itemKeys={EXCLUDED_ITEM_KEYS}
-          tone="excluded"
-        />
-      </div>
+      )}
 
-      <section aria-label={t("diagnostics.privacyTitle")}>
-        <dl className="m-0 divide-y divide-border-subtle">
-          <SpecRow
-            label={t("diagnostics.specSecretsLabel")}
-            value={t("diagnostics.specSecretsValue")}
-          />
-          <SpecRow
-            label={t("diagnostics.specPathsLabel")}
-            value={
-              <Trans
-                i18nKey="diagnostics.specPathsValue"
-                components={{
-                  home: <code className="font-mono text-foreground">~</code>,
-                  workspace: (
-                    <code className="font-mono text-foreground">
-                      {"<workspace-N>"}
-                    </code>
-                  ),
-                }}
-              />
-            }
-          />
-          <SpecRow
-            label={t("diagnostics.specSizeLimitLabel")}
-            value={t("diagnostics.specSizeLimitValue", {
-              limit: DIAGNOSTIC_LIMIT_LABEL,
-            })}
-            tabular
-          />
-        </dl>
-      </section>
+      <IncludedScopeSection headingId={includedHeadingId} />
+      <PrivacyScopeSection headingId={excludedHeadingId} />
     </AppDialogBody>
   );
 }
 
-// Pure footer pairing the quiet offline note with Close and primary Export actions.
+// Pure footer pairing the quiet offline note with context-appropriate pre-export or saved actions.
 export function DiagnosticBundleDialogFooter({
   exporting,
+  saved = false,
   onClose,
   onConfirmExport,
+  onReportIssue,
 }: {
   exporting: boolean;
+  saved?: boolean;
   onClose: () => void;
   onConfirmExport: () => void;
+  onReportIssue?: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -352,25 +317,60 @@ export function DiagnosticBundleDialogFooter({
         <Lock aria-hidden="true" className="size-3.5 shrink-0" />
         <span>{t("diagnostics.offlineFooterNote")}</span>
       </span>
+
       <div className="ml-auto flex shrink-0 items-center gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={exporting}
-          onClick={onClose}
-        >
-          {t("diagnostics.close")}
-        </Button>
-        <Button type="button" disabled={exporting} onClick={onConfirmExport}>
-          {exporting ? (
-            <AppSpinner data-icon="inline-start" />
-          ) : (
-            <Download data-icon="inline-start" />
-          )}
-          {exporting
-            ? t("diagnostics.savingAction")
-            : t("diagnostics.saveBundleAction")}
-        </Button>
+        {saved ? (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={exporting}
+              data-testid="diagnostic-bundle-export-again-button"
+              onClick={onConfirmExport}
+            >
+              {t("diagnostics.exportAgainAction")}
+            </Button>
+            {onReportIssue && (
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="diagnostic-bundle-report-issue-button"
+                onClick={onReportIssue}
+              >
+                <Bug data-icon="inline-start" />
+                {t("diagnostics.reportIssueAction")}
+              </Button>
+            )}
+            <Button type="button" onClick={onClose}>
+              {t("diagnostics.doneAction")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={exporting}
+              onClick={onClose}
+            >
+              {t("diagnostics.close")}
+            </Button>
+            <Button
+              type="button"
+              disabled={exporting}
+              onClick={onConfirmExport}
+            >
+              {exporting ? (
+                <AppSpinner data-icon="inline-start" />
+              ) : (
+                <Download data-icon="inline-start" />
+              )}
+              {exporting
+                ? t("diagnostics.savingAction")
+                : t("diagnostics.saveBundleAction")}
+            </Button>
+          </>
+        )}
       </div>
     </AppDialogFooter>
   );
@@ -398,6 +398,7 @@ export function DiagnosticBundleDialog() {
   }, [open, controller]);
 
   const exporting = dialogState.exportPhase.kind === "exporting";
+  const saved = dialogState.exportPhase.kind === "saved";
 
   return (
     <Dialog
@@ -410,19 +411,18 @@ export function DiagnosticBundleDialog() {
     >
       <AppDialogContent
         showCloseButton={!exporting}
-        className="flex max-h-[85dvh] max-w-xl flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0"
       >
-        <DiagnosticBundleDialogHeader />
+        <DiagnosticBundleDialogHeader saved={saved} />
 
-        <DiagnosticBundleDialogBody
-          state={dialogState}
-          onReportIssue={() => openBugReport()}
-        />
+        <DiagnosticBundleDialogBody state={dialogState} />
 
         <DiagnosticBundleDialogFooter
           exporting={exporting}
+          saved={saved}
           onClose={() => setDiagnosticBundleOpen(false)}
           onConfirmExport={() => void controller.confirmExport()}
+          onReportIssue={() => openBugReport()}
         />
       </AppDialogContent>
     </Dialog>

@@ -34,7 +34,7 @@ import {
 } from "@/features/settings/updater/updaterStore";
 import {
   DiagnosticBundleDialog,
-  DiagnosticBundleDialogBody,
+  DiagnosticBundleDialogFooter,
 } from "@/features/shell/diagnostics/DiagnosticBundleDialog";
 import { AboutDialog } from "@/features/shell/titlebar/AboutDialog";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
@@ -309,49 +309,40 @@ describe("component click-to-URL Report Issue wiring", () => {
       "about-report-bug-button",
     );
 
-    // 4. DiagnosticBundleDialog -> passes generic onReportIssue to DiagnosticBundleDialogBody
+    // 4. DiagnosticBundleDialog -> passes generic onReportIssue to DiagnosticBundleDialogFooter
     const diagRoot = renderElementOnce(
       createElement(DiagnosticBundleDialog),
     ) as AnyElement;
-    let bodyOnReportIssue: (() => void) | undefined;
-    const locateBody = (node: ReactNode): void => {
-      if (!node || bodyOnReportIssue) return;
+    let footerOnReportIssue: (() => void) | undefined;
+    const locateFooter = (node: ReactNode): void => {
+      if (!node || footerOnReportIssue) return;
       if (Array.isArray(node)) {
-        for (const item of node) locateBody(item);
+        for (const item of node) locateFooter(item);
         return;
       }
       if (!isValidElement(node)) return;
       const el = node as AnyElement;
-      if (el.type === DiagnosticBundleDialogBody) {
-        bodyOnReportIssue = el.props.onReportIssue as () => void;
+      if (el.type === DiagnosticBundleDialogFooter) {
+        footerOnReportIssue = el.props.onReportIssue as () => void;
         return;
       }
       if (el.props.children !== undefined) {
         for (const child of Children.toArray(el.props.children as ReactNode)) {
-          locateBody(child);
+          locateFooter(child);
         }
       }
     };
-    locateBody(diagRoot);
-    expect(bodyOnReportIssue).toBeDefined();
+    locateFooter(diagRoot);
+    expect(footerOnReportIssue).toBeDefined();
 
-    // Verify DiagnosticBundleDialogBody wires that callback directly to its saved-export Report Issue button.
+    // Verify DiagnosticBundleDialogFooter wires that callback directly to its saved-export Report Issue button.
     clickByTestId(
-      createElement(DiagnosticBundleDialogBody, {
-        state: {
-          exportPhase: {
-            kind: "saved",
-            result: {
-              saved: true,
-              filePath: "diag.zip",
-              bytesWritten: 512,
-              truncated: false,
-              includedEvents: 1,
-              omittedEvents: 0,
-            },
-          },
-        },
-        onReportIssue: bodyOnReportIssue,
+      createElement(DiagnosticBundleDialogFooter, {
+        exporting: false,
+        saved: true,
+        onClose: () => {},
+        onConfirmExport: () => {},
+        onReportIssue: footerOnReportIssue,
       }),
       "diagnostic-bundle-report-issue-button",
     );
