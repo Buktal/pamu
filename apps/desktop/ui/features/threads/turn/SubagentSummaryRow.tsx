@@ -165,7 +165,7 @@ export function resolveSubagentTabTitle(item: SubagentSummaryRowItem): string {
   return name || title || item.nativeSubagentId;
 }
 
-// Identity-colored eye-animated squircle avatar with an outer bottom-left SVG outcome badge.
+// Identity-colored eye-animated tilted-dome avatar with an outer bottom-left SVG outcome badge.
 export function SubagentStatusAvatar({
   name = "subagent",
   status,
