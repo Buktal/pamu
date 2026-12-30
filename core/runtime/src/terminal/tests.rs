@@ -747,3 +747,156 @@ mod shell {
         );
     }
 }
+
+mod setup {
+    use std::time::Duration;
+
+    use uuid::Uuid;
+
+    use crate::{
+        RuntimeError,
+        error::TerminalError,
+        terminal::{
+            manager::TerminalManager,
+            model::{TerminalPolicy, TerminalStatus},
+            setup::{
+                SETUP_TERMINAL_EXECUTION_ROOT_KEY, resolve_setup_home_dir, validate_setup_command,
+            },
+        },
+        workspace::WorkspaceRoots,
+    };
+
+    fn test_shell() -> String {
+        if cfg!(windows) {
+            "cmd.exe".to_string()
+        } else {
+            "/bin/sh".to_string()
+        }
+    }
+
+    #[test]
+    fn validate_setup_command_rejects_empty_and_control_characters() {
+        assert!(validate_setup_command("claude auth login"));
+        assert!(validate_setup_command("  npm install -g @openai/codex  "));
+        assert!(validate_setup_command(
+            "curl -fsSL https://claude.ai/install.sh | bash"
+        ));
+
+        for bad in [
+            "",
+            "   ",
+            "claude\nauth",
+            "claude\rlogin",
+            "claude\0",
+            "a\x1bb",
+        ] {
+            assert!(
+                !validate_setup_command(bad),
+                "expected setup command rejection for {bad:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn create_setup_session_runs_without_workspace_in_home_dir_and_exits() {
+        let roots = WorkspaceRoots::in_memory(std::iter::empty::<(Uuid, std::path::PathBuf)>());
+        let manager = TerminalManager::new(TerminalPolicy::default(), roots);
+        let expected_home = resolve_setup_home_dir().expect("home dir must resolve");
+
+        let info = manager
+            .create_setup_session(
+                "echo pamu-setup-ok",
+                Some("Setup Test".into()),
+                Some(80),
+                Some(24),
+                Some(test_shell()),
+            )
+            .await
+            .expect("setup session must spawn without registered workspaces");
+
+        assert_eq!(info.workspace_id, Uuid::nil());
+        assert_eq!(info.execution_root_key, SETUP_TERMINAL_EXECUTION_ROOT_KEY);
+        assert_eq!(info.cwd, expected_home.to_string_lossy());
+        assert_eq!(info.label, "Setup Test");
+
+        // Setup sessions must not leak into workspace-scoped terminal lists.
+        let random_ws = Uuid::new_v4();
+        assert!(
+            manager
+                .list_for_execution_root(Some(random_ws), None)
+                .is_empty()
+        );
+
+        // Wait for natural command exit and verify scrollback captured output.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let mut final_status = info.status;
+        while final_status == TerminalStatus::Running && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let sub = manager
+                .attach(info.terminal_id)
+                .expect("attach must succeed");
+            final_status = sub.snapshot.session.status;
+            let _ = manager.detach(info.terminal_id, sub.subscription_id);
+        }
+        assert_eq!(final_status, TerminalStatus::Exited);
+        let sub = manager
+            .attach(info.terminal_id)
+            .expect("attach must succeed");
+        assert!(
+            sub.snapshot.scrollback.contains("pamu-setup-ok"),
+            "expected setup command output in scrollback, got: {:?}",
+            sub.snapshot.scrollback
+        );
+        let _ = manager.detach(info.terminal_id, sub.subscription_id);
+
+        manager
+            .close(info.terminal_id)
+            .await
+            .expect("close must succeed");
+        manager.shutdown_all().await;
+    }
+
+    #[tokio::test]
+    async fn create_setup_session_rejects_control_chars_and_enforces_global_cap() {
+        let roots = WorkspaceRoots::in_memory(std::iter::empty::<(Uuid, std::path::PathBuf)>());
+        let policy = TerminalPolicy {
+            max_global_active: 1,
+            ..TerminalPolicy::default()
+        };
+        let manager = TerminalManager::new(policy, roots);
+
+        let err = manager
+            .create_setup_session("echo hi\nwhoami", None, None, None, Some(test_shell()))
+            .await
+            .expect_err("control characters must be rejected");
+        assert!(matches!(
+            err,
+            RuntimeError::Terminal(TerminalError::SpawnFailed(_))
+        ));
+
+        let long_cmd = if cfg!(windows) {
+            "ping -n 30 127.0.0.1 >nul"
+        } else {
+            "sleep 30"
+        };
+        let first = manager
+            .create_setup_session(long_cmd, None, None, None, Some(test_shell()))
+            .await
+            .expect("first setup session must succeed within cap");
+
+        let cap_err = manager
+            .create_setup_session(long_cmd, None, None, None, Some(test_shell()))
+            .await
+            .expect_err("second concurrent setup session must hit global active cap");
+        assert!(matches!(
+            cap_err,
+            RuntimeError::Terminal(TerminalError::GlobalLimitReached)
+        ));
+
+        manager
+            .close(first.terminal_id)
+            .await
+            .expect("close must succeed");
+        manager.shutdown_all().await;
+    }
+}

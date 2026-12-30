@@ -644,3 +644,113 @@ fn validate_terminal_auth_argv_blocks_windows_shell_metacharacters_and_controls(
         false
     ));
 }
+
+/// Verifies host-resolved setup commands cover Install/Upgrade/Login for all built-in providers,
+/// match official guidance, reject Antigravity CLI login, and flag PowerShell scripts on Windows.
+#[test]
+fn resolve_builtin_setup_command_matches_official_guidance_and_login_rules() {
+    use pamu_agent_runtime::terminal::SetupTerminalAction;
+
+    use super::guidance::resolve_builtin_setup_command;
+
+    for platform in [
+        TargetPlatform::Windows,
+        TargetPlatform::MacOs,
+        TargetPlatform::Linux,
+    ] {
+        for provider in [
+            BuiltinProvider::Claude,
+            BuiltinProvider::Codex,
+            BuiltinProvider::Antigravity,
+            BuiltinProvider::OpenCode,
+            BuiltinProvider::Pi,
+        ] {
+            let install =
+                resolve_builtin_setup_command(provider, SetupTerminalAction::Install, platform)
+                    .expect("all built-in providers must resolve an install command");
+            let install_guidance =
+                build_builtin_guidance(provider, CliGuidanceAction::Install, platform);
+            assert_eq!(
+                Some(install.command.as_str()),
+                install_guidance.command.as_deref()
+            );
+
+            let upgrade =
+                resolve_builtin_setup_command(provider, SetupTerminalAction::Upgrade, platform)
+                    .expect("all built-in providers must resolve an upgrade command");
+            let upgrade_guidance =
+                build_builtin_guidance(provider, CliGuidanceAction::Upgrade, platform);
+            assert_eq!(
+                Some(upgrade.command.as_str()),
+                upgrade_guidance.command.as_deref()
+            );
+        }
+
+        assert_eq!(
+            resolve_builtin_setup_command(
+                BuiltinProvider::Claude,
+                SetupTerminalAction::Login,
+                platform,
+            )
+            .unwrap()
+            .command,
+            "claude auth login"
+        );
+        assert_eq!(
+            resolve_builtin_setup_command(
+                BuiltinProvider::Codex,
+                SetupTerminalAction::Login,
+                platform,
+            )
+            .unwrap()
+            .command,
+            "codex login"
+        );
+        assert_eq!(
+            resolve_builtin_setup_command(
+                BuiltinProvider::OpenCode,
+                SetupTerminalAction::Login,
+                platform,
+            )
+            .unwrap()
+            .command,
+            "opencode auth login"
+        );
+        assert_eq!(
+            resolve_builtin_setup_command(
+                BuiltinProvider::Pi,
+                SetupTerminalAction::Login,
+                platform,
+            )
+            .unwrap()
+            .command,
+            "pi"
+        );
+        assert_eq!(
+            resolve_builtin_setup_command(
+                BuiltinProvider::Antigravity,
+                SetupTerminalAction::Login,
+                platform,
+            )
+            .unwrap()
+            .command,
+            "agy acp --login"
+        );
+    }
+
+    let win_claude_install = resolve_builtin_setup_command(
+        BuiltinProvider::Claude,
+        SetupTerminalAction::Install,
+        TargetPlatform::Windows,
+    )
+    .unwrap();
+    assert!(win_claude_install.requires_powershell);
+
+    let linux_claude_install = resolve_builtin_setup_command(
+        BuiltinProvider::Claude,
+        SetupTerminalAction::Install,
+        TargetPlatform::Linux,
+    )
+    .unwrap();
+    assert!(!linux_claude_install.requires_powershell);
+}

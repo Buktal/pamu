@@ -15,7 +15,11 @@ import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
-import { useDialogStore, useLifecycleStore } from "@/state";
+import {
+  useDialogStore,
+  useLifecycleStore,
+  useSetupTerminalStore,
+} from "@/state";
 
 const AboutDialog = lazy(() =>
   import("./titlebar/AboutDialog").then((m) => ({ default: m.AboutDialog })),
@@ -75,6 +79,11 @@ const ThreadDeleteDialog = lazy(() =>
     default: m.ThreadDeleteDialog,
   })),
 );
+const SetupTerminalModalHost = lazy(() =>
+  import("@/features/terminal/SetupTerminalModal").then((m) => ({
+    default: m.SetupTerminalModalHost,
+  })),
+);
 
 export interface ShellDialogsHostProps {
   pendingBannerDelete: Thread | null;
@@ -120,6 +129,9 @@ export function ShellDialogsHost({
   const checkpointRestoreOpen = useCheckpointRestoreDialogStore(
     (state) => state.open,
   );
+  const setupTerminalOpen = useSetupTerminalStore(
+    (state) => state.request !== null,
+  );
 
   const handleConfirmBannerDelete = useCallback(
     async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
@@ -144,6 +156,7 @@ export function ShellDialogsHost({
       {managedWorktreesOpen && <ManagedWorktreesDialog />}
       {sessionImportOpen && <NativeSessionImportDialog />}
       {checkpointRestoreOpen && <CheckpointRestoreDialog />}
+      {setupTerminalOpen && <SetupTerminalModalHost />}
       {pendingBannerDelete !== null && (
         <ThreadDeleteDialog
           thread={pendingBannerDelete}

@@ -20,6 +20,8 @@ export interface ProviderLoginLineProps {
   label?: ReactNode;
   /** Optional right-aligned control or action buttons on the row. */
   action?: ReactNode;
+  /** Optional handler launching the host-resolved CLI login command in the setup terminal modal. */
+  onRunLogin?: () => void;
   /** Optional provider-specific sign-in details replacing the default login command. */
   children?: ReactNode;
 }
@@ -80,6 +82,7 @@ export function ProviderLoginLine({
   active,
   label,
   action,
+  onRunLogin,
   children,
 }: ProviderLoginLineProps) {
   const { t } = useTranslation();
@@ -120,6 +123,7 @@ export function ProviderLoginLine({
             command={loginCommand.command}
             testIdPrefix="provider-login"
             copyLabel={t(loginCommand.labelKey)}
+            onRun={onRunLogin}
           />
         </div>
       )}

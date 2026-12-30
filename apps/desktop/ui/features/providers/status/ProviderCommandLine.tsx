@@ -1,9 +1,9 @@
 /**
- * Compact copy-only shell command pill shared by CLI install/upgrade guidance
- * and terminal sign-in hints without cross-feature terminal jump controls.
+ * Compact shell command pill shared by CLI install/upgrade guidance and terminal sign-in hints,
+ * keeping the inline copy button visible and optionally exposing a Run in terminal trigger.
  */
 
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { useCopyFeedback } from "@/lib/clipboard";
@@ -12,13 +12,17 @@ export interface ProviderCommandLineProps {
   command: string;
   testIdPrefix: string;
   copyLabel?: string;
+  onRun?: () => void;
+  runLabel?: string;
 }
 
-// Renders a recessed monospace command pill with a single inline copy button.
+// Renders a recessed monospace command pill with an inline copy button and optional run trigger.
 export function ProviderCommandLine({
   command,
   testIdPrefix,
   copyLabel,
+  onRun,
+  runLabel,
 }: ProviderCommandLineProps) {
   const { t } = useTranslation();
   const [copied, copy] = useCopyFeedback();
@@ -32,6 +36,20 @@ export function ProviderCommandLine({
       >
         {command}
       </code>
+      {onRun && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          data-testid={`${testIdPrefix}-run`}
+          aria-label={runLabel ?? t("provider.runInTerminal")}
+          onClick={onRun}
+          className="shrink-0"
+        >
+          <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{runLabel ?? t("provider.runInTerminal")}</span>
+        </Button>
+      )}
       <Button
         type="button"
         variant="ghost"

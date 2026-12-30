@@ -72,6 +72,14 @@ export const terminalLocale = defineLocaleBundle({
       pathLinkHoverHint: "单击预览代码 · Alt+单击用外部编辑器打开",
       pathLinkHoverHintMac: "单击预览代码 · Option+单击用外部编辑器打开",
       escapeFocusHint: "按 Shift+Esc 退出终端焦点",
+      setupModalTitleInstall: "安装 {{provider}}",
+      setupModalTitleUpgrade: "升级 {{provider}}",
+      setupModalTitleLogin: "登录 {{provider}}",
+      setupModalDescription:
+        "在主目录的内置终端中运行官方命令，退出后自动重新检测就绪状态。",
+      setupModalCommandLabel: "官方命令",
+      setupModalRecheckingNotice: "命令已退出，正在自动重新检测就绪状态…",
+      setupModalRetry: "重试",
     },
   },
   "en-US": {
@@ -149,6 +157,15 @@ export const terminalLocale = defineLocaleBundle({
       pathLinkHoverHintMac:
         "Click to preview · Option+Click to open in external editor",
       escapeFocusHint: "Press Shift+Esc to leave terminal",
+      setupModalTitleInstall: "Install {{provider}}",
+      setupModalTitleUpgrade: "Upgrade {{provider}}",
+      setupModalTitleLogin: "Sign in to {{provider}}",
+      setupModalDescription:
+        "Running the official command in your home directory. Readiness rechecks automatically when it exits.",
+      setupModalCommandLabel: "Official command",
+      setupModalRecheckingNotice:
+        "Command exited. Rechecking provider readiness automatically…",
+      setupModalRetry: "Retry",
     },
   },
 });

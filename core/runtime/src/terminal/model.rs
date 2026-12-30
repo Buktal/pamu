@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::host_contracts::BuiltinProvider;
+
 /// Maximum simultaneously active (`starting` or `running`) PTY processes across all workspaces.
 /// Exited tabs do not count toward this active concurrency cap.
 /// Generated into the `constants.ts` contract consumed by the frontend.
@@ -162,6 +164,30 @@ pub struct CreateTerminalInput {
     pub cwd: Option<String>,
     #[serde(default)]
     pub shell: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub cols: Option<u16>,
+    #[serde(default)]
+    pub rows: Option<u16>,
+}
+
+/// Supported host-resolved setup actions executed inside a workspace-free provider setup PTY.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum SetupTerminalAction {
+    Install,
+    Upgrade,
+    Login,
+}
+
+/// Request payload for spawning a workspace-free setup terminal session in the user home directory.
+/// The host resolves the official CLI command from `(provider, action)` and rejects arbitrary commands.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSetupTerminalInput {
+    pub provider: BuiltinProvider,
+    pub action: SetupTerminalAction,
     #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]

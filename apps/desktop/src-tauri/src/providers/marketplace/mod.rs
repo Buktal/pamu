@@ -10,5 +10,7 @@ pub(crate) mod terminal_auth;
 mod tests;
 mod version;
 
-pub(crate) use guidance::allowlisted_provider_docs_url;
+pub(crate) use guidance::{
+    TargetPlatform, allowlisted_provider_docs_url, resolve_builtin_setup_command,
+};
 pub use service::MarketplaceManager;

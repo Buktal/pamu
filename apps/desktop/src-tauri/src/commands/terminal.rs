@@ -4,7 +4,10 @@
 use pamu_agent_runtime::{
     CommandFailureCode, TerminalManager, TerminalSubscription,
     diagnostics::stage,
-    terminal::{CreateTerminalInput, TerminalSessionInfo, TerminalSnapshot, TerminalStreamEvent},
+    terminal::{
+        CreateSetupTerminalInput, CreateTerminalInput, TerminalSessionInfo, TerminalSnapshot,
+        TerminalStreamEvent,
+    },
 };
 use tauri::{State, ipc::Channel};
 use tokio::sync::oneshot;
@@ -15,6 +18,7 @@ use super::{HostCommandError, HostResult, MainWindow};
 use crate::{
     host::DesktopHost,
     lifecycle::subscriptions::{TerminalSubscriptionMeta, TerminalSubscriptions},
+    providers::marketplace::{TargetPlatform, resolve_builtin_setup_command},
 };
 
 /// Creates and spawns a new interactive terminal session within a registered local workspace.
@@ -31,6 +35,60 @@ pub async fn agent_terminal_create(
         .create(input, configured_shell)
         .await
         .map_err(HostCommandError::from)
+}
+
+/// Spawns a workspace-free setup PTY in the user home directory executing a host-resolved official
+/// install, upgrade, or login command for a built-in provider (never accepting arbitrary shell strings).
+#[tauri::command]
+pub async fn agent_terminal_create_setup(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    input: CreateSetupTerminalInput,
+) -> HostResult<TerminalSessionInfo> {
+    let resolved =
+        resolve_builtin_setup_command(input.provider, input.action, TargetPlatform::current())
+            .map_err(|detail| {
+                HostCommandError::host_with_detail(
+                    CommandFailureCode::TerminalSpawnFailed,
+                    stage::PROVIDER,
+                    "Failed to resolve official setup command",
+                    detail,
+                )
+            })?;
+    let services = host.require_services()?;
+    let configured_shell = resolve_setup_shell(
+        services.settings.current().terminal_shell,
+        resolved.requires_powershell,
+    );
+    services
+        .terminals
+        .create_setup_session(
+            &resolved.command,
+            input.label,
+            input.cols,
+            input.rows,
+            configured_shell,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Drops a `cmd.exe` override on Windows when an official installer requires PowerShell (`irm | iex`).
+fn resolve_setup_shell(
+    configured_shell: Option<String>,
+    requires_powershell: bool,
+) -> Option<String> {
+    if !requires_powershell || !cfg!(windows) {
+        return configured_shell;
+    }
+    configured_shell.filter(|shell| {
+        let lower = std::path::Path::new(shell)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(shell)
+            .to_ascii_lowercase();
+        lower != "cmd" && lower != "cmd.exe"
+    })
 }
 
 /// Lists all open terminal sessions (optionally filtered to a single workspace and/or worktree).
