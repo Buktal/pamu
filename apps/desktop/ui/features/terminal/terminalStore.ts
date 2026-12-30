@@ -94,6 +94,11 @@ export interface TerminalStoreState {
     target: TerminalExecutionRootRef,
     options?: { label?: string },
   ) => Promise<TerminalSessionInfo | null>;
+  adoptSession: (
+    target: TerminalExecutionRootRef,
+    session: TerminalSessionInfo,
+    options?: { openDrawer?: boolean },
+  ) => void;
   splitPane: (
     target: TerminalExecutionRootRef,
     orientation: TerminalSplitOrientation,
@@ -316,6 +321,7 @@ function buildSessionLifecycleActions(
 ): Pick<
   TerminalStoreState,
   | "createTab"
+  | "adoptSession"
   | "splitPane"
   | "unsplitPanes"
   | "selectTab"
@@ -325,11 +331,20 @@ function buildSessionLifecycleActions(
   | "clearSession"
   | "reportWriteError"
 > {
-  const { get, updateRoot, setErrorNotice } = ctx;
+  const { get, set, updateRoot, setErrorNotice } = ctx;
   return {
     // Spawns a new stable-labeled terminal tab in `target` and surfaces structured error/retry feedback on failure.
     createTab: (target, options) =>
       spawnTerminalSession(ctx, target, { label: options?.label }),
+
+    // Registers an already-spawned backend terminal session (e.g. Setup PTY) as the active tab for `target`.
+    adoptSession: (target, session, options) => {
+      ctx.bumpSyncGen(target.rootKey);
+      updateRoot(target.rootKey, (slice) => applyCreatedTab(slice, session));
+      if (options?.openDrawer !== false) {
+        set({ commandTargetRoot: target, drawerOpen: true });
+      }
+    },
 
     // Spawns a new PTY within existing root/global quotas and displays it in a horizontal or vertical split pane.
     splitPane: (target, orientation) =>

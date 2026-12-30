@@ -382,6 +382,10 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 0,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
     };
 
     installTestTransports({

@@ -147,7 +147,7 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
     }
   });
 
-  test("persists toggled autoDownloadAndInstallUpdates and defaults to false", async () => {
+  test("persists toggled autoDownloadUpdates and defaults to false", async () => {
     let persisted: DesktopSettings = DEFAULT_DESKTOP_SETTINGS;
     installTestTransports({
       shell: {
@@ -159,18 +159,14 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
       },
     });
 
-    expect(
-      useSettingsStore.getState().settings.autoDownloadAndInstallUpdates,
-    ).toBe(false);
-    expect(
-      await useSettingsStore.getState().setAutoDownloadAndInstallUpdates(true),
-    ).toBe(true);
-    expect(
-      useSettingsStore.getState().settings.autoDownloadAndInstallUpdates,
-    ).toBe(true);
-    expect((await getDesktopSettings()).autoDownloadAndInstallUpdates).toBe(
+    expect(useSettingsStore.getState().settings.autoDownloadUpdates).toBe(
+      false,
+    );
+    expect(await useSettingsStore.getState().setAutoDownloadUpdates(true)).toBe(
       true,
     );
+    expect(useSettingsStore.getState().settings.autoDownloadUpdates).toBe(true);
+    expect((await getDesktopSettings()).autoDownloadUpdates).toBe(true);
   });
 });
 
@@ -188,12 +184,12 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
       createElement(AboutSettingsSectionView, {
         hostInfo: makeHostInfo(),
         autoCheckUpdates: true,
-        autoDownloadAndInstallUpdates: false,
+        autoDownloadUpdates: false,
         updateState: makeUpdateState({ status: "up-to-date" }),
         actionPending: false,
         desktopHost: true,
         onToggleAutoCheckUpdates: noopBool,
-        onToggleAutoDownloadAndInstallUpdates: noopBool,
+        onToggleAutoDownloadUpdates: noopBool,
         onCheckForUpdates: noop,
         onOpenUpdateDialog: noop,
         onOpenExternalUrl: noopUrl,
@@ -247,7 +243,7 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
     const checkingHtml = await renderAboutView("en-US", {
       hostInfo: makeHostInfo({ platform: "macos" }),
       autoCheckUpdates: false,
-      autoDownloadAndInstallUpdates: true,
+      autoDownloadUpdates: true,
       updateState: makeUpdateState({
         status: "checking",
         packagingKind: "dmg",
@@ -263,7 +259,7 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
 
     const availableHtml = await renderAboutView("zh-CN", {
       hostInfo: makeHostInfo({ platform: "linux" }),
-      autoDownloadAndInstallUpdates: true,
+      autoDownloadUpdates: true,
       updateState: makeUpdateState({
         status: "available",
         availableVersion: "0.2.0",

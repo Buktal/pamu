@@ -1,5 +1,5 @@
 /**
- * Compact window-zoom dropdown (`80%–150%`) and inline shortcut hints for Settings -> Appearance.
+ * Compact window-zoom dropdown (`50%–250%`) and inline shortcut hints for Settings -> Appearance.
  * Aligned to the right-hand `w-28` typography column with a ghost Reset action when modified.
  */
 
@@ -14,7 +14,9 @@ import {
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 
-const BASE_ZOOM_PRESETS = [80, 90, 100, 110, 120, 130, 140, 150] as const;
+const BASE_ZOOM_PRESETS = [
+  50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 225, 250,
+] as const;
 const ZOOM_SHORTCUT_SPECS = [
   getShortcutSpec("zoom-out"),
   getShortcutSpec("zoom-in"),

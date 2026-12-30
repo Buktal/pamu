@@ -34,7 +34,7 @@ export function DesktopHostRequiredNotice() {
               {t("desktopHost.devHint")}
             </span>
             <code className="font-mono text-sm text-foreground">
-              bun run tauri dev
+              mise run tauri:dev
             </code>
           </div>
         )}

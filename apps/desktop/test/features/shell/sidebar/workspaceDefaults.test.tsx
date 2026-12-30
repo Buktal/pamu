@@ -269,7 +269,7 @@ describe("Sticky workspace execution presets and sidebar UI", () => {
     const failure: CommandFailureEnvelope = {
       code: "database_error",
       errorId: "err-preset-rb-1",
-      message: "write failed",
+      detail: "write failed",
     };
 
     installTestTransports({

@@ -126,6 +126,10 @@ function makeSnapshot(
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
   };
 }
 
@@ -685,5 +689,60 @@ describe("startThreadActivityCoordinator", () => {
         "side-closed-1",
       ),
     ).toBe("idle");
+  });
+
+  test("tracks pending side-chat approvals and notifies when window is unfocused", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    let attentionCount = 0;
+    windowFocused = false;
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => {
+          attentionCount += 1;
+          return true;
+        },
+      },
+    });
+
+    useNavigationStore.getState().selectThread("parent-1", "ws-1");
+    disposeCoordinator = startThreadActivityCoordinator({
+      onBackgroundThreadSettled: () => {},
+    });
+    await Promise.resolve();
+
+    activityChannel.emit(
+      makeActivityEvent("side-approval-1", {
+        workspaceId: "ws-1",
+        sideChatParentThreadId: "parent-1",
+        status: "running",
+        hasPendingInteraction: true,
+      }),
+    );
+    await Promise.resolve();
+
+    expect(
+      useThreadActivityStore.getState().pendingSideChatApprovalByThreadId[
+        "side-approval-1"
+      ],
+    ).toBe(true);
+    expect(attentionCount).toBe(1);
+
+    activityChannel.emit(
+      makeActivityEvent("side-approval-1", {
+        workspaceId: "ws-1",
+        sideChatParentThreadId: "parent-1",
+        status: "running",
+        hasPendingInteraction: false,
+      }),
+    );
+    expect(
+      useThreadActivityStore.getState().pendingSideChatApprovalByThreadId[
+        "side-approval-1"
+      ],
+    ).toBeUndefined();
   });
 });

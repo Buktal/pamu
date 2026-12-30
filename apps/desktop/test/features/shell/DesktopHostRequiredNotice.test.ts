@@ -31,7 +31,7 @@ afterEach(async () => {
 });
 
 describe("DesktopHostRequiredNotice", () => {
-  test("renders clear zh-CN and en-US desktop-only notices with bun run tauri dev guidance and zero IPC", async () => {
+  test("renders clear zh-CN and en-US desktop-only notices with mise run tauri:dev guidance and zero IPC", async () => {
     // Fail loudly if rendering the notice attempts any AgentTransport or ShellTransport IPC call.
     installTestTransports({ agent: {}, shell: {} });
 
@@ -40,9 +40,9 @@ describe("DesktopHostRequiredNotice", () => {
     expect(zhHtml).toContain("Pamu");
     expect(zhHtml).toContain("请在 Pamu 桌面应用中运行");
     if (import.meta.env.DEV) {
-      expect(zhHtml).toContain("bun run tauri dev");
+      expect(zhHtml).toContain("mise run tauri:dev");
     } else {
-      expect(zhHtml).not.toContain("bun run tauri dev");
+      expect(zhHtml).not.toContain("mise run tauri:dev");
     }
 
     const enHtml = await renderNotice("en-US");
@@ -50,9 +50,9 @@ describe("DesktopHostRequiredNotice", () => {
     expect(enHtml).toContain("Pamu");
     expect(enHtml).toContain("Desktop app required");
     if (import.meta.env.DEV) {
-      expect(enHtml).toContain("bun run tauri dev");
+      expect(enHtml).toContain("mise run tauri:dev");
     } else {
-      expect(enHtml).not.toContain("bun run tauri dev");
+      expect(enHtml).not.toContain("mise run tauri:dev");
     }
   });
 });

@@ -363,6 +363,7 @@ describe("ExecutionRoot integrated terminal isolation", () => {
             worktreePath: "/wt/a/clean",
             branchPreserved: "pamu/a",
             deletedBranch: null,
+            branchRetentionReason: null,
             failureCode: null,
             errorMessage: null,
             blockers: [],

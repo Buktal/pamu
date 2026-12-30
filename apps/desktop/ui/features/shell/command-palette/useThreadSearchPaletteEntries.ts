@@ -69,10 +69,10 @@ function buildPaletteHandlers(params: {
       closeAndRun(() => useNavigationStore.getState().startNewThread()),
     onOpenSchedules: () =>
       closeAndRun(() => useNavigationStore.getState().openSchedules()),
-    onToggleSidebar:
-      activeView === "settings"
-        ? undefined
-        : () => closeAndRun(() => useLayoutStore.getState().toggleSidebar()),
+    onToggleSidebar: () =>
+      closeAndRun(() => {
+        useLayoutStore.getState().toggleSidebarForView(activeView);
+      }),
     onToggleSidePane: () =>
       closeAndRun(() => useLayoutStore.getState().toggleSidePane()),
     onOpenFilesPane: () =>

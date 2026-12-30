@@ -433,6 +433,8 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       shell: {
         subscribeExitPrompt: promptChannel.subscribe,
         subscribeExitSettling: settlingChannel.subscribe,
+        ackExitPrompt: async () => {},
+        ackDraftsFlushed: async () => {},
       },
     });
 
@@ -638,29 +640,34 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
             makeReadyAttachment("att-edit", "staged-edit-1"),
           ]);
 
-        // Seed queued follow-ups with staged attachments AND an active edit session with originalAttachments.
-        useFollowupQueueStore.getState().enqueue(threadId, "queued msg 1", [], {
-          attachments: [makeReadyAttachment("att-q1", "staged-queued-1")],
-        });
-        useFollowupQueueStore.getState().enqueue(threadId, "queued msg 2", [], {
-          attachments: [makeReadyAttachment("att-q2", "staged-queued-2")],
-        });
-        const firstId =
-          useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id ??
-          "";
-        useFollowupQueueStore.getState().startEditing(threadId, firstId);
-        useFollowupQueueStore.setState((prev) => ({
-          editingByThread: {
-            ...prev.editingByThread,
-            [threadId]: {
-              ...prev.editingByThread[threadId],
-              originalAttachments: [
-                makeReadyAttachment("att-orig", "staged-orig-1"),
-                makeReadyAttachment("att-edit-dup", "staged-edit-1"),
-              ],
+        // Seed an active edit session with one already-claimed attachment and one newly staged attachment.
+        useFollowupQueueStore.getState().startEditing(threadId, {
+          id: "fq-1",
+          prompt: "queued msg 1",
+          richPromptJson: null,
+          references: [],
+          skills: [],
+          attachments: [
+            {
+              id: "claimed-orig-1",
+              fileName: "orig.txt",
+              mimeType: "text/plain",
+              sizeBytes: 12,
+              source: "picker",
+              delivery: "path_reference",
+              claimedPath: "/claimed/orig.txt",
+              thumbnailDataUrl: null,
             },
-          },
-        }));
+          ],
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        useComposerAttachmentStore
+          .getState()
+          .replaceScopeItems(editScope, [
+            makeReadyAttachment("att-edit", "staged-edit-1"),
+            makeReadyAttachment("claimed:claimed-orig-1", "claimed-orig-1"),
+          ]);
 
         // Seed pending provider switch draft.
         useProviderSwitchStore.setState({
@@ -691,9 +698,6 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
         await Promise.resolve();
 
         expect(
-          useFollowupQueueStore.getState().queuesByThread[threadId],
-        ).toBeUndefined();
-        expect(
           useFollowupQueueStore.getState().editingByThread[threadId],
         ).toBeUndefined();
         expect(
@@ -708,9 +712,6 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
         expect([...cancelledIds].sort()).toEqual([
           "staged-edit-1",
           "staged-main-1",
-          "staged-orig-1",
-          "staged-queued-1",
-          "staged-queued-2",
         ]);
       } finally {
         dispose();
@@ -784,6 +785,10 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
           olderCursor: null,
           hasMoreHistory: false,
           totalTurnCount: 0,
+          compactionStarting: false,
+          queuedFollowups: [],
+          followupPauseReason: null,
+          pendingImmediateFollowupId: null,
         },
       });
       emit({
@@ -837,6 +842,10 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
             olderCursor: null,
             hasMoreHistory: false,
             totalTurnCount: 0,
+            compactionStarting: false,
+            queuedFollowups: [],
+            followupPauseReason: null,
+            pendingImmediateFollowupId: null,
           };
         },
       },
@@ -873,6 +882,10 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
           olderCursor: null,
           hasMoreHistory: false,
           totalTurnCount: 0,
+          compactionStarting: false,
+          queuedFollowups: [],
+          followupPauseReason: null,
+          pendingImmediateFollowupId: null,
         },
       });
       await threadProjectionStore.getState().activateThread("t-active-1");

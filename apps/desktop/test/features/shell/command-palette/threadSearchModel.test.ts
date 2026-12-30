@@ -311,6 +311,10 @@ describe("cross-page search jump coordination", () => {
       olderCursor: "v1:250:turn-250",
       hasMoreHistory: true,
       totalTurnCount: 250,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
     };
     const anchorPage: ThreadHistoryPage = {
       threadId: thread.id,

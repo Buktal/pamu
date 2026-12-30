@@ -61,13 +61,19 @@ export const settingsLocale = defineLocaleBundle({
           modeDirect: "不使用",
           modeCustom: "自定义",
           urlLabel: "代理地址",
-          urlPlaceholder: "http://127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+          urlPlaceholder: "127.0.0.1:7890 或 socks5://127.0.0.1:1080",
           noProxyLabel: "不使用代理的地址（可选）",
           noProxyPlaceholder: "localhost,127.0.0.1,::1",
+          usernameLabel: "用户名（可选）",
+          usernamePlaceholder: "代理用户名",
+          passwordLabel: "密码（可选）",
+          passwordPlaceholder: "留空不修改",
+          passwordSavedPlaceholder: "已安全保存密码（输入以替换）",
+          clearPasswordAction: "清除密码",
           saveAction: "保存",
           savedNotice: "已保存并生效。",
           errorInvalidUrl:
-            "代理地址需以 http://、https://、socks5:// 或 socks5h:// 开头。",
+            "请输入有效的代理地址（如 127.0.0.1:7890、http://、https:// 或 socks5://），勿在地址中嵌入账号密码。",
         },
         closeToTray: {
           label: "关闭时最小化到托盘",
@@ -88,7 +94,7 @@ export const settingsLocale = defineLocaleBundle({
       themeDark: "深色",
       uiFontSizeLabel: "界面字号",
       uiFontSizeHint:
-        "调整界面文字大小，图标与布局尺寸不受影响（12–20px，默认 14px）。",
+        "调整界面文字大小，图标与布局尺寸不受影响（10–36px，默认 14px）。",
       codeFontSizeLabel: "代码字号",
       codeFontSizeHint:
         "调整代码块、差异视图与内置终端的默认字号（默认 13px）。",
@@ -140,9 +146,9 @@ export const settingsLocale = defineLocaleBundle({
       autoCheckUpdatesLabel: "自动检查更新",
       autoCheckUpdatesHint:
         "定期检查新版本并在有可用更新时提示，不自动下载或安装。",
-      autoDownloadUpdatesLabel: "自动下载并安装",
+      autoDownloadUpdatesLabel: "自动下载更新",
       autoDownloadUpdatesHint:
-        "发现新版本后后台下载，空闲时自动安装，运行任务期间等待确认。",
+        "发现新版本后在后台静默下载并完成验签，不会自动安装或重启，需要时由你手动确认安装。",
       diagnosticBundleLabel: "诊断包",
       diagnosticBundleDescription:
         "离线导出脱敏后的运行日志、环境信息与配置摘要，不含对话记录、凭据与源码。",
@@ -157,6 +163,8 @@ export const settingsLocale = defineLocaleBundle({
       autoArchiveLabel: "自动归档旧对话",
       autoArchiveDescription: "定时将超过保留时长且空闲未置顶的对话自动归档。",
       retentionLabel: "归档保留时长",
+      customRetentionLabel: "自定义自动归档保留天数",
+      customRetentionPlaceholder: "自定义",
       retentionDescription:
         "对话超过该时长未更新后进入自动归档候选，关闭时也可预设。",
       retentionOptionDays: "{{count}} 天后归档",
@@ -257,13 +265,19 @@ export const settingsLocale = defineLocaleBundle({
           modeDirect: "Off",
           modeCustom: "Custom",
           urlLabel: "Proxy URL",
-          urlPlaceholder: "http://127.0.0.1:7890 or socks5://127.0.0.1:1080",
+          urlPlaceholder: "127.0.0.1:7890 or socks5://127.0.0.1:1080",
           noProxyLabel: "Bypass list (optional)",
           noProxyPlaceholder: "localhost,127.0.0.1,::1",
+          usernameLabel: "Username (optional)",
+          usernamePlaceholder: "Proxy username",
+          passwordLabel: "Password (optional)",
+          passwordPlaceholder: "Leave empty to keep unchanged",
+          passwordSavedPlaceholder: "Password saved (enter to replace)",
+          clearPasswordAction: "Clear password",
           saveAction: "Save",
           savedNotice: "Saved and applied.",
           errorInvalidUrl:
-            "Proxy URL must start with http://, https://, socks5://, or socks5h://.",
+            "Enter a valid proxy address (e.g. 127.0.0.1:7890, http://, https://, or socks5://) without embedded credentials.",
         },
         closeToTray: {
           label: "Minimize to tray on close",
@@ -284,7 +298,7 @@ export const settingsLocale = defineLocaleBundle({
       themeDark: "Dark",
       uiFontSizeLabel: "UI font size",
       uiFontSizeHint:
-        "Adjust interface text size without affecting icons or layout (12–20px, default 14px).",
+        "Adjust interface text size without affecting icons or layout (10–36px, default 14px).",
       codeFontSizeLabel: "Code font size",
       codeFontSizeHint:
         "Adjust default font size for code blocks, diffs, and terminals (default 13px).",
@@ -336,9 +350,9 @@ export const settingsLocale = defineLocaleBundle({
       autoCheckUpdatesLabel: "Automatic update checks",
       autoCheckUpdatesHint:
         "Check periodically and notify when an update is available without downloading automatically.",
-      autoDownloadUpdatesLabel: "Automatic download & install",
+      autoDownloadUpdatesLabel: "Automatic update downloads",
       autoDownloadUpdatesHint:
-        "Download updates in the background and install when idle, or prompt while tasks are running.",
+        "Download and verify updates silently in the background without automatically installing or restarting.",
       diagnosticBundleLabel: "Diagnostic bundle",
       diagnosticBundleDescription:
         "Export an offline redacted archive of logs and settings without chats, credentials, or code.",
@@ -354,6 +368,8 @@ export const settingsLocale = defineLocaleBundle({
       autoArchiveDescription:
         "Periodically archive idle, unpinned chats older than the retention period.",
       retentionLabel: "Retention period",
+      customRetentionLabel: "Custom auto-archive retention days",
+      customRetentionPlaceholder: "Custom",
       retentionDescription:
         "Chats inactive beyond this period become eligible; you can set it while off.",
       retentionOptionDays: "After {{count}} days",
