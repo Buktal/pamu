@@ -156,3 +156,201 @@ describe("native mise --affected routing", () => {
     expect(committed.size).toBe(0);
   }, 45_000);
 });
+
+interface CiWorkflowStep {
+  id?: string;
+  run?: string;
+}
+
+interface CiWorkflow {
+  jobs?: Record<string, { steps?: CiWorkflowStep[] }>;
+}
+
+// Extracts the bash script for the `plan` step from `.github/workflows/ci.yml`.
+function loadCiPlanScript(): string {
+  const raw = fs.readFileSync(
+    path.join(REPO_ROOT, ".github", "workflows", "ci.yml"),
+    "utf8",
+  );
+  const parsed = Bun.YAML.parse(raw) as CiWorkflow;
+  const planStep = parsed.jobs?.changes?.steps?.find(
+    (step) => step.id === "plan",
+  );
+  if (!planStep?.run) {
+    throw new Error("Missing steps.plan.run in .github/workflows/ci.yml");
+  }
+  return planStep.run;
+}
+
+// Runs git inside a temporary fixture repo and returns trimmed stdout.
+function runGitIn(root: string, args: string[]): string {
+  const proc = Bun.spawnSync(["git", ...args], {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (proc.exitCode !== 0) {
+    throw new Error(
+      `git ${args.join(" ")} failed: ${new TextDecoder().decode(proc.stderr)}`,
+    );
+  }
+  return new TextDecoder().decode(proc.stdout).trim();
+}
+
+// Executes the real `ci.yml` routing step against a fixture repo and parses `$GITHUB_OUTPUT`.
+function runCiPlan(
+  root: string,
+  options: {
+    baseSha: string;
+    eventName: "pull_request" | "push";
+    prHasRunMacos?: boolean;
+  },
+): Record<string, string> {
+  const outputFile = path.join(root, ".github-output");
+  fs.writeFileSync(outputFile, "", "utf8");
+  const env = buildIsolatedFixtureEnv(root);
+  env.GITHUB_OUTPUT = outputFile;
+  env.EVENT_NAME = options.eventName;
+  env.TARGET_REF =
+    options.eventName === "push" ? "refs/heads/main" : "refs/pull/1/merge";
+  env.BASE_SHA = options.baseSha;
+  env.PR_HAS_RUN_MACOS = options.prHasRunMacos ? "true" : "false";
+
+  const proc = Bun.spawnSync(["bash", "-c", loadCiPlanScript()], {
+    cwd: root,
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (proc.exitCode !== 0) {
+    throw new Error(
+      `ci.yml plan step failed (exit ${proc.exitCode}): ${new TextDecoder().decode(proc.stderr)}`,
+    );
+  }
+  const outputs: Record<string, string> = {};
+  for (const line of fs.readFileSync(outputFile, "utf8").split("\n")) {
+    const idx = line.indexOf("=");
+    if (idx > 0) outputs[line.slice(0, idx)] = line.slice(idx + 1);
+  }
+  return outputs;
+}
+
+// Extracts platform names from the JSON `platform_matrix` CI output.
+function parseMatrixPlatforms(outputs: Record<string, string>): string[] {
+  const parsed = JSON.parse(outputs.platform_matrix ?? "[]") as Array<{
+    platform: string;
+  }>;
+  return parsed.map((entry) => entry.platform);
+}
+
+describe("ci.yml macOS cfg diff auto-routing", () => {
+  test("auto-enables macos-arm64 on pull_request when changed Rust files contain target_os = macos", () => {
+    const cases: Array<{ relPath: string; initial: string; updated: string }> =
+      [
+        {
+          relPath: "core/runtime/src/git/watcher.rs",
+          initial: '#[cfg(target_os = "macos")]\nfn strip() {}\n',
+          updated: '#[cfg(target_os = "macos")]\nfn strip() { let _ = 1; }\n',
+        },
+        {
+          relPath: "core/runtime/src/worktrees/creation.rs",
+          initial: '#[cfg(target_os = "macos")]\nfn clone_dir() {}\n',
+          updated:
+            '#[cfg(target_os = "macos")]\nfn clone_dir() {}\nfn helper() {}\n',
+        },
+        {
+          relPath: "core/runtime/src/host_contracts/shell.rs",
+          initial: 'fn shell() { let _ = cfg!(target_os = "macos"); }\n',
+          updated: 'fn shell() { let _ = cfg!(target_os = "macos"); }\n// ok\n',
+        },
+        {
+          relPath: "core/runtime/src/marketplace/validate.rs",
+          initial:
+            '#[cfg(all(\n    target_os = "macos",\n    target_arch = "aarch64",\n))]\nfn arch() {}\n',
+          updated:
+            '#[cfg(all(\n    target_os = "macos",\n    target_arch = "aarch64",\n))]\nfn arch() { let _ = 2; }\n',
+        },
+        {
+          relPath: "apps/desktop/src-tauri/src/lifecycle/window/macos_menu.rs",
+          initial: '#[cfg(target_os = "macos")]\nfn menu() {}\n',
+          updated: '#[cfg(target_os = "macos")]\nfn menu() { let _ = 3; }\n',
+        },
+      ];
+
+    for (const tc of cases) {
+      const root = createGitFixture();
+      writeFixture(root, tc.relPath, tc.initial);
+      runGitIn(root, ["add", "-A"]);
+      runGitIn(root, ["commit", "-qm", "seed"]);
+      const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
+
+      writeFixture(root, tc.relPath, tc.updated);
+      runGitIn(root, ["add", "-A"]);
+      runGitIn(root, ["commit", "-qm", "edit"]);
+
+      const outputs = runCiPlan(root, { baseSha, eventName: "pull_request" });
+      expect(outputs.rust_platform).toBe("true");
+      expect(parseMatrixPlatforms(outputs)).toContain("macos-arm64");
+    }
+  }, 60_000);
+
+  test("auto-enables macos-arm64 when a pull_request removes target_os = macos lines", () => {
+    const root = createGitFixture();
+    writeFixture(
+      root,
+      "core/runtime/src/host_contracts/shell.rs",
+      '#[cfg(target_os = "macos")]\nfn mac_only() {}\n',
+    );
+    runGitIn(root, ["add", "-A"]);
+    runGitIn(root, ["commit", "-qm", "seed"]);
+    const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
+
+    writeFixture(
+      root,
+      "core/runtime/src/host_contracts/shell.rs",
+      "fn cross_platform() {}\n",
+    );
+    runGitIn(root, ["add", "-A"]);
+    runGitIn(root, ["commit", "-qm", "remove macos cfg"]);
+
+    const outputs = runCiPlan(root, { baseSha, eventName: "pull_request" });
+    expect(outputs.rust_platform).toBe("true");
+    expect(parseMatrixPlatforms(outputs)).toEqual(["macos-arm64"]);
+  }, 45_000);
+
+  test("skips macos-arm64 for non-macOS Rust PRs unless run-macos label or push event applies", () => {
+    const root = createGitFixture();
+    writeFixture(root, "core/runtime/src/git/plain.rs", "fn a() {}\n");
+    runGitIn(root, ["add", "-A"]);
+    runGitIn(root, ["commit", "-qm", "seed"]);
+    const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
+
+    writeFixture(
+      root,
+      "core/runtime/src/git/plain.rs",
+      "fn a() { let _ = 1; }\n",
+    );
+    runGitIn(root, ["add", "-A"]);
+    runGitIn(root, ["commit", "-qm", "edit plain"]);
+
+    const prNoLabel = runCiPlan(root, { baseSha, eventName: "pull_request" });
+    expect(prNoLabel.rust_platform).toBe("true");
+    expect(parseMatrixPlatforms(prNoLabel)).toEqual(["windows-x64"]);
+
+    const prLabeled = runCiPlan(root, {
+      baseSha,
+      eventName: "pull_request",
+      prHasRunMacos: true,
+    });
+    expect(parseMatrixPlatforms(prLabeled)).toEqual([
+      "windows-x64",
+      "macos-arm64",
+    ]);
+
+    const mainPush = runCiPlan(root, { baseSha, eventName: "push" });
+    expect(parseMatrixPlatforms(mainPush)).toEqual([
+      "windows-x64",
+      "macos-arm64",
+    ]);
+  }, 45_000);
+});

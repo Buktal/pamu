@@ -98,6 +98,16 @@ jobs:
           echo "Affected tasks ($BASE_SHA..HEAD):"
           echo "${affected:-<none>}"
           has_any() { grep -Eq "^($1)$" <<< "$affected"; }
+          has_macos_rust_diff() {
+            local file
+            local macos_cfg_re='target_os[[:space:]]*=[[:space:]]*"macos"'
+            while IFS= read -r -d '' file; do
+              if [[ -f "$file" ]] && grep -Eq "$macos_cfg_re" "$file"; then
+                return 0
+              fi
+            done < <(git diff --name-only -z "$BASE_SHA" HEAD -- '*.rs')
+            [[ -n "$(git diff --name-only -G "$macos_cfg_re" "$BASE_SHA" HEAD -- '*.rs')" ]]
+          }
           automation="false"; desktop_build="false"; frontend="false"; rust_ci="false"; contracts_only="false"; rust_windows="false"; rust_macos="false"; packaging="false"
           has_any 'actionlint|zizmor|shellcheck|pwsh-lint' && automation="true"
           has_any 'build:desktop' && desktop_build="true"
@@ -108,6 +118,9 @@ jobs:
           if [[ "$EVENT_NAME" != "pull_request" ]] && has_any 'ci:rust-platform'; then
             rust_macos="true"
           elif [[ "$PR_HAS_RUN_MACOS" == "true" ]] && { has_any 'ci:rust-platform' || [[ "$rust_ci" == "true" ]]; }; then
+            rust_macos="true"
+          elif [[ "$EVENT_NAME" == "pull_request" ]] && { has_any 'ci:rust-platform' || [[ "$rust_ci" == "true" ]]; } && has_macos_rust_diff; then
+            echo "Auto-enabled macos-arm64 CI: PR diff touches macOS target_os Rust code."
             rust_macos="true"
           fi
           [[ "$EVENT_NAME" == "push" && "$TARGET_REF" == "refs/heads/main" ]] && has_any 'ci:packaging' && packaging="true"
