@@ -3,8 +3,13 @@
  * Composes timeline virtualization, Mod+F search, banners, interaction dock, execution plan capsule, and composer.
  */
 
-import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
-import { type ReactNode, useMemo, useRef } from "react";
+import type {
+  ProviderCapabilities,
+  Thread,
+  TurnStatus,
+  Workspace,
+} from "@pamu/contracts";
+import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -129,14 +134,32 @@ function ThreadStageContent({
 }) {
   const { t } = useTranslation();
   const { projectedThread, turns } = summary;
+  const isGitRepo = workspace?.isGitRepo ?? false;
   const markdownWorkspaceCtx = useMemo(
     () =>
       buildThreadMarkdownWorkspaceContext(
-        summary,
-        workspace?.isGitRepo ?? false,
+        summary.threadWorkspaceId,
+        summary.threadWorktreePath,
+        summary.resolvedExecutionPath,
+        isGitRepo,
       ),
-    [summary, workspace?.isGitRepo],
+    [
+      isGitRepo,
+      summary.resolvedExecutionPath,
+      summary.threadWorkspaceId,
+      summary.threadWorktreePath,
+    ],
   );
+  const { handleRetryTurn, handleCancelCompaction } = actions;
+  const onRetryTurn = useCallback(
+    (turnId: string, prompt: string) => {
+      void handleRetryTurn(turnId, prompt);
+    },
+    [handleRetryTurn],
+  );
+  const onCancelCompaction = useCallback(() => {
+    void handleCancelCompaction();
+  }, [handleCancelCompaction]);
 
   return (
     <MarkdownWorkspaceContext.Provider value={markdownWorkspaceCtx}>
@@ -204,9 +227,7 @@ function ThreadStageContent({
             rows={rows}
             isStreaming={actions.activity.activeTurnRunning}
             retryDisabled={actions.activity.retryDisabled}
-            onRetryTurn={(turnId, prompt) =>
-              void actions.handleRetryTurn(turnId, prompt)
-            }
+            onRetryTurn={onRetryTurn}
             latestTurnId={latestTurnId}
             latestTurnFailureRecovery={latestTurnFailureRecovery}
             searchQuery={search.searchOpen ? search.searchQuery : ""}
@@ -228,7 +249,7 @@ function ThreadStageContent({
             onJumpToLatestHistory={projectionActions.jumpToLatestHistory}
             checkpointRestoreContext={checkpointRestoreContext}
             cancellingCompaction={actions.isCancellingCompaction}
-            onCancelCompaction={() => void actions.handleCancelCompaction()}
+            onCancelCompaction={onCancelCompaction}
             subagentControls={actions.subagentControls}
             forkContext={forkContext}
             executionPath={summary.resolvedExecutionPath}
@@ -425,34 +446,36 @@ function ThreadViewBottomDock(params: {
 
 // Builds the checkpoint restore eligibility descriptor for timeline rows.
 function buildCheckpointRestoreContext(
-  summary: ReturnType<typeof useThreadProjectionState>["summary"],
+  isArchived: boolean,
+  workspaceMissing: boolean,
+  worktreeMissing: boolean,
   hasPendingInteraction: boolean,
+  activeTurnStatus: TurnStatus | null,
 ): CheckpointRestoreContext {
   return {
-    isArchived: summary.isArchived,
-    workspaceMissing: summary.workspaceMissing,
-    worktreeMissing: summary.worktreeMissing,
+    isArchived,
+    workspaceMissing,
+    worktreeMissing,
     hasPendingInteraction,
-    activeTurnStatus: summary.anyActiveTurn?.status ?? null,
+    activeTurnStatus,
   };
 }
 
 // Builds the optional workspace link context passed into thread timelines and Markdown renderers.
 function buildThreadMarkdownWorkspaceContext(
-  summary: ThreadProjectionSummary,
+  workspaceId: string | null,
+  worktreePath: string | null,
+  executionPath: string | null,
   isGitRepo: boolean,
 ): MarkdownWorkspaceContextValue | null {
-  if (!summary.threadWorkspaceId || !summary.resolvedExecutionPath) {
+  if (!workspaceId || !executionPath) {
     return null;
   }
   return {
-    workspaceId: summary.threadWorkspaceId,
-    worktreePath: summary.threadWorktreePath,
-    rootKey: buildExecutionRootKey(
-      summary.threadWorkspaceId,
-      summary.threadWorktreePath,
-    ),
-    executionPath: summary.resolvedExecutionPath,
+    workspaceId,
+    worktreePath,
+    rootKey: buildExecutionRootKey(workspaceId, worktreePath),
+    executionPath,
     isGitRepo,
   };
 }
@@ -586,9 +609,23 @@ export function ThreadView(props: ThreadViewProps) {
       await actions.handleInterrupt();
     },
   });
+  const activeTurnStatus = summary.anyActiveTurn?.status ?? null;
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
-    () => buildCheckpointRestoreContext(summary, hasPendingInteraction),
-    [hasPendingInteraction, summary],
+    () =>
+      buildCheckpointRestoreContext(
+        summary.isArchived,
+        summary.workspaceMissing,
+        summary.worktreeMissing,
+        hasPendingInteraction,
+        activeTurnStatus,
+      ),
+    [
+      activeTurnStatus,
+      hasPendingInteraction,
+      summary.isArchived,
+      summary.workspaceMissing,
+      summary.worktreeMissing,
+    ],
   );
   const threadSubagents = useMemo(() => collectThreadSubagents(turns), [turns]);
   const dailyDriver = useThreadDailyDriver({

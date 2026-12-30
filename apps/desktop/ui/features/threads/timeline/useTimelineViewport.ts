@@ -195,12 +195,33 @@ interface UseTimelineViewportParams {
   onLoadOlderHistory?: () => void;
 }
 
+// Returns a referentially stable array of frozen row keys when the ordered key sequence is unchanged.
+function useStableFrozenRowKeys(
+  frozenRows: readonly TimelineRow[],
+): readonly string[] {
+  const prevKeysRef = useRef<readonly string[]>([]);
+  return useMemo(() => {
+    const prev = prevKeysRef.current;
+    if (
+      prev.length === frozenRows.length &&
+      frozenRows.every((row, index) => row.key === prev[index])
+    ) {
+      return prev;
+    }
+    const next = frozenRows.map((row) => row.key);
+    prevKeysRef.current = next;
+    return next;
+  }, [frozenRows]);
+}
+
 // Synchronizes virtualizer layout, anchored turns, and DOM ResizeObservers with `TimelineViewportController`.
 function useTimelineControllerSync(params: {
   threadId: string;
   rows: readonly TimelineRow[];
   frozenRows: readonly TimelineRow[];
   liveTailCount: number;
+  virtualWindowKey: string;
+  containerWidth: number;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   frozenHistoryRef: RefObject<HTMLDivElement | null>;
   liveTailRef: RefObject<HTMLDivElement | null>;
@@ -222,6 +243,8 @@ function useTimelineControllerSync(params: {
     rows,
     frozenRows,
     liveTailCount,
+    virtualWindowKey,
+    containerWidth,
     scrollContainerRef,
     frozenHistoryRef,
     liveTailRef,
@@ -239,10 +262,7 @@ function useTimelineControllerSync(params: {
   const totalSize = virtualizer.getTotalSize();
   const uiFontSize = useSettingsStore((state) => state.settings.uiFontSize);
   const codeFontSize = useSettingsStore((state) => state.settings.codeFontSize);
-  const frozenRowKeys = useMemo(
-    () => frozenRows.map((row) => row.key),
-    [frozenRows],
-  );
+  const frozenRowKeys = useStableFrozenRowKeys(frozenRows);
   const lastRow = rows[rows.length - 1];
   const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.status ?? ""}`;
 
@@ -289,10 +309,23 @@ function useTimelineControllerSync(params: {
 
   // Reconcile any mounted frozen row whose committed DOM height diverged from cached virtualizer size.
   useLayoutEffect(() => {
+    void frozenRowKeys;
+    void virtualWindowKey;
+    void uiFontSize;
+    void codeFontSize;
+    void containerWidth;
     const container = frozenHistoryRef.current;
     if (!container) return;
     reconcileMountedFrozenRows(container, virtualizer, timelineRowHeightCache);
-  });
+  }, [
+    codeFontSize,
+    containerWidth,
+    frozenHistoryRef,
+    frozenRowKeys,
+    uiFontSize,
+    virtualWindowKey,
+    virtualizer,
+  ]);
 
   useEffect(() => {
     controller.syncAnchoredTurn({
@@ -559,6 +592,8 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     rows,
     frozenRows,
     liveTailCount: liveTailRows.length,
+    virtualWindowKey,
+    containerWidth,
     scrollContainerRef,
     frozenHistoryRef,
     liveTailRef,

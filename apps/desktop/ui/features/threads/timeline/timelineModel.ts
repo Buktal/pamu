@@ -84,6 +84,14 @@ export function isSyntheticForkNoticeTurn(turn: Turn): boolean {
   );
 }
 
+interface CachedTimelineRowEntry {
+  hasPendingInteraction: boolean;
+  canRetry: boolean;
+  row: TimelineRow;
+}
+
+const timelineRowCache = new WeakMap<Turn, CachedTimelineRowEntry>();
+
 // Projects each Turn into one stable-keyed per-turn virtual row, hiding user bubbles for compaction and fork-notice turns.
 export function buildTimelineRows(
   turns: readonly Turn[],
@@ -91,19 +99,34 @@ export function buildTimelineRows(
 ): TimelineRow[] {
   return turns.map((turn) => {
     const hasPendingInteraction = pendingInteractionTurnId === turn.id;
-    return {
+    const canRetry = isLatestFailedTurn(turns, turn.id);
+    const cached = timelineRowCache.get(turn);
+    if (
+      cached &&
+      cached.hasPendingInteraction === hasPendingInteraction &&
+      cached.canRetry === canRetry
+    ) {
+      return cached.row;
+    }
+    const presentation =
+      cached && cached.hasPendingInteraction === hasPendingInteraction
+        ? cached.row.presentation
+        : buildTurnWorkPresentation(turn, {
+            hasPendingInteraction,
+          });
+    const row: TimelineRow = {
       key: turn.id,
       turnId: turn.id,
       turn,
       showUserRow:
         turn.kind !== "compaction" && !isSyntheticForkNoticeTurn(turn),
       hasPendingInteraction,
-      presentation: buildTurnWorkPresentation(turn, {
-        hasPendingInteraction,
-      }),
+      presentation,
       status: turn.status,
-      canRetry: isLatestFailedTurn(turns, turn.id),
+      canRetry,
     };
+    timelineRowCache.set(turn, { hasPendingInteraction, canRetry, row });
+    return row;
   });
 }
 

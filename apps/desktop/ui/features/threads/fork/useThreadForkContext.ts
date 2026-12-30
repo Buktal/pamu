@@ -10,7 +10,7 @@ import type {
   Turn,
   Workspace,
 } from "@pamu/contracts";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import {
   evaluateTurnForkAvailability,
@@ -59,12 +59,15 @@ export function useThreadForkContext({
     [providerInstances],
   );
 
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
+
   const resolveTurnForkAvailability = useCallback(
     (turn: Turn): ForkAvailability =>
       evaluateTurnForkAvailability({
         thread,
         turn,
-        turns,
+        turns: turnsRef.current,
         workspace,
         liveCapabilities,
         hasActiveWork,
@@ -79,7 +82,6 @@ export function useThreadForkContext({
       hasPendingInteraction,
       liveCapabilities,
       thread,
-      turns,
       workspace,
     ],
   );

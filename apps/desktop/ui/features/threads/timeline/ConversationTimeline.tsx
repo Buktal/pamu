@@ -4,9 +4,10 @@
  * and mounts the active streaming tail turn in normal flow outside virtualization.
  */
 
+import type { TurnAttachmentMeta } from "@pamu/contracts";
 import { cn } from "cn";
 import { ArrowDown } from "lucide-react";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import {
@@ -86,8 +87,11 @@ function indexMatchesByRow(
   return map;
 }
 
+const EMPTY_SEARCH_MATCHES: readonly TimelineSearchMatch[] = Object.freeze([]);
+const EMPTY_ATTACHMENTS: readonly TurnAttachmentMeta[] = Object.freeze([]);
+
 // Renders one complete turn (optional user bubble + assistant response) inside either frozen or live-tail flow.
-function TimelineTurnRow({
+const TimelineTurnRow = memo(function TimelineTurnRow({
   threadId,
   row,
   isFirstRow,
@@ -129,11 +133,11 @@ function TimelineTurnRow({
   const userMatches =
     rowMatches.length > 0
       ? rowMatches.filter((m) => m.targetKind === "user_prompt")
-      : [];
+      : EMPTY_SEARCH_MATCHES;
   const assistantMatches =
     rowMatches.length > 0
       ? rowMatches.filter((m) => m.targetKind !== "user_prompt")
-      : [];
+      : EMPTY_SEARCH_MATCHES;
 
   return (
     <div
@@ -148,7 +152,7 @@ function TimelineTurnRow({
           threadId={threadId}
           turnId={row.turnId}
           text={row.turn.prompt}
-          attachments={row.turn.attachments ?? []}
+          attachments={row.turn.attachments ?? EMPTY_ATTACHMENTS}
           references={row.turn.references}
           skills={row.turn.skills}
           searchQuery={searchQuery}
@@ -179,7 +183,7 @@ function TimelineTurnRow({
       />
     </div>
   );
-}
+});
 
 // Partitioned conversation message stage delegating scroll, anchoring, and jump state to TimelineViewportController.
 export function ConversationTimeline({
@@ -328,7 +332,10 @@ export function ConversationTimeline({
                       threadId={threadId}
                       row={row}
                       isFirstRow={virtualRow.index === 0}
-                      rowMatches={matchesByRow.get(virtualRow.index) ?? []}
+                      rowMatches={
+                        matchesByRow.get(virtualRow.index) ??
+                        EMPTY_SEARCH_MATCHES
+                      }
                       searchQuery={searchQuery}
                       activeMatchIndex={activeMatchIndex}
                       retryDisabled={retryDisabled}
@@ -379,7 +386,9 @@ export function ConversationTimeline({
                       threadId={threadId}
                       row={row}
                       isFirstRow={rowIndex === 0}
-                      rowMatches={matchesByRow.get(rowIndex) ?? []}
+                      rowMatches={
+                        matchesByRow.get(rowIndex) ?? EMPTY_SEARCH_MATCHES
+                      }
                       searchQuery={searchQuery}
                       activeMatchIndex={activeMatchIndex}
                       retryDisabled={retryDisabled}
