@@ -18,7 +18,7 @@ use crate::{
 };
 
 use super::{
-    git_capture::{TimedGitSpec, durable_write_args, run_git_owned_timed, run_git_timed},
+    git_capture::{TimedGitSpec, durable_ref_write_args, run_git_owned_timed, run_git_timed},
     types::{
         CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind,
         CheckpointFileSummary, MAX_CHECKPOINT_FILES_SUMMARY,
@@ -518,7 +518,7 @@ pub(crate) fn delete_checkpoint_refs(
         stdin_buf.push(0);
     }
 
-    let mut args: Vec<&str> = durable_write_args().to_vec();
+    let mut args: Vec<&str> = durable_ref_write_args().to_vec();
     args.extend(["update-ref", "--no-deref", "-z", "--stdin"]);
     let out = run_git_timed(
         cli,
@@ -631,7 +631,9 @@ fn append_deleted_untracked_diffs(
         let Ok(meta) = fs::symlink_metadata(&disk_path) else {
             continue;
         };
-        if pamu_platform::paths::is_symlink_or_reparse_point(&meta) || !meta.file_type().is_file() {
+        if pamu_platform::paths::is_symlink_or_name_surrogate(&disk_path, &meta).unwrap_or(true)
+            || !meta.file_type().is_file()
+        {
             continue;
         }
         let remaining = acc.remaining();

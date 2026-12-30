@@ -10,7 +10,7 @@ use std::{
 };
 
 use pamu_platform::{
-    fs_atomic::has_symlink_or_reparse_ancestor, paths::is_symlink_or_reparse_point,
+    fs_atomic::has_symlink_or_reparse_ancestor, paths::is_symlink_or_name_surrogate,
 };
 
 use crate::{
@@ -305,7 +305,7 @@ fn filter_divergent_restore_paths(
         }
         let abs = repo_root.join(rel_path);
         if let Ok(meta) = fs::symlink_metadata(&abs)
-            && !is_symlink_or_reparse_point(&meta)
+            && !is_symlink_or_name_surrogate(&abs, &meta).unwrap_or(true)
             && meta.is_file()
         {
             regular_paths.push(rel_path.clone());
@@ -348,7 +348,7 @@ pub(super) fn safe_delete_worktree_file(
     for parent_seg in components.iter().take(components.len().saturating_sub(1)) {
         cursor.push(parent_seg);
         match fs::symlink_metadata(&cursor) {
-            Ok(meta) if is_symlink_or_reparse_point(&meta) => {
+            Ok(meta) if is_symlink_or_name_surrogate(&cursor, &meta).unwrap_or(true) => {
                 return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                     "refusing to delete through symlink or NTFS junction".into(),
                 )));
@@ -366,7 +366,7 @@ pub(super) fn safe_delete_worktree_file(
     let abs_path = repo_root.join(rel_path);
     match fs::symlink_metadata(&abs_path) {
         Ok(meta) => {
-            if is_symlink_or_reparse_point(&meta) {
+            if is_symlink_or_name_surrogate(&abs_path, &meta).unwrap_or(true) {
                 unlink_symlink_or_junction(&abs_path, &meta).map_err(|err| {
                     RuntimeError::Checkpoint(CheckpointError::RestoreFailed(err.to_string()))
                 })?;
@@ -446,7 +446,7 @@ fn prune_empty_ancestor_dirs(start: Option<&Path>, repo_root: &Path, execution_r
         let Ok(meta) = fs::symlink_metadata(&dir) else {
             break;
         };
-        if is_symlink_or_reparse_point(&meta) || !meta.is_dir() {
+        if is_symlink_or_name_surrogate(&dir, &meta).unwrap_or(true) || !meta.is_dir() {
             break;
         }
         if fs::remove_dir(&dir).is_err() {
@@ -499,7 +499,7 @@ pub(super) fn verify_restored_worktree(
                     )));
                 }
             } else {
-                if meta.is_dir() || is_symlink_or_reparse_point(&meta) {
+                if meta.is_dir() || is_symlink_or_name_surrogate(&abs, &meta).unwrap_or(true) {
                     return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                         format!("restored path type mismatch: {rel_path}"),
                     )));

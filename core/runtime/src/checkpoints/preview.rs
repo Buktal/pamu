@@ -33,6 +33,44 @@ use super::{
     },
 };
 
+/// Groups restore-preview paths by their true baseline commit (`old_path_before_commit` for rename sources).
+fn collect_restore_preview_paths_by_commit(
+    entries: &[PlannedRestoreEntry],
+    requested_path: Option<&str>,
+) -> (Vec<String>, HashMap<String, Vec<String>>) {
+    let mut commit_order: Vec<String> = Vec::new();
+    let mut paths_by_commit: HashMap<String, Vec<String>> = HashMap::new();
+    let mut push = |commit: &str, path: &str| {
+        let group = paths_by_commit
+            .entry(commit.to_string())
+            .or_insert_with(|| {
+                commit_order.push(commit.to_string());
+                Vec::new()
+            });
+        group.push(path.to_string());
+    };
+    for entry in entries {
+        if let Some(wanted) = requested_path
+            && entry.path != wanted
+            && entry.old_path.as_deref() != Some(wanted)
+        {
+            continue;
+        }
+        if entry.classification == CheckpointRestoreFileClassification::Unavailable {
+            continue;
+        }
+        push(&entry.target_before_commit, &entry.path);
+        if let Some(ref old_p) = entry.old_path {
+            let old_commit = entry
+                .old_path_before_commit
+                .as_deref()
+                .unwrap_or(&entry.target_before_commit);
+            push(old_commit, old_p);
+        }
+    }
+    (commit_order, paths_by_commit)
+}
+
 /// Complete restore plan built for one `(thread_id, turn_id, scope)` request.
 #[derive(Clone, Debug)]
 pub(super) struct ComputedRestorePlan {
@@ -44,6 +82,68 @@ pub(super) struct ComputedRestorePlan {
     pub entries: Vec<PlannedRestoreEntry>,
     pub turn_file_paths: HashMap<Uuid, Vec<String>>,
     pub checkpoint_ref_missing: bool,
+}
+
+/// Groups one cumulative diff spec into `(before_commit, after_commit)` buckets while preserving
+/// chained renames (`a -> b -> c`) in a single pair whenever the final destination did not exist in `target_before`.
+fn group_cumulative_diff_spec(
+    cli: &GitCli,
+    repo_root: &Path,
+    timeout: std::time::Duration,
+    spec: super::classify::AggregatedFileSpec,
+    pair_order: &mut Vec<(String, String)>,
+    paths_by_pair: &mut HashMap<(String, String), Vec<String>>,
+) {
+    let mut push = |before: String, after: String, path: String| {
+        let pair = (before, after);
+        let group = paths_by_pair.entry(pair.clone()).or_insert_with(|| {
+            pair_order.push(pair);
+            Vec::new()
+        });
+        group.push(path);
+    };
+    let Some(old_p) = spec.old_path else {
+        push(
+            spec.target_before_commit,
+            spec.expected_after_commit,
+            spec.path,
+        );
+        return;
+    };
+    let old_before = spec
+        .old_path_before_commit
+        .unwrap_or_else(|| spec.target_before_commit.clone());
+    if old_before != spec.target_before_commit {
+        let dest_existed = super::classify::commit_contains_path(
+            cli,
+            repo_root,
+            &spec.target_before_commit,
+            &spec.path,
+            timeout,
+        );
+        if !dest_existed {
+            push(
+                old_before.clone(),
+                spec.expected_after_commit.clone(),
+                old_p,
+            );
+            push(old_before, spec.expected_after_commit, spec.path);
+            return;
+        }
+        push(old_before, spec.expected_after_commit.clone(), old_p);
+        push(
+            spec.target_before_commit,
+            spec.expected_after_commit,
+            spec.path,
+        );
+        return;
+    }
+    push(
+        spec.target_before_commit.clone(),
+        spec.expected_after_commit.clone(),
+        spec.path,
+    );
+    push(spec.target_before_commit, spec.expected_after_commit, old_p);
 }
 
 impl CheckpointService {
@@ -72,6 +172,7 @@ impl CheckpointService {
             .map(|entry| {
                 match entry.classification {
                     CheckpointRestoreFileClassification::Safe => safe_count += 1,
+                    CheckpointRestoreFileClassification::AlreadyAtBaseline => {}
                     CheckpointRestoreFileClassification::ExternalModified => {
                         external_modified_count += 1
                     }
@@ -265,15 +366,14 @@ impl CheckpointService {
                 {
                     continue;
                 }
-                let pair = (spec.target_before_commit, spec.expected_after_commit);
-                let group = paths_by_pair.entry(pair.clone()).or_insert_with(|| {
-                    pair_order.push(pair);
-                    Vec::new()
-                });
-                group.push(spec.path);
-                if let Some(old_p) = spec.old_path {
-                    group.push(old_p);
-                }
+                group_cumulative_diff_spec(
+                    &cli,
+                    &repo_root,
+                    timeout,
+                    spec,
+                    &mut pair_order,
+                    &mut paths_by_pair,
+                );
             }
             combine_bounded_diff_segments(max_bytes, pair_order, |pair, remaining| {
                 let paths = paths_by_pair.get(&pair).map(Vec::as_slice).unwrap_or(&[]);
@@ -297,28 +397,8 @@ impl CheckpointService {
             return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
         }
 
-        let mut commit_order: Vec<String> = Vec::new();
-        let mut paths_by_commit: HashMap<String, Vec<String>> = HashMap::new();
-        for entry in &plan.entries {
-            if let Some(wanted) = requested_path
-                && entry.path != wanted
-            {
-                continue;
-            }
-            if entry.classification == CheckpointRestoreFileClassification::Unavailable {
-                continue;
-            }
-            let group = paths_by_commit
-                .entry(entry.target_before_commit.clone())
-                .or_insert_with(|| {
-                    commit_order.push(entry.target_before_commit.clone());
-                    Vec::new()
-                });
-            group.push(entry.path.clone());
-            if let Some(ref old_p) = entry.old_path {
-                group.push(old_p.clone());
-            }
-        }
+        let (commit_order, paths_by_commit) =
+            collect_restore_preview_paths_by_commit(&plan.entries, requested_path);
 
         let cli = Arc::clone(&self.inner.cli);
         let repo_root = plan.repo_root;
@@ -341,6 +421,7 @@ impl CheckpointService {
         turn_id: Uuid,
         scope: CheckpointRestoreScope,
     ) -> Result<ComputedRestorePlan, RuntimeError> {
+        self.wait_for_in_flight_after(thread_id).await;
         let target = self
             .inner
             .runtime
@@ -438,7 +519,9 @@ impl CheckpointService {
             }
             if matches!(
                 cp.status,
-                CheckpointStatus::Ready | CheckpointStatus::PartiallyRestored
+                CheckpointStatus::Ready
+                    | CheckpointStatus::Restored
+                    | CheckpointStatus::PartiallyRestored
             ) && cp.before_commit.is_some()
                 && cp.after_commit.is_some()
             {
@@ -486,13 +569,15 @@ impl CheckpointService {
 
         let restorable_status = matches!(
             plan.target_status,
-            CheckpointStatus::Ready | CheckpointStatus::PartiallyRestored
+            CheckpointStatus::Ready
+                | CheckpointStatus::Restored
+                | CheckpointStatus::PartiallyRestored
         );
-        let has_selectable = plan
+        let has_non_unavailable = plan
             .entries
             .iter()
             .any(|e| e.classification != CheckpointRestoreFileClassification::Unavailable);
-        if !restorable_status || plan.checkpoint_ref_missing || !has_selectable {
+        if !restorable_status || plan.checkpoint_ref_missing || !has_non_unavailable {
             return Ok((
                 Some(CheckpointRestoreBlockedReason::CheckpointUnavailable),
                 other_active,

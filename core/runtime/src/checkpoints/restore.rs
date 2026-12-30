@@ -34,7 +34,8 @@ use super::{
 
 /// Concrete filesystem restore plan derived from user-selected preview entries.
 struct ConcreteRestoreOps {
-    restored_logical_paths: Vec<String>,
+    applied_logical_paths: Vec<String>,
+    already_at_baseline_paths: HashSet<String>,
     skipped_logical_paths: Vec<String>,
     all_concrete_paths: Vec<String>,
     restore_by_commit: Vec<(String, Vec<(String, TreeEntry)>)>,
@@ -240,7 +241,7 @@ impl CheckpointService {
     ) -> Result<RestoreCheckpointResult, RuntimeError> {
         let now_ms = now_epoch_millis();
         let selected_set: HashSet<&str> = ops
-            .restored_logical_paths
+            .applied_logical_paths
             .iter()
             .map(String::as_str)
             .collect();
@@ -258,13 +259,19 @@ impl CheckpointService {
                     fallback_paths.as_slice()
                 }
             };
-            if !turn_paths.iter().any(|p| selected_set.contains(p.as_str())) {
+            if !turn_paths.iter().any(|p| {
+                selected_set.contains(p.as_str())
+                    || ops.already_at_baseline_paths.contains(p.as_str())
+            }) {
                 continue;
             }
-            // Compute each turn's status strictly from its own complete file set coverage,
-            // so skipping a file in a later turn never downgrades a 100%-restored earlier turn.
+            // Count both newly applied paths and paths already matching baseline as covered so
+            // unchanged entries never downgrade a completely restored turn to `PartiallyRestored`.
             let all_covered = !turn_paths.is_empty()
-                && turn_paths.iter().all(|p| selected_set.contains(p.as_str()));
+                && turn_paths.iter().all(|p| {
+                    selected_set.contains(p.as_str())
+                        || ops.already_at_baseline_paths.contains(p.as_str())
+                });
             let next_status = if all_covered {
                 CheckpointStatus::Restored
             } else {
@@ -320,7 +327,7 @@ impl CheckpointService {
             turn_id: request.turn_id,
             scope: request.scope,
             status: overall_status,
-            restored_paths: ops.restored_logical_paths.clone(),
+            restored_paths: ops.applied_logical_paths.clone(),
             skipped_paths: ops.skipped_logical_paths.clone(),
             restored_at: now_ms,
         })
@@ -385,7 +392,7 @@ fn validate_and_build_ops(
 ) -> Result<ConcreteRestoreOps, RuntimeError> {
     let restorable = matches!(
         plan.target_status,
-        CheckpointStatus::Ready | CheckpointStatus::PartiallyRestored
+        CheckpointStatus::Ready | CheckpointStatus::Restored | CheckpointStatus::PartiallyRestored
     );
     if !restorable || plan.checkpoint_ref_missing {
         return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
@@ -407,6 +414,7 @@ fn validate_and_build_ops(
             CheckpointRestoreFileClassification::Unavailable => {
                 return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
             }
+            CheckpointRestoreFileClassification::AlreadyAtBaseline => continue,
             CheckpointRestoreFileClassification::ExternalModified if !allow_overwrite_conflicts => {
                 return Err(RuntimeError::Checkpoint(
                     CheckpointError::ConflictConfirmationRequired,
@@ -417,21 +425,60 @@ fn validate_and_build_ops(
         selected_set.insert(entry.path.as_str());
         selected_entries.push(entry);
     }
+    if selected_entries.is_empty() {
+        return Err(RuntimeError::Checkpoint(CheckpointError::SelectionEmpty));
+    }
 
+    let already_at_baseline_paths: HashSet<String> = plan
+        .entries
+        .iter()
+        .filter(|e| e.classification == CheckpointRestoreFileClassification::AlreadyAtBaseline)
+        .map(|e| e.path.clone())
+        .collect();
+    let applied_logical_paths: Vec<String> =
+        selected_entries.iter().map(|e| e.path.clone()).collect();
     let skipped_logical_paths: Vec<String> = plan
         .entries
         .iter()
-        .filter(|e| !selected_set.contains(e.path.as_str()))
+        .filter(|e| {
+            !selected_set.contains(e.path.as_str())
+                && !already_at_baseline_paths.contains(e.path.as_str())
+        })
         .map(|e| e.path.clone())
         .collect();
 
+    let (all_concrete_paths, restore_by_commit, delete_paths) =
+        group_restore_operations(&selected_entries);
+
+    Ok(ConcreteRestoreOps {
+        applied_logical_paths,
+        already_at_baseline_paths,
+        skipped_logical_paths,
+        all_concrete_paths,
+        restore_by_commit,
+        delete_paths,
+    })
+}
+
+/// Groups concrete restore and delete operations from validated preview entries by source commit.
+#[expect(
+    clippy::type_complexity,
+    reason = "internal tuple mirrors ConcreteRestoreOps fields cleanly"
+)]
+fn group_restore_operations(
+    selected_entries: &[&PlannedRestoreEntry],
+) -> (
+    Vec<String>,
+    Vec<(String, Vec<(String, TreeEntry)>)>,
+    Vec<String>,
+) {
     let mut commit_order: Vec<String> = Vec::new();
     let mut restore_map: HashMap<String, Vec<(String, TreeEntry)>> = HashMap::new();
     let mut delete_paths: Vec<String> = Vec::new();
     let mut concrete_seen = HashSet::new();
     let mut all_concrete_paths = Vec::new();
 
-    for entry in &selected_entries {
+    for entry in selected_entries {
         if concrete_seen.insert(entry.path.clone()) {
             all_concrete_paths.push(entry.path.clone());
             if let Some(ref tree_entry) = entry.before_entry {
@@ -470,14 +517,7 @@ fn validate_and_build_ops(
         .into_iter()
         .filter_map(|commit| restore_map.remove(&commit).map(|items| (commit, items)))
         .collect();
-
-    Ok(ConcreteRestoreOps {
-        restored_logical_paths: selected_paths.to_vec(),
-        skipped_logical_paths,
-        all_concrete_paths,
-        restore_by_commit,
-        delete_paths,
-    })
+    (all_concrete_paths, restore_by_commit, delete_paths)
 }
 
 /// Appends one `(path, TreeEntry)` restore item grouped by its source commit while preserving order.
