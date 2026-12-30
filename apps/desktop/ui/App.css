@@ -71,7 +71,7 @@
   --muted: rgb(13 13 13 / 4%);
   --muted-foreground: rgb(23 23 23 / 70%);
   --subtle-foreground: rgb(23 23 23 / 64%);
-  --placeholder-foreground: rgb(23 23 23 / 48%);
+  --placeholder-foreground: #6b6b6b;
   --accent: #ebf4ff;
   --accent-foreground: #0d0d0d;
   /* Hairline borders & switch tracks */
@@ -79,28 +79,29 @@
   --border-subtle: rgb(13 13 13 / 6%);
   --border-hover: rgb(13 13 13 / 15%);
   --input: #ffffff;
-  --input-border: rgb(13 13 13 / 12%);
-  --input-border-hover: rgb(13 13 13 / 18%);
-  --input-border-focused: rgb(13 13 13 / 24%);
+  --input-border: #848484;
+  --input-border-hover: #6e6e6e;
+  --input-border-focused: #525252;
   --control-border: rgb(13 13 13 / 45%);
   --ring: #2f6bc8;
   --switch-track-off: rgb(13 13 13 / 45%);
   --switch-track-on: #2f6bc8;
   --switch-thumb: #ffffff;
   /* Semantic runtime states */
-  --info: #0b7fff;
+  --info: #0066dd;
   --info-surface: #ebf4ff;
   --info-surface-foreground: #0066dd;
-  --success: #1e8a3e;
+  --success: #166b32;
   --success-surface: #eaf7ee;
   --success-surface-foreground: #166b32;
-  --warning: #e07b00;
+  --warning: #914e00;
   --warning-surface: rgb(224 123 0 / 12%);
   --warning-surface-foreground: #914e00;
   --destructive: #e03131;
   --destructive-hover: #c92a2a;
   --destructive-solid: #c92a2a;
   --destructive-solid-hover: #b42020;
+  --destructive-solid-foreground: #ffffff;
   --destructive-foreground: #ffffff;
   --destructive-surface: rgb(224 49 49 / 10%);
   --destructive-surface-foreground: #b42020;
@@ -266,7 +267,7 @@
   --muted: rgb(255 255 255 / 5%);
   --muted-foreground: rgb(212 212 212 / 80%);
   --subtle-foreground: rgb(212 212 212 / 74%);
-  --placeholder-foreground: rgb(212 212 212 / 50%);
+  --placeholder-foreground: #949494;
   --accent: #001d3d;
   --accent-foreground: #ffffff;
   /* Soft hairline borders & switch tracks */
@@ -274,9 +275,9 @@
   --border-subtle: rgb(255 255 255 / 6%);
   --border-hover: rgb(255 255 255 / 15%);
   --input: #2b2b2b;
-  --input-border: rgb(255 255 255 / 10%);
-  --input-border-hover: rgb(255 255 255 / 16%);
-  --input-border-focused: rgb(255 255 255 / 22%);
+  --input-border: #787878;
+  --input-border-hover: #949494;
+  --input-border-focused: #b8b8b8;
   --control-border: rgb(255 255 255 / 40%);
   --ring: #6a9be8;
   --switch-track-off: rgb(255 255 255 / 40%);
@@ -296,7 +297,8 @@
   --destructive-hover: #ff7a7a;
   --destructive-solid: #c92a2a;
   --destructive-solid-hover: #b42020;
-  --destructive-foreground: #ffffff;
+  --destructive-solid-foreground: #ffffff;
+  --destructive-foreground: #171717;
   --destructive-surface: rgb(255 92 92 / 16%);
   --destructive-surface-foreground: #ff8585;
   /* Dedicated Markdown [!IMPORTANT] callout tokens decoupled from CTA --primary */
@@ -438,6 +440,7 @@
   --color-destructive-hover: var(--destructive-hover);
   --color-destructive-solid: var(--destructive-solid);
   --color-destructive-solid-hover: var(--destructive-solid-hover);
+  --color-destructive-solid-foreground: var(--destructive-solid-foreground);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-surface: var(--destructive-surface);
   --color-destructive-surface-foreground: var(--destructive-surface-foreground);

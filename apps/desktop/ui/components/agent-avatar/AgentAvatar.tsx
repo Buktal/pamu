@@ -146,7 +146,9 @@ function AgentResultBadge({
         ? "var(--destructive-solid)"
         : "var(--subtle-foreground)";
   const foreground =
-    badge === "failed" ? "var(--destructive-foreground)" : "var(--background)";
+    badge === "failed"
+      ? "var(--destructive-solid-foreground)"
+      : "var(--background)";
 
   return (
     <g
