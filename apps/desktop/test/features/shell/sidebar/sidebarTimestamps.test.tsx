@@ -18,33 +18,38 @@ function makeThread(id: string, updatedAt: number): Thread {
   return {
     id,
     workspaceId: "ws-1",
-    executionRoot: "/tmp/ws-1",
-    executionRootAvailable: true,
+    workspace: "/tmp/ws-1",
+    worktreePath: null,
     worktreeBranch: null,
-    worktreeKind: null,
-    sideChatParentThreadId: null,
+    executionRootAvailable: true,
     provider: {
       provider: "claude",
-      modelId: null,
+      instanceId: "claude-default",
       executablePath: null,
       serverUrl: null,
-      instanceId: "claude-default",
       providerConfig: null,
     },
     instanceId: "claude-default",
     instanceDisplayName: "Claude",
     instanceAccentColor: null,
     instanceDeleted: false,
-    nativeSessionId: null,
-    permissionMode: "default",
-    modelId: null,
-    reasoningEffort: null,
     title: "Long-running session",
     isTitleLocked: false,
-    pinnedAt: null,
-    archivedAt: null,
+    nativeSessionId: null,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    sideChatParentThreadId: null,
+    importSourceProviderId: null,
+    isImportHistoryTruncated: false,
+    importedAt: null,
     contextUsage: null,
     isContextUsagePending: false,
+    permissionMode: "ask",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
     createdAt: updatedAt,
     updatedAt,
   };
@@ -107,15 +112,15 @@ describe("createRelativeTimeClock", () => {
   test("pauses ticking while hidden and immediately resyncs on resume", async () => {
     let fakeNow = 1_750_000_000_000;
     let hidden = true;
-    let triggerResume: (() => void) | null = null;
+    const resumeRef: { current: (() => void) | null } = { current: null };
     const clock = createRelativeTimeClock({
       intervalMs: 10,
       now: () => fakeNow,
       isHidden: () => hidden,
       attachResumeListeners: (onResume) => {
-        triggerResume = onResume;
+        resumeRef.current = onResume;
         return () => {
-          triggerResume = null;
+          resumeRef.current = null;
         };
       },
     });
@@ -130,7 +135,7 @@ describe("createRelativeTimeClock", () => {
     expect(notifyCount).toBe(0);
 
     hidden = false;
-    triggerResume?.();
+    resumeRef.current?.();
     expect(notifyCount).toBe(1);
     expect(clock.getSnapshot()).toBe(1_750_000_120_000);
 
@@ -140,7 +145,7 @@ describe("createRelativeTimeClock", () => {
     expect(clock.getSnapshot()).toBe(1_750_000_180_000);
 
     hidden = true;
-    triggerResume?.();
+    resumeRef.current?.();
     const pausedCount = notifyCount;
     fakeNow += 60_000;
     await Bun.sleep(30);
