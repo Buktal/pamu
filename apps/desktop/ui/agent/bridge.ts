@@ -62,6 +62,7 @@ export interface TauriWindowDragDropEvent {
 /** Narrow window control port matching the `@tauri-apps/api/window` subset used by Pamu. */
 export interface TauriWindowPort {
   minimize(): Promise<void>;
+  isMinimized(): Promise<boolean>;
   toggleMaximize(): Promise<void>;
   isMaximized(): Promise<boolean>;
   close(): Promise<void>;

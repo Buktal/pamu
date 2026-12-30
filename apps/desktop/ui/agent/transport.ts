@@ -646,6 +646,7 @@ export interface ShellTransport {
     onState: (state: DesktopUpdateState) => void,
   ): Promise<UnlistenFn>;
   minimizeWindow(): Promise<void>;
+  isWindowMinimized(): Promise<boolean>;
   toggleMaximizeWindow(): Promise<boolean>;
   closeWindow(): Promise<void>;
   requestUnfocusedAttention(

@@ -134,4 +134,44 @@ describe("layoutStore shell geometry and responsive collapse", () => {
     useLayoutStore.getState().applyNarrowViewportCollapse(800);
     expect(useLayoutStore.getState().sidebarWidth).toBe(400);
   });
+
+  test("ignores zero or non-positive viewport dimensions without collapsing panes or clamping width", () => {
+    expect(
+      evaluateNarrowViewportCollapse({
+        viewportWidth: 0,
+        viewportHeight: 0,
+        sidebarOpen: true,
+        sidebarWidth: 340,
+        sidePaneOpen: true,
+        sidePaneSize: 44,
+      }),
+    ).toEqual({ collapseSidePane: false, collapseSidebar: false });
+
+    expect(
+      evaluateNarrowViewportCollapse({
+        viewportWidth: 160,
+        viewportHeight: 0,
+        sidebarOpen: true,
+        sidebarWidth: 340,
+        sidePaneOpen: true,
+        sidePaneSize: 44,
+      }),
+    ).toEqual({ collapseSidePane: false, collapseSidebar: false });
+
+    useLayoutStore.setState({
+      sidebarOpen: true,
+      sidebarWidth: 340,
+      sidePaneOpen: true,
+      sidePaneSize: 44,
+    });
+
+    useLayoutStore.getState().applyNarrowViewportCollapse(0, 0);
+    useLayoutStore.getState().applyNarrowViewportCollapse(160, 0);
+    useLayoutStore.getState().applyNarrowViewportCollapse(0, 800);
+
+    const state = useLayoutStore.getState();
+    expect(state.sidebarOpen).toBe(true);
+    expect(state.sidePaneOpen).toBe(true);
+    expect(state.sidebarWidth).toBe(340);
+  });
 });

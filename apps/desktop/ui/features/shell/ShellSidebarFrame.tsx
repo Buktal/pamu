@@ -76,7 +76,11 @@ export function ResizableSidebarFrame({
   // Live-clamps rendered sidebar width immediately on window resize so Settings never traps at 500px on 800x560.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handleResize = () => setViewportWidth(window.innerWidth);
+    const handleResize = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
+      setViewportWidth(window.innerWidth);
+    };
     handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);

@@ -216,6 +216,10 @@ export const minimizeWindow = bindCommand("minimizeWindow", () =>
   unwrapHostPromise(() => getCurrentWindow().minimize()),
 );
 
+export const isWindowMinimized = bindCommand("isWindowMinimized", () =>
+  unwrapHostPromise(() => getCurrentWindow().isMinimized()),
+);
+
 export const toggleMaximizeWindow = bindCommand("toggleMaximizeWindow", () =>
   unwrapHostPromise(async () => {
     const current = getCurrentWindow();
