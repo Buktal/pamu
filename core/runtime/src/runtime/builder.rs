@@ -181,6 +181,7 @@ impl RuntimeBuilder {
             None => Arc::new(DefaultProviderInstanceResolver::from_providers(&providers)),
         };
         let (store, reconciled_turns) = StoreHandle::open(&self.database_path)?;
+        let followup_summaries = store.read_sync(|s| s.load_followup_queue_summaries())?;
         let attachments = AttachmentManager::for_database(&self.database_path);
         // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
         let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
@@ -238,7 +239,7 @@ impl RuntimeBuilder {
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
             shutdown_token,
             task_tracker,
-            state: build_initial_runtime_state(weak_inner.clone()),
+            state: build_initial_runtime_state(weak_inner.clone(), followup_summaries),
         });
         spawn_periodic_maintenance_task(&inner);
         Ok((
@@ -262,7 +263,10 @@ struct SiblingAssemblyParts {
 }
 
 /// Constructs the initial mutex-guarded `State` for a newly opened runtime instance.
-fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mutex<State> {
+fn build_initial_runtime_state(
+    weak_inner: std::sync::Weak<RuntimeInner>,
+    followup_summaries: Vec<(uuid::Uuid, usize, bool)>,
+) -> Mutex<State> {
     Mutex::new(State {
         weak_inner,
         connections: HashMap::new(),
@@ -273,6 +277,7 @@ fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mut
         starting_send_turns: HashSet::new(),
         reconfiguring_threads: HashSet::new(),
         compactions: CompactionRegistry::default(),
+        followups: super::followups::FollowupRuntimeRegistry::from_summaries(followup_summaries),
         pending_handoffs: lru::LruCache::new(
             NonZeroUsize::new(super::state::MAX_PENDING_HANDOFFS)
                 .expect("pending handoffs cache cap must be non-zero"),

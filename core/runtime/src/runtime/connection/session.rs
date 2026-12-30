@@ -14,14 +14,14 @@ use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep_until},
 };
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    checkpoints::{CheckpointStatus, TurnCheckpointSummary},
+    checkpoints::CheckpointStatus,
     runtime::{
         dispatch::DeferredReceiveAction,
+        hooks::{CheckpointLifecycleHook, PostTurnAfterGuard},
         state::{ActiveTurn, RuntimeInner},
     },
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
@@ -67,54 +67,76 @@ pub(in crate::runtime) struct ConnectionTask {
     pub _close_signal: watch::Sender<()>,
 }
 
-/// Captures a turn's post-turn `after` checkpoint off-lock, returning deferred
-/// `TurnCheckpointUpdated` summaries for synchronous broadcast immediately after terminal
-/// `TurnState`.
-async fn capture_post_turn_checkpoint_if_needed(
+/// Registers a per-thread post-turn `after` barrier slot synchronously under `Mutex<State>`.
+fn begin_post_turn_checkpoint_if_eligible(
     runtime: &Arc<RuntimeInner>,
+    state: &crate::runtime::state::State,
     thread_id: Uuid,
     generation: Uuid,
     turn_id: Uuid,
     status: TurnStatus,
-    cancel: CancellationToken,
-) -> Vec<(Uuid, TurnCheckpointSummary)> {
-    if !status.is_terminal() {
-        return Vec::new();
+) -> Option<(Arc<dyn CheckpointLifecycleHook>, PostTurnAfterGuard)> {
+    if !status.is_terminal() || state.shutting_down || state.deleting_threads.contains(&thread_id) {
+        return None;
     }
-    let Some(hook) = runtime.checkpoint_hook() else {
-        return Vec::new();
-    };
-    let eligible = {
-        let state = runtime.state.lock().await;
-        !state.shutting_down
-            && !state.deleting_threads.contains(&thread_id)
-            && state
-                .connections
-                .get(&thread_id)
-                .filter(|connection| connection.generation == generation)
-                .and_then(|connection| connection.turn)
-                .is_some_and(|turn| turn.id == turn_id)
-    };
-    if !eligible {
-        return Vec::new();
+    let matches_turn = state
+        .connections
+        .get(&thread_id)
+        .filter(|connection| connection.generation == generation)
+        .and_then(|connection| connection.turn)
+        .is_some_and(|turn| turn.id == turn_id);
+    if !matches_turn {
+        return None;
     }
-    let record = runtime
-        .store
-        .read(move |store| store.turn_checkpoint(thread_id, turn_id))
-        .await
-        .ok()
-        .flatten();
-    let should_run = record.is_some_and(|row| match row.status {
-        CheckpointStatus::Capturing => true,
-        CheckpointStatus::SkippedTimeout => {
-            hook.is_execution_root_in_timeout_backoff(&row.execution_root)
+    let hook = runtime.checkpoint_hook()?;
+    let guard = hook.begin_post_turn_after(thread_id, turn_id);
+    Some((hook, guard))
+}
+
+/// Executes an already-registered post-turn `after` checkpoint capture off-lock after
+/// `TurnFinished` has settled the turn and released UI/queues.
+fn spawn_post_turn_checkpoint_task(
+    runtime: &Arc<RuntimeInner>,
+    registered: Option<(Arc<dyn CheckpointLifecycleHook>, PostTurnAfterGuard)>,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    status: TurnStatus,
+) {
+    let Some((hook, after_guard)) = registered else {
+        return;
+    };
+    let runtime_for_task = Arc::clone(runtime);
+    let _ = runtime.spawn_tracked(async move {
+        let record = runtime_for_task
+            .store
+            .read(move |store| store.turn_checkpoint(thread_id, turn_id))
+            .await
+            .ok()
+            .flatten();
+        let should_run = record.is_some_and(|row| match row.status {
+            CheckpointStatus::Capturing => true,
+            CheckpointStatus::SkippedTimeout => {
+                hook.is_execution_root_in_timeout_backoff(&row.execution_root)
+            }
+            _ => false,
+        });
+        if !should_run {
+            drop(after_guard);
+            return;
         }
-        _ => false,
+        let updates = hook
+            .capture_after(thread_id, turn_id, status, after_guard.cancel_token())
+            .await;
+        if !updates.is_empty() {
+            let persist = {
+                let mut state = runtime_for_task.state.lock().await;
+                state.broadcast_turn_checkpoints(thread_id, updates);
+                state.take_persist_batch()
+            };
+            let _ = persist.finish(&runtime_for_task).await;
+        }
+        drop(after_guard);
     });
-    if !should_run {
-        return Vec::new();
-    }
-    hook.capture_after(thread_id, turn_id, status, cancel).await
 }
 
 /// Executes any off-lock SQLite / `UsageCoordinator` side effect produced by `State::receive`.
@@ -256,60 +278,6 @@ async fn connect_with_cancellation(
     }
 }
 
-/// Parameters identifying a settled turn eligible for post-turn checkpoint capture.
-struct PostTurnCheckpointTarget {
-    thread_id: Uuid,
-    generation: Uuid,
-    turn_id: Uuid,
-    status: TurnStatus,
-}
-
-/// Runs post-turn checkpoint capture while remaining cancellable on `Shutdown`/`Interrupt`,
-/// actively signalling the blocking Git capture to kill its child tree and waiting for it
-/// to exit cleanly before returning.
-async fn capture_post_turn_checkpoint_cancellable(
-    runtime: &Arc<RuntimeInner>,
-    target: PostTurnCheckpointTarget,
-    input: &mut mpsc::Receiver<ProviderCommand>,
-    closing: &mut bool,
-    pending_commands: &mut VecDeque<ProviderCommand>,
-) -> Vec<(Uuid, TurnCheckpointSummary)> {
-    let capture_cancel = CancellationToken::new();
-    let mut capture_fut = std::pin::pin!(capture_post_turn_checkpoint_if_needed(
-        runtime,
-        target.thread_id,
-        target.generation,
-        target.turn_id,
-        target.status,
-        capture_cancel.clone(),
-    ));
-    let shutdown_token = runtime.shutdown_token.clone();
-    loop {
-        tokio::select! {
-            biased;
-            _ = shutdown_token.cancelled() => {
-                *closing = true;
-                capture_cancel.cancel();
-                return capture_fut.await;
-            }
-            command = input.recv(), if !*closing => match command {
-                Some(ProviderCommand::Shutdown) | None => {
-                    *closing = true;
-                    pending_commands.push_back(ProviderCommand::Shutdown);
-                    capture_cancel.cancel();
-                    return capture_fut.await;
-                }
-                Some(ProviderCommand::Interrupt { .. }) => {
-                    capture_cancel.cancel();
-                    return capture_fut.await;
-                }
-                Some(other) => pending_commands.push_back(other),
-            },
-            updates = &mut capture_fut => return updates,
-        }
-    }
-}
-
 /// Opens the provider and settles an active turn if the connection ends.
 pub(in crate::runtime) async fn run_connection(task: ConnectionTask) {
     let ConnectionTask {
@@ -334,7 +302,7 @@ pub(in crate::runtime) async fn run_connection(task: ConnectionTask) {
     };
     let outcome = connect_with_cancellation(provider, context, &mut input, shutdown_token).await;
     drop(fg_guard);
-    let (reason, mut closing) = match outcome {
+    let (reason, closing) = match outcome {
         ConnectOutcome::Connected { session, buffered } => {
             forward_messages(
                 session, &mut input, buffered, &runtime, thread_id, generation,
@@ -346,60 +314,19 @@ pub(in crate::runtime) async fn run_connection(task: ConnectionTask) {
     let Some(runtime) = runtime.upgrade() else {
         return;
     };
-    let pending_turn = {
-        let state = runtime.state.lock().await;
-        state
-            .connections
-            .get(&thread_id)
-            .filter(|connection| connection.generation == generation)
-            .and_then(|connection| connection.turn)
-    };
-    let checkpoint_updates = if let Some(turn) = pending_turn
-        && !closing
-    {
-        let status = if turn.status == TurnStatus::Stopping {
-            TurnStatus::Interrupted
-        } else {
-            TurnStatus::Failed
-        };
-        let mut ignored = VecDeque::new();
-        capture_post_turn_checkpoint_cancellable(
-            &runtime,
-            PostTurnCheckpointTarget {
-                thread_id,
-                generation,
-                turn_id: turn.id,
-                status,
-            },
-            &mut input,
-            &mut closing,
-            &mut ignored,
-        )
-        .await
-    } else {
-        Vec::new()
-    };
-    finish_closed_connection(
-        &runtime,
-        thread_id,
-        generation,
-        reason,
-        closing,
-        checkpoint_updates,
-    )
-    .await;
+    finish_closed_connection(&runtime, thread_id, generation, reason, closing).await;
 }
 
-/// Finalizes in-flight turn state, removes the dead connection entry, and settles detached subagents.
+/// Finalizes in-flight turn state, schedules async post-turn checkpoint capture when eligible,
+/// removes the dead connection entry, and settles detached subagents.
 async fn finish_closed_connection(
     runtime: &Arc<RuntimeInner>,
     thread_id: Uuid,
     generation: Uuid,
     reason: String,
     closing: bool,
-    checkpoint_updates: Vec<(Uuid, TurnCheckpointSummary)>,
 ) {
-    let (persist, drained_subagents) = {
+    let (persist, drained_subagents, scheduled_cp) = {
         let mut state = runtime.state.lock().await;
         let Some(connection) = state
             .connections
@@ -408,6 +335,7 @@ async fn finish_closed_connection(
         else {
             return;
         };
+        let mut scheduled_cp = None;
         if let Some(turn) = connection.turn {
             let (status, error) = if closing {
                 let reason = if turn.status == TurnStatus::Starting {
@@ -421,13 +349,26 @@ async fn finish_closed_connection(
             } else {
                 (TurnStatus::Failed, Some(reason))
             };
-            state.finish(thread_id, turn.id, status, error, None);
-            state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
+            let reg = if !closing {
+                begin_post_turn_checkpoint_if_eligible(
+                    runtime, &state, thread_id, generation, turn.id, status,
+                )
+            } else {
+                None
+            };
+            let has_cp = reg.is_some();
+            if let Some(cp) = reg {
+                scheduled_cp = Some((turn.id, status, cp));
+            }
+            state.finish_with_checkpoint_mode(thread_id, turn.id, status, error, None, has_cp);
         }
         let drained = state.drain_connection_subagents(thread_id);
         state.connections.remove(&thread_id);
-        (state.take_persist_batch(), drained)
+        (state.take_persist_batch(), drained, scheduled_cp)
     };
+    if let Some((turn_id, status, reg)) = scheduled_cp {
+        spawn_post_turn_checkpoint_task(runtime, Some(reg), thread_id, turn_id, status);
+    }
     let _ = persist.finish(runtime).await;
     settle_drained_connection_subagents(runtime, thread_id, drained_subagents, now_epoch_millis())
         .await;
@@ -471,33 +412,38 @@ async fn forward_messages(
                     let Some(runtime_arc) = runtime.upgrade() else {
                         break "Pamu 线程已关闭".into();
                     };
-                    let checkpoint_updates = match &event {
-                        ProviderEvent::TurnFinished {
-                            turn_id, status, ..
-                        } if status.is_terminal() => {
-                            capture_post_turn_checkpoint_cancellable(
-                                &runtime_arc,
-                                PostTurnCheckpointTarget {
+                    let streaming = runtime_arc.options.streaming;
+                    let (deferred, persist, scheduled_cp) = {
+                        let mut state = runtime_arc.state.lock().await;
+                        let reg = match &event {
+                            ProviderEvent::TurnFinished { turn_id, status, .. }
+                                if status.is_terminal() =>
+                            {
+                                begin_post_turn_checkpoint_if_eligible(
+                                    &runtime_arc,
+                                    &state,
                                     thread_id,
                                     generation,
-                                    turn_id: *turn_id,
-                                    status: *status,
-                                },
-                                input,
-                                &mut closing,
-                                &mut pending_commands,
-                            )
-                            .await
-                        }
-                        _ => Vec::new(),
+                                    *turn_id,
+                                    *status,
+                                )
+                                .map(|cp| (*turn_id, *status, cp))
+                            }
+                            _ => None,
+                        };
+                        let deferred = state.receive_with_checkpoint_mode(
+                            runtime,
+                            streaming,
+                            thread_id,
+                            generation,
+                            event,
+                            reg.is_some(),
+                        );
+                        (deferred, state.take_persist_batch(), reg)
                     };
-                    let streaming = runtime_arc.options.streaming;
-                    let (deferred, persist) = {
-                        let mut state = runtime_arc.state.lock().await;
-                        let deferred = state.receive(runtime, streaming, thread_id, generation, event);
-                        state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
-                        (deferred, state.take_persist_batch())
-                    };
+                    if let Some((turn_id, status, cp)) = scheduled_cp {
+                        spawn_post_turn_checkpoint_task(&runtime_arc, Some(cp), thread_id, turn_id, status);
+                    }
                     if persist.has_committed_turns() {
                         if let Err(error) = persist.finish(&runtime_arc).await {
                             break error.to_string();
@@ -506,7 +452,10 @@ async fn forward_messages(
                         persist.detach_with_logging(&runtime_arc);
                     }
                     if let Err(error) = run_deferred_receive_action(&runtime_arc, deferred).await {
-                        break error.to_string();
+                        log::warn!(
+                            target: "pamu::runtime",
+                            "deferred receive action failed on thread {thread_id}: {error}"
+                        );
                     }
                 }
                 None => break "Provider 连接已关闭".into(),
@@ -544,28 +493,7 @@ pub(in crate::runtime) async fn stop_watchdog_after(
     let Some(inner) = inner.upgrade() else {
         return;
     };
-    let still_stopping = {
-        let state = inner.state.lock().await;
-        state
-            .connections
-            .get(&thread_id)
-            .filter(|connection| connection.generation == generation)
-            .and_then(|connection| connection.turn)
-            .is_some_and(|turn| turn.id == turn_id && turn.status == TurnStatus::Stopping)
-    };
-    if !still_stopping {
-        return;
-    }
-    let checkpoint_updates = capture_post_turn_checkpoint_if_needed(
-        &inner,
-        thread_id,
-        generation,
-        turn_id,
-        TurnStatus::Interrupted,
-        inner.shutdown_token.clone(),
-    )
-    .await;
-    let (persist, drained_subagents) = {
+    let (persist, drained_subagents, scheduled_cp) = {
         let mut state = inner.state.lock().await;
         let Some(connection) = state
             .connections
@@ -580,12 +508,33 @@ pub(in crate::runtime) async fn stop_watchdog_after(
         {
             return;
         }
-        state.finish(thread_id, turn_id, TurnStatus::Interrupted, None, None);
-        state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
+        let reg = begin_post_turn_checkpoint_if_eligible(
+            &inner,
+            &state,
+            thread_id,
+            generation,
+            turn_id,
+            TurnStatus::Interrupted,
+        );
+        state.finish_with_checkpoint_mode(
+            thread_id,
+            turn_id,
+            TurnStatus::Interrupted,
+            None,
+            None,
+            reg.is_some(),
+        );
         let drained = state.drain_connection_subagents(thread_id);
         state.connections.remove(&thread_id);
-        (state.take_persist_batch(), drained)
+        (state.take_persist_batch(), drained, reg)
     };
+    spawn_post_turn_checkpoint_task(
+        &inner,
+        scheduled_cp,
+        thread_id,
+        turn_id,
+        TurnStatus::Interrupted,
+    );
     let _ = persist.finish(&inner).await;
     settle_drained_connection_subagents(&inner, thread_id, drained_subagents, now_epoch_millis())
         .await;

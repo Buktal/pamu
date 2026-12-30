@@ -79,13 +79,12 @@ fn encode_runtime_cursor(scanned_so_far: u32, inner_cursor: &str) -> String {
     format!("{RUNTIME_SCAN_CURSOR_PREFIX}{scanned_so_far}:{inner_cursor}")
 }
 
-/// Clamps any external session permission mode so imported threads never inherit `FullAccess`.
+/// Preserves `ReadOnly` and `AutoEdit` while clamping `FullAccess` to `Ask`.
 /// Returns `(effective_mode, permission_clamped)`.
 fn clamp_imported_permission_mode(source_mode: Option<PermissionMode>) -> (PermissionMode, bool) {
     match source_mode {
-        Some(PermissionMode::FullAccess) | Some(PermissionMode::AutoEdit) => {
-            (PermissionMode::Ask, true)
-        }
+        Some(PermissionMode::FullAccess) => (PermissionMode::Ask, true),
+        Some(PermissionMode::AutoEdit) => (PermissionMode::AutoEdit, false),
         Some(PermissionMode::ReadOnly) => (PermissionMode::ReadOnly, false),
         Some(PermissionMode::Ask) | None => (PermissionMode::Ask, false),
     }

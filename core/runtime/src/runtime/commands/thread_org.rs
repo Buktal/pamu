@@ -97,6 +97,7 @@ impl AgentRuntime {
                     &input.prompt,
                     input.rich_prompt_json.as_deref(),
                     &input.references,
+                    &input.skills,
                     now,
                 )
             })
@@ -183,7 +184,7 @@ impl AgentRuntime {
                 )
             })
             .await?;
-        {
+        let next_seq = {
             let mut state = self.inner.state.lock().await;
             state.cache_thread_meta(&updated);
             if let Some(connection) = state.connections.get_mut(&thread_id) {
@@ -197,13 +198,13 @@ impl AgentRuntime {
                     connection.needs_restart = true;
                 }
             }
-            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
-        }
+            state.broadcast_change(thread_id, metadata_update_change(&updated))
+        };
+        let _ = self
+            .inner
+            .store
+            .advance_thread_seq_coalesced(thread_id, next_seq)
+            .await;
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
@@ -263,16 +264,18 @@ impl AgentRuntime {
         Ok(updated)
     }
 
-    /// Publishes updated thread metadata to in-memory cache, live subscribers, and detached seq storage.
+    /// Publishes updated thread metadata to in-memory cache, live subscribers, and coalesced seq storage.
     async fn publish_thread_metadata(&self, thread_id: Uuid, updated: &Thread) {
-        let mut state = self.inner.state.lock().await;
-        state.cache_thread_meta(updated);
-        let next_seq = state.broadcast_change(thread_id, metadata_update_change(updated));
-        self.inner
+        let next_seq = {
+            let mut state = self.inner.state.lock().await;
+            state.cache_thread_meta(updated);
+            state.broadcast_change(thread_id, metadata_update_change(updated))
+        };
+        let _ = self
+            .inner
             .store
-            .enqueue_write_detached("advance thread seq", move |store| {
-                store.advance_thread_seq(thread_id, next_seq)
-            });
+            .advance_thread_seq_coalesced(thread_id, next_seq)
+            .await;
     }
 
     /// Awaits a FIFO-enqueued archive write, then publishes metadata and detaches any idle connection only if archived.
@@ -286,18 +289,26 @@ impl AgentRuntime {
         let Some(mut updated) = archive_write.await? else {
             return Ok(None);
         };
-        let detached = {
+        let (detached, next_seq) = {
             let mut state = self.inner.state.lock().await;
+            // Mark non-empty queued follow-ups paused before releasing `reconfig_guard` so idle promotion cannot spin.
+            state.followups.mark_paused_if_non_empty(thread_id);
             if let Some(guard) = reconfig_guard.as_mut() {
                 guard.release_locked(&mut state);
             }
-            self.publish_thread_metadata_locked(&mut state, &updated);
-            if state.thread_work_status(thread_id).has_any_blocking_work() {
+            let next_seq = self.publish_thread_metadata_locked(&mut state, &updated);
+            let detached = if state.thread_work_status(thread_id).has_any_blocking_work() {
                 None
             } else {
                 Some(state.detach_connection(thread_id))
-            }
+            };
+            (detached, next_seq)
         };
+        let _ = self
+            .inner
+            .store
+            .advance_thread_seq_coalesced(thread_id, next_seq)
+            .await;
         if let Some(detached) = detached {
             detached
                 .settle_and_teardown(&self.inner, now_ms, false)
@@ -539,7 +550,7 @@ impl AgentRuntime {
         let mut updated = self
             .persist_prepared_scheduled_thread(thread_id, &req, fresh_resolved)
             .await?;
-        {
+        let next_seq = {
             let mut state = self.inner.state.lock().await;
             if is_fresh {
                 state.clear_thread_handoff_queues(thread_id);
@@ -562,9 +573,15 @@ impl AgentRuntime {
                     },
                 );
             }
-            self.publish_thread_metadata_locked(&mut state, &updated);
+            let next_seq = self.publish_thread_metadata_locked(&mut state, &updated);
             reconfig_guard.release_locked(&mut state);
-        }
+            next_seq
+        };
+        let _ = self
+            .inner
+            .store
+            .advance_thread_seq_coalesced(thread_id, next_seq)
+            .await;
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(PreparedScheduledThread::Ready(Box::new(updated)))
     }
@@ -620,19 +637,15 @@ impl AgentRuntime {
             .await
     }
 
-    /// Caches `updated` metadata, broadcasts `metadata_update_change`, and detaches seq persistence.
+    /// Caches `updated` metadata and broadcasts `metadata_update_change`, returning the new `seq`
+    /// for off-lock coalesced persistence via `StoreHandle::advance_thread_seq_coalesced`.
     pub(super) fn publish_thread_metadata_locked(
         &self,
         state: &mut crate::runtime::state::State,
         updated: &Thread,
-    ) {
+    ) -> i64 {
         let thread_id = updated.id;
         state.cache_thread_meta(updated);
-        let next_seq = state.broadcast_change(thread_id, metadata_update_change(updated));
-        self.inner
-            .store
-            .enqueue_write_detached("advance thread seq", move |store| {
-                store.advance_thread_seq(thread_id, next_seq)
-            });
+        state.broadcast_change(thread_id, metadata_update_change(updated))
     }
 }

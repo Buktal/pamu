@@ -590,6 +590,7 @@ impl AgentRuntime {
             source_turn_id: plan.source_turn_id,
             source_turn_ordinal: plan.source_turn_ordinal,
             created_worktree,
+            worktree_bootstrap: None,
         })
     }
 

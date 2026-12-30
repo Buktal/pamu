@@ -33,8 +33,8 @@ pub mod workspace_files;
 pub mod worktrees;
 
 pub use attachments::{
-    AttachmentService, MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
-    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
+    AttachmentService, MAX_INLINE_EXPAND_TEXT_BYTES, MAX_TURN_ATTACHMENTS,
+    MAX_TURN_ATTACHMENTS_TOTAL_BYTES, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
 };
 pub use checkpoints::{
     CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER,
@@ -135,4 +135,7 @@ pub use workspace_files::{
     WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES, WorkspaceFilesService, WorkspaceGrepRequest,
     WorkspaceGrepResponse, WorkspaceReferenceIssue, resolve_contained_workspace_file,
 };
-pub use worktrees::{ManagedWorktreeService, WorktreePolicy};
+pub use worktrees::{
+    MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
+    ManagedWorktreeService, WorktreePolicy,
+};

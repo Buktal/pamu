@@ -7,6 +7,7 @@ mod commands;
 mod compaction;
 mod connection;
 mod dispatch;
+mod followups;
 mod hooks;
 mod lifecycle;
 mod resolver;
@@ -36,7 +37,7 @@ pub(crate) use self::commands::{
 };
 pub use self::compaction::{CompactionPolicy, MAX_POST_COMPACTION_TURNS_PER_THREAD};
 pub use self::connection::INTERRUPT_DEADLINE;
-pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook};
+pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook, PostTurnAfterGuard};
 pub use self::resolver::DefaultProviderInstanceResolver;
 pub use self::services::{RuntimeServices, RuntimeServicesOptions};
 pub(crate) use self::session_ops::ForkWorktreeDestination;

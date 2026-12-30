@@ -1365,6 +1365,18 @@ mod pre_dispatch_guard {
     }
 
     impl CheckpointLifecycleHook for PausedCheckpointHook {
+        /// Returns a no-op barrier guard in this hook test stub.
+        fn begin_post_turn_after(
+            &self,
+            _thread_id: Uuid,
+            _turn_id: Uuid,
+        ) -> crate::runtime::hooks::PostTurnAfterGuard {
+            crate::runtime::hooks::PostTurnAfterGuard::new(
+                tokio_util::sync::CancellationToken::new(),
+                || {},
+            )
+        }
+
         /// Signals test entry and parks pre-dispatch until `release` gets a permit.
         fn capture_before(
             &self,
@@ -3909,6 +3921,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     prompt: "draft on deleting thread".into(),
                     rich_prompt_json: None,
                     references: Vec::new(),
+                    skills: Vec::new(),
                 })
                 .await,
             Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
@@ -3934,6 +3947,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     prompt: "draft during shutdown".into(),
                     rich_prompt_json: None,
                     references: Vec::new(),
+                    skills: Vec::new(),
                 })
                 .await,
             Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
@@ -4055,7 +4069,12 @@ mod runtime_lifecycle_and_guard_hardening {
             .await
             .compactions
             .starting
-            .insert(thread.id);
+            .insert(
+                thread.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
         let compact_err = runtime
             .compact_thread(CompactThreadRequest {
                 thread_id: thread.id,
@@ -4268,7 +4287,12 @@ mod runtime_lifecycle_and_guard_hardening {
             assert!(!state.has_blocking_thread_work(thread_a.id));
 
             // Self-excluding compaction admission check must report false when only `compactions.starting` is set.
-            state.compactions.starting.insert(thread_a.id);
+            state.compactions.starting.insert(
+                thread_a.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
             assert!(
                 !state
                     .thread_work_status(thread_a.id)
@@ -4346,7 +4370,12 @@ mod runtime_lifecycle_and_guard_hardening {
 
         {
             let mut state = runtime.inner.state.lock().await;
-            state.compactions.promoting.insert(t_promoting.id);
+            state.compactions.promoting.insert(
+                t_promoting.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
             state.compactions.queued.insert(
                 t_queued.id,
                 QueuedCompaction {
@@ -4358,7 +4387,12 @@ mod runtime_lifecycle_and_guard_hardening {
                     tokens_before: None,
                 },
             );
-            state.compactions.starting.insert(t_starting.id);
+            state.compactions.starting.insert(
+                t_starting.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
             state.starting_send_turns.insert(t_send.id);
             for (tid, seq) in [
                 (t_promoting.id, 11),
@@ -4404,7 +4438,7 @@ mod runtime_lifecycle_and_guard_hardening {
             .await
             .expect("slot guard fallback task should finish");
         let state = runtime.inner.state.lock().await;
-        assert!(!state.compactions.promoting.contains(&t_promoting.id));
+        assert!(!state.compactions.promoting.contains_key(&t_promoting.id));
     }
 
     /// Verifies dropping `StartingSend` slot guard advances stranded `post_compaction_turns`.
@@ -4507,7 +4541,12 @@ mod runtime_lifecycle_and_guard_hardening {
 
         {
             let mut state = runtime.inner.state.lock().await;
-            state.compactions.promoting.insert(thread.id);
+            state.compactions.promoting.insert(
+                thread.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
         }
         let err = runtime
             .compact_thread(crate::session_ops::CompactThreadRequest {
@@ -4535,7 +4574,12 @@ mod runtime_lifecycle_and_guard_hardening {
         {
             let mut state = runtime.inner.state.lock().await;
             state.compactions.promoting.remove(&thread.id);
-            state.compactions.starting.insert(thread.id);
+            state.compactions.starting.insert(
+                thread.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
             let res = crate::runtime::compaction::promotion::stage_promoted_post_compaction_turn(
                 &mut state,
                 &runtime.inner,
@@ -4660,11 +4704,11 @@ mod runtime_lifecycle_and_guard_hardening {
         }
 
         // Finish compaction while `send_turn` is paused holding `starting_send_turns`;
-        // `advance_compaction_or_post_queue` must defer promoting `post_compaction_turns`.
+        // `advance_thread_queues` must defer promoting `post_compaction_turns`.
         {
             let mut state = runtime.inner.state.lock().await;
             state.compactions.active.remove(&tid);
-            state.advance_compaction_or_post_queue(tid);
+            state.advance_thread_queues(tid, None);
             assert!(state.compactions.has_post_compaction_turns(tid));
         }
 
@@ -4731,8 +4775,18 @@ mod runtime_lifecycle_and_guard_hardening {
         {
             let mut state = runtime.inner.state.lock().await;
             state.starting_send_turns.insert(t_send.id);
-            state.compactions.starting.insert(t_comp_start.id);
-            state.compactions.promoting.insert(t_comp_prom.id);
+            state.compactions.starting.insert(
+                t_comp_start.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
+            state.compactions.promoting.insert(
+                t_comp_prom.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: tokio_util::sync::CancellationToken::new(),
+                },
+            );
             state.compactions.queued.insert(
                 t_comp_queue.id,
                 QueuedCompaction {
@@ -5952,6 +6006,1045 @@ mod session_continuity_and_reconfig_tests {
         assert!(beta_captured[0].is_some());
         assert!(beta_captured[1].is_some());
 
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `cancel_thread_compaction` cancels both `starting` and `promoting` windows
+    /// without returning `TurnNotActive` or dispatching a ghost compaction turn.
+    #[tokio::test]
+    async fn cancel_thread_compaction_cancels_starting_and_promoting_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("compact-cancel.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(ControlledAdapter::new("cancel-fixture", None, false, false));
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("cancel-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap();
+
+        let starting_cancel = tokio_util::sync::CancellationToken::new();
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.starting.insert(
+                thread.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: starting_cancel.clone(),
+                },
+            );
+        }
+        runtime.cancel_thread_compaction(thread.id).await.unwrap();
+        assert!(starting_cancel.is_cancelled());
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.starting.remove(&thread.id);
+        }
+
+        let promoting_cancel = tokio_util::sync::CancellationToken::new();
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.promoting.insert(
+                thread.id,
+                crate::runtime::compaction::PendingCompactionOp {
+                    cancel: promoting_cancel.clone(),
+                },
+            );
+        }
+        runtime.cancel_thread_compaction(thread.id).await.unwrap();
+        assert!(promoting_cancel.is_cancelled());
+        runtime.shutdown().await;
+    }
+
+    /// Verifies native session import preserves `AutoEdit` while clamping `FullAccess` to `Ask`.
+    #[tokio::test]
+    async fn import_native_sessions_preserves_auto_edit_and_clamps_full_access() {
+        use pamu_provider_api::{
+            NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest,
+            NativeSessionOpError, NativeSessionSummary,
+        };
+        use std::path::PathBuf;
+
+        struct ImportClampAdapter;
+        impl ProviderAdapter for ImportClampAdapter {
+            fn description(&self) -> ProviderDescription {
+                let mut capabilities = ProviderCapabilities::default();
+                capabilities.list_native_sessions = true;
+                ProviderDescription {
+                    id: "import-clamp",
+                    name: "Import Clamp",
+                    capabilities,
+                    supports_server_url: false,
+                }
+            }
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                Box::pin(async { Err(ProviderError::ConnectionFailed("unused".into())) })
+            }
+            fn list_native_sessions(
+                &self,
+                _request: NativeSessionListRequest,
+                _launch: ResolvedProviderLaunch,
+            ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
+                Box::pin(async {
+                    Ok(NativeSessionListPage {
+                        sessions: vec![
+                            NativeSessionSummary {
+                                native_session_id: "sess-auto".into(),
+                                title: Some("auto".into()),
+                                preview: None,
+                                workspace_path: None,
+                                updated_at: Some(10),
+                                created_at: Some(10),
+                                message_count: Some(1),
+                                model_id: None,
+                                external_lock_pid: None,
+                            },
+                            NativeSessionSummary {
+                                native_session_id: "sess-full".into(),
+                                title: Some("full".into()),
+                                preview: None,
+                                workspace_path: None,
+                                updated_at: Some(20),
+                                created_at: Some(20),
+                                message_count: Some(1),
+                                model_id: None,
+                                external_lock_pid: None,
+                            },
+                        ],
+                        next_cursor: None,
+                        truncated: false,
+                    })
+                })
+            }
+            fn read_native_session_history(
+                &self,
+                native_session_id: String,
+                _workspace: Option<PathBuf>,
+                _launch: ResolvedProviderLaunch,
+            ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
+                let mode = if native_session_id == "sess-auto" {
+                    PermissionMode::AutoEdit
+                } else {
+                    PermissionMode::FullAccess
+                };
+                Box::pin(async move {
+                    Ok(NativeSessionHistory {
+                        native_session_id,
+                        title: Some("imported".into()),
+                        workspace_path: None,
+                        turns: Vec::new(),
+                        truncated: false,
+                        omitted_turns: 0,
+                        source_permission_mode: Some(mode),
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("import-clamp.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let runtime = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(ImportClampAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let res = runtime
+            .import_native_sessions(crate::session_ops::ImportNativeSessionsRequest {
+                instance_id: "import-clamp".into(),
+                items: vec![
+                    crate::session_ops::ImportNativeSessionItem {
+                        native_session_id: "sess-auto".into(),
+                        workspace_id: None,
+                        workspace_path: Some(workspace.clone()),
+                        import_as_copy: false,
+                    },
+                    crate::session_ops::ImportNativeSessionItem {
+                        native_session_id: "sess-full".into(),
+                        workspace_id: None,
+                        workspace_path: Some(workspace),
+                        import_as_copy: false,
+                    },
+                ],
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.imported_count, 2);
+        let auto_out = res
+            .outcomes
+            .iter()
+            .find(|o| o.native_session_id == "sess-auto")
+            .unwrap();
+        assert!(!auto_out.permission_clamped);
+        assert_eq!(
+            auto_out.thread.as_ref().unwrap().permission_mode,
+            PermissionMode::AutoEdit
+        );
+        let full_out = res
+            .outcomes
+            .iter()
+            .find(|o| o.native_session_id == "sess-full")
+            .unwrap();
+        assert!(full_out.permission_clamped);
+        assert_eq!(
+            full_out.thread.as_ref().unwrap().permission_mode,
+            PermissionMode::Ask
+        );
+        runtime.shutdown().await;
+    }
+
+    /// Verifies follow-up queue attachment claiming, update cleanup, edit-pause gating,
+    /// pause-on-interrupt, and `promote_thread_followup` immediate dispatch.
+    #[tokio::test]
+    async fn followup_queue_claims_attachments_cleans_on_update_and_promotes() {
+        use crate::attachments::{AttachmentService, StageAttachmentInput};
+        use crate::model::{
+            EnqueueThreadFollowupInput, FollowupQueuePauseReason, UpdateThreadFollowupInput,
+        };
+        use pamu_provider_api::{
+            ProviderEvent, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+        };
+        use tokio::sync::Semaphore;
+
+        struct GateProvider {
+            release: Arc<Semaphore>,
+            started_tx: mpsc::UnboundedSender<(Uuid, String)>,
+            prompts: Arc<std::sync::Mutex<Vec<String>>>,
+        }
+        impl ProviderAdapter for GateProvider {
+            fn description(&self) -> ProviderDescription {
+                let mut capabilities = ProviderCapabilities::default();
+                capabilities.interrupt = true;
+                ProviderDescription {
+                    id: "followup-gate",
+                    name: "Followup Gate",
+                    capabilities,
+                    supports_server_url: false,
+                }
+            }
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let release = Arc::clone(&self.release);
+                let started_tx = self.started_tx.clone();
+                let prompts = Arc::clone(&self.prompts);
+                Box::pin(async move {
+                    let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                    let (evt_tx, evt_rx) = mpsc::channel(32);
+                    tokio::spawn(async move {
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, input } => {
+                                    prompts.lock().unwrap().push(input.prompt.clone());
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let _ = started_tx.send((turn_id, input.prompt));
+                                    let mut finish_status = TurnStatus::Completed;
+                                    tokio::select! {
+                                        Ok(permit) = release.acquire() => {
+                                            permit.forget();
+                                        }
+                                        Some(next_cmd) = cmd_rx.recv() => {
+                                            if matches!(next_cmd, ProviderCommand::Interrupt { .. }) {
+                                                finish_status = TurnStatus::Interrupted;
+                                            }
+                                        }
+                                    }
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: finish_status,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                }
+                                ProviderCommand::Interrupt { .. } => {}
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession {
+                        commands: cmd_tx,
+                        events: evt_rx,
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("followup-rt.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let release = Arc::new(Semaphore::new(0));
+        let (started_tx, mut started_rx) = mpsc::unbounded_channel();
+        let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let runtime = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(GateProvider {
+                release: Arc::clone(&release),
+                started_tx,
+                prompts: Arc::clone(&prompts),
+            }) as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let attachments = AttachmentService::for_database(&db_path);
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("followup-gate"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap();
+
+        // Start turn 1 and hold it open.
+        let turn1 = Uuid::new_v4();
+        runtime
+            .send(thread.id, turn1, "first".into())
+            .await
+            .unwrap();
+        let (t1, p1) = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(t1, turn1);
+        assert_eq!(p1, "first");
+
+        // Stage an attachment and enqueue a follow-up while turn 1 runs.
+        let staged = attachments
+            .stage(
+                thread.id.to_string(),
+                None,
+                StageAttachmentInput::Text {
+                    file_name: Some("note.txt".into()),
+                    text: "hello followup".into(),
+                    source: TurnAttachmentSource::OversizedText,
+                },
+            )
+            .await
+            .unwrap();
+        let staged_meta = TurnAttachmentMeta {
+            id: staged.id.clone(),
+            file_name: staged.file_name.clone(),
+            mime_type: staged.mime_type.clone(),
+            size_bytes: staged.size_bytes,
+            source: staged.source,
+            delivery: TurnAttachmentDelivery::PathReference,
+            claimed_path: None,
+            thumbnail_data_url: None,
+        };
+        let q_state = runtime
+            .enqueue_thread_followup(
+                thread.id,
+                EnqueueThreadFollowupInput {
+                    prompt: "second-with-att".into(),
+                    attachments: vec![staged_meta],
+                    ..EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(q_state.items.len(), 1);
+        let item_id = q_state.items[0].id;
+        let claimed_path = std::path::PathBuf::from(
+            q_state.items[0].attachments[0]
+                .claimed_path
+                .as_deref()
+                .unwrap(),
+        );
+        assert!(claimed_path.is_file());
+        assert!(
+            !dir.path()
+                .join("attachments/staged")
+                .join(&staged.id)
+                .exists(),
+            "staged original must be removed once claimed by follow-up enqueue"
+        );
+
+        // Update dropping the attachment must delete its claimed file from disk.
+        let updated = runtime
+            .update_thread_followup(
+                thread.id,
+                item_id,
+                UpdateThreadFollowupInput {
+                    prompt: "second-updated".into(),
+                    ..UpdateThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(updated.items[0].attachments.is_empty());
+        assert!(!claimed_path.exists());
+
+        // Hold edit pause while completing turn 1; queue must stay parked until editing ends.
+        runtime
+            .set_thread_followup_editing(thread.id, true)
+            .await
+            .unwrap();
+        release.add_permits(1);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(started_rx.try_recv().is_err());
+        assert_eq!(prompts.lock().unwrap().as_slice(), ["first"]);
+
+        // Releasing edit pause auto-promotes the queued follow-up immediately.
+        runtime
+            .set_thread_followup_editing(thread.id, false)
+            .await
+            .unwrap();
+        let (_, p2) = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(p2, "second-updated");
+        assert_eq!(
+            prompts.lock().unwrap().as_slice(),
+            ["first", "second-updated"]
+        );
+
+        // Queue a third item and use `promote_thread_followup` to interrupt turn 2 and run it next.
+        let q3 = runtime
+            .enqueue_thread_followup(
+                thread.id,
+                EnqueueThreadFollowupInput {
+                    prompt: "third-now".into(),
+                    ..EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        runtime
+            .promote_thread_followup(thread.id, q3.items[0].id)
+            .await
+            .unwrap();
+        let (third_turn_id, p3) = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(p3, "third-now");
+        assert_eq!(
+            prompts.lock().unwrap().as_slice(),
+            ["first", "second-updated", "third-now"]
+        );
+
+        // Enqueue a fourth item and interrupt turn 3 to confirm real pause-on-interrupt behavior.
+        runtime
+            .enqueue_thread_followup(
+                thread.id,
+                EnqueueThreadFollowupInput {
+                    prompt: "fourth".into(),
+                    ..EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        runtime.interrupt(thread.id, third_turn_id).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snap = runtime.snapshot(thread.id).await.unwrap();
+                if snap.followup_pause_reason == Some(FollowupQueuePauseReason::Stopped) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(started_rx.try_recv().is_err());
+        assert_eq!(
+            prompts.lock().unwrap().as_slice(),
+            ["first", "second-updated", "third-now"]
+        );
+
+        runtime.resume_thread_followups(thread.id).await.unwrap();
+        let (_, fourth_prompt) = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fourth_prompt, "fourth");
+        release.add_permits(1);
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `advance_thread_queues(None)` promotes idle follow-ups, `resume_thread_followups`
+    /// clears `editing_threads`, `promote_thread_followup` retains `pending_immediate` while
+    /// reconfiguring, and post-compaction promotion skips `CompactionStateUpdated { starting: true }`.
+    #[tokio::test]
+    async fn queue_advance_editing_clear_pending_immediate_and_post_compaction_events() {
+        /// Minimal stub adapter registered so thread creation and compaction tests pass provider lookup.
+        struct FollowupQueueInvariantStub;
+
+        impl ProviderAdapter for FollowupQueueInvariantStub {
+            /// Returns static metadata for the stub adapter.
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "followup-invariant-stub",
+                    name: "Followup Invariant Stub",
+                    capabilities: ProviderCapabilities::default(),
+                    supports_server_url: false,
+                }
+            }
+
+            /// Reports unavailable for stub probes.
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+
+            /// Rejects session startup for stub adapters.
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("followup-invariants.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let runtime = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(FollowupQueueInvariantStub) as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("followup-invariant-stub"),
+                instance_id: None,
+                side_chat_parent_thread_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        let tid = thread.id;
+        let mut sub = runtime.subscribe(tid).await.unwrap();
+
+        // Advance thread seq in SQLite without warming a fresh handle, then verify `compact_thread`
+        // hydrates seq before broadcasting `CompactionStateUpdated`.
+        runtime
+            .inner
+            .store
+            .write(move |store| store.advance_thread_seq(tid, 42))
+            .await
+            .unwrap();
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.thread_seqs.remove(&tid);
+        }
+        let _ = runtime
+            .compact_thread(crate::session_ops::CompactThreadRequest {
+                thread_id: tid,
+                trigger: pamu_provider_api::CompactionTrigger::Manual,
+                custom_instructions: None,
+            })
+            .await;
+        let mut saw_high_compaction_seq = false;
+        while let Ok(evt) = sub.events.try_recv() {
+            if matches!(
+                evt.change,
+                crate::model::ThreadChange::CompactionStateUpdated { .. }
+            ) {
+                assert!(
+                    evt.seq > 42,
+                    "CompactionStateUpdated must not broadcast cold seq=1: got {}",
+                    evt.seq
+                );
+                saw_high_compaction_seq = true;
+            }
+        }
+        assert!(saw_high_compaction_seq);
+
+        // Promoting a queued post-compaction normal turn must NOT emit `CompactionStateUpdated { starting: true }`.
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.post_compaction_turns.insert(
+                tid,
+                std::collections::VecDeque::from([
+                    crate::runtime::compaction::QueuedPostCompactionTurn {
+                        turn_id: Uuid::new_v4(),
+                        input: TurnInput {
+                            prompt: "after-compact".into(),
+                            permission_mode: PermissionMode::Ask,
+                            ..TurnInput::default()
+                        },
+                    },
+                ]),
+            );
+            state.advance_thread_queues(tid, None);
+            assert!(state.compactions.is_post_compaction_promoting(tid));
+            assert!(!state.compactions.is_promoting(tid));
+        }
+        while let Ok(evt) = sub.events.try_recv() {
+            if let crate::model::ThreadChange::CompactionStateUpdated { starting: true } =
+                evt.change
+            {
+                panic!("normal post-compaction turn must not emit CompactionStateUpdated(true)");
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // `promote_thread_followup` must keep `pending_immediate` when blocking non-turn work is active.
+        let item_id = runtime
+            .enqueue_thread_followup(
+                tid,
+                crate::model::EnqueueThreadFollowupInput {
+                    prompt: "urgent".into(),
+                    ..crate::model::EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap()
+            .items[0]
+            .id;
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.reconfiguring_threads.insert(tid);
+        }
+        let promoted = runtime.promote_thread_followup(tid, item_id).await.unwrap();
+        assert_eq!(promoted.pending_immediate_item_id, Some(item_id));
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.reconfiguring_threads.remove(&tid);
+            state.followups.pending_immediate.remove(&tid);
+            state.followups.start_editing(tid);
+        }
+
+        // `resume_thread_followups` must clear `editing_threads`.
+        runtime.resume_thread_followups(tid).await.unwrap();
+        {
+            let state = runtime.inner.state.lock().await;
+            assert!(
+                !state.followups.is_editing(tid),
+                "resume_thread_followups must clear editing_threads"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // `advance_thread_queues(None)` must mark an unpaused idle follow-up for promotion.
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.followups.stop_editing(tid);
+            state.followups.promoting.remove(&tid);
+            state.followups.pending_immediate.remove(&tid);
+            state.followups.sync_summary(tid, 1, false);
+            state.advance_thread_queues(tid, None);
+            assert!(
+                state.followups.promoting.contains(&tid),
+                "advance_thread_queues(None) must promote unpaused idle follow-ups"
+            );
+        }
+        runtime.shutdown().await;
+    }
+
+    /// Verifies follow-up payload validation rejects malformed JSON, `finish_unstarted_followup_rollback`
+    /// restores the FIFO head and persists seq before releasing `followups.promoting`, and
+    /// `reconcile_promote_interrupt_failure` handles `TurnNotActive` without resurrecting consumed items.
+    #[tokio::test]
+    async fn followup_validation_rollback_ordering_and_turn_not_active_reconciliation() {
+        /// Minimal stub adapter for follow-up boundary and rollback ordering tests.
+        struct FollowupRollbackStub;
+
+        impl ProviderAdapter for FollowupRollbackStub {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "followup-rollback",
+                    name: "Followup Rollback Stub",
+                    capabilities: ProviderCapabilities::default(),
+                    supports_server_url: false,
+                }
+            }
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("followup-rollback.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let runtime = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(FollowupRollbackStub) as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("followup-rollback"),
+                instance_id: None,
+                side_chat_parent_thread_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        let tid = thread.id;
+
+        // 1. Invalid `rich_prompt_json` is rejected with `InvalidFollowupPayload`.
+        let bad = runtime
+            .enqueue_thread_followup(
+                tid,
+                crate::model::EnqueueThreadFollowupInput {
+                    prompt: "hello".into(),
+                    rich_prompt_json: Some("{bad-json".into()),
+                    ..crate::model::EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            bad,
+            RuntimeError::Core(crate::error::RuntimeCoreError::InvalidFollowupPayload)
+        ));
+
+        // 2. `finish_unstarted_followup_rollback` restores FIFO head and persists seq before releasing slot.
+        let item_b = crate::model::QueuedFollowupItem {
+            id: Uuid::new_v4(),
+            prompt: "second-b".into(),
+            rich_prompt_json: None,
+            references: Vec::new(),
+            skills: Vec::new(),
+            attachments: Vec::new(),
+            created_at: 20,
+            updated_at: 20,
+        };
+        let item_a = crate::model::QueuedFollowupItem {
+            id: Uuid::new_v4(),
+            prompt: "head-a".into(),
+            rich_prompt_json: None,
+            references: Vec::new(),
+            skills: Vec::new(),
+            attachments: Vec::new(),
+            created_at: 10,
+            updated_at: 10,
+        };
+        let turn_id = Uuid::new_v4();
+        let item_b_clone = item_b.clone();
+        let item_a_clone = item_a.clone();
+        runtime
+            .inner
+            .store
+            .write(move |store| {
+                let _ = store.enqueue_thread_followup(tid, &item_b_clone)?;
+                let _ = store.enqueue_thread_followup(tid, &item_a_clone)?;
+                let turn = crate::runtime::commands::turn_staging::build_standard_turn(
+                    turn_id,
+                    1,
+                    &thread,
+                    &TurnInput {
+                        prompt: "head-a".into(),
+                        permission_mode: PermissionMode::Ask,
+                        ..TurnInput::default()
+                    },
+                    TurnStatus::Starting,
+                    30,
+                );
+                let _ = store.insert_turn_and_delete_followup(tid, &turn, item_a_clone.id, 30)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let _ = runtime.inner.ensure_thread_seq(tid).await;
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.followups.promoting.insert(tid);
+        }
+        crate::runtime::work_status::finish_unstarted_followup_rollback(
+            &runtime.inner,
+            tid,
+            turn_id,
+            item_a.clone(),
+            true,
+            Some(crate::runtime::work_status::ThreadSlotKind::FollowupPromotion),
+        )
+        .await;
+        let (restored_items, _) = runtime
+            .inner
+            .store
+            .read(move |store| store.list_thread_followups(tid))
+            .await
+            .unwrap();
+        assert_eq!(restored_items[0].id, item_a.id);
+        assert_eq!(restored_items[1].id, item_b.id);
+        let db_seq = runtime
+            .inner
+            .store
+            .read(move |store| store.thread_seq(tid))
+            .await
+            .unwrap();
+        assert!(db_seq >= 1, "rollback must persist broadcasted seq");
+
+        // 3. `reconcile_promote_interrupt_failure` treats already-consumed `TurnNotActive` as Ok without resurrecting.
+        let consumed_id = Uuid::new_v4();
+        let ok_state = runtime
+            .reconcile_promote_interrupt_failure(
+                tid,
+                consumed_id,
+                RuntimeError::Core(crate::error::RuntimeCoreError::TurnNotActive),
+            )
+            .await
+            .unwrap();
+        assert!(ok_state.items.iter().all(|it| it.id != consumed_id));
+
+        // 4. Boundary validation checks for prompt (256 KiB), rich_prompt_json (512 KiB),
+        //    references (64), and skills (MAX_TURN_SKILLS = 16).
+        let at_prompt = runtime
+            .enqueue_thread_followup(
+                tid,
+                crate::model::EnqueueThreadFollowupInput {
+                    prompt: "a".repeat(256 * 1024),
+                    ..crate::model::EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await;
+        assert!(at_prompt.is_ok());
+        let over_prompt = runtime
+            .enqueue_thread_followup(
+                tid,
+                crate::model::EnqueueThreadFollowupInput {
+                    prompt: "a".repeat(256 * 1024 + 1),
+                    ..crate::model::EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            over_prompt,
+            RuntimeError::Core(crate::error::RuntimeCoreError::InvalidFollowupPayload)
+        ));
+        let exact_rich = format!("\"{}\"", "b".repeat(512 * 1024 - 2));
+        let over_rich = format!("\"{}\"", "b".repeat(512 * 1024 - 1));
+        assert!(
+            runtime
+                .enqueue_thread_followup(
+                    tid,
+                    crate::model::EnqueueThreadFollowupInput {
+                        prompt: "ok".into(),
+                        rich_prompt_json: Some(exact_rich),
+                        ..crate::model::EnqueueThreadFollowupInput::default()
+                    },
+                )
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            runtime
+                .enqueue_thread_followup(
+                    tid,
+                    crate::model::EnqueueThreadFollowupInput {
+                        prompt: "ok".into(),
+                        rich_prompt_json: Some(over_rich),
+                        ..crate::model::EnqueueThreadFollowupInput::default()
+                    },
+                )
+                .await
+                .unwrap_err(),
+            RuntimeError::Core(crate::error::RuntimeCoreError::InvalidFollowupPayload)
+        ));
+        let mk_ref = |idx: usize| pamu_provider_api::WorkspaceReference {
+            relative_path: format!("file-{idx}.ts"),
+            label: format!("file-{idx}.ts"),
+            kind: pamu_provider_api::WorkspaceReferenceKind::File,
+        };
+        assert!(
+            runtime
+                .enqueue_thread_followup(
+                    tid,
+                    crate::model::EnqueueThreadFollowupInput {
+                        prompt: "refs".into(),
+                        references: (0..64).map(mk_ref).collect(),
+                        ..crate::model::EnqueueThreadFollowupInput::default()
+                    },
+                )
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            runtime
+                .enqueue_thread_followup(
+                    tid,
+                    crate::model::EnqueueThreadFollowupInput {
+                        prompt: "refs".into(),
+                        references: (0..65).map(mk_ref).collect(),
+                        ..crate::model::EnqueueThreadFollowupInput::default()
+                    },
+                )
+                .await
+                .unwrap_err(),
+            RuntimeError::Core(crate::error::RuntimeCoreError::InvalidFollowupPayload)
+        ));
+        let mk_skill = |idx: usize| pamu_provider_api::SkillReference {
+            name: format!("skill-{idx}"),
+            path: Some(format!("~/.claude/skills/skill-{idx}/SKILL.md")),
+            resolved_path: None,
+            user_invocation_only: false,
+        };
+        assert!(matches!(
+            runtime
+                .enqueue_thread_followup(
+                    tid,
+                    crate::model::EnqueueThreadFollowupInput {
+                        prompt: "skills".into(),
+                        skills: (0..=pamu_provider_api::MAX_TURN_SKILLS)
+                            .map(mk_skill)
+                            .collect(),
+                        ..crate::model::EnqueueThreadFollowupInput::default()
+                    },
+                )
+                .await
+                .unwrap_err(),
+            RuntimeError::Core(crate::error::RuntimeCoreError::InvalidFollowupPayload)
+        ));
+
+        // 5. `reconcile_promote_interrupt_failure` keeps `pending_immediate` armed while blocking work runs
+        //    and returns Ok when `promoting` already owns the queued item.
+        let racing_item_id = item_a.id;
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state
+                .followups
+                .pending_immediate
+                .insert(tid, racing_item_id);
+            state.starting_send_turns.insert(tid);
+        }
+        assert!(
+            runtime
+                .reconcile_promote_interrupt_failure(
+                    tid,
+                    racing_item_id,
+                    RuntimeError::Core(crate::error::RuntimeCoreError::TurnNotActive),
+                )
+                .await
+                .is_ok()
+        );
+        {
+            let mut state = runtime.inner.state.lock().await;
+            assert_eq!(
+                state.followups.pending_immediate.get(&tid).copied(),
+                Some(racing_item_id)
+            );
+            state.starting_send_turns.remove(&tid);
+            state.followups.promoting.insert(tid);
+        }
+        assert!(
+            runtime
+                .reconcile_promote_interrupt_failure(
+                    tid,
+                    racing_item_id,
+                    RuntimeError::Core(crate::error::RuntimeCoreError::TurnNotActive),
+                )
+                .await
+                .is_ok()
+        );
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.followups.promoting.remove(&tid);
+            state.followups.pending_immediate.remove(&tid);
+        }
+
+        // 6. Archiving an idle thread with unpaused queued follow-ups marks the summary paused without spinning.
+        //    `set_thread_followup_editing` rejects unknown and archived threads and bounds active edits at 64.
+        assert!(matches!(
+            runtime
+                .set_thread_followup_editing(Uuid::new_v4(), true)
+                .await,
+            Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ThreadNotFound
+            ))
+        ));
+        {
+            let mut reg = crate::runtime::followups::FollowupRuntimeRegistry::default();
+            let first = Uuid::new_v4();
+            let second = Uuid::new_v4();
+            reg.start_editing(first);
+            reg.start_editing(second);
+            for _ in 2..crate::model::MAX_EDITING_FOLLOWUP_THREADS {
+                reg.start_editing(Uuid::new_v4());
+            }
+            assert!(reg.is_editing(first));
+            assert!(reg.is_editing(second));
+            let overflow = Uuid::new_v4();
+            reg.start_editing(overflow);
+            assert!(!reg.is_editing(first));
+            assert!(reg.is_editing(second));
+            assert!(reg.is_editing(overflow));
+        }
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.followups.sync_summary(tid, 2, false);
+        }
+        let archived = runtime.archive_thread(tid).await.unwrap();
+        assert!(archived.archived_at.is_some());
+        assert!(matches!(
+            runtime.set_thread_followup_editing(tid, true).await,
+            Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ArchivedThreadReadOnly
+            ))
+        ));
+        {
+            let state = runtime.inner.state.lock().await;
+            assert!(
+                !state.followups.has_auto_promotable_items(tid),
+                "archived thread must mark queued follow-ups paused in memory"
+            );
+            assert!(
+                !state.followups.promoting.contains(&tid),
+                "archived thread must never trigger a promotion spin loop"
+            );
+        }
         runtime.shutdown().await;
     }
 }

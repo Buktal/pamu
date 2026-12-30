@@ -109,7 +109,7 @@ fn cleanup_aborted_pre_dispatch_state(
             None,
         );
     }
-    state.advance_compaction_or_post_queue(thread_id);
+    state.advance_thread_queues(thread_id, None);
 }
 
 impl Drop for PreDispatchTurnGuard {
@@ -180,6 +180,7 @@ async fn prepare_session_mcps(
     let mut prepared_mcps = inner.extensions.prepare_session_mcp_servers(record).await;
     let servers = std::mem::take(&mut prepared_mcps.servers);
     let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);
+    let enabled_user_names = std::mem::take(&mut prepared_mcps.enabled_user_names);
     let session_mcp = inner
         .extensions
         .resolve_session_mcp_policy(
@@ -187,6 +188,7 @@ async fn prepare_session_mcps(
             record.execution_root().to_path_buf(),
             servers,
             fingerprint,
+            enabled_user_names,
         )
         .await;
     (prepared_mcps, session_mcp)
@@ -223,7 +225,7 @@ async fn abort_and_settle_pre_dispatch(
                 state.finish(thread_id, turn_id, status, error, None);
             }
         }
-        state.advance_compaction_or_post_queue(thread_id);
+        state.advance_thread_queues(thread_id, None);
         state.take_persist_batch()
     };
     let _ = persist.finish(inner).await;

@@ -21,7 +21,9 @@ use crate::{
     turn::live::LiveTurnState,
 };
 
-use super::{CompactionDispatchContext, QueuedCompaction};
+use tokio_util::sync::CancellationToken;
+
+use super::{CompactionDispatchContext, PendingCompactionOp, QueuedCompaction};
 
 /// Builds the initial structured `TurnItem::Compaction` divider item for a compaction turn.
 fn build_compaction_item(
@@ -324,6 +326,16 @@ struct CompactionFinalization {
     notices: Vec<pamu_provider_api::ProviderNotice>,
 }
 
+/// Builds the standardized cancelled outcome when compaction is aborted before dispatch.
+fn cancelled_compaction_result(thread_id: Uuid) -> CompactThreadResult {
+    CompactThreadResult {
+        thread_id,
+        turn_id: None,
+        status: CompactionStatus::Cancelled,
+        queued: false,
+    }
+}
+
 impl AgentRuntime {
     /// Loads thread metadata, completed turn count, next ordinal, sequence, and pending handoff off-lock.
     async fn load_compact_snapshot(
@@ -438,6 +450,22 @@ impl AgentRuntime {
         Ok((turn_id, now_ms, custom_instructions))
     }
 
+    /// Clears starting-slot bookkeeping and deletes an unstarted persisted compaction row.
+    async fn cleanup_aborted_compaction_turn(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        starting_guard: &mut ThreadSlotGuard,
+    ) {
+        starting_guard.clear_turn_persisted();
+        starting_guard.disarm();
+        let _ = self
+            .inner
+            .store
+            .write(move |store| store.delete_unstarted_turn(thread_id, turn_id))
+            .await;
+    }
+
     /// Re-checks gates after off-lock persistence, rolling back the unstarted row on conflict
     /// or publishing into live state and detaching redundant seq/item sync writes.
     async fn finalize_compaction_turn(
@@ -458,7 +486,21 @@ impl AgentRuntime {
             notices,
         } = input;
         let mut state = self.inner.state.lock().await;
+        let cancelled = state
+            .compactions
+            .starting
+            .get(&thread_id)
+            .is_some_and(|op| op.cancel.is_cancelled());
         state.compactions.starting.remove(&thread_id);
+        if cancelled {
+            state.broadcast_compaction_starting_if_changed(thread_id, true);
+            state.advance_thread_queues(thread_id, None);
+            drop(state);
+            self.cleanup_aborted_compaction_turn(thread_id, turn_id, starting_guard)
+                .await;
+            return Ok(cancelled_compaction_result(thread_id));
+        }
+        state.broadcast_compaction_starting_if_changed(thread_id, true);
         let gate_result =
             validate_compact_gates_excluding_starting(&state, thread_id).and_then(|()| {
                 let has_busy_turn = state
@@ -470,14 +512,9 @@ impl AgentRuntime {
         let has_busy_turn = match gate_result {
             Ok(busy) => busy,
             Err(error) => {
-                state.advance_compaction_or_post_queue(thread_id);
+                state.advance_thread_queues(thread_id, None);
                 drop(state);
-                starting_guard.clear_turn_persisted();
-                starting_guard.disarm();
-                let _ = self
-                    .inner
-                    .store
-                    .write(move |store| store.delete_unstarted_turn(thread_id, turn_id))
+                self.cleanup_aborted_compaction_turn(thread_id, turn_id, starting_guard)
                     .await;
                 return Err(error);
             }
@@ -532,21 +569,38 @@ impl AgentRuntime {
         request: CompactThreadRequest,
     ) -> Result<CompactThreadResult, RuntimeError> {
         let thread_id = request.thread_id;
+        let _ = self.inner.ensure_thread_seq(thread_id).await;
+        let cancel = CancellationToken::new();
         {
             let mut state = self.inner.state.lock().await;
             validate_compact_state_gates(&state, thread_id)?;
-            state.compactions.starting.insert(thread_id);
+            let was_starting = state.compactions.is_starting(thread_id)
+                || state.compactions.is_promoting(thread_id);
+            state.compactions.starting.insert(
+                thread_id,
+                PendingCompactionOp {
+                    cancel: cancel.clone(),
+                },
+            );
+            state.broadcast_compaction_starting_if_changed(thread_id, was_starting);
         }
         let mut starting_guard =
             ThreadSlotGuard::starting_compaction(Arc::downgrade(&self.inner), thread_id);
         let initial = self.load_compact_snapshot(thread_id).await?;
+        if cancel.is_cancelled() {
+            return Ok(cancelled_compaction_result(thread_id));
+        }
         let record = initial.record;
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
         let mut prepared_mcps = self.prepare_session_mcp_servers(&record).await;
+        if cancel.is_cancelled() {
+            return Ok(cancelled_compaction_result(thread_id));
+        }
         let servers = std::mem::take(&mut prepared_mcps.servers);
         let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);
+        let enabled_user_names = std::mem::take(&mut prepared_mcps.enabled_user_names);
         let workspace_trust = self
             .inner
             .extensions
@@ -555,9 +609,16 @@ impl AgentRuntime {
                 record.execution_root().to_path_buf(),
                 servers,
                 fingerprint,
+                enabled_user_names,
             )
             .await;
+        if cancel.is_cancelled() {
+            return Ok(cancelled_compaction_result(thread_id));
+        }
         let fresh = self.load_compact_snapshot(thread_id).await?;
+        if cancel.is_cancelled() {
+            return Ok(cancelled_compaction_result(thread_id));
+        }
         if fresh.record.instance_id != record.instance_id
             || fresh.record.worktree_path != record.worktree_path
         {
@@ -592,12 +653,20 @@ impl AgentRuntime {
         .await
     }
 
-    /// Cancels an active or queued context compaction on `thread_id`.
+    /// Cancels a starting, promoting, queued, or active context compaction on `thread_id`.
     pub async fn cancel_thread_compaction(&self, thread_id: Uuid) -> Result<(), RuntimeError> {
         let _ = self.inner.ensure_thread_seq(thread_id).await;
         let (active_turn_id, persist) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
+            if let Some(op) = state.compactions.starting.get(&thread_id) {
+                op.cancel.cancel();
+                return Ok(());
+            }
+            if let Some(op) = state.compactions.promoting.get(&thread_id) {
+                op.cancel.cancel();
+                return Ok(());
+            }
             if let Some(queued) = state.compactions.queued.remove(&thread_id) {
                 state.settle_queued_compaction_cancelled(thread_id, queued, None);
                 (None, Some(state.take_persist_batch()))
