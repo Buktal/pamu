@@ -13,7 +13,7 @@ import { TaskWorkSummary } from "./TaskWorkSummary";
 export interface TaskConfirmationBodyProps
   extends Pick<
     ConfirmDialogBodyProps,
-    "title" | "description" | "tone" | "children"
+    "title" | "description" | "tone" | "icon" | "children"
   > {
   summary: RuntimeExitSummary | null;
   busy: boolean;
@@ -29,17 +29,19 @@ export interface TaskConfirmationBodyProps
 
 // Composes the common summary and locked action footer for both supported dialog contexts.
 function content(props: TaskConfirmationBodyProps): ConfirmDialogBodyProps {
+  const hasBody = Boolean(props.children) || Boolean(props.summary);
   return {
     title: props.title,
     description: props.description,
     tone: props.tone,
+    icon: props.icon,
     busy: props.busy,
-    children: (
-      <>
+    children: hasBody ? (
+      <div className="flex flex-col gap-3">
         {props.children}
         {props.summary && <TaskWorkSummary summary={props.summary} />}
-      </>
-    ),
+      </div>
+    ) : undefined,
     footer: (
       <>
         <Button
@@ -80,7 +82,11 @@ export function TaskConfirmationBody(props: TaskConfirmationBodyProps) {
 
 // Mounts the canonical AlertDialog and blocks all dismissal while settlement is active.
 export function TaskConfirmationDialog(
-  props: TaskConfirmationBodyProps & { open: boolean; onDismiss?: () => void },
+  props: TaskConfirmationBodyProps & {
+    open: boolean;
+    contentTestId?: string;
+    onDismiss?: () => void;
+  },
 ) {
   return (
     <ConfirmDialog
@@ -88,6 +94,7 @@ export function TaskConfirmationDialog(
       open={props.open}
       locked={props.busy}
       closeLabel={props.cancelLabel}
+      contentTestId={props.contentTestId}
       onOpenChange={(open) => {
         if (!open) (props.onDismiss ?? props.onCancel)();
       }}
