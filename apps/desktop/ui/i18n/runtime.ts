@@ -8,6 +8,7 @@
 import type { LanguagePreference } from "@pamu/contracts";
 import i18n, { type ParseKeys } from "i18next";
 import { initReactI18next } from "react-i18next";
+import { diffCommentsLocale } from "@/components/code-view/i18n";
 import { documentPreviewLocale } from "@/components/document-preview/i18n";
 import { markdownLocale } from "@/components/markdown/i18n";
 import { extensionsLocale } from "@/features/extensions/i18n";
@@ -52,6 +53,7 @@ export const DOMAIN_LOCALE_BUNDLES = {
   threads: threadsLocale,
   trace: traceLocale,
   markdown: markdownLocale,
+  diffComments: diffCommentsLocale,
   documentPreview: documentPreviewLocale,
   storage: storageLocale,
   composer: composerLocale,
@@ -80,6 +82,7 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.threads["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.trace["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.markdown["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.diffComments["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.documentPreview["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.storage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.composer["zh-CN"],
@@ -108,6 +111,7 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.threads["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.trace["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.markdown["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.diffComments["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.documentPreview["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.storage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.composer["en-US"],

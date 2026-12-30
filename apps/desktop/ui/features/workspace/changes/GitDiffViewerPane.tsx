@@ -9,6 +9,7 @@ import type {
   GitDiffResult,
   GitDiffScope,
 } from "@pamu/contracts";
+import type { DiffLineAnnotation } from "@pierre/diffs";
 import { cn } from "cn";
 import {
   AlertCircle,
@@ -18,10 +19,16 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { CodeView } from "@/components/code-view";
+import {
+  CodeView,
+  type CodeViewDiffAnnotation,
+  DiffReviewBar,
+  renderDiffCommentAnnotation,
+  useDiffLineComments,
+} from "@/components/code-view";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppSpinner } from "@/components/Spinner";
@@ -38,6 +45,7 @@ import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier"
 import { GitDiffViewerHeader } from "./GitDiffViewerHeader";
 
 export interface GitDiffViewerPaneProps {
+  rootKey?: string | null;
   entry: GitChangeEntry | null;
   scope: GitDiffScope;
   diff: GitDiffResult | null;
@@ -46,6 +54,8 @@ export interface GitDiffViewerPaneProps {
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
   mutating: boolean;
+  submittingDiffReview?: boolean;
+  onSubmitDiffReview?: () => void;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -55,8 +65,232 @@ export interface GitDiffViewerPaneProps {
   onCloseDiff?: () => void;
 }
 
+// Renders the classified Git diff body (loading, error, binary, truncated, empty, raw, or CodeView).
+function GitDiffViewerBody({
+  entry,
+  fileName,
+  canOpenWorkspaceFile,
+  classified,
+  loading,
+  error,
+  diffStyle,
+  isNarrowPane,
+  wrapLines,
+  lineCommentsEnabled,
+  diffAnnotations,
+  renderAnnotation,
+  selectedLineRange,
+  onLineCommentTrigger,
+  onOpenExternal,
+  onRevealInFileManager,
+  onRetryDiff,
+}: {
+  entry: GitChangeEntry;
+  fileName: string;
+  canOpenWorkspaceFile: boolean;
+  classified: ReturnType<typeof classifyGitDiffView> | null;
+  loading: boolean;
+  error: string | null;
+  diffStyle: GitDiffViewStyle;
+  isNarrowPane: boolean;
+  wrapLines: boolean;
+  lineCommentsEnabled: boolean;
+  diffAnnotations: ReturnType<typeof useDiffLineComments>["diffAnnotations"];
+  renderAnnotation: (
+    annotation: DiffLineAnnotation<CodeViewDiffAnnotation>,
+  ) => ReturnType<typeof renderDiffCommentAnnotation>;
+  selectedLineRange: ReturnType<
+    typeof useDiffLineComments
+  >["selectedLineRange"];
+  onLineCommentTrigger: ReturnType<
+    typeof useDiffLineComments
+  >["handleLineCommentTrigger"];
+  onOpenExternal: (entry: GitChangeEntry) => void;
+  onRevealInFileManager: (entry: GitChangeEntry) => void;
+  onRetryDiff: () => void;
+}) {
+  const { t } = useTranslation();
+
+  if (loading) {
+    return (
+      <div
+        data-testid="git-diff-loading"
+        className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+      >
+        <AppSpinner className="size-4" />
+        <span>{t("git.loadingDiff")}</span>
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <EmptyState
+        compact
+        data-testid="git-diff-error"
+        icon={
+          <AlertCircle className="size-4 text-destructive-surface-foreground" />
+        }
+        title={t("git.diffErrorTitle")}
+        description={error}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRetryDiff}
+            >
+              <RefreshCw />
+              <span>{t("files.retry")}</span>
+            </Button>
+            {canOpenWorkspaceFile && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onOpenExternal(entry)}
+              >
+                <ExternalLink />
+                <span>{t("files.openExternal")}</span>
+              </Button>
+            )}
+          </div>
+        }
+        className="min-h-0 flex-1"
+      />
+    );
+  }
+  if (!classified) return null;
+  if (classified.kind === "binary") {
+    return (
+      <div
+        data-testid="git-diff-binary"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"
+      >
+        <EmptyState
+          compact
+          icon={
+            <WorkspaceFileIcon name={fileName} kind="file" className="size-5" />
+          }
+          title={<span className="truncate">{fileName}</span>}
+          description={t("git.binaryDiffDescription")}
+          action={
+            canOpenWorkspaceFile ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onOpenExternal(entry)}
+                >
+                  <ExternalLink />
+                  <span>{t("files.openExternal")}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onRevealInFileManager(entry)}
+                >
+                  <FolderOpen />
+                  <span>{t("files.revealInFileManager")}</span>
+                </Button>
+              </div>
+            ) : undefined
+          }
+          className="w-full max-w-sm flex-none"
+        />
+      </div>
+    );
+  }
+  if (classified.kind === "truncated") {
+    return (
+      <div
+        data-testid="git-diff-truncated"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <StatusAlert
+          flush
+          tone="warning"
+          icon={<AlertTriangle />}
+          title={t("git.truncatedDiffTitle", {
+            limit: formatFileByteSize(classified.limitBytes),
+          })}
+          description={t("git.truncatedDiffDescription", {
+            size: formatFileByteSize(classified.byteLength),
+            limit: formatFileByteSize(classified.limitBytes),
+            prefix: formatFileByteSize(TRUNCATED_PREVIEW_PREFIX_BYTES),
+          })}
+          className="shrink-0 border-b border-border-subtle"
+          action={
+            canOpenWorkspaceFile ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => onOpenExternal(entry)}
+              >
+                <ExternalLink />
+                <span>{t("files.openExternal")}</span>
+              </Button>
+            ) : undefined
+          }
+        />
+        <div className="pamu-code-body min-h-0 flex-1 overflow-auto bg-background px-3.5 py-2.5 font-mono text-foreground">
+          <pre
+            data-testid="git-diff-truncated-preview"
+            className={cn(
+              "m-0 font-mono",
+              wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+            )}
+          >
+            {classified.previewText}
+          </pre>
+        </div>
+      </div>
+    );
+  }
+  if (classified.kind === "empty") {
+    return (
+      <EmptyState
+        compact
+        data-testid="git-diff-empty-content"
+        title={t("git.emptyDiffTitle")}
+        description={t("git.emptyDiffDescription")}
+        className="min-h-0 flex-1"
+      />
+    );
+  }
+  if (classified.kind === "raw_fallback") {
+    return (
+      <CodeView
+        type="diff"
+        patch={classified.text}
+        wrapLines={wrapLines}
+        showFileHeader={false}
+      />
+    );
+  }
+  return (
+    <CodeView
+      type="diff"
+      fileDiffs={classified.fileDiffs}
+      patch={classified.rawPatch}
+      diffStyle={isNarrowPane ? "unified" : diffStyle}
+      wrapLines={wrapLines}
+      showFileHeader={false}
+      diffAnnotations={diffAnnotations}
+      renderDiffAnnotation={renderAnnotation}
+      selectedLineRange={selectedLineRange}
+      enableLineComments={lineCommentsEnabled}
+      onDiffLineCommentTrigger={onLineCommentTrigger}
+    />
+  );
+}
+
 // Displays the selected file's Git diff inside the Changes workbench using the shared `<CodeView>`.
 export function GitDiffViewerPane({
+  rootKey = null,
   entry,
   scope,
   diff,
@@ -65,6 +299,8 @@ export function GitDiffViewerPane({
   diffStyle,
   wrapLines,
   mutating,
+  submittingDiffReview = false,
+  onSubmitDiffReview,
   onDiffStyleChange,
   onToggleWrapLines,
   onToggleStageEntry,
@@ -95,17 +331,62 @@ export function GitDiffViewerPane({
     () => (diff ? classifyGitDiffView(diff) : null),
     [diff],
   );
+  const activeFileDiffs =
+    classified?.kind === "code_diff" ? classified.fileDiffs : null;
+  const lineCommentsEnabled = Boolean(
+    rootKey && entry && !loading && !error && activeFileDiffs,
+  );
+  const diffComments = useDiffLineComments({
+    rootKey,
+    filePath: entry?.path ?? null,
+    fileDiffs: activeFileDiffs,
+    enabled: lineCommentsEnabled,
+    paneRef,
+    submitting: submittingDiffReview,
+    onSubmitReview: onSubmitDiffReview,
+  });
+  const renderAnnotation = useCallback(
+    (annotation: DiffLineAnnotation<CodeViewDiffAnnotation>) =>
+      renderDiffCommentAnnotation(annotation, {
+        onSave: diffComments.handleSaveComment,
+        onCancel: diffComments.handleCancelComposer,
+        onEdit: diffComments.handleEditComment,
+        onDelete: diffComments.handleDeleteComment,
+      }),
+    [
+      diffComments.handleCancelComposer,
+      diffComments.handleDeleteComment,
+      diffComments.handleEditComment,
+      diffComments.handleSaveComment,
+    ],
+  );
 
   if (!entry) {
     return (
-      <EmptyState
-        compact
-        data-testid="git-diff-empty-selection"
-        icon={<FileDiff className="size-4" />}
-        title={t("git.diffSelectFileTitle")}
-        description={t("git.diffSelectFileDescription")}
-        className="min-h-0 flex-1"
-      />
+      <section
+        ref={paneRef}
+        tabIndex={-1}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none"
+      >
+        <EmptyState
+          compact
+          data-testid="git-diff-empty-selection"
+          icon={<FileDiff className="size-4" />}
+          title={t("git.diffSelectFileTitle")}
+          description={t("git.diffSelectFileDescription")}
+          className="min-h-0 flex-1"
+        />
+        {onSubmitDiffReview && (
+          <DiffReviewBar
+            totalCount={diffComments.totalCommentCount}
+            fileCount={diffComments.fileCount}
+            outdatedCount={diffComments.outdatedCount}
+            submitting={submittingDiffReview}
+            onClear={diffComments.handleClearAll}
+            onSubmit={onSubmitDiffReview}
+          />
+        )}
+      </section>
     );
   }
 
@@ -122,9 +403,10 @@ export function GitDiffViewerPane({
   return (
     <section
       ref={paneRef}
+      tabIndex={-1}
       data-testid="git-diff-viewer-pane"
       aria-label={t("git.diffViewerAriaLabel", { path: displayPath })}
-      className="@container/diff-viewer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      className="@container/diff-viewer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
       <GitDiffViewerHeader
         entry={entry}
@@ -147,164 +429,36 @@ export function GitDiffViewerPane({
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {loading ? (
-          <div
-            data-testid="git-diff-loading"
-            className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
-          >
-            <AppSpinner className="size-4" />
-            <span>{t("git.loadingDiff")}</span>
-          </div>
-        ) : error ? (
-          <EmptyState
-            compact
-            data-testid="git-diff-error"
-            icon={
-              <AlertCircle className="size-4 text-destructive-surface-foreground" />
-            }
-            title={t("git.diffErrorTitle")}
-            description={error}
-            action={
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onRetryDiff}
-                >
-                  <RefreshCw />
-                  <span>{t("files.retry")}</span>
-                </Button>
-                {canOpenWorkspaceFile && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onOpenExternal(entry)}
-                  >
-                    <ExternalLink />
-                    <span>{t("files.openExternal")}</span>
-                  </Button>
-                )}
-              </div>
-            }
-            className="min-h-0 flex-1"
-          />
-        ) : !classified ? null : classified.kind === "binary" ? (
-          <div
-            data-testid="git-diff-binary"
-            className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"
-          >
-            <EmptyState
-              compact
-              icon={
-                <WorkspaceFileIcon
-                  name={fileName}
-                  kind="file"
-                  className="size-5"
-                />
-              }
-              title={<span className="truncate">{fileName}</span>}
-              description={t("git.binaryDiffDescription")}
-              action={
-                canOpenWorkspaceFile ? (
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onOpenExternal(entry)}
-                    >
-                      <ExternalLink />
-                      <span>{t("files.openExternal")}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onRevealInFileManager(entry)}
-                    >
-                      <FolderOpen />
-                      <span>{t("files.revealInFileManager")}</span>
-                    </Button>
-                  </div>
-                ) : undefined
-              }
-              className="w-full max-w-sm flex-none"
-            />
-          </div>
-        ) : classified.kind === "truncated" ? (
-          <div
-            data-testid="git-diff-truncated"
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-          >
-            <StatusAlert
-              flush
-              tone="warning"
-              icon={<AlertTriangle />}
-              title={t("git.truncatedDiffTitle", {
-                limit: formatFileByteSize(classified.limitBytes),
-              })}
-              description={t("git.truncatedDiffDescription", {
-                size: formatFileByteSize(classified.byteLength),
-                limit: formatFileByteSize(classified.limitBytes),
-                prefix: formatFileByteSize(TRUNCATED_PREVIEW_PREFIX_BYTES),
-              })}
-              className="shrink-0 border-b border-border-subtle"
-              action={
-                canOpenWorkspaceFile ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => onOpenExternal(entry)}
-                  >
-                    <ExternalLink />
-                    <span>{t("files.openExternal")}</span>
-                  </Button>
-                ) : undefined
-              }
-            />
-            <div className="pamu-code-body min-h-0 flex-1 overflow-auto bg-background px-3.5 py-2.5 font-mono text-foreground">
-              <pre
-                data-testid="git-diff-truncated-preview"
-                className={cn(
-                  "m-0 font-mono",
-                  wrapLines
-                    ? "whitespace-pre-wrap break-words"
-                    : "whitespace-pre",
-                )}
-              >
-                {classified.previewText}
-              </pre>
-            </div>
-          </div>
-        ) : classified.kind === "empty" ? (
-          <EmptyState
-            compact
-            data-testid="git-diff-empty-content"
-            title={t("git.emptyDiffTitle")}
-            description={t("git.emptyDiffDescription")}
-            className="min-h-0 flex-1"
-          />
-        ) : classified.kind === "raw_fallback" ? (
-          <CodeView
-            type="diff"
-            patch={classified.text}
-            wrapLines={wrapLines}
-            showFileHeader={false}
-          />
-        ) : (
-          <CodeView
-            type="diff"
-            fileDiffs={classified.fileDiffs}
-            patch={classified.rawPatch}
-            diffStyle={isNarrowPane ? "unified" : diffStyle}
-            wrapLines={wrapLines}
-            showFileHeader={false}
-          />
-        )}
+        <GitDiffViewerBody
+          entry={entry}
+          fileName={fileName}
+          canOpenWorkspaceFile={canOpenWorkspaceFile}
+          classified={classified}
+          loading={loading}
+          error={error}
+          diffStyle={diffStyle}
+          isNarrowPane={isNarrowPane}
+          wrapLines={wrapLines}
+          lineCommentsEnabled={lineCommentsEnabled}
+          diffAnnotations={diffComments.diffAnnotations}
+          renderAnnotation={renderAnnotation}
+          selectedLineRange={diffComments.selectedLineRange}
+          onLineCommentTrigger={diffComments.handleLineCommentTrigger}
+          onOpenExternal={onOpenExternal}
+          onRevealInFileManager={onRevealInFileManager}
+          onRetryDiff={onRetryDiff}
+        />
       </div>
+      {onSubmitDiffReview && (
+        <DiffReviewBar
+          totalCount={diffComments.totalCommentCount}
+          fileCount={diffComments.fileCount}
+          outdatedCount={diffComments.outdatedCount}
+          submitting={submittingDiffReview}
+          onClear={diffComments.handleClearAll}
+          onSubmit={onSubmitDiffReview}
+        />
+      )}
     </section>
   );
 }

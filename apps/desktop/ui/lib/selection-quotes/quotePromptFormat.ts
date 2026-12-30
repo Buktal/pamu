@@ -18,6 +18,7 @@ export const SELECTION_QUOTE_SOURCE_KINDS = [
   "reasoning",
   "tool",
   "file",
+  "diff",
   "pptx",
   "web",
 ] as const;
@@ -79,6 +80,18 @@ export const WebElementQuoteMetaSchema = z.object({
 
 export type WebElementQuoteMeta = z.infer<typeof WebElementQuoteMetaSchema>;
 
+export const DIFF_COMMENT_SIDES = ["additions", "deletions"] as const;
+
+export const DiffCommentQuoteMetaSchema = z.object({
+  side: z.enum(DIFF_COMMENT_SIDES),
+  startLine: z.number().int().min(1),
+  endLine: z.number().int().min(1),
+  comment: z.string().min(1).max(2000),
+  outdated: z.boolean().optional(),
+});
+
+export type DiffCommentQuoteMeta = z.infer<typeof DiffCommentQuoteMetaSchema>;
+
 export interface SelectionQuoteItem {
   id: string;
   text: string;
@@ -86,6 +99,7 @@ export interface SelectionQuoteItem {
   path?: string;
   pptxElement?: PptxElementQuoteMeta;
   webElement?: WebElementQuoteMeta;
+  diffComment?: DiffCommentQuoteMeta;
 }
 
 export const SelectionQuotePayloadSchema = z.object({
@@ -94,6 +108,7 @@ export const SelectionQuotePayloadSchema = z.object({
   path: z.string().min(1).optional(),
   pptxElement: PptxElementQuoteMetaSchema.optional(),
   webElement: WebElementQuoteMetaSchema.optional(),
+  diffComment: DiffCommentQuoteMetaSchema.optional(),
 });
 
 export type SelectionQuotePayload = z.infer<typeof SelectionQuotePayloadSchema>;
@@ -118,6 +133,7 @@ export function serializePromptWithQuotes(
     ...(quote.path?.trim() ? { path: quote.path.trim() } : {}),
     ...(quote.pptxElement ? { pptxElement: quote.pptxElement } : {}),
     ...(quote.webElement ? { webElement: quote.webElement } : {}),
+    ...(quote.diffComment ? { diffComment: quote.diffComment } : {}),
   }));
   const block = `\`\`\`pamu-quote\n${JSON.stringify(payload)}\n\`\`\``;
   const trimmedPrompt = visiblePrompt.trim();
@@ -174,7 +190,12 @@ export function formatSideChatTabTitle(
 export function selectionQuoteDedupeKey(
   quote: Pick<
     SelectionQuoteItem,
-    "sourceKind" | "path" | "text" | "pptxElement" | "webElement"
+    | "sourceKind"
+    | "path"
+    | "text"
+    | "pptxElement"
+    | "webElement"
+    | "diffComment"
   >,
 ): string {
   if (quote.sourceKind === "pptx" && quote.pptxElement) {
@@ -192,6 +213,17 @@ export function selectionQuoteDedupeKey(
     return ["web", quote.webElement.pageUrl, quote.webElement.selector].join(
       "\0",
     );
+  }
+  if (quote.sourceKind === "diff" && quote.diffComment) {
+    const dc = quote.diffComment;
+    return [
+      "diff",
+      quote.path ?? "",
+      dc.side,
+      dc.startLine,
+      dc.endLine,
+      dc.comment,
+    ].join("\0");
   }
   return `${quote.sourceKind}\0${quote.path ?? ""}\0${quote.text}`;
 }

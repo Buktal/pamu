@@ -10,6 +10,13 @@ export {
   useModalScope,
 } from "./dialogStore";
 export {
+  countDiffCommentsByFile,
+  type DiffCommentMutationFailureReason,
+  filterDiffCommentsForFile,
+  selectRootDiffComments,
+  useDiffCommentStore,
+} from "./diffCommentStore";
+export {
   type ComposerRichDraft,
   type ComposerRichDraftPayload,
   hasRichDraftTokens,

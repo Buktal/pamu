@@ -42,6 +42,7 @@ export function SentSelectionQuotesList({
           quote.path,
           quote.pptxElement,
           quote.webElement,
+          quote.diffComment,
         );
         const preview = formatSelectionQuoteChipPreview(quote);
         const itemKey = selectionQuoteDedupeKey(quote);

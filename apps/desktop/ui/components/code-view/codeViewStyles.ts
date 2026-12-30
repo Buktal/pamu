@@ -80,6 +80,29 @@ export const CODE_VIEW_UNSAFE_CSS = `
   text-decoration: none !important;
 }
 
+[data-utility-button] {
+  background-color: var(--primary) !important;
+  color: var(--primary-foreground) !important;
+  border: 1px solid var(--primary) !important;
+  border-radius: 4px !important;
+  transition: background-color 120ms ease, opacity 120ms ease !important;
+}
+
+[data-utility-button]:hover {
+  background-color: var(--primary-hover) !important;
+}
+
+[data-utility-button]:focus-visible {
+  outline: 2px solid var(--ring) !important;
+  outline-offset: 1px !important;
+}
+
+[data-selected-line] {
+  --diffs-selection-color-override: var(--primary-surface);
+  --diffs-selection-number-color-override: var(--primary-surface);
+  --diffs-selection-border-color-override: var(--primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-diff],
   [data-file] {
