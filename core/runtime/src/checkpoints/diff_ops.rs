@@ -573,33 +573,6 @@ pub(crate) fn list_checkpoint_refs(
         .collect())
 }
 
-/// Resolves a hidden checkpoint ref name to its commit OID, or `None` when the ref is absent.
-pub(crate) fn resolve_checkpoint_ref(
-    cli: &GitCli,
-    cwd: &Path,
-    ref_name: &str,
-) -> Result<Option<String>, RuntimeError> {
-    let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
-    let target = format!("{ref_name}^{{commit}}");
-    let out = run_git_timed(
-        cli,
-        &["rev-parse", "--verify", "--quiet", &target],
-        TimedGitSpec {
-            cwd,
-            stdin: None,
-            extra_env: &[],
-            timeout,
-            max_stdout_bytes: 4_096,
-            cancel: None,
-        },
-    )?;
-    if out.exit_code != Some(0) {
-        return Ok(None);
-    }
-    let oid = out.stdout_lossy().trim().to_string();
-    Ok((!oid.is_empty()).then_some(oid))
-}
-
 /// Appends deletion diffs (`disk -> /dev/null`) for files newly created after `before_commit`.
 fn append_deleted_untracked_diffs(
     cli: &GitCli,

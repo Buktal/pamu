@@ -25,7 +25,7 @@ use crate::git::cli::{GitBinaryPolicy, GitCli};
 use super::{
     diff_ops::{
         compute_restore_preview_diff, compute_turn_changes_cancellable, compute_turn_diff,
-        delete_checkpoint_refs, list_checkpoint_refs, resolve_checkpoint_ref,
+        delete_checkpoint_refs, list_checkpoint_refs,
     },
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, capture_checkpoint_snapshot, preheat_temp_index,
@@ -36,6 +36,33 @@ use super::{
         thread_ref_prefix,
     },
 };
+
+/// Resolves a hidden checkpoint ref name to its commit OID, or `None` when the ref is absent.
+fn resolve_checkpoint_ref(
+    cli: &GitCli,
+    cwd: &Path,
+    ref_name: &str,
+) -> Result<Option<String>, crate::RuntimeError> {
+    let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
+    let target = format!("{ref_name}^{{commit}}");
+    let out = super::git_capture::run_git_timed(
+        cli,
+        &["rev-parse", "--verify", "--quiet", &target],
+        super::git_capture::TimedGitSpec {
+            cwd,
+            stdin: None,
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: 4_096,
+            cancel: None,
+        },
+    )?;
+    if out.exit_code != Some(0) {
+        return Ok(None);
+    }
+    let oid = out.stdout_lossy().trim().to_string();
+    Ok((!oid.is_empty()).then_some(oid))
+}
 
 /// Builds a `CaptureSnapshotRequest` with the standard 30-second timeout for unit tests.
 fn test_capture_request(cwd: PathBuf, checkpoint_ref: String) -> CaptureSnapshotRequest {
@@ -475,6 +502,190 @@ fn preheat_temp_index_preserves_source_mtime_for_racy_git_safety() {
         &dir.path().join("missing-index"),
         &dir.path().join("never-written")
     ));
+}
+
+/// Builds one raw Git tree record (`<mode> <name>\0<raw_oid>`) for unit testing.
+fn build_raw_tree_record(mode: &str, name: &str, raw_oid: &[u8]) -> Vec<u8> {
+    let mut rec = Vec::new();
+    rec.extend_from_slice(mode.as_bytes());
+    rec.push(b' ');
+    rec.extend_from_slice(name.as_bytes());
+    rec.push(0);
+    rec.extend_from_slice(raw_oid);
+    rec
+}
+
+/// Verifies raw tree parsing handles regular files, executables, symlinks, submodules,
+/// skipped subtrees, missing directories, non-tree parent collisions, and both SHA-1 and SHA-256 OIDs.
+#[test]
+fn parse_cat_file_batch_trees_covers_modes_collisions_missing_and_sha1_sha256() {
+    use std::collections::{HashMap, HashSet};
+
+    use super::{
+        classify::TreeEntry,
+        git_batch::{TreeBatchRequest, parse_cat_file_batch_trees},
+    };
+
+    // SHA-1 (20-byte OID) tree with regular, executable, symlink, submodule, subtree, and unwanted sibling.
+    let oid_reg = [0x11u8; 20];
+    let oid_exe = [0x22u8; 20];
+    let oid_sym = [0x33u8; 20];
+    let oid_sub = [0x44u8; 20];
+    let oid_dir = [0x55u8; 20];
+    let oid_other = [0x66u8; 20];
+
+    let mut sha1_tree = Vec::new();
+    sha1_tree.extend_from_slice(&build_raw_tree_record("100644", "readme.md", &oid_reg));
+    sha1_tree.extend_from_slice(&build_raw_tree_record("100755", "run.sh", &oid_exe));
+    sha1_tree.extend_from_slice(&build_raw_tree_record("120000", "link", &oid_sym));
+    sha1_tree.extend_from_slice(&build_raw_tree_record("160000", "submod", &oid_sub));
+    sha1_tree.extend_from_slice(&build_raw_tree_record("40000", "nested", &oid_dir));
+    sha1_tree.extend_from_slice(&build_raw_tree_record("100644", "ignored.txt", &oid_other));
+
+    // SHA-256 (32-byte OID) nested tree.
+    let oid_sha256 = [0xabu8; 32];
+    let mut sha256_tree = Vec::new();
+    sha256_tree.extend_from_slice(&build_raw_tree_record("040000", "subdir", &[0x01u8; 32]));
+    sha256_tree.extend_from_slice(&build_raw_tree_record("100755", "tool.sh", &oid_sha256));
+
+    let blob_body = b"not a tree\n";
+    let sha1_header_oid = "a".repeat(40);
+    let sha256_header_oid = "b".repeat(64);
+
+    let mut stream = Vec::new();
+    // Request 0: valid SHA-1 root tree
+    stream.extend_from_slice(format!("{sha1_header_oid} tree {}\n", sha1_tree.len()).as_bytes());
+    stream.extend_from_slice(&sha1_tree);
+    stream.push(b'\n');
+    // Request 1: missing directory
+    stream.extend_from_slice(b"deadbeef:missing/dir missing\n");
+    // Request 2: non-tree parent collision (blob instead of tree)
+    stream.extend_from_slice(format!("{sha1_header_oid} blob {}\n", blob_body.len()).as_bytes());
+    stream.extend_from_slice(blob_body);
+    stream.push(b'\n');
+    // Request 3: valid SHA-256 nested tree
+    stream
+        .extend_from_slice(format!("{sha256_header_oid} tree {}\n", sha256_tree.len()).as_bytes());
+    stream.extend_from_slice(&sha256_tree);
+    stream.push(b'\n');
+
+    let requests = vec![
+        TreeBatchRequest {
+            commit: "c1".into(),
+            parent_dir: String::new(),
+            wanted_names: HashSet::from([
+                "readme.md".into(),
+                "run.sh".into(),
+                "link".into(),
+                "submod".into(),
+                "nested".into(),
+            ]),
+        },
+        TreeBatchRequest {
+            commit: "c1".into(),
+            parent_dir: "missing/dir".into(),
+            wanted_names: HashSet::from(["ghost.txt".into()]),
+        },
+        TreeBatchRequest {
+            commit: "c1".into(),
+            parent_dir: "file_not_dir".into(),
+            wanted_names: HashSet::from(["child.txt".into()]),
+        },
+        TreeBatchRequest {
+            commit: "c2".into(),
+            parent_dir: "scripts/bin".into(),
+            wanted_names: HashSet::from(["tool.sh".into(), "subdir".into()]),
+        },
+    ];
+
+    let mut parsed: HashMap<String, HashMap<String, TreeEntry>> = HashMap::new();
+    parse_cat_file_batch_trees(&stream, &requests, &mut parsed).unwrap();
+
+    let c1 = parsed.get("c1").expect("c1 entries");
+    assert_eq!(
+        c1.get("readme.md"),
+        Some(&TreeEntry {
+            mode: "100644".into(),
+            blob_oid: "11".repeat(20),
+        })
+    );
+    assert_eq!(
+        c1.get("run.sh"),
+        Some(&TreeEntry {
+            mode: "100755".into(),
+            blob_oid: "22".repeat(20),
+        })
+    );
+    assert_eq!(
+        c1.get("link"),
+        Some(&TreeEntry {
+            mode: "120000".into(),
+            blob_oid: "33".repeat(20),
+        })
+    );
+    assert_eq!(
+        c1.get("submod"),
+        Some(&TreeEntry {
+            mode: "160000".into(),
+            blob_oid: "44".repeat(20),
+        })
+    );
+    assert!(!c1.contains_key("nested"), "040000 subtree must be skipped");
+    assert!(
+        !c1.contains_key("ignored.txt"),
+        "unrequested sibling must not be inserted"
+    );
+    assert!(!c1.contains_key("missing/dir/ghost.txt"));
+    assert!(!c1.contains_key("file_not_dir/child.txt"));
+
+    let c2 = parsed.get("c2").expect("c2 entries");
+    assert_eq!(
+        c2.get("scripts/bin/tool.sh"),
+        Some(&TreeEntry {
+            mode: "100755".into(),
+            blob_oid: "ab".repeat(32),
+        })
+    );
+    assert!(
+        !c2.contains_key("scripts/bin/subdir"),
+        "040000 subtree in sha256 tree must be skipped"
+    );
+}
+
+/// Verifies `batch_read_tree_entries` matches `read_tree_entries_for_paths` on a real Git repo
+/// with nested spaces, missing directories, and non-tree parent collisions in a single spawn.
+#[test]
+fn batch_read_tree_entries_matches_ls_tree_with_single_spawn() {
+    use std::collections::{HashMap, HashSet};
+
+    use super::{git_batch::batch_read_tree_entries, worktree_apply::read_tree_entries_for_paths};
+
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    fs::create_dir_all(dir.path().join("dir with spaces/sub")).unwrap();
+    fs::write(dir.path().join("dir with spaces/sub/file.txt"), "nested\n").unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-m", "add nested spaces"]);
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
+    let paths = vec![
+        "base.txt".to_string(),
+        "dir with spaces/sub/file.txt".to_string(),
+        "no_such_dir/missing.txt".to_string(),
+        "base.txt/non_tree_parent.txt".to_string(),
+    ];
+    let expected = read_tree_entries_for_paths(&cli, dir.path(), &head, &paths, timeout).unwrap();
+
+    let mut by_commit = HashMap::new();
+    by_commit.insert(head.clone(), paths.into_iter().collect::<HashSet<_>>());
+    let spawns_before = cli.spawn_count();
+    let actual_all = batch_read_tree_entries(&cli, dir.path(), by_commit, timeout).unwrap();
+    let spawns_used = cli.spawn_count() - spawns_before;
+
+    assert_eq!(spawns_used, 1, "expected single cat-file --batch spawn");
+    assert_eq!(actual_all.get(&head), Some(&expected));
 }
 
 mod service_tests {
@@ -3240,5 +3451,208 @@ mod service_tests {
             .await;
         assert!(tracker.probe_tasks.is_closed());
         assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// Regression test asserting `GitCli` spawns stay O(1) across a multi-turn cumulative preview
+    /// (failing if `collect_missing_commits` or `load_needed_trees` reverts to per-commit spawning).
+    #[tokio::test]
+    async fn cumulative_preview_git_spawns_stay_constant_across_many_turns() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        for dir_idx in 0..4 {
+            let sub = repo_dir.path().join(format!("mod_{dir_idx}"));
+            fs::create_dir_all(&sub).unwrap();
+            fs::write(
+                sub.join("lib.rs"),
+                format!("pub const N: u32 = {dir_idx};\n"),
+            )
+            .unwrap();
+        }
+        git(repo_dir.path(), &["add", "-A"]);
+        git(repo_dir.path(), &["commit", "-m", "seed modules"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        const TURN_COUNT: usize = 16;
+        let mut first_turn_id = None;
+        for turn_idx in 0..TURN_COUNT {
+            let turn_id = Uuid::new_v4();
+            if first_turn_id.is_none() {
+                first_turn_id = Some(turn_id);
+            }
+            let dir_idx = turn_idx % 4;
+            provider.on_turn(turn_id, move |ws| {
+                fs::write(
+                    ws.join(format!("mod_{dir_idx}/turn_{turn_idx}.txt")),
+                    format!("turn {turn_idx}\n"),
+                )
+                .unwrap();
+                fs::write(
+                    ws.join(format!("mod_{dir_idx}/lib.rs")),
+                    format!("pub const N: u32 = {turn_idx};\n"),
+                )
+                .unwrap();
+            });
+            services
+                .runtime
+                .send(thread_id, turn_id, format!("turn {turn_idx}"))
+                .await
+                .unwrap();
+            wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+        }
+        let first_turn_id = first_turn_id.expect("first turn");
+
+        let cli = &services.checkpoints.inner.cli;
+        let spawns_before = cli.spawn_count();
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: first_turn_id,
+                scope: CheckpointRestoreScope::Cumulative,
+            })
+            .await
+            .unwrap();
+        let preview_spawns = cli.spawn_count() - spawns_before;
+
+        assert_eq!(preview.included_turn_ids.len(), TURN_COUNT);
+        assert_eq!(preview.safe_count as usize, TURN_COUNT + 4);
+        assert_eq!(preview.unavailable_count, 0);
+        assert!(
+            preview_spawns <= 4,
+            "cumulative preview across {TURN_COUNT} turns must stay O(1) (<= 4 spawns), observed {preview_spawns}"
+        );
+    }
+
+    /// Benchmarks wall-clock latency and `GitCli` spawn count across K=64 sequential turn checkpoints.
+    #[tokio::test]
+    #[ignore = "manual K=64 before/after benchmark"]
+    async fn benchmark_cumulative_64_turns_latency_and_spawns() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        for dir_idx in 0..8 {
+            let sub = repo_dir.path().join(format!("pkg_{dir_idx}"));
+            fs::create_dir_all(&sub).unwrap();
+            fs::write(
+                sub.join("mod.rs"),
+                format!("pub const V: u32 = {dir_idx};\n"),
+            )
+            .unwrap();
+        }
+        git(repo_dir.path(), &["add", "-A"]);
+        git(repo_dir.path(), &["commit", "-m", "seed nested files"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let mut first_turn_id = None;
+        for turn_idx in 0..crate::checkpoints::MAX_CHECKPOINTS_PER_THREAD {
+            let turn_id = Uuid::new_v4();
+            if first_turn_id.is_none() {
+                first_turn_id = Some(turn_id);
+            }
+            let dir_idx = turn_idx % 8;
+            provider.on_turn(turn_id, move |ws| {
+                fs::write(
+                    ws.join(format!("pkg_{dir_idx}/turn_{turn_idx}.txt")),
+                    format!("turn {turn_idx} content\n"),
+                )
+                .unwrap();
+                fs::write(
+                    ws.join(format!("pkg_{dir_idx}/mod.rs")),
+                    format!("pub const V: u32 = {turn_idx};\n"),
+                )
+                .unwrap();
+            });
+            services
+                .runtime
+                .send(thread_id, turn_id, format!("turn {turn_idx}"))
+                .await
+                .unwrap();
+            wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+        }
+        let first_turn_id = first_turn_id.expect("first turn");
+
+        let cli = &services.checkpoints.inner.cli;
+
+        let spawns_before_preview = cli.spawn_count();
+        let t0 = std::time::Instant::now();
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: first_turn_id,
+                scope: CheckpointRestoreScope::Cumulative,
+            })
+            .await
+            .unwrap();
+        let preview_elapsed = t0.elapsed();
+        let preview_spawns = cli.spawn_count() - spawns_before_preview;
+        assert_eq!(
+            preview.included_turn_ids.len(),
+            crate::checkpoints::MAX_CHECKPOINTS_PER_THREAD
+        );
+
+        let spawns_before_diff = cli.spawn_count();
+        let t1 = std::time::Instant::now();
+        let diff = services
+            .checkpoints
+            .get_checkpoint_diff(CheckpointDiffRequest {
+                thread_id,
+                turn_id: first_turn_id,
+                mode: CheckpointDiffMode::Turn,
+                scope: Some(CheckpointRestoreScope::Cumulative),
+                path: None,
+            })
+            .await
+            .unwrap();
+        let diff_elapsed = t1.elapsed();
+        let diff_spawns = cli.spawn_count() - spawns_before_diff;
+        assert!(!diff.diff.is_empty());
+
+        let selected_paths: Vec<String> = preview.files.iter().map(|f| f.path.clone()).collect();
+        let spawns_before_restore = cli.spawn_count();
+        let t2 = std::time::Instant::now();
+        let restored = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: first_turn_id,
+                scope: CheckpointRestoreScope::Cumulative,
+                selected_paths,
+                allow_overwrite_conflicts: false,
+            })
+            .await
+            .unwrap();
+        let restore_elapsed = t2.elapsed();
+        let restore_spawns = cli.spawn_count() - spawns_before_restore;
+        assert_eq!(restored.status, CheckpointStatus::Restored);
+
+        eprintln!(
+            "BENCH_K64 preview: {:?} ({} spawns) | cumulative_diff: {:?} ({} spawns) | restore: {:?} ({} spawns)",
+            preview_elapsed,
+            preview_spawns,
+            diff_elapsed,
+            diff_spawns,
+            restore_elapsed,
+            restore_spawns
+        );
     }
 }
