@@ -1,25 +1,29 @@
 /**
- * Calm inline turn failure card with modal raw-detail inspection,
- * structured diagnostic clipboard copy (including Pamu Error ID), GitHub issue-report action,
- * and latest-turn retry action.
+ * Calm inline turn failure card with structured modal detail inspection,
+ * category-specific iconography, concise hairline-divided diagnostic metadata,
+ * formatted raw output, and recovery actions.
  */
 
 import type { FailureCategory, FailureDetail } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   AlertCircle,
-  AlertTriangle,
   ArrowLeftRight,
   Bug,
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
   FileArchive,
   FileText,
+  KeyRound,
   RefreshCw,
   RotateCcw,
   Settings,
+  Terminal,
+  WifiOff,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import { Button } from "@/components/Button";
@@ -30,15 +34,25 @@ import {
   AppDialogFooter,
   AppDialogHeader,
   AppDialogTitle,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
-import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
 import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/clipboard";
-import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
+import {
+  formatCountdownMs,
+  formatTurnTimestampLabel,
+  resolveRemainingRateLimitMs,
+} from "@/lib/format";
 import { openBugReport, useDialogStore } from "@/state";
-import { formatFailureDiagnosticsText } from "./turnFailureModel";
+import {
+  formatFailureDiagnosticsText,
+  formatFailureRawDetail,
+  hasDistinctRawDetail,
+} from "./turnFailureModel";
 
 /** Localized category labels indexed exhaustively by FailureCategory. */
 const FAILURE_CATEGORY_KEYS: Record<FailureCategory, TranslationKey> = {
@@ -51,44 +65,54 @@ const FAILURE_CATEGORY_KEYS: Record<FailureCategory, TranslationKey> = {
   unknown: "thread.failureCategoryUnknown",
 };
 
-interface CopyDiagnosticsButtonProps {
-  copied: boolean;
-  onClick: () => void;
-  testId?: string;
+// Renders the semantic Lucide icon matching the failure category.
+function FailureCategoryIcon({
+  category,
+  className,
+}: {
+  category: FailureCategory;
+  className?: string;
+}) {
+  const iconClass = cn(
+    "size-4 shrink-0 text-destructive-surface-foreground",
+    className,
+  );
+  switch (category) {
+    case "auth":
+      return <KeyRound aria-hidden="true" className={iconClass} />;
+    case "rate_limit":
+      return <Clock aria-hidden="true" className={iconClass} />;
+    case "network":
+      return <WifiOff aria-hidden="true" className={iconClass} />;
+    case "process":
+      return <Terminal aria-hidden="true" className={iconClass} />;
+    default:
+      return <AlertCircle aria-hidden="true" className={iconClass} />;
+  }
 }
 
-// Shared copy-diagnostics button reused by both the inline failure card and detail modal.
-function CopyDiagnosticsButton({
-  copied,
-  onClick,
-  testId,
-  variant = "ghost",
-  size = "xs",
-}: CopyDiagnosticsButtonProps & {
-  variant?: "ghost" | "outline";
-  size?: "xs" | "sm";
+// Renders one borderless hairline-divided metadata row inside the failure detail modal.
+function FailureSpecRow({
+  label,
+  value,
+  trailing,
+}: {
+  label: string;
+  value: ReactNode;
+  trailing?: ReactNode;
 }) {
-  const { t } = useTranslation();
   return (
-    <Button
-      type="button"
-      variant={variant}
-      size={size}
-      data-testid={testId}
-      onClick={onClick}
-      className="gap-1.5"
-    >
-      {copied ? <Check className="text-success" /> : <Copy />}
-      <span>
-        {copied
-          ? t("thread.failureDiagnosticsCopied")
-          : t("thread.failureCopyDiagnostics")}
-      </span>
-    </Button>
+    <div className="grid grid-cols-1 gap-1 py-2 first:pt-0 last:pb-0 sm:grid-cols-[6.5rem_minmax(0,1fr)] sm:items-center sm:gap-4">
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="m-0 flex min-w-0 items-center justify-between gap-2 text-sm text-foreground">
+        <span className="min-w-0 break-all">{value}</span>
+        {trailing}
+      </dd>
+    </div>
   );
 }
 
-// Renders the inline action buttons (retry, recovery paths, details, copy diagnostics, bug report) on TurnFailureCard.
+// Renders the inline action bar grouped into primary recovery controls (left) and inspection/utility actions (right).
 function TurnFailureActions({
   category,
   hasDetails,
@@ -126,123 +150,179 @@ function TurnFailureActions({
 }) {
   const { t } = useTranslation();
   const isRateLimit = category === "rate_limit";
+  const copyLabel = copied
+    ? t("thread.failureDiagnosticsCopied")
+    : t("thread.failureCopyDiagnostics");
+  const exportLabel = t("thread.failureExportDiagnostics");
+  const reportLabel = t("thread.failureReportIssue");
+  const hasPrimaryActions =
+    canRetry ||
+    (isRateLimit && canSwitchProvider && Boolean(onSwitchProvider)) ||
+    (showProviderRecovery &&
+      (Boolean(onReprobe) || Boolean(onOpenProviderSettings)));
 
   return (
-    <div className="flex flex-wrap items-center gap-2 pl-6">
-      {canRetry && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          data-testid="turn-failure-retry-button"
-          disabled={retryDisabled}
-          onClick={onRetry}
-          className="gap-1.5"
-        >
-          <RotateCcw />
-          <span>{t("thread.failureRetryAction")}</span>
-        </Button>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border-subtle pt-2.5 pl-6">
+      {hasPrimaryActions && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {canRetry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="turn-failure-retry-button"
+              disabled={retryDisabled}
+              onClick={onRetry}
+              className="gap-1.5"
+            >
+              <RotateCcw />
+              <span>{t("thread.failureRetryAction")}</span>
+            </Button>
+          )}
+
+          {isRateLimit && canSwitchProvider && onSwitchProvider && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="turn-failure-switch-provider-button"
+              onClick={onSwitchProvider}
+              className="gap-1.5"
+            >
+              <ArrowLeftRight />
+              <span>{t("usage.recoverySwitchProvider")}</span>
+            </Button>
+          )}
+
+          {showProviderRecovery && onReprobe && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="turn-failure-reprobe-button"
+              disabled={probing}
+              onClick={onReprobe}
+              className="gap-1.5"
+            >
+              <RefreshCw className={cn(probing && "animate-spin")} />
+              <span>{t("usage.recoveryReprobe")}</span>
+            </Button>
+          )}
+
+          {showProviderRecovery && onOpenProviderSettings && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="turn-failure-provider-settings-button"
+              onClick={onOpenProviderSettings}
+              className="gap-1.5 text-muted-foreground hover:text-foreground"
+            >
+              <Settings />
+              <span>{t("usage.recoveryOpenProviderSettings")}</span>
+            </Button>
+          )}
+        </div>
       )}
 
-      {isRateLimit && canSwitchProvider && onSwitchProvider && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          data-testid="turn-failure-switch-provider-button"
-          onClick={onSwitchProvider}
-          className="gap-1.5"
-        >
-          <ArrowLeftRight />
-          <span>{t("usage.recoverySwitchProvider")}</span>
-        </Button>
-      )}
+      <div className="ml-auto flex items-center gap-1">
+        {hasDetails && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-testid="turn-failure-details-button"
+            onClick={onOpenDetails}
+            className="gap-1.5 text-muted-foreground hover:text-foreground"
+          >
+            <FileText />
+            <span>{t("thread.failureViewDetails")}</span>
+          </Button>
+        )}
 
-      {showProviderRecovery && onReprobe && (
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          data-testid="turn-failure-reprobe-button"
-          disabled={probing}
-          onClick={onReprobe}
-          className="gap-1.5"
-        >
-          <RefreshCw className={cn(probing && "animate-spin")} />
-          <span>{t("usage.recoveryReprobe")}</span>
-        </Button>
-      )}
+        {hasDetails && (
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-px bg-border-subtle"
+          />
+        )}
 
-      {showProviderRecovery && onOpenProviderSettings && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          data-testid="turn-failure-provider-settings-button"
-          onClick={onOpenProviderSettings}
-          className="gap-1.5 text-muted-foreground hover:text-foreground"
-        >
-          <Settings />
-          <span>{t("usage.recoveryOpenProviderSettings")}</span>
-        </Button>
-      )}
+        <Tooltip>
+          <TooltipTrigger
+            data-testid="turn-failure-copy-button"
+            aria-label={copyLabel}
+            onClick={onCopyDiagnostics}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            {copied ? <Check className="text-success" /> : <Copy />}
+          </TooltipTrigger>
+          <AppTooltipContent>{copyLabel}</AppTooltipContent>
+        </Tooltip>
 
-      {hasDetails && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          data-testid="turn-failure-details-button"
-          onClick={onOpenDetails}
-          className="gap-1.5 text-muted-foreground hover:text-foreground"
-        >
-          <FileText />
-          <span>{t("thread.failureViewDetails")}</span>
-        </Button>
-      )}
+        <Tooltip>
+          <TooltipTrigger
+            data-testid="turn-failure-export-diagnostics-button"
+            aria-label={exportLabel}
+            onClick={onExportDiagnostics}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <FileArchive />
+          </TooltipTrigger>
+          <AppTooltipContent>{exportLabel}</AppTooltipContent>
+        </Tooltip>
 
-      <CopyDiagnosticsButton
-        copied={copied}
-        onClick={onCopyDiagnostics}
-        testId="turn-failure-copy-button"
-        variant="ghost"
-      />
-
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        data-testid="turn-failure-export-diagnostics-button"
-        onClick={onExportDiagnostics}
-        className="gap-1.5 text-muted-foreground hover:text-foreground"
-      >
-        <FileArchive />
-        <span>{t("thread.failureExportDiagnostics")}</span>
-      </Button>
-
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        data-testid="turn-failure-report-issue-button"
-        onClick={onReportIssue}
-        className="gap-1.5 text-muted-foreground hover:text-foreground"
-      >
-        <Bug />
-        <span>{t("thread.failureReportIssue")}</span>
-      </Button>
+        <Tooltip>
+          <TooltipTrigger
+            data-testid="turn-failure-report-issue-button"
+            aria-label={reportLabel}
+            onClick={onReportIssue}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <Bug />
+          </TooltipTrigger>
+          <AppTooltipContent>{reportLabel}</AppTooltipContent>
+        </Tooltip>
+      </div>
     </div>
   );
 }
 
-// Renders the modal dialog holding full redacted turn failure details and Error ID without causing timeline scroll jumps.
+// Renders the structured inspection dialog holding hairline-divided metadata and a single recessed raw-output block.
 function TurnFailureDetailModal({
   open,
   onOpenChange,
   categoryName,
+  summaryText,
   detail,
-  modalDetailText,
+  formattedDetailText,
+  showSummaryInHeader,
+  remainingResetMs,
+  formattedTime,
   copied,
+  canRetry,
+  retryDisabled,
+  onRetry,
   onCopyDiagnostics,
   onExportDiagnostics,
   onReportIssue,
@@ -250,99 +330,193 @@ function TurnFailureDetailModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   categoryName: string;
+  summaryText: string;
   detail: FailureDetail;
-  modalDetailText: string;
+  formattedDetailText: string;
+  showSummaryInHeader: boolean;
+  remainingResetMs: number | null;
+  formattedTime: string | null;
   copied: boolean;
+  canRetry: boolean;
+  retryDisabled: boolean;
+  onRetry: () => void;
   onCopyDiagnostics: () => void;
   onExportDiagnostics: () => void;
   onReportIssue: () => void;
 }) {
   const { t } = useTranslation();
+  const [idCopied, copyErrorId] = useCopyFeedback();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AppDialogContent
         data-testid="turn-failure-modal"
-        className="flex max-h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        className="flex max-h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0"
       >
-        <AppDialogHeader flush className="shrink-0 gap-1">
-          <AppDialogTitle className="text-xl">
-            {t("thread.failureModalTitle")}
-          </AppDialogTitle>
-          <AppDialogDescription>
-            {t("thread.failureModalDescription")}
-          </AppDialogDescription>
+        <AppDialogHeader flush className="shrink-0 gap-1.5">
+          <div className="flex items-center gap-2">
+            <FailureCategoryIcon category={detail.category} />
+            <AppDialogTitle className="text-xl">{categoryName}</AppDialogTitle>
+          </div>
+          {showSummaryInHeader && (
+            <AppDialogDescription className="line-clamp-3">
+              {summaryText}
+            </AppDialogDescription>
+          )}
         </AppDialogHeader>
 
-        <AppDialogBody className="flex flex-col gap-3 px-5 py-4">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface-recessed px-3 py-2 text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">{categoryName}</span>
+        <AppDialogBody className="flex flex-col gap-5 px-5 py-4 [scrollbar-gutter:auto]">
+          <dl className="m-0 divide-y divide-border-subtle">
             {detail.code && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono">{detail.code}</span>
-              </>
+              <FailureSpecRow
+                label={t("thread.failureDiagnosticsCode")}
+                value={<span className="font-mono">{detail.code}</span>}
+              />
             )}
-            <span aria-hidden="true">·</span>
-            <span>{t("thread.failureErrorIdLabel")}</span>
-            <code
-              data-testid="turn-failure-error-id"
-              className="font-mono tabular-nums text-foreground"
-            >
-              {detail.errorId}
-            </code>
-          </div>
 
-          {detail.rawDetailTruncated && (
-            <StatusAlert
-              tone="warning"
-              density="compact"
-              icon={<AlertTriangle />}
-              description={t("thread.failureDetailTruncatedNotice")}
+            {remainingResetMs !== null && remainingResetMs > 0 && (
+              <FailureSpecRow
+                label={t("thread.failureResetLabel")}
+                value={
+                  <span className="font-mono tabular-nums text-warning-surface-foreground">
+                    {t("provider.quotaResetIn", {
+                      countdown: formatCountdownMs(remainingResetMs),
+                    })}
+                  </span>
+                }
+              />
+            )}
+
+            {formattedTime && (
+              <FailureSpecRow
+                label={t("thread.failureTimeLabel")}
+                value={<span className="tabular-nums">{formattedTime}</span>}
+              />
+            )}
+
+            <FailureSpecRow
+              label={t("thread.failureErrorIdLabel")}
+              value={
+                <code
+                  data-testid="turn-failure-error-id"
+                  className="font-mono text-sm tabular-nums text-foreground"
+                >
+                  {detail.errorId}
+                </code>
+              }
+              trailing={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={
+                    idCopied
+                      ? t("thread.failureErrorIdCopied")
+                      : t("thread.failureCopyErrorId")
+                  }
+                  onClick={() => void copyErrorId(detail.errorId)}
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                >
+                  {idCopied ? <Check className="text-success" /> : <Copy />}
+                </Button>
+              }
             />
-          )}
+          </dl>
 
-          <pre className="pamu-code-body m-0 overflow-auto rounded-lg bg-surface-recessed p-3 font-mono whitespace-pre-wrap break-words text-foreground">
-            {modalDetailText}
-          </pre>
+          <section className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-sm">
+                <span className="font-medium text-foreground">
+                  {t("thread.failureRawOutputLabel")}
+                </span>
+                <span aria-hidden="true" className="text-subtle-foreground">
+                  ·
+                </span>
+                <span className="text-xs text-subtle-foreground">
+                  {t("thread.failureRedactedHint")}
+                </span>
+              </div>
+              {detail.rawDetailTruncated && (
+                <span className="text-xs text-warning-surface-foreground">
+                  {t("thread.failureDetailTruncatedNotice")}
+                </span>
+              )}
+            </div>
+
+            <pre className="pamu-code-body m-0 max-h-80 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono whitespace-pre-wrap break-words text-foreground">
+              {formattedDetailText}
+            </pre>
+          </section>
         </AppDialogBody>
 
-        <AppDialogFooter flush={false} className="shrink-0">
-          <CopyDiagnosticsButton
-            copied={copied}
-            onClick={onCopyDiagnostics}
-            variant="ghost"
-            size="sm"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="turn-failure-modal-export-diagnostics-button"
-            onClick={onExportDiagnostics}
-            className="gap-1.5"
-          >
-            <FileArchive />
-            <span>{t("thread.failureExportDiagnostics")}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onReportIssue}
-            className="gap-1.5"
-          >
-            <Bug />
-            <span>{t("thread.failureReportIssue")}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-          >
-            {t("common.close")}
-          </Button>
+        <AppDialogFooter
+          flush={false}
+          className="shrink-0 flex-row flex-wrap items-center justify-between gap-3 sm:justify-between"
+        >
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="turn-failure-modal-export-diagnostics-button"
+              onClick={onExportDiagnostics}
+              className="gap-1.5 text-muted-foreground hover:text-foreground"
+            >
+              <FileArchive />
+              <span>{t("thread.failureExportDiagnostics")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onReportIssue}
+              className="gap-1.5 text-muted-foreground hover:text-foreground"
+            >
+              <Bug />
+              <span>{t("thread.failureReportIssue")}</span>
+            </Button>
+          </div>
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onCopyDiagnostics}
+              className="gap-1.5"
+            >
+              {copied ? <Check className="text-success" /> : <Copy />}
+              <span>
+                {copied
+                  ? t("thread.failureDiagnosticsCopied")
+                  : t("thread.failureCopyDiagnostics")}
+              </span>
+            </Button>
+            {canRetry && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={retryDisabled}
+                onClick={() => {
+                  onOpenChange(false);
+                  onRetry();
+                }}
+                className="gap-1.5"
+              >
+                <RotateCcw />
+                <span>{t("thread.failureRetryAction")}</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+            >
+              {t("common.close")}
+            </Button>
+          </div>
         </AppDialogFooter>
       </AppDialogContent>
     </Dialog>
@@ -369,21 +543,83 @@ interface TurnFailureCardProps {
   searchHighlight?: SearchTargetHighlight;
 }
 
-// Renders the inline failure header with live 1-second rate-limit countdown, category badge, and summary.
+interface ProbeFeedbackState {
+  ok: boolean;
+  message: string;
+}
+
+// Renders the inline failure header with category icon, code, live rate-limit countdown, and bounded summary.
 function TurnFailureHeader({
   categoryName,
   summaryText,
   detail,
-  turnTimestampMs,
-  nowMs,
+  remainingResetMs,
+  hasDetails,
 }: {
   categoryName: string;
   summaryText: string;
   detail: FailureDetail;
-  turnTimestampMs?: number | null;
-  nowMs?: number;
+  remainingResetMs: number | null;
+  hasDetails: boolean;
 }) {
   const { t } = useTranslation();
+
+  return (
+    <div className="flex items-start gap-2.5">
+      <FailureCategoryIcon category={detail.category} className="mt-0.5" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+          <span className="font-medium text-foreground">{categoryName}</span>
+          {detail.code && (
+            <span className="font-mono text-xs text-subtle-foreground">
+              {detail.code}
+            </span>
+          )}
+          {remainingResetMs !== null && remainingResetMs > 0 && (
+            <span
+              data-testid="turn-failure-reset-hint"
+              className="font-mono text-xs tabular-nums text-warning-surface-foreground"
+            >
+              {t("provider.quotaResetIn", {
+                countdown: formatCountdownMs(remainingResetMs),
+              })}
+            </span>
+          )}
+        </div>
+        <p
+          className={cn(
+            "m-0 text-sm leading-relaxed whitespace-pre-wrap break-words text-muted-foreground",
+            hasDetails && "line-clamp-3",
+          )}
+        >
+          {summaryText}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// Renders a unified inline turn-level failure card with grouped recovery actions and structured detail inspection modal.
+export function TurnFailureCard({
+  detail,
+  canRetry,
+  retryDisabled,
+  onRetry,
+  onReportIssue,
+  recovery,
+  turnTimestampMs,
+  nowMs,
+  targetId,
+  searchHighlight = "none",
+}: TurnFailureCardProps) {
+  const { t, i18n } = useTranslation();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const [probeFeedback, setProbeFeedback] = useState<ProbeFeedbackState | null>(
+    null,
+  );
+  const [copied, copyText] = useCopyFeedback();
+
   const isRateLimit = detail.category === "rate_limit";
   const hasResetWindow =
     isRateLimit &&
@@ -411,59 +647,27 @@ function TurnFailureHeader({
     return () => clearInterval(timer);
   }, [shouldTick]);
 
-  return (
-    <div className="flex items-start gap-2.5">
-      <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive-surface-foreground" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-baseline gap-1.5 text-sm">
-          <span className="font-medium text-foreground">{categoryName}</span>
-          {detail.code && (
-            <span className="font-mono text-xs text-muted-foreground">
-              · {detail.code}
-            </span>
-          )}
-          {remainingResetMs !== null && remainingResetMs > 0 && (
-            <span
-              data-testid="turn-failure-reset-hint"
-              className="font-mono text-xs tabular-nums text-warning-surface-foreground"
-            >
-              ·{" "}
-              {t("provider.quotaResetIn", {
-                countdown: formatCountdownMs(remainingResetMs),
-              })}
-            </span>
-          )}
-        </div>
-        <p className="m-0 text-sm whitespace-pre-wrap break-words text-muted-foreground">
-          {summaryText}
-        </p>
-      </div>
-    </div>
-  );
-}
-
-// Renders a unified inline turn-level failure card with optional recovery actions and modal Error ID / raw detail view.
-export function TurnFailureCard({
-  detail,
-  canRetry,
-  retryDisabled,
-  onRetry,
-  onReportIssue,
-  recovery,
-  turnTimestampMs,
-  nowMs,
-  targetId,
-  searchHighlight = "none",
-}: TurnFailureCardProps) {
-  const { t } = useTranslation();
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [probing, setProbing] = useState(false);
-  const [probeFeedback, setProbeFeedback] = useState<string | null>(null);
-  const [copied, copyText] = useCopyFeedback();
-
   const categoryName = t(FAILURE_CATEGORY_KEYS[detail.category]);
   const summaryText = detail.summary || t("thread.turnFailedFallback");
-  const modalDetailText = detail.rawDetail ?? summaryText;
+  const rawDetailText = detail.rawDetail ?? summaryText;
+  const formattedDetailText = useMemo(
+    () => formatFailureRawDetail(rawDetailText),
+    [rawDetailText],
+  );
+  const showSummaryInHeader = hasDistinctRawDetail(
+    summaryText,
+    detail.rawDetail,
+  );
+  const formattedTime = useMemo(
+    () =>
+      formatTurnTimestampLabel(
+        turnTimestampMs,
+        i18n.language,
+        (time) => t("thread.turnTimestampYesterday", { time }),
+        nowMs ?? liveNowMs,
+      ),
+    [turnTimestampMs, i18n.language, t, nowMs, liveNowMs],
+  );
   const isProviderRecoverable =
     detail.category === "auth" ||
     detail.category === "network" ||
@@ -480,19 +684,25 @@ export function TurnFailureCard({
       const status = await probeProviderInstance(recovery.instanceId);
       setProbeFeedback(
         status.status === "available"
-          ? t("usage.recoveryReprobeOk")
-          : t("usage.recoveryReprobeFailed", { reason: status.reason }),
+          ? { ok: true, message: t("usage.recoveryReprobeOk") }
+          : {
+              ok: false,
+              message: t("usage.recoveryReprobeFailed", {
+                reason: status.reason,
+              }),
+            },
       );
     } catch {
-      setProbeFeedback(
-        t("usage.recoveryReprobeFailed", { reason: summaryText }),
-      );
+      setProbeFeedback({
+        ok: false,
+        message: t("usage.recoveryReprobeFailed", { reason: summaryText }),
+      });
     } finally {
       setProbing(false);
     }
   };
 
-  // Copies complete structured failure diagnostics including category, summary, Pamu Error ID, and raw details.
+  // Copies complete structured failure diagnostics including category, summary, Error ID, and raw details.
   const handleCopyDiagnostics = () => {
     const payload = formatFailureDiagnosticsText(detail, {
       heading: t("thread.failureDiagnosticsHeading"),
@@ -513,7 +723,7 @@ export function TurnFailureCard({
     useDialogStore.getState().setDiagnosticBundleOpen(true);
   };
 
-  // Opens a privacy-safe prefilled GitHub bug report carrying only version, OS/packaging, and Pamu Error ID inside environment.
+  // Opens a privacy-safe prefilled GitHub bug report carrying only version, OS/packaging, and Error ID inside environment.
   const handleReportIssue = () => {
     if (onReportIssue) {
       onReportIssue();
@@ -530,7 +740,7 @@ export function TurnFailureCard({
       data-search-target-id={targetId}
       data-failure-category={detail.category}
       className={cn(
-        "flex flex-col gap-2.5 rounded-xl border border-destructive/20 bg-surface px-3.5 py-2.5 text-foreground",
+        "flex flex-col gap-3 rounded-xl border border-destructive/25 bg-surface px-4 py-3 text-foreground",
         searchHighlight === "active" && "ring-1 ring-ring",
         searchHighlight === "match" && "ring-1 ring-border-hover",
       )}
@@ -539,22 +749,32 @@ export function TurnFailureCard({
         categoryName={categoryName}
         summaryText={summaryText}
         detail={detail}
-        turnTimestampMs={turnTimestampMs}
-        nowMs={nowMs}
+        remainingResetMs={remainingResetMs}
+        hasDetails={Boolean(rawDetailText)}
       />
 
       {probeFeedback && (
         <p
           data-testid="turn-failure-probe-feedback"
-          className="m-0 ml-6 rounded-lg bg-panel px-2.5 py-1.5 text-xs text-foreground"
+          className={cn(
+            "m-0 flex items-center gap-1.5 border-t border-border-subtle pt-2 pl-6 text-xs",
+            probeFeedback.ok
+              ? "text-success-surface-foreground"
+              : "text-destructive-surface-foreground",
+          )}
         >
-          {probeFeedback}
+          {probeFeedback.ok ? (
+            <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />
+          ) : (
+            <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
+          )}
+          <span>{probeFeedback.message}</span>
         </p>
       )}
 
       <TurnFailureActions
         category={detail.category}
-        hasDetails={Boolean(modalDetailText)}
+        hasDetails={Boolean(rawDetailText)}
         copied={copied}
         canRetry={canRetry}
         retryDisabled={retryDisabled}
@@ -575,9 +795,16 @@ export function TurnFailureCard({
         open={detailsOpen}
         onOpenChange={setDetailsOpen}
         categoryName={categoryName}
+        summaryText={summaryText}
         detail={detail}
-        modalDetailText={modalDetailText}
+        formattedDetailText={formattedDetailText}
+        showSummaryInHeader={showSummaryInHeader}
+        remainingResetMs={remainingResetMs}
+        formattedTime={formattedTime}
         copied={copied}
+        canRetry={canRetry}
+        retryDisabled={retryDisabled}
+        onRetry={onRetry}
         onCopyDiagnostics={handleCopyDiagnostics}
         onExportDiagnostics={handleExportDiagnostics}
         onReportIssue={handleReportIssue}

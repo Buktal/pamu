@@ -6,6 +6,8 @@ import { describe, expect, test } from "bun:test";
 import type { FailureDetail, Turn } from "@pamu/contracts";
 import {
   formatFailureDiagnosticsText,
+  formatFailureRawDetail,
+  hasDistinctRawDetail,
   isLatestFailedTurn,
   resolveTurnFailure,
 } from "@/features/threads/turn/turnFailureModel";
@@ -130,5 +132,29 @@ describe("turnFailureModel", () => {
     expect(formatted).toContain("Summary: Authentication failed");
     expect(formatted).toContain("Authorization: Bearer [REDACTED]");
     expect(formatted).toContain("(truncated to 32 KiB)");
+  });
+
+  test("pretty-prints valid JSON raw details while leaving plain text and stack traces untouched", () => {
+    const compactJson = '{"error":{"code":"rate_limit","message":"Slow down"}}';
+    expect(formatFailureRawDetail(compactJson)).toBe(
+      '{\n  "error": {\n    "code": "rate_limit",\n    "message": "Slow down"\n  }\n}',
+    );
+
+    const stackTrace = "Error: ECONNRESET\n    at Socket.onError (net.js:12:4)";
+    expect(formatFailureRawDetail(stackTrace)).toBe(stackTrace);
+
+    const brokenJson = '{"error": "unterminated';
+    expect(formatFailureRawDetail(brokenJson)).toBe(brokenJson);
+  });
+
+  test("detects whether rawDetail carries content distinct from summary", () => {
+    expect(hasDistinctRawDetail("Rate limit exceeded", null)).toBe(false);
+    expect(hasDistinctRawDetail("Rate limit exceeded", "   ")).toBe(false);
+    expect(
+      hasDistinctRawDetail("Rate limit exceeded", "  Rate limit exceeded\n"),
+    ).toBe(false);
+    expect(
+      hasDistinctRawDetail("Rate limit exceeded", "HTTP 429 retry-after: 30"),
+    ).toBe(true);
   });
 });
