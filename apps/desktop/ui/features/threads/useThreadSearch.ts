@@ -4,7 +4,16 @@
  * registered via the central `appShortcutRegistry` (zero standalone window keydown listeners).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Turn } from "@pamu/contracts";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { threadProjectionStore } from "@/agent/projection";
 import { isImeComposing, useShortcut } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
@@ -12,6 +21,7 @@ import {
   useNavigationStore,
 } from "@/state";
 import {
+  buildTimelineRows,
   findTimelineMatches,
   stepSearchMatchIndex,
   type TimelineRow,
@@ -19,12 +29,36 @@ import {
 } from "./timeline/timelineModel";
 import { shouldEscapeTriggerStop } from "./useThreadActions";
 
+const EMPTY_SEARCH_MATCHES: readonly TimelineSearchMatch[] = [];
+
 interface UseThreadSearchParams {
+  threadId?: string | null;
+  pendingInteractionTurnId?: string | null;
   rows: readonly TimelineRow[];
   anchorNonce: number;
   hasPendingInteraction: boolean;
   activeTurnInterruptible: boolean;
   onInterrupt: () => Promise<void>;
+}
+
+// Subscribes to live thread turns only while in-thread search is open so closed search stays idle during streaming.
+function useLiveSearchTurns(
+  threadId: string | null,
+  enabled: boolean,
+): readonly Turn[] | null {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      enabled ? threadProjectionStore.subscribe(onStoreChange) : () => {},
+    [enabled],
+  );
+  const getSnapshot = useCallback((): readonly Turn[] | null => {
+    if (!enabled || !threadId) return null;
+    return (
+      threadProjectionStore.getState().projections[threadId]?.snapshot?.turns ??
+      null
+    );
+  }, [enabled, threadId]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 // Resolves the best matching index for a primed workspace-search jump inside the loaded rows.
@@ -104,6 +138,8 @@ function useThreadSearchShortcuts({
 
 // Manages in-thread Mod+F search query, match navigation, primed workspace-search jump alignment, and scoped shortcuts.
 export function useThreadSearch({
+  threadId = null,
+  pendingInteractionTurnId = null,
   rows,
   anchorNonce,
   hasPendingInteraction,
@@ -121,9 +157,20 @@ export function useThreadSearch({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [searchJumpNonce, setSearchJumpNonce] = useState(0);
 
+  const liveTurns = useLiveSearchTurns(threadId, searchOpen);
+  const searchRows = useMemo(
+    () =>
+      searchOpen && liveTurns
+        ? buildTimelineRows(liveTurns, pendingInteractionTurnId)
+        : rows,
+    [liveTurns, pendingInteractionTurnId, rows, searchOpen],
+  );
   const matches = useMemo(
-    () => (searchOpen ? findTimelineMatches(rows, searchQuery) : []),
-    [rows, searchOpen, searchQuery],
+    () =>
+      searchOpen
+        ? findTimelineMatches(searchRows, searchQuery)
+        : EMPTY_SEARCH_MATCHES,
+    [searchOpen, searchQuery, searchRows],
   );
   // Derive an always-valid match index during render so streaming hits never flash "0 / 1".
   const effectiveActiveMatchIndex =
@@ -158,17 +205,21 @@ export function useThreadSearch({
   const appliedMatchJumpKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!primedSearch || !searchOpen) return;
-    if (!rows.some((row) => row.turnId === primedSearch.turnId)) return;
+    if (!searchRows.some((row) => row.turnId === primedSearch.turnId)) return;
     const jumpKey = `${primedSearch.nonce}:${anchorNonce}`;
     if (appliedMatchJumpKeyRef.current === jumpKey) return;
 
-    const matchIdx = findPrimedSearchMatchIndex(rows, matches, primedSearch);
+    const matchIdx = findPrimedSearchMatchIndex(
+      searchRows,
+      matches,
+      primedSearch,
+    );
     if (matchIdx >= 0) {
       appliedMatchJumpKeyRef.current = jumpKey;
       setActiveMatchIndex(matchIdx);
       setSearchJumpNonce((value) => value + 1);
     }
-  }, [anchorNonce, matches, primedSearch, rows, searchOpen]);
+  }, [anchorNonce, matches, primedSearch, searchOpen, searchRows]);
 
   const stepSearch = useCallback(
     (direction: 1 | -1) => {
@@ -204,6 +255,7 @@ export function useThreadSearch({
     searchFocusNonce,
     primedSearch: primedSearch as PrimedThreadSearch | null,
     searchQuery,
+    searchRows,
     matches,
     effectiveActiveMatchIndex,
     searchJumpNonce,

@@ -11,7 +11,14 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Ban, Check, ChevronDown, ChevronUp, Copy, Pencil } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
@@ -266,12 +273,14 @@ export const USER_BUBBLE_COLLAPSE_THRESHOLD_PX = 121;
 /** Collapsed preview height in pixels for long user prompt bubbles. */
 export const USER_BUBBLE_COLLAPSED_HEIGHT_PX = 120;
 
+const EMPTY_ATTACHMENTS: readonly TurnAttachmentMeta[] = [];
+
 // Renders one right-aligned user prompt bubble with adaptive width, long-prompt collapse, and Mod+F highlights.
-export function UserMessageRow({
+export const UserMessageRow = memo(function UserMessageRow({
   threadId = "",
   turnId,
   text,
-  attachments = [],
+  attachments = EMPTY_ATTACHMENTS,
   references,
   skills,
   searchQuery,
@@ -458,7 +467,7 @@ export function UserMessageRow({
       )}
     </div>
   );
-}
+});
 
 interface AssistantMessageRowProps {
   threadId: string;
@@ -561,7 +570,7 @@ function AssistantTurnFooterActions({
 }
 
 // Renders one assistant response row with two-level work folding, Markdown prose, calm failure card, and status banners.
-export function AssistantMessageRow({
+export const AssistantMessageRow = memo(function AssistantMessageRow({
   threadId,
   turn,
   hasPendingInteraction,
@@ -781,4 +790,4 @@ export function AssistantMessageRow({
       />
     </div>
   );
-}
+});

@@ -4,7 +4,7 @@
  */
 
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
-import { type ReactNode, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -46,7 +46,7 @@ import {
 } from "./threadViewProps";
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
-import { buildTimelineRows } from "./timeline/timelineModel";
+import { buildTimelineRows, type TimelineRow } from "./timeline/timelineModel";
 import {
   collectThreadSubagents,
   SubagentsStatusCapsule,
@@ -104,7 +104,7 @@ function ThreadStageContent({
   threadId: string;
   summary: ThreadProjectionSummary;
   workspace: Workspace | null;
-  rows: ReturnType<typeof buildTimelineRows>;
+  rows: readonly TimelineRow[];
   streamError: string | null;
   latestTurnId: string | null;
   latestTurnFailureRecovery?: TurnFailureRecoveryActions;
@@ -128,15 +128,33 @@ function ThreadStageContent({
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }) {
   const { t } = useTranslation();
-  const { projectedThread, turns } = summary;
+  const {
+    projectedThread,
+    turns,
+    threadWorkspaceId,
+    threadWorktreePath,
+    resolvedExecutionPath,
+  } = summary;
+  const isGitRepo = workspace?.isGitRepo ?? false;
   const markdownWorkspaceCtx = useMemo(
     () =>
-      buildThreadMarkdownWorkspaceContext(
-        summary,
-        workspace?.isGitRepo ?? false,
-      ),
-    [summary, workspace?.isGitRepo],
+      buildThreadMarkdownWorkspaceContext({
+        workspaceId: threadWorkspaceId,
+        worktreePath: threadWorktreePath,
+        executionPath: resolvedExecutionPath,
+        isGitRepo,
+      }),
+    [isGitRepo, resolvedExecutionPath, threadWorkspaceId, threadWorktreePath],
   );
+  const handleRetryTurn = useCallback(
+    (turnId: string, prompt: string) => {
+      void actions.handleRetryTurn(turnId, prompt);
+    },
+    [actions.handleRetryTurn],
+  );
+  const handleCancelCompaction = useCallback(() => {
+    void actions.handleCancelCompaction();
+  }, [actions.handleCancelCompaction]);
 
   return (
     <MarkdownWorkspaceContext.Provider value={markdownWorkspaceCtx}>
@@ -204,9 +222,7 @@ function ThreadStageContent({
             rows={rows}
             isStreaming={actions.activity.activeTurnRunning}
             retryDisabled={actions.activity.retryDisabled}
-            onRetryTurn={(turnId, prompt) =>
-              void actions.handleRetryTurn(turnId, prompt)
-            }
+            onRetryTurn={handleRetryTurn}
             latestTurnId={latestTurnId}
             latestTurnFailureRecovery={latestTurnFailureRecovery}
             searchQuery={search.searchOpen ? search.searchQuery : ""}
@@ -228,7 +244,7 @@ function ThreadStageContent({
             onJumpToLatestHistory={projectionActions.jumpToLatestHistory}
             checkpointRestoreContext={checkpointRestoreContext}
             cancellingCompaction={actions.isCancellingCompaction}
-            onCancelCompaction={() => void actions.handleCancelCompaction()}
+            onCancelCompaction={handleCancelCompaction}
             subagentControls={actions.subagentControls}
             forkContext={forkContext}
             executionPath={summary.resolvedExecutionPath}
@@ -423,37 +439,39 @@ function ThreadViewBottomDock(params: {
   );
 }
 
-// Builds the checkpoint restore eligibility descriptor for timeline rows.
-function buildCheckpointRestoreContext(
-  summary: ReturnType<typeof useThreadProjectionState>["summary"],
-  hasPendingInteraction: boolean,
-): CheckpointRestoreContext {
+// Builds the checkpoint restore eligibility descriptor for timeline rows from primitive thread state fields.
+function buildCheckpointRestoreContext(params: {
+  isArchived: boolean;
+  workspaceMissing: boolean;
+  worktreeMissing: boolean;
+  hasPendingInteraction: boolean;
+  activeTurnStatus: CheckpointRestoreContext["activeTurnStatus"];
+}): CheckpointRestoreContext {
   return {
-    isArchived: summary.isArchived,
-    workspaceMissing: summary.workspaceMissing,
-    worktreeMissing: summary.worktreeMissing,
-    hasPendingInteraction,
-    activeTurnStatus: summary.anyActiveTurn?.status ?? null,
+    isArchived: params.isArchived,
+    workspaceMissing: params.workspaceMissing,
+    worktreeMissing: params.worktreeMissing,
+    hasPendingInteraction: params.hasPendingInteraction,
+    activeTurnStatus: params.activeTurnStatus,
   };
 }
 
 // Builds the optional workspace link context passed into thread timelines and Markdown renderers.
-function buildThreadMarkdownWorkspaceContext(
-  summary: ThreadProjectionSummary,
-  isGitRepo: boolean,
-): MarkdownWorkspaceContextValue | null {
-  if (!summary.threadWorkspaceId || !summary.resolvedExecutionPath) {
+function buildThreadMarkdownWorkspaceContext(params: {
+  workspaceId: string | null;
+  worktreePath: string | null;
+  executionPath: string | null;
+  isGitRepo: boolean;
+}): MarkdownWorkspaceContextValue | null {
+  if (!params.workspaceId || !params.executionPath) {
     return null;
   }
   return {
-    workspaceId: summary.threadWorkspaceId,
-    worktreePath: summary.threadWorktreePath,
-    rootKey: buildExecutionRootKey(
-      summary.threadWorkspaceId,
-      summary.threadWorktreePath,
-    ),
-    executionPath: summary.resolvedExecutionPath,
-    isGitRepo,
+    workspaceId: params.workspaceId,
+    worktreePath: params.worktreePath,
+    rootKey: buildExecutionRootKey(params.workspaceId, params.worktreePath),
+    executionPath: params.executionPath,
+    isGitRepo: params.isGitRepo,
   };
 }
 
@@ -578,6 +596,8 @@ export function ThreadView(props: ThreadViewProps) {
     hasPendingInteraction,
   });
   const search = useThreadSearch({
+    threadId: thread.id,
+    pendingInteractionTurnId,
     rows,
     anchorNonce: summary.anchorNonce,
     hasPendingInteraction,
@@ -586,9 +606,23 @@ export function ThreadView(props: ThreadViewProps) {
       await actions.handleInterrupt();
     },
   });
+  const activeTurnStatus = summary.anyActiveTurn?.status ?? null;
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
-    () => buildCheckpointRestoreContext(summary, hasPendingInteraction),
-    [hasPendingInteraction, summary],
+    () =>
+      buildCheckpointRestoreContext({
+        isArchived: summary.isArchived,
+        workspaceMissing: summary.workspaceMissing,
+        worktreeMissing: summary.worktreeMissing,
+        hasPendingInteraction,
+        activeTurnStatus,
+      }),
+    [
+      activeTurnStatus,
+      hasPendingInteraction,
+      summary.isArchived,
+      summary.workspaceMissing,
+      summary.worktreeMissing,
+    ],
   );
   const threadSubagents = useMemo(() => collectThreadSubagents(turns), [turns]);
   const dailyDriver = useThreadDailyDriver({
@@ -642,7 +676,7 @@ export function ThreadView(props: ThreadViewProps) {
         threadId={thread.id}
         summary={summary}
         workspace={workspace}
-        rows={rows}
+        rows={search.searchOpen ? search.searchRows : rows}
         streamError={streamError}
         latestTurnId={latestTurn?.id ?? null}
         latestTurnFailureRecovery={latestTurnFailureRecovery}
