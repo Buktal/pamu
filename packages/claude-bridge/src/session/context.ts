@@ -91,7 +91,11 @@ export function createBridgeSessionState(
       state.compaction.appendManualSummary(text);
       return;
     }
-    deps.emit({ type: "textDelta", turnId: turn.id, text });
+    const output =
+      turn.needsTextSeparator && !text.startsWith("\n") ? `\n\n${text}` : text;
+    turn.needsTextSeparator = false;
+    turn.hasEmittedText = true;
+    deps.emit({ type: "textDelta", turnId: turn.id, text: output });
   };
 
   const finish = (outcome: Outcome, expectedTurnId?: string) => {

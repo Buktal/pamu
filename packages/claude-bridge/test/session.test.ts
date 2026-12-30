@@ -725,4 +725,374 @@ describe("ClaudeBridgeSession", () => {
       await session.close();
     }
   });
+
+  test("keeps turn open across background subagents until follow-up summary result arrives", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-bg-1",
+        input: makeTurnInput({ prompt: "audit the codebase with subagents" }),
+      });
+      const handle = handles[0];
+      expect(handle).toBeDefined();
+
+      handle?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-bg-1",
+      } as never);
+      handle?.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        session_id: "sess-bg-1",
+        uuid: "u-a1",
+        message: {
+          id: "msg-1",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu-agent-1",
+              name: "Agent",
+              input: {
+                description: "Audit runtime",
+                prompt: "Inspect runtime",
+              },
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "system",
+        subtype: "task_started",
+        task_id: "agent-1",
+        tool_use_id: "toolu-agent-1",
+        task_type: "local_agent",
+        subagent_type: "Explore",
+        is_backgrounded: true,
+        description: "Audit runtime",
+        uuid: "u-ts-1",
+        session_id: "sess-bg-1",
+      } as never);
+      handle?.push({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [
+          {
+            task_id: "agent-1",
+            task_type: "local_agent",
+            subagent_type: "Explore",
+            description: "Audit runtime",
+          },
+        ],
+        uuid: "u-btc-1",
+        session_id: "sess-bg-1",
+      } as never);
+      handle?.push({
+        type: "user",
+        parent_tool_use_id: null,
+        session_id: "sess-bg-1",
+        tool_use_result: {
+          status: "async_launched",
+          isAsync: true,
+          agentId: "agent-1",
+          description: "Audit runtime",
+          prompt: "Inspect runtime",
+          outputFile: "/tmp/agent-1.out",
+        },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-agent-1",
+              content: "Async agent launched successfully.",
+              is_error: false,
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: {
+            type: "text_delta",
+            text: "Launched background sub-agent; I will report back once it completes.",
+          },
+        },
+      } as never);
+      // Initial result arrives while the background sub-agent is still running.
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result:
+          "Launched background sub-agent; I will report back once it completes.",
+        duration_ms: 400,
+        usage: {},
+        modelUsage: {
+          "claude-sonnet-4-6": {
+            inputTokens: 100,
+            outputTokens: 30,
+            costUSD: 0.01,
+          },
+        },
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "textDelta" &&
+              ev.text.includes("Launched background sub-agent"),
+          ),
+        "initial background acknowledgement text",
+      );
+      // Give the async consumer loop a tick to process the first result.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(events.some((ev) => ev.type === "turnFinished")).toBe(false);
+      expect(events.some((ev) => ev.type === "turnUsageRecorded")).toBe(false);
+      const subagentUpdatesBeforeFinish = events.filter(
+        (ev) => ev.type === "subagentLifecycle",
+      );
+      expect(subagentUpdatesBeforeFinish.at(-1)?.update.status).toBe("running");
+
+      // Background sub-agent finishes and Claude runs the automatic follow-up summary turn.
+      handle?.push({
+        type: "system",
+        subtype: "task_notification",
+        task_id: "agent-1",
+        tool_use_id: "toolu-agent-1",
+        status: "completed",
+        output_file: "/tmp/agent-1.out",
+        summary: "Found 3 runtime hooks",
+        uuid: "u-tn-1",
+        session_id: "sess-bg-1",
+      } as never);
+      handle?.push({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [],
+        uuid: "u-btc-2",
+        session_id: "sess-bg-1",
+      } as never);
+      handle?.push({
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: {
+            type: "text_delta",
+            text: "Follow-up summary: Found 3 runtime hooks.",
+          },
+        },
+      } as never);
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Follow-up summary: Found 3 runtime hooks.",
+        duration_ms: 950,
+        usage: {},
+        modelUsage: {
+          "claude-sonnet-4-6": {
+            inputTokens: 260,
+            outputTokens: 110,
+            costUSD: 0.03,
+          },
+        },
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-bg-1",
+          ),
+        "turn finish after follow-up summary",
+      );
+
+      const combinedText = events
+        .filter(
+          (ev): ev is Extract<BridgeEvent, { type: "textDelta" }> =>
+            ev.type === "textDelta" && ev.turnId === "t-bg-1",
+        )
+        .map((ev) => ev.text)
+        .join("");
+      expect(combinedText).toBe(
+        "Launched background sub-agent; I will report back once it completes.\n\nFollow-up summary: Found 3 runtime hooks.",
+      );
+      const usageEvents = events.filter(
+        (ev): ev is Extract<BridgeEvent, { type: "turnUsageRecorded" }> =>
+          ev.type === "turnUsageRecorded" && ev.turnId === "t-bg-1",
+      );
+      expect(usageEvents).toHaveLength(1);
+      expect(usageEvents[0]?.usage.inputTokens).toBe(260);
+      expect(usageEvents[0]?.usage.outputTokens).toBe(110);
+      const finalSubagent = events
+        .filter((ev) => ev.type === "subagentLifecycle")
+        .at(-1);
+      expect(finalSubagent?.update.status).toBe("completed");
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("settles deferred turn cleanly on session_state_changed idle without duplicating text", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-bg-idle",
+        input: makeTurnInput({ prompt: "run background subagent" }),
+      });
+      const handle = handles[0];
+      handle?.push({
+        type: "system",
+        subtype: "task_started",
+        task_id: "agent-stop-1",
+        tool_use_id: "toolu-stop-1",
+        task_type: "local_agent",
+        is_backgrounded: true,
+        description: "Long task",
+        uuid: "u-s1",
+        session_id: "sess-idle",
+      } as never);
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Started background task.",
+        duration_ms: 200,
+        usage: {},
+        modelUsage: {
+          "claude-sonnet-4-6": {
+            inputTokens: 50,
+            outputTokens: 20,
+            costUSD: 0.005,
+          },
+        },
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "textDelta" && ev.text === "Started background task.",
+          ),
+        "initial deferred text",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(events.some((ev) => ev.type === "turnFinished")).toBe(false);
+
+      // Subagent is stopped and CLI transitions directly to idle without a second result.
+      handle?.push({
+        type: "system",
+        subtype: "task_notification",
+        task_id: "agent-stop-1",
+        tool_use_id: "toolu-stop-1",
+        status: "stopped",
+        output_file: "",
+        summary: "Stopped by user",
+        uuid: "u-s2",
+        session_id: "sess-idle",
+      } as never);
+      handle?.push({
+        type: "system",
+        subtype: "session_state_changed",
+        state: "idle",
+        uuid: "u-s3",
+        session_id: "sess-idle",
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-bg-idle",
+          ),
+        "idle settlement",
+      );
+
+      const textDeltas = events.filter(
+        (ev): ev is Extract<BridgeEvent, { type: "textDelta" }> =>
+          ev.type === "textDelta" && ev.turnId === "t-bg-idle",
+      );
+      expect(textDeltas).toHaveLength(1);
+      expect(textDeltas[0]?.text).toBe("Started background task.");
+      expect(
+        events.filter(
+          (ev) => ev.type === "turnUsageRecorded" && ev.turnId === "t-bg-idle",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("does not hold turn open for background local_bash tasks or fatal error results", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-bash-bg",
+        input: makeTurnInput({ prompt: "start dev server in background" }),
+      });
+      handles[0]?.push({
+        type: "system",
+        subtype: "task_started",
+        task_id: "bash-1",
+        tool_use_id: "toolu-bash-1",
+        task_type: "local_bash",
+        is_backgrounded: true,
+        description: "Dev server",
+        uuid: "u-b1",
+        session_id: "sess-bash",
+      } as never);
+      handles[0]?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Dev server started.",
+        duration_ms: 150,
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-bash-bg",
+          ),
+        "turn finish despite local_bash background task",
+      );
+      const finished = events.find(
+        (ev) => ev.type === "turnFinished" && ev.turnId === "t-bash-bg",
+      );
+      expect(finished?.type === "turnFinished" && finished.status).toBe(
+        "completed",
+      );
+    } finally {
+      await session.close();
+    }
+  });
 });

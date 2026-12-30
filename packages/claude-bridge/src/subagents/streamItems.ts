@@ -39,6 +39,7 @@ export interface TrackedSubagent {
   taskTitle: string | null;
   promptPreview: string | null;
   status: SubagentStatus;
+  isBackground: boolean;
   canCancel: boolean;
   hasDetailedStream: boolean;
   currentStepSummary: string | null;

@@ -80,13 +80,13 @@ function syncCatalogForQuery(ctx: BridgeSessionState, run: QueryRun) {
     });
 }
 
-// Settles one SDK `result` message: updates context window, emits per-turn usage, and returns the terminal Outcome.
-function consumeResultMessage(
+// Updates context-window metadata and records per-turn usage from one SDK `result` message.
+function recordResultUsage(
   ctx: BridgeSessionState,
   run: QueryRun,
   turn: Turn,
   message: Extract<SDKMessage, { type: "result" }>,
-): Outcome {
+) {
   ctx.compaction.recordContextWindow(
     extractModelContextWindow(
       message.modelUsage,
@@ -111,6 +111,66 @@ function consumeResultMessage(
       usage: usageReport,
     });
   }
+}
+
+// Defers turn settlement while background subagents are still running so their follow-up summary
+// streams into the active turn before `turnFinished` is emitted.
+function deferResultForBackgroundSubagents(
+  ctx: BridgeSessionState,
+  run: QueryRun,
+  turn: Turn,
+  message: Extract<SDKMessage, { type: "result" }>,
+) {
+  ctx.compaction.recordContextWindow(
+    extractModelContextWindow(
+      message.modelUsage,
+      turn.lastAssistantModel ?? run.modelId,
+    ),
+  );
+  if (turn.lastAssistantContextTokens !== undefined) {
+    ctx.compaction.reportContextUsage(turn.lastAssistantContextTokens);
+  }
+  if (!turn.writing && message.subtype === "success" && message.result) {
+    ctx.writeText(turn, message.result);
+  }
+  turn.deferredResult = message;
+  turn.writing = false;
+  if (turn.hasEmittedText) {
+    turn.needsTextSeparator = true;
+  }
+}
+
+// Settles a previously deferred result without re-emitting its already-flushed text.
+function settleDeferredResult(
+  ctx: BridgeSessionState,
+  run: QueryRun,
+  turn: Turn,
+): Outcome | undefined {
+  const deferred = turn.deferredResult;
+  if (!deferred) return undefined;
+  turn.deferredResult = null;
+  recordResultUsage(ctx, run, turn, deferred);
+  return { status: "completed" };
+}
+
+// Settles one SDK `result` message: updates context window, emits per-turn usage, and returns the terminal Outcome.
+function consumeResultMessage(
+  ctx: BridgeSessionState,
+  run: QueryRun,
+  turn: Turn,
+  message: Extract<SDKMessage, { type: "result" }>,
+): Outcome | undefined {
+  if (
+    message.subtype === "success" &&
+    !message.is_error &&
+    !turn.isCompaction &&
+    ctx.subagents.hasActiveBackgroundSubagents()
+  ) {
+    deferResultForBackgroundSubagents(ctx, run, turn, message);
+    return undefined;
+  }
+  turn.deferredResult = null;
+  recordResultUsage(ctx, run, turn, message);
   if (message.subtype === "success" && !message.is_error) {
     if (turn.isCompaction) {
       ctx.compaction.finishManualTurnSuccess(message.result);
@@ -218,6 +278,26 @@ function consumeMessage(
     message.type === "system" &&
     ctx.subagents.consumeTaskSystemMessage(turn, message)
   ) {
+    if (
+      message.subtype === "task_notification" &&
+      (message.reason === "worker_restart" ||
+        message.reason === "unfinished_at_resume") &&
+      !ctx.subagents.hasActiveBackgroundSubagents()
+    ) {
+      return settleDeferredResult(ctx, run, turn);
+    }
+    return;
+  }
+  if (
+    message.type === "system" &&
+    message.subtype === "session_state_changed"
+  ) {
+    if (
+      message.state === "idle" &&
+      !ctx.subagents.hasActiveBackgroundSubagents()
+    ) {
+      return settleDeferredResult(ctx, run, turn);
+    }
     return;
   }
   const rateLimit = extractClaudeRateLimitTiming(message);

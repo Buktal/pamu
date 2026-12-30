@@ -1,5 +1,6 @@
 // Turn state machine: start/finish events, text/reasoning block accumulation, tool tracking,
 // delta deduplication, and per-turn usage/rate-limit extraction.
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { QuotaWindowSlot, TurnUsageReport } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
 import type { BridgeRawFailure } from "@/state";
@@ -66,6 +67,9 @@ export type Turn = {
   started: boolean;
   stopping: boolean;
   writing: boolean;
+  hasEmittedText: boolean;
+  needsTextSeparator: boolean;
+  deferredResult: Extract<SDKMessage, { type: "result" }> | null;
   messageId?: string;
   lastAssistantModel?: string;
   lastAssistantError?: string;
@@ -89,6 +93,9 @@ export function createTurn(id: string, isCompaction = false): Turn {
     started: false,
     stopping: false,
     writing: false,
+    hasEmittedText: false,
+    needsTextSeparator: false,
+    deferredResult: null,
     streamUsage: null,
     blocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
     reasoningBlocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
