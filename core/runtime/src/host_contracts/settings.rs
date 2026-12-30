@@ -52,14 +52,23 @@ pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
 /// Default inactivity retention period (in days) for automatic thread archiving.
 pub const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS: u16 = 30;
 
-/// Minimum allowed custom inactivity retention period (in days) for automatic thread archiving.
-pub const MIN_AUTO_ARCHIVE_AFTER_DAYS: u16 = 1;
-
-/// Maximum allowed custom inactivity retention period (in days) for automatic thread archiving.
-pub const MAX_AUTO_ARCHIVE_AFTER_DAYS: u16 = 365;
-
-/// Quick-select preset retention periods (in days) surfaced in Settings -> Archive.
+/// Supported preset retention periods (in days) surfaced in Settings -> Archive.
 pub const AUTO_ARCHIVE_ALLOWED_DAYS: &[u16] = &[3, 7, 14, 30, 60, 90];
+
+/// Maps any retention duration to the nearest preset in `AUTO_ARCHIVE_ALLOWED_DAYS`,
+/// breaking equidistant ties toward the longer retention period to avoid premature archiving.
+pub fn normalize_auto_archive_after_days(days: u16) -> u16 {
+    let mut nearest = AUTO_ARCHIVE_ALLOWED_DAYS[0];
+    let mut min_distance = days.abs_diff(nearest);
+    for &preset in &AUTO_ARCHIVE_ALLOWED_DAYS[1..] {
+        let distance = days.abs_diff(preset);
+        if distance < min_distance || (distance == min_distance && preset > nearest) {
+            nearest = preset;
+            min_distance = distance;
+        }
+    }
+    nearest
+}
 
 /// Initial delay (milliseconds) after window creation before the first background auto-archive scan.
 pub const AUTO_ARCHIVE_STARTUP_DELAY_MS: u64 = 10_000;

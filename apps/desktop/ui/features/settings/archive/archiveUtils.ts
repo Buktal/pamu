@@ -8,10 +8,6 @@ import {
   normalizeExecutionRootPathKey,
 } from "@/lib/executionRoot";
 import { isImeComposing } from "@/lib/shortcuts";
-import {
-  type AutoArchiveRetentionDays,
-  isAutoArchiveRetentionDays,
-} from "@/state";
 
 export { formatArchiveTimestamp } from "@/lib/format";
 
@@ -342,49 +338,4 @@ export function shouldClearSearchOnEscape(
   }
   if (isImeComposing(event)) return false;
   return query.length > 0;
-}
-
-// Applies blur-commit semantics for custom auto-archive retention days, skipping cancelled Escape blurs.
-export function commitAutoArchiveCustomDays(params: {
-  draft: string;
-  currentDays: number;
-  skipFlag: { current: boolean };
-  onSelectDays: (days: AutoArchiveRetentionDays) => void;
-  onResetDraft: (nextDraft: string) => void;
-}): void {
-  if (params.skipFlag.current) {
-    params.skipFlag.current = false;
-    return;
-  }
-  const parsed = Number(params.draft.trim());
-  if (isAutoArchiveRetentionDays(parsed)) {
-    if (parsed !== params.currentDays) {
-      params.onSelectDays(parsed);
-    }
-  } else {
-    params.onResetDraft(String(params.currentDays));
-  }
-}
-
-// Handles Enter and Escape on the custom retention-day input while respecting active IME composition.
-export function handleAutoArchiveCustomDaysKeyDown(params: {
-  event: Pick<EscapeKeyLike, "key" | "isComposing" | "keyCode">;
-  currentDays: number;
-  skipFlag: { current: boolean };
-  onResetDraft: (nextDraft: string) => void;
-  onBlur: () => void;
-  onPreventDefault: () => void;
-  onStopPropagation: () => void;
-}): void {
-  if (isImeComposing(params.event)) return;
-  if (params.event.key === "Enter") {
-    params.onPreventDefault();
-    params.onBlur();
-  } else if (params.event.key === "Escape") {
-    params.onPreventDefault();
-    params.onStopPropagation();
-    params.skipFlag.current = true;
-    params.onResetDraft(String(params.currentDays));
-    params.onBlur();
-  }
 }

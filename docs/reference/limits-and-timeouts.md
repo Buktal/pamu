@@ -6,24 +6,24 @@
 
 ### 设置、界面与实例
 
-| 常量                                                                                              | 值                     |
-| ------------------------------------------------------------------------------------------------- | ---------------------- |
-| `CURRENT_SETTINGS_VERSION`                                                                        | `1`                    |
-| `MAX_PROVIDER_INSTANCES`                                                                          | `64`                   |
-| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`                               | `64` / `8`             |
-| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                                              | `256`                  |
-| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT`                         | `100` / `50` / `250` % |
-| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`                                  | `14` / `10` / `36` px  |
-| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`                            | `13` / `10` / `36` px  |
-| `MAX_IPC_ERROR_DETAIL_BYTES`                                                                      | `1024` B               |
-| `MAX_DISABLED_USER_SKILLS`                                                                        | `256`                  |
-| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                                          | `256`                  |
-| `MAX_EXTERNAL_EDITOR_CHARS`                                                                       | `512` 字符             |
-| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`                                       | `1024` / `1024` 字符   |
-| `MAX_CONNECTION_NOTICES`                                                                          | `16`                   |
-| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS` / `MIN_AUTO_ARCHIVE_AFTER_DAYS` / `MAX_AUTO_ARCHIVE_AFTER_DAYS` | `30` / `1` / `365` 天  |
-| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`                                 | `10 s` / `5 min`       |
-| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                                                  | `256`                  |
+| 常量                                                                      | 值                     |
+| ------------------------------------------------------------------------- | ---------------------- |
+| `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
+| `MAX_PROVIDER_INSTANCES`                                                  | `64`                   |
+| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`       | `64` / `8`             |
+| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                      | `256`                  |
+| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `50` / `250` % |
+| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`          | `14` / `10` / `36` px  |
+| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`    | `13` / `10` / `36` px  |
+| `MAX_IPC_ERROR_DETAIL_BYTES`                                              | `1024` B               |
+| `MAX_DISABLED_USER_SKILLS`                                                | `256`                  |
+| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                  | `256`                  |
+| `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
+| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
+| `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
+| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS`                                         | `30` 天                |
+| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`         | `10 s` / `5 min`       |
+| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                          | `256`                  |
 
 ### 线程、历史分页、检索与草稿
 

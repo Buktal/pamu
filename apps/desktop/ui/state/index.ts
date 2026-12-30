@@ -108,6 +108,7 @@ export {
 export {
   type AutoArchiveRetentionDays,
   isAutoArchiveRetentionDays,
+  normalizeAutoArchiveRetentionDays,
   normalizePathInput,
 } from "./settings/desktopSettingsModel";
 export {

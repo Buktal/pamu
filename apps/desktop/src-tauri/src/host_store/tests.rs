@@ -458,7 +458,7 @@ mod settings_tests {
         }
     }
 
-    /// Verifies auto-archive defaults, allowed retention periods, and rejection of invalid values.
+    /// Verifies auto-archive defaults, allowed retention presets, and rejection of non-preset values.
     #[test]
     fn validates_auto_archive_retention_days() {
         let dir = tempfile::tempdir().unwrap();
@@ -466,7 +466,7 @@ mod settings_tests {
         assert!(!store.current().auto_archive_enabled);
         assert_eq!(store.current().auto_archive_after_days, 30);
 
-        for days in [1_u16, 3, 7, 14, 30, 60, 90, 365] {
+        for days in [3_u16, 7, 14, 30, 60, 90] {
             let updated = store
                 .update(|s| {
                     s.auto_archive_enabled = false;
@@ -477,13 +477,42 @@ mod settings_tests {
             assert!(!updated.auto_archive_enabled);
         }
 
-        for invalid in [0_u16, 366, 1000] {
+        for invalid in [0_u16, 1, 20, 45, 365, 366, 1000] {
             let err = store
                 .update(|s| s.auto_archive_after_days = invalid)
                 .unwrap_err();
             assert_eq!(err, SettingsError::InvalidSettings);
         }
-        assert_eq!(store.current().auto_archive_after_days, 365);
+        assert_eq!(store.current().auto_archive_after_days, 90);
+    }
+
+    /// Verifies legacy custom `autoArchiveAfterDays` values normalize seamlessly to the nearest preset on load.
+    #[test]
+    fn normalizes_legacy_custom_auto_archive_retention_days_on_load() {
+        for (legacy_days, expected_preset) in [
+            (1_u16, 3_u16),
+            (5, 7),
+            (20, 14),
+            (22, 30),
+            (45, 60),
+            (75, 90),
+            (365, 90),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(SETTINGS_FILE_NAME);
+            let mut raw = serde_json::to_value(DesktopSettings::default()).unwrap();
+            raw["autoArchiveAfterDays"] = serde_json::json!(legacy_days);
+            fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+
+            let store = SettingsStore::load(dir.path()).unwrap();
+            assert_eq!(store.current().auto_archive_after_days, expected_preset);
+            assert!(store.recovery_notice().is_none());
+
+            // Subsequent unrelated updates must succeed against preset validation.
+            let updated = store.update(|s| s.theme = ThemePreference::Dark).unwrap();
+            assert_eq!(updated.auto_archive_after_days, expected_preset);
+            assert_eq!(updated.theme, ThemePreference::Dark);
+        }
     }
 
     /// Verifies `terminalShell` persistence and validation bounds (exact 1,024 ok; 1,025 / NUL / newline / blank rejected).
@@ -2103,7 +2132,7 @@ mod external_mcp_store_tests {
     #[test]
     fn tolerant_loader_repairs_partial_settings_and_preserves_higher_version_fail_closed() {
         use super::super::settings::{
-            DesktopSettings, MAX_AUTO_ARCHIVE_AFTER_DAYS, MAX_UI_ZOOM_PERCENT, MIN_UI_FONT_SIZE,
+            AUTO_ARCHIVE_ALLOWED_DAYS, DesktopSettings, MAX_UI_ZOOM_PERCENT, MIN_UI_FONT_SIZE,
             PendingSettings, SETTINGS_FILE_NAME, SettingsError, SettingsRecoveryKind,
             ThemePreference,
         };
@@ -2128,7 +2157,10 @@ mod external_mcp_store_tests {
         assert_eq!(loaded.theme, ThemePreference::Dark);
         assert_eq!(loaded.ui_zoom_percent, MAX_UI_ZOOM_PERCENT);
         assert_eq!(loaded.ui_font_size, MIN_UI_FONT_SIZE);
-        assert_eq!(loaded.auto_archive_after_days, MAX_AUTO_ARCHIVE_AFTER_DAYS);
+        assert_eq!(
+            loaded.auto_archive_after_days,
+            *AUTO_ARCHIVE_ALLOWED_DAYS.last().unwrap()
+        );
         assert!(loaded.provider_instances.contains_key("claude"));
         assert!(!loaded.provider_instances.contains_key("broken"));
         assert!(!loaded.external_mcp_servers.contains_key("bad"));

@@ -15,12 +15,11 @@ use arc_swap::ArcSwap;
 use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
-    CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
-    MAX_AUTO_ARCHIVE_AFTER_DAYS, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS,
-    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
-    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_AUTO_ARCHIVE_AFTER_DAYS, MIN_CODE_FONT_SIZE,
-    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, SettingsRecoveryKind,
-    SettingsRecoveryNotice, ThemePreference, WindowState,
+    AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
+    LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
+    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+    MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo,
+    SettingsRecoveryKind, SettingsRecoveryNotice, ThemePreference, WindowState,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -548,9 +547,7 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
         return Err(SettingsError::InvalidWorktreeDirectory);
     }
     validate_appearance_bounds(settings)?;
-    if !(MIN_AUTO_ARCHIVE_AFTER_DAYS..=MAX_AUTO_ARCHIVE_AFTER_DAYS)
-        .contains(&settings.auto_archive_after_days)
-    {
+    if !AUTO_ARCHIVE_ALLOWED_DAYS.contains(&settings.auto_archive_after_days) {
         return Err(SettingsError::InvalidSettings);
     }
     if let Some(editor) = settings.preferred_external_editor.as_deref() {
