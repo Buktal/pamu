@@ -94,7 +94,40 @@ describe("Sticky workspace execution presets and sidebar UI", () => {
       </TooltipProvider>,
     );
     expect(sidebarHtml).toContain('data-testid="workspace-more-actions"');
+    expect(sidebarHtml).toContain('data-workspace-group-id="ws-defaults-1"');
+    expect(sidebarHtml).toContain('data-workspace-drag-handle="ws-defaults-1"');
     expect(sidebarHtml).not.toContain("workspace-defaults");
+
+    const dropHtml = renderToStaticMarkup(
+      <TooltipProvider>
+        <WorkspaceSidebarGroup
+          workspace={workspace}
+          threads={[]}
+          activeThreadId={null}
+          isSelectedWorkspace={false}
+          isCollapsed={false}
+          locale="en-US"
+          hostActionsAvailable={true}
+          canMoveUp={true}
+          canMoveDown={true}
+          onMoveUp={() => {}}
+          onMoveDown={() => {}}
+          isDragging={true}
+          dropPosition="before"
+          onToggleCollapse={() => {}}
+          onSelectThread={() => {}}
+          onQuickNewThread={() => {}}
+          onRelocate={() => {}}
+          onRequestRemove={() => {}}
+          onRenameThread={async () => true}
+          onTogglePinThread={async () => {}}
+          onArchiveThread={async () => {}}
+          onRequestDeleteThread={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    expect(dropHtml).toContain('data-testid="workspace-drop-indicator"');
+    expect(dropHtml).toContain('data-drop-position="before"');
   });
 
   test("renders unset PermissionModeSelector cleanly and resolves sticky reasoning effort + defaults safely", () => {

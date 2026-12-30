@@ -41,6 +41,7 @@ export type NoticeErrorKey =
   | "errors.registerWorkspaceFailed"
   | "errors.relocateWorkspaceFailed"
   | "errors.removeWorkspaceFailed"
+  | "errors.reorderWorkspacesFailed"
   | "errors.createThreadFailed"
   | "errors.forkThreadFailed"
   | "errors.renameThreadFailed"

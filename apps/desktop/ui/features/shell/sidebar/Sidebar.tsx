@@ -13,7 +13,7 @@ import type {
   WorkspaceRemovePreview,
 } from "@pamu/contracts";
 import { Clock, MessageCirclePlus, Search } from "lucide-react";
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewThreadDelete, previewWorkspaceRemove } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
@@ -50,9 +50,13 @@ import {
   relocateWorkspaceWithPicker,
   removeWorkspaceFromList,
   renameWorkspaceThread,
+  reorderWorkspaceList,
   toggleThreadPinned,
 } from "@/features/workspace/workspaceCommands";
-import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
+import {
+  groupThreadsByWorkspace,
+  moveWorkspaceByOffset,
+} from "@/features/workspace/workspaceUtils";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
@@ -63,6 +67,7 @@ import {
   useSettingsStore,
 } from "@/state";
 import { useRelativeTimeNow } from "./relativeTimeClock";
+import { useWorkspaceDragReorder } from "./useWorkspaceDragReorder";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
 const ThreadDeleteDialog = lazy(() =>
@@ -200,6 +205,7 @@ function SidebarWorkspaceList({
   onToggleCollapse,
   onSelectThread,
   onQuickNewThread,
+  onReorderWorkspaces,
   onRequestRemoveWorkspace,
   onRenameThread,
   onForkThread,
@@ -223,6 +229,7 @@ function SidebarWorkspaceList({
   onToggleCollapse: (workspaceId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string) => void;
   onQuickNewThread: (workspace: Workspace) => void;
+  onReorderWorkspaces: (workspaceIds: string[]) => void;
   onRequestRemoveWorkspace: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onForkThread: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
@@ -231,9 +238,20 @@ function SidebarWorkspaceList({
   onExportThread: (thread: Thread, format: ThreadExportFormat) => void;
   onRequestDeleteThread: (thread: Thread) => void;
 }) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const workspaceIds = useMemo(
+    () => groups.map(({ workspace }) => workspace.id),
+    [groups],
+  );
+  const { draggingWorkspaceId, dropIndicator } = useWorkspaceDragReorder({
+    containerRef: listRef,
+    workspaceIds,
+    onReorder: onReorderWorkspaces,
+  });
+
   return (
-    <div className="flex flex-col gap-3 pb-2">
-      {groups.map(({ workspace, threads: ownedThreads }) => (
+    <div ref={listRef} className="flex flex-col gap-3 pb-2">
+      {groups.map(({ workspace, threads: ownedThreads }, index) => (
         <WorkspaceSidebarGroup
           key={workspace.id}
           workspace={workspace}
@@ -248,6 +266,30 @@ function SidebarWorkspaceList({
           platform={platform}
           logFilePath={logFilePath}
           hostActionsAvailable={hostActionsAvailable}
+          canMoveUp={index > 0}
+          canMoveDown={index < groups.length - 1}
+          onMoveUp={() => {
+            const nextIds = moveWorkspaceByOffset(
+              workspaceIds,
+              workspace.id,
+              -1,
+            );
+            if (nextIds) onReorderWorkspaces(nextIds);
+          }}
+          onMoveDown={() => {
+            const nextIds = moveWorkspaceByOffset(
+              workspaceIds,
+              workspace.id,
+              1,
+            );
+            if (nextIds) onReorderWorkspaces(nextIds);
+          }}
+          isDragging={draggingWorkspaceId === workspace.id}
+          dropPosition={
+            dropIndicator?.targetId === workspace.id
+              ? dropIndicator.position
+              : null
+          }
           onToggleCollapse={() => onToggleCollapse(workspace.id)}
           onSelectThread={(thread) => onSelectThread(thread.id, workspace.id)}
           onQuickNewThread={() => onQuickNewThread(workspace)}
@@ -526,6 +568,9 @@ export function Sidebar({
               onToggleCollapse={toggleWorkspaceCollapsed}
               onSelectThread={selectThread}
               onQuickNewThread={handleQuickNewThread}
+              onReorderWorkspaces={(nextIds) => {
+                void reorderWorkspaceList(nextIds);
+              }}
               onRequestRemoveWorkspace={(workspace) => {
                 void handleRequestRemoveWorkspace(workspace);
               }}

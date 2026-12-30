@@ -425,6 +425,9 @@ export const commands = {
 	/** Lists all registered local workspaces with live availability and Git branch metadata. */
 	agentWorkspaces: (options?: InvokeOptions) =>
 		typedError<Workspace[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_workspaces", undefined, options)),
+	/** Persists an explicit user-arranged workspace order and returns the hydrated workspace list. */
+	agentReorderWorkspaces: (workspaceIds: string[], options?: InvokeOptions) =>
+		typedError<Workspace[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_reorder_workspaces", { workspaceIds }, options)),
 	/** Canonicalizes and registers a local workspace directory without duplicating physical aliases. */
 	agentRegisterWorkspace: (path: string, options?: InvokeOptions) =>
 		typedError<Workspace, CommandFailureEnvelope>(__TAURI_INVOKE("agent_register_workspace", { path }, options)),

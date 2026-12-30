@@ -25,6 +25,12 @@ export const listWorkspaces = bindCommand("listWorkspaces", () =>
   unwrapCommand(() => ipcCommands.agentWorkspaces()),
 );
 
+export const reorderWorkspaces = bindCommand(
+  "reorderWorkspaces",
+  (workspaceIds) =>
+    unwrapCommand(() => ipcCommands.agentReorderWorkspaces(workspaceIds)),
+);
+
 export const registerWorkspace = bindCommand("registerWorkspace", (path) =>
   unwrapCommand(() => ipcCommands.agentRegisterWorkspace(path)),
 );

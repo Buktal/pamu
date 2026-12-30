@@ -12,7 +12,7 @@
 | `errorId` | `string`（UUID）     | 单次故障跨层诊断标识（`Pamu 错误编号`），与本地日志一一对应           |
 | `detail`  | `string \| null`     | 可选脱敏动态诊断详情（已折算 `~` 且 `≤ 1024 B`；纯状态错误为 `null`） |
 
-## IPC 命令双前缀约定（188 个）
+## IPC 命令双前缀约定（189 个）
 
 全部 `#[tauri::command]` 归位 `apps/desktop/src-tauri/src/commands/`，默认强制 `MainWindow` 提取器守卫：
 

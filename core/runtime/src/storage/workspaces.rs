@@ -40,6 +40,7 @@ pub(crate) struct StoredWorkspace {
     pub id: Uuid,
     pub path: PathBuf,
     pub name: String,
+    pub sort_order: i64,
     pub last_opened_at: i64,
     pub default_instance_id: Option<String>,
     pub default_model_id: Option<String>,
@@ -48,7 +49,7 @@ pub(crate) struct StoredWorkspace {
 }
 
 /// Shared column list selected from `workspaces`.
-const WORKSPACE_COLUMNS: &str = "id, path, name, last_opened_at, default_instance_id, default_model_id, default_permission_mode, auto_run_worktree_setup";
+const WORKSPACE_COLUMNS: &str = "id, path, name, sort_order, last_opened_at, default_instance_id, default_model_id, default_permission_mode, auto_run_worktree_setup";
 
 /// Migrates extension enable/disable overrides before a merged workspace row is deleted,
 /// keeping the newest `updated_at` row on primary-key conflicts.
@@ -160,19 +161,78 @@ fn merge_workspace_records_tx(
             source_auto_run,
         ],
     )?;
+    recompact_workspace_sort_orders_tx(tx)?;
+    Ok(())
+}
+
+/// Re-compacts `workspaces.sort_order` to contiguous `0..n` values while preserving current order.
+fn recompact_workspace_sort_orders_tx(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    let ids: Vec<Uuid> = tx
+        .prepare_cached("SELECT id FROM workspaces ORDER BY sort_order ASC, id ASC")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut assign = tx.prepare_cached("UPDATE workspaces SET sort_order = ?1 WHERE id = ?2")?;
+    for (idx, id) in ids.iter().enumerate() {
+        assign.execute(params![idx as i64, id])?;
+    }
     Ok(())
 }
 
 impl Store {
-    /// Lists all registered local workspaces ordered by most recently opened first.
+    /// Lists all registered local workspaces in their fixed user-configured `sort_order`.
     pub fn list_workspaces(&self) -> Result<Vec<StoredWorkspace>, RuntimeError> {
-        let sql = format!(
-            "SELECT {WORKSPACE_COLUMNS} FROM workspaces ORDER BY last_opened_at DESC, id DESC"
-        );
+        let sql =
+            format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces ORDER BY sort_order ASC, id ASC");
         let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map([], read_workspace)?
             .collect::<Result<_, _>>()?)
+    }
+
+    /// Persists an explicit workspace ordering atomically, preserving any unlisted workspaces at the tail.
+    pub fn reorder_workspaces(
+        &mut self,
+        workspace_ids: &[Uuid],
+    ) -> Result<Vec<StoredWorkspace>, RuntimeError> {
+        let tx = self.write_tx()?;
+        let existing_ids: Vec<Uuid> = tx
+            .prepare_cached("SELECT id FROM workspaces ORDER BY sort_order ASC, id ASC")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let existing_set: HashSet<Uuid> = existing_ids.iter().copied().collect();
+        let mut seen = HashSet::with_capacity(existing_ids.len());
+        let mut ordered = Vec::with_capacity(existing_ids.len());
+
+        for &id in workspace_ids {
+            if existing_set.contains(&id) && seen.insert(id) {
+                ordered.push(id);
+            }
+        }
+        for id in existing_ids {
+            if seen.insert(id) {
+                ordered.push(id);
+            }
+        }
+
+        {
+            let mut assign =
+                tx.prepare_cached("UPDATE workspaces SET sort_order = ?1 WHERE id = ?2")?;
+            for (idx, id) in ordered.iter().enumerate() {
+                assign.execute(params![idx as i64, id])?;
+            }
+        }
+
+        let listed = {
+            let sql = format!(
+                "SELECT {WORKSPACE_COLUMNS} FROM workspaces ORDER BY sort_order ASC, id ASC"
+            );
+            let mut statement = tx.prepare_cached(&sql)?;
+            statement
+                .query_map([], read_workspace)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        tx.commit()?;
+        Ok(listed)
     }
 
     /// Loads one registered local workspace by identifier, returning `WorkspaceNotFound` when absent.
@@ -398,6 +458,7 @@ impl Store {
             [workspace_id],
         )?;
         tx.execute("DELETE FROM workspaces WHERE id = ?1", [workspace_id])?;
+        recompact_workspace_sort_orders_tx(&tx)?;
         tx.commit()?;
 
         let _ = self.reclaim_freed_pages(
@@ -485,14 +546,20 @@ pub(super) fn upsert_workspace_in_tx(
         tx.execute("DELETE FROM workspaces WHERE id = ?", [id_to_evict])?;
     }
 
+    let next_sort_order: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM workspaces",
+        [],
+        |row| row.get(0),
+    )?;
     let id = Uuid::new_v4();
     tx.execute(
-        "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)",
+        "INSERT INTO workspaces (id, path, identity_key, name, sort_order, last_opened_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
         params![
             id,
             &canonical.path_str,
             &canonical.identity_key,
             &canonical.name,
+            next_sort_order,
             now_ms,
         ],
     )?;
@@ -500,6 +567,7 @@ pub(super) fn upsert_workspace_in_tx(
         id,
         path: canonical.path.clone(),
         name: canonical.name.clone(),
+        sort_order: next_sort_order,
         last_opened_at: now_ms,
         default_instance_id: None,
         default_model_id: None,
@@ -520,6 +588,7 @@ fn read_workspace(row: &Row<'_>) -> rusqlite::Result<StoredWorkspace> {
         id: row.get("id")?,
         path: row.get::<_, String>("path")?.into(),
         name: row.get("name")?,
+        sort_order: row.get("sort_order")?,
         last_opened_at: row.get("last_opened_at")?,
         default_instance_id: row.get("default_instance_id")?,
         default_model_id: row.get("default_model_id")?,

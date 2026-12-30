@@ -13,6 +13,8 @@ import type {
 import { cn } from "cn";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ChevronRight,
   Folder,
   FolderGit2,
@@ -53,6 +55,7 @@ import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   SHOW_MORE_THREADS_STEP,
   sliceVisibleWorkspaceThreads,
+  type WorkspaceDropPosition,
 } from "@/features/workspace/workspaceUtils";
 import { SidebarThreadRow } from "./SidebarThreadRow";
 
@@ -71,6 +74,12 @@ export interface WorkspaceSidebarGroupProps {
   onSelectThread: (thread: Thread) => void;
   onQuickNewThread: () => void;
   onManageWorktrees?: () => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  isDragging?: boolean;
+  dropPosition?: WorkspaceDropPosition | null;
   onRelocate: () => void;
   onRequestRemove: () => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
@@ -87,6 +96,9 @@ export interface WorkspaceSidebarGroupProps {
 interface WorkspaceActionFlags {
   showManageWorktrees: boolean;
   showRelocate: boolean;
+  showReorderActions: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   hostActionsAvailable: boolean;
 }
 
@@ -94,11 +106,15 @@ interface WorkspaceActionFlags {
 function WorkspaceContextMenuContent({
   flags,
   onManageWorktrees,
+  onMoveUp,
+  onMoveDown,
   onRelocate,
   onRequestRemove,
 }: {
   flags: WorkspaceActionFlags;
   onManageWorktrees?: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onRelocate: () => void;
   onRequestRemove: () => void;
 }) {
@@ -131,6 +147,27 @@ function WorkspaceContextMenuContent({
             <ContextMenuSeparator />
           </>
         )}
+        {flags.showReorderActions && (
+          <>
+            <AppContextMenuItem
+              disabled={!flags.canMoveUp}
+              data-testid="workspace-context-move-up"
+              onClick={() => onMoveUp?.()}
+            >
+              <ArrowUp className="text-muted-foreground" />
+              <span>{t("sidebar.moveWorkspaceUp")}</span>
+            </AppContextMenuItem>
+            <AppContextMenuItem
+              disabled={!flags.canMoveDown}
+              data-testid="workspace-context-move-down"
+              onClick={() => onMoveDown?.()}
+            >
+              <ArrowDown className="text-muted-foreground" />
+              <span>{t("sidebar.moveWorkspaceDown")}</span>
+            </AppContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
         <AppContextMenuItem
           variant="destructive"
           data-testid="workspace-context-remove-workspace"
@@ -151,6 +188,8 @@ function WorkspaceOverflowMenu({
   menuOpen,
   onMenuOpenChange,
   onManageWorktrees,
+  onMoveUp,
+  onMoveDown,
   onRelocate,
   onRequestRemove,
 }: {
@@ -159,6 +198,8 @@ function WorkspaceOverflowMenu({
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onManageWorktrees?: () => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   onRelocate: () => void;
   onRequestRemove: () => void;
 }) {
@@ -218,6 +259,33 @@ function WorkspaceOverflowMenu({
               <DropdownMenuSeparator />
             </>
           )}
+          {flags.showReorderActions && (
+            <>
+              <AppDropdownMenuItem
+                disabled={!flags.canMoveUp}
+                data-testid="workspace-menu-move-up"
+                onClick={() => {
+                  onMenuOpenChange(false);
+                  onMoveUp?.();
+                }}
+              >
+                <ArrowUp className="text-muted-foreground" />
+                <span>{t("sidebar.moveWorkspaceUp")}</span>
+              </AppDropdownMenuItem>
+              <AppDropdownMenuItem
+                disabled={!flags.canMoveDown}
+                data-testid="workspace-menu-move-down"
+                onClick={() => {
+                  onMenuOpenChange(false);
+                  onMoveDown?.();
+                }}
+              >
+                <ArrowDown className="text-muted-foreground" />
+                <span>{t("sidebar.moveWorkspaceDown")}</span>
+              </AppDropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <AppDropdownMenuItem
             variant="destructive"
             data-testid="workspace-menu-remove-workspace"
@@ -251,6 +319,12 @@ export function WorkspaceSidebarGroup({
   onSelectThread,
   onQuickNewThread,
   onManageWorktrees,
+  canMoveUp = false,
+  canMoveDown = false,
+  onMoveUp,
+  onMoveDown,
+  isDragging = false,
+  dropPosition = null,
   onRelocate,
   onRequestRemove,
   onRenameThread,
@@ -278,11 +352,16 @@ export function WorkspaceSidebarGroup({
     showManageWorktrees:
       workspace.available && workspace.isGitRepo && Boolean(onManageWorktrees),
     showRelocate: !workspace.available,
+    showReorderActions:
+      (canMoveUp || canMoveDown) && Boolean(onMoveUp || onMoveDown),
+    canMoveUp,
+    canMoveDown,
     hostActionsAvailable,
   };
 
   const headerRow = (
     <div
+      data-workspace-drag-handle={workspace.id}
       className={cn(
         "group/workspace mr-1.5 ml-2.5 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors hover:bg-sidebar-accent",
         isSelectedWorkspace && "bg-selected",
@@ -320,7 +399,10 @@ export function WorkspaceSidebarGroup({
         <span className="truncate">{workspace.name}</span>
       </CollapsibleTrigger>
 
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div
+        data-workspace-action-control="true"
+        className="flex shrink-0 items-center gap-0.5"
+      >
         {!workspace.available ? (
           <Button
             type="button"
@@ -357,6 +439,8 @@ export function WorkspaceSidebarGroup({
           menuOpen={menuOpen}
           onMenuOpenChange={setMenuOpen}
           onManageWorktrees={onManageWorktrees}
+          onMoveUp={onMoveUp}
+          onMoveDown={onMoveDown}
           onRelocate={onRelocate}
           onRequestRemove={onRequestRemove}
         />
@@ -368,13 +452,27 @@ export function WorkspaceSidebarGroup({
     <Collapsible
       open={!isCollapsed}
       onOpenChange={onToggleCollapse}
-      className="flex flex-col gap-0.5"
+      data-workspace-group-id={workspace.id}
+      className={cn(
+        "relative flex flex-col gap-0.5 transition-opacity",
+        isDragging && "opacity-50",
+      )}
     >
+      {dropPosition === "before" && (
+        <div
+          aria-hidden="true"
+          data-testid="workspace-drop-indicator"
+          data-drop-position="before"
+          className="pointer-events-none absolute -top-1.5 right-2.5 left-3.5 h-0.5 rounded-full bg-primary"
+        />
+      )}
       <ContextMenu>
         <ContextMenuTrigger render={headerRow} />
         <WorkspaceContextMenuContent
           flags={flags}
           onManageWorktrees={onManageWorktrees}
+          onMoveUp={onMoveUp}
+          onMoveDown={onMoveDown}
           onRelocate={onRelocate}
           onRequestRemove={onRequestRemove}
         />
@@ -432,6 +530,14 @@ export function WorkspaceSidebarGroup({
           </>
         )}
       </SmoothCollapsibleContent>
+      {dropPosition === "after" && (
+        <div
+          aria-hidden="true"
+          data-testid="workspace-drop-indicator"
+          data-drop-position="after"
+          className="pointer-events-none absolute right-2.5 -bottom-1.5 left-3.5 h-0.5 rounded-full bg-primary"
+        />
+      )}
     </Collapsible>
   );
 }

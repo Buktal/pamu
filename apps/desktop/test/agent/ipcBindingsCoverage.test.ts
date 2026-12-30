@@ -81,6 +81,7 @@ import {
   removeThreadFollowup,
   removeWorkspace,
   reorderThreadFollowup,
+  reorderWorkspaces,
   resizeTerminal,
   restartTerminal,
   restoreCheckpoint,
@@ -284,6 +285,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     restoreBridge = fake.restore;
 
     await listWorkspaces();
+    await reorderWorkspaces(["ws-2", "ws-1"]);
     await registerWorkspace("/repo/pamu");
     await previewWorkspaceRemove("ws-1");
     await removeWorkspace("ws-1");
@@ -354,6 +356,7 @@ describe("generated IPC bindings dispatch coverage", () => {
 
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_workspaces",
+      "agent_reorder_workspaces",
       "agent_register_workspace",
       "agent_preview_workspace_remove",
       "agent_remove_workspace",

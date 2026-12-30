@@ -25,6 +25,20 @@ pub async fn agent_workspaces(
         .map_err(HostCommandError::from)
 }
 
+/// Persists an explicit user-arranged workspace order and returns the hydrated workspace list.
+#[tauri::command]
+pub async fn agent_reorder_workspaces(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_ids: Vec<Uuid>,
+) -> HostResult<Vec<Workspace>> {
+    host.require_services()?
+        .runtime
+        .reorder_workspaces(workspace_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
 /// Canonicalizes and registers a local workspace directory without duplicating physical aliases.
 #[tauri::command]
 pub async fn agent_register_workspace(
