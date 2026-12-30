@@ -365,7 +365,6 @@ describe("Data and storage", () => {
   test("renders structured cleared-vs-retained impact summaries and orders active tasks above the reset ack checkbox in zh-CN and en-US", async () => {
     const activeSummary: RuntimeExitSummary = {
       ...createExitSummary(),
-      hasBlockingWork: true,
       activeTurns: [
         {
           threadId: "thread-1",
@@ -373,6 +372,7 @@ describe("Data and storage", () => {
           threadTitle: "Refactor settings dialogs",
           provider: "claude",
           status: "running",
+          pendingRequests: 0,
         },
       ],
     };
