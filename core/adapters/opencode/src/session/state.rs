@@ -56,6 +56,7 @@ pub(crate) struct Session {
     pub(super) directory: String,
     pub(super) active_permission_mode: PermissionMode,
     pub(super) active_model: (Option<String>, Option<String>),
+    pub(super) default_model_ref: Option<serde_json::Value>,
     pub(super) known_commands: Option<HashSet<String>>,
     pub(super) subagents: OpenCodeSubagentTracker,
     pub(super) events: mpsc::Sender<ProviderEvent>,

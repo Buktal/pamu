@@ -21,14 +21,12 @@ use crate::{
     subagents::OpenCodeSubagentTracker,
 };
 
-/// Opens or resumes an OpenCode 2.x session against a remote server or shared local server.
-pub(crate) async fn open(
-    context: SessionContext,
-    events: mpsc::Sender<ProviderEvent>,
-    servers: &LocalServers,
-    remote_mcp_registry: &Arc<RemoteMcpRegistry>,
-) -> Result<(Session, Option<Arc<LocalServer>>), String> {
-    let (api, server) = if let Some(url) = http::effective_server_url(&context.launch.spec) {
+/// Connects to a remote OpenCode 2.x endpoint or acquires a policy-matched local managed server.
+async fn connect_session_endpoint(
+    context: &SessionContext,
+    servers: &Arc<LocalServers>,
+) -> Result<(Endpoint, Option<Arc<LocalServer>>), String> {
+    if let Some(url) = http::effective_server_url(&context.launch.spec) {
         let api = Endpoint::external(
             url,
             context.launch.runtime.server_password.as_deref(),
@@ -37,18 +35,29 @@ pub(crate) async fn open(
         api.probe_v2_version()
             .await
             .map_err(|error| error.message)?;
-        (api, None)
-    } else {
-        let server = local_server::acquire_local_server(
-            servers,
-            &context.launch,
-            &context.workspace,
-            &context.workspace_trust.external_mcp_fingerprint,
-        )
-        .await
-        .map_err(|error| error.message)?;
-        (server.endpoint.clone(), Some(server))
-    };
+        return Ok((api, None));
+    }
+    let policy_hash = pamu_provider_api::compute_session_mcp_policy_hash(&context.workspace_trust);
+    let server = local_server::acquire_local_server(
+        servers,
+        &context.launch,
+        &context.workspace,
+        &policy_hash,
+        &context.workspace_trust.disabled_workspace_mcp_names,
+    )
+    .await
+    .map_err(|error| error.message)?;
+    Ok((server.endpoint.clone(), Some(server)))
+}
+
+/// Opens or resumes an OpenCode 2.x session against a remote server or shared local server.
+pub(crate) async fn open(
+    context: SessionContext,
+    events: mpsc::Sender<ProviderEvent>,
+    servers: &Arc<LocalServers>,
+    remote_mcp_registry: &Arc<RemoteMcpRegistry>,
+) -> Result<(Session, Option<Arc<LocalServer>>), String> {
+    let (api, server) = connect_session_endpoint(&context, servers).await?;
 
     let directory = context
         .workspace
@@ -66,6 +75,7 @@ pub(crate) async fn open(
         .map(|model_id| catalog::parse_model_ref(model_id, context.reasoning_effort.as_deref()))
         .transpose()?;
 
+    let has_initial_model = initial_model_ref.is_some();
     let permissions = interaction::session_permission_rules(context.permission_mode);
     let response = if let Some(id) = context.native_session_id.as_deref() {
         let existing = api.call(Method::GET, &["api", "session", id], None).await?;
@@ -108,6 +118,12 @@ pub(crate) async fn open(
     let remote_mcp_lease =
         sync_external_mcp_servers(&api, &context, &events, remote_mcp_registry).await?;
 
+    let default_model_ref = if !has_initial_model {
+        response.get("model").filter(|v| !v.is_null()).cloned()
+    } else {
+        None
+    };
+
     let session = Session {
         api,
         stream,
@@ -118,6 +134,7 @@ pub(crate) async fn open(
         directory,
         active_permission_mode: context.permission_mode,
         active_model: (context.model_id, context.reasoning_effort),
+        default_model_ref,
         known_commands: None,
         subagents: OpenCodeSubagentTracker::default(),
         events,

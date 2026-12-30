@@ -113,8 +113,10 @@ fn isolates_local_opencode_pool_key_by_workspace_and_mcp_hash() {
         transport: HydratedExternalMcpTransport::Stdio {
             command: "npx".into(),
             args: vec!["-y".into(), "mcp-github".into()],
-            cwd: None,
-            env: vec![("GITHUB_TOKEN".into(), "ghp_tok".into())],
+            env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                "GITHUB_TOKEN",
+                "ghp_tok",
+            )],
         },
         secret_values: vec!["ghp_tok".into()],
     };
@@ -629,22 +631,22 @@ fn child_tool_tracking_evicts_lru_without_wiping_recent_entries() {
 fn loopback_url_check_and_error_body_secret_redaction() {
     use reqwest::Url;
 
-    assert!(!crate::http::is_loopback_url(
+    assert!(!pamu_platform::http::is_loopback_url(
         &Url::parse("http://127.example.com").unwrap()
     ));
-    assert!(!crate::http::is_loopback_url(
+    assert!(!pamu_platform::http::is_loopback_url(
         &Url::parse("https://127.0.0.1.evil.example").unwrap()
     ));
-    assert!(crate::http::is_loopback_url(
+    assert!(pamu_platform::http::is_loopback_url(
         &Url::parse("http://127.0.0.1:8080").unwrap()
     ));
-    assert!(crate::http::is_loopback_url(
+    assert!(pamu_platform::http::is_loopback_url(
         &Url::parse("http://127.0.1.2:8080").unwrap()
     ));
-    assert!(crate::http::is_loopback_url(
+    assert!(pamu_platform::http::is_loopback_url(
         &Url::parse("http://[::1]:8080").unwrap()
     ));
-    assert!(crate::http::is_loopback_url(
+    assert!(pamu_platform::http::is_loopback_url(
         &Url::parse("http://localhost:8080").unwrap()
     ));
 
@@ -1045,4 +1047,96 @@ async fn opencode_prompt_payload_prepends_handoff_and_attaches_skills() {
         payload["skills"],
         json!([{ "id": "deploy" }, { "id": "audit" }])
     );
+}
+
+/// Verifies `merge_opencode_config_disabled_mcps` preserves existing fields while disabling
+/// targeted workspace MCPs, and `LocalServers::shutdown` completes cleanly when idle.
+#[test]
+fn opencode_merges_disabled_mcps_into_existing_config_and_shuts_down() {
+    let merged = crate::local_server::merge_opencode_config_disabled_mcps(
+        Some(r#"{"theme":"dark","mcp":{"keep":{"enabled":true},"drop":{"command":["x"]}}}"#),
+        &["drop".into(), "added".into()],
+    )
+    .expect("merged config JSON");
+    let parsed: serde_json::Value = serde_json::from_str(&merged).unwrap();
+    assert_eq!(parsed["theme"], "dark");
+    assert_eq!(parsed["mcp"]["keep"]["enabled"], true);
+    assert_eq!(parsed["mcp"]["drop"]["command"], json!(["x"]));
+    assert_eq!(parsed["mcp"]["drop"]["enabled"], false);
+    assert_eq!(parsed["mcp"]["added"]["enabled"], false);
+
+    let servers = crate::local_server::LocalServers::default();
+    servers.shutdown();
+}
+
+/// Verifies `IdleServerPool` enforces `MAX_IDLE_LOCAL_SERVERS` at/over cap, drains expired entries,
+/// and removes exact exited server instances without affecting sibling entries.
+#[test]
+fn idle_server_pool_enforces_cap_expiry_and_exited_removal() {
+    use std::sync::Arc;
+    use tokio::time::{Duration, Instant};
+
+    use pamu_provider_api::ResolvedProviderLaunch;
+
+    use crate::local_server::{IdleServerPool, MAX_IDLE_LOCAL_SERVERS, build_server_key};
+
+    assert_eq!(MAX_IDLE_LOCAL_SERVERS, 4);
+    let make_key = |label: &str| {
+        build_server_key(
+            &ResolvedProviderLaunch::new("opencode"),
+            std::path::PathBuf::from("/usr/local/bin/opencode"),
+            std::path::Path::new(&format!("/tmp/ws-{label}")),
+            "",
+        )
+    };
+    let mut pool: IdleServerPool<&'static str> = IdleServerPool::new(MAX_IDLE_LOCAL_SERVERS);
+    let now = Instant::now();
+    let k1 = make_key("1");
+    let k2 = make_key("2");
+    let k3 = make_key("3");
+    let k4 = make_key("4");
+    let k5 = make_key("5");
+    let s1 = Arc::new("s1");
+    let s2 = Arc::new("s2");
+    let s3 = Arc::new("s3");
+    let s4 = Arc::new("s4");
+    let s5 = Arc::new("s5");
+
+    // Fill to exact bound (4): zero evictions.
+    assert!(
+        pool.retain_with_cap(&k1, &s1, now, now + Duration::from_secs(10))
+            .is_empty()
+    );
+    assert!(
+        pool.retain_with_cap(&k2, &s2, now, now + Duration::from_secs(5))
+            .is_empty()
+    );
+    assert!(
+        pool.retain_with_cap(&k3, &s3, now, now + Duration::from_secs(20))
+            .is_empty()
+    );
+    assert!(
+        pool.retain_with_cap(&k4, &s4, now, now + Duration::from_secs(15))
+            .is_empty()
+    );
+
+    // Over-bound (5th): earliest deadline (`k2`) is evicted.
+    let evicted = pool.retain_with_cap(&k5, &s5, now, now + Duration::from_secs(30));
+    assert_eq!(evicted.len(), 1);
+    assert_eq!(evicted[0].0, k2);
+
+    // Exited removal drops only matching Arc pointer identity.
+    let wrong_arc = Arc::new("s3");
+    assert!(pool.remove_matching(&k3, &wrong_arc).is_empty());
+    let removed = pool.remove_matching(&k3, &s3);
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].0, k3);
+
+    // Draining at t=+12s removes `k1` (deadline 10s), leaving `k4` and `k5`.
+    let expired = pool.drain_expired(now + Duration::from_secs(12));
+    assert_eq!(expired.len(), 1);
+    assert_eq!(expired[0].0, k1);
+    let remaining = pool.drain_all();
+    assert_eq!(remaining.len(), 2);
+    assert!(pool.is_empty());
 }

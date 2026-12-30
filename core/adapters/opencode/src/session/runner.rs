@@ -173,30 +173,37 @@ impl Session {
                 .filter(|v| !v.is_empty())
                 .map(ToOwned::to_owned),
         );
-        if desired_model.0.is_some() && desired_model != self.active_model {
-            let model_ref = match catalog::parse_model_ref(
-                desired_model.0.as_deref().unwrap_or_default(),
-                desired_model.1.as_deref(),
-            ) {
-                Ok(value) => value,
-                Err(error) => {
-                    let failure = build_provider_failure(
-                        Some("invalid_request".into()),
-                        None,
-                        error.clone(),
-                        None,
-                    );
-                    let driver = TurnDriver::<PendingRequest>::new(turn_id);
-                    for event in
-                        driver.finish_events(NativeOutcome::Failed(error), Some(failure), None)
-                    {
-                        self.emit(event).await?;
+        if desired_model != self.active_model {
+            if let Some(model_id) = desired_model.0.as_deref() {
+                let model_ref = match catalog::parse_model_ref(model_id, desired_model.1.as_deref())
+                {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let failure = build_provider_failure(
+                            Some("invalid_request".into()),
+                            None,
+                            error.clone(),
+                            None,
+                        );
+                        let driver = TurnDriver::<PendingRequest>::new(turn_id);
+                        for event in
+                            driver.finish_events(NativeOutcome::Failed(error), Some(failure), None)
+                        {
+                            self.emit(event).await?;
+                        }
+                        return Ok(());
                     }
-                    return Ok(());
-                }
-            };
-            apply_session_model(&self.api, &self.id, &model_ref).await?;
-            self.active_model = desired_model;
+                };
+                apply_session_model(&self.api, &self.id, &model_ref).await?;
+                self.active_model = desired_model;
+            } else {
+                let fallback_ref = self
+                    .default_model_ref
+                    .clone()
+                    .unwrap_or(serde_json::Value::Null);
+                apply_session_model(&self.api, &self.id, &fallback_ref).await?;
+                self.active_model = desired_model;
+            }
         }
 
         self.turn = Some(Turn::new(turn_id, false));

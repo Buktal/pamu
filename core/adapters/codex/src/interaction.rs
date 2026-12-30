@@ -1,10 +1,17 @@
-//! Codex app-server interactive approval and question mapping to Pamu `Interaction` replies.
+//! Codex app-server interactive approval, permissions approval, MCP elicitation, and question
+//! mapping to Pamu `Interaction` replies.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use pamu_adapter_support::session;
+use pamu_adapter_support::{
+    elicitation::{
+        ElicitationFormSpec, build_json_elicitation_content, parse_json_schema_elicitation_form,
+        validate_elicitation_url,
+    },
+    session,
+};
 use pamu_provider_api::{Interaction, InteractionReply, Question, QuestionAnswer};
 
 pub(super) struct PendingRequest {
@@ -14,9 +21,13 @@ pub(super) struct PendingRequest {
 
 enum PendingKind {
     Approval { dismiss: Option<String> },
+    PermissionsApproval { requested: Value },
     Question { questions: Vec<Question> },
+    ElicitationForm { spec: ElicitationFormSpec },
+    ElicitationUrl,
 }
 
+/// Decodes one Codex server reverse JSON-RPC request into a Pamu `Interaction` and reply tracker.
 pub(super) fn decode(
     native_id: Value,
     method: &str,
@@ -29,12 +40,15 @@ pub(super) fn decode(
         "item/fileChange/requestApproval" => {
             approval("File change", params["grantRoot"].as_str(), params)?
         }
+        "item/permissions/requestApproval" => permissions_approval(params)?,
         "item/tool/requestUserInput" => question(params)?,
+        "mcpServer/elicitation/request" => mcp_elicitation(params)?,
         _ => return None,
     };
     Some((interaction, PendingRequest { native_id, kind }))
 }
 
+/// Maps standard Codex command/file approvals into Pamu `Interaction::Approval`.
 fn approval(
     title: &str,
     action: Option<&str>,
@@ -79,6 +93,64 @@ fn approval(
     ))
 }
 
+/// Maps `item/permissions/requestApproval` into Allow once / Allow for session / Decline choices.
+fn permissions_approval(params: &Value) -> Option<(Interaction, PendingKind)> {
+    let requested = params.get("permissions")?.clone();
+    let detail = [
+        params["reason"].as_str(),
+        Some(&serde_json::to_string_pretty(&requested).unwrap_or_default()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|s| !s.trim().is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let options = vec![
+        session::option("turn", "Allow once", None),
+        session::option("session", "Allow for session", None),
+        session::option("decline", "Decline", None),
+    ];
+    Some((
+        Interaction::Approval {
+            title: "Permissions request".into(),
+            detail,
+            options,
+        },
+        PendingKind::PermissionsApproval { requested },
+    ))
+}
+
+/// Maps `mcpServer/elicitation/request` (form or validated `http`/`https` URL mode).
+fn mcp_elicitation(params: &Value) -> Option<(Interaction, PendingKind)> {
+    let mode = params["mode"].as_str().unwrap_or("form");
+    let message = params["message"].as_str().unwrap_or("").trim();
+    if mode.eq_ignore_ascii_case("url") {
+        let raw_url = params["url"].as_str()?;
+        let valid_url = validate_elicitation_url(raw_url)?;
+        let detail = if message.is_empty() {
+            valid_url
+        } else {
+            format!("{message}\n{valid_url}")
+        };
+        let options = vec![
+            session::option("accept", "Allow", None),
+            session::option("decline", "Decline", None),
+        ];
+        return Some((
+            Interaction::Approval {
+                title: "MCP confirmation".into(),
+                detail,
+                options,
+            },
+            PendingKind::ElicitationUrl,
+        ));
+    }
+    let schema = params.get("requestedSchema")?;
+    let (interaction, spec) = parse_json_schema_elicitation_form(message, schema)?;
+    Some((interaction, PendingKind::ElicitationForm { spec }))
+}
+
+/// Maps Codex `item/tool/requestUserInput` prompts into a Pamu multi-question interaction.
 fn question(params: &Value) -> Option<(Interaction, PendingKind)> {
     let questions = params["questions"]
         .as_array()?
@@ -120,6 +192,7 @@ fn question(params: &Value) -> Option<(Interaction, PendingKind)> {
 }
 
 impl PendingRequest {
+    /// Serializes a user's `InteractionReply` into the JSON-RPC result payload expected by Codex.
     pub fn result(&self, reply: InteractionReply) -> Option<Value> {
         match (&self.kind, reply) {
             (PendingKind::Approval { .. }, InteractionReply::Choose { option_id }) => {
@@ -128,6 +201,35 @@ impl PendingRequest {
             (PendingKind::Approval { dismiss }, InteractionReply::Dismiss) => dismiss
                 .as_ref()
                 .map(|decision| json!({ "decision": decision })),
+            (
+                PendingKind::PermissionsApproval { requested },
+                InteractionReply::Choose { option_id },
+            ) => match option_id.as_str() {
+                "turn" => Some(json!({ "permissions": requested, "scope": "turn" })),
+                "session" => Some(json!({ "permissions": requested, "scope": "session" })),
+                _ => Some(json!({ "permissions": {} })),
+            },
+            (PendingKind::PermissionsApproval { .. }, InteractionReply::Dismiss) => {
+                Some(json!({ "permissions": {} }))
+            }
+            (PendingKind::ElicitationUrl, InteractionReply::Choose { option_id }) => {
+                let action = if option_id == "accept" {
+                    "accept"
+                } else {
+                    "decline"
+                };
+                Some(json!({ "action": action }))
+            }
+            (PendingKind::ElicitationUrl, InteractionReply::Dismiss) => {
+                Some(json!({ "action": "cancel" }))
+            }
+            (PendingKind::ElicitationForm { spec }, reply) => match reply {
+                InteractionReply::Dismiss => Some(json!({ "action": "cancel" })),
+                other => match build_json_elicitation_content(spec, other) {
+                    Some(content) => Some(json!({ "action": "accept", "content": content })),
+                    None => Some(json!({ "action": "decline" })),
+                },
+            },
             (PendingKind::Question { .. }, InteractionReply::Dismiss) => {
                 Some(json!({ "answers": {} }))
             }

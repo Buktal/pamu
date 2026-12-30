@@ -20,13 +20,14 @@ use crate::{
     http::unwrap_data_ref,
     local_server::{self, LocalServers},
 };
+use std::sync::Arc;
 
 /// Bounded HTTP timeout for OpenCode session list and history requests.
 const OPENCODE_SESSIONS_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Lists top-level OpenCode 2.x sessions via `GET /api/session?parentID=null`.
 pub(crate) async fn run_list_native_sessions(
-    servers: &LocalServers,
+    servers: &Arc<LocalServers>,
     request: NativeSessionListRequest,
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
@@ -97,7 +98,7 @@ pub(crate) async fn run_list_native_sessions(
 /// Reads bounded read-only conversation history for one OpenCode 2.x session via
 /// `GET /api/session/{id}/message`.
 pub(crate) async fn run_read_native_session_history(
-    servers: &LocalServers,
+    servers: &Arc<LocalServers>,
     native_session_id: String,
     workspace: Option<PathBuf>,
     launch: ResolvedProviderLaunch,

@@ -109,9 +109,9 @@ async fn distinguishes_cli_availability_from_account_auth_states() {
     match unknown {
         ProviderStatus::Available { version, auth, .. } => {
             assert_eq!(version, "codex-cli 0.170.0");
-            assert!(matches!(auth, ProviderAuthStatus::Unknown { .. }));
+            assert!(matches!(auth, ProviderAuthStatus::NotRequired { .. }));
         }
-        other => panic!("expected Available + Unknown, got {other:?}"),
+        other => panic!("expected Available + NotRequired, got {other:?}"),
     }
 
     let fallback_path = write_mode_wrapper(dir.path(), "codex-fallback", "fallback-logged-in");

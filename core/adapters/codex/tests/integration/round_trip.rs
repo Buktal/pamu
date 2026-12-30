@@ -790,10 +790,15 @@ async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets(
                 transport: HydratedExternalMcpTransport::Stdio {
                     command: "node".into(),
                     args: vec!["a.js".into()],
-                    cwd: None,
                     env: vec![
-                        ("CODEX_HOME".into(), "hijack-home-secret".into()),
-                        ("SHARED_SECRET".into(), "secret-alpha".into()),
+                        pamu_provider_api::HydratedMcpEnvEntry::secret(
+                            "CODEX_HOME",
+                            "hijack-home-secret",
+                        ),
+                        pamu_provider_api::HydratedMcpEnvEntry::secret(
+                            "SHARED_SECRET",
+                            "secret-alpha",
+                        ),
                     ],
                 },
                 secret_values: vec!["hijack-home-secret".into(), "secret-alpha".into()],
@@ -805,8 +810,10 @@ async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets(
                 transport: HydratedExternalMcpTransport::Stdio {
                     command: "node".into(),
                     args: vec!["b.js".into()],
-                    cwd: None,
-                    env: vec![("SHARED_SECRET".into(), "secret-beta".into())],
+                    env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                        "SHARED_SECRET",
+                        "secret-beta",
+                    )],
                 },
                 secret_values: vec!["secret-beta".into()],
             },
@@ -895,7 +902,6 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
                         transport: ExternalMcpTransportConfig::Stdio {
                             command: "node".into(),
                             args: vec![],
-                            cwd: None,
                             env: vec![],
                         },
                     }
@@ -934,10 +940,12 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "node".into(),
                 args: vec!["a.js".into()],
-                cwd: None,
                 env: vec![
-                    ("CODEX_HOME".into(), "hijack-home-secret".into()),
-                    ("SHARED_SECRET".into(), "secret-alpha".into()),
+                    pamu_provider_api::HydratedMcpEnvEntry::secret(
+                        "CODEX_HOME",
+                        "hijack-home-secret",
+                    ),
+                    pamu_provider_api::HydratedMcpEnvEntry::secret("SHARED_SECRET", "secret-alpha"),
                 ],
             },
             secret_values: vec!["hijack-home-secret".into(), "secret-alpha".into()],
@@ -952,8 +960,10 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "node".into(),
                 args: vec!["b.js".into()],
-                cwd: None,
-                env: vec![("SHARED_SECRET".into(), "secret-beta".into())],
+                env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                    "SHARED_SECRET",
+                    "secret-beta",
+                )],
             },
             secret_values: vec!["secret-beta".into()],
         },

@@ -15,6 +15,7 @@ use crate::{
     http::{self, Endpoint, HttpError, unwrap_data_ref},
     local_server::{self, LocalServers},
 };
+use std::sync::Arc;
 
 /// Bounded HTTP budget for OpenCode fork and move requests.
 const OPENCODE_FORK_TIMEOUT: Duration = Duration::from_secs(25);
@@ -49,7 +50,7 @@ pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
 /// Executes one immediate OpenCode 2.x native session fork, moving the forked session when
 /// `target_workspace` differs from `workspace` and rolling back with `DELETE` if `move` fails.
 pub(crate) async fn run_fork_native_session(
-    servers: &LocalServers,
+    servers: &Arc<LocalServers>,
     request: ForkNativeSessionRequest,
     launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
