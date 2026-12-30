@@ -7,6 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { readRepoUtf8 } from "./support";
 
 interface WorkflowStep {
+  id?: string;
+  if?: string;
   uses?: string;
   run?: string;
   with?: Record<string, unknown>;
@@ -24,6 +26,7 @@ interface ParsedWorkflow {
     push?: unknown;
     workflow_call?: unknown;
   };
+  permissions?: Record<string, string>;
   jobs?: Record<string, WorkflowJob>;
 }
 
@@ -162,5 +165,52 @@ describe("workflows and supply-chain security invariants", () => {
 
     const ciRaw = readRepoUtf8(".github", "workflows", "ci.yml");
     expect(ciRaw).not.toMatch(/^\s*GITHUB_REF_NAME:/m);
+  });
+
+  test("container-images.yml emits Buildx provenance, SBOMs, and main-only GitHub attestations", () => {
+    const parsed = Bun.YAML.parse(
+      readRepoUtf8(".github", "workflows", "container-images.yml"),
+    ) as ParsedWorkflow;
+
+    expect(parsed.permissions).toEqual({ contents: "read" });
+    expect(parsed.jobs?.detect?.permissions).toEqual({
+      contents: "read",
+      "pull-requests": "read",
+    });
+
+    const mainGate =
+      "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'";
+    const shaPinnedAttestPattern =
+      /^actions\/attest-build-provenance@[0-9a-f]{40}$/;
+
+    for (const jobId of ["build-and-push", "build-and-push-smoke"] as const) {
+      const job = parsed.jobs?.[jobId];
+      expect(job?.permissions).toEqual({
+        contents: "read",
+        packages: "write",
+        "id-token": "write",
+        attestations: "write",
+      });
+
+      const buildStep = job?.steps?.find((step) =>
+        step.uses?.startsWith("docker/build-push-action@"),
+      );
+      expect(buildStep?.id).toBeTruthy();
+      expect(buildStep?.with?.provenance).toBe("mode=max");
+      expect(buildStep?.with?.sbom).toBe(true);
+
+      const attestStep = job?.steps?.find((step) =>
+        step.uses?.startsWith("actions/attest-build-provenance@"),
+      );
+      expect(attestStep?.uses).toMatch(shaPinnedAttestPattern);
+      expect(attestStep?.if).toBe(mainGate);
+      expect(attestStep?.with?.["subject-name"]).toBe(
+        `\${{ steps.meta.outputs.image }}`,
+      );
+      expect(attestStep?.with?.["subject-digest"]).toBe(
+        `\${{ steps.${buildStep?.id}.outputs.digest }}`,
+      );
+      expect(attestStep?.with?.["push-to-registry"]).toBe(true);
+    }
   });
 });
