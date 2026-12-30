@@ -7,6 +7,7 @@ use std::{
     fs,
     io::BufRead,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -15,6 +16,7 @@ use serde_json::Value;
 use pamu_adapter_support::sessions::{
     self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
     DEFAULT_TOTAL_SCAN_TIMEOUT, ImportedHistoryCollector, MAX_LOCAL_HISTORY_LINES,
+    SessionMetaCache,
 };
 use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
 use pamu_provider_api::{
@@ -113,18 +115,20 @@ pub(crate) fn check_native_session_external_lock(
     }
 }
 
+/// Process-wide bounded LRU cache of parsed local Claude JSONL headers keyed by path, mtime, and length.
+static CLAUDE_SESSION_META_CACHE: LazyLock<SessionMetaCache<LocalClaudeMeta>> =
+    LazyLock::new(SessionMetaCache::new);
+
 /// Walks `<config_dir>/projects/*/*.jsonl` with bounded 16-line / 64 KiB per-file pre-reads,
 /// enforcing both the 5-second per-file timeout and the 30-second overall scan deadline.
 /// Returns `(summaries, excluded_ids, truncated)`.
 pub(super) async fn scan_local_claude_sessions(
     config_dir: &Path,
     workspace_filter: Option<&Path>,
-    locks: &HashMap<String, (u32, Option<String>)>,
 ) -> (Vec<NativeSessionSummary>, HashSet<String>, bool) {
     scan_local_claude_sessions_with_budgets(
         config_dir,
         workspace_filter,
-        locks,
         DEFAULT_FILE_SCAN_TIMEOUT,
         DEFAULT_TOTAL_SCAN_TIMEOUT,
     )
@@ -135,7 +139,6 @@ pub(super) async fn scan_local_claude_sessions(
 pub(crate) async fn scan_local_claude_sessions_with_budgets(
     config_dir: &Path,
     workspace_filter: Option<&Path>,
-    locks: &HashMap<String, (u32, Option<String>)>,
     per_file_timeout: Duration,
     total_timeout: Duration,
 ) -> (Vec<NativeSessionSummary>, HashSet<String>, bool) {
@@ -160,8 +163,9 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
     }
 
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-    let (scanned, scan_truncated) = sessions::scan_files_with_budgets(
+    let (scanned, scan_truncated) = sessions::scan_files_with_budgets_cached(
         jsonl_files,
+        &CLAUDE_SESSION_META_CACHE,
         per_file_timeout,
         remaining,
         pre_read_claude_jsonl_meta,
@@ -175,7 +179,6 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
             excluded_ids.insert(meta.session_id);
             continue;
         }
-        let external_lock_pid = locks.get(&meta.session_id).map(|(pid, _)| *pid);
         candidates.push(NativeSessionSummary {
             native_session_id: meta.session_id,
             title: meta.title,
@@ -185,7 +188,7 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
             created_at: meta.created_at,
             message_count: meta.message_count,
             model_id: meta.model_id,
-            external_lock_pid,
+            external_lock_pid: None,
         });
     }
 
@@ -237,6 +240,7 @@ fn collect_local_claude_jsonl_files(
 }
 
 /// Extracted metadata from the bounded leading prefix of one local Claude JSONL transcript.
+#[derive(Clone)]
 struct LocalClaudeMeta {
     session_id: String,
     title: Option<String>,

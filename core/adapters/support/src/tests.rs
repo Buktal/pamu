@@ -1225,3 +1225,407 @@ mod shared_deep_modules {
         });
     }
 }
+
+mod session_scan {
+    use std::{
+        collections::HashSet,
+        fs::{self, OpenOptions},
+        io::Write,
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, SystemTime},
+    };
+
+    use crate::sessions::{
+        DEFAULT_SCAN_CONCURRENCY, SessionFileCacheKey, SessionMetaCache, scan_files_with_budgets,
+        scan_files_with_budgets_cached,
+    };
+
+    /// Verifies `scan_files_with_budgets` runs readers concurrently within `DEFAULT_SCAN_CONCURRENCY`.
+    #[tokio::test]
+    async fn scan_files_runs_concurrently_with_bounded_parallelism() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for idx in 0..24 {
+            let path = dir.path().join(format!("sess-{idx:02}.jsonl"));
+            fs::write(&path, format!("{{\"id\":{idx}}}\n")).unwrap();
+            files.push(path);
+        }
+
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak_in_flight = Arc::new(AtomicUsize::new(0));
+        let in_flight_ref = Arc::clone(&in_flight);
+        let peak_ref = Arc::clone(&peak_in_flight);
+
+        let (results, truncated) = scan_files_with_budgets(
+            files,
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+            move |path| {
+                let active = in_flight_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                peak_ref.fetch_max(active, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(30));
+                in_flight_ref.fetch_sub(1, Ordering::SeqCst);
+                Some(path.file_stem()?.to_string_lossy().into_owned())
+            },
+        )
+        .await;
+
+        assert!(!truncated);
+        assert_eq!(results.len(), 24);
+        let peak = peak_in_flight.load(Ordering::SeqCst);
+        assert!(
+            peak >= 2,
+            "expected concurrent file reads (peak >= 2), observed {peak}"
+        );
+        assert!(
+            peak <= DEFAULT_SCAN_CONCURRENCY,
+            "expected bounded concurrency (<= {DEFAULT_SCAN_CONCURRENCY}), observed {peak}"
+        );
+    }
+
+    /// Verifies warm scans skip file parsing and file append/rewrite invalidates only changed entries.
+    #[tokio::test]
+    async fn scan_files_cached_reuses_hits_and_invalidates_on_append_or_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for idx in 0..6 {
+            let path = dir.path().join(format!("sess-{idx}.jsonl"));
+            fs::write(&path, format!("v1-{idx}\n")).unwrap();
+            files.push(path);
+        }
+
+        let cache = SessionMetaCache::<String>::new();
+        let parse_calls = Arc::new(AtomicUsize::new(0));
+        let make_reader = |counter: Arc<AtomicUsize>| {
+            move |path: &std::path::Path| {
+                counter.fetch_add(1, Ordering::SeqCst);
+                fs::read_to_string(path).ok()
+            }
+        };
+
+        // Cold scan parses every file once and populates the cache.
+        let (cold, cold_truncated) = scan_files_with_budgets_cached(
+            files.clone(),
+            &cache,
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+            make_reader(Arc::clone(&parse_calls)),
+        )
+        .await;
+        assert!(!cold_truncated);
+        assert_eq!(cold.len(), 6);
+        assert_eq!(parse_calls.load(Ordering::SeqCst), 6);
+        assert_eq!(cache.len(), 6);
+
+        // Warm scan reuses all 6 cached entries without invoking the reader.
+        let (warm, warm_truncated) = scan_files_with_budgets_cached(
+            files.clone(),
+            &cache,
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+            make_reader(Arc::clone(&parse_calls)),
+        )
+        .await;
+        assert!(!warm_truncated);
+        assert_eq!(warm.len(), 6);
+        assert_eq!(parse_calls.load(Ordering::SeqCst), 6);
+
+        // Appending bytes to file 0 invalidates only file 0 (even if coarse mtime did not advance).
+        let mut file0 = OpenOptions::new().append(true).open(&files[0]).unwrap();
+        writeln!(file0, "appended-line").unwrap();
+        drop(file0);
+
+        let (after_append, truncated_append) = scan_files_with_budgets_cached(
+            files.clone(),
+            &cache,
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+            make_reader(Arc::clone(&parse_calls)),
+        )
+        .await;
+        assert!(!truncated_append);
+        assert_eq!(parse_calls.load(Ordering::SeqCst), 7);
+        assert!(after_append.iter().any(|s| s.contains("appended-line")));
+
+        // Rewriting file 1 with the same byte length and a newer mtime invalidates only file 1.
+        fs::write(&files[1], "v2-1\n").unwrap();
+        let bumped = SystemTime::now() + Duration::from_secs(5);
+        OpenOptions::new()
+            .write(true)
+            .open(&files[1])
+            .unwrap()
+            .set_modified(bumped)
+            .unwrap();
+
+        let (after_rewrite, truncated_rewrite) = scan_files_with_budgets_cached(
+            files,
+            &cache,
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+            make_reader(Arc::clone(&parse_calls)),
+        )
+        .await;
+        assert!(!truncated_rewrite);
+        assert_eq!(parse_calls.load(Ordering::SeqCst), 8);
+        assert!(after_rewrite.iter().any(|s| s == "v2-1\n"));
+    }
+
+    /// Verifies `SessionMetaCache` enforces its explicit LRU entry cap at and over capacity.
+    #[test]
+    fn session_meta_cache_enforces_lru_capacity_bound() {
+        let cache = SessionMetaCache::<u32>::with_capacity(3);
+        let now = SystemTime::now();
+        let key = |idx: u64| SessionFileCacheKey::new(PathBuf::from(format!("f-{idx}")), now, idx);
+
+        cache.put(key(0), Some(0));
+        cache.put(key(1), Some(1));
+        cache.put(key(2), Some(2));
+        assert_eq!(cache.len(), 3);
+
+        // Touch key 0 so key 1 becomes least-recently used.
+        assert_eq!(cache.get(&key(0)), Some(Some(0)));
+        cache.put(key(3), Some(3));
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.get(&key(1)), None);
+        assert_eq!(cache.get(&key(0)), Some(Some(0)));
+        assert_eq!(cache.get(&key(2)), Some(Some(2)));
+        assert_eq!(cache.get(&key(3)), Some(Some(3)));
+    }
+
+    /// Verifies timeout-truncated scans return the newest modified files first.
+    #[tokio::test]
+    async fn scan_files_truncates_newest_modified_first_under_short_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let old_mtime = now - Duration::from_secs(3_600);
+        let mut files = Vec::new();
+        let mut expected_newest = HashSet::new();
+
+        // Push oldest files first to prove scanner reorders by mtime descending before reading.
+        for idx in 0..DEFAULT_SCAN_CONCURRENCY {
+            let path = dir.path().join(format!("old-{idx:02}.jsonl"));
+            fs::write(&path, "old").unwrap();
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old_mtime)
+                .unwrap();
+            files.push(path);
+        }
+        for idx in 0..DEFAULT_SCAN_CONCURRENCY {
+            let name = format!("new-{idx:02}");
+            let path = dir.path().join(format!("{name}.jsonl"));
+            fs::write(&path, "new").unwrap();
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(now)
+                .unwrap();
+            expected_newest.insert(name);
+            files.push(path);
+        }
+
+        let (results, truncated) = scan_files_with_budgets(
+            files,
+            Duration::from_secs(5),
+            Duration::from_millis(80),
+            |path| {
+                let stem = path.file_stem()?.to_string_lossy().into_owned();
+                if stem.starts_with("old-") {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Some(stem)
+            },
+        )
+        .await;
+
+        assert!(truncated, "short timeout should mark scan as truncated");
+        let returned: HashSet<String> = results.into_iter().collect();
+        assert_eq!(
+            returned, expected_newest,
+            "truncated scan must return the newest modified files first"
+        );
+    }
+
+    /// Verifies un-stat-able paths fall back cleanly to uncached reads without polluting the cache.
+    #[tokio::test]
+    async fn scan_files_falls_back_to_uncached_read_when_metadata_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("does-not-exist.jsonl");
+        let cache = SessionMetaCache::<String>::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+
+        for expected_calls in 1..=2 {
+            let calls_clone = Arc::clone(&calls);
+            let (results, truncated) = scan_files_with_budgets_cached(
+                vec![missing.clone()],
+                &cache,
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+                move |_| {
+                    calls_clone.fetch_add(1, Ordering::SeqCst);
+                    Some("fallback".to_string())
+                },
+            )
+            .await;
+            assert!(!truncated);
+            assert_eq!(results, vec!["fallback".to_string()]);
+            assert!(cache.is_empty());
+            assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
+        }
+    }
+
+    /// Creates `count` realistic 16-line JSONL session fixtures with monotonically increasing mtimes.
+    fn create_bench_session_fixtures(dir: &std::path::Path, count: usize) -> Vec<PathBuf> {
+        let now = SystemTime::now();
+        let mut files = Vec::with_capacity(count);
+        for idx in 0..count {
+            let path = dir.join(format!("session-{idx:04}.jsonl"));
+            let mut content = String::new();
+            for line in 0..16 {
+                content.push_str(&format!(
+                    "{{\"type\":\"user\",\"sessionId\":\"sess-{idx:04}\",\"cwd\":\"/workspace/project\",\"customTitle\":\"Session {idx}\",\"timestamp\":\"2026-04-01T10:{:02}:{:02}Z\",\"message\":{{\"role\":\"user\",\"content\":\"Prompt line {line} for session {idx} with realistic transcript payload\"}}}}\n",
+                    (idx / 60) % 60,
+                    idx % 60
+                ));
+            }
+            fs::write(&path, content).unwrap();
+            let mtime = now - Duration::from_secs((count - idx) as u64);
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(mtime)
+                .unwrap();
+            files.push(path);
+        }
+        files
+    }
+
+    /// Parses the leading `sessionId` from a bounded JSONL prefix while incrementing `counter`.
+    fn parse_bench_session_id(path: &std::path::Path, counter: &AtomicUsize) -> Option<String> {
+        use crate::sessions::{
+            DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES, read_bounded_prefix_lines,
+        };
+
+        counter.fetch_add(1, Ordering::Relaxed);
+        let lines =
+            read_bounded_prefix_lines(path, DEFAULT_META_MAX_LINES, DEFAULT_META_MAX_BYTES).ok()?;
+        lines.iter().find_map(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()?
+                .get("sessionId")?
+                .as_str()
+                .map(str::to_string)
+        })
+    }
+
+    /// Benchmarks 500-file serial baseline vs parallel cold scan, warm cache refresh, and newest-first truncation.
+    #[tokio::test]
+    #[ignore = "benchmark"]
+    async fn bench_500_file_serial_vs_parallel_and_cached_scan() {
+        use std::time::Instant;
+
+        let dir = tempfile::tempdir().unwrap();
+        let files = create_bench_session_fixtures(dir.path(), 500);
+        let parse_counter = Arc::new(AtomicUsize::new(0));
+
+        // 1. Serial baseline (previous scan_files_with_budgets behavior).
+        let serial_start = Instant::now();
+        let mut serial_results = Vec::with_capacity(files.len());
+        for file_path in files.clone() {
+            let counter = Arc::clone(&parse_counter);
+            if let Ok(Ok(Some(item))) = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || parse_bench_session_id(&file_path, &counter)),
+            )
+            .await
+            {
+                serial_results.push(item);
+            }
+        }
+        let serial_elapsed = serial_start.elapsed();
+        let serial_parses = parse_counter.swap(0, Ordering::SeqCst);
+        assert_eq!(serial_results.len(), 500);
+
+        // 2. Parallel cold scan with metadata cache population.
+        let cache = SessionMetaCache::<String>::new();
+        let cold_counter = Arc::clone(&parse_counter);
+        let cold_start = Instant::now();
+        let (cold_results, cold_truncated) = scan_files_with_budgets_cached(
+            files.clone(),
+            &cache,
+            Duration::from_secs(5),
+            Duration::from_secs(30),
+            move |path| parse_bench_session_id(path, &cold_counter),
+        )
+        .await;
+        let cold_elapsed = cold_start.elapsed();
+        let cold_parses = parse_counter.swap(0, Ordering::SeqCst);
+        assert!(!cold_truncated);
+        assert_eq!(cold_results.len(), 500);
+
+        // 3. Warm scan (5 repeated cursor pages / refreshes on unchanged files).
+        let warm_start = Instant::now();
+        for _ in 0..5 {
+            let warm_counter = Arc::clone(&parse_counter);
+            let (warm_results, warm_truncated) = scan_files_with_budgets_cached(
+                files.clone(),
+                &cache,
+                Duration::from_secs(5),
+                Duration::from_secs(30),
+                move |path| parse_bench_session_id(path, &warm_counter),
+            )
+            .await;
+            assert!(!warm_truncated);
+            assert_eq!(warm_results.len(), 500);
+        }
+        let warm_total_elapsed = warm_start.elapsed();
+        let warm_parses = parse_counter.swap(0, Ordering::SeqCst);
+        assert_eq!(warm_parses, 0);
+
+        // 4. Tight timeout budget verifying newest-first truncation.
+        let (partial, truncated) = scan_files_with_budgets(
+            files,
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            |path| {
+                std::thread::sleep(Duration::from_millis(5));
+                path.file_stem().map(|s| s.to_string_lossy().into_owned())
+            },
+        )
+        .await;
+        assert!(truncated);
+        assert!(!partial.is_empty());
+        let indices: Vec<usize> = partial
+            .iter()
+            .filter_map(|s| s.strip_prefix("session-")?.parse::<usize>().ok())
+            .collect();
+        let min_idx = *indices.iter().min().unwrap();
+        let max_idx = *indices.iter().max().unwrap();
+        assert!(
+            max_idx >= 490,
+            "newest sessions should appear in truncated results (max_idx={max_idx})"
+        );
+
+        eprintln!(
+            "[bench 500 files] serial_cold={:?} (parses={}) | parallel_cold={:?} (parses={}) | warm_5x_total={:?} (avg={:?}, parses={}) | tight_timeout_returned={} (idx range {}..={})",
+            serial_elapsed,
+            serial_parses,
+            cold_elapsed,
+            cold_parses,
+            warm_total_elapsed,
+            warm_total_elapsed / 5,
+            warm_parses,
+            partial.len(),
+            min_idx,
+            max_idx
+        );
+    }
+}
