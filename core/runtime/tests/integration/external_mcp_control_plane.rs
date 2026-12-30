@@ -581,7 +581,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport: ExternalMcpTransportConfig::Stdio {
                 command: "pamu_definitely_missing_binary_xyz_999".into(),
                 args: Vec::new(),
-                cwd: None,
                 env: Vec::new(),
             },
         },
@@ -592,7 +591,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport: ExternalMcpTransportConfig::Stdio {
                 command: "node".into(),
                 args: vec!["${env:PAMU_UNSET_TEST_VAR_ALPHA}".into()],
-                cwd: None,
                 env: Vec::new(),
             },
         },
@@ -625,7 +623,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport: ExternalMcpTransportConfig::Stdio {
                 command: "node".into(),
                 args: vec![crash_script.to_string_lossy().into_owned()],
-                cwd: None,
                 env: Vec::new(),
             },
         },
@@ -640,7 +637,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "pamu_definitely_missing_binary_xyz_999".into(),
                 args: Vec::new(),
-                cwd: None,
                 env: Vec::new(),
             },
             secret_values: Vec::new(),
@@ -655,7 +651,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "node".into(),
                 args: vec!["${env:PAMU_UNSET_TEST_VAR_ALPHA}".into()],
-                cwd: None,
                 env: Vec::new(),
             },
             secret_values: Vec::new(),
@@ -700,8 +695,10 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "node".into(),
                 args: vec![crash_script.to_string_lossy().into_owned()],
-                cwd: None,
-                env: vec![("UPSTREAM_API_KEY".into(), UPSTREAM_SECRET_VALUE.into())],
+                env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                    "UPSTREAM_API_KEY",
+                    UPSTREAM_SECRET_VALUE,
+                )],
             },
             secret_values: vec![UPSTREAM_SECRET_VALUE.into()],
         },
@@ -940,7 +937,8 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport_kind: ExternalMcpTransportKind::StreamableHttp,
             command: None,
             args: Vec::new(),
-            cwd: None,
+            has_cwd: false,
+            native_enabled: true,
             url: Some("https://mcp.example.com/same".into()),
             env: Default::default(),
             headers: Default::default(),
@@ -954,7 +952,8 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             transport_kind: ExternalMcpTransportKind::StreamableHttp,
             command: None,
             args: Vec::new(),
-            cwd: None,
+            has_cwd: false,
+            native_enabled: true,
             url: Some("https://mcp.example.com/diff".into()),
             env: Default::default(),
             headers: Default::default(),
@@ -1326,7 +1325,7 @@ MODE = "strict"
 
     let gh_preview = build_native_import_preview(claude_gh, false);
     assert_eq!(gh_preview.command.as_deref(), Some("npx"));
-    assert_eq!(gh_preview.cwd.as_deref(), Some("/repo/tools"));
+    assert!(gh_preview.dropped_cwd);
     assert_eq!(
         gh_preview.args,
         vec![
@@ -1459,7 +1458,7 @@ MODE = "strict"
         .expect("discover opencode oc-fs");
     let oc_preview = build_native_import_preview(oc_fs, true);
     assert_eq!(oc_preview.command.as_deref(), Some("${env:NODE_BIN}"));
-    assert_eq!(oc_preview.cwd.as_deref(), Some("${env:WORKSPACE_DIR}/sub"));
+    assert!(oc_preview.dropped_cwd);
     assert_eq!(oc_preview.args, vec!["-y", "@mcp/fs"]);
     assert_eq!(
         oc_preview
@@ -1482,6 +1481,7 @@ MODE = "strict"
         Some(home.path()),
         &ImportNativeMcpServerRequest {
             provider: "claude".into(),
+            provider_instance_id: None,
             source_name: "github".into(),
             target_name: Some("github-imported".into()),
             enabled: true,
@@ -1531,6 +1531,7 @@ MODE = "strict"
         Some(home.path()),
         &ImportNativeMcpServerRequest {
             provider: "claude".into(),
+            provider_instance_id: None,
             source_name: "remote-auth".into(),
             target_name: None,
             enabled: true,

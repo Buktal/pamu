@@ -284,9 +284,9 @@ async fn create_bound_thread(
 /// Locks attachment and composer capacity bounds to ADR 0006 specifications.
 #[test]
 fn verifies_composer_production_capacity_constants() {
-    assert_eq!(MAX_TURN_ATTACHMENTS, 8);
+    assert_eq!(MAX_TURN_ATTACHMENTS, 32);
     assert_eq!(MAX_TURN_ATTACHMENTS_TOTAL_BYTES, 52_428_800);
-    assert_eq!(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, 15_360);
+    assert_eq!(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, 32_768);
 }
 
 /// Four-class attachment acceptance matrix: normal submit, mid-stage cancel cleaning `.part`/staged,

@@ -22,10 +22,11 @@ use super::types::{WorktreeDirtySummary, WorktreeStartHead, WorktreeStartRefsRes
 const MAX_BRANCH_CANDIDATE_ATTEMPTS: usize = 64;
 
 /// Resolved source Git repository metadata for a registered local workspace.
+/// Works uniformly across standard repos, bare-repo linked worktrees, and submodule checkouts.
 #[derive(Clone, Debug)]
 pub(crate) struct SourceRepo {
     pub checkout_root: PathBuf,
-    pub source_root: PathBuf,
+    pub git_dir: PathBuf,
     pub git_common_dir: PathBuf,
     pub git_common_dir_key: String,
     pub relative_subdir: Option<PathBuf>,
@@ -46,8 +47,9 @@ pub(crate) struct PorcelainWorktree {
     pub prunable_reason: Option<String>,
 }
 
-/// Resolves the enclosing normal (non-bare) Git repository for `workspace_path`, preserving any
-/// monorepo subdirectory offset relative to the checkout toplevel.
+/// Resolves the enclosing Git repository for `workspace_path` using `(checkout_root, git_dir,
+/// git_common_dir)` without assuming `<root>/.git` layout, supporting bare-repo linked worktrees
+/// and submodule workspaces alongside standard repositories.
 pub(crate) fn resolve_source_repo(
     cli: &GitCli,
     workspace_path: &Path,
@@ -63,39 +65,48 @@ pub(crate) fn resolve_source_repo(
         }
     })?;
 
-    // Only normal working-tree repositories (`<source_root>/.git`) can own managed worktrees.
-    let is_dot_git = resolved
-        .git_common_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case(".git"));
-    if !is_dot_git {
-        return Err(RuntimeError::Git(GitError::NotRepository));
-    }
-    let source_root = resolved
-        .git_common_dir
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or(RuntimeError::Git(GitError::NotRepository))?;
-    let source_root = dunce::canonicalize(&source_root).unwrap_or(source_root);
     let relative_subdir = resolved
         .workspace_path
         .strip_prefix(&resolved.repo_root)
         .ok()
         .filter(|rel| !rel.as_os_str().is_empty())
         .map(Path::to_path_buf);
-    let repo_name = sanitize_repo_dir_name(&source_root);
+    let repo_name = derive_repo_dir_name(&resolved.repo_root, &resolved.git_common_dir);
     let git_common_dir_key =
         normalize_identity_key(&resolved.git_common_dir.to_string_lossy().replace('\\', "/"));
 
     Ok(SourceRepo {
         checkout_root: resolved.repo_root,
-        source_root,
+        git_dir: resolved.git_dir,
         git_common_dir: resolved.git_common_dir,
         git_common_dir_key,
         relative_subdir,
         repo_name,
     })
+}
+
+/// Derives a sanitized repository folder name from standard `.git`, bare `*.git`, or checkout root paths.
+pub(super) fn derive_repo_dir_name(checkout_root: &Path, git_common_dir: &Path) -> String {
+    let common_name = git_common_dir.file_name().and_then(|name| name.to_str());
+    let candidate = if let Some(name) = common_name
+        && name.eq_ignore_ascii_case(".git")
+    {
+        git_common_dir
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .and_then(|name| name.to_str())
+    } else if let Some(name) = common_name
+        && name.len() > 4
+        && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".git")
+    {
+        Some(&name[..name.len() - 4])
+    } else {
+        None
+    };
+    let raw = candidate
+        .or_else(|| checkout_root.file_name().and_then(|name| name.to_str()))
+        .unwrap_or("");
+    sanitize_repo_dir_name(Path::new(raw))
 }
 
 /// Derives a safe single-segment repository directory name from `source_root` for `<8-hex>/<repoName>`.
@@ -217,7 +228,7 @@ pub(crate) fn list_start_refs(
             None
         } else {
             let short_oid = oid.chars().take(7).collect();
-            let branch = match read_git_head_state(&source.checkout_root.join(".git")) {
+            let branch = match read_git_head_state(&source.git_dir) {
                 GitHeadState::Branch(name) => Some(name),
                 _ => {
                     let sym = cli.run(

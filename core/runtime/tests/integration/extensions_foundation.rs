@@ -47,8 +47,10 @@ impl ExternalMcpResolver for MemoryExternalMcpResolver {
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "node".into(),
                 args: vec![],
-                cwd: None,
-                env: vec![("API_KEY".into(), "in-memory-secret-5555".into())],
+                env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                    "API_KEY",
+                    "in-memory-secret-5555",
+                )],
             },
             secret_values: vec!["in-memory-secret-5555".into()],
         })
@@ -151,7 +153,6 @@ async fn external_mcp_resolver_and_exit_summary_seam_work_without_desktop_host()
                 transport: ExternalMcpTransportConfig::Stdio {
                     command: "node".into(),
                     args: vec!["index.js".into()],
-                    cwd: None,
                     env: vec![],
                 },
             }],

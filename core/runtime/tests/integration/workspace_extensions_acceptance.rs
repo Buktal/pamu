@@ -403,7 +403,6 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
             transport: ExternalMcpTransportConfig::Stdio {
                 command: "node".into(),
                 args: vec![slow_script.to_string_lossy().into_owned()],
-                cwd: None,
                 env: vec![],
             },
         });
@@ -416,7 +415,6 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
                 transport: HydratedExternalMcpTransport::Stdio {
                     command: "node".into(),
                     args: vec![slow_script.to_string_lossy().into_owned()],
-                    cwd: None,
                     env: vec![],
                 },
                 secret_values: vec![],
@@ -631,7 +629,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
                 assert_eq!(args, &[real_mcp_script.to_string_lossy().into_owned()]);
                 assert!(
                     env.iter()
-                        .any(|(k, v)| k == "API_TOKEN" && v == secret_env_val)
+                        .any(|entry| entry.name == "API_TOKEN" && entry.value == secret_env_val)
                 );
             }
             other => panic!("expected native stdio transport, got {other:?}"),
@@ -722,8 +720,10 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             transport: HydratedExternalMcpTransport::Stdio {
                 command: "node".into(),
                 args: vec!["${env:PAMU_MCP_DEFINITELY_MISSING_VAR}".into()],
-                cwd: None,
-                env: vec![("SECRET_KEY".into(), secret_env_val.into())],
+                env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                    "SECRET_KEY",
+                    secret_env_val,
+                )],
             },
             secret_values: vec![secret_env_val.into()],
         },
@@ -736,7 +736,6 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             transport: ExternalMcpTransportConfig::Stdio {
                 command: "node".into(),
                 args: vec!["${env:PAMU_MCP_DEFINITELY_MISSING_VAR}".into()],
-                cwd: None,
                 env: vec![],
             },
         }],

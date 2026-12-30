@@ -304,7 +304,7 @@ async fn workspace_mcp_default_passthrough_override_isolation_and_worktree_shari
             .all(|s| s.status == McpServerStatus::Disconnected)
     );
 
-    // Default-trusted workspace only disables invalid entries on turn dispatch.
+    // Default-trusted workspace leaves unparsed `.mcp.json` entries untouched for native loaders.
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws_dir.clone(),
@@ -324,10 +324,7 @@ async fn workspace_mcp_default_passthrough_override_isolation_and_worktree_shari
     {
         let policies = observed.lock().unwrap();
         assert_eq!(policies.len(), 1);
-        assert_eq!(
-            policies[0].disabled_workspace_mcp_names,
-            vec!["broken-entry".to_string()]
-        );
+        assert!(policies[0].disabled_workspace_mcp_names.is_empty());
     }
 
     // Disable one entry via managed worktree -> parent workspace inherits the override immediately.
@@ -386,7 +383,7 @@ async fn workspace_mcp_default_passthrough_override_isolation_and_worktree_shari
         let latest = policies.last().unwrap();
         assert_eq!(
             latest.disabled_workspace_mcp_names,
-            vec!["broken-entry".to_string(), "local-db".to_string()]
+            vec!["local-db".to_string()]
         );
     }
 

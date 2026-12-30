@@ -271,7 +271,8 @@ async fn parallel_worktree_writes_and_concurrent_local_git_commits_without_block
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let thread_b = services
         .worktrees
         .create_thread(make_thread_input(
@@ -283,7 +284,8 @@ async fn parallel_worktree_writes_and_concurrent_local_git_commits_without_block
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
 
     let ws_id = thread_a.workspace_id.unwrap();
     let wt_a = thread_a.worktree_path.clone().unwrap();
@@ -420,7 +422,8 @@ async fn orphan_transition_after_thread_deletion_and_missing_branch_rebuild_erro
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let ws_id = thread_orphan.workspace_id.unwrap();
     let orphan_wt = thread_orphan.worktree_path.clone().unwrap();
 
@@ -480,7 +483,8 @@ async fn orphan_transition_after_thread_deletion_and_missing_branch_rebuild_erro
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let gone_wt = thread_gone.worktree_path.clone().unwrap();
     let rm = services
         .worktrees
@@ -578,7 +582,8 @@ async fn root_migration_recognizes_old_and_new_roots_past_16_entries() {
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     assert_eq!(reused_thread.worktree_branch.as_deref(), Some("feat/old-1"));
 
     // Create 15 more worktrees in `new_root` (2 old + 15 new = 17 total) in bounded concurrent
