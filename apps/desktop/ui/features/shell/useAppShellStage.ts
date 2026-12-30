@@ -6,7 +6,7 @@
 
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useThreadProjection } from "@/agent/projection";
+import { useThreadStructuralProjection } from "@/agent/projection";
 import {
   isInitialOnboardingProbing,
   shouldShowFirstLaunchOnboarding,
@@ -187,7 +187,7 @@ export function useAppShellStage() {
 
   const stageThreadId =
     activeView === "home" && !showOnboarding ? activeThreadId : null;
-  const activeThreadProjection = useThreadProjection(stageThreadId);
+  const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
   const projectedActiveThread =
     activeThreadProjection?.snapshot?.thread ?? activeThread;
   const { activeThreadWorkspace, activeSidePaneWorkspace } =

@@ -5,21 +5,21 @@
  */
 
 import { cn } from "cn";
-import { memo, type RefObject } from "react";
+import { memo, type RefObject, useMemo } from "react";
+import { useLiveTailTurns } from "@/agent/projection";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { ThreadForkContext } from "@/features/threads/fork";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
 import type { TurnFailureRecoveryActions } from "@/features/threads/turn/TurnFailureCard";
-import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { EMPTY_TIMELINE_MATCHES, TimelineTurnRow } from "./TimelineTurnRow";
-import type {
-  LiveTailRowEntry,
-  TimelineRow,
-  TimelineSearchMatch,
+import {
+  buildSingleTimelineRow,
+  type LiveTailRowEntry,
+  type TimelineRow,
+  type TimelineSearchMatch,
 } from "./timelineModel";
-import { useLiveTailTurns } from "./useTimelineViewport";
 
 export interface LiveTailStreamRegionProps {
   threadId: string;
@@ -52,14 +52,11 @@ function resolveLiveTailRow(
   if (!liveTurn || liveTurn === row.turn) {
     return row;
   }
-  return {
-    ...row,
-    turn: liveTurn,
-    status: liveTurn.status,
-    presentation: buildTurnWorkPresentation(liveTurn, {
-      hasPendingInteraction: row.hasPendingInteraction,
-    }),
-  };
+  return buildSingleTimelineRow(
+    liveTurn,
+    row.hasPendingInteraction,
+    row.canRetry,
+  );
 }
 
 // Renders active streaming tail turns in normal flow while subscribing directly to live-turn deltas.
@@ -85,7 +82,11 @@ export const LiveTailStreamRegion = memo(function LiveTailStreamRegion({
   onOpenCodeComment,
   onEditAndResend,
 }: LiveTailStreamRegionProps) {
-  const liveTurns = useLiveTailTurns(threadId, liveTailRows);
+  const liveTailTurnIds = useMemo(
+    () => liveTailRows.map((entry) => entry.row.turnId),
+    [liveTailRows],
+  );
+  const liveTurns = useLiveTailTurns(threadId, liveTailTurnIds);
 
   return (
     <div

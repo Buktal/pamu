@@ -6,7 +6,7 @@
 import { cn } from "cn";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useThreadProjection } from "@/agent/projection";
+import { useThreadStructuralProjection } from "@/agent/projection";
 import { Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import {
@@ -112,7 +112,7 @@ function DirectoryRow({
 // Displays active and settled subagents for one thread inside the workspace side pane.
 export function SubagentDirectoryPane({ threadId }: { threadId: string }) {
   const { t } = useTranslation();
-  const projection = useThreadProjection(threadId);
+  const projection = useThreadStructuralProjection(threadId);
   const turns = projection?.snapshot?.turns;
   const entries = useMemo(
     () => (turns ? collectThreadSubagents(turns) : []),

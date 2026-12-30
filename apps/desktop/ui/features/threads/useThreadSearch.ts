@@ -41,7 +41,15 @@ interface UseThreadSearchParams {
   onInterrupt: () => Promise<void>;
 }
 
-// Subscribes to live thread turns only while in-thread search is open so closed search stays idle during streaming.
+// Returns whether live projection deltas should drive in-thread search matching.
+export function isLiveSearchQueryActive(
+  searchOpen: boolean,
+  searchQuery: string,
+): boolean {
+  return searchOpen && searchQuery.trim().length > 0;
+}
+
+// Subscribes to live thread turns only while in-thread search is open with a non-empty query.
 function useLiveSearchTurns(
   threadId: string | null,
   enabled: boolean,
@@ -157,20 +165,21 @@ export function useThreadSearch({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [searchJumpNonce, setSearchJumpNonce] = useState(0);
 
-  const liveTurns = useLiveSearchTurns(threadId, searchOpen);
+  const hasActiveSearchQuery = isLiveSearchQueryActive(searchOpen, searchQuery);
+  const liveTurns = useLiveSearchTurns(threadId, hasActiveSearchQuery);
   const searchRows = useMemo(
     () =>
-      searchOpen && liveTurns
+      hasActiveSearchQuery && liveTurns
         ? buildTimelineRows(liveTurns, pendingInteractionTurnId)
         : rows,
-    [liveTurns, pendingInteractionTurnId, rows, searchOpen],
+    [hasActiveSearchQuery, liveTurns, pendingInteractionTurnId, rows],
   );
   const matches = useMemo(
     () =>
-      searchOpen
+      hasActiveSearchQuery
         ? findTimelineMatches(searchRows, searchQuery)
         : EMPTY_SEARCH_MATCHES,
-    [searchOpen, searchQuery, searchRows],
+    [hasActiveSearchQuery, searchQuery, searchRows],
   );
   // Derive an always-valid match index during render so streaming hits never flash "0 / 1".
   const effectiveActiveMatchIndex =

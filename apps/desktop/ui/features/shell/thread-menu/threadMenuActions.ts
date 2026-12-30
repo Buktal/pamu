@@ -9,6 +9,7 @@
 
 import type { Thread, ThreadSnapshot } from "@pamu/contracts";
 import { fetchThreadSnapshot } from "@/agent/client";
+import { threadProjectionStore } from "@/agent/projection";
 import { revealWorkspacePath } from "@/agent/shell";
 import {
   archiveWorkspaceThread,
@@ -134,7 +135,9 @@ export async function openThreadBugReport(
   cachedSnapshot?: ThreadSnapshot | null,
 ): Promise<void> {
   const snapshot =
-    cachedSnapshot ?? (await fetchThreadSnapshot(thread.id).catch(() => null));
+    threadProjectionStore.getState().projections[thread.id]?.snapshot ??
+    cachedSnapshot ??
+    (await fetchThreadSnapshot(thread.id).catch(() => null));
   openBugReport({
     threadContext: buildThreadBugReportContext(thread, snapshot),
   });

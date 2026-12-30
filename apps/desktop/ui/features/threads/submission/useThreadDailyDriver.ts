@@ -6,6 +6,7 @@
 import type { Turn } from "@pamu/contracts";
 import { type RefObject, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useThreadStructuralProjection } from "@/agent/projection";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import { useEditAndResendControls } from "./editAndResend";
 import {
@@ -30,7 +31,6 @@ import {
   useFollowupQueueStore,
 } from "./followupQueueStore";
 import { buildThreadPromptHistory } from "./turnHistory";
-import { useThreadStructuralProjection } from "./useThreadProjectionState";
 
 // Builds the memoized follow-up queue action controls bound to one thread's composer editor.
 function buildThreadFollowupQueueControls(params: {

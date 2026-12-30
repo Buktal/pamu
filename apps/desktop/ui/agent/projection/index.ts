@@ -34,3 +34,8 @@ export {
   MAX_PENDING_DELTA_BATCH_SIZE,
   type StreamFrameScheduler,
 } from "./streamBatcher";
+export {
+  areThreadProjectionsStructurallyEqual,
+  useLiveTailTurns,
+  useThreadStructuralProjection,
+} from "./structuralSelectors";

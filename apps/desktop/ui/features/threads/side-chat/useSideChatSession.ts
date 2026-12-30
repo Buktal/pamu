@@ -21,7 +21,7 @@ import {
 import {
   isTurnStatusActive,
   threadProjectionStore,
-  useThreadProjection,
+  useThreadStructuralProjection,
 } from "@/agent/projection";
 import {
   type ComposerEditorChange,
@@ -688,8 +688,10 @@ export function useSideChatSession(
     (state) => state.focusSeqByScope[quoteScopeId] ?? 0,
   );
   const history = usePersistedSideChats(tab.parentThreadId, historyNonce);
-  const projection = useThreadProjection(tab.childThreadId);
-  const parentProjection = useThreadProjection(parentThread?.id ?? null);
+  const projection = useThreadStructuralProjection(tab.childThreadId);
+  const parentProjection = useThreadStructuralProjection(
+    parentThread?.id ?? null,
+  );
   const driverCapabilitiesMap = useProviderCapabilitiesMap();
   const snapshot = projection?.snapshot ?? null;
   const { modelId, reasoningEffort, handleExecutionSettingsChange } =
