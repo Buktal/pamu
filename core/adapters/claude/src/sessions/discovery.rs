@@ -26,30 +26,40 @@ pub(crate) async fn run_list_native_sessions(
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
     let config_dir = local_scan::resolve_claude_config_dir(&launch);
-    let locks = if let Some(dir) = config_dir.clone() {
-        tokio::task::spawn_blocking(move || local_scan::scan_active_external_locks(&dir))
-            .await
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
+    let locks_fut = async {
+        if let Some(dir) = config_dir.clone() {
+            tokio::task::spawn_blocking(move || local_scan::scan_active_external_locks(&dir))
+                .await
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        }
     };
+    let local_fut = async {
+        if let Some(dir) = config_dir.as_deref() {
+            local_scan::scan_local_claude_sessions(dir, request.workspace.as_deref()).await
+        } else {
+            (Vec::new(), HashSet::new(), false)
+        }
+    };
+    let bridge_fut =
+        bridge_rpc::query_bridge_list_sessions(bridge, request.workspace.as_deref(), &launch);
 
-    let (local_summaries, excluded_ids, local_truncated) = if let Some(dir) = config_dir.as_deref()
-    {
-        local_scan::scan_local_claude_sessions(dir, request.workspace.as_deref(), &locks).await
-    } else {
-        (Vec::new(), HashSet::new(), false)
-    };
+    let (locks, (local_summaries, excluded_ids, local_truncated), sdk_result) =
+        tokio::join!(locks_fut, local_fut, bridge_fut);
 
     let mut by_id: HashMap<String, NativeSessionSummary> = local_summaries
         .into_iter()
-        .map(|summary| (summary.native_session_id.clone(), summary))
+        .map(|mut summary| {
+            if let Some((pid, _)) = locks.get(&summary.native_session_id) {
+                summary.external_lock_pid = Some(*pid);
+            }
+            (summary.native_session_id.clone(), summary)
+        })
         .collect();
 
     // Enrich with SDK `listSessions` when Claude CLI + Node 24+ bridge are available.
-    if let Ok(sdk_entries) =
-        bridge_rpc::query_bridge_list_sessions(bridge, request.workspace.as_deref(), &launch).await
-    {
+    if let Ok(sdk_entries) = sdk_result {
         merge_sdk_session_entries(
             &mut by_id,
             sdk_entries,
@@ -137,18 +147,23 @@ pub(crate) async fn run_read_native_session_history(
 
     let trimmed_for_scan = trimmed.clone();
     let launch_for_scan = launch.clone();
-    let (local_file, local_permission) = tokio::task::spawn_blocking(move || {
-        let file = local_scan::resolve_local_session_file(&trimmed_for_scan, &launch_for_scan);
-        let perm = file
-            .as_deref()
-            .and_then(local_scan::detect_local_permission_mode);
-        (file, perm)
-    })
-    .await
-    .unwrap_or((None, None));
+    let local_fut = async move {
+        tokio::task::spawn_blocking(move || {
+            let file = local_scan::resolve_local_session_file(&trimmed_for_scan, &launch_for_scan);
+            let perm = file
+                .as_deref()
+                .and_then(local_scan::detect_local_permission_mode);
+            (file, perm)
+        })
+        .await
+        .unwrap_or((None, None))
+    };
+    let bridge_fut =
+        bridge_rpc::query_bridge_read_history(bridge, &trimmed, workspace.as_deref(), &launch);
 
-    if let Ok(mut history) =
-        bridge_rpc::query_bridge_read_history(bridge, &trimmed, workspace.as_deref(), &launch).await
+    let ((local_file, local_permission), bridge_result) = tokio::join!(local_fut, bridge_fut);
+
+    if let Ok(mut history) = bridge_result
         && (!history.turns.is_empty() || local_file.is_none())
     {
         if history.source_permission_mode.is_none() {

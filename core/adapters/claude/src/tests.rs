@@ -1059,7 +1059,6 @@ mod sessions {
     #[test]
     fn scan_local_claude_sessions_offloads_walk_filters_symlinks_and_honors_budget() {
         use std::{
-            collections::HashMap,
             sync::{
                 Arc,
                 atomic::{AtomicBool, Ordering},
@@ -1135,12 +1134,10 @@ mod sessions {
             });
 
             tokio::task::yield_now().await;
-            let locks = HashMap::new();
             let (summaries, excluded_ids, truncated) =
                 crate::sessions::local_scan::scan_local_claude_sessions_with_budgets(
                     &config_dir,
                     Some(&symlink_ws),
-                    &locks,
                     Duration::from_secs(5),
                     Duration::from_secs(30),
                 )
@@ -1161,7 +1158,6 @@ mod sessions {
                 crate::sessions::local_scan::scan_local_claude_sessions_with_budgets(
                     &config_dir,
                     Some(&symlink_ws),
-                    &locks,
                     Duration::from_secs(5),
                     Duration::ZERO,
                 )

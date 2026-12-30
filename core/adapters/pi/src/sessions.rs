@@ -8,6 +8,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -17,7 +18,7 @@ use tokio::time::timeout;
 use pamu_adapter_support::sessions::{
     self, DEFAULT_IMPORT_MAX_BYTES, DEFAULT_IMPORT_MAX_TURNS, DEFAULT_META_MAX_BYTES,
     DEFAULT_META_MAX_LINES, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE,
-    ImportedHistoryCollector,
+    ImportedHistoryCollector, SessionMetaCache,
 };
 use pamu_provider_api::{
     ImportedToolSummary, NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest,
@@ -66,6 +67,10 @@ pub(crate) fn resolve_pi_sessions_dir(launch: &ResolvedProviderLaunch) -> Option
     let home = pamu_platform::paths::user_home_dir()?;
     Some(home.join(".pi").join("agent").join("sessions"))
 }
+
+/// Process-wide bounded LRU cache of parsed Pi JSONL summaries keyed by path, mtime, and length.
+static PI_SESSION_META_CACHE: LazyLock<SessionMetaCache<NativeSessionSummary>> =
+    LazyLock::new(SessionMetaCache::new);
 
 /// Scans local Pi `.jsonl` session files using bounded 16-line / 64 KiB per-file pre-reads.
 pub(crate) async fn run_list_native_sessions(
@@ -135,8 +140,9 @@ pub(crate) async fn scan_pi_sessions_with_budgets(
     }
 
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-    let (scanned, scan_truncated) = sessions::scan_files_with_budgets(
+    let (scanned, scan_truncated) = sessions::scan_files_with_budgets_cached(
         files,
+        &PI_SESSION_META_CACHE,
         per_file_timeout,
         remaining,
         pre_read_pi_session_meta,

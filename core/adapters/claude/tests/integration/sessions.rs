@@ -280,6 +280,168 @@ async fn claude_external_lock_detects_live_external_pid_and_excludes_dead_or_pam
     let _ = managed_child.kill_tree().await;
 }
 
+#[tokio::test]
+async fn claude_list_native_sessions_paginates_refreshes_on_change_and_tracks_live_locks() {
+    let temp = tempfile::tempdir().unwrap();
+    let config_dir = temp.path().join("claude-home");
+    let workspace = temp.path().join("repo");
+    let project_dir = config_dir.join("projects").join("repo");
+    let sessions_dir = config_dir.join("sessions");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+    fs::create_dir_all(&sessions_dir).unwrap();
+
+    for (idx, ts) in [
+        ("sess-a", "2026-04-01T10:00:00Z"),
+        ("sess-b", "2026-04-02T10:00:00Z"),
+        ("sess-c", "2026-04-03T10:00:00Z"),
+    ] {
+        fs::write(
+            project_dir.join(format!("{idx}.jsonl")),
+            serde_json::json!({
+                "type": "user",
+                "uuid": format!("u-{idx}"),
+                "sessionId": idx,
+                "cwd": workspace,
+                "customTitle": format!("Initial {idx}"),
+                "timestamp": ts,
+                "message": { "role": "user", "content": format!("Prompt {idx}") }
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    let adapter = ClaudeAdapter::new(PathBuf::from("nonexistent-bridge.mjs"));
+    let settings = claude_home_settings(&config_dir);
+
+    // Cold page 1 + warm page 2 cursor pagination must return all 3 sessions without duplicates.
+    let page1 = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: Some(workspace.clone()),
+                limit: 2,
+                cursor: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page1.sessions.len(), 2);
+    assert!(page1.next_cursor.is_some());
+
+    let page2 = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: Some(workspace.clone()),
+                limit: 2,
+                cursor: page1.next_cursor.clone(),
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page2.sessions.len(), 1);
+    assert!(page2.next_cursor.is_none());
+
+    // Rewriting one session file with a new title and larger byte length must invalidate its cache entry.
+    fs::write(
+        project_dir.join("sess-a.jsonl"),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "u-sess-a",
+            "sessionId": "sess-a",
+            "cwd": workspace,
+            "customTitle": "Updated Title After Append",
+            "timestamp": "2026-04-04T10:00:00Z",
+            "message": { "role": "user", "content": "Prompt sess-a with additional bytes" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let refreshed = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: Some(workspace.clone()),
+                limit: 10,
+                cursor: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    let updated = refreshed
+        .sessions
+        .iter()
+        .find(|s| s.native_session_id == "sess-a")
+        .expect("updated session should be listed");
+    assert_eq!(
+        updated.title.as_deref(),
+        Some("Updated Title After Append"),
+        "cache must re-parse modified Claude JSONL file"
+    );
+    assert_eq!(updated.external_lock_pid, None);
+
+    // Live external lock PID must be attached dynamically during merge without modifying the JSONL file.
+    if let Ok(node) = process::resolve_executable("node", None, process::native_entry) {
+        let mut external_cmd = process::command(&node);
+        external_cmd
+            .args(["-e", "setInterval(() => {}, 10000);"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut external_child = external_cmd.spawn().unwrap();
+        let external_pid = external_child.id().unwrap();
+        let lock_file = sessions_dir.join(format!("{external_pid}.json"));
+        fs::write(
+            &lock_file,
+            serde_json::json!({ "pid": external_pid, "sessionId": "sess-a" }).to_string(),
+        )
+        .unwrap();
+
+        let locked_page = adapter
+            .list_native_sessions(
+                NativeSessionListRequest {
+                    workspace: Some(workspace.clone()),
+                    limit: 10,
+                    cursor: None,
+                },
+                settings.clone(),
+            )
+            .await
+            .unwrap();
+        let locked = locked_page
+            .sessions
+            .iter()
+            .find(|s| s.native_session_id == "sess-a")
+            .unwrap();
+        assert_eq!(locked.external_lock_pid, Some(external_pid));
+
+        let _ = fs::remove_file(&lock_file);
+        let _ = external_child.kill().await;
+        let _ = external_child.wait().await;
+
+        let unlocked_page = adapter
+            .list_native_sessions(
+                NativeSessionListRequest {
+                    workspace: Some(workspace),
+                    limit: 10,
+                    cursor: None,
+                },
+                settings,
+            )
+            .await
+            .unwrap();
+        let unlocked = unlocked_page
+            .sessions
+            .iter()
+            .find(|s| s.native_session_id == "sess-a")
+            .unwrap();
+        assert_eq!(unlocked.external_lock_pid, None);
+    }
+}
+
 /// Real local Claude CLI probe & read-only native session discovery check.
 #[tokio::test]
 #[ignore = "requires local installed claude CLI"]

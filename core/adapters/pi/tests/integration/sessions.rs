@@ -122,3 +122,158 @@ async fn pi_scans_local_jsonl_sessions_and_extracts_active_tree_main_branch() {
     assert_eq!(history.turns[0].tool_summaries[0].tool_name, "read");
     assert!(!format!("{history:?}").contains("ABANDONED_BRANCH_REPLY"));
 }
+
+#[tokio::test]
+async fn pi_list_native_sessions_paginates_filters_workspaces_and_invalidates_cache_on_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let sessions_dir = temp.path().join("pi-sessions");
+    let workspace_a = temp.path().join("repo-a");
+    let workspace_b = temp.path().join("repo-b");
+    fs::create_dir_all(&sessions_dir).unwrap();
+    fs::create_dir_all(&workspace_a).unwrap();
+    fs::create_dir_all(&workspace_b).unwrap();
+
+    let file_a1 = sessions_dir.join("a1.jsonl");
+    let file_a2 = sessions_dir.join("a2.jsonl");
+    let file_b1 = sessions_dir.join("b1.jsonl");
+    fs::write(
+        &file_a1,
+        serde_json::json!({
+            "type": "session",
+            "cwd": workspace_a,
+            "title": "Workspace A First",
+            "timestamp": "2026-04-01T09:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        &file_a2,
+        serde_json::json!({
+            "type": "session",
+            "cwd": workspace_a,
+            "title": "Workspace A Second",
+            "timestamp": "2026-04-02T09:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        &file_b1,
+        serde_json::json!({
+            "type": "session",
+            "cwd": workspace_b,
+            "title": "Workspace B Only",
+            "timestamp": "2026-04-03T09:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "pi".into(),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![(
+                "PI_SESSION_DIR".into(),
+                sessions_dir.to_string_lossy().into_owned(),
+            )],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let adapter = PiAdapter;
+    let only_a = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: Some(workspace_a.clone()),
+                limit: 10,
+                cursor: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(only_a.sessions.len(), 2);
+
+    // Switching workspace filter on a warm cache must still return workspace_b's session.
+    let only_b = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: Some(workspace_b.clone()),
+                limit: 10,
+                cursor: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(only_b.sessions.len(), 1);
+    assert_eq!(
+        only_b.sessions[0].title.as_deref(),
+        Some("Workspace B Only")
+    );
+
+    // Cursor pagination across all 3 warm sessions.
+    let page1 = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: None,
+                limit: 2,
+                cursor: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page1.sessions.len(), 2);
+    assert!(page1.next_cursor.is_some());
+
+    let page2 = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: None,
+                limit: 2,
+                cursor: page1.next_cursor.clone(),
+            },
+            settings.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page2.sessions.len(), 1);
+    assert!(page2.next_cursor.is_none());
+
+    // Modifying a1.jsonl must invalidate its cache entry and return the refreshed title.
+    fs::write(
+        &file_a1,
+        serde_json::json!({
+            "type": "session",
+            "cwd": workspace_a,
+            "title": "Workspace A First Refreshed Title",
+            "timestamp": "2026-04-04T09:00:00Z"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let refreshed = adapter
+        .list_native_sessions(
+            NativeSessionListRequest {
+                workspace: Some(workspace_a),
+                limit: 10,
+                cursor: None,
+            },
+            settings,
+        )
+        .await
+        .unwrap();
+    assert!(
+        refreshed
+            .sessions
+            .iter()
+            .any(|s| s.title.as_deref() == Some("Workspace A First Refreshed Title")),
+        "cache must re-parse modified Pi JSONL file"
+    );
+}
