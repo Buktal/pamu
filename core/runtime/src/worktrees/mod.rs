@@ -12,6 +12,7 @@ mod removal;
 pub mod removal_gate;
 mod service;
 mod setup_runner;
+mod submodules;
 #[cfg(test)]
 mod tests;
 mod thread_ops;

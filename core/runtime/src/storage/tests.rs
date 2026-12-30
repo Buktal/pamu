@@ -4398,4 +4398,35 @@ fn list_worktree_threads_for_workspace_projects_and_orders_scoped_rows() {
     assert_eq!(rows[1].archived_at, Some(250));
     assert_eq!(rows[1].updated_at, 200);
     assert_eq!(rows[0].worktree_identity_key, rows[1].worktree_identity_key);
+
+    let plan_lines: Vec<String> = store
+        .connection
+        .prepare(
+            "EXPLAIN QUERY PLAN
+             SELECT id, worktree_identity_key, title, archived_at, updated_at
+               FROM threads
+              WHERE workspace_id = ?1
+                AND worktree_identity_key IS NOT NULL
+              ORDER BY updated_at DESC, id DESC",
+        )
+        .unwrap()
+        .query_map(rusqlite::params![stored_ws1.id], |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let plan = plan_lines.join("\n");
+    assert!(
+        plan.contains("idx_threads_workspace_updated"),
+        "expected query plan to use idx_threads_workspace_updated, got:\n{plan}"
+    );
+    assert!(
+        !plan.contains("SCAN"),
+        "expected no full table scan in query plan, got:\n{plan}"
+    );
+    assert!(
+        !plan.contains("TEMP B-TREE"),
+        "expected index order to avoid temp B-tree sort, got:\n{plan}"
+    );
 }

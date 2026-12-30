@@ -7,12 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::{GitError, WorktreeError},
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, map_git_command_error},
+    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, GitRunOptions, map_git_command_error},
     workspace::{GitHeadState, normalize_identity_key, read_git_head_state},
 };
 
@@ -488,6 +489,15 @@ pub(crate) fn probe_dirty_status(
     cli: &GitCli,
     worktree_root: &Path,
 ) -> Result<WorktreeDirtySummary, RuntimeError> {
+    probe_dirty_status_cancellable(cli, worktree_root, None)
+}
+
+/// Probes staged, unstaged, and untracked changes inside `worktree_root`, honoring optional cancellation.
+pub(crate) fn probe_dirty_status_cancellable(
+    cli: &GitCli,
+    worktree_root: &Path,
+    cancel: Option<&CancellationToken>,
+) -> Result<WorktreeDirtySummary, RuntimeError> {
     let dot_git = worktree_root.join(".git");
     let git_dir_str = dot_git.to_string_lossy().into_owned();
     let work_tree_str = worktree_root.to_string_lossy().into_owned();
@@ -495,19 +505,24 @@ pub(crate) fn probe_dirty_status(
         ("GIT_DIR", git_dir_str.as_str()),
         ("GIT_WORK_TREE", work_tree_str.as_str()),
     ];
-    let output = cli.run(
-        worktree_root,
-        &[
-            "-c",
-            "status.showUntrackedFiles=normal",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--ignore-submodules=none",
-        ],
-        &extra_env,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
+    let output = cli.run_with_options_cancellable(
+        GitRunOptions {
+            cwd: worktree_root,
+            args: &[
+                "-c",
+                "status.showUntrackedFiles=normal",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--ignore-submodules=none",
+            ],
+            stdin: None,
+            extra_env: &extra_env,
+            timeout: None,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            truncate_prefix_bytes: None,
+        },
+        cancel,
     )?;
     if !output.succeeded() {
         return Err(map_git_command_error("git status", &output));
@@ -564,51 +579,9 @@ pub(crate) fn parse_porcelain_v1_z_dirty(raw: &[u8]) -> WorktreeDirtySummary {
     }
 }
 
-/// Detects whether a linked worktree contains any initialized submodule (`<admin_dir>/modules`
-/// or, when `.gitmodules` is present, a gitlink `160000` entry with a populated `.git` entry).
-pub(crate) fn detect_initialized_submodules(
-    cli: &GitCli,
-    worktree_root: &Path,
-    admin_dir: &Path,
-) -> bool {
-    if admin_dir.join("modules").exists() {
-        return true;
-    }
-    if !worktree_root.join(".gitmodules").exists() {
-        return false;
-    }
-    let dot_git = worktree_root.join(".git");
-    let git_dir_str = dot_git.to_string_lossy().into_owned();
-    let work_tree_str = worktree_root.to_string_lossy().into_owned();
-    let extra_env = [
-        ("GIT_DIR", git_dir_str.as_str()),
-        ("GIT_WORK_TREE", work_tree_str.as_str()),
-    ];
-    let Ok(output) = cli.run(
-        worktree_root,
-        &["ls-files", "--stage", "-z"],
-        &extra_env,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
-    ) else {
-        return false;
-    };
-    if !output.succeeded() {
-        return false;
-    }
-    for record in output.stdout.split(|&b| b == 0) {
-        if !record.starts_with(b"160000 ") {
-            continue;
-        }
-        if let Some(tab_pos) = record.iter().position(|&b| b == b'\t') {
-            let rel = String::from_utf8_lossy(&record[tab_pos + 1..]);
-            if worktree_root.join(rel.as_ref()).join(".git").exists() {
-                return true;
-            }
-        }
-    }
-    false
-}
+pub(crate) use super::submodules::{
+    detect_initialized_submodules, detect_initialized_submodules_strict,
+};
 
 /// Persists `branch.<branch_name>.pamu-merge-base` inside the shared repository Git config.
 pub(crate) fn set_merge_base_config(

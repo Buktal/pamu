@@ -91,6 +91,7 @@
 | `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                        | `120 s` / `16`                |
 | `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                          | `64` / `16 MiB`               |
 | `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                   | `8,192` 字符                  |
+| `WORKTREE_PROBE_CONCURRENCY`（`worktrees/reconcile.rs`）                             | `4`                           |
 | `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                    | `5 s` / `30 s`                |
 | 检查点超时退避阶梯（`CHECKPOINT_TIMEOUT_BACKOFF_SCHEDULE_MS`）                       | `60 s / 120 s / 300 s`        |
 | `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                        | `64` / `500`                  |
