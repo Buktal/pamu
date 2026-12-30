@@ -5,27 +5,16 @@
  */
 
 import { cn } from "cn";
-import {
-  CaseSensitive,
-  ChevronDown,
-  ChevronUp,
-  CircleX,
-  Regex,
-  Search,
-  X,
-} from "lucide-react";
-import { useEffect, useRef } from "react";
+import { CaseSensitive, CircleX, Regex } from "lucide-react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { FloatingSearchBar } from "@/components/floating-search-bar";
 import {
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
-import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
-import { isImeComposing } from "@/lib/shortcuts";
 
 export interface TerminalSearchBarProps {
   query: string;
@@ -77,42 +66,9 @@ export function TerminalSearchBar({
 }: TerminalSearchBarProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const imeGuardRef = useRef(createImeCompositionGuard());
   const hasQuery = query.length > 0;
   const regexValid = isValidTerminalSearchRegex(query, regex);
   const hasMatches = regexValid && resultCount > 0;
-
-  // Focuses and selects the input whenever the search bar opens or Mod+F is pressed again.
-  useEffect(() => {
-    if (focusNonce <= 0) return;
-    const node = inputRef.current;
-    if (!node) return;
-    node.focus();
-    node.select();
-  }, [focusNonce]);
-
-  // Handles Enter/Shift+Enter stepping and Escape dismissal while yielding cleanly to CJK IME composition.
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
-    if (event.key === "Escape") {
-      if (imeGuardRef.current.isComposingOrRecentlyEnded()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-      return;
-    }
-    if (event.key === "Enter") {
-      if (isSubmitEnterBlocked(event.nativeEvent, imeGuardRef.current)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!hasQuery || !regexValid) return;
-      if (event.shiftKey) {
-        onPrev();
-      } else {
-        onNext();
-      }
-    }
-  };
 
   let statusLabel = "";
   if (hasQuery) {
@@ -129,34 +85,28 @@ export function TerminalSearchBar({
   }
 
   return (
-    <search
-      data-testid="terminal-search-bar"
-      aria-label={t("terminal.searchLabel")}
-      className="flex max-w-full items-center gap-0.5 overflow-hidden rounded-xl border border-border bg-popover px-2 py-1 text-popover-foreground shadow-md focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
+    <FloatingSearchBar
+      query={query}
+      focusNonce={focusNonce}
+      canStep={hasQuery && regexValid}
+      stopEnterPropagation={true}
+      ariaLabel={t("terminal.searchLabel")}
+      placeholder={t("terminal.searchPlaceholder")}
+      prevLabel={t("terminal.searchPrev")}
+      nextLabel={t("terminal.searchNext")}
+      closeLabel={t("terminal.searchClose")}
+      inputRef={inputRef}
+      inputInvalid={hasQuery && !regexValid}
+      testIdPrefix="terminal-search"
+      className="max-w-full overflow-hidden"
+      rowClassName="min-w-0 gap-0.5 px-2 py-1"
+      inputClassName="w-28 min-w-16 flex-1 px-0.5 sm:w-44"
+      onQueryChange={onQueryChange}
+      onCompositionChange={onCompositionChange}
+      onNext={onNext}
+      onPrev={onPrev}
+      onClose={onClose}
     >
-      <Search className="size-3.5 shrink-0 text-subtle-foreground" />
-      <Input
-        ref={inputRef}
-        type="text"
-        data-testid="terminal-search-input"
-        value={query}
-        onCompositionStart={() => {
-          imeGuardRef.current.onCompositionStart();
-          onCompositionChange?.(true);
-        }}
-        onCompositionEnd={(event) => {
-          imeGuardRef.current.onCompositionEnd();
-          onQueryChange(event.currentTarget.value);
-          onCompositionChange?.(false);
-        }}
-        onChange={(event) => onQueryChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder={t("terminal.searchPlaceholder")}
-        aria-label={t("terminal.searchLabel")}
-        aria-invalid={hasQuery && !regexValid}
-        className="h-7 w-28 min-w-16 flex-1 border-0 bg-transparent px-0.5 text-sm text-foreground shadow-none placeholder:text-subtle-foreground focus-visible:ring-0 sm:w-44 dark:bg-transparent"
-      />
-
       {hasQuery && (
         <Button
           type="button"
@@ -244,44 +194,6 @@ export function TerminalSearchBar({
           {statusLabel}
         </span>
       )}
-
-      <Separator orientation="vertical" className="h-4 bg-border-subtle" />
-
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        data-testid="terminal-search-prev"
-        disabled={!hasQuery || !regexValid}
-        aria-label={t("terminal.searchPrev")}
-        onClick={onPrev}
-        className="text-muted-foreground hover:text-foreground"
-      >
-        <ChevronUp />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        data-testid="terminal-search-next"
-        disabled={!hasQuery || !regexValid}
-        aria-label={t("terminal.searchNext")}
-        onClick={onNext}
-        className="text-muted-foreground hover:text-foreground"
-      >
-        <ChevronDown />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        data-testid="terminal-search-close"
-        aria-label={t("terminal.searchClose")}
-        onClick={onClose}
-        className="text-muted-foreground hover:text-foreground"
-      >
-        <X />
-      </Button>
-    </search>
+    </FloatingSearchBar>
   );
 }
