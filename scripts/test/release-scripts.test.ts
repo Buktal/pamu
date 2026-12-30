@@ -360,131 +360,136 @@ describe("workflows and supply-chain security invariants", () => {
   });
 });
 
-describe("verify-release-checks.sh", () => {
-  const PACKAGING_JOBS = [
-    "Package windows-x64",
-    "Package macos (arm64 + x64)",
-    "Package ubuntu-x64",
-    "Smoke Ubuntu (24.04 + 26.04)",
-  ] as const;
+describe.skipIf(process.platform === "win32")(
+  "verify-release-checks.sh",
+  () => {
+    const PACKAGING_JOBS = [
+      "Package windows-x64",
+      "Package macos (arm64 + x64)",
+      "Package ubuntu-x64",
+      "Smoke Ubuntu (24.04 + 26.04)",
+    ] as const;
 
-  const passingCheck = (name: string): FakeCheckRun => ({
-    name,
-    status: "completed",
-    conclusion: "success",
-  });
-
-  test("succeeds when CI Gate and all four checks pass from ci.yml reusable workflow", () => {
-    const res = runVerifyReleaseChecks({
-      checkRuns: [
-        passingCheck("CI Gate"),
-        ...PACKAGING_JOBS.map((name) =>
-          passingCheck(`Desktop packages / ${name}`),
-        ),
-      ],
+    const passingCheck = (name: string): FakeCheckRun => ({
+      name,
+      status: "completed",
+      conclusion: "success",
     });
-    expect(res.exitCode).toBe(0);
-    expect(res.stdout).toContain("all four Desktop packages check runs passed");
-  });
 
-  test("succeeds when CI Gate and all four checks pass from standalone desktop-packages.yml", () => {
-    const res = runVerifyReleaseChecks({
-      checkRuns: [
-        passingCheck("CI Gate"),
-        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
-      ],
+    test("succeeds when CI Gate and all four checks pass from ci.yml reusable workflow", () => {
+      const res = runVerifyReleaseChecks({
+        checkRuns: [
+          passingCheck("CI Gate"),
+          ...PACKAGING_JOBS.map((name) =>
+            passingCheck(`Desktop packages / ${name}`),
+          ),
+        ],
+      });
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toContain(
+        "all four Desktop packages check runs passed",
+      );
     });
-    expect(res.exitCode).toBe(0);
-  });
 
-  test("fails and reports each missing or non-passing packaging check name on stderr", () => {
-    const res = runVerifyReleaseChecks({
-      checkRuns: [
-        passingCheck("CI Gate"),
-        {
-          name: "Desktop packages / Package windows-x64",
-          status: "completed",
-          conclusion: "failure",
+    test("succeeds when CI Gate and all four checks pass from standalone desktop-packages.yml", () => {
+      const res = runVerifyReleaseChecks({
+        checkRuns: [
+          passingCheck("CI Gate"),
+          ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+        ],
+      });
+      expect(res.exitCode).toBe(0);
+    });
+
+    test("fails and reports each missing or non-passing packaging check name on stderr", () => {
+      const res = runVerifyReleaseChecks({
+        checkRuns: [
+          passingCheck("CI Gate"),
+          {
+            name: "Desktop packages / Package windows-x64",
+            status: "completed",
+            conclusion: "failure",
+          },
+          passingCheck("Desktop packages / Package macos (arm64 + x64)"),
+          passingCheck("Desktop packages / Package ubuntu-x64"),
+          {
+            name: "Desktop packages / Smoke Ubuntu (24.04 + 26.04)",
+            status: "in_progress",
+            conclusion: null,
+          },
+        ],
+      });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("Package windows-x64");
+      expect(res.stderr).toContain("Smoke Ubuntu (24.04 + 26.04)");
+      expect(res.stderr).not.toContain("Package macos (arm64 + x64)");
+      expect(res.stderr).not.toContain("Package ubuntu-x64");
+    });
+
+    test("allows workflow_dispatch with draft=true and skip_packaging_gate=true to bypass only packaging checks", () => {
+      const allowed = runVerifyReleaseChecks({
+        env: {
+          EVENT_NAME: "workflow_dispatch",
+          RELEASE_DRAFT: "true",
+          SKIP_PACKAGING_GATE: "true",
         },
-        passingCheck("Desktop packages / Package macos (arm64 + x64)"),
-        passingCheck("Desktop packages / Package ubuntu-x64"),
-        {
-          name: "Desktop packages / Smoke Ubuntu (24.04 + 26.04)",
-          status: "in_progress",
-          conclusion: null,
+        checkRuns: [passingCheck("CI Gate")],
+      });
+      expect(allowed.exitCode).toBe(0);
+      expect(allowed.stderr).toContain("::warning::");
+
+      const missingCiGate = runVerifyReleaseChecks({
+        env: {
+          EVENT_NAME: "workflow_dispatch",
+          RELEASE_DRAFT: "true",
+          SKIP_PACKAGING_GATE: "true",
         },
-      ],
+        checkRuns: [],
+      });
+      expect(missingCiGate.exitCode).toBe(1);
+      expect(missingCiGate.stderr).toContain("CI Gate");
     });
-    expect(res.exitCode).toBe(1);
-    expect(res.stderr).toContain("Package windows-x64");
-    expect(res.stderr).toContain("Smoke Ubuntu (24.04 + 26.04)");
-    expect(res.stderr).not.toContain("Package macos (arm64 + x64)");
-    expect(res.stderr).not.toContain("Package ubuntu-x64");
-  });
 
-  test("allows workflow_dispatch with draft=true and skip_packaging_gate=true to bypass only packaging checks", () => {
-    const allowed = runVerifyReleaseChecks({
-      env: {
-        EVENT_NAME: "workflow_dispatch",
-        RELEASE_DRAFT: "true",
-        SKIP_PACKAGING_GATE: "true",
-      },
-      checkRuns: [passingCheck("CI Gate")],
-    });
-    expect(allowed.exitCode).toBe(0);
-    expect(allowed.stderr).toContain("::warning::");
+    test("rejects skip_packaging_gate=true for non-draft workflow_dispatch and tag pushes", () => {
+      const nonDraft = runVerifyReleaseChecks({
+        env: {
+          EVENT_NAME: "workflow_dispatch",
+          RELEASE_DRAFT: "false",
+          SKIP_PACKAGING_GATE: "true",
+        },
+        checkRuns: [
+          passingCheck("CI Gate"),
+          ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+        ],
+      });
+      expect(nonDraft.exitCode).toBe(1);
+      expect(nonDraft.stderr).toContain("skip_packaging_gate=true");
 
-    const missingCiGate = runVerifyReleaseChecks({
-      env: {
-        EVENT_NAME: "workflow_dispatch",
-        RELEASE_DRAFT: "true",
-        SKIP_PACKAGING_GATE: "true",
-      },
-      checkRuns: [],
+      const tagPush = runVerifyReleaseChecks({
+        env: {
+          EVENT_NAME: "push",
+          RELEASE_DRAFT: "false",
+          SKIP_PACKAGING_GATE: "true",
+        },
+        checkRuns: [
+          passingCheck("CI Gate"),
+          ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+        ],
+      });
+      expect(tagPush.exitCode).toBe(1);
+      expect(tagPush.stderr).toContain("skip_packaging_gate=true");
     });
-    expect(missingCiGate.exitCode).toBe(1);
-    expect(missingCiGate.stderr).toContain("CI Gate");
-  });
 
-  test("rejects skip_packaging_gate=true for non-draft workflow_dispatch and tag pushes", () => {
-    const nonDraft = runVerifyReleaseChecks({
-      env: {
-        EVENT_NAME: "workflow_dispatch",
-        RELEASE_DRAFT: "false",
-        SKIP_PACKAGING_GATE: "true",
-      },
-      checkRuns: [
-        passingCheck("CI Gate"),
-        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
-      ],
+    test("fails fast when release tag already exists", () => {
+      const res = runVerifyReleaseChecks({
+        tagExists: true,
+        checkRuns: [
+          passingCheck("CI Gate"),
+          ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+        ],
+      });
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("already exists");
     });
-    expect(nonDraft.exitCode).toBe(1);
-    expect(nonDraft.stderr).toContain("skip_packaging_gate=true");
-
-    const tagPush = runVerifyReleaseChecks({
-      env: {
-        EVENT_NAME: "push",
-        RELEASE_DRAFT: "false",
-        SKIP_PACKAGING_GATE: "true",
-      },
-      checkRuns: [
-        passingCheck("CI Gate"),
-        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
-      ],
-    });
-    expect(tagPush.exitCode).toBe(1);
-    expect(tagPush.stderr).toContain("skip_packaging_gate=true");
-  });
-
-  test("fails fast when release tag already exists", () => {
-    const res = runVerifyReleaseChecks({
-      tagExists: true,
-      checkRuns: [
-        passingCheck("CI Gate"),
-        ...PACKAGING_JOBS.map((name) => passingCheck(name)),
-      ],
-    });
-    expect(res.exitCode).toBe(1);
-    expect(res.stderr).toContain("already exists");
-  });
-});
+  },
+);
