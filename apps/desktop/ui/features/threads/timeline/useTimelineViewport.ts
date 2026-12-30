@@ -233,7 +233,7 @@ function useTimelineControllerSync(params: {
   frozenHistoryRef: RefObject<HTMLDivElement | null>;
   liveTailRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>;
-  virtualizerRef: React.MutableRefObject<
+  virtualizerRef: RefObject<
     ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>
   >;
   controller: TimelineViewportController;

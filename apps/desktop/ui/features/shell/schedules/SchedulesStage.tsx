@@ -52,7 +52,7 @@ function ScheduleSharedComposerSlot(
     >["enabledInstances"];
     fallbackInstance: ReturnType<typeof useProviderInstances>["activeInstance"];
     hostActionsAvailable: boolean;
-    composerEditorRef: React.MutableRefObject<ComposerEditorHandle | null>;
+    composerEditorRef: React.RefObject<ComposerEditorHandle | null>;
     onOpenProviderSettings: (instanceId: string) => void;
   },
 ) {

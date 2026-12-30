@@ -9,7 +9,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { type MutableRefObject, type RefObject, useCallback } from "react";
+import { type RefObject, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
   type ComposerEditorHandle,
@@ -52,7 +52,7 @@ export interface UseHomeSubmissionParams {
   modelId: string | null;
   reasoningEffort: string | null;
   worktreeSelection: HomeWorktreeSelection;
-  submitGuardRef: MutableRefObject<TurnSubmitGuard>;
+  submitGuardRef: RefObject<TurnSubmitGuard>;
   composerEditorRef: RefObject<ComposerEditorHandle | null>;
   clearSubmittedAttachments: () => void;
   onStartNewWorktreeCreation: (
