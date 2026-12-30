@@ -562,7 +562,7 @@ fn retention_enforces_count_and_size_caps_while_protecting_newest_and_restore_so
     assert_eq!(swept, 1);
     assert!(!orphan.exists());
 
-    assert_eq!(MAX_BACKUP_TOTAL_BYTES, 1024 * 1024 * 1024);
+    assert_eq!(MAX_BACKUP_TOTAL_BYTES, 2 * 1024 * 1024 * 1024);
 }
 
 #[test]

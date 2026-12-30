@@ -4,7 +4,11 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{host_contracts::CommandFailureCode, model::Thread};
+use crate::{
+    host_contracts::CommandFailureCode,
+    model::Thread,
+    terminal::{TerminalSessionInfo, TerminalStatus},
+};
 
 /// Prefix written to Git's `--lock --reason` during managed worktree creation so interrupted
 /// checkouts are deterministically classified as `crash_leftover` after an abnormal host exit.
@@ -124,6 +128,55 @@ pub struct WorktreeSetupHookInfo {
     pub auto_run_enabled: bool,
 }
 
+/// Machine-readable diagnostic reason explaining why `.pamu/worktree-setup.json` was rejected.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeSetupDiagnosticCode {
+    SymlinkRejected,
+    ConfigTooLarge,
+    ReadFailed,
+    InvalidJson,
+    EmptyCommand,
+    CommandTooLong,
+    InvalidControlChars,
+}
+
+/// Structured diagnostic surfaced when `.pamu/worktree-setup.json` exists but cannot be executed.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSetupDiagnostic {
+    pub code: WorktreeSetupDiagnosticCode,
+    pub message: String,
+}
+
+/// Unified bootstrap report returned directly whenever a managed worktree is created or rebuilt.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeBootstrapSummary {
+    #[serde(default)]
+    pub copied_include_files: Vec<String>,
+    #[serde(default)]
+    pub skipped_include_files_count: usize,
+    #[serde(default)]
+    pub truncated_by_file_limit: bool,
+    #[serde(default)]
+    pub truncated_by_byte_limit: bool,
+    #[serde(default)]
+    pub setup_hook: Option<WorktreeSetupHookInfo>,
+    #[serde(default)]
+    pub setup_diagnostic: Option<WorktreeSetupDiagnostic>,
+}
+
+/// Reason a local branch was kept when `delete_merged_branch` was requested during worktree removal.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeBranchRetentionReason {
+    CheckedOutElsewhere,
+    TargetRefUnavailable,
+    UnmergedCommits,
+    DeleteFailed,
+}
+
 /// Outcome returned after a managed worktree has been created, configured, and unlocked.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -131,9 +184,49 @@ pub struct CreateManagedWorktreeResult {
     pub operation_id: Uuid,
     pub worktree: ManagedWorktreeInfo,
     #[serde(default)]
-    pub copied_include_files: Vec<String>,
+    pub bootstrap: WorktreeBootstrapSummary,
+}
+
+/// Outcome returned by `agent_create_thread`, attaching worktree bootstrap details when created.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateThreadResult {
+    pub thread: Thread,
     #[serde(default)]
-    pub setup_hook: Option<WorktreeSetupHookInfo>,
+    pub worktree_bootstrap: Option<WorktreeBootstrapSummary>,
+}
+
+/// Request payload launching the discovered `.pamu/worktree-setup.json` script inside a Setup PTY.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartWorktreeSetupRequest {
+    pub workspace_id: Uuid,
+    pub worktree_path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub cols: Option<u16>,
+    #[serde(default)]
+    pub rows: Option<u16>,
+}
+
+/// Response returned immediately after spawning a dedicated Setup PTY session.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSetupStartResult {
+    pub terminal: TerminalSessionInfo,
+    pub command: String,
+}
+
+/// Authoritative exit outcome returned when waiting on a Setup PTY session to settle.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSetupWaitResult {
+    pub terminal_id: Uuid,
+    pub status: TerminalStatus,
+    pub exit_code: Option<i32>,
+    pub exit_signal: Option<String>,
+    pub cancelled: bool,
 }
 
 /// Lifecycle phase of one in-memory managed worktree creation operation.
@@ -158,9 +251,7 @@ pub struct WorktreeCreationRecord {
     pub worktree_path: Option<String>,
     pub execution_path: Option<String>,
     #[serde(default)]
-    pub copied_include_files: Vec<String>,
-    #[serde(default)]
-    pub setup_hook: Option<WorktreeSetupHookInfo>,
+    pub bootstrap: Option<WorktreeBootstrapSummary>,
     pub output: String,
     pub failure_code: Option<CommandFailureCode>,
     pub error_detail: Option<String>,
@@ -228,6 +319,8 @@ pub struct RemoveManagedWorktreeResult {
     pub branch_preserved: Option<String>,
     #[serde(default)]
     pub deleted_branch: Option<String>,
+    #[serde(default)]
+    pub branch_retention_reason: Option<WorktreeBranchRetentionReason>,
     pub failure_code: Option<CommandFailureCode>,
     #[serde(default)]
     pub error_message: Option<String>,
@@ -252,6 +345,7 @@ pub struct PruneManagedWorktreesResult {
 pub struct RebuildThreadWorktreeResult {
     pub thread: Thread,
     pub worktree: ManagedWorktreeInfo,
+    pub bootstrap: WorktreeBootstrapSummary,
 }
 
 /// Exclusive managed worktree summary attached to `ThreadDeletePreview` when the target thread

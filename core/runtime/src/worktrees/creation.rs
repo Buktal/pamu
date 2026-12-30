@@ -37,8 +37,9 @@ use super::{
     removal::remove_entry_no_follow,
     types::{
         ActiveWorktreeCreationSummary, MAX_RETAINED_WORKTREE_CREATIONS,
-        PAMU_CREATE_LOCK_REASON_PREFIX, WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeCreationPhase,
-        WorktreeCreationProgressEvent, WorktreeCreationRecord, WorktreeSetupHookInfo,
+        PAMU_CREATE_LOCK_REASON_PREFIX, WORKTREE_CREATION_OUTPUT_MAX_BYTES,
+        WorktreeBootstrapSummary, WorktreeCreationPhase, WorktreeCreationProgressEvent,
+        WorktreeCreationRecord,
     },
 };
 
@@ -76,16 +77,20 @@ impl ActiveCreationRegistry {
         }
     }
 
-    /// Registers a new active `Creating` operation, broadcasts its initial event, and returns its cancel token.
-    pub(crate) fn start(
+    /// Registers a new active `Creating` operation linked to an optional parent cancellation token.
+    pub(crate) fn start_with_parent(
         &self,
         operation_id: Uuid,
         workspace_id: Uuid,
         start_ref: Option<String>,
         branch_name: Option<String>,
+        parent_cancel: Option<&CancellationToken>,
     ) -> CancellationToken {
         let now_ms = now_epoch_millis();
-        let cancel = CancellationToken::new();
+        let cancel = match parent_cancel {
+            Some(parent) => parent.child_token(),
+            None => CancellationToken::new(),
+        };
         let record = WorktreeCreationRecord {
             operation_id,
             workspace_id,
@@ -94,8 +99,7 @@ impl ActiveCreationRegistry {
             branch_name,
             worktree_path: None,
             execution_path: None,
-            copied_include_files: Vec::new(),
-            setup_hook: None,
+            bootstrap: None,
             output: String::new(),
             failure_code: None,
             error_detail: None,
@@ -166,22 +170,15 @@ impl ActiveCreationRegistry {
             .send(WorktreeCreationProgressEvent { record: snapshot });
     }
 
-    /// Transitions an active creation record into `Completed`, attaching copied `.worktreeinclude`
-    /// paths and any discovered `.pamu/worktree-setup.json` hook with SHA-256 trust status.
-    pub(crate) fn finish_completed(
-        &self,
-        operation_id: Uuid,
-        copied_include_files: Vec<String>,
-        setup_hook: Option<WorktreeSetupHookInfo>,
-    ) {
+    /// Transitions an active creation record into `Completed`, attaching its `WorktreeBootstrapSummary`.
+    pub(crate) fn finish_completed(&self, operation_id: Uuid, bootstrap: WorktreeBootstrapSummary) {
         let snapshot = {
             let mut guard = self.entries.lock().expect("lock poisoned");
             let Some(entry) = guard.get_mut(&operation_id) else {
                 return;
             };
             entry.record.phase = WorktreeCreationPhase::Completed;
-            entry.record.copied_include_files = copied_include_files;
-            entry.record.setup_hook = setup_hook;
+            entry.record.bootstrap = Some(bootstrap);
             entry.record.failure_code = None;
             entry.record.error_detail = None;
             entry.record.updated_at = now_epoch_millis();
@@ -494,7 +491,7 @@ pub(crate) fn rollback_failed_creation(
     if let Some(branch) = created_branch {
         delete_branch_for_rollback_if_unused(
             cli,
-            &source.source_root,
+            &source.checkout_root,
             &source.git_common_dir,
             branch,
         );

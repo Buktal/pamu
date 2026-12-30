@@ -1026,8 +1026,10 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
                 transport: HydratedExternalMcpTransport::Stdio {
                     command: "node".into(),
                     args: vec![],
-                    cwd: None,
-                    env: vec![("MCP_TOK".into(), self.secret.clone())],
+                    env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                        "MCP_TOK",
+                        self.secret.clone(),
+                    )],
                 },
                 secret_values: vec![self.secret.clone()],
             })
@@ -1079,7 +1081,6 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
             transport: ExternalMcpTransportConfig::Stdio {
                 command: "node".into(),
                 args: vec![],
-                cwd: None,
                 env: vec![],
             },
         },

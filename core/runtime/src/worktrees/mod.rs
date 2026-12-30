@@ -4,12 +4,14 @@
 //! explicit branch rebuild recovery, and exclusive-worktree thread deletion coordination.
 
 mod bootstrap;
+mod branch_merge_proof;
 mod creation;
 mod git_ops;
 mod reconcile;
 mod removal;
 pub mod removal_gate;
 mod service;
+mod setup_runner;
 #[cfg(test)]
 mod tests;
 mod thread_ops;
@@ -19,19 +21,25 @@ use std::time::Duration;
 
 use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 
+pub use self::bootstrap::{
+    MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
+};
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
 pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
 pub use self::types::{
     ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
-    DeleteThreadOptions, ExclusiveWorktreeDeletePreview, MAX_RETAINED_WORKTREE_CREATIONS,
-    ManagedWorktreeHealth, ManagedWorktreeInfo, ManagedWorktreeListResult,
-    ManagedWorktreeThreadRef, PAMU_CREATE_LOCK_REASON_PREFIX, PruneManagedWorktreesResult,
-    RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
-    RemoveManagedWorktreeStatus, ThreadWorktreeStrategy, WORKTREE_CREATION_OUTPUT_MAX_BYTES,
-    WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord,
-    WorktreeDirtySummary, WorktreeRemovalBlocker, WorktreeRemovalBlockerKind,
-    WorktreeSetupHookInfo, WorktreeStartHead, WorktreeStartRefsResult,
+    CreateThreadResult, DeleteThreadOptions, ExclusiveWorktreeDeletePreview,
+    MAX_RETAINED_WORKTREE_CREATIONS, ManagedWorktreeHealth, ManagedWorktreeInfo,
+    ManagedWorktreeListResult, ManagedWorktreeThreadRef, PAMU_CREATE_LOCK_REASON_PREFIX,
+    PruneManagedWorktreesResult, RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest,
+    RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, StartWorktreeSetupRequest,
+    ThreadWorktreeStrategy, WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeBootstrapSummary,
+    WorktreeBranchRetentionReason, WorktreeCreationPhase, WorktreeCreationProgressEvent,
+    WorktreeCreationRecord, WorktreeDirtySummary, WorktreeRemovalBlocker,
+    WorktreeRemovalBlockerKind, WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode,
+    WorktreeSetupHookInfo, WorktreeSetupStartResult, WorktreeSetupWaitResult, WorktreeStartHead,
+    WorktreeStartRefsResult,
 };
 
 /// Configurable timeout policy injected when opening `ManagedWorktreeService`.

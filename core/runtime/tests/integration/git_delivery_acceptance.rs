@@ -666,6 +666,7 @@ fn make_snapshot(
         state,
         is_draft: state == PullRequestState::Draft,
         head_branch: head_branch.into(),
+        head_owner: None,
         base_branch: base_branch.into(),
         author_login: Some("buktal".into()),
         review_decision: PullRequestReviewDecision::Approved,
@@ -875,6 +876,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             workspace_id: ws.id,
             worktree_path: None,
             thread_id: Some(thread_a.id),
+            target_remote: None,
         })
         .await
         .unwrap();
@@ -891,6 +893,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             workspace_id: ws.id,
             worktree_path: None,
             thread_id: Some(thread_a.id),
+            target_remote: None,
             base_branch: "release/v2".into(),
             title: "feat: implement delivered helper".into(),
             body: "End-to-end delivery body".into(),
@@ -1124,6 +1127,7 @@ async fn failure_classification_redaction_and_continuation_matrix() {
             workspace_id: ws.id,
             worktree_path: None,
             thread_id: None,
+            target_remote: None,
             base_branch: "main".into(),
             title: "feat: race matrix PR".into(),
             body: String::new(),
@@ -1148,6 +1152,7 @@ async fn failure_classification_redaction_and_continuation_matrix() {
             workspace_id: ws.id,
             worktree_path: None,
             thread_id: None,
+            target_remote: None,
             base_branch: "main".into(),
             title: "feat: race matrix PR".into(),
             body: String::new(),
@@ -1169,6 +1174,7 @@ async fn failure_classification_redaction_and_continuation_matrix() {
             workspace_id: ws.id,
             worktree_path: None,
             thread_id: None,
+            target_remote: None,
             base_branch: "main".into(),
             title: "Duplicate attempt".into(),
             body: String::new(),
@@ -2152,6 +2158,7 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: Some(thread.id),
+                target_remote: None,
                 base_branch: "main".into(),
                 title: format!("PR {i} without cap"),
                 body: String::new(),
@@ -2223,7 +2230,8 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
             side_chat_parent_thread_id: None,
         })
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let thread_b = services
         .worktrees
         .create_thread(CreateThread {
@@ -2243,7 +2251,8 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
             side_chat_parent_thread_id: None,
         })
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
 
     let wt_a_path = thread_a.worktree_path.expect("wt A path");
     let wt_b_path = thread_b.worktree_path.expect("wt B path");

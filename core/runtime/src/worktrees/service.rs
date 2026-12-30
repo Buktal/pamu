@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use tokio::sync::{OwnedMutexGuard, broadcast};
+use tokio::sync::{OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, broadcast};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ use crate::{
     git::{
         GitBinaryPolicy,
         cli::{GitCli, run_git_blocking},
-        locks::WeakKeyedLocks,
+        locks::GitLockCoordinator,
     },
     model::{ExitBlockerSource, RuntimeExitSummary},
     workspace::{normalize_identity_key, verify_linked_git_worktree},
@@ -26,7 +26,7 @@ use crate::{
 
 use super::{
     WorktreePolicy,
-    bootstrap::{copy_worktree_included_files, discover_worktree_setup_hook},
+    bootstrap::{RawWorktreeBootstrap, collect_raw_worktree_bootstrap},
     creation::{
         ActiveCreationRegistry, WorktreeAddSpec, allocate_bucket_dir, ensure_active_managed_root,
         rollback_failed_creation, run_cancellable_worktree_add,
@@ -38,8 +38,8 @@ use super::{
     removal_gate::WorktreeRemovalGate,
     types::{
         CreateManagedWorktreeRequest, CreateManagedWorktreeResult, ManagedWorktreeHealth,
-        ManagedWorktreeInfo, WorktreeCreationPhase, WorktreeCreationProgressEvent,
-        WorktreeCreationRecord, WorktreeSetupHookInfo,
+        ManagedWorktreeInfo, WorktreeBootstrapSummary, WorktreeCreationPhase,
+        WorktreeCreationProgressEvent, WorktreeCreationRecord, WorktreeSetupHookInfo,
     },
 };
 
@@ -79,7 +79,7 @@ pub(crate) struct ManagedWorktreeInner {
     pub(super) watcher_control: Arc<dyn ExecutionRootWatcherControl>,
     pub(super) creations: Arc<ActiveCreationRegistry>,
     pub(super) progress_tx: broadcast::Sender<WorktreeCreationProgressEvent>,
-    pub(super) common_dir_locks: WeakKeyedLocks,
+    pub(crate) git_locks: Arc<GitLockCoordinator>,
 }
 
 /// Host-independent sibling service coordinating Pamu-managed Git worktrees.
@@ -131,6 +131,7 @@ impl ManagedWorktreeService {
         Self::with_shared_dependencies(
             policy,
             Arc::new(GitCli::new(git_binary)),
+            Arc::new(GitLockCoordinator::default()),
             runtime,
             terminals,
             removal_gate,
@@ -138,10 +139,11 @@ impl ManagedWorktreeService {
         )
     }
 
-    /// Creates a `ManagedWorktreeService` wired with a shared `Arc<GitCli>` and sibling watcher control.
+    /// Creates a `ManagedWorktreeService` wired with shared `GitCli`, `GitLockCoordinator`, and watcher control.
     pub(crate) fn with_shared_dependencies(
         policy: WorktreePolicy,
         cli: Arc<GitCli>,
+        git_locks: Arc<GitLockCoordinator>,
         runtime: AgentRuntime,
         terminals: TerminalManager,
         removal_gate: Arc<WorktreeRemovalGate>,
@@ -159,7 +161,7 @@ impl ManagedWorktreeService {
                 watcher_control,
                 creations,
                 progress_tx,
-                common_dir_locks: WeakKeyedLocks::default(),
+                git_locks,
             }),
         }
     }
@@ -210,6 +212,16 @@ impl ManagedWorktreeService {
         &self,
         request: CreateManagedWorktreeRequest,
     ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
+        self.create_cancellable(request, None).await
+    }
+
+    /// Creates one managed worktree whose cancellation token inherits from `parent_cancel`,
+    /// avoiding registration races between callers (such as scheduled runs) and teardown.
+    pub(crate) async fn create_cancellable(
+        &self,
+        request: CreateManagedWorktreeRequest,
+        parent_cancel: Option<&CancellationToken>,
+    ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
         self.inner.runtime.ensure_not_shutting_down().await?;
         let workspace_path = self
             .inner
@@ -228,11 +240,12 @@ impl ManagedWorktreeService {
             .preflight_creation(&source, request.start_ref, request.branch_name)
             .await?;
         let operation_id = request.operation_id.unwrap_or_else(Uuid::new_v4);
-        let cancel_handle = self.inner.creations.start(
+        let cancel_handle = self.inner.creations.start_with_parent(
             operation_id,
             request.workspace_id,
             Some(merge_base.clone()),
             Some(branch_name.clone()),
+            parent_cancel,
         );
 
         let ctx = AdmittedCreationContext {
@@ -256,13 +269,16 @@ impl ManagedWorktreeService {
         start_ref: Option<String>,
         custom_branch: Option<String>,
     ) -> Result<(String, String, String), RuntimeError> {
+        // Hold shared common-dir read lock so concurrent `git config` writes cannot replace
+        // `.git/config` underneath read-only ref probing on Windows NTFS.
+        let _common_read = self.read_common_dir(&source.git_common_dir_key).await;
         let cli = Arc::clone(&self.inner.cli);
         let source = source.clone();
         self.run_blocking("worktree preflight failed", move || {
             let (commit, base) =
                 resolve_start_commit_and_merge_base(&cli, &source, start_ref.as_deref())?;
             let branch =
-                choose_worktree_branch_name(&cli, &source.source_root, custom_branch.as_deref())?;
+                choose_worktree_branch_name(&cli, &source.checkout_root, custom_branch.as_deref())?;
             Ok((commit, base, branch))
         })
         .await
@@ -272,27 +288,17 @@ impl ManagedWorktreeService {
     fn settle_creation_outcome(
         &self,
         operation_id: Uuid,
-        outcome: Result<
-            (
-                ManagedWorktreeInfo,
-                Vec<String>,
-                Option<WorktreeSetupHookInfo>,
-            ),
-            RuntimeError,
-        >,
+        outcome: Result<(ManagedWorktreeInfo, WorktreeBootstrapSummary), RuntimeError>,
     ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
         match outcome {
-            Ok((worktree, copied_include_files, setup_hook)) => {
-                self.inner.creations.finish_completed(
-                    operation_id,
-                    copied_include_files.clone(),
-                    setup_hook.clone(),
-                );
+            Ok((worktree, bootstrap)) => {
+                self.inner
+                    .creations
+                    .finish_completed(operation_id, bootstrap.clone());
                 Ok(CreateManagedWorktreeResult {
                     operation_id,
                     worktree,
-                    copied_include_files,
-                    setup_hook,
+                    bootstrap,
                 })
             }
             Err(err) => {
@@ -313,20 +319,12 @@ impl ManagedWorktreeService {
         }
     }
 
-    /// Executes an admitted creation operation: allocates bucket, runs cancellable `git worktree add`
-    /// with `--lock --reason pamu-create-<opId>`, persists `pamu-merge-base`, unlocks, copies `.worktreeinclude`
-    /// local files, discovers optional setup hook command, and rolls back cleanly on error.
+    /// Executes an admitted creation: allocates paths, runs `add` + config under shared read and
+    /// branch locks, drops both locks, then runs `.worktreeinclude` copy and dirty probing.
     async fn execute_admitted_creation(
         &self,
         ctx: AdmittedCreationContext<'_>,
-    ) -> Result<
-        (
-            ManagedWorktreeInfo,
-            Vec<String>,
-            Option<WorktreeSetupHookInfo>,
-        ),
-        RuntimeError,
-    > {
+    ) -> Result<(ManagedWorktreeInfo, WorktreeBootstrapSummary), RuntimeError> {
         let (bucket_dir, bucket, worktree_path, execution_path) = self
             .allocate_creation_paths(ctx.active_root, ctx.source)
             .await?;
@@ -337,62 +335,26 @@ impl ManagedWorktreeService {
             execution_path.to_string_lossy().into_owned(),
         );
 
-        let _common_guard = self.lock_common_dir(&ctx.source.git_common_dir_key).await;
+        let verified = self
+            .add_configure_and_verify_worktree(&ctx, &bucket_dir, &worktree_path)
+            .await?;
 
-        // Re-check branch existence under the repo lock so rollback never deletes a pre-existing branch.
-        let cli_check = Arc::clone(&self.inner.cli);
-        let common_dir_check = ctx.source.git_common_dir.clone();
-        let branch_check = ctx.branch_name.to_string();
-        if self
-            .run_blocking("worktree branch precheck failed", move || {
-                super::git_ops::local_branch_exists(&cli_check, &common_dir_check, &branch_check)
-            })
-            .await?
+        let (dirty, bootstrap) = match self
+            .bootstrap_and_probe_worktree(ctx.workspace_id, ctx.source, &verified)
+            .await
         {
-            self.rollback_creation_blocking(ctx.source, &bucket_dir, &worktree_path, None)
+            Ok(data) => data,
+            Err(err) => {
+                self.rollback_with_write_lock(
+                    ctx.source,
+                    &bucket_dir,
+                    &worktree_path,
+                    Some(ctx.branch_name),
+                )
                 .await;
-            return Err(RuntimeError::Worktree(
-                crate::error::WorktreeError::BranchAlreadyExists,
-            ));
-        }
-
-        let add_result = run_cancellable_worktree_add(WorktreeAddSpec {
-            cli: &self.inner.cli,
-            source: ctx.source,
-            operation_id: ctx.operation_id,
-            branch_name: ctx.branch_name,
-            worktree_path: &worktree_path,
-            start_commit: ctx.start_commit,
-            timeout: self.inner.policy.create_timeout,
-            cancel: ctx.cancel,
-            registry: &self.inner.creations,
-        })
-        .await;
-        if let Err(err) = add_result {
-            self.rollback_creation_blocking(
-                ctx.source,
-                &bucket_dir,
-                &worktree_path,
-                Some(ctx.branch_name),
-            )
-            .await;
-            return Err(err);
-        }
-
-        let (verified, dirty, copied_include_files, setup_hook) =
-            match self.finalize_created_worktree(&ctx, &worktree_path).await {
-                Ok(data) => data,
-                Err(err) => {
-                    self.rollback_creation_blocking(
-                        ctx.source,
-                        &bucket_dir,
-                        &worktree_path,
-                        Some(ctx.branch_name),
-                    )
-                    .await;
-                    return Err(err);
-                }
-            };
+                return Err(err);
+            }
+        };
 
         let path_str = verified.worktree_toplevel.to_string_lossy().into_owned();
         let exec_str = verified.execution_path.to_string_lossy().into_owned();
@@ -420,9 +382,100 @@ impl ManagedWorktreeService {
                 active_operation_id: None,
                 terminal_count: 0,
             },
-            copied_include_files,
-            setup_hook,
+            bootstrap,
         ))
+    }
+
+    /// Runs branch precheck and `git worktree add` under shared `read_common_dir` + `lock_branch`,
+    /// then drops both locks and acquires short exclusive `write_common_dir` only for config/unlock/verify.
+    async fn add_configure_and_verify_worktree(
+        &self,
+        ctx: &AdmittedCreationContext<'_>,
+        bucket_dir: &Path,
+        worktree_path: &Path,
+    ) -> Result<crate::workspace::VerifiedLinkedWorktree, RuntimeError> {
+        let common_read = self.read_common_dir(&ctx.source.git_common_dir_key).await;
+        let worktree_add_guard = self
+            .inner
+            .git_locks
+            .lock_worktree_add(&ctx.source.git_common_dir_key)
+            .await;
+        let branch_guard = self
+            .lock_branch(&ctx.source.git_common_dir_key, ctx.branch_name)
+            .await;
+
+        let cli_check = Arc::clone(&self.inner.cli);
+        let common_dir_check = ctx.source.git_common_dir.clone();
+        let branch_check = ctx.branch_name.to_string();
+        let branch_exists = match self
+            .run_blocking("worktree branch precheck failed", move || {
+                super::git_ops::local_branch_exists(&cli_check, &common_dir_check, &branch_check)
+            })
+            .await
+        {
+            Ok(exists) => exists,
+            Err(err) => {
+                drop(branch_guard);
+                drop(worktree_add_guard);
+                drop(common_read);
+                self.rollback_with_write_lock(ctx.source, bucket_dir, worktree_path, None)
+                    .await;
+                return Err(err);
+            }
+        };
+        if branch_exists {
+            drop(branch_guard);
+            drop(worktree_add_guard);
+            drop(common_read);
+            self.rollback_with_write_lock(ctx.source, bucket_dir, worktree_path, None)
+                .await;
+            return Err(RuntimeError::Worktree(
+                crate::error::WorktreeError::BranchAlreadyExists,
+            ));
+        }
+
+        let add_result = run_cancellable_worktree_add(WorktreeAddSpec {
+            cli: &self.inner.cli,
+            source: ctx.source,
+            operation_id: ctx.operation_id,
+            branch_name: ctx.branch_name,
+            worktree_path,
+            start_commit: ctx.start_commit,
+            timeout: self.inner.policy.create_timeout,
+            cancel: ctx.cancel,
+            registry: &self.inner.creations,
+        })
+        .await;
+        drop(branch_guard);
+        drop(worktree_add_guard);
+        drop(common_read);
+
+        if let Err(err) = add_result {
+            self.rollback_with_write_lock(
+                ctx.source,
+                bucket_dir,
+                worktree_path,
+                Some(ctx.branch_name),
+            )
+            .await;
+            return Err(err);
+        }
+
+        // Acquire exclusive common-dir lock briefly for shared `.git/config` writes and unlock.
+        let _write_guard = self.write_common_dir(&ctx.source.git_common_dir_key).await;
+        match self.configure_and_verify_worktree(ctx, worktree_path).await {
+            Ok(verified) => Ok(verified),
+            Err(err) => {
+                self.rollback_creation_blocking(
+                    ctx.source,
+                    bucket_dir,
+                    worktree_path,
+                    Some(ctx.branch_name),
+                )
+                .await;
+                Err(err)
+            }
+        }
     }
 
     /// Reserves a fresh `<active_root>/<8-hex>/<repoName>` bucket directory and computes its execution path.
@@ -447,48 +500,74 @@ impl ManagedWorktreeService {
         .await
     }
 
-    /// Persists `pamu-merge-base`, clears the creation crash-lock, verifies ownership,
-    /// copies `.worktreeinclude` ignored files, discovers optional setup hook with the workspace
-    /// `auto_run_worktree_setup` preference, and probes dirty state.
-    async fn finalize_created_worktree(
+    /// Persists `pamu-merge-base`, clears the creation crash-lock, and verifies linked-worktree ownership.
+    async fn configure_and_verify_worktree(
         &self,
         ctx: &AdmittedCreationContext<'_>,
         worktree_path: &Path,
-    ) -> Result<
-        (
-            crate::workspace::VerifiedLinkedWorktree,
-            super::types::WorktreeDirtySummary,
-            Vec<String>,
-            Option<WorktreeSetupHookInfo>,
-        ),
-        RuntimeError,
-    > {
+    ) -> Result<crate::workspace::VerifiedLinkedWorktree, RuntimeError> {
         let cli = Arc::clone(&self.inner.cli);
         let common_dir = ctx.source.git_common_dir.clone();
-        let source_root = ctx.source.source_root.clone();
         let wt_path = worktree_path.to_path_buf();
         let ws_path = ctx.workspace_path.to_path_buf();
         let branch = ctx.branch_name.to_string();
         let base = ctx.merge_base.to_string();
-        let (verified, dirty, copied_include_files, discovered_hook) = self
-            .run_blocking("worktree finalize creation failed", move || {
-                set_merge_base_config(&cli, &common_dir, &branch, &base)?;
-                unlock_worktree_best_effort(&cli, &common_dir, &wt_path);
-                let verified = verify_linked_git_worktree(&ws_path, &wt_path)
-                    .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
-                let copied_include_files =
-                    copy_worktree_included_files(&source_root, &verified.worktree_toplevel);
-                let discovered_hook = discover_worktree_setup_hook(&verified.worktree_toplevel);
-                let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel)?;
-                Ok((verified, dirty, copied_include_files, discovered_hook))
+        self.run_blocking("worktree configure creation failed", move || {
+            set_merge_base_config(&cli, &common_dir, &branch, &base)?;
+            unlock_worktree_best_effort(&cli, &common_dir, &wt_path);
+            verify_linked_git_worktree(&ws_path, &wt_path)
+                .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))
+        })
+        .await
+    }
+
+    /// Runs `.worktreeinclude` copy and setup hook discovery lock-free, then probes dirty status
+    /// under shared `read_common_dir` so concurrent `git config` writes cannot race on Windows NTFS.
+    async fn bootstrap_and_probe_worktree(
+        &self,
+        workspace_id: Uuid,
+        source: &SourceRepo,
+        verified: &crate::workspace::VerifiedLinkedWorktree,
+    ) -> Result<(super::types::WorktreeDirtySummary, WorktreeBootstrapSummary), RuntimeError> {
+        let source_root = source.checkout_root.clone();
+        let wt_for_bootstrap = verified.worktree_toplevel.clone();
+        let raw_bootstrap = self
+            .run_blocking("worktree bootstrap failed", move || {
+                Ok(collect_raw_worktree_bootstrap(
+                    &source_root,
+                    &wt_for_bootstrap,
+                ))
             })
             .await?;
-        let setup_hook = match discovered_hook {
+
+        let dirty = {
+            let _common_read = self.read_common_dir(&source.git_common_dir_key).await;
+            let cli = Arc::clone(&self.inner.cli);
+            let wt_for_dirty = verified.worktree_toplevel.clone();
+            self.run_blocking("worktree dirty probe failed", move || {
+                probe_dirty_status(&cli, &wt_for_dirty)
+            })
+            .await?
+        };
+
+        let bootstrap = self
+            .finalize_bootstrap_summary(workspace_id, raw_bootstrap)
+            .await;
+        Ok((dirty, bootstrap))
+    }
+
+    /// Hydrates a `RawWorktreeBootstrap` with the workspace's `auto_run_worktree_setup` preference.
+    pub(super) async fn finalize_bootstrap_summary(
+        &self,
+        workspace_id: Uuid,
+        raw: RawWorktreeBootstrap,
+    ) -> WorktreeBootstrapSummary {
+        let setup_hook = match raw.setup_hook {
             Some(hook) => {
                 let auto_run_enabled = self
                     .inner
                     .runtime
-                    .workspace_auto_run_worktree_setup(ctx.workspace_id)
+                    .workspace_auto_run_worktree_setup(workspace_id)
                     .await;
                 Some(WorktreeSetupHookInfo {
                     command: hook.command,
@@ -497,7 +576,14 @@ impl ManagedWorktreeService {
             }
             None => None,
         };
-        Ok((verified, dirty, copied_include_files, setup_hook))
+        WorktreeBootstrapSummary {
+            copied_include_files: raw.include.copied_files,
+            skipped_include_files_count: raw.include.skipped_count,
+            truncated_by_file_limit: raw.include.truncated_by_file_limit,
+            truncated_by_byte_limit: raw.include.truncated_by_byte_limit,
+            setup_hook,
+            setup_diagnostic: raw.setup_diagnostic,
+        }
     }
 
     /// Resolves `SourceRepo` metadata for `workspace_path` on Tokio's blocking pool.
@@ -511,6 +597,20 @@ impl ManagedWorktreeService {
             resolve_source_repo(&cli, &ws_path)
         })
         .await
+    }
+
+    /// Acquires exclusive `write_common_dir` before executing creation rollback (callers must have
+    /// already dropped any `read_common_dir` guard to prevent self-deadlock).
+    pub(super) async fn rollback_with_write_lock(
+        &self,
+        source: &SourceRepo,
+        bucket_dir: &Path,
+        worktree_path: &Path,
+        created_branch: Option<&str>,
+    ) {
+        let _write_guard = self.write_common_dir(&source.git_common_dir_key).await;
+        self.rollback_creation_blocking(source, bucket_dir, worktree_path, created_branch)
+            .await;
     }
 
     /// Runs `rollback_failed_creation` on Tokio's blocking pool (swallowing join errors during cleanup).
@@ -532,12 +632,37 @@ impl ManagedWorktreeService {
         .await;
     }
 
-    /// Acquires the per-`git_common_dir` async mutex serializing shared Git metadata operations
-    /// (`worktree add/remove/prune`, shared branch config) without blocking other worktrees' file/turn ops.
-    pub(super) async fn lock_common_dir(&self, git_common_dir_key: &str) -> OwnedMutexGuard<()> {
+    /// Acquires a shared read guard on `git_common_dir_key` for parallel checkouts across branches.
+    pub(super) async fn read_common_dir(
+        &self,
+        git_common_dir_key: &str,
+    ) -> OwnedRwLockReadGuard<()> {
         self.inner
-            .common_dir_locks
-            .lock_owned(git_common_dir_key)
+            .git_locks
+            .read_common_dir(git_common_dir_key)
+            .await
+    }
+
+    /// Acquires an exclusive write guard on `git_common_dir_key` for prune, remove, and rollback.
+    pub(super) async fn write_common_dir(
+        &self,
+        git_common_dir_key: &str,
+    ) -> OwnedRwLockWriteGuard<()> {
+        self.inner
+            .git_locks
+            .write_common_dir(git_common_dir_key)
+            .await
+    }
+
+    /// Acquires a branch-tier guard for `(git_common_dir_key, branch)` following `common_dir -> branch`.
+    pub(super) async fn lock_branch(
+        &self,
+        git_common_dir_key: &str,
+        branch: &str,
+    ) -> OwnedMutexGuard<()> {
+        self.inner
+            .git_locks
+            .lock_branch(git_common_dir_key, branch)
             .await
     }
 

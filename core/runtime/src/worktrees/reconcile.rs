@@ -145,7 +145,7 @@ impl ManagedWorktreeService {
         source: &SourceRepo,
     ) -> Result<(Vec<PorcelainWorktree>, HashMap<String, String>), RuntimeError> {
         let cli = Arc::clone(&self.inner.cli);
-        let source_root = source.source_root.clone();
+        let source_root = source.checkout_root.clone();
         let common_dir = source.git_common_dir.clone();
         self.run_blocking("worktree list porcelain failed", move || {
             let entries = list_porcelain_worktrees(&cli, &source_root)?;

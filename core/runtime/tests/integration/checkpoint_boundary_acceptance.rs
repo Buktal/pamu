@@ -1301,7 +1301,8 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let wt_thread_b = services
         .worktrees
         .create_thread(make_auto_edit_thread(
@@ -1313,7 +1314,8 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
             }),
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
 
     let wt_a_path = wt_thread_a.worktree_path.clone().unwrap();
     let wt_b_path = wt_thread_b.worktree_path.clone().unwrap();

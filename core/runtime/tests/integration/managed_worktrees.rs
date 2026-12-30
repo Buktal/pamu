@@ -286,7 +286,8 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let thread_b = services
         .worktrees
         .create_thread(make_thread_input(
@@ -299,7 +300,8 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
 
     let wt_a = thread_a.worktree_path.clone().expect("wt A");
     let wt_b = thread_b.worktree_path.clone().expect("wt B");
@@ -360,7 +362,8 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     assert_eq!(thread_a2.worktree_path.as_deref(), Some(wt_a.as_path()));
 
     let turn_a_hold = Uuid::new_v4();
@@ -926,7 +929,8 @@ async fn anomaly_discovery_previous_roots_and_branch_sync() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let wt_old_path = thread.worktree_path.clone().unwrap();
     assert!(wt_old_path.starts_with(dunce::canonicalize(&old_root).unwrap()));
 
@@ -1090,7 +1094,8 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let ws_id = thread1.workspace_id.unwrap();
     let wt_path = thread1.worktree_path.clone().unwrap();
     let wt_str = wt_path.to_string_lossy().into_owned();
@@ -1106,7 +1111,8 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
 
     // 1. Active turns + pending interaction block removal even with `force: true`.
     adapter.set_open_interaction(true);
@@ -1169,7 +1175,8 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let term_wt_path = term_thread.worktree_path.clone().unwrap();
     let term_wt_str = term_wt_path.to_string_lossy().into_owned();
     let term = services
@@ -1368,7 +1375,8 @@ async fn exclusive_worktree_thread_delete_preview_and_coupled_removal() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let clean_wt_path = sole_clean.worktree_path.clone().unwrap();
 
     let clean_preview = services
@@ -1414,7 +1422,8 @@ async fn exclusive_worktree_thread_delete_preview_and_coupled_removal() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let shared_wt_path = shared_a.worktree_path.clone().unwrap();
     let shared_b = services
         .worktrees
@@ -1426,7 +1435,8 @@ async fn exclusive_worktree_thread_delete_preview_and_coupled_removal() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     services.runtime.archive_thread(shared_b.id).await.unwrap();
 
     let shared_preview = services
@@ -1750,10 +1760,11 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         .await
         .unwrap();
     assert_eq!(
-        created_merged.copied_include_files,
+        created_merged.bootstrap.copied_include_files,
         vec![".env".to_string(), "config/local.json".to_string()]
     );
     let first_hook = created_merged
+        .bootstrap
         .setup_hook
         .as_ref()
         .expect("setup hook must be discovered");
@@ -1777,7 +1788,7 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         })
         .await
         .unwrap();
-    let auto_hook = created_auto.setup_hook.as_ref().unwrap();
+    let auto_hook = created_auto.bootstrap.setup_hook.as_ref().unwrap();
     assert!(auto_hook.auto_run_enabled);
 
     // Mutate `.pamu/worktree-setup.json` and verify `auto_run_enabled` stays true without digest revocation.
@@ -1798,7 +1809,7 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         })
         .await
         .unwrap();
-    let updated_hook = created_updated.setup_hook.as_ref().unwrap();
+    let updated_hook = created_updated.bootstrap.setup_hook.as_ref().unwrap();
     assert_eq!(updated_hook.command, "bun install --force");
     assert!(updated_hook.auto_run_enabled);
     let merged_wt_path = std::path::PathBuf::from(&created_merged.worktree.path);
@@ -1901,7 +1912,8 @@ async fn delete_thread_reports_kept_and_failed_worktree_removal() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let dirty_wt_path = dirty_thread.worktree_path.clone().unwrap();
     fs::write(dirty_wt_path.join("uncommitted.txt"), "keep on disk\n").unwrap();
 
@@ -1947,7 +1959,8 @@ async fn delete_thread_reports_kept_and_failed_worktree_removal() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let broken_wt_path = broken_thread.worktree_path.clone().unwrap();
     fs::write(broken_wt_path.join(".git"), "corrupted pointer").unwrap();
 
@@ -2018,7 +2031,8 @@ async fn delete_thread_reports_locked_worktree_removal() {
             PermissionMode::AutoEdit,
         ))
         .await
-        .unwrap();
+        .unwrap()
+        .thread;
     let locked_wt_path = locked_thread.worktree_path.clone().unwrap();
     run_git(
         &repo,
@@ -2072,7 +2086,8 @@ async fn delete_thread_reports_locked_worktree_removal() {
                 PermissionMode::AutoEdit,
             ))
             .await
-            .unwrap();
+            .unwrap()
+            .thread;
         let held_wt_path = held_thread.worktree_path.clone().unwrap();
         let held_file = held_wt_path.join("held.bin");
         fs::write(&held_file, "locked handle").unwrap();
@@ -2112,6 +2127,405 @@ async fn delete_thread_reports_locked_worktree_removal() {
                 .is_some_and(|m| !m.is_empty())
         );
     }
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `ManagedWorktreeService` supports bare-repo linked worktree workspaces, submodule
+/// workspaces, and parallel creation across distinct branches under shared `GitLockCoordinator`.
+#[tokio::test]
+async fn worktrees_support_bare_linked_submodule_and_parallel_creation() {
+    let dir = tempfile::tempdir().unwrap();
+    let wt_root = dir.path().join("managed-wt");
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
+    .unwrap();
+
+    // 1. Bare repository with a linked worktree registered as the workspace.
+    let seed = dir.path().join("seed-repo");
+    init_git_repo(&seed);
+    let bare = dir.path().join("origin.git");
+    run_git(
+        dir.path(),
+        &[
+            "clone",
+            "--bare",
+            seed.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    let bare_ws_dir = dir.path().join("bare-ws");
+    run_git(
+        &bare,
+        &["worktree", "add", bare_ws_dir.to_str().unwrap(), "main"],
+    );
+    let bare_ws = services
+        .runtime
+        .register_workspace(bare_ws_dir.clone())
+        .await
+        .unwrap();
+    let bare_refs = services
+        .worktrees
+        .list_start_refs(bare_ws.id)
+        .await
+        .unwrap();
+    assert!(bare_refs.is_git_repo);
+    assert_eq!(
+        bare_refs.head.as_ref().and_then(|h| h.branch.as_deref()),
+        Some("main")
+    );
+    let (wt_a, wt_b) = tokio::join!(
+        services.worktrees.create(CreateManagedWorktreeRequest {
+            workspace_id: bare_ws.id,
+            operation_id: None,
+            start_ref: Some("main".into()),
+            branch_name: Some("feat/bare-a".into()),
+        }),
+        services.worktrees.create(CreateManagedWorktreeRequest {
+            workspace_id: bare_ws.id,
+            operation_id: None,
+            start_ref: Some("main".into()),
+            branch_name: Some("feat/bare-b".into()),
+        })
+    );
+    let wt_a = wt_a.expect("parallel bare worktree A must succeed");
+    let wt_b = wt_b.expect("parallel bare worktree B must succeed");
+    assert_eq!(wt_a.worktree.repo_name, "origin");
+    let bare_listed = services.worktrees.list(bare_ws.id).await.unwrap();
+    assert_eq!(bare_listed.worktrees.len(), 2);
+    for wt in [wt_a.worktree.path, wt_b.worktree.path] {
+        let rm = services
+            .worktrees
+            .remove(RemoveManagedWorktreeRequest {
+                workspace_id: bare_ws.id,
+                worktree_path: wt,
+                force: false,
+                delete_merged_branch: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(rm.status, RemoveManagedWorktreeStatus::Removed);
+    }
+
+    // 2. Repository submodule workspace (`.git` is a file pointing into parent `.git/modules/`).
+    let sub_origin = dir.path().join("sub-origin");
+    init_git_repo(&sub_origin);
+    let super_repo = dir.path().join("super-repo");
+    init_git_repo(&super_repo);
+    run_git(
+        &super_repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_origin.to_str().unwrap(),
+            "libs/submod",
+        ],
+    );
+    run_git(&super_repo, &["commit", "-m", "add submodule"]);
+    let sub_ws_dir = super_repo.join("libs").join("submod");
+    let sub_ws = services
+        .runtime
+        .register_workspace(sub_ws_dir)
+        .await
+        .unwrap();
+    let sub_created = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: sub_ws.id,
+            operation_id: None,
+            start_ref: Some("HEAD".into()),
+            branch_name: Some("feat/sub-wt".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(sub_created.worktree.repo_name, "submod");
+    let sub_listed = services.worktrees.list(sub_ws.id).await.unwrap();
+    assert_eq!(sub_listed.worktrees.len(), 1);
+    let sub_rm = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: sub_ws.id,
+            worktree_path: sub_created.worktree.path,
+            force: false,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(sub_rm.status, RemoveManagedWorktreeStatus::Removed);
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `create_thread(NewWorktree)` and `rebuild_thread_worktree` both return populated
+/// `WorktreeBootstrapSummary`, and `start_setup`/`wait_setup` execute multiline scripts via a
+/// dedicated Setup PTY returning authoritative OS exit codes, supporting cancel, and rejecting missing hooks.
+#[tokio::test]
+async fn worktree_bootstrap_summary_and_setup_pty_runner_lifecycle() {
+    use pamu_agent_runtime::worktrees::StartWorktreeSetupRequest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+    fs::write(repo.join(".gitignore"), ".env.local\n").unwrap();
+    fs::write(repo.join(".worktreeinclude"), ".env.local\n").unwrap();
+    fs::write(repo.join(".env.local"), "MODE=dev\n").unwrap();
+    run_git(&repo, &["add", ".gitignore", ".worktreeinclude"]);
+    run_git(&repo, &["commit", "-m", "add include spec"]);
+
+    let wt_root = dir.path().join("managed-wt");
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
+    .unwrap();
+
+    // 1. Thread created without `.pamu/worktree-setup.json` returns bootstrap include summary and rejects `start_setup`.
+    let created = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/setup-runner".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap();
+    let ws_id = created.thread.workspace_id.unwrap();
+    let wt_path = created
+        .thread
+        .worktree_path
+        .clone()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let create_bootstrap = created
+        .worktree_bootstrap
+        .expect("new_worktree create_thread must return WorktreeBootstrapSummary");
+    assert_eq!(
+        create_bootstrap.copied_include_files,
+        vec![".env.local".to_string()]
+    );
+    assert!(create_bootstrap.setup_hook.is_none());
+
+    let missing_err = services
+        .worktrees
+        .start_setup(
+            StartWorktreeSetupRequest {
+                workspace_id: ws_id,
+                worktree_path: wt_path.clone(),
+                label: None,
+                cols: Some(80),
+                rows: Some(24),
+            },
+            Some(test_shell()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        missing_err.code(),
+        CommandFailureCode::WorktreeSetupUnavailable
+    );
+
+    // 2. Remove & rebuild the worktree after committing a multiline setup script -> rebuild returns bootstrap.
+    let ok_script = if cfg!(windows) {
+        "echo line-one\necho line-two\nexit /b 0"
+    } else {
+        "echo line-one\necho line-two\nexit 0"
+    };
+    fs::create_dir_all(repo.join(".pamu")).unwrap();
+    fs::write(
+        repo.join(".pamu").join("worktree-setup.json"),
+        serde_json::json!({ "setupCommand": ok_script }).to_string(),
+    )
+    .unwrap();
+    services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws_id,
+            worktree_path: wt_path,
+            force: false,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    let rebuilt = services
+        .worktrees
+        .rebuild_thread_worktree(created.thread.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        rebuilt.bootstrap.copied_include_files,
+        vec![".env.local".to_string()]
+    );
+    let rebuilt_wt = rebuilt.worktree.path.clone();
+    let rebuilt_wt_dir = std::path::PathBuf::from(&rebuilt_wt);
+
+    // Write the multiline setup script into the rebuilt worktree so `start_setup` re-discovers it.
+    fs::create_dir_all(rebuilt_wt_dir.join(".pamu")).unwrap();
+    let setup_file = rebuilt_wt_dir.join(".pamu").join("worktree-setup.json");
+    fs::write(
+        &setup_file,
+        serde_json::json!({ "setupCommand": ok_script }).to_string(),
+    )
+    .unwrap();
+
+    // 3. Successful multiline script returns exit code 0 and streams real output into scrollback.
+    let started_ok = services
+        .worktrees
+        .start_setup(
+            StartWorktreeSetupRequest {
+                workspace_id: ws_id,
+                worktree_path: rebuilt_wt.clone(),
+                label: Some("Setup OK".into()),
+                cols: Some(80),
+                rows: Some(24),
+            },
+            Some(test_shell()),
+        )
+        .await
+        .unwrap();
+    let sub_ok = services
+        .terminals
+        .attach(started_ok.terminal.terminal_id)
+        .unwrap();
+    let waited_ok = services
+        .worktrees
+        .wait_setup(started_ok.terminal.terminal_id)
+        .await
+        .unwrap();
+    assert_eq!(waited_ok.exit_code, Some(0));
+    assert!(!waited_ok.cancelled);
+    let snap_ok = services
+        .terminals
+        .attach(started_ok.terminal.terminal_id)
+        .unwrap()
+        .snapshot
+        .clone();
+    let combined = format!("{}{}", sub_ok.snapshot.scrollback, snap_ok.scrollback);
+    assert!(
+        combined.contains("line-one") && combined.contains("line-two"),
+        "setup PTY scrollback should contain multiline output, got: {combined:?}"
+    );
+
+    // 4. Failing script returns exact non-zero exit code (7).
+    let fail_script = if cfg!(windows) {
+        "echo failing\nexit /b 7"
+    } else {
+        "echo failing\nexit 7"
+    };
+    fs::write(
+        &setup_file,
+        serde_json::json!({ "setupCommand": fail_script }).to_string(),
+    )
+    .unwrap();
+    let started_fail = services
+        .worktrees
+        .start_setup(
+            StartWorktreeSetupRequest {
+                workspace_id: ws_id,
+                worktree_path: rebuilt_wt.clone(),
+                label: None,
+                cols: Some(80),
+                rows: Some(24),
+            },
+            Some(test_shell()),
+        )
+        .await
+        .unwrap();
+    let waited_fail = services
+        .worktrees
+        .wait_setup(started_fail.terminal.terminal_id)
+        .await
+        .unwrap();
+    assert_eq!(waited_fail.exit_code, Some(7));
+    assert!(!waited_fail.cancelled);
+
+    // 5. On Windows, verify PowerShell `-File` propagates failing native command `$LASTEXITCODE`.
+    #[cfg(windows)]
+    {
+        fs::write(
+            &setup_file,
+            serde_json::json!({ "setupCommand": "cmd.exe /c exit 7" }).to_string(),
+        )
+        .unwrap();
+        let started_ps = services
+            .worktrees
+            .start_setup(
+                StartWorktreeSetupRequest {
+                    workspace_id: ws_id,
+                    worktree_path: rebuilt_wt.clone(),
+                    label: Some("PS Fail".into()),
+                    cols: Some(80),
+                    rows: Some(24),
+                },
+                Some("powershell.exe".into()),
+            )
+            .await
+            .unwrap();
+        let waited_ps = services
+            .worktrees
+            .wait_setup(started_ps.terminal.terminal_id)
+            .await
+            .unwrap();
+        assert_eq!(waited_ps.exit_code, Some(7));
+        assert!(!waited_ps.cancelled);
+    }
+
+    // 6. Cancelling a long-running setup script wakes `wait_setup` with `cancelled == true`.
+    let slow_script = if cfg!(windows) {
+        "ping -n 30 127.0.0.1 > nul"
+    } else {
+        "sleep 30"
+    };
+    fs::write(
+        &setup_file,
+        serde_json::json!({ "setupCommand": slow_script }).to_string(),
+    )
+    .unwrap();
+    let started_slow = services
+        .worktrees
+        .start_setup(
+            StartWorktreeSetupRequest {
+                workspace_id: ws_id,
+                worktree_path: rebuilt_wt,
+                label: Some("Slow Setup".into()),
+                cols: Some(80),
+                rows: Some(24),
+            },
+            Some(test_shell()),
+        )
+        .await
+        .unwrap();
+    let wait_task = {
+        let wt_svc = services.worktrees.clone();
+        let term_id = started_slow.terminal.terminal_id;
+        tokio::spawn(async move { wt_svc.wait_setup(term_id).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let _ = services
+        .terminals
+        .stop(started_slow.terminal.terminal_id)
+        .await
+        .unwrap();
+    let waited_cancel = tokio::time::timeout(Duration::from_secs(5), wait_task)
+        .await
+        .expect("wait_setup must wake on stop")
+        .unwrap()
+        .unwrap();
+    assert!(waited_cancel.cancelled);
 
     services.runtime.shutdown().await;
 }

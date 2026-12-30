@@ -360,7 +360,7 @@ fn worktreeinclude_skips_git_metadata_and_symlink_or_junction_targets() {
     fs::create_dir_all(src.join("linked_dir")).unwrap();
     fs::write(src.join("linked_dir").join("pwn.env"), "PWN=1\n").unwrap();
 
-    let copied = super::bootstrap::copy_worktree_included_files(&src, &dst);
+    let copied = super::bootstrap::copy_worktree_included_files_summary(&src, &dst).copied_files;
     assert!(copied.contains(&".env.local".to_string()));
     assert!(dst.join(".env.local").is_file());
     assert!(!dst.join("nested").join(".git").join("config").exists());
@@ -420,15 +420,43 @@ fn try_delete_merged_branch_requires_merge_into_base_not_upstream_only() {
     let git_common_dir = repo.join(".git");
 
     assert!(
-        !super::removal::try_delete_merged_branch(&cli, &git_common_dir, "main"),
+        matches!(
+            super::branch_merge_proof::try_delete_merged_branch(
+                &cli,
+                &repo,
+                &git_common_dir,
+                "main"
+            ),
+            super::branch_merge_proof::BranchMergeProofOutcome::Retained(
+                super::types::WorktreeBranchRetentionReason::CheckedOutElsewhere
+            )
+        ),
         "must not delete checked-out HEAD"
     );
     assert!(
-        !super::removal::try_delete_merged_branch(&cli, &git_common_dir, "feat/unmerged"),
+        matches!(
+            super::branch_merge_proof::try_delete_merged_branch(
+                &cli,
+                &repo,
+                &git_common_dir,
+                "feat/unmerged"
+            ),
+            super::branch_merge_proof::BranchMergeProofOutcome::Retained(
+                super::types::WorktreeBranchRetentionReason::UnmergedCommits
+            )
+        ),
         "must not delete branch unmerged into main even when pushed to upstream"
     );
     assert!(
-        super::removal::try_delete_merged_branch(&cli, &git_common_dir, "feat/merged"),
+        matches!(
+            super::branch_merge_proof::try_delete_merged_branch(
+                &cli,
+                &repo,
+                &git_common_dir,
+                "feat/merged"
+            ),
+            super::branch_merge_proof::BranchMergeProofOutcome::Deleted(ref name) if name == "feat/merged"
+        ),
         "must delete branch whose tip is an ancestor of base ref"
     );
 }
@@ -483,7 +511,7 @@ fn worktreeinclude_expands_trailing_slash_rules_and_skips_over_budget_files() {
     big.set_len(super::bootstrap::MAX_WORKTREE_INCLUDE_BYTES + 1)
         .unwrap();
 
-    let copied = super::bootstrap::copy_worktree_included_files(&src, &dst);
+    let copied = super::bootstrap::copy_worktree_included_files_summary(&src, &dst).copied_files;
     assert!(copied.contains(&"secrets/dev.env".to_string()));
     assert!(!copied.contains(&"big.bin".to_string()));
     assert!(dst.join("secrets").join("dev.env").is_file());
@@ -535,7 +563,7 @@ async fn shared_git_cli_repo_write_lock_gate_and_pre_removal_watcher_stop() {
         .build_services()
         .unwrap();
 
-    // 1. Single shared `Arc<GitCli>` across GitService, ManagedWorktreeService, and CheckpointService.
+    // 1. Single shared `Arc<GitCli>` and `Arc<GitLockCoordinator>` across sibling services.
     assert!(Arc::ptr_eq(
         &services.git.inner.cli,
         &services.worktrees.inner.cli
@@ -543,6 +571,10 @@ async fn shared_git_cli_repo_write_lock_gate_and_pre_removal_watcher_stop() {
     assert!(Arc::ptr_eq(
         &services.git.inner.cli,
         &services.checkpoints.inner.cli
+    ));
+    assert!(Arc::ptr_eq(
+        &services.git.inner.locks,
+        &services.worktrees.inner.git_locks
     ));
 
     let ws = services
@@ -672,5 +704,370 @@ async fn finish_stream_tasks_aborts_hung_pipe_readers_within_drain_timeout() {
     assert!(
         collected.contains("partial worktree output"),
         "expected captured prefix before hang, got: {collected:?}"
+    );
+}
+
+/// Counts loose object files under `<git_dir>/objects` (excluding `info`/`pack`) to verify isolation.
+fn collect_loose_object_files(git_dir: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let mut files = std::collections::BTreeSet::new();
+    let objects = git_dir.join("objects");
+    let Ok(entries) = fs::read_dir(objects) else {
+        return files;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.len() != 2 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        if let Ok(sub) = fs::read_dir(entry.path()) {
+            for obj in sub.flatten() {
+                files.insert(format!("{name}/{}", obj.file_name().to_string_lossy()));
+            }
+        }
+    }
+    files
+}
+
+/// Verifies 3-stage pure-Git merged-branch proof: cherry-picked equivalence, squash-merge
+/// equivalence with zero `.git/objects` pollution, unmerged retention, and checked-out-elsewhere retention.
+#[test]
+fn branch_merge_proof_handles_cherry_squash_isolation_and_checked_out_elsewhere() {
+    use std::process::Command;
+
+    use super::{
+        branch_merge_proof::{BranchMergeProofOutcome, try_delete_merged_branch},
+        types::WorktreeBranchRetentionReason,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let linked = tmp.path().join("linked-wt");
+    fs::create_dir_all(&repo).unwrap();
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("git must run");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    git(&repo, &["add", "base.txt"]);
+    git(&repo, &["commit", "-m", "init"]);
+
+    // 1. Cherry-picked branch (Stage 2: `git cherry`).
+    git(&repo, &["checkout", "-b", "feat/cherry"]);
+    fs::write(repo.join("cherry.txt"), "cherry\n").unwrap();
+    git(&repo, &["add", "cherry.txt"]);
+    git(&repo, &["commit", "-m", "cherry commit"]);
+    let cherry_sha = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "main"]);
+    git(&repo, &["cherry-pick", &cherry_sha]);
+
+    // 2. Squash-merged branch with multiple commits + unrelated commit on `main` (Stage 3: `merge-tree`).
+    git(&repo, &["checkout", "-b", "feat/squash"]);
+    fs::write(repo.join("s1.txt"), "one\n").unwrap();
+    git(&repo, &["add", "s1.txt"]);
+    git(&repo, &["commit", "-m", "s1"]);
+    fs::write(repo.join("s2.txt"), "two\n").unwrap();
+    git(&repo, &["add", "s2.txt"]);
+    git(&repo, &["commit", "-m", "s2"]);
+    git(&repo, &["checkout", "main"]);
+    git(&repo, &["merge", "--squash", "feat/squash"]);
+    git(&repo, &["commit", "-m", "squash feat"]);
+    fs::write(repo.join("after.txt"), "later\n").unwrap();
+    git(&repo, &["add", "after.txt"]);
+    git(&repo, &["commit", "-m", "later on main"]);
+
+    // 3. Unmerged branch.
+    git(&repo, &["checkout", "-b", "feat/unmerged"]);
+    fs::write(repo.join("wip.txt"), "wip\n").unwrap();
+    git(&repo, &["add", "wip.txt"]);
+    git(&repo, &["commit", "-m", "wip"]);
+    git(&repo, &["checkout", "main"]);
+
+    // 4. Branch checked out in another linked worktree.
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/in-use",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+
+    let cli = crate::git::cli::GitCli::new(crate::GitBinaryPolicy::default());
+    let common_dir = repo.join(".git");
+
+    assert!(matches!(
+        try_delete_merged_branch(&cli, &repo, &common_dir, "feat/cherry"),
+        BranchMergeProofOutcome::Deleted(ref name) if name == "feat/cherry"
+    ));
+
+    let objects_before = collect_loose_object_files(&common_dir);
+    assert!(matches!(
+        try_delete_merged_branch(&cli, &repo, &common_dir, "feat/squash"),
+        BranchMergeProofOutcome::Deleted(ref name) if name == "feat/squash"
+    ));
+    let objects_after = collect_loose_object_files(&common_dir);
+    assert_eq!(
+        objects_before, objects_after,
+        "isolated merge-tree proof must not write objects into <git_common_dir>/objects"
+    );
+
+    assert!(matches!(
+        try_delete_merged_branch(&cli, &repo, &common_dir, "feat/unmerged"),
+        BranchMergeProofOutcome::Retained(WorktreeBranchRetentionReason::UnmergedCommits)
+    ));
+    assert!(matches!(
+        try_delete_merged_branch(&cli, &repo, &common_dir, "feat/in-use"),
+        BranchMergeProofOutcome::Retained(WorktreeBranchRetentionReason::CheckedOutElsewhere)
+    ));
+}
+
+/// Verifies `.worktreeinclude` reports exact skip counts and file-limit / byte-limit truncation flags.
+#[test]
+fn worktreeinclude_reports_file_and_byte_truncation_and_skipped_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let src_files = dir.path().join("src-files");
+    let dst_files = dir.path().join("dst-files");
+    fs::create_dir_all(&src_files).unwrap();
+    fs::create_dir_all(&dst_files).unwrap();
+    fs::write(src_files.join(".worktreeinclude"), "*.env\n").unwrap();
+    let total_files = super::bootstrap::MAX_WORKTREE_INCLUDE_FILES + 2;
+    for idx in 0..total_files {
+        fs::write(src_files.join(format!("f{idx:03}.env")), "K=1\n").unwrap();
+    }
+    let file_report =
+        super::bootstrap::copy_worktree_included_files_summary(&src_files, &dst_files);
+    assert_eq!(
+        file_report.copied_files.len(),
+        super::bootstrap::MAX_WORKTREE_INCLUDE_FILES
+    );
+    assert!(file_report.truncated_by_file_limit);
+    assert!(!file_report.truncated_by_byte_limit);
+    assert!(file_report.skipped_count >= 1);
+
+    let src_bytes = dir.path().join("src-bytes");
+    let dst_bytes = dir.path().join("dst-bytes");
+    fs::create_dir_all(&src_bytes).unwrap();
+    fs::create_dir_all(&dst_bytes).unwrap();
+    fs::write(src_bytes.join(".worktreeinclude"), "*.bin\n").unwrap();
+    let big = fs::File::create(src_bytes.join("oversized.bin")).unwrap();
+    big.set_len(super::bootstrap::MAX_WORKTREE_INCLUDE_BYTES + 1)
+        .unwrap();
+    let byte_report =
+        super::bootstrap::copy_worktree_included_files_summary(&src_bytes, &dst_bytes);
+    assert!(byte_report.copied_files.is_empty());
+    assert!(byte_report.truncated_by_byte_limit);
+    assert!(!byte_report.truncated_by_file_limit);
+    assert_eq!(byte_report.skipped_count, 1);
+}
+
+/// Verifies `.pamu/worktree-setup.json` surfaces structured diagnostics for every invalid case
+/// and normalizes multiline commands cleanly.
+#[test]
+fn discover_worktree_setup_hook_reports_structured_diagnostics_and_allows_multiline() {
+    use super::{
+        bootstrap::{MAX_WORKTREE_SETUP_COMMAND_CHARS, discover_worktree_setup_hook_detailed},
+        types::WorktreeSetupDiagnosticCode,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("wt");
+    let pamu = root.join(".pamu");
+    fs::create_dir_all(&pamu).unwrap();
+    let config = pamu.join("worktree-setup.json");
+
+    // Missing file -> (None, None).
+    assert_eq!(discover_worktree_setup_hook_detailed(&root), (None, None));
+
+    // InvalidJson
+    fs::write(&config, "{not json").unwrap();
+    assert_eq!(
+        discover_worktree_setup_hook_detailed(&root)
+            .1
+            .map(|d| d.code),
+        Some(WorktreeSetupDiagnosticCode::InvalidJson)
+    );
+
+    // EmptyCommand
+    fs::write(&config, r#"{"setupCommand":"   \n\t  "}"#).unwrap();
+    assert_eq!(
+        discover_worktree_setup_hook_detailed(&root)
+            .1
+            .map(|d| d.code),
+        Some(WorktreeSetupDiagnosticCode::EmptyCommand)
+    );
+
+    // CommandTooLong
+    let long = "x".repeat(MAX_WORKTREE_SETUP_COMMAND_CHARS + 1);
+    fs::write(
+        &config,
+        serde_json::json!({ "setupCommand": long }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        discover_worktree_setup_hook_detailed(&root)
+            .1
+            .map(|d| d.code),
+        Some(WorktreeSetupDiagnosticCode::CommandTooLong)
+    );
+
+    // Command at exact cap accepted
+    let at_cap_cmd = "x".repeat(MAX_WORKTREE_SETUP_COMMAND_CHARS);
+    fs::write(
+        &config,
+        serde_json::json!({ "setupCommand": at_cap_cmd }).to_string(),
+    )
+    .unwrap();
+    let (cap_hook, cap_diag) = discover_worktree_setup_hook_detailed(&root);
+    assert!(cap_diag.is_none());
+    assert_eq!(
+        cap_hook.expect("at-cap command must succeed").command.len(),
+        MAX_WORKTREE_SETUP_COMMAND_CHARS
+    );
+
+    // ConfigTooLarge (at cap 16 KiB accepted, over cap 16 KiB + 1 rejected)
+    let prefix = r#"{"setupCommand":"ok","pad":""#;
+    let suffix = r#""}"#;
+    let max_bytes = 16 * 1024;
+    let pad_at_cap = "p".repeat(max_bytes - prefix.len() - suffix.len());
+    fs::write(&config, format!("{prefix}{pad_at_cap}{suffix}")).unwrap();
+    let (cfg_ok, cfg_ok_diag) = discover_worktree_setup_hook_detailed(&root);
+    assert!(cfg_ok_diag.is_none());
+    assert_eq!(cfg_ok.expect("at-cap config must succeed").command, "ok");
+
+    fs::write(&config, format!("{prefix}{pad_at_cap}x{suffix}")).unwrap();
+    assert_eq!(
+        discover_worktree_setup_hook_detailed(&root)
+            .1
+            .map(|d| d.code),
+        Some(WorktreeSetupDiagnosticCode::ConfigTooLarge)
+    );
+
+    // InvalidControlChars (BEL \x07)
+    fs::write(
+        &config,
+        serde_json::json!({ "setupCommand": "echo hi\u{0007}" }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        discover_worktree_setup_hook_detailed(&root)
+            .1
+            .map(|d| d.code),
+        Some(WorktreeSetupDiagnosticCode::InvalidControlChars)
+    );
+
+    // Multiline script normalized from CRLF to LF and accepted.
+    fs::write(
+        &config,
+        serde_json::json!({ "setupCommand": "echo line1\r\n\techo line2\r\n" }).to_string(),
+    )
+    .unwrap();
+    let (hook, diag) = discover_worktree_setup_hook_detailed(&root);
+    assert!(diag.is_none());
+    assert_eq!(
+        hook.expect("multiline setup command must be accepted")
+            .command,
+        "echo line1\n\techo line2"
+    );
+
+    // SymlinkRejected
+    let ext = dir.path().join("outside.json");
+    fs::write(&ext, r#"{"setupCommand":"echo ok"}"#).unwrap();
+    fs::remove_file(&config).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&ext, &config).unwrap();
+    #[cfg(windows)]
+    {
+        let _ = std::os::windows::fs::symlink_file(&ext, &config);
+    }
+    if fs::symlink_metadata(&config).is_ok() {
+        assert_eq!(
+            discover_worktree_setup_hook_detailed(&root)
+                .1
+                .map(|d| d.code),
+            Some(WorktreeSetupDiagnosticCode::SymlinkRejected)
+        );
+    }
+}
+
+/// Verifies `write_temp_setup_script` emits shell-specific launch commands, Unix `0600` mode,
+/// PowerShell exit-code trailer, and deletes temp scripts when dropped.
+#[test]
+fn write_temp_setup_script_builds_shell_specific_launch_and_cleans_up() {
+    use super::setup_runner::write_temp_setup_script;
+
+    let ps = write_temp_setup_script("pwsh.exe", "Write-Output ok").unwrap();
+    let ps_path = ps.temp_script.as_ref().unwrap().to_path_buf();
+    assert!(ps_path.extension().and_then(|e| e.to_str()) == Some("ps1"));
+    assert!(ps.args.contains(&"-File".to_string()));
+    let ps_body = fs::read_to_string(&ps_path).unwrap();
+    assert!(ps_body.contains("$LASTEXITCODE"));
+    drop(ps);
+    assert!(!ps_path.exists());
+
+    let cmd = write_temp_setup_script("cmd.exe", "echo hi\necho bye").unwrap();
+    let cmd_path = cmd.temp_script.as_ref().unwrap().to_path_buf();
+    assert!(cmd_path.extension().and_then(|e| e.to_str()) == Some("cmd"));
+    assert_eq!(&cmd.args[..2], &["/d".to_string(), "/c".to_string()]);
+    let cmd_body = fs::read_to_string(&cmd_path).unwrap();
+    assert!(cmd_body.starts_with("@echo off\r\n"));
+    drop(cmd);
+    assert!(!cmd_path.exists());
+
+    let sh = write_temp_setup_script("/bin/bash", "echo hi\necho bye").unwrap();
+    let sh_path = sh.temp_script.as_ref().unwrap().to_path_buf();
+    assert!(sh_path.extension().and_then(|e| e.to_str()) == Some("sh"));
+    assert_eq!(sh.args.len(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&sh_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    drop(sh);
+    assert!(!sh_path.exists());
+}
+
+/// Verifies `derive_repo_dir_name` never panics on non-ASCII UTF-8 leaf names and strips `.git`
+/// suffixes on ASCII byte boundaries cleanly.
+#[test]
+fn derive_repo_dir_name_handles_non_ascii_leaf_names_without_panicking() {
+    use std::path::Path;
+
+    use super::git_ops::derive_repo_dir_name;
+
+    assert_eq!(
+        derive_repo_dir_name(Path::new("/repos/测试"), Path::new("/repos/测试")),
+        "测试"
+    );
+    assert_eq!(
+        derive_repo_dir_name(
+            Path::new("/repos/我的子模块"),
+            Path::new("/repos/.git/modules/我的子模块")
+        ),
+        "我的子模块"
+    );
+    assert_eq!(
+        derive_repo_dir_name(
+            Path::new("/repos/我的仓库.git"),
+            Path::new("/repos/我的仓库.git")
+        ),
+        "我的仓库"
     );
 }

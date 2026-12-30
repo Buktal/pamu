@@ -12,28 +12,29 @@ use std::{
 };
 
 use pamu_platform::{
-    fs_atomic::remove_dir_with_transient_retry, paths::is_symlink_or_reparse_point,
+    fs_atomic::remove_dir_with_transient_retry, paths::is_symlink_or_name_surrogate,
 };
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::WorktreeError,
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
+    git::cli::GitCli,
     host_contracts::CommandFailureCode,
     workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
 
 use super::{
+    branch_merge_proof::{BranchMergeProofOutcome, try_delete_merged_branch},
     git_ops::{
         PorcelainWorktree, SourceRepo, detect_initialized_submodules, list_porcelain_worktrees,
         probe_dirty_status, prune_worktrees, unlock_worktree_best_effort,
     },
     service::ManagedWorktreeService,
     types::{
-        PruneManagedWorktreesResult, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
-        RemoveManagedWorktreeStatus, WorktreeDirtySummary, WorktreeRemovalBlocker,
-        WorktreeRemovalBlockerKind,
+        PAMU_CREATE_LOCK_REASON_PREFIX, PruneManagedWorktreesResult, RemoveManagedWorktreeRequest,
+        RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, WorktreeDirtySummary,
+        WorktreeRemovalBlocker, WorktreeRemovalBlockerKind,
     },
 };
 
@@ -202,7 +203,7 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
         Err(err) => return Err(err),
     };
 
-    if is_symlink_or_reparse_point(&meta) {
+    if is_symlink_or_name_surrogate(path, &meta).unwrap_or(true) {
         return unlink_link_or_junction(path, &meta);
     }
 
@@ -287,7 +288,16 @@ impl ManagedWorktreeService {
         request: RemoveManagedWorktreeRequest,
     ) -> Result<RemoveManagedWorktreeResult, RuntimeError> {
         self.inner.runtime.ensure_not_shutting_down().await?;
-        let target = self.resolve_removal_target(&request).await?;
+        let target = match self.resolve_removal_target(&request).await {
+            Ok(target) => target,
+            Err(RuntimeError::Worktree(WorktreeError::NotManaged)) => {
+                if let Some(blocked) = self.blocked_in_flight_creation_result(&request) {
+                    return Ok(blocked);
+                }
+                return Err(RuntimeError::Worktree(WorktreeError::NotManaged));
+            }
+            Err(err) => return Err(err),
+        };
 
         // Synchronously acquire the removal lease BEFORE awaiting anything else.
         let Some(_lease_guard) = self.inner.removal_gate.try_acquire(&target.canonical_wt) else {
@@ -318,7 +328,7 @@ impl ManagedWorktreeService {
 
         // Serialize shared repository metadata writes by `git_common_dir`.
         let _common_guard = self
-            .lock_common_dir(&target.source.git_common_dir_key)
+            .write_common_dir(&target.source.git_common_dir_key)
             .await;
 
         if !target.canonical_wt.exists() || target.porcelain.prunable {
@@ -353,7 +363,7 @@ impl ManagedWorktreeService {
             return Err(RuntimeError::Worktree(WorktreeError::NotManaged));
         }
         let porcelain = self
-            .find_registered_porcelain(&source.source_root, &candidate_path)
+            .find_registered_porcelain(&source.checkout_root, &candidate_path)
             .await?
             .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
 
@@ -391,6 +401,7 @@ impl ManagedWorktreeService {
                 worktree_path: target.wt_str.clone(),
                 branch_preserved: target.porcelain.branch.clone(),
                 deleted_branch: None,
+                branch_retention_reason: None,
                 failure_code: Some(CommandFailureCode::WorktreeLocked),
                 error_message: None,
                 blockers: Vec::new(),
@@ -409,9 +420,10 @@ impl ManagedWorktreeService {
 
         let locked = target.porcelain.locked;
         let branch_candidate = target.porcelain.branch.clone();
-        let deleted_branch = self
+        let (deleted_branch, branch_retention_reason) = self
             .run_blocking("worktree prune missing failed", {
                 let cli = Arc::clone(&self.inner.cli);
+                let checkout_root = target.source.checkout_root.clone();
                 let common_dir = target.source.git_common_dir.clone();
                 let wt_clone = target.canonical_wt.clone();
                 move || {
@@ -422,15 +434,17 @@ impl ManagedWorktreeService {
                     if let Some(bucket_dir) = wt_clone.parent() {
                         let _ = fs::remove_dir(bucket_dir);
                     }
-                    let deleted = if delete_merged_branch
+                    let outcome = if delete_merged_branch
                         && let Some(branch) = branch_candidate.as_deref()
-                        && try_delete_merged_branch(&cli, &common_dir, branch)
                     {
-                        Some(branch.to_string())
+                        match try_delete_merged_branch(&cli, &checkout_root, &common_dir, branch) {
+                            BranchMergeProofOutcome::Deleted(name) => (Some(name), None),
+                            BranchMergeProofOutcome::Retained(reason) => (None, Some(reason)),
+                        }
                     } else {
-                        None
+                        (None, None)
                     };
-                    Ok(deleted)
+                    Ok(outcome)
                 }
             })
             .await?;
@@ -444,6 +458,7 @@ impl ManagedWorktreeService {
                 target.porcelain.branch.clone()
             },
             deleted_branch,
+            branch_retention_reason,
             failure_code: None,
             error_message: None,
             blockers: Vec::new(),
@@ -483,6 +498,7 @@ impl ManagedWorktreeService {
                 worktree_path: target.wt_str.clone(),
                 branch_preserved: target.porcelain.branch.clone(),
                 deleted_branch: None,
+                branch_retention_reason: None,
                 failure_code: Some(code),
                 error_message: None,
                 blockers: Vec::new(),
@@ -509,23 +525,26 @@ impl ManagedWorktreeService {
             .await;
 
         let branch_candidate = target.porcelain.branch.clone();
-        let deleted_branch = self
+        let (deleted_branch, branch_retention_reason) = self
             .run_blocking("worktree safe removal failed", {
                 let cli = Arc::clone(&self.inner.cli);
+                let checkout_root = target.source.checkout_root.clone();
                 let wt_toplevel = safety.worktree_toplevel.clone();
                 let common_dir = safety.git_common_dir.clone();
                 let locked = safety.locked;
                 move || {
                     execute_safe_worktree_removal(&cli, &wt_toplevel, &common_dir, locked, force)?;
-                    let deleted = if delete_merged_branch
+                    let outcome = if delete_merged_branch
                         && let Some(branch) = branch_candidate.as_deref()
-                        && try_delete_merged_branch(&cli, &common_dir, branch)
                     {
-                        Some(branch.to_string())
+                        match try_delete_merged_branch(&cli, &checkout_root, &common_dir, branch) {
+                            BranchMergeProofOutcome::Deleted(name) => (Some(name), None),
+                            BranchMergeProofOutcome::Retained(reason) => (None, Some(reason)),
+                        }
                     } else {
-                        None
+                        (None, None)
                     };
-                    Ok(deleted)
+                    Ok(outcome)
                 }
             })
             .await?;
@@ -539,6 +558,7 @@ impl ManagedWorktreeService {
                 target.porcelain.branch.clone()
             },
             deleted_branch,
+            branch_retention_reason,
             failure_code: None,
             error_message: None,
             blockers: Vec::new(),
@@ -559,11 +579,11 @@ impl ManagedWorktreeService {
         let managed_roots = self.inner.runtime.managed_worktree_roots();
         let source = self.resolve_source_repo_blocking(&workspace_path).await?;
 
-        let _common_guard = self.lock_common_dir(&source.git_common_dir_key).await;
+        let _common_guard = self.write_common_dir(&source.git_common_dir_key).await;
         let pruned_count = self
             .run_blocking("worktree prune failed", {
                 let cli = Arc::clone(&self.inner.cli);
-                let source_root = source.source_root.clone();
+                let source_root = source.checkout_root.clone();
                 let common_dir = source.git_common_dir.clone();
                 move || {
                     let before: Vec<PathBuf> = list_porcelain_worktrees(&cli, &source_root)?
@@ -601,82 +621,55 @@ impl ManagedWorktreeService {
             pruned_count,
         })
     }
-}
 
-/// Safely deletes a local branch only after proving via `git merge-base --is-ancestor` that it is
-/// fully merged into its recorded `pamu-merge-base` (or main repo `HEAD`), never relying on `git branch -d`
-/// alone (which would delete unmerged branches that happen to match their pushed upstream ref).
-pub(super) fn try_delete_merged_branch(cli: &GitCli, git_common_dir: &Path, branch: &str) -> bool {
-    let trimmed = branch.trim();
-    if trimmed.is_empty() || trimmed.starts_with('-') {
-        return false;
+    /// Returns a `Blocked` removal outcome when `request.worktree_path` targets an in-flight
+    /// creation that has been allocated and exposed by `list()` before Git registers its entry.
+    fn blocked_in_flight_creation_result(
+        &self,
+        request: &RemoveManagedWorktreeRequest,
+    ) -> Option<RemoveManagedWorktreeResult> {
+        let raw_path = PathBuf::from(request.worktree_path.trim());
+        let candidate_path = dunce::canonicalize(&raw_path).unwrap_or(raw_path);
+        let creating: Vec<_> = self
+            .inner
+            .creations
+            .active_for_path(&candidate_path)
+            .into_iter()
+            .filter(|rec| rec.workspace_id == request.workspace_id)
+            .collect();
+        let first = creating.first()?;
+        let worktree_path = first
+            .worktree_path
+            .clone()
+            .unwrap_or_else(|| candidate_path.to_string_lossy().into_owned());
+        let branch_preserved = first.branch_name.clone();
+        let lock_reason = Some(format!(
+            "{PAMU_CREATE_LOCK_REASON_PREFIX}{}",
+            first.operation_id
+        ));
+        let labels = creating
+            .iter()
+            .filter_map(|rec| rec.branch_name.clone())
+            .collect();
+        Some(RemoveManagedWorktreeResult {
+            status: RemoveManagedWorktreeStatus::Blocked,
+            worktree_path,
+            branch_preserved,
+            deleted_branch: None,
+            branch_retention_reason: None,
+            failure_code: Some(CommandFailureCode::WorktreeBusy),
+            error_message: None,
+            blockers: vec![WorktreeRemovalBlocker {
+                kind: WorktreeRemovalBlockerKind::Creating,
+                count: creating.len(),
+                labels,
+            }],
+            dirty: None,
+            locked: true,
+            lock_reason,
+            has_submodules: false,
+        })
     }
-    let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
-    // Never delete the currently checked-out HEAD branch of the primary repository.
-    if let Ok(head_out) = cli.run(
-        git_common_dir,
-        &[
-            git_dir_arg.as_str(),
-            "symbolic-ref",
-            "--short",
-            "-q",
-            "HEAD",
-        ],
-        &[],
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
-    ) && head_out.succeeded()
-        && head_out.stdout_lossy().trim() == trimmed
-    {
-        return false;
-    }
-    let merge_base_key = format!("branch.{trimmed}.pamu-merge-base");
-    let base_ref = cli
-        .run(
-            git_common_dir,
-            &[
-                git_dir_arg.as_str(),
-                "config",
-                "--get",
-                merge_base_key.as_str(),
-            ],
-            &[],
-            DEFAULT_GIT_METADATA_MAX_BYTES,
-            None,
-        )
-        .ok()
-        .filter(|out| out.succeeded())
-        .map(|out| out.stdout_lossy().trim().to_string())
-        .filter(|s| !s.is_empty() && !s.starts_with('-'))
-        .unwrap_or_else(|| "HEAD".to_string());
-
-    let branch_ref = format!("refs/heads/{trimmed}");
-    let is_merged = cli
-        .run(
-            git_common_dir,
-            &[
-                git_dir_arg.as_str(),
-                "merge-base",
-                "--is-ancestor",
-                branch_ref.as_str(),
-                base_ref.as_str(),
-            ],
-            &[],
-            DEFAULT_GIT_METADATA_MAX_BYTES,
-            None,
-        )
-        .is_ok_and(|out| out.succeeded());
-    if !is_merged {
-        return false;
-    }
-    cli.run(
-        git_common_dir,
-        &[git_dir_arg.as_str(), "branch", "-D", "--", trimmed],
-        &[],
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
-    )
-    .is_ok_and(|out| out.succeeded())
 }
 
 /// Builds a `Blocked` removal outcome sharing metadata from `target`.
@@ -690,6 +683,7 @@ fn blocked_removal_result(
         worktree_path: target.wt_str.clone(),
         branch_preserved: target.porcelain.branch.clone(),
         deleted_branch: None,
+        branch_retention_reason: None,
         failure_code: Some(failure_code),
         error_message: None,
         blockers,

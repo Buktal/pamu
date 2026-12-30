@@ -233,12 +233,12 @@ async fn status_handles_plain_dir_missing_git_subdir_and_unborn_repo() {
     assert_eq!(unborn_status.unstaged[0].kind, GitChangeKind::Untracked);
     assert_eq!(unborn_status.unstaged[0].additions, 2);
 
-    // Stage using workspace-relative path, verify staged, then unstage on unborn repo.
+    // Stage using repo-relative path, verify staged, then unstage on unborn repo.
     let after_stage = services
         .git
         .stage_files(
             ExecutionRoot::main(sub_ws.id),
-            vec!["hello.txt".to_string()],
+            vec!["packages/app/hello.txt".to_string()],
         )
         .await
         .unwrap();
@@ -1183,7 +1183,10 @@ async fn active_agent_turn_allows_git_writes_across_sibling_repo_workspaces() {
     // Sibling workspace `packages/lib` and repo root must allow Git writes while `packages/app` runs.
     let staged = services
         .git
-        .stage_files(ExecutionRoot::main(lib_ws.id), vec!["lib.txt".into()])
+        .stage_files(
+            ExecutionRoot::main(lib_ws.id),
+            vec!["packages/lib/lib.txt".into()],
+        )
         .await
         .unwrap();
     assert_eq!(staged.staged.len(), 1);

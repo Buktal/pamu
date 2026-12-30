@@ -227,11 +227,17 @@ fn discovers_rules_across_plain_dir_git_subdirs_and_attributes_by_provider() {
 #[test]
 fn allows_local_external_symlinks_and_junctions_in_rules_and_skills() {
     let tmp = tempfile::tempdir().unwrap();
-    let outside = tmp.path().join("outside-shared");
-    fs::create_dir_all(outside.join("shared-skill")).unwrap();
-    fs::write(outside.join("shared-rule.md"), "# Shared Outside Rule").unwrap();
+    let outside_rules = tmp.path().join("outside-rules");
+    let outside_skills = tmp.path().join("outside-skills");
+    fs::create_dir_all(&outside_rules).unwrap();
+    fs::create_dir_all(outside_skills.join("shared-skill")).unwrap();
     fs::write(
-        outside.join("shared-skill/SKILL.md"),
+        outside_rules.join("shared-rule.md"),
+        "# Shared Outside Rule",
+    )
+    .unwrap();
+    fs::write(
+        outside_skills.join("shared-skill/SKILL.md"),
         "---\nname: shared-skill\ndescription: outside shared skill\n---\n",
     )
     .unwrap();
@@ -241,9 +247,9 @@ fn allows_local_external_symlinks_and_junctions_in_rules_and_skills() {
     fs::create_dir_all(ws.join(".claude")).unwrap();
     fs::create_dir_all(nested.join(".claude")).unwrap();
     fs::create_dir_all(ws.join(".agents")).unwrap();
-    create_dir_link(&ws.join(".claude").join("rules"), &outside);
-    create_dir_link(&nested.join(".claude").join("rules"), &outside);
-    create_dir_link(&ws.join(".agents").join("skills"), &outside);
+    create_dir_link(&ws.join(".claude").join("rules"), &outside_rules);
+    create_dir_link(&nested.join(".claude").join("rules"), &outside_rules);
+    create_dir_link(&ws.join(".agents").join("skills"), &outside_skills);
 
     let rules_res =
         discover_project_rules(Some(Uuid::new_v4()), Some(&nested), Some("claude"), None);
@@ -282,7 +288,7 @@ fn allows_local_external_symlinks_and_junctions_in_rules_and_skills() {
     );
     assert_eq!(
         verified,
-        Some(dunce::canonicalize(outside.join("shared-skill/SKILL.md")).unwrap())
+        Some(dunce::canonicalize(outside_skills.join("shared-skill/SKILL.md")).unwrap())
     );
 }
 

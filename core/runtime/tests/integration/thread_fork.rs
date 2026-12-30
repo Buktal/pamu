@@ -844,6 +844,7 @@ async fn fork_in_new_worktree_succeeds_and_atomically_rolls_back_on_timeout_and_
         .unwrap();
 
     assert!(ok_fork.created_worktree);
+    assert!(ok_fork.worktree_bootstrap.is_some());
     let ok_wt_path = ok_fork
         .thread
         .worktree_path
