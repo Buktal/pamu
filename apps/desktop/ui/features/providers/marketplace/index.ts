@@ -18,6 +18,7 @@ export {
   filterMarketplaceEntries,
   groupMarketplaceEntries,
   isAllowedMarketplaceIconUrl,
+  isMarketplaceWebsiteOnlyInstall,
   resolveConfiguredInstanceIds,
   resolveMarketplaceCardAction,
 } from "./marketplaceModel";
