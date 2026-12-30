@@ -11,6 +11,7 @@ import {
   isInitialOnboardingProbing,
   shouldShowFirstLaunchOnboarding,
   useProviderInstances,
+  useStartupModelCatalogPrefetch,
 } from "@/features/providers/status";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { useWorkspaceFileExternalSync } from "@/features/workspace/file-preview";
@@ -129,6 +130,46 @@ function useShellOnboardingState(
   };
 }
 
+// Coordinates shell-level background prefetching, runtime subscriptions, git sync, and external file sync.
+function useShellExecutionRootEffects(params: {
+  instances: ReturnType<typeof useProviderInstances>["instances"];
+  hydrated: boolean;
+  workspacesReady: boolean;
+  activeSidePaneWorkspace: Workspace | null;
+  activeExecutionRoot: ReturnType<typeof deriveExecutionRootContext>;
+  canShowSidePane: boolean;
+}) {
+  const {
+    instances,
+    hydrated,
+    workspacesReady,
+    activeSidePaneWorkspace,
+    activeExecutionRoot,
+    canShowSidePane,
+  } = params;
+  useStartupModelCatalogPrefetch({
+    instances,
+    hydrated,
+    workspacesReady,
+    workspacePath:
+      activeExecutionRoot?.executionPath ??
+      activeSidePaneWorkspace?.path ??
+      null,
+  });
+  const handleToggleTerminal = useStageTerminalToggle(
+    activeExecutionRoot,
+    canShowSidePane,
+  );
+  useShellRuntime({
+    activeExecutionRoot,
+    canShowTerminal: canShowSidePane,
+  });
+  useNarrowViewportAutoCollapse();
+  const { gitStatusByPath } = useWorkspaceGitSync(activeExecutionRoot);
+  useWorkspaceFileExternalSync(activeExecutionRoot);
+  return { handleToggleTerminal, gitStatusByPath };
+}
+
 // Resolves active workspace, pane visibility, runtime subscriptions, and SessionStage projection for `App`.
 export function useAppShellStage() {
   const hydrated = useSettingsStore((state) => state.hydrated);
@@ -151,7 +192,7 @@ export function useAppShellStage() {
   const threadSearchOpen = useNavigationStore((state) => state.searchOpen);
   const toggleThreadSearch = useNavigationStore((state) => state.toggleSearch);
 
-  const { workspaces } = useWorkspacesQuery();
+  const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
   const { archivedThreads } = useArchivedThreadsQuery();
   const activeThread = useActiveThread(threads, archivedThreads);
@@ -205,18 +246,15 @@ export function useAppShellStage() {
       }),
     [activeSidePaneWorkspace, projectedActiveThread],
   );
-  const handleToggleTerminal = useStageTerminalToggle(
-    activeExecutionRoot,
-    canShowSidePane,
-  );
-
-  useShellRuntime({
-    activeExecutionRoot,
-    canShowTerminal: canShowSidePane,
-  });
-  useNarrowViewportAutoCollapse();
-  const { gitStatusByPath } = useWorkspaceGitSync(activeExecutionRoot);
-  useWorkspaceFileExternalSync(activeExecutionRoot);
+  const { handleToggleTerminal, gitStatusByPath } =
+    useShellExecutionRootEffects({
+      instances,
+      hydrated,
+      workspacesReady: !workspacesLoading,
+      activeSidePaneWorkspace,
+      activeExecutionRoot,
+      canShowSidePane,
+    });
 
   return {
     platform,

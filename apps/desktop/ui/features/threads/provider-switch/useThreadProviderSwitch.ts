@@ -28,6 +28,7 @@ import {
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   persistStickyWorkspaceAndProviderPresets,
+  readCachedProviderModels,
   resolveWorkspaceExecutionPreset,
   useSettingsStore,
   useWorkspacesQuery,
@@ -67,6 +68,7 @@ export interface ThreadProviderSwitchBinding {
 function buildProviderSwitchOptions(
   settings: DesktopSettings,
   workspace: Workspace | null,
+  queryClient: ReturnType<typeof useSafeQueryClient>,
 ): ProviderInstanceSwitchOption[] {
   const orderedEnabled = orderProviderInstances(
     Object.values(settings.providerInstances).filter(
@@ -81,6 +83,11 @@ function buildProviderSwitchOptions(
       enabledInstanceIds,
       targetInstanceId: instance.id,
       settings,
+      availableModels: readCachedProviderModels(
+        queryClient,
+        instance,
+        workspace?.path ?? null,
+      ),
     });
     return {
       instanceId: instance.id,
@@ -317,8 +324,8 @@ export function useThreadProviderSwitch({
   } = useProviderSwitchStoreBinding(thread.id);
 
   const switchOptions = useMemo(
-    () => buildProviderSwitchOptions(settings, activeWorkspace),
-    [activeWorkspace, settings],
+    () => buildProviderSwitchOptions(settings, activeWorkspace, queryClient),
+    [activeWorkspace, queryClient, settings],
   );
   const currentInstanceId = thread.instanceId ?? thread.provider.provider;
   const effectiveInstanceId = draft?.targetInstanceId ?? currentInstanceId;

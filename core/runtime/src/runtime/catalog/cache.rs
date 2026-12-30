@@ -110,9 +110,20 @@ impl ProviderCatalogBucket {
     }
 }
 
+/// Opaque generation snapshot captured when a live catalog probe begins so late background
+/// responses never overwrite newer `force_refresh` writes or post-invalidation state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::runtime) struct CatalogProbeToken {
+    invalidation_gen: u64,
+    probe_gen: u64,
+}
+
 /// Bounded in-memory catalog cache owned under its own lock on `RuntimeInner`, with disk-seed hydration per instance.
 pub(in crate::runtime) struct ProviderCatalogCache {
     policy: CatalogCachePolicy,
+    invalidation_generation: u64,
+    next_probe_generation: u64,
+    latest_force_probe_gen: LruCache<CatalogCacheKey, u64>,
     pub(in crate::runtime) buckets: LruCache<String, ProviderCatalogBucket>,
     pub(in crate::runtime) hydrated_by_instance: LruCache<String, CachedCatalogEntry>,
     pub(in crate::runtime) disk_seeded_instances: LruCache<String, ()>,
@@ -125,12 +136,53 @@ impl ProviderCatalogCache {
             .expect("provider bucket cap must be non-zero");
         let instance_cap = NonZeroUsize::new(MAX_PROVIDER_INSTANCES.max(1))
             .expect("provider instance cap must be non-zero");
+        let probe_gen_cap = NonZeroUsize::new(
+            policy
+                .max_provider_buckets
+                .saturating_mul(policy.max_workspaces_per_provider)
+                .max(1),
+        )
+        .expect("probe generation cap must be non-zero");
         Self {
             policy,
+            invalidation_generation: 0,
+            next_probe_generation: 0,
+            latest_force_probe_gen: LruCache::new(probe_gen_cap),
             buckets: LruCache::new(bucket_cap),
             hydrated_by_instance: LruCache::new(instance_cap),
             disk_seeded_instances: LruCache::new(instance_cap),
         }
+    }
+
+    /// Captures a generation token for a live probe and advances the per-key force-refresh watermark.
+    pub(in crate::runtime) fn begin_probe(
+        &mut self,
+        key: &CatalogCacheKey,
+        force_refresh: bool,
+    ) -> CatalogProbeToken {
+        self.next_probe_generation = self.next_probe_generation.wrapping_add(1);
+        let probe_gen = self.next_probe_generation;
+        if force_refresh {
+            self.latest_force_probe_gen.put(key.clone(), probe_gen);
+        }
+        CatalogProbeToken {
+            invalidation_gen: self.invalidation_generation,
+            probe_gen,
+        }
+    }
+
+    /// Reports whether a probe started with `token` has been superseded by an invalidation or newer force-refresh.
+    pub(in crate::runtime) fn is_probe_stale(
+        &self,
+        key: &CatalogCacheKey,
+        token: CatalogProbeToken,
+    ) -> bool {
+        if self.invalidation_generation != token.invalidation_gen {
+            return true;
+        }
+        self.latest_force_probe_gen
+            .peek(key)
+            .is_some_and(|&latest| token.probe_gen < latest)
     }
 
     /// Marks `provider_instance_key` as having checked its persisted disk cache at least once,
@@ -452,6 +504,7 @@ impl ProviderCatalogCache {
 
     /// Invalidates cached catalogs for one instance ID (all config fingerprints) or the entire cache.
     pub(in crate::runtime) fn invalidate(&mut self, instance_id: Option<&str>) {
+        self.invalidation_generation = self.invalidation_generation.wrapping_add(1);
         match instance_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(target) => {
                 let prefix = format!("{}|", target.to_ascii_lowercase());

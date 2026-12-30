@@ -164,6 +164,9 @@ export {
   unmountToastHost,
 } from "./toast";
 export {
+  buildProviderCatalogKeyForInstance,
+  prefetchProviderCatalog,
+  readCachedProviderModels,
   type UseProviderCatalogQueryResult,
   useProviderCatalogQuery,
 } from "./useProviderCatalogQuery";

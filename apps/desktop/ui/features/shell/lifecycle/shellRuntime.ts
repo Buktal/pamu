@@ -28,6 +28,7 @@ import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   isBlockingModalOpen,
+  PROVIDER_CATALOG_QUERY_PREFIX,
   providerProbeQueryKey,
   subscribeSettingsThemeSync,
   useDialogStore,
@@ -137,7 +138,7 @@ export function subscribeHostMenuActions(): () => void {
   );
 }
 
-// Registers the single global provider-auth change listener that invalidates per-instance probe caches.
+// Registers the single global provider-auth change listener that invalidates probe and catalog caches.
 export function subscribeProviderAuthInvalidation(
   queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
 ): () => void {
@@ -146,6 +147,9 @@ export function subscribeProviderAuthInvalidation(
       if (!isActive()) return;
       void queryClient.invalidateQueries({
         queryKey: providerProbeQueryKey(event.instanceId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
       });
     }),
   );
