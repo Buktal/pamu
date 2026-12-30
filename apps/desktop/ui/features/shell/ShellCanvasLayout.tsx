@@ -11,6 +11,7 @@ import {
   Suspense,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -387,6 +388,56 @@ export interface ShellHorizontalCanvasProps {
   mainSheet: ReactNode;
 }
 
+export interface SidePaneCanvasStateParams {
+  showRightSidePane: boolean;
+  sidePaneFullView: boolean;
+  prevSidePaneFullView: boolean;
+  fullViewSurface: "side-pane" | "conversation";
+  isDraggingSidePaneResize: boolean;
+  suppressSidePaneAnimation: boolean;
+}
+
+export interface SidePaneCanvasState {
+  showFullViewOverlay: boolean;
+  showFullViewConversation: boolean;
+  showSidePaneVisible: boolean;
+  keepSidePaneSlotExpanded: boolean;
+  animateSidePaneSlot: boolean;
+}
+
+// Resolves side-pane overlay visibility, underlying split-slot retention, and animation gating across Split and Full View.
+export function resolveSidePaneCanvasState({
+  showRightSidePane,
+  sidePaneFullView,
+  prevSidePaneFullView,
+  fullViewSurface,
+  isDraggingSidePaneResize,
+  suppressSidePaneAnimation,
+}: SidePaneCanvasStateParams): SidePaneCanvasState {
+  const showFullViewOverlay =
+    showRightSidePane && sidePaneFullView && fullViewSurface === "side-pane";
+  const showFullViewConversation =
+    showRightSidePane && sidePaneFullView && fullViewSurface === "conversation";
+  const showSplitSidePane = showRightSidePane && !sidePaneFullView;
+  const showSidePaneVisible = showSplitSidePane || showFullViewOverlay;
+  // Keep the split-pane slot expanded while Full View overlays the side pane so exiting Full View never collapses to 0px.
+  const keepSidePaneSlotExpanded =
+    showRightSidePane && !showFullViewConversation;
+  const transitioningFullView = sidePaneFullView || prevSidePaneFullView;
+  const animateSidePaneSlot =
+    !isDraggingSidePaneResize &&
+    !suppressSidePaneAnimation &&
+    !transitioningFullView;
+
+  return {
+    showFullViewOverlay,
+    showFullViewConversation,
+    showSidePaneVisible,
+    keepSidePaneSlotExpanded,
+    animateSidePaneSlot,
+  };
+}
+
 // Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane with 200ms smooth open/close.
 export function ShellHorizontalCanvas({
   showRightSidePane,
@@ -413,6 +464,7 @@ export function ShellHorizontalCanvas({
   );
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
+  const prevSidePaneFullViewRef = useRef(sidePaneFullView);
 
   useSidePaneFileRequests(activeExecutionRoot);
   useBrowserTabsLifecycle({
@@ -467,21 +519,30 @@ export function ShellHorizontalCanvas({
     );
   }, [isDraggingSidePaneResize]);
 
-  const showFullViewOverlay =
-    showRightSidePane && sidePaneFullView && fullViewSurface === "side-pane";
-  const showFullViewConversation =
-    showRightSidePane && sidePaneFullView && fullViewSurface === "conversation";
-  const showSplitSidePane = showRightSidePane && !sidePaneFullView;
-  const showSidePaneVisible = showSplitSidePane || showFullViewOverlay;
+  const {
+    showFullViewOverlay,
+    showFullViewConversation,
+    showSidePaneVisible,
+    keepSidePaneSlotExpanded,
+    animateSidePaneSlot,
+  } = resolveSidePaneCanvasState({
+    showRightSidePane,
+    sidePaneFullView,
+    prevSidePaneFullView: prevSidePaneFullViewRef.current,
+    fullViewSurface,
+    isDraggingSidePaneResize,
+    suppressSidePaneAnimation,
+  });
+
+  useEffect(() => {
+    prevSidePaneFullViewRef.current = sidePaneFullView;
+  }, [sidePaneFullView]);
 
   const sidePaneAnimated = useAnimatedResizablePanel({
-    open: showSplitSidePane,
+    open: keepSidePaneSlotExpanded,
     expandedSize: `${sidePaneSize}%`,
     orientation: "horizontal",
-    animate:
-      !isDraggingSidePaneResize &&
-      !suppressSidePaneAnimation &&
-      !sidePaneFullView,
+    animate: animateSidePaneSlot,
   });
 
   const sidePaneResizingActive =
@@ -515,8 +576,8 @@ export function ShellHorizontalCanvas({
       <ResizablePanelGroup
         orientation="horizontal"
         defaultLayout={{
-          "workspace-main": showSplitSidePane ? 100 - sidePaneSize : 100,
-          "workspace-side-pane": showSplitSidePane ? sidePaneSize : 0,
+          "workspace-main": keepSidePaneSlotExpanded ? 100 - sidePaneSize : 100,
+          "workspace-side-pane": keepSidePaneSlotExpanded ? sidePaneSize : 0,
         }}
         onLayoutChanged={(layout, meta) => {
           const next = layout["workspace-side-pane"];
@@ -531,20 +592,24 @@ export function ShellHorizontalCanvas({
       >
         <ResizablePanel
           id="workspace-main"
-          defaultSize={showSplitSidePane ? `${100 - sidePaneSize}%` : "100%"}
+          defaultSize={
+            keepSidePaneSlotExpanded ? `${100 - sidePaneSize}%` : "100%"
+          }
           minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minMainWidth}
           className="flex min-h-0 min-w-0"
         >
           {mainSheet}
         </ResizablePanel>
 
-        {showSplitSidePane && (
+        {keepSidePaneSlotExpanded && (
           <ResizableHandle
             aria-label={t("sidePane.resizeHandleLabel")}
+            disabled={showFullViewOverlay}
             onPointerDown={() => setIsDraggingSidePaneResize(true)}
             className={cn(
               RESIZABLE_HANDLE_BASE_CLASS,
               "h-full w-1 after:inset-y-3 after:left-1/2 after:w-0.5 after:-translate-x-1/2",
+              showFullViewOverlay && "pointer-events-none",
             )}
           />
         )}
@@ -553,10 +618,10 @@ export function ShellHorizontalCanvas({
           id="workspace-side-pane"
           panelRef={sidePaneAnimated.panelRef}
           elementRef={sidePaneAnimated.elementRef}
-          collapsible={!showSplitSidePane}
-          disabled={!showSplitSidePane}
+          collapsible={!keepSidePaneSlotExpanded}
+          disabled={!keepSidePaneSlotExpanded}
           collapsedSize={0}
-          defaultSize={showSplitSidePane ? `${sidePaneSize}%` : "0%"}
+          defaultSize={keepSidePaneSlotExpanded ? `${sidePaneSize}%` : "0%"}
           minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
           maxSize="65%"
           style={showFullViewOverlay ? { overflow: "visible" } : undefined}
@@ -573,7 +638,7 @@ export function ShellHorizontalCanvas({
               }
               className={
                 showFullViewOverlay
-                  ? "absolute inset-0 z-20 flex min-h-0 min-w-0 bg-canvas [--pamu-pane-locked-width:100%]"
+                  ? "absolute inset-0 z-20 flex min-h-0 min-w-0 bg-sidebar [--pamu-pane-locked-width:100%]"
                   : showFullViewConversation
                     ? "hidden"
                     : "flex min-h-0 min-w-0 flex-1"

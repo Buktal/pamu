@@ -4,9 +4,12 @@
  * locking inner content width to prevent transient text reflow and keeping pointer drags un-animated.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { prefersReducedMotion } from "./reducedMotion";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface AnimatedResizablePanelOptions {
   open: boolean;
@@ -125,15 +128,10 @@ export function useAnimatedResizablePanel({
   const mountedRef = useRef(false);
   const [isAnimating, setIsAnimating] = useState(false);
 
-  useEffect(() => {
-    expandedSizeRef.current = expandedSize;
-  }, [expandedSize]);
+  expandedSizeRef.current = expandedSize;
+  animateRef.current = animate;
 
-  useEffect(() => {
-    animateRef.current = animate;
-  }, [animate]);
-
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
     const isInitial = !mountedRef.current;
@@ -145,9 +143,18 @@ export function useAnimatedResizablePanel({
       animateRef.current &&
       Boolean(element) &&
       !prefersReducedMotion();
-    if (shouldAnimate) {
-      setIsAnimating(true);
+
+    // Non-animated toggles snap synchronously before paint to avoid a 1-frame stale width flash.
+    if (!shouldAnimate) {
+      if (open) {
+        panel.resize(expandedSizeRef.current);
+      } else {
+        panel.collapse();
+      }
+      return;
     }
+
+    setIsAnimating(true);
     const lockAxis = (targetPct: number) => {
       const parent = element?.parentElement;
       if (!element || !parent || targetPct <= 0) return;
@@ -179,17 +186,16 @@ export function useAnimatedResizablePanel({
       }
     };
 
-    if (shouldAnimate && open) {
+    if (open) {
       const parsedPct = Number.parseFloat(expandedSizeRef.current);
       if (Number.isFinite(parsedPct) && parsedPct > 0) {
         lockAxis(parsedPct);
       }
     }
 
-    const transition =
-      shouldAnimate && element
-        ? startPanelFlexTransition(element, () => setIsAnimating(false))
-        : null;
+    const transition = element
+      ? startPanelFlexTransition(element, () => setIsAnimating(false))
+      : null;
 
     const rafId = window.requestAnimationFrame(() => {
       const prevPct = panel.getSize().asPercentage;
