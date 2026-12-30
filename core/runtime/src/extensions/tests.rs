@@ -255,21 +255,23 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
     let expanded_stdio = super::mcp_probe::env_expand::expand_stdio_fields(
         "${env:PATH}/tool",
         &["--from".into(), "${env:PATH}".into()],
-        Some("${env:PATH}"),
-        &[("PATH".into(), "/overlay/bin".into())],
+        &[pamu_provider_api::HydratedMcpEnvEntry::plain(
+            "PATH",
+            "/overlay/bin",
+        )],
     )
     .unwrap();
     assert_eq!(expanded_stdio.command, "/overlay/bin/tool");
     assert_eq!(expanded_stdio.args, vec!["--from", "/overlay/bin"]);
-    assert_eq!(expanded_stdio.cwd.as_deref(), Some("/overlay/bin"));
 
+    let pkg_name = std::env::var("CARGO_PKG_NAME").expect("CARGO_PKG_NAME present");
     let remote = ResolvedExternalMcpServer {
         id: "r1".into(),
         name: "remote".into(),
         enabled: true,
         transport: HydratedExternalMcpTransport::StreamableHttp(
             HydratedExternalMcpRemoteTransport {
-                url: "https://api.example.com/mcp?path=${env:PATH}".into(),
+                url: "https://api.example.com/mcp?pkg=${env:CARGO_PKG_NAME}".into(),
                 headers: vec![],
                 bearer_token: None,
             },
@@ -277,7 +279,7 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         secret_values: vec![],
     };
     let expanded_remote = super::mcp_probe::probe::expand_resolved_server(&remote).unwrap();
-    assert!(expanded_remote.secret_values.contains(&host_path));
+    assert!(expanded_remote.secret_values.contains(&pkg_name));
 
     let stdio = ResolvedExternalMcpServer {
         id: "s1".into(),
@@ -286,7 +288,6 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         transport: HydratedExternalMcpTransport::Stdio {
             command: "npx".into(),
             args: vec!["--path".into(), "${env:PATH}".into()],
-            cwd: None,
             env: vec![],
         },
         secret_values: vec![],
@@ -659,14 +660,13 @@ setTimeout(() => process.exit(0), 15000);
             transport: HydratedExternalMcpTransport::Stdio {
                 command: node.to_string_lossy().into_owned(),
                 args: vec!["-e".into(), script.into()],
-                cwd: None,
                 env: vec![
-                    (
-                        "PAMU_TEST_CHILD_PID".into(),
+                    pamu_provider_api::HydratedMcpEnvEntry::plain(
+                        "PAMU_TEST_CHILD_PID",
                         child_pid_path.to_string_lossy().into_owned(),
                     ),
-                    (
-                        "PAMU_TEST_GRAND_PID".into(),
+                    pamu_provider_api::HydratedMcpEnvEntry::plain(
+                        "PAMU_TEST_GRAND_PID",
                         grand_pid_path.to_string_lossy().into_owned(),
                     ),
                 ],
@@ -734,11 +734,10 @@ setTimeout(() => process.exit(0), 15000);
         );
     }
 
-    /// Verifies workspace stdio MCP declarations resolve relative `cwd` against `execution_root`
+    /// Verifies workspace stdio MCP declarations spawn inside `execution_root` (no per-MCP `cwd`)
     /// and only register sensitive env/header values in `secret_values` (leaving `NODE_ENV=production` unredacted).
     #[tokio::test]
-    async fn stdio_mcp_relative_cwd_resolves_against_execution_root_and_preserves_non_sensitive_env()
-     {
+    async fn stdio_mcp_spawns_in_execution_root_and_preserves_non_sensitive_env() {
         use std::collections::BTreeMap;
 
         use pamu_provider_api::ExternalMcpTransportKind;
@@ -753,8 +752,6 @@ setTimeout(() => process.exit(0), 15000);
             return;
         };
         let dir = tempfile::tempdir().unwrap();
-        let sub_dir = dir.path().join("sub");
-        std::fs::create_dir_all(&sub_dir).unwrap();
 
         let decl = WorkspaceMcpDeclaration {
             name: "ws-rel".into(),
@@ -764,7 +761,6 @@ setTimeout(() => process.exit(0), 15000);
                 "-e".into(),
                 "console.error('CWD=' + process.cwd() + ' ENV=' + process.env.NODE_ENV + ' SEC=' + process.env.API_TOKEN); process.exit(1);".into(),
             ],
-            cwd: Some("./sub".into()),
             url: None,
             env: BTreeMap::from([
                 ("NODE_ENV".into(), "production".into()),
@@ -817,11 +813,16 @@ setTimeout(() => process.exit(0), 15000);
             err.summary,
             err.stderr_tail.as_deref().unwrap_or_default()
         );
-        let expected_sub = dunce::canonicalize(&sub_dir).unwrap_or(sub_dir);
-        let expected_sub_str = expected_sub.to_string_lossy();
+        let expected_root =
+            dunce::canonicalize(dir.path()).unwrap_or_else(|_| dir.path().to_path_buf());
+        let expected_name = expected_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         assert!(
-            combined.contains(expected_sub_str.as_ref()) || combined.contains("sub"),
-            "stderr must show process spawned inside relative execution_root/sub, got: {combined}"
+            combined.contains(&*expected_root.to_string_lossy())
+                || combined.contains(expected_name),
+            "stderr must show process spawned inside execution_root, got: {combined}"
         );
         assert!(
             combined.contains("ENV=production"),
@@ -1095,5 +1096,825 @@ setTimeout(() => process.exit(0), 15000);
                 "non-auth custom header must remain intact:\n{raw}"
             );
         }
+    }
+
+    /// Verifies `.mcp.json` unparsed passthrough, enabled-only User shadowing, and env expansion rules.
+    #[test]
+    fn mcp_trust_shadowing_and_env_expansion() {
+        use std::collections::BTreeSet;
+
+        use pamu_provider_api::HydratedExternalMcpRemoteTransport;
+
+        use crate::extensions::{
+            EXTENSIONS_DISCOVERY_CACHE_TTL_MS, McpConflictState,
+            evaluate_workspace_session_trust_policy,
+            mcp_probe::env_expand::{
+                EnvExpandError, expand_resolved_server, expand_stdio_fields_with_options,
+            },
+            project_workspace_mcp_states,
+        };
+
+        assert_eq!(EXTENSIONS_DISCOVERY_CACHE_TTL_MS, 20_000);
+
+        // 1. Unparsed `.mcp.json` entries stay out of `disabled_workspace_mcp_names`.
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::write(
+            ws.path().join(".mcp.json"),
+            r#"{"mcpServers":{"bad":{"url":"ftp://invalid"},"good":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        let disabled_user_policy =
+            evaluate_workspace_session_trust_policy(ws.path(), &[], &BTreeSet::new());
+        assert!(disabled_user_policy.disabled_workspace_mcp_names.is_empty());
+
+        // Only enabled UserPamu servers shadow workspace declarations.
+        let shadowed = evaluate_workspace_session_trust_policy(
+            ws.path(),
+            &[],
+            &BTreeSet::from(["good".to_string()]),
+        );
+        assert_eq!(shadowed.disabled_workspace_mcp_names, vec!["good"]);
+        let ws_states = project_workspace_mcp_states(
+            &crate::extensions::discover_workspace_mcp_declarations(ws.path()).declarations,
+            &[],
+            &BTreeSet::new(),
+        );
+        assert_eq!(ws_states[0].conflict_state, McpConflictState::None);
+
+        // 2. Bare `${VAR:-default}` expands only when `allow_bare_var` is true; post-expansion URL validates scheme/chars.
+        let bare_ok = expand_stdio_fields_with_options(
+            "node",
+            &["${PAMU_UNSET_BAR_XYZ:-fallback}".into()],
+            &[],
+            true,
+        )
+        .unwrap();
+        assert_eq!(bare_ok.args, vec!["fallback"]);
+        let bare_kept = expand_stdio_fields_with_options(
+            "node",
+            &["${PAMU_UNSET_BAR_XYZ:-fallback}".into()],
+            &[],
+            false,
+        )
+        .unwrap();
+        assert_eq!(bare_kept.args, vec!["${PAMU_UNSET_BAR_XYZ:-fallback}"]);
+        let space_remote = ResolvedExternalMcpServer {
+            id: "workspace:bad-space".into(),
+            name: "bad-space".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: "https://example.com/${PAMU_UNSET_SPACE_XYZ:-foo bar}".into(),
+                    headers: vec![],
+                    bearer_token: None,
+                },
+            ),
+            secret_values: vec![],
+        };
+        assert!(matches!(
+            expand_resolved_server(&space_remote),
+            Err(EnvExpandError::InvalidUrl(_))
+        ));
+        let bad_remote = ResolvedExternalMcpServer {
+            id: "ws-bad".into(),
+            name: "ws-bad".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: "ftp://example.com/mcp".into(),
+                    headers: vec![],
+                    bearer_token: None,
+                },
+            ),
+            secret_values: vec![],
+        };
+        assert!(matches!(
+            expand_resolved_server(&bad_remote),
+            Err(EnvExpandError::InvalidUrl(_))
+        ));
+    }
+
+    /// Verifies disabled native MCP entries, `dropped_cwd`, and `ProviderConfigRoots` ignoring `shadow_home_path`.
+    #[test]
+    fn native_mcp_flags_and_config_roots() {
+        use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+        use pamu_provider_api::{CodexInstanceConfig, ExternalMcpTransportKind, ProviderConfig};
+
+        use crate::extensions::{
+            McpConflictState, McpServerSource, McpServerStatus, ProviderConfigRoots,
+            ProviderNativeMcpEntry, build_native_import_preview, project_workspace_mcp_states,
+            reconcile_conflict_states,
+        };
+
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::write(
+            ws.path().join(".mcp.json"),
+            r#"{"mcpServers":{"good":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        let ws_states = project_workspace_mcp_states(
+            &crate::extensions::discover_workspace_mcp_declarations(ws.path()).declarations,
+            &[],
+            &BTreeSet::new(),
+        );
+
+        // 3. Disabled native MCP projects Disabled with `dropped_cwd` and does not shadow Pamu.
+        let native_disabled = ProviderNativeMcpEntry {
+            provider: "claude".into(),
+            name: "good".into(),
+            source_label: "Claude".into(),
+            source_path: "~/.claude.json".into(),
+            transport_kind: ExternalMcpTransportKind::Stdio,
+            command: Some("npx".into()),
+            args: vec![],
+            has_cwd: true,
+            native_enabled: false,
+            url: None,
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+            fingerprint: "fp-native".into(),
+        };
+        let preview = build_native_import_preview(&native_disabled, true);
+        assert!(preview.dropped_cwd);
+        assert!(!preview.native_enabled);
+        let mut reconciled = ws_states;
+        reconcile_conflict_states(
+            &mut reconciled,
+            &HashMap::new(),
+            &[native_disabled],
+            true,
+            &BTreeSet::from(["claude".to_string()]),
+        );
+        let native_row = reconciled
+            .iter()
+            .find(|s| s.source == McpServerSource::ProviderNative)
+            .unwrap();
+        assert_eq!(native_row.status, McpServerStatus::Disabled);
+        assert!(!native_row.enabled);
+        assert_eq!(reconciled[0].conflict_state, McpConflictState::None);
+
+        // 4. `ProviderConfigRoots` honors `home_path` and ignores `shadow_home_path`.
+        let base_dir = tempfile::tempdir().unwrap();
+        let shadow_dir = tempfile::tempdir().unwrap();
+        let roots = ProviderConfigRoots::from_home(None).with_instance(
+            "codex",
+            Some(&ProviderConfig::Codex(CodexInstanceConfig {
+                home_path: Some(base_dir.path().to_string_lossy().into_owned()),
+                shadow_home_path: Some(shadow_dir.path().to_string_lossy().into_owned()),
+                ..CodexInstanceConfig::default()
+            })),
+            &[],
+            None,
+        );
+        assert_eq!(
+            roots.effective_codex_dir().unwrap(),
+            dunce::canonicalize(base_dir.path()).unwrap()
+        );
+    }
+
+    /// Verifies nested `.claude/CLAUDE.md` / `.claude/rules/**/*.md` bounds and active-provider skill priority.
+    #[test]
+    fn claude_rules_depth_and_active_provider_skill_priority() {
+        use pamu_provider_api::MAX_WORKSPACE_SKILLS;
+
+        use crate::extensions::{discover_project_rules, discover_skills};
+
+        // 5. Workspace `.claude/CLAUDE.md` and nested `.claude/rules/**/*.md` (depth <= 4, skips `.git`/`node_modules`).
+        let rules_ws = tempfile::tempdir().unwrap();
+        let claude_rules = rules_ws.path().join(".claude").join("rules");
+        std::fs::create_dir_all(claude_rules.join("sub").join("deep")).unwrap();
+        std::fs::create_dir_all(claude_rules.join("node_modules").join("pkg")).unwrap();
+        std::fs::create_dir_all(
+            claude_rules
+                .join("d1")
+                .join("d2")
+                .join("d3")
+                .join("d4")
+                .join("d5"),
+        )
+        .unwrap();
+        std::fs::write(
+            rules_ws.path().join(".claude").join("CLAUDE.md"),
+            "# nested",
+        )
+        .unwrap();
+        std::fs::write(claude_rules.join("sub").join("deep").join("r.md"), "# rule").unwrap();
+        std::fs::write(
+            claude_rules
+                .join("node_modules")
+                .join("pkg")
+                .join("skip.md"),
+            "# skip",
+        )
+        .unwrap();
+        std::fs::write(
+            claude_rules
+                .join("d1")
+                .join("d2")
+                .join("d3")
+                .join("d4")
+                .join("d5")
+                .join("too-deep.md"),
+            "# too deep",
+        )
+        .unwrap();
+        let discovered_rules =
+            discover_project_rules(None, Some(rules_ws.path()), Some("claude"), None);
+        assert!(
+            discovered_rules
+                .rules
+                .iter()
+                .any(|r| r.display_path == ".claude/CLAUDE.md")
+        );
+        assert!(
+            discovered_rules
+                .rules
+                .iter()
+                .any(|r| r.display_path == ".claude/rules/sub/deep/r.md")
+        );
+        assert!(
+            !discovered_rules
+                .rules
+                .iter()
+                .any(|r| r.display_path.contains("node_modules"))
+        );
+        assert!(
+            !discovered_rules
+                .rules
+                .iter()
+                .any(|r| r.display_path.contains("too-deep.md"))
+        );
+
+        // 6. Active-provider skill root priority prevents unrelated providers from exhausting cap.
+        let skills_ws = tempfile::tempdir().unwrap();
+        let codex_root = skills_ws.path().join(".codex").join("skills");
+        for idx in 0..(MAX_WORKSPACE_SKILLS + 2) {
+            let folder = codex_root.join(format!("codex-s-{idx:03}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                format!("---\nname: codex-s-{idx:03}\ndescription: test\n---\nbody"),
+            )
+            .unwrap();
+        }
+        let claude_skill = skills_ws
+            .path()
+            .join(".claude")
+            .join("skills")
+            .join("active-claude");
+        std::fs::create_dir_all(&claude_skill).unwrap();
+        std::fs::write(
+            claude_skill.join("SKILL.md"),
+            "---\nname: active-claude\ndescription: prioritized\n---\nbody",
+        )
+        .unwrap();
+        let discovered_skills =
+            discover_skills(None, Some(skills_ws.path()), None, &[], Some("claude"));
+        assert!(
+            discovered_skills
+                .skills
+                .iter()
+                .any(|s| s.name == "active-claude"),
+            "active provider skill root must be scanned before unrelated roots exhaust cap"
+        );
+    }
+
+    /// Verifies isolated `CLAUDE_CONFIG_DIR` scans only its own `.claude.json` and never parent/home configs.
+    #[test]
+    fn isolated_claude_config_dir_excludes_parent_and_home_native_mcps() {
+        use crate::extensions::{ProviderConfigRoots, discover_provider_native_mcps_with_roots};
+
+        let home = tempfile::tempdir().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let isolated = parent.path().join("claude-profile");
+        std::fs::create_dir_all(&isolated).unwrap();
+        std::fs::write(
+            home.path().join(".claude.json"),
+            r#"{"mcpServers":{"home-srv":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            parent.path().join(".claude.json"),
+            r#"{"mcpServers":{"parent-srv":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            isolated.join(".claude.json"),
+            r#"{"mcpServers":{"isolated-srv":{"command":"node"}}}"#,
+        )
+        .unwrap();
+
+        let roots = ProviderConfigRoots {
+            home_dir: Some(dunce::canonicalize(home.path()).unwrap()),
+            claude_config_dir: Some(dunce::canonicalize(&isolated).unwrap()),
+            ..ProviderConfigRoots::default()
+        };
+        let entries = discover_provider_native_mcps_with_roots(&roots, Some("claude"));
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["isolated-srv"]);
+    }
+
+    /// Verifies custom-root user skills report their actual path and pass `resolve_verified_skill_path_with_roots`.
+    #[test]
+    fn custom_root_skill_discovery_and_path_verification() {
+        use crate::extensions::{
+            ProviderConfigRoots, discover_skills_with_roots, resolve_verified_skill_path_with_roots,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let custom_claude = tempfile::tempdir().unwrap();
+        let skill_dir = custom_claude.path().join("skills").join("custom-only");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        let skill_file = skill_dir.join("SKILL.md");
+        std::fs::write(
+            &skill_file,
+            "---\nname: custom-only\ndescription: from custom root\n---\nbody",
+        )
+        .unwrap();
+
+        let canonical_custom = dunce::canonicalize(custom_claude.path()).unwrap();
+        let roots = ProviderConfigRoots {
+            home_dir: Some(dunce::canonicalize(home.path()).unwrap()),
+            claude_config_dir: Some(canonical_custom.clone()),
+            ..ProviderConfigRoots::default()
+        };
+        let discovered = discover_skills_with_roots(None, None, &roots, &[], Some("claude"));
+        let entry = discovered
+            .skills
+            .iter()
+            .find(|s| s.name == "custom-only")
+            .expect("custom-root skill discovered");
+        let display_path = entry
+            .display_path
+            .as_deref()
+            .expect("custom-root skill has display_path");
+        assert!(
+            !display_path.starts_with("~/"),
+            "custom-root skill must not spoof home-relative display_path: {display_path}"
+        );
+        let expected = dunce::canonicalize(&skill_file).unwrap();
+        let verified =
+            resolve_verified_skill_path_with_roots(None, &roots, display_path, Some("claude"));
+        assert_eq!(verified.as_deref(), Some(expected.as_path()));
+        assert!(
+            resolve_verified_skill_path_with_roots(
+                None,
+                &roots,
+                "~/.claude/skills/custom-only/SKILL.md",
+                Some("claude"),
+            )
+            .is_none(),
+            "home-relative alias must not resolve into a separate custom config dir"
+        );
+        assert!(
+            resolve_verified_skill_path_with_roots(None, &roots, display_path, Some("codex"))
+                .is_none(),
+            "provider mismatch must reject custom claude skill"
+        );
+    }
+
+    /// Verifies Antigravity native MCP discovery reads `<profile_dir>/config/mcp_config.json`.
+    #[test]
+    fn antigravity_profile_dir_discovers_native_mcp_config() {
+        use crate::extensions::{ProviderConfigRoots, discover_provider_native_mcps_with_roots};
+
+        let profile = tempfile::tempdir().unwrap();
+        let config_dir = profile.path().join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(
+            config_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"agy-srv":{"command":"node"}}}"#,
+        )
+        .unwrap();
+
+        let roots = ProviderConfigRoots {
+            antigravity_profile_dir: Some(dunce::canonicalize(profile.path()).unwrap()),
+            ..ProviderConfigRoots::default()
+        };
+        let entries = discover_provider_native_mcps_with_roots(&roots, Some("antigravity"));
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["agy-srv"]);
+    }
+
+    /// Verifies non-existent isolated config dirs never fall back to home MCPs or skills,
+    /// Antigravity profile dirs never leak `~/.gemini/settings.json`, and skill verification
+    /// honors `antigravity_profile_dir` and Windows case-insensitive absolute paths.
+    #[test]
+    fn isolated_missing_roots_and_antigravity_profile_prevent_home_leaks() {
+        use crate::extensions::{
+            ProviderConfigRoots, discover_provider_native_mcps_with_roots,
+            resolve_verified_skill_path_with_roots,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let missing_claude = home.path().join("does-not-exist-claude");
+        let missing_agy = home.path().join("does-not-exist-agy");
+
+        // Seed home MCPs and skills that must NOT leak through isolated roots.
+        std::fs::write(
+            home.path().join(".claude.json"),
+            r#"{"mcpServers":{"home-claude":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        let gemini_dir = home.path().join(".gemini");
+        std::fs::create_dir_all(&gemini_dir).unwrap();
+        std::fs::write(
+            gemini_dir.join("settings.json"),
+            r#"{"mcpServers":{"home-gemini":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        let home_claude_skill = home.path().join(".claude").join("skills").join("leak");
+        std::fs::create_dir_all(&home_claude_skill).unwrap();
+        std::fs::write(
+            home_claude_skill.join("SKILL.md"),
+            "---\nname: leak\ndescription: home leak\n---\nbody",
+        )
+        .unwrap();
+
+        let claude_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "claude",
+            None,
+            &[],
+            Some(&missing_claude),
+        );
+        assert!(claude_roots.claude_config_dir.is_some());
+        assert!(
+            discover_provider_native_mcps_with_roots(&claude_roots, Some("claude")).is_empty(),
+            "missing isolated CLAUDE_CONFIG_DIR must not leak ~/.claude.json"
+        );
+        assert!(
+            resolve_verified_skill_path_with_roots(
+                None,
+                &claude_roots,
+                "~/.claude/skills/leak/SKILL.md",
+                Some("claude"),
+            )
+            .is_none(),
+            "home alias must be rejected when isolated CLAUDE_CONFIG_DIR overrides default root"
+        );
+
+        let missing_agy_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "antigravity",
+            None,
+            &[],
+            Some(&missing_agy),
+        );
+        assert!(
+            discover_provider_native_mcps_with_roots(&missing_agy_roots, Some("antigravity"))
+                .is_empty(),
+            "isolated antigravity profile dir must not fall through to ~/.gemini/settings.json"
+        );
+
+        let agy_skill_dir = profile.path().join("skills").join("agy-tool");
+        std::fs::create_dir_all(&agy_skill_dir).unwrap();
+        let agy_skill_file = agy_skill_dir.join("SKILL.md");
+        std::fs::write(
+            &agy_skill_file,
+            "---\nname: agy-tool\ndescription: profile skill\n---\nbody",
+        )
+        .unwrap();
+        let agy_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "antigravity",
+            None,
+            &[],
+            Some(profile.path()),
+        );
+        let expected_agy = dunce::canonicalize(&agy_skill_file).unwrap();
+        assert_eq!(
+            resolve_verified_skill_path_with_roots(
+                None,
+                &agy_roots,
+                &expected_agy.to_string_lossy(),
+                Some("antigravity"),
+            )
+            .as_deref(),
+            Some(expected_agy.as_path())
+        );
+
+        #[cfg(windows)]
+        {
+            let upper = expected_agy.to_string_lossy().to_uppercase();
+            assert_eq!(
+                resolve_verified_skill_path_with_roots(
+                    None,
+                    &agy_roots,
+                    &upper,
+                    Some("antigravity")
+                )
+                .as_deref(),
+                Some(expected_agy.as_path())
+            );
+        }
+    }
+
+    /// Verifies Windows case-insensitive `skill.md` lookup inside isolated custom roots.
+    #[cfg(windows)]
+    #[test]
+    fn windows_lowercase_skill_md_in_isolated_custom_root_is_accepted() {
+        use crate::extensions::{ProviderConfigRoots, resolve_verified_skill_path_with_roots};
+
+        let home = tempfile::tempdir().unwrap();
+        let lower_dir = tempfile::tempdir().unwrap();
+        let lower_skill_dir = lower_dir.path().join("skills").join("lower-tool");
+        std::fs::create_dir_all(&lower_skill_dir).unwrap();
+        let lower_file = lower_skill_dir.join("skill.md");
+        std::fs::write(
+            &lower_file,
+            "---\nname: lower-tool\ndescription: lowercase skill\n---\nbody",
+        )
+        .unwrap();
+        let lower_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "claude",
+            None,
+            &[],
+            Some(lower_dir.path()),
+        );
+        let expected_lower = dunce::canonicalize(&lower_file).unwrap();
+        assert_eq!(
+            resolve_verified_skill_path_with_roots(
+                None,
+                &lower_roots,
+                &expected_lower.to_string_lossy(),
+                Some("claude"),
+            )
+            .as_deref(),
+            Some(expected_lower.as_path())
+        );
+    }
+
+    /// Verifies `resolve_native_mcp_import_input_with_roots` imports strictly from isolated roots
+    /// with zero leaks from default home configs.
+    #[test]
+    fn isolated_native_mcp_import_blocks_default_home_leaks() {
+        use crate::extensions::{
+            ImportNativeMcpServerRequest, NativeMcpImportConflictStrategy, ProviderConfigRoots,
+            resolve_native_mcp_import_input_with_roots,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+
+        let home_claude_mcp = home.path().join(".claude.json");
+        std::fs::write(
+            &home_claude_mcp,
+            r#"{"mcpServers":{"home-only":{"command":"echo","args":["home"]}}}"#,
+        )
+        .unwrap();
+        let iso_claude = tempfile::tempdir().unwrap();
+        std::fs::write(
+            iso_claude.path().join(".claude.json"),
+            r#"{"mcpServers":{"iso-claude":{"command":"echo","args":["iso"]}}}"#,
+        )
+        .unwrap();
+        let iso_claude_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "claude",
+            None,
+            &[],
+            Some(iso_claude.path()),
+        );
+        let req_iso = ImportNativeMcpServerRequest {
+            provider: "claude".into(),
+            provider_instance_id: Some("claude-iso".into()),
+            source_name: "iso-claude".into(),
+            target_name: None,
+            enabled: true,
+            conflict_strategy: NativeMcpImportConflictStrategy::FailOnConflict,
+            env_fills: Vec::new(),
+            header_fills: Vec::new(),
+        };
+        assert_eq!(
+            resolve_native_mcp_import_input_with_roots(&iso_claude_roots, &req_iso)
+                .unwrap()
+                .0
+                .name,
+            "iso-claude"
+        );
+        let req_home_leak = ImportNativeMcpServerRequest {
+            source_name: "home-only".into(),
+            ..req_iso
+        };
+        assert!(matches!(
+            resolve_native_mcp_import_input_with_roots(&iso_claude_roots, &req_home_leak),
+            Err(crate::ExtensionsError::NotFound(_))
+        ));
+
+        let agy_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "antigravity",
+            None,
+            &[],
+            Some(profile.path()),
+        );
+        let agy_cfg_dir = profile.path().join("config");
+        std::fs::create_dir_all(&agy_cfg_dir).unwrap();
+        std::fs::write(
+            agy_cfg_dir.join("mcp_config.json"),
+            r#"{"mcpServers":{"iso-agy":{"command":"echo","args":["agy"]}}}"#,
+        )
+        .unwrap();
+        let req_agy = ImportNativeMcpServerRequest {
+            provider: "antigravity".into(),
+            provider_instance_id: Some("agy-iso".into()),
+            source_name: "iso-agy".into(),
+            target_name: None,
+            enabled: true,
+            conflict_strategy: NativeMcpImportConflictStrategy::FailOnConflict,
+            env_fills: Vec::new(),
+            header_fills: Vec::new(),
+        };
+        assert_eq!(
+            resolve_native_mcp_import_input_with_roots(&agy_roots, &req_agy)
+                .unwrap()
+                .0
+                .name,
+            "iso-agy"
+        );
+        let home_gemini_dir = home.path().join(".gemini");
+        std::fs::create_dir_all(&home_gemini_dir).unwrap();
+        std::fs::write(
+            home_gemini_dir.join("settings.json"),
+            r#"{"mcpServers":{"home-gemini":{"command":"echo","args":["leak"]}}}"#,
+        )
+        .unwrap();
+        let req_agy_leak = ImportNativeMcpServerRequest {
+            source_name: "home-gemini".into(),
+            ..req_agy
+        };
+        assert!(matches!(
+            resolve_native_mcp_import_input_with_roots(&agy_roots, &req_agy_leak),
+            Err(crate::ExtensionsError::NotFound(_))
+        ));
+    }
+
+    /// Verifies symlinked skills in custom provider roots, `antigravity_profile_dir` `GEMINI.md`,
+    /// deterministic `.claude/rules` truncation, and `validate_local_dir` sanitization.
+    #[test]
+    fn custom_roots_symlinks_rules_truncation_and_dir_sanitization() {
+        use crate::extensions::{
+            ProviderConfigRoots, discover_project_rules_with_roots,
+            resolve_verified_skill_path_with_roots,
+        };
+        use std::fs;
+
+        let home = tempfile::tempdir().unwrap();
+        let custom_claude = tempfile::tempdir().unwrap();
+        let external_skill = tempfile::tempdir().unwrap();
+        fs::write(
+            external_skill.path().join("SKILL.md"),
+            "---\nname: linked\ndescription: linked skill\n---\nBody",
+        )
+        .unwrap();
+        let skills_dir = custom_claude.path().join("skills");
+        fs::create_dir_all(&skills_dir).unwrap();
+        let link_path = skills_dir.join("linked");
+        #[cfg(windows)]
+        let linked_ok = std::os::windows::fs::symlink_dir(external_skill.path(), &link_path)
+            .is_ok()
+            || pamu_platform::process::create_windows_junction(&link_path, external_skill.path())
+                .is_ok();
+        #[cfg(unix)]
+        let linked_ok = std::os::unix::fs::symlink(external_skill.path(), &link_path).is_ok();
+        let agy_dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(home.path().join(".gemini")).unwrap();
+        fs::write(home.path().join(".gemini").join("GEMINI.md"), "home rule").unwrap();
+        fs::write(agy_dir.path().join("GEMINI.md"), "profile rule").unwrap();
+        let roots = ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            claude_config_dir: Some(custom_claude.path().to_path_buf()),
+            antigravity_profile_dir: Some(agy_dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        if linked_ok {
+            let candidate = link_path.join("SKILL.md").to_string_lossy().into_owned();
+            assert!(
+                resolve_verified_skill_path_with_roots(None, &roots, &candidate, Some("claude"))
+                    .is_some()
+            );
+        }
+        let discovered = discover_project_rules_with_roots(None, None, Some("antigravity"), &roots);
+        assert!(discovered.rules.iter().any(|r| {
+            r.preview
+                .as_deref()
+                .is_some_and(|p| p.contains("profile rule"))
+        }));
+        assert!(!discovered.rules.iter().any(|r| {
+            r.preview
+                .as_deref()
+                .is_some_and(|p| p.contains("home rule"))
+        }));
+
+        let blank_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "claude",
+            None,
+            &[("CLAUDE_CONFIG_DIR".into(), "   ".into())],
+            None,
+        );
+        assert_eq!(blank_roots.claude_config_dir, None);
+        let quoted = format!("\"{}\"", custom_claude.path().display());
+        let quoted_roots = ProviderConfigRoots::from_home(Some(home.path())).with_instance(
+            "claude",
+            None,
+            &[("CLAUDE_CONFIG_DIR".into(), quoted)],
+            None,
+        );
+        assert!(quoted_roots.claude_config_dir.is_some());
+    }
+
+    /// Verifies deterministic `.claude/rules` alphabetical truncation, directory-named `.md` resilience,
+    /// workspace-relative stdio MCP resolution, and `env_expand` template/redaction invariants.
+    #[test]
+    fn rules_ordering_stdio_root_resolution_and_env_expand_invariants() {
+        use crate::extensions::{
+            ProviderConfigRoots, discover_project_rules_with_roots,
+            mcp_probe::{
+                env_expand::expand_resolved_server, probe::resolve_stdio_command_for_root,
+            },
+        };
+        use pamu_provider_api::{
+            HydratedExternalMcpTransport, HydratedMcpEnvEntry, ResolvedExternalMcpServer,
+        };
+        use std::fs;
+
+        let ws = tempfile::tempdir().unwrap();
+        let rules_dir = ws.path().join(".claude").join("rules");
+        fs::create_dir_all(rules_dir.join("00-dir.md")).unwrap();
+        for idx in 0..35 {
+            fs::write(
+                rules_dir.join(format!("r-{idx:02}.md")),
+                format!("rule {idx}"),
+            )
+            .unwrap();
+        }
+        let rules = discover_project_rules_with_roots(
+            None,
+            Some(ws.path()),
+            Some("claude"),
+            &ProviderConfigRoots::default(),
+        );
+        assert!(rules.truncated);
+        assert_eq!(
+            rules.rules.len(),
+            pamu_provider_api::MAX_WORKSPACE_PROJECT_RULES
+        );
+        assert!(rules.rules[0].display_path.ends_with("r-00.md"));
+
+        let scripts = ws.path().join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        #[cfg(windows)]
+        let script_name = "mock-mcp.cmd";
+        #[cfg(not(windows))]
+        let script_name = "mock-mcp.sh";
+        let script_path = scripts.join(script_name);
+        fs::write(&script_path, "echo ok").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&script_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&script_path, perms).unwrap();
+        }
+        let resolved_cmd = resolve_stdio_command_for_root(
+            &format!("./scripts/{script_name}"),
+            None,
+            Some(ws.path()),
+        );
+        assert!(resolved_cmd.is_some());
+
+        let ws_server = ResolvedExternalMcpServer {
+            id: "workspace:demo".into(),
+            name: "demo".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: "node".into(),
+                args: vec![
+                    "-e".into(),
+                    "console.log(`${1 + 1}`, `${a.b}`)".into(),
+                    "${PAMU_MISSING_TEST_VAR:-foo }".into(),
+                ],
+                env: vec![],
+            },
+            secret_values: vec![],
+        };
+        let exp_ws = expand_resolved_server(&ws_server).unwrap();
+        if let HydratedExternalMcpTransport::Stdio { args, .. } = exp_ws.transport {
+            assert_eq!(args[1], "console.log(`${1 + 1}`, `${a.b}`)");
+            assert_eq!(args[2], "foo ");
+        } else {
+            panic!("expected stdio transport");
+        }
+        let user_server = ResolvedExternalMcpServer {
+            id: "user:literal".into(),
+            name: "literal".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: "node".into(),
+                args: vec![],
+                env: vec![HydratedMcpEnvEntry::plain("MSG", "hello ${world}")],
+            },
+            secret_values: vec![],
+        };
+        let exp_user = expand_resolved_server(&user_server).unwrap();
+        assert!(exp_user.secret_values.is_empty());
     }
 }

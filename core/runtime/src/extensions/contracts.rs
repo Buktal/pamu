@@ -264,7 +264,10 @@ pub struct NativeMcpImportPreview {
     pub transport_kind: ExternalMcpTransportKind,
     pub command: Option<String>,
     pub args: Vec<String>,
-    pub cwd: Option<String>,
+    #[serde(default)]
+    pub dropped_cwd: bool,
+    #[serde(default = "default_import_true")]
+    pub native_enabled: bool,
     pub url: Option<String>,
     pub env: Vec<NativeMcpKeyValueEntry>,
     pub headers: Vec<NativeMcpKeyValueEntry>,
@@ -312,6 +315,8 @@ const fn default_import_true() -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct ImportNativeMcpServerRequest {
     pub provider: String,
+    #[serde(default)]
+    pub provider_instance_id: Option<String>,
     pub source_name: String,
     #[serde(default)]
     pub target_name: Option<String>,

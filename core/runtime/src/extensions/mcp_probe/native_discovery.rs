@@ -16,7 +16,8 @@ use pamu_provider_api::{
 use serde_json::Value;
 
 use crate::extensions::{
-    McpConflictState, McpServerSource, McpServerState, McpServerStatus, WorkspaceMcpDeclaration,
+    McpConflictState, McpServerSource, McpServerState, McpServerStatus, ProviderConfigRoots,
+    WorkspaceMcpDeclaration,
 };
 
 use super::native_import::build_native_import_preview;
@@ -34,7 +35,8 @@ pub struct ProviderNativeMcpEntry {
     pub transport_kind: ExternalMcpTransportKind,
     pub command: Option<String>,
     pub args: Vec<String>,
-    pub cwd: Option<String>,
+    pub has_cwd: bool,
+    pub native_enabled: bool,
     pub url: Option<String>,
     pub env: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
@@ -52,7 +54,8 @@ impl fmt::Debug for ProviderNativeMcpEntry {
             .field("transport_kind", &self.transport_kind)
             .field("command", &self.command)
             .field("args_len", &self.args.len())
-            .field("cwd", &self.cwd)
+            .field("has_cwd", &self.has_cwd)
+            .field("native_enabled", &self.native_enabled)
             .field(
                 "url",
                 &self
@@ -67,57 +70,91 @@ impl fmt::Debug for ProviderNativeMcpEntry {
     }
 }
 
-/// Discovers read-only native MCP configurations from user-global provider config files.
+/// Discovers read-only native MCP configurations from default user-global provider config files.
 pub fn discover_provider_native_mcps(
     home_dir: Option<&Path>,
     active_provider: Option<&str>,
 ) -> Vec<ProviderNativeMcpEntry> {
-    let Some(home) = home_dir else {
-        return Vec::new();
-    };
+    let roots = ProviderConfigRoots::from_home(home_dir);
+    discover_provider_native_mcps_with_roots(&roots, active_provider)
+}
+
+/// Discovers read-only native MCP configurations using resolved per-instance provider config roots
+/// (never scanning auth-isolated `shadow_home_path`).
+pub fn discover_provider_native_mcps_with_roots(
+    roots: &ProviderConfigRoots,
+    active_provider: Option<&str>,
+) -> Vec<ProviderNativeMcpEntry> {
     let mut entries = Vec::new();
     let want = |provider: &str| active_provider.is_none_or(|p| p.is_empty() || p == provider);
 
-    if want("claude") {
+    if want("claude")
+        && let Some(claude_dir) = roots.effective_claude_dir()
+    {
+        if roots.claude_config_dir.is_some() {
+            // Isolated `CLAUDE_CONFIG_DIR` / `home_path`: never probe parent or default `~/.claude.json`.
+            scan_json_mcp_map(
+                &claude_dir.join(".claude.json"),
+                "mcpServers",
+                "claude",
+                "Claude (.claude.json)",
+                &mut entries,
+            );
+        } else if let Some(home) = roots.home_dir.as_ref() {
+            scan_json_mcp_map(
+                &home.join(".claude.json"),
+                "mcpServers",
+                "claude",
+                "Claude (~/.claude.json)",
+                &mut entries,
+            );
+        }
         scan_json_mcp_map(
-            &home.join(".claude.json"),
+            &claude_dir.join("settings.json"),
             "mcpServers",
             "claude",
-            "Claude (~/.claude.json)",
-            &mut entries,
-        );
-        scan_json_mcp_map(
-            &home.join(".claude").join("settings.json"),
-            "mcpServers",
-            "claude",
-            "Claude (~/.claude/settings.json)",
+            "Claude (settings.json)",
             &mut entries,
         );
     }
-    if want("codex") {
+    if want("codex")
+        && let Some(codex_dir) = roots.effective_codex_dir()
+    {
         scan_codex_toml_mcps(
-            &home.join(".codex").join("config.toml"),
-            "Codex (~/.codex/config.toml)",
+            &codex_dir.join("config.toml"),
+            "Codex (config.toml)",
             &mut entries,
         );
     }
-    if want("opencode") {
+    if want("opencode")
+        && let Some(opencode_dir) = roots.effective_opencode_dir()
+    {
         scan_json_mcp_map(
-            &home.join(".config").join("opencode").join("opencode.json"),
+            &opencode_dir.join("opencode.json"),
             "mcp",
             "opencode",
-            "OpenCode (~/.config/opencode/opencode.json)",
+            "OpenCode (opencode.json)",
             &mut entries,
         );
     }
     if want("antigravity") {
-        scan_json_mcp_map(
-            &home.join(".gemini").join("settings.json"),
-            "mcpServers",
-            "antigravity",
-            "Antigravity (~/.gemini/settings.json)",
-            &mut entries,
-        );
+        if let Some(profile_dir) = roots.antigravity_profile_dir.as_ref() {
+            scan_json_mcp_map(
+                &profile_dir.join("config").join("mcp_config.json"),
+                "mcpServers",
+                "antigravity",
+                "Antigravity (mcp_config.json)",
+                &mut entries,
+            );
+        } else if let Some(home) = roots.home_dir.as_ref() {
+            scan_json_mcp_map(
+                &home.join(".gemini").join("settings.json"),
+                "mcpServers",
+                "antigravity",
+                "Antigravity (~/.gemini/settings.json)",
+                &mut entries,
+            );
+        }
     }
 
     // Deduplicate identical `(provider, name)` entries keeping first-seen precedence.
@@ -135,13 +172,10 @@ pub fn discover_provider_native_mcps(
 /// Computes a stable conflict-comparison fingerprint for a user-level Pamu MCP config.
 pub fn fingerprint_user_mcp_config(config: &ExternalMcpServerConfig) -> String {
     let payload = match &config.transport {
-        ExternalMcpTransportConfig::Stdio {
-            command, args, cwd, ..
-        } => serde_json::json!({
+        ExternalMcpTransportConfig::Stdio { command, args, .. } => serde_json::json!({
             "kind": "stdio",
             "command": command.trim(),
             "args": args,
-            "cwd": cwd.as_deref().map(str::trim),
         }),
         ExternalMcpTransportConfig::StreamableHttp(remote) => serde_json::json!({
             "kind": "streamable_http",
@@ -162,7 +196,6 @@ pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
             "kind": "stdio",
             "command": decl.command.as_deref().map(str::trim),
             "args": &decl.args,
-            "cwd": decl.cwd.as_deref().map(str::trim),
         }),
         ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
             "kind": "streamable_http",
@@ -184,12 +217,9 @@ pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
 
 /// Applies honest conflict classification across User Pamu, Workspace `.mcp.json`, and
 /// Provider Native MCP server projections driven solely by adapter capability declarations:
-/// 1. User Pamu > Workspace `.mcp.json` (workspace duplicate -> `ShadowedByUser`).
-/// 2. Pamu vs Provider Native with identical fingerprint -> `DedupedIdentical`.
-/// 3. Pamu vs Provider Native with same name and differing config:
-///    - When `active_overrides_native_by_name` is `true`: Pamu `OverridingNative`,
-///      native `ShadowedByPamu` (`enabled = false`).
-///    - Otherwise: both sides are honestly marked `CoexistsWithNative` (`enabled = true`).
+/// 1. Only enabled User Pamu servers shadow Workspace `.mcp.json` (`ShadowedByUser`).
+/// 2. Only enabled native entries participate in conflict/dedup classification.
+/// 3. Differing same-name configs become `OverridingNative`/`ShadowedByPamu` or `CoexistsWithNative`.
 pub fn reconcile_conflict_states(
     states: &mut Vec<McpServerState>,
     pamu_fingerprints: &HashMap<String, String>,
@@ -199,26 +229,31 @@ pub fn reconcile_conflict_states(
 ) {
     let supports_override = active_overrides_native_by_name;
     let mut native_by_name: HashMap<String, &ProviderNativeMcpEntry> = HashMap::new();
-    for native in native_entries {
+    for native in native_entries.iter().filter(|entry| entry.native_enabled) {
         native_by_name
             .entry(native.name.to_ascii_lowercase())
             .or_insert(native);
     }
 
-    let mut user_names = BTreeMap::new();
+    let mut enabled_user_names = BTreeSet::new();
     for state in states.iter() {
-        if state.source == McpServerSource::UserPamu {
-            user_names.insert(state.name.to_ascii_lowercase(), state.id.clone());
+        if state.source == McpServerSource::UserPamu && state.enabled {
+            enabled_user_names.insert(state.name.to_ascii_lowercase());
         }
     }
 
     let mut pamu_effective_by_name: HashMap<String, (String, bool)> = HashMap::new();
     for state in states.iter_mut() {
         let lower = state.name.to_ascii_lowercase();
-        if state.source == McpServerSource::WorkspaceDeclaration && user_names.contains_key(&lower)
-        {
-            state.conflict_state = McpConflictState::ShadowedByUser;
-            continue;
+        if state.source == McpServerSource::WorkspaceDeclaration {
+            state.conflict_state = if enabled_user_names.contains(&lower) {
+                McpConflictState::ShadowedByUser
+            } else {
+                McpConflictState::None
+            };
+            if state.conflict_state == McpConflictState::ShadowedByUser {
+                continue;
+            }
         }
         let is_pamu_active = state.enabled;
         let fp = pamu_fingerprints
@@ -239,20 +274,42 @@ pub fn reconcile_conflict_states(
         }
     }
 
+    append_native_mcp_states(
+        states,
+        native_entries,
+        &pamu_effective_by_name,
+        supports_override,
+        native_override_providers,
+    );
+}
+
+/// Appends read-only provider-native MCP server projections with reconciled conflict metadata.
+fn append_native_mcp_states(
+    states: &mut Vec<McpServerState>,
+    native_entries: &[ProviderNativeMcpEntry],
+    pamu_effective_by_name: &HashMap<String, (String, bool)>,
+    supports_override: bool,
+    native_override_providers: &BTreeSet<String>,
+) {
     for native in native_entries {
         let lower = native.name.to_ascii_lowercase();
-        let conflict_state = match pamu_effective_by_name.get(&lower) {
-            Some((pamu_fp, true)) if !pamu_fp.is_empty() && pamu_fp == &native.fingerprint => {
-                McpConflictState::DedupedIdentical
-            }
-            Some((_, true)) if supports_override => McpConflictState::ShadowedByPamu,
-            Some((_, true)) => McpConflictState::CoexistsWithNative,
-            _ => McpConflictState::None,
+        let (conflict_state, native_enabled, status) = if !native.native_enabled {
+            (McpConflictState::None, false, McpServerStatus::Disabled)
+        } else {
+            let cs = match pamu_effective_by_name.get(&lower) {
+                Some((pamu_fp, true)) if !pamu_fp.is_empty() && pamu_fp == &native.fingerprint => {
+                    McpConflictState::DedupedIdentical
+                }
+                Some((_, true)) if supports_override => McpConflictState::ShadowedByPamu,
+                Some((_, true)) => McpConflictState::CoexistsWithNative,
+                _ => McpConflictState::None,
+            };
+            let enabled = matches!(
+                cs,
+                McpConflictState::None | McpConflictState::CoexistsWithNative
+            );
+            (cs, enabled, McpServerStatus::Disconnected)
         };
-        let native_enabled = matches!(
-            conflict_state,
-            McpConflictState::None | McpConflictState::CoexistsWithNative
-        );
         states.push(McpServerState {
             id: format!("native:{}:{}", native.provider, native.name),
             name: native.name.clone(),
@@ -261,7 +318,7 @@ pub fn reconcile_conflict_states(
             source_path: Some(native.source_path.clone()),
             transport_kind: native.transport_kind,
             enabled: native_enabled,
-            status: McpServerStatus::Disconnected,
+            status,
             conflict_state,
             tool_count: None,
             tools: Vec::new(),
@@ -400,12 +457,11 @@ fn parse_json_mcp_entry(
         _ if url.is_some() => ExternalMcpTransportKind::StreamableHttp,
         _ => return None,
     };
-    let cwd = obj
+    let has_cwd = obj
         .get("cwd")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+        .is_some_and(|s| !s.trim().is_empty());
+    let native_enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     let env = extract_json_string_map(obj, &["env", "environment"]);
     let headers = extract_json_string_map(obj, &["headers"]);
     let fp_payload = match transport_kind {
@@ -413,7 +469,6 @@ fn parse_json_mcp_entry(
             "kind": "stdio",
             "command": command,
             "args": args,
-            "cwd": cwd,
         }),
         ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
             "kind": "streamable_http",
@@ -436,7 +491,8 @@ fn parse_json_mcp_entry(
         transport_kind,
         command,
         args,
-        cwd,
+        has_cwd,
+        native_enabled,
         url,
         env,
         headers,
@@ -533,13 +589,17 @@ fn parse_codex_toml_mcp_entry(
     }
     let command = toml_trimmed_string(table, "command");
     let args = toml_string_vec(table, "args");
-    let cwd = toml_trimmed_string(table, "cwd");
+    let has_cwd = toml_trimmed_string(table, "cwd").is_some();
+    let native_enabled = table
+        .get("enabled")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true);
     let url = toml_trimmed_string(table, "url");
 
     let (kind, payload) = if let Some(cmd_str) = command.as_deref() {
         (
             ExternalMcpTransportKind::Stdio,
-            serde_json::json!({ "kind": "stdio", "command": cmd_str, "args": args, "cwd": cwd }),
+            serde_json::json!({ "kind": "stdio", "command": cmd_str, "args": args }),
         )
     } else {
         let u_str = url.as_deref()?;
@@ -604,7 +664,8 @@ fn parse_codex_toml_mcp_entry(
         transport_kind: kind,
         command,
         args,
-        cwd,
+        has_cwd,
+        native_enabled,
         url,
         env,
         headers,

@@ -1,26 +1,31 @@
 //! Read-only project rule file discovery following local non-network symlinks and Windows NTFS
-//! junctions (with visited-directory deduplication and network/UNC blocking), explicit EACCES
-//! diagnostics, provider effectiveness attribution, and bounded 100 KiB UTF-8 preview reading.
+//! junctions (with visited-directory deduplication and network/UNC blocking) and explicit EACCES
+//! diagnostics.
 //!
 //! Pamu NEVER injects or concatenates discovered project rule text into turn prompts.
 
 use std::{
     collections::HashSet,
-    fs::{self, File},
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use pamu_platform::paths::{
     LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base,
 };
-use pamu_provider_api::{MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_WORKSPACE_PROJECT_RULES};
+use pamu_provider_api::MAX_WORKSPACE_PROJECT_RULES;
 use uuid::Uuid;
 
-use super::{
-    ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
-    ProjectRuleEffectiveness, ProjectRuleEntry, ProjectRuleScope,
+use crate::extensions::{
+    ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ProjectRuleEffectiveness,
+    ProjectRuleEntry, ProjectRuleScope, ProviderConfigRoots,
     diagnostics::local_path_error_diagnostic,
+};
+
+use super::preview::{
+    DiscoveredProjectRules, classify_io_err, collect_ancestor_chain, display_relative, file_title,
+    find_nearest_git_root, mark_rules_truncated, path_entry_exists, read_rule_entry,
+    rule_diagnostic, to_forward_slash_string,
 };
 
 /// Immutable workspace context shared across recursive rule discovery helpers.
@@ -37,30 +42,6 @@ struct RuleScanState {
     workspace_rule_count: usize,
     seen_paths: HashSet<PathBuf>,
     visited_rule_dirs: HashSet<PathBuf>,
-}
-
-/// Builds a typed project-rule discovery diagnostic entry.
-fn rule_diagnostic(
-    code: &str,
-    severity: ExtensionDiagnosticSeverity,
-    path: Option<String>,
-    message: impl Into<String>,
-) -> ExtensionDiscoveryDiagnostic {
-    ExtensionDiscoveryDiagnostic {
-        domain: ExtensionDiagnosticDomain::Rule,
-        code: code.into(),
-        severity,
-        path,
-        message: message.into(),
-    }
-}
-
-/// Result returned by scanning workspace and user-global project rule files.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DiscoveredProjectRules {
-    pub rules: Vec<ProjectRuleEntry>,
-    pub truncated: bool,
-    pub diagnostics: Vec<ExtensionDiscoveryDiagnostic>,
 }
 
 /// Static descriptor of one standard project rule filename and the providers recognizing it.
@@ -106,6 +87,17 @@ pub fn discover_project_rules(
     active_provider: Option<&str>,
     home_dir: Option<&Path>,
 ) -> DiscoveredProjectRules {
+    let roots = ProviderConfigRoots::from_home(home_dir);
+    discover_project_rules_with_roots(workspace_id, execution_root, active_provider, &roots)
+}
+
+/// Discovers read-only project rules using resolved per-instance `ProviderConfigRoots`.
+pub fn discover_project_rules_with_roots(
+    workspace_id: Option<Uuid>,
+    execution_root: Option<&Path>,
+    active_provider: Option<&str>,
+    roots: &ProviderConfigRoots,
+) -> DiscoveredProjectRules {
     let mut state = RuleScanState {
         out: DiscoveredProjectRules::default(),
         workspace_rule_count: 0,
@@ -113,9 +105,12 @@ pub fn discover_project_rules(
         visited_rule_dirs: HashSet::new(),
     };
 
-    if let Some(home) = home_dir {
-        scan_user_global_rules(home, active_provider, &mut state.out, &mut state.seen_paths);
-    }
+    scan_user_global_rules(
+        roots,
+        active_provider,
+        &mut state.out,
+        &mut state.seen_paths,
+    );
 
     let Some(exec_root) = execution_root else {
         return state.out;
@@ -172,6 +167,22 @@ pub fn discover_project_rules(
                 ProjectRuleScope::Subdirectory
             };
             if record_workspace_rule(&candidate, &ctx, scope, spec.recognized_by, &mut state) {
+                state.workspace_rule_count += 1;
+            }
+        }
+
+        let claude_nested = dir.join(".claude").join("CLAUDE.md");
+        if path_entry_exists(&claude_nested) {
+            if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+                mark_rules_truncated(&mut state.out);
+                return state.out;
+            }
+            let scope = if is_root_dir {
+                ProjectRuleScope::RepoRoot
+            } else {
+                ProjectRuleScope::Subdirectory
+            };
+            if record_workspace_rule(&claude_nested, &ctx, scope, &["claude"], &mut state) {
                 state.workspace_rule_count += 1;
             }
         }
@@ -245,52 +256,93 @@ pub const USER_GLOBAL_RULE_RELATIVE_PATHS: &[&str] = &[
     ".gemini/GEMINI.md",
 ];
 
-/// Scans standard user-global rule files under `home_dir`.
+/// Scans standard user-global rule files using resolved `ProviderConfigRoots` (honoring
+/// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`/`XDG_CONFIG_HOME`, and `PI_CODING_AGENT_DIR`).
 fn scan_user_global_rules(
-    home_dir: &Path,
+    roots: &ProviderConfigRoots,
     active_provider: Option<&str>,
     out: &mut DiscoveredProjectRules,
     seen_paths: &mut HashSet<PathBuf>,
 ) {
-    let global_candidates: [(&str, &[&str]); 6] = [
-        (USER_GLOBAL_RULE_RELATIVE_PATHS[0], &["claude"]),
-        (USER_GLOBAL_RULE_RELATIVE_PATHS[1], &["codex"]),
-        (USER_GLOBAL_RULE_RELATIVE_PATHS[2], &["codex"]),
-        (USER_GLOBAL_RULE_RELATIVE_PATHS[3], &["opencode"]),
-        (USER_GLOBAL_RULE_RELATIVE_PATHS[4], &["pi"]),
-        (USER_GLOBAL_RULE_RELATIVE_PATHS[5], &["antigravity", "acp"]),
+    let candidates: Vec<(
+        Option<PathBuf>,
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+    )> = vec![
+        (
+            roots.effective_claude_dir(),
+            "CLAUDE.md",
+            USER_GLOBAL_RULE_RELATIVE_PATHS[0],
+            &["claude"],
+        ),
+        (
+            roots.effective_codex_dir(),
+            "AGENTS.md",
+            USER_GLOBAL_RULE_RELATIVE_PATHS[1],
+            &["codex"],
+        ),
+        (
+            roots.effective_codex_dir(),
+            "AGENTS.override.md",
+            USER_GLOBAL_RULE_RELATIVE_PATHS[2],
+            &["codex"],
+        ),
+        (
+            roots.effective_opencode_dir(),
+            "AGENTS.md",
+            USER_GLOBAL_RULE_RELATIVE_PATHS[3],
+            &["opencode"],
+        ),
+        (
+            roots.effective_pi_agent_dir(),
+            "AGENTS.md",
+            USER_GLOBAL_RULE_RELATIVE_PATHS[4],
+            &["pi"],
+        ),
+        (
+            roots
+                .antigravity_profile_dir
+                .clone()
+                .or_else(|| roots.home_dir.as_ref().map(|h| h.join(".gemini"))),
+            "GEMINI.md",
+            USER_GLOBAL_RULE_RELATIVE_PATHS[5],
+            &["antigravity", "acp"],
+        ),
     ];
 
-    for (rel_path, recognized_by) in global_candidates {
-        let mut path = home_dir.to_path_buf();
-        for seg in rel_path.split('/') {
-            path.push(seg);
-        }
-        let canonical = match resolve_local_canonical_path_from_base(home_dir, Path::new(rel_path))
-        {
-            Ok((resolved, _)) => resolved,
-            Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(LocalPathError::NetworkPath) => {
-                out.diagnostics.push(rule_diagnostic(
-                    "symlink_escape",
-                    ExtensionDiagnosticSeverity::Warning,
-                    Some(format!("~/{rel_path}")),
-                    "Blocked user-global rule symlink/junction targeting a network/UNC path",
-                ));
-                continue;
-            }
-            Err(_) => {
-                if !path_entry_exists(&path) {
+    for (base_opt, file_name, rel_path, recognized_by) in candidates {
+        let Some(base_dir) = base_opt else {
+            continue;
+        };
+        let path = base_dir.join(file_name);
+        let canonical =
+            match resolve_local_canonical_path_from_base(&base_dir, Path::new(file_name)) {
+                Ok((resolved, _)) => resolved,
+                Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => {
                     continue;
                 }
-                path.clone()
-            }
-        };
+                Err(LocalPathError::NetworkPath) => {
+                    out.diagnostics.push(rule_diagnostic(
+                        "symlink_escape",
+                        ExtensionDiagnosticSeverity::Warning,
+                        Some(format_user_rule_display_path(roots, &path)),
+                        "Blocked user-global rule symlink/junction targeting a network/UNC path",
+                    ));
+                    continue;
+                }
+                Err(_) => {
+                    if !path_entry_exists(&path) {
+                        continue;
+                    }
+                    path.clone()
+                }
+            };
         if !seen_paths.insert(canonical) {
             continue;
         }
-        let display_path = format!("~/{rel_path}");
-        let title = rel_path.rsplit('/').next().unwrap_or("RULE.md").to_string();
+        let display_path = format_user_rule_display_path(roots, &path);
+        let title = file_name.to_string();
         let entry = read_rule_entry(
             &path,
             format!("user:{rel_path}"),
@@ -307,8 +359,24 @@ fn scan_user_global_rules(
     }
 }
 
-/// Scans `.claude/rules/*.md` allowing local non-network symlinks/junctions while blocking
-/// UNC/network targets and deduplicating visited directories against cycles.
+/// Formats a user-global rule path relative to `home_dir` when inside it, otherwise absolute.
+fn format_user_rule_display_path(roots: &ProviderConfigRoots, path: &Path) -> String {
+    let rel = roots
+        .home_dir
+        .as_deref()
+        .and_then(|home| path.strip_prefix(home).ok());
+    rel.map_or_else(
+        || path.to_string_lossy().into_owned(),
+        |r| format!("~/{}", r.to_string_lossy().replace('\\', "/")),
+    )
+}
+
+/// Maximum recursive directory depth scanned inside `.claude/rules/`.
+const MAX_CLAUDE_RULES_DEPTH: usize = 4;
+/// Upper bound on candidate `.md` paths collected before sorting and deduplicating rules.
+const MAX_CLAUDE_RULES_SCAN_CANDIDATES: usize = MAX_WORKSPACE_PROJECT_RULES * 4;
+
+/// Scans `.claude/rules/**/*.md` (bounded to `MAX_CLAUDE_RULES_DEPTH`) in deterministic order.
 fn scan_claude_rules_dir(
     rules_dir: &Path,
     canonical_dir: &Path,
@@ -316,52 +384,17 @@ fn scan_claude_rules_dir(
     is_root_dir: bool,
     state: &mut RuleScanState,
 ) {
-    if !state.visited_rule_dirs.insert(canonical_dir.to_path_buf()) {
-        return;
-    }
-
-    let entries = match fs::read_dir(canonical_dir) {
-        Ok(read_dir) => read_dir,
-        Err(err) => {
-            state.out.diagnostics.push(rule_diagnostic(
-                "rule_unreadable",
-                ExtensionDiagnosticSeverity::Error,
-                Some(display_relative(rules_dir, ctx.boundary_root)),
-                format!(
-                    "Cannot read .claude/rules directory: {}",
-                    classify_io_err(&err)
-                ),
-            ));
-            return;
-        }
-    };
-
-    let mut md_paths = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(dir_entry) => {
-                let name = dir_entry.file_name();
-                let path = rules_dir.join(name);
-                if path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-                {
-                    md_paths.push(path);
-                }
-            }
-            Err(err) => {
-                state.out.diagnostics.push(rule_diagnostic(
-                    "rule_unreadable",
-                    ExtensionDiagnosticSeverity::Error,
-                    Some(display_relative(rules_dir, ctx.boundary_root)),
-                    format!("Error iterating .claude/rules: {}", classify_io_err(&err)),
-                ));
-            }
-        }
-    }
+    let (mut md_paths, mut truncated) = (Vec::new(), false);
+    collect_claude_rule_markdown_files(
+        rules_dir,
+        canonical_dir,
+        0,
+        ctx,
+        state,
+        &mut md_paths,
+        &mut truncated,
+    );
     md_paths.sort();
-
     let scope = if is_root_dir {
         ProjectRuleScope::RepoRoot
     } else {
@@ -375,6 +408,108 @@ fn scan_claude_rules_dir(
         if record_workspace_rule(&path, ctx, scope, &["claude"], state) {
             state.workspace_rule_count += 1;
         }
+    }
+    if truncated {
+        mark_rules_truncated(&mut state.out);
+    }
+}
+
+/// Recursively collects `.md` rule files in sorted directory order up to `MAX_CLAUDE_RULES_DEPTH`.
+fn collect_claude_rule_markdown_files(
+    display_dir: &Path,
+    canonical_dir: &Path,
+    depth: usize,
+    ctx: &RuleScanContext<'_>,
+    state: &mut RuleScanState,
+    md_paths: &mut Vec<PathBuf>,
+    scan_truncated: &mut bool,
+) {
+    if depth > MAX_CLAUDE_RULES_DEPTH
+        || *scan_truncated
+        || !state.visited_rule_dirs.insert(canonical_dir.to_path_buf())
+    {
+        return;
+    }
+    let rel_dir = || Some(display_relative(display_dir, ctx.boundary_root));
+    let entries = match fs::read_dir(canonical_dir) {
+        Ok(read_dir) => read_dir,
+        Err(err) => {
+            state.out.diagnostics.push(rule_diagnostic(
+                "rule_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                rel_dir(),
+                format!(
+                    "Cannot read .claude/rules directory: {}",
+                    classify_io_err(&err)
+                ),
+            ));
+            return;
+        }
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(dir_entry)
+                if !matches!(
+                    dir_entry.file_name().to_string_lossy().as_ref(),
+                    ".git" | "node_modules"
+                ) =>
+            {
+                names.push(dir_entry.file_name())
+            }
+            Ok(_) => {}
+            Err(err) => state.out.diagnostics.push(rule_diagnostic(
+                "rule_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                rel_dir(),
+                format!("Error iterating .claude/rules: {}", classify_io_err(&err)),
+            )),
+        }
+    }
+    names.sort();
+    let mut subdirs = Vec::new();
+    for name in names {
+        let path = display_dir.join(&name);
+        let entry_canon =
+            match resolve_local_canonical_path_from_base(canonical_dir, Path::new(&name)) {
+                Ok((canon, _)) => canon,
+                Err(err) => {
+                    state.out.diagnostics.push(local_path_error_diagnostic(
+                        ExtensionDiagnosticDomain::Rule,
+                        Some(display_relative(&path, ctx.boundary_root)),
+                        &err,
+                        "rule_unreadable",
+                        ExtensionDiagnosticSeverity::Error,
+                        "project rule entry",
+                    ));
+                    continue;
+                }
+            };
+        if entry_canon.is_dir() && depth < MAX_CLAUDE_RULES_DEPTH {
+            subdirs.push((path, entry_canon));
+        } else if !entry_canon.is_dir()
+            && path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            if md_paths.len() >= MAX_CLAUDE_RULES_SCAN_CANDIDATES {
+                *scan_truncated = true;
+                return;
+            }
+            md_paths.push(path);
+        }
+    }
+    for (sub_display, sub_canon) in subdirs {
+        collect_claude_rule_markdown_files(
+            &sub_display,
+            &sub_canon,
+            depth + 1,
+            ctx,
+            state,
+            md_paths,
+            scan_truncated,
+        );
     }
 }
 
@@ -455,191 +590,4 @@ fn record_workspace_rule(
     );
     state.out.rules.push(entry);
     true
-}
-
-/// Reads up to `MAX_PROJECT_RULE_PREVIEW_BYTES` (100 KiB) from `path` on valid UTF-8 boundaries.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
-)]
-fn read_rule_entry(
-    path: &Path,
-    id: String,
-    title: String,
-    scope: ProjectRuleScope,
-    recognized_by: &[&str],
-    active_provider: Option<&str>,
-    display_path: String,
-    relative_path: Option<String>,
-    workspace_id: Option<Uuid>,
-    out: &mut DiscoveredProjectRules,
-) -> ProjectRuleEntry {
-    let recognized: Vec<String> = recognized_by.iter().map(|s| (*s).to_string()).collect();
-    match read_bounded_utf8_preview(path, MAX_PROJECT_RULE_PREVIEW_BYTES) {
-        Ok((preview, size_bytes, truncated)) => {
-            let effectiveness = compute_rule_effectiveness(recognized_by, active_provider);
-            ProjectRuleEntry {
-                id,
-                title,
-                scope,
-                effectiveness,
-                recognized_by: recognized,
-                display_path,
-                relative_path,
-                workspace_id,
-                size_bytes,
-                truncated,
-                preview: Some(preview),
-                diagnostic: None,
-            }
-        }
-        Err(err) => {
-            let msg = format!("Cannot read project rule file: {}", classify_io_err(&err));
-            out.diagnostics.push(rule_diagnostic(
-                "rule_unreadable",
-                ExtensionDiagnosticSeverity::Error,
-                Some(display_path.clone()),
-                msg.clone(),
-            ));
-            ProjectRuleEntry {
-                id,
-                title,
-                scope,
-                effectiveness: ProjectRuleEffectiveness::Unreadable,
-                recognized_by: recognized,
-                display_path,
-                relative_path,
-                workspace_id,
-                size_bytes: 0,
-                truncated: false,
-                preview: None,
-                diagnostic: Some(msg),
-            }
-        }
-    }
-}
-
-/// Reads at most `max_bytes` from `path`, returning `(utf8_preview, total_file_size, truncated)`.
-/// Truncates cleanly on a valid UTF-8 character boundary so multi-byte sequences never emit U+FFFD.
-fn read_bounded_utf8_preview(path: &Path, max_bytes: usize) -> io::Result<(String, u64, bool)> {
-    let file = File::open(path)?;
-    let size_bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let mut buffer = Vec::new();
-    file.take((max_bytes as u64) + 1).read_to_end(&mut buffer)?;
-    let exceeded = buffer.len() > max_bytes;
-    let slice = if exceeded {
-        let mut end = max_bytes;
-        // Walk back at most 3 bytes if `max_bytes` landed inside a multi-byte UTF-8 sequence.
-        let floor = max_bytes.saturating_sub(3);
-        while end > floor && std::str::from_utf8(&buffer[..end]).is_err() {
-            if let Err(err) = std::str::from_utf8(&buffer[..end])
-                && err.error_len().is_none()
-            {
-                end = err.valid_up_to();
-                break;
-            }
-            end -= 1;
-        }
-        &buffer[..end]
-    } else {
-        &buffer[..]
-    };
-    let preview = String::from_utf8_lossy(slice).into_owned();
-    Ok((preview, size_bytes, exceeded))
-}
-
-/// Determines whether a readable rule is active for `active_provider` or recognized only by others.
-fn compute_rule_effectiveness(
-    recognized_by: &[&str],
-    active_provider: Option<&str>,
-) -> ProjectRuleEffectiveness {
-    match active_provider.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(provider) => {
-            if recognized_by
-                .iter()
-                .any(|item| item.eq_ignore_ascii_case(provider))
-            {
-                ProjectRuleEffectiveness::Active
-            } else {
-                ProjectRuleEffectiveness::OtherProvider
-            }
-        }
-        None => ProjectRuleEffectiveness::Active,
-    }
-}
-
-/// Walks upward from `start` to find the nearest directory containing a `.git` file or directory.
-fn find_nearest_git_root(start: &Path) -> Option<PathBuf> {
-    let mut cursor = Some(start);
-    while let Some(dir) = cursor {
-        if path_entry_exists(&dir.join(".git")) {
-            return Some(dir.to_path_buf());
-        }
-        cursor = dir.parent();
-    }
-    None
-}
-
-/// Returns ordered directories from `boundary_root` down to `exec_root` (inclusive).
-fn collect_ancestor_chain(boundary_root: &Path, exec_root: &Path) -> Vec<PathBuf> {
-    let mut chain = Vec::new();
-    let mut cursor = Some(exec_root);
-    while let Some(dir) = cursor {
-        chain.push(dir.to_path_buf());
-        if dir == boundary_root {
-            break;
-        }
-        cursor = dir.parent();
-    }
-    chain.reverse();
-    chain
-}
-
-/// Checks whether a filesystem entry exists without following broken symlinks.
-fn path_entry_exists(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
-}
-
-/// Marks workspace rule discovery as truncated and appends one diagnostic entry.
-fn mark_rules_truncated(out: &mut DiscoveredProjectRules) {
-    if !out.truncated {
-        out.truncated = true;
-        out.diagnostics.push(rule_diagnostic(
-            "rules_truncated",
-            ExtensionDiagnosticSeverity::Warning,
-            None,
-            format!(
-                "Workspace project rules exceeded cap of {MAX_WORKSPACE_PROJECT_RULES}; remaining files omitted"
-            ),
-        ));
-    }
-}
-
-/// Formats `path` relative to `base` using forward slashes, falling back to full display path.
-fn display_relative(path: &Path, base: &Path) -> String {
-    path.strip_prefix(base)
-        .map(to_forward_slash_string)
-        .unwrap_or_else(|_| to_forward_slash_string(path))
-}
-
-/// Converts a `Path` into a forward-slash UTF-8 string.
-fn to_forward_slash_string(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
-/// Extracts a human-readable filename title for a rule path.
-fn file_title(path: &Path) -> String {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("RULE.md")
-        .to_string()
-}
-
-/// Classifies an I/O error into a controlled diagnostic summary without leaking host paths.
-fn classify_io_err(error: &io::Error) -> &'static str {
-    match error.kind() {
-        io::ErrorKind::PermissionDenied => "permission denied (EACCES)",
-        io::ErrorKind::NotFound => "file or symlink target not found",
-        _ => "filesystem read error",
-    }
 }

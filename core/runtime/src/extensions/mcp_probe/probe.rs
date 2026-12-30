@@ -16,7 +16,8 @@ use std::{
 use pamu_platform::process::{ManagedChild, ManagedSpawnError};
 use pamu_provider_api::{
     ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpTransportKind,
-    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, HydratedMcpEnvEntry,
+    ResolvedExternalMcpServer,
 };
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::{
@@ -42,7 +43,7 @@ use crate::{
     redaction::{is_sensitive_key, redact_secrets_with_values},
 };
 
-pub use super::env_expand::expand_resolved_server;
+pub use super::env_expand::{EnvExpandError, expand_resolved_server};
 use super::stderr_ring::StderrRingBuffer;
 
 /// Scoped redaction context passed through probe helpers to build scrubbed failure diagnostics.
@@ -132,7 +133,7 @@ pub fn resolve_server_for_connect(
         })
 }
 
-/// Expands `${env:...}` placeholders in `server`, returning a scrubbed `MissingEnvVar` diagnostic on failure.
+/// Expands placeholders in `server`, returning a scrubbed `MissingEnvVar` or `InvalidConfig` diagnostic on failure.
 pub fn expand_server_for_connect(
     server: &ResolvedExternalMcpServer,
     resolver: &dyn ExternalMcpResolver,
@@ -141,8 +142,8 @@ pub fn expand_server_for_connect(
         secrets: &server.secret_values,
         resolver,
     };
-    expand_resolved_server(server).map_err(|missing| {
-        ctx.fail(
+    expand_resolved_server(server).map_err(|err| match err {
+        EnvExpandError::MissingVars(missing) => ctx.fail(
             McpFailureKind::MissingEnvVar,
             McpFailureStage::EnvExpansion,
             format!(
@@ -151,7 +152,12 @@ pub fn expand_server_for_connect(
             ),
             missing,
             None,
-        )
+        ),
+        EnvExpandError::InvalidUrl(msg) => ctx.simple(
+            McpFailureKind::InvalidConfig,
+            McpFailureStage::ConfigValidation,
+            msg,
+        ),
     })
 }
 
@@ -168,22 +174,8 @@ pub(in crate::extensions) async fn probe_server_with_rmcp(
         resolver,
     };
     match &expanded.transport {
-        HydratedExternalMcpTransport::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => {
-            probe_stdio_rmcp(
-                command,
-                args,
-                cwd.as_deref(),
-                env,
-                execution_root,
-                ctx,
-                budget,
-            )
-            .await
+        HydratedExternalMcpTransport::Stdio { command, args, env } => {
+            probe_stdio_rmcp(command, args, env, execution_root, ctx, budget).await
         }
         HydratedExternalMcpTransport::StreamableHttp(remote) => {
             probe_remote_rmcp(remote, false, ctx, budget).await
@@ -212,15 +204,14 @@ pub fn is_same_origin(base_url: &str, target_url: &str) -> bool {
 async fn probe_stdio_rmcp(
     command: &str,
     args: &[String],
-    cwd: Option<&str>,
-    env_entries: &[(String, String)],
+    env_entries: &[HydratedMcpEnvEntry],
     execution_root: Option<&Path>,
     ctx: ErrCtx<'_>,
     budget: Duration,
 ) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
     let started = Instant::now();
     let (mut child, transport, stderr_ring, stderr_task) =
-        spawn_stdio_transport(command, args, cwd, env_entries, execution_root, ctx)?;
+        spawn_stdio_transport(command, args, env_entries, execution_root, ctx)?;
 
     let service = match timeout(budget, ().serve(transport)).await {
         Err(_) => {
@@ -293,6 +284,26 @@ async fn probe_stdio_rmcp(
     }
 }
 
+/// Resolves a stdio MCP command against `execution_root` when it is a relative path containing separators.
+pub(in crate::extensions) fn resolve_stdio_command_for_root(
+    command: &str,
+    custom_path: Option<&std::ffi::OsStr>,
+    execution_root: Option<&Path>,
+) -> Option<std::path::PathBuf> {
+    let trimmed = command.trim();
+    if let Some(root) = execution_root
+        && (trimmed.contains('/') || trimmed.contains('\\'))
+        && !Path::new(trimmed).is_absolute()
+    {
+        let joined = root.join(trimmed);
+        return pamu_platform::process::resolve_command_for_spawn(
+            &joined.to_string_lossy(),
+            custom_path,
+        );
+    }
+    pamu_platform::process::resolve_command_for_spawn(command, custom_path)
+}
+
 /// Spawns a `ManagedChild` stdio transport paired with a background stderr drain task.
 #[expect(
     clippy::type_complexity,
@@ -301,8 +312,7 @@ async fn probe_stdio_rmcp(
 fn spawn_stdio_transport(
     command: &str,
     args: &[String],
-    cwd: Option<&str>,
-    env_entries: &[(String, String)],
+    env_entries: &[HydratedMcpEnvEntry],
     execution_root: Option<&Path>,
     ctx: ErrCtx<'_>,
 ) -> Result<
@@ -314,7 +324,20 @@ fn spawn_stdio_transport(
     ),
     McpFailureDiagnostic,
 > {
-    let mut cmd = pamu_platform::process::cli_command(Path::new(command)).map_err(|err| {
+    let custom_path = env_entries
+        .iter()
+        .rev()
+        .find(|entry| entry.name.eq_ignore_ascii_case("PATH") && !entry.value.is_empty())
+        .map(|entry| std::ffi::OsStr::new(entry.value.as_str()));
+    let resolved = resolve_stdio_command_for_root(command, custom_path, execution_root)
+        .ok_or_else(|| {
+            ctx.simple(
+                McpFailureKind::CommandNotFound,
+                McpFailureStage::ProcessSpawn,
+                format!("Stdio MCP server command not found: '{command}'"),
+            )
+        })?;
+    let mut cmd = pamu_platform::process::cli_command(&resolved).map_err(|err| {
         ctx.simple(
             McpFailureKind::CommandNotFound,
             McpFailureStage::ProcessSpawn,
@@ -325,22 +348,11 @@ fn spawn_stdio_transport(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
-        let dir_path = Path::new(dir);
-        if dir_path.is_relative() {
-            if let Some(root) = execution_root {
-                cmd.current_dir(root.join(dir_path));
-            } else {
-                cmd.current_dir(dir_path);
-            }
-        } else {
-            cmd.current_dir(dir_path);
-        }
-    } else if let Some(root) = execution_root {
+    if let Some(root) = execution_root {
         cmd.current_dir(root);
     }
-    for (k, v) in env_entries {
-        cmd.env(k, v);
+    for entry in env_entries {
+        cmd.env(&entry.name, &entry.value);
     }
 
     let mut child = ManagedChild::spawn_classified(cmd).map_err(|err| match err {
@@ -403,12 +415,19 @@ async fn probe_remote_rmcp(
     budget: Duration,
 ) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
     let started = Instant::now();
-    let client = pamu_platform::http::shared_no_redirect_http_client();
+    let is_loopback = reqwest::Url::parse(&remote.url)
+        .ok()
+        .is_some_and(|parsed| pamu_platform::http::is_loopback_url(&parsed));
+    let client = if is_loopback {
+        pamu_platform::http::shared_loopback_same_origin_redirect_http_client()
+    } else {
+        pamu_platform::http::shared_same_origin_redirect_http_client()
+    };
     if is_sse {
         let transport = super::legacy_sse::LegacySseTransport::connect(
             client,
             remote,
-            budget.min(Duration::from_secs(5)),
+            budget.min(Duration::from_secs(15)),
             ctx,
         )
         .await?;
@@ -588,10 +607,14 @@ pub(crate) fn build_workspace_resolved_server(
     decl: &WorkspaceMcpDeclaration,
     resolver: &dyn ExternalMcpResolver,
 ) -> Result<ResolvedExternalMcpServer, McpFailureDiagnostic> {
-    let env_vec: Vec<(String, String)> = decl
+    let env_vec: Vec<HydratedMcpEnvEntry> = decl
         .env
         .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .map(|(k, v)| HydratedMcpEnvEntry {
+            name: k.clone(),
+            value: v.clone(),
+            sensitive: is_sensitive_key(k),
+        })
         .collect();
     let mut headers_vec = Vec::new();
     let mut bearer_token = None;
@@ -608,15 +631,15 @@ pub(crate) fn build_workspace_resolved_server(
     }
     let mut secret_values: Vec<String> = env_vec
         .iter()
-        .filter(|(k, _)| is_sensitive_key(k))
-        .map(|(_, v)| v.clone())
+        .filter(|entry| entry.sensitive)
+        .map(|entry| entry.value.clone())
         .chain(
             headers_vec
                 .iter()
                 .filter(|(k, _)| is_sensitive_key(k))
                 .map(|(_, v)| v.clone()),
         )
-        .filter(|v| !v.is_empty() && !v.contains("${env:"))
+        .filter(|v| !v.is_empty() && !v.contains("${"))
         .collect();
     if let Some(tok) = bearer_token.as_ref().filter(|t| !t.is_empty()) {
         secret_values.push(tok.clone());
@@ -639,7 +662,6 @@ pub(crate) fn build_workspace_resolved_server(
                     missing_field("Workspace stdio MCP server is missing 'command'")
                 })?,
                 args: decl.args.clone(),
-                cwd: decl.cwd.clone(),
                 env: env_vec,
             },
             ExternalMcpTransportKind::StreamableHttp => {

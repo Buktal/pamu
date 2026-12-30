@@ -20,16 +20,16 @@ use crate::{
     ExtensionsError,
     extensions::{
         ImportNativeMcpServerRequest, NativeMcpImportPreview, NativeMcpKeyValueEntry,
-        NativeMcpSecretFill,
+        NativeMcpSecretFill, ProviderConfigRoots,
     },
 };
 
-use super::native_discovery::{ProviderNativeMcpEntry, discover_provider_native_mcps};
+use super::native_discovery::{ProviderNativeMcpEntry, discover_provider_native_mcps_with_roots};
 
-/// Discovers and prepares a secret-safe `CreateExternalMcpServerInput` for one native MCP entry.
-/// Strictly read-only: never modifies any external provider config file on disk.
-pub fn resolve_native_mcp_import_input(
-    home_dir: Option<&std::path::Path>,
+/// Discovers and prepares a secret-safe `CreateExternalMcpServerInput` using resolved per-instance
+/// config roots. Strictly read-only: never modifies any external provider config file on disk.
+pub fn resolve_native_mcp_import_input_with_roots(
+    roots: &ProviderConfigRoots,
     request: &ImportNativeMcpServerRequest,
 ) -> Result<(CreateExternalMcpServerInput, Vec<String>), ExtensionsError> {
     let provider = request.provider.trim().to_ascii_lowercase();
@@ -39,13 +39,23 @@ pub fn resolve_native_mcp_import_input(
             "Native MCP import requires both provider and sourceName".into(),
         ));
     }
-    let discovered = discover_provider_native_mcps(home_dir, Some(&provider));
+    let discovered = discover_provider_native_mcps_with_roots(roots, Some(&provider));
     let entry = discovered
         .iter()
         .find(|item| item.name.eq_ignore_ascii_case(source_name))
         .ok_or_else(|| ExtensionsError::NotFound(format!("native:{provider}:{source_name}")))?;
     let preview = build_native_import_preview(entry, false);
     build_native_mcp_import_input(&preview, request)
+}
+
+/// Discovers and prepares a secret-safe `CreateExternalMcpServerInput` for one native MCP entry
+/// from default user-global provider config roots.
+pub fn resolve_native_mcp_import_input(
+    home_dir: Option<&std::path::Path>,
+    request: &ImportNativeMcpServerRequest,
+) -> Result<(CreateExternalMcpServerInput, Vec<String>), ExtensionsError> {
+    let roots = ProviderConfigRoots::from_home(home_dir);
+    resolve_native_mcp_import_input_with_roots(&roots, request)
 }
 
 /// Benign auth scheme prefixes permitted directly before `${env:VAR}` in sensitive fields.
@@ -320,10 +330,6 @@ pub fn build_native_import_preview(
         .command
         .as_deref()
         .map(|raw| normalize_provider_env_refs(&entry.provider, raw));
-    let cwd = entry
-        .cwd
-        .as_deref()
-        .map(|raw| normalize_provider_env_refs(&entry.provider, raw));
     let mut env =
         extract_sanitized_entries(&entry.provider, &entry.env, false, &mut redacted_fields);
     let args = sanitize_native_args(&entry.provider, &entry.args, &mut env, &mut redacted_fields);
@@ -342,7 +348,8 @@ pub fn build_native_import_preview(
         transport_kind: entry.transport_kind,
         command,
         args,
-        cwd,
+        dropped_cwd: entry.has_cwd,
+        native_enabled: entry.native_enabled,
         url,
         env,
         headers,
@@ -394,7 +401,6 @@ pub fn build_native_mcp_import_input(
             ExternalMcpTransportInput::Stdio {
                 command,
                 args: preview.args.clone(),
-                cwd: preview.cwd.clone(),
                 env,
             }
         }

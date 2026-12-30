@@ -48,6 +48,7 @@ struct SessionMcpTarget<'a> {
 pub(crate) struct PreparedSessionMcps {
     pub servers: Vec<ResolvedExternalMcpServer>,
     pub fingerprint: String,
+    pub enabled_user_names: BTreeSet<String>,
     pub notices: Vec<ProviderNotice>,
 }
 
@@ -104,6 +105,7 @@ impl ExtensionsCoordinator {
         PreparedSessionMcps {
             servers,
             fingerprint,
+            enabled_user_names: user_names,
             notices,
         }
     }
@@ -151,10 +153,10 @@ impl ExtensionsCoordinator {
                         && e.extension_key == cfg.id
                 })
                 .map_or(cfg.enabled, |e| e.is_enabled);
-            user_names.insert(cfg.name.to_ascii_lowercase());
             if !effective_enabled {
                 continue;
             }
+            user_names.insert(cfg.name.to_ascii_lowercase());
             let target = SessionMcpTarget {
                 server_id: &cfg.id,
                 server_name: &cfg.name,
@@ -257,10 +259,15 @@ impl ExtensionsCoordinator {
         execution_root: PathBuf,
         mut external_mcp_servers: Vec<ResolvedExternalMcpServer>,
         external_mcp_fingerprint: String,
+        enabled_user_names: BTreeSet<String>,
     ) -> SessionMcpPolicy {
         let overrides = self.load_session_mcp_overrides(workspace_id).await;
         let mut policy = tokio::task::spawn_blocking(move || {
-            crate::extensions::evaluate_workspace_session_trust_policy(&execution_root, &overrides)
+            crate::extensions::evaluate_workspace_session_trust_policy(
+                &execution_root,
+                &overrides,
+                &enabled_user_names,
+            )
         })
         .await
         .unwrap_or_default();
