@@ -12,8 +12,14 @@ use crate::profile::{
     configured_auth_method, resolve_profile_dir, save_model_catalog_cache, save_runtime_modes,
 };
 
-/// Upper bound on total time spent refreshing Antigravity models across per-model thought probes.
-const ANTIGRAVITY_CATALOG_TIMEOUT: Duration = Duration::from_secs(30);
+/// Returns the bounded total time spent refreshing Antigravity models (default 90 s).
+fn antigravity_catalog_timeout() -> Duration {
+    pamu_platform::process::bounded_timeout_from_env(
+        "PAMU_ANTIGRAVITY_CATALOG_TIMEOUT_SECS",
+        Duration::from_secs(90),
+        Duration::from_secs(pamu_platform::process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
 
 /// Runs an explicit Antigravity model catalog probe via the shared ACP catalog probe facade,
 /// persists observed runtime modes and raw catalog cache in the instance profile directory,
@@ -37,7 +43,7 @@ pub(crate) async fn probe_antigravity_catalog(
         &workspace,
         &launch,
         AcpCatalogProbeOptions {
-            total_timeout: ANTIGRAVITY_CATALOG_TIMEOUT,
+            total_timeout: antigravity_catalog_timeout(),
             probe_per_model_efforts: true,
             error_label: "Antigravity",
         },

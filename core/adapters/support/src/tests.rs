@@ -1045,4 +1045,50 @@ mod shared_deep_modules {
             }
         ));
     }
+
+    /// Verifies empty `enum`/`oneOf` string schemas are declined and whitespace `title` falls back to `const`.
+    #[test]
+    fn elicitation_declines_empty_choices_and_trims_blank_option_titles() {
+        use pamu_provider_api::Interaction;
+        use serde_json::json;
+
+        let empty_enum = json!({
+            "type": "object",
+            "properties": {
+                "emptyEnum": { "type": "string", "enum": [] }
+            }
+        });
+        assert!(
+            crate::elicitation::parse_json_schema_elicitation_form("Pick", &empty_enum).is_none()
+        );
+
+        let empty_one_of = json!({
+            "type": "object",
+            "properties": {
+                "emptyOneOf": { "type": "string", "oneOf": [] }
+            }
+        });
+        assert!(
+            crate::elicitation::parse_json_schema_elicitation_form("Pick", &empty_one_of).is_none()
+        );
+
+        let blank_title = json!({
+            "type": "object",
+            "properties": {
+                "choice": {
+                    "type": "string",
+                    "oneOf": [{ "const": "opt-a", "title": "   " }]
+                }
+            }
+        });
+        let (Interaction::Question { questions }, _) =
+            crate::elicitation::parse_json_schema_elicitation_form("Pick", &blank_title)
+                .expect("valid choice field should parse")
+        else {
+            panic!("expected question interaction");
+        };
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0].id, "choice");
+        assert_eq!(questions[0].options[0].label, "opt-a");
+    }
 }

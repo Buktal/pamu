@@ -155,6 +155,7 @@ mod flavor {
         let error = probe_via_initialize(
             &resolved,
             GenericLocalFlavor.baseline_capabilities(),
+            crate::default_handshake_timeout(),
             &secrets,
         )
         .await
@@ -189,6 +190,7 @@ mod flavor {
         let probe_err = probe_via_initialize(
             &resolved,
             GenericLocalFlavor.baseline_capabilities(),
+            crate::default_handshake_timeout(),
             &secrets,
         )
         .await
@@ -204,9 +206,14 @@ mod flavor {
             probe_err.message
         );
 
-        let auth_err = authenticate_via_acp(&resolved, "api-key", &secrets)
-            .await
-            .expect_err("crashing authenticate must fail");
+        let auth_err = authenticate_via_acp(
+            &resolved,
+            "api-key",
+            crate::default_handshake_timeout(),
+            &secrets,
+        )
+        .await
+        .expect_err("crashing authenticate must fail");
         let auth_msg = auth_err.to_string();
         assert!(
             auth_msg.contains("[REDACTED]"),
@@ -350,8 +357,10 @@ mod policy {
                     transport: HydratedExternalMcpTransport::Stdio {
                         command: "npx".into(),
                         args: vec!["-y".into(), "@modelcontextprotocol/server-github".into()],
-                        cwd: None,
-                        env: vec![("GITHUB_TOKEN".into(), "ghp_secret".into())],
+                        env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                            "GITHUB_TOKEN",
+                            "ghp_secret",
+                        )],
                     },
                     secret_values: vec!["ghp_secret".into()],
                 },
@@ -861,6 +870,7 @@ mod elicitation {
         MultiSelectPropertySchema, NumberPropertySchema, OtherElicitationPropertySchema,
         StringPropertySchema,
     };
+    use pamu_adapter_support::elicitation::MAX_ELICITATION_QUESTIONS;
     use pamu_provider_api::{Interaction, InteractionReply, ProviderKind, QuestionAnswer};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -1370,5 +1380,14 @@ mod replay_history_budget {
         );
         assert_eq!(map.drain().count(), MAX_PENDING_ACP_INTERACTIONS);
         assert!(map.try_insert(Uuid::new_v4(), 1).is_ok());
+    }
+
+    /// Verifies ACP reports `ProviderAuthStatus::NotRequired` when no `auth_methods` are advertised.
+    #[test]
+    fn derive_acp_auth_status_returns_not_required_when_empty() {
+        assert_eq!(
+            crate::flavor::derive_acp_auth_status(&[], &[]),
+            pamu_provider_api::ProviderAuthStatus::NotRequired { label: None }
+        );
     }
 }

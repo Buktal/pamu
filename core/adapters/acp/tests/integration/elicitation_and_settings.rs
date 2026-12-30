@@ -69,14 +69,13 @@ impl ExternalMcpResolver for TestExternalMcpResolver {
                     bearer_token: None,
                 })
             }
-            ExternalMcpTransportConfig::Stdio {
-                command, args, cwd, ..
-            } => HydratedExternalMcpTransport::Stdio {
-                command: command.clone(),
-                args: args.clone(),
-                cwd: cwd.clone(),
-                env: Vec::new(),
-            },
+            ExternalMcpTransportConfig::Stdio { command, args, .. } => {
+                HydratedExternalMcpTransport::Stdio {
+                    command: command.clone(),
+                    args: args.clone(),
+                    env: Vec::new(),
+                }
+            }
         };
         Ok(ResolvedExternalMcpServer {
             id: cfg.id.clone(),

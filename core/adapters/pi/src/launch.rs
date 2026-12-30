@@ -7,9 +7,9 @@ use pamu_adapter_support::{
 };
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
-    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError, ProviderLaunchSpec,
-    ProviderSession, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
-    SessionContext,
+    ProviderDiagnosticCode, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
+    ResolvedProviderLaunch, SessionContext,
 };
 
 use crate::{
@@ -22,7 +22,8 @@ use crate::{
 };
 
 /// Diagnostic code emitted when user-configured Pi `launch_args` fail pre-flight validation.
-const DIAGNOSTIC_INVALID_LAUNCH_ARGS: &str = "pi_invalid_launch_args";
+const DIAGNOSTIC_INVALID_LAUNCH_ARGS: ProviderDiagnosticCode =
+    ProviderDiagnosticCode::PiInvalidLaunchArgs;
 
 /// Probes Pi CLI availability, auth readiness, and validates custom `launch_args` before launching.
 pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus {
@@ -33,7 +34,7 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
                 kind: ProviderUnavailableKind::Other,
                 reason: reason.clone(),
                 diagnostics: Some(vec![ProviderDiagnosticItem {
-                    code: DIAGNOSTIC_INVALID_LAUNCH_ARGS.into(),
+                    code: DIAGNOSTIC_INVALID_LAUNCH_ARGS,
                     severity: ProviderDiagnosticSeverity::Error,
                     summary: reason,
                     detail: None,
@@ -43,7 +44,7 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
     };
     let result: Result<_, CliProbeError> = async {
         let path = locate(&launch.spec)?;
-        let mut command = process::cli_command(&path)?;
+        let mut command = process::cli_probe_command(&path)?;
         apply_instance_environment(&mut command, &launch);
         let version = process::read_version(command, "Pi").await?;
         Ok((path, version))
@@ -113,9 +114,16 @@ pub(crate) fn build_pi_connect_args(
         args.push("--session".into());
         args.push(session_path.to_string());
     }
+    let pamu_ext = extension_path.to_string_lossy().into_owned();
     args.extend(launch_args.iter().cloned());
-    args.push("--extension".into());
-    args.push(extension_path.to_string_lossy().into_owned());
+    // Deduplicate if user launch args already referenced the exact same extension path.
+    let already_present = args
+        .windows(2)
+        .any(|pair| (pair[0] == "--extension" || pair[0] == "-e") && pair[1] == pamu_ext);
+    if !already_present {
+        args.push("--extension".into());
+        args.push(pamu_ext);
+    }
     args
 }
 

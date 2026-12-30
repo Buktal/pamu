@@ -32,8 +32,14 @@ pub use flavor::{
     build_initialize_request, negotiate_initialize_capabilities,
 };
 
-/// Handshake timeout shared across ACP session setup and catalog probes.
-pub(crate) const HANDSHAKE: Duration = Duration::from_secs(15);
+/// Default handshake timeout shared across generic ACP session setup and probes.
+pub(crate) fn default_handshake_timeout() -> Duration {
+    pamu_platform::process::bounded_timeout_from_env(
+        "PAMU_ACP_HANDSHAKE_TIMEOUT_SECS",
+        Duration::from_secs(30),
+        Duration::from_secs(pamu_platform::process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
 
 /// Protocol adapter driving an ACP v1 agent over stdio JSON-RPC via a configured `AcpFlavor`.
 pub struct AcpAdapter {
@@ -74,7 +80,13 @@ impl ProviderAdapter for AcpAdapter {
         let flavor = self.flavor.clone();
         Box::pin(async move {
             let resolved = flavor.resolve_command(&launch)?;
-            flavor::authenticate_via_acp(&resolved, &method_id, &launch.runtime.secret_values).await
+            flavor::authenticate_via_acp(
+                &resolved,
+                &method_id,
+                flavor.handshake_timeout(),
+                &launch.runtime.secret_values,
+            )
+            .await
         })
     }
 
@@ -92,6 +104,10 @@ impl ProviderAdapter for AcpAdapter {
 
     fn load_cached_catalog(&self, launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
         self.flavor.load_cached_catalog(launch)
+    }
+
+    fn native_config_dir(&self, launch: &ResolvedProviderLaunch) -> Option<std::path::PathBuf> {
+        self.flavor.native_config_dir(launch)
     }
 
     fn fork_native_session(

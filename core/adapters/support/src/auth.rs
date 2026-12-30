@@ -44,6 +44,18 @@ pub fn detect_configured_api_key_env(environment: &[(String, String)]) -> Option
     None
 }
 
+/// Returns the first matching non-empty environment variable name from `candidates` (case-insensitive).
+pub fn detect_named_env_var(
+    environment: &[(String, String)],
+    candidates: &[&'static str],
+) -> Option<&'static str> {
+    candidates.iter().copied().find(|candidate| {
+        environment.iter().any(|(key, value)| {
+            key.trim().eq_ignore_ascii_case(candidate) && !value.trim().is_empty()
+        })
+    })
+}
+
 /// Returns the first non-empty standard provider API key present in the ambient process environment.
 pub fn detect_ambient_api_key_env() -> Option<&'static str> {
     STANDARD_API_KEY_ENV_NAMES.iter().copied().find(|name| {

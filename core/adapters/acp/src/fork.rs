@@ -13,7 +13,6 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    HANDSHAKE,
     catalog::authenticate_if_configured,
     ephemeral::AcpEphemeralClient,
     flavor::{AcpFlavor, build_initialize_request},
@@ -53,16 +52,17 @@ pub(crate) async fn run_fork_native_session(
         .target_workspace
         .as_deref()
         .unwrap_or(&request.workspace);
+    let handshake_budget = flavor.handshake_timeout();
     let client = AcpEphemeralClient::new(
         &resolved,
         Some(target_workspace),
-        ACP_FORK_TIMEOUT,
+        ACP_FORK_TIMEOUT.max(handshake_budget),
         &launch.runtime.secret_values,
     );
 
     client
         .run_session_op("ACP native session fork timed out", async |cx| {
-            let initialize = timeout(HANDSHAKE, async {
+            let initialize = timeout(handshake_budget, async {
                 cx.send_request(build_initialize_request())
                     .block_task()
                     .await
@@ -70,7 +70,7 @@ pub(crate) async fn run_fork_native_session(
             .await
             .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-            authenticate_if_configured(&cx, &launch.spec).await?;
+            authenticate_if_configured(&cx, &launch.spec, handshake_budget).await?;
 
             // Honest capability check: only invoke `session/fork` if advertised by the peer.
             if initialize

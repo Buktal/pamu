@@ -24,7 +24,6 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    HANDSHAKE,
     catalog::{AcpConfigCatalog, extract_catalog_from_config_options},
     policy::pick_read_only_mode_id,
     session::{AcpConversation, Peer},
@@ -77,6 +76,7 @@ impl AcpConversation {
             return Ok(());
         }
         let built = self.build_gated_mcp_servers();
+        let handshake_timeout = self.flavor.handshake_timeout();
         let opened = match self.context.native_session_id.as_deref() {
             Some(native) => {
                 restore(
@@ -85,10 +85,19 @@ impl AcpConversation {
                     &self.context.workspace,
                     &self.capabilities,
                     built.servers,
+                    handshake_timeout,
                 )
                 .await?
             }
-            None => start(&self.cx, &self.context.workspace, built.servers).await?,
+            None => {
+                start(
+                    &self.cx,
+                    &self.context.workspace,
+                    built.servers,
+                    handshake_timeout,
+                )
+                .await?
+            }
         };
         self.apply_opened_session(opened, true).await?;
         emit_acp_notices(&self.events, built.notices).await
@@ -246,6 +255,7 @@ impl AcpConversation {
             &self.context.workspace,
             &self.capabilities,
             built.servers,
+            self.flavor.handshake_timeout(),
         )
         .await
         .map_err(|err| format!("Failed to reopen ACP session to restore defaults: {err}"))?;
@@ -452,12 +462,10 @@ pub(crate) fn build_acp_mcp_servers(
     let mut notices = Vec::new();
     for server in &policy.external_mcp_servers {
         match &server.transport {
-            HydratedExternalMcpTransport::Stdio {
-                command, args, env, ..
-            } => {
+            HydratedExternalMcpTransport::Stdio { command, args, env } => {
                 let env_vars: Vec<EnvVariable> = env
                     .iter()
-                    .map(|(k, v)| EnvVariable::new(k.clone(), v.clone()))
+                    .map(|entry| EnvVariable::new(entry.name.clone(), entry.value.clone()))
                     .collect();
                 let stdio = McpServerStdio::new(server.name.clone(), command.clone())
                     .args(args.clone())
@@ -581,8 +589,9 @@ async fn start(
     cx: &v1::ConnectionTo<Peer>,
     workspace: &Path,
     mcp_servers: Vec<McpServer>,
+    handshake_timeout: Duration,
 ) -> Result<OpenedAcpSession, agent_client_protocol::Error> {
-    timeout(HANDSHAKE, async {
+    timeout(handshake_timeout, async {
         let req = NewSessionRequest::new(workspace).mcp_servers(mcp_servers);
         cx.build_session_from(req)
             .block_task()
@@ -612,8 +621,9 @@ async fn restore(
     workspace: &Path,
     capabilities: &AgentCapabilities,
     mcp_servers: Vec<McpServer>,
+    handshake_timeout: Duration,
 ) -> Result<OpenedAcpSession, agent_client_protocol::Error> {
-    timeout(HANDSHAKE, async {
+    timeout(handshake_timeout, async {
         let native = native.to_string();
         if capabilities.session_capabilities.resume.is_some() {
             let req = ResumeSessionRequest::new(native, workspace).mcp_servers(mcp_servers);

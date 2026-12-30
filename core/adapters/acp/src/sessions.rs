@@ -18,7 +18,6 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    HANDSHAKE,
     catalog::authenticate_if_configured,
     ephemeral::AcpEphemeralClient,
     flavor::{AcpFlavor, build_initialize_request},
@@ -86,16 +85,17 @@ pub(crate) async fn run_list_native_sessions(
     let resolved = flavor
         .resolve_command(&launch)
         .map_err(|err| NativeSessionOpError::Io(err.message))?;
+    let handshake_budget = flavor.handshake_timeout();
     let client = AcpEphemeralClient::new(
         &resolved,
         request.workspace.as_deref(),
-        ACP_SESSIONS_TIMEOUT,
+        ACP_SESSIONS_TIMEOUT.max(handshake_budget),
         &launch.runtime.secret_values,
     );
 
     client
         .run_session_op("ACP native session list scan timed out", async |cx| {
-            let initialize = timeout(HANDSHAKE, async {
+            let initialize = timeout(handshake_budget, async {
                 cx.send_request(build_initialize_request())
                     .block_task()
                     .await
@@ -103,7 +103,7 @@ pub(crate) async fn run_list_native_sessions(
             .await
             .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-            authenticate_if_configured(&cx, &launch.spec).await?;
+            authenticate_if_configured(&cx, &launch.spec, handshake_budget).await?;
 
             let caps = &initialize.agent_capabilities;
             let can_list = caps.session_capabilities.list.is_some();
@@ -161,16 +161,17 @@ pub(crate) async fn run_read_native_session_history(
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     let canonical_cwd = dunce::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+    let handshake_budget = flavor.handshake_timeout();
     let client = AcpEphemeralClient::new(
         &resolved,
         Some(&canonical_cwd),
-        ACP_SESSIONS_TIMEOUT,
+        ACP_SESSIONS_TIMEOUT.max(handshake_budget),
         &launch.runtime.secret_values,
     );
 
     client
         .run_session_op("ACP native session history read timed out", async |cx| {
-            let initialize = timeout(HANDSHAKE, async {
+            let initialize = timeout(handshake_budget, async {
                 cx.send_request(build_initialize_request())
                     .block_task()
                     .await
@@ -178,7 +179,7 @@ pub(crate) async fn run_read_native_session_history(
             .await
             .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-            authenticate_if_configured(&cx, &launch.spec).await?;
+            authenticate_if_configured(&cx, &launch.spec, handshake_budget).await?;
 
             let caps = &initialize.agent_capabilities;
             if !caps.load_session {
