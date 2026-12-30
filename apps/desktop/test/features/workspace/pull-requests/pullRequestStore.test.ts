@@ -54,6 +54,7 @@ function makePr(
     state: "open",
     isDraft: false,
     headBranch: "feat/pr-panel",
+    headOwner: null,
     baseBranch: "main",
     authorLogin: "Buktal",
     reviewDecision: "approved",
@@ -103,11 +104,17 @@ function makePrepare(
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     headBranch: "feat/pr-panel",
+    headOwner: null,
     defaultBaseBranch: "release/v0.2",
     branchPushed: true,
     aheadCount: 0,
     behindCount: 0,
     headEqualsBase: false,
+    pushRemoteName: "origin",
+    targetRemoteName: "origin",
+    availableTargetRemotes: [],
+    isCrossRepoFork: false,
+    pushedRemoteBranch: "feat/pr-panel",
     existingPullRequest: null,
     suggestedTitle: "feat: add PR review UI",
     suggestedBody: "## Summary\n- Add dialog and popover",
@@ -527,5 +534,551 @@ describe("createPullRequestStore", () => {
     expect(
       Object.keys(store.getState().threadLinksByThreadId).length,
     ).toBeLessThanOrEqual(MAX_CACHED_PR_THREADS);
+  });
+
+  test("switches targetRemote preserving draft and executes inline pushAndCreatePullRequest with failure and default-branch guards", async () => {
+    const prepareRemotes: Array<string | null | undefined> = [];
+    const createRequests: Array<{
+      targetRemote?: string | null;
+      title: string;
+    }> = [];
+    let pushShouldFail = false;
+    let previewDefaultBranch = false;
+    let branchPushed = false;
+
+    installTestTransports({
+      agent: {
+        preparePullRequest: async (req) => {
+          prepareRemotes.push(req.targetRemote);
+          return makePrepare({
+            branchPushed,
+            pushRemoteName: "fork",
+            targetRemoteName: req.targetRemote ?? "upstream",
+            isCrossRepoFork: (req.targetRemote ?? "upstream") === "upstream",
+            defaultBaseBranch:
+              (req.targetRemote ?? "upstream") === "upstream"
+                ? "main"
+                : "develop",
+            headBranch: "feat/inline-pr",
+            availableTargetRemotes: [
+              {
+                remoteName: "upstream",
+                host: "github.com",
+                repositoryKey: "org/repo",
+                forgeKind: "github",
+                isCrossRepoFork: true,
+              },
+              {
+                remoteName: "fork",
+                host: "github.com",
+                repositoryKey: "user/repo",
+                forgeKind: "github",
+                isCrossRepoFork: false,
+              },
+            ],
+          });
+        },
+        previewGitPush: async () => ({
+          available: true,
+          failureKind: null,
+          message: null,
+          localBranch: "feat/inline-pr",
+          remoteName: "fork",
+          remoteUrl: "https://github.com/user/repo.git",
+          forgeKind: "github",
+          targetBranch: "feat/inline-pr",
+          upstreamBranch: null,
+          setUpstream: true,
+          aheadCount: 1,
+          behindCount: 0,
+          isDefaultBranch: previewDefaultBranch,
+          defaultBranch: "main",
+          dirty: false,
+          commits: [],
+          totalCommitCount: 1,
+          commitsTruncated: false,
+          availableRemotes: ["fork", "upstream"],
+        }),
+        pushGitBranch: async (req) => {
+          if (pushShouldFail) {
+            return {
+              ok: false,
+              operationId: req.operationId ?? "push-op-fail",
+              cancelled: false,
+              failureKind: "auth_failed",
+              remoteName: "fork",
+              remoteUrl: "https://github.com/user/repo.git",
+              localBranch: "feat/inline-pr",
+              targetBranch: "feat/inline-pr",
+              upstreamBranch: null,
+              setUpstream: true,
+              outputExcerpt: "fatal: auth failed",
+              outputTruncated: false,
+              message: "Auth failed",
+              summary: {} as never,
+            };
+          }
+          branchPushed = true;
+          return {
+            ok: true,
+            operationId: req.operationId ?? "push-op-ok",
+            cancelled: false,
+            failureKind: null,
+            remoteName: "fork",
+            remoteUrl: "https://github.com/user/repo.git",
+            localBranch: "feat/inline-pr",
+            targetBranch: "feat/inline-pr",
+            upstreamBranch: "fork/feat/inline-pr",
+            setUpstream: true,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: null,
+            summary: {} as never,
+          };
+        },
+        createPullRequest: async (req) => {
+          createRequests.push({
+            targetRemote: req.targetRemote,
+            title: req.title,
+          });
+          return {
+            outcome: "created",
+            pullRequest: makePr({ number: 808 }),
+          };
+        },
+        listPullRequestLinkedThreads: async () => [],
+      },
+    });
+
+    const store = createPullRequestStore();
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: buildExecutionRootKey("ws-1", null),
+      branchName: "feat/inline-pr",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    await store.getState().openCreatePullRequestDialog();
+    store.getState().setTitle("My PR draft");
+    store.getState().setBody("Keep this body");
+    store.getState().setDraft(true);
+
+    // Switching target remote preserves title/body/draft while updating targetRemote and baseBranch.
+    await store.getState().setTargetRemote("fork");
+    expect(prepareRemotes.at(-1)).toBe("fork");
+    expect(store.getState().title).toBe("My PR draft");
+    expect(store.getState().body).toBe("Keep this body");
+    expect(store.getState().draft).toBe(true);
+    expect(store.getState().baseBranch).toBe("develop");
+
+    // Push failure keeps dialog open and preserves draft.
+    pushShouldFail = true;
+    expect(await store.getState().pushAndCreatePullRequest()).toBe(false);
+    expect(store.getState().pushError).toContain("Auth failed");
+    expect(store.getState().title).toBe("My PR draft");
+    expect(store.getState().dialogOpen).toBe(true);
+
+    // Default-branch push requires explicit inline confirmation.
+    pushShouldFail = false;
+    previewDefaultBranch = true;
+    expect(await store.getState().pushAndCreatePullRequest()).toBe(false);
+    expect(store.getState().requiresDefaultBranchPushConfirm).toBe(true);
+    expect(createRequests).toHaveLength(0);
+
+    // Confirming allows inline Push & Create PR to succeed preserving draft fields.
+    store.getState().setConfirmDefaultBranchPush(true);
+    expect(await store.getState().pushAndCreatePullRequest()).toBe(true);
+    expect(createRequests).toEqual([
+      { targetRemote: "fork", title: "My PR draft" },
+    ]);
+  });
+
+  test("cancelPushBeforeCreate cancels active inline push operationId and preserves draft", async () => {
+    const cancelledOps: string[] = [];
+    let resolvePush!: (value: unknown) => void;
+
+    installTestTransports({
+      agent: {
+        preparePullRequest: async () =>
+          makePrepare({
+            branchPushed: false,
+            pushRemoteName: "origin",
+            targetRemoteName: "origin",
+            defaultBaseBranch: "main",
+            headBranch: "feat/cancel-push",
+          }),
+        previewGitPush: async () => ({
+          available: true,
+          failureKind: null,
+          message: null,
+          localBranch: "feat/cancel-push",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/org/repo.git",
+          forgeKind: "github",
+          targetBranch: "feat/cancel-push",
+          upstreamBranch: null,
+          setUpstream: true,
+          aheadCount: 1,
+          behindCount: 0,
+          isDefaultBranch: false,
+          defaultBranch: "main",
+          dirty: false,
+          commits: [],
+          totalCommitCount: 1,
+          commitsTruncated: false,
+          availableRemotes: ["origin"],
+        }),
+        pushGitBranch: (req) =>
+          new Promise((resolve) => {
+            resolvePush = resolve;
+            void req;
+          }) as never,
+        cancelGitPush: async (operationId) => {
+          cancelledOps.push(operationId);
+          resolvePush({
+            ok: false,
+            operationId,
+            cancelled: true,
+            failureKind: "cancelled",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/org/repo.git",
+            localBranch: "feat/cancel-push",
+            targetBranch: "feat/cancel-push",
+            upstreamBranch: null,
+            setUpstream: true,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: "Cancelled",
+            summary: {} as never,
+          });
+          return true;
+        },
+      },
+    });
+
+    const store = createPullRequestStore();
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: buildExecutionRootKey("ws-1", null),
+      branchName: "feat/cancel-push",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    await store.getState().openCreatePullRequestDialog();
+    store.getState().setTitle("Draft stays intact");
+    store.getState().setBody("Body stays intact");
+
+    const pending = store.getState().pushAndCreatePullRequest();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const activeOpId = store.getState().pushOperationId;
+    expect(activeOpId).toBeTruthy();
+    expect(store.getState().pushingBeforeCreate).toBe(true);
+
+    await store.getState().cancelPushBeforeCreate();
+    expect(await pending).toBe(false);
+    expect(cancelledOps).toEqual([activeOpId as string]);
+    expect(store.getState().pushingBeforeCreate).toBe(false);
+    expect(store.getState().pushOperationId).toBeNull();
+    expect(store.getState().title).toBe("Draft stays intact");
+    expect(store.getState().body).toBe("Body stays intact");
+    expect(store.getState().dialogOpen).toBe(true);
+  });
+
+  test("cancelPushBeforeCreate aborts during previewGitPush and during post-push preparePullRequest", async () => {
+    let resolvePreview!: (value: unknown) => void;
+    let pushCalls = 0;
+    let createCalls = 0;
+    let prepareCalls = 0;
+    let resolveSecondPrepare!: (value: unknown) => void;
+
+    installTestTransports({
+      agent: {
+        preparePullRequest: () => {
+          prepareCalls += 1;
+          if (prepareCalls === 1) {
+            return Promise.resolve(
+              makePrepare({
+                branchPushed: false,
+                pushRemoteName: "origin",
+                targetRemoteName: "origin",
+                defaultBaseBranch: "main",
+                headBranch: "feat/latch",
+              }),
+            );
+          }
+          return new Promise((resolve) => {
+            resolveSecondPrepare = resolve;
+          }) as never;
+        },
+        previewGitPush: () =>
+          new Promise((resolve) => {
+            resolvePreview = resolve;
+          }) as never,
+        pushGitBranch: async () => {
+          pushCalls += 1;
+          return {
+            ok: true,
+            operationId: "op-pushed",
+            cancelled: false,
+            failureKind: null,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/org/repo.git",
+            localBranch: "feat/latch",
+            targetBranch: "feat/latch",
+            upstreamBranch: "origin/feat/latch",
+            setUpstream: true,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: null,
+            summary: {} as never,
+          };
+        },
+        cancelGitPush: async () => true,
+        createPullRequest: async () => {
+          createCalls += 1;
+          throw new Error("createPullRequest must not be called after cancel");
+        },
+      },
+    });
+
+    const store = createPullRequestStore();
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: buildExecutionRootKey("ws-1", null),
+      branchName: "feat/latch",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    await store.getState().openCreatePullRequestDialog();
+    store.getState().setTitle("Latch PR");
+
+    // 1. Cancel while previewGitPush is still in flight -> pushGitBranch must never run.
+    const firstAttempt = store.getState().pushAndCreatePullRequest();
+    await store.getState().cancelPushBeforeCreate();
+    resolvePreview({
+      available: true,
+      localBranch: "feat/latch",
+      remoteName: "origin",
+      setUpstream: true,
+      isDefaultBranch: false,
+      message: null,
+    });
+    expect(await firstAttempt).toBe(false);
+    expect(pushCalls).toBe(0);
+
+    // 2. Cancel during post-push preparePullRequest -> createPullRequest must never run.
+    let resolvePreview2!: (value: unknown) => void;
+    installTestTransports({
+      agent: {
+        preparePullRequest: () =>
+          new Promise((resolve) => {
+            resolveSecondPrepare = resolve;
+          }) as never,
+        previewGitPush: () =>
+          new Promise((resolve) => {
+            resolvePreview2 = resolve;
+          }) as never,
+        pushGitBranch: async () => {
+          pushCalls += 1;
+          return {
+            ok: true,
+            operationId: "op-pushed-2",
+            cancelled: false,
+            failureKind: null,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/org/repo.git",
+            localBranch: "feat/latch",
+            targetBranch: "feat/latch",
+            upstreamBranch: "origin/feat/latch",
+            setUpstream: true,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: null,
+            summary: {} as never,
+          };
+        },
+        cancelGitPush: async () => true,
+        createPullRequest: async () => {
+          createCalls += 1;
+          throw new Error("createPullRequest must not be called after cancel");
+        },
+      },
+    });
+    const secondAttempt = store.getState().pushAndCreatePullRequest();
+    resolvePreview2({
+      available: true,
+      localBranch: "feat/latch",
+      remoteName: "origin",
+      setUpstream: true,
+      isDefaultBranch: false,
+      message: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    store.getState().openStatusPopover();
+    expect(store.getState().dialogOpen).toBe(true);
+    expect(store.getState().pushingBeforeCreate).toBe(true);
+    await store.getState().cancelPushBeforeCreate();
+    expect(store.getState().preparing).toBe(false);
+    expect(store.getState().pushingBeforeCreate).toBe(false);
+    resolveSecondPrepare(
+      makePrepare({
+        branchPushed: true,
+        pushRemoteName: "origin",
+        targetRemoteName: "origin",
+        defaultBaseBranch: "main",
+        headBranch: "feat/latch",
+      }),
+    );
+    expect(await secondAttempt).toBe(false);
+    expect(pushCalls).toBe(1);
+    expect(createCalls).toBe(0);
+  });
+
+  test("preserves prepareError when post-push preparePullRequest fails in pushAndCreatePullRequest", async () => {
+    const store = createPullRequestStore();
+    let prepareCalls = 0;
+    installTestTransports({
+      agent: {
+        preparePullRequest: async () => {
+          prepareCalls += 1;
+          if (prepareCalls === 1) {
+            return makePrepare({
+              branchPushed: false,
+              pushRemoteName: "origin",
+              targetRemoteName: "origin",
+              defaultBaseBranch: "main",
+              headBranch: "feat/post-push-err",
+            });
+          }
+          throw new Error("gh auth expired after push");
+        },
+        previewGitPush: async () => ({
+          available: true,
+          failureKind: null,
+          message: null,
+          localBranch: "feat/post-push-err",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/org/repo.git",
+          forgeKind: "github",
+          targetBranch: "feat/post-push-err",
+          upstreamBranch: null,
+          setUpstream: true,
+          aheadCount: 1,
+          behindCount: 0,
+          isDefaultBranch: false,
+          defaultBranch: "main",
+          dirty: false,
+          commits: [],
+          totalCommitCount: 1,
+          commitsTruncated: false,
+          availableRemotes: ["origin"],
+          defaultRemote: "origin",
+          targetExistsOnRemote: false,
+          requiresUpstream: true,
+        }),
+        pushGitBranch: async () => ({
+          ok: true,
+          operationId: "op-post-push-err",
+          cancelled: false,
+          failureKind: null,
+          remoteName: "origin",
+          remoteUrl: "https://github.com/org/repo.git",
+          localBranch: "feat/post-push-err",
+          targetBranch: "feat/post-push-err",
+          upstreamBranch: "origin/feat/post-push-err",
+          setUpstream: true,
+          outputExcerpt: null,
+          outputTruncated: false,
+          message: null,
+          summary: {} as never,
+        }),
+        createPullRequest: async () => {
+          throw new Error("createPullRequest must not run");
+        },
+      },
+    });
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: buildExecutionRootKey("ws-1", null),
+      branchName: "feat/post-push-err",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    await store.getState().openCreatePullRequestDialog();
+    store.getState().setTitle("Post push failure");
+    expect(await store.getState().pushAndCreatePullRequest()).toBe(false);
+    expect(store.getState().prepareResult).not.toBeNull();
+    expect(store.getState().prepareError).toContain("gh auth expired");
+    expect(store.getState().pushingBeforeCreate).toBe(false);
+  });
+
+  test("preserves local activeBranch key when discovering or creating a PR on a renamed upstream", async () => {
+    const store = createPullRequestStore();
+    const renamedPr = makePr({
+      number: 912,
+      headBranch: "feat-x",
+      baseBranch: "main",
+    });
+    let returnExisting = true;
+    installTestTransports({
+      agent: {
+        preparePullRequest: async () =>
+          makePrepare({
+            branchPushed: true,
+            headBranch: "main",
+            pushedRemoteBranch: "feat-x",
+            defaultBaseBranch: "develop",
+            existingPullRequest: returnExisting ? renamedPr : null,
+          }),
+        createPullRequest: async () => ({
+          outcome: "created",
+          pullRequest: renamedPr,
+        }),
+        listPullRequestLinkedThreads: async () => [],
+      },
+    });
+    const rootKey = buildExecutionRootKey("ws-1", null);
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey,
+      branchName: "main",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    // 1. Existing PR discovered during prepare keeps local branchName === "main".
+    await store.getState().openCreatePullRequestDialog();
+    expect(
+      getExecutionRootPullRequestSlice(store.getState().byRoot, rootKey)
+        .branchName,
+    ).toBe("main");
+    expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(912);
+
+    // 2. Newly created PR keeps local branchName === "main".
+    returnExisting = false;
+    await store.getState().openCreatePullRequestDialog();
+    store.getState().setTitle("Renamed upstream PR");
+    expect(await store.getState().submitCreatePullRequest()).toBe(true);
+    expect(
+      getExecutionRootPullRequestSlice(store.getState().byRoot, rootKey)
+        .branchName,
+    ).toBe("main");
+    expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(912);
   });
 });

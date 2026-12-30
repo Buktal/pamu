@@ -42,6 +42,20 @@ export const worktreeManageLocale = defineLocaleBundle({
       pruneFailed: "清理失效记录失败，请稍后重试。",
       removeFailed: "移除工作副本失败，请检查目录占用后重试。",
       blockedSummary: "存在活动占用，暂不可移除该工作副本：",
+      autoRunSetupLabel: "自动运行 Worktree Setup 脚本",
+      autoRunSetupDescription:
+        "在此工作区新建、分叉或重建工作副本时，自动执行 .pamu/worktree-setup.json。",
+      autoRunToggleError: "更新自动运行 Setup 设置失败，请重试。",
+      removedWithBranchDeletedNotice:
+        "已移除工作副本并删除已合并分支「{{branch}}」。",
+      branchRetainedCheckedOut:
+        "已保留分支「{{branch}}」：该分支正在其他工作副本中检出。",
+      branchRetainedTargetRefUnavailable:
+        "已保留分支「{{branch}}」：基准目标引用不可用，无法安全验证合并状态。",
+      branchRetainedUnmerged:
+        "已保留分支「{{branch}}」：仍包含未合并到基准分支的提交。",
+      branchRetainedDeleteFailed:
+        "已保留分支「{{branch}}」：Git 删除分支失败。",
       confirm: {
         title: "移除工作副本「{{name}}」？",
         description: "请核对以下影响说明后再确认移除。",
@@ -57,6 +71,8 @@ export const worktreeManageLocale = defineLocaleBundle({
           "同时安全删除已合并回基准分支的本地分支「{{branch}}」",
         copiedIncludeFilesNotice:
           "已按 .worktreeinclude 复制 {{count}} 个本地文件到新工作副本。",
+        copiedIncludeFilesTruncatedNotice:
+          "已按 .worktreeinclude 复制 {{count}} 个文件，另有 {{skipped}} 个文件超出数量或体积上限未复制。",
         setupHookConfirmTitle: "运行 Worktree Setup 脚本？",
         setupHookConfirmDescription:
           "新建工作副本检测到 .pamu/worktree-setup.json，是否要在内置终端运行以下命令？",
@@ -132,6 +148,21 @@ export const worktreeManageLocale = defineLocaleBundle({
         "Could not remove the worktree copy. Close any applications using the directory and retry.",
       blockedSummary:
         "This worktree copy is currently in use and cannot be removed:",
+      autoRunSetupLabel: "Auto-run worktree setup script",
+      autoRunSetupDescription:
+        "Automatically run .pamu/worktree-setup.json when creating, forking, or rebuilding worktrees in this workspace.",
+      autoRunToggleError:
+        "Failed to update the auto-run setup setting. Please retry.",
+      removedWithBranchDeletedNotice:
+        'Removed worktree and deleted merged branch "{{branch}}".',
+      branchRetainedCheckedOut:
+        'Kept branch "{{branch}}": it is checked out in another worktree.',
+      branchRetainedTargetRefUnavailable:
+        'Kept branch "{{branch}}": target base ref is unavailable to verify merge status.',
+      branchRetainedUnmerged:
+        'Kept branch "{{branch}}": it still has unmerged commits.',
+      branchRetainedDeleteFailed:
+        'Kept branch "{{branch}}": Git failed to delete the branch.',
       confirm: {
         title: 'Remove worktree copy "{{name}}"?',
         description: "Review the impact below before removing this worktree.",
@@ -147,6 +178,8 @@ export const worktreeManageLocale = defineLocaleBundle({
           'Also safely delete local branch "{{branch}}" if merged into its base branch',
         copiedIncludeFilesNotice:
           "Copied {{count}} local file(s) from .worktreeinclude into the new worktree.",
+        copiedIncludeFilesTruncatedNotice:
+          "Copied {{count}} file(s) from .worktreeinclude; skipped {{skipped}} due to file or size limits.",
         setupHookConfirmTitle: "Run worktree setup script?",
         setupHookConfirmDescription:
           "This new worktree copy defines .pamu/worktree-setup.json. Run this command in the integrated terminal?",

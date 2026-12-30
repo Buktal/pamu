@@ -146,12 +146,15 @@ describe("workspaceCommands", () => {
           receivedPermissionMode = input.permissionMode;
           capturedModes.push(input.permissionMode);
           receivedModelId = input.modelId;
-          return makeThread({
-            id: "thread-new",
-            workspaceId: "ws-1",
-            permissionMode: input.permissionMode ?? "ask",
-            modelId: input.modelId ?? null,
-          });
+          return {
+            thread: makeThread({
+              id: "thread-new",
+              workspaceId: "ws-1",
+              permissionMode: input.permissionMode ?? "ask",
+              modelId: input.modelId ?? null,
+            }),
+            worktreeBootstrap: null,
+          };
         },
       },
     });
@@ -389,6 +392,10 @@ describe("workspaceCommands", () => {
             olderCursor: null,
             hasMoreHistory: false,
             totalTurnCount: 0,
+            compactionStarting: false,
+            queuedFollowups: [],
+            followupPauseReason: null,
+            pendingImmediateFollowupId: null,
           },
           status: "idle",
           error: null,

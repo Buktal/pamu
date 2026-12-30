@@ -166,6 +166,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
             worktreePath: req.worktreePath,
             branchPreserved: clean.branch,
             deletedBranch: null,
+            branchRetentionReason: null,
             failureCode: null,
             errorMessage: null,
             blockers: [],
@@ -290,6 +291,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
           worktreePath: req.worktreePath,
           branchPreserved: missingLocked.branch,
           deletedBranch: null,
+          branchRetentionReason: null,
           failureCode: null,
           errorMessage: null,
           blockers: [],
@@ -371,6 +373,10 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 0,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
       plan: null,
       requests: [],
     });
@@ -394,6 +400,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
             worktreePath: req.worktreePath,
             branchPreserved: activeWt.branch,
             deletedBranch: null,
+            branchRetentionReason: null,
             failureCode: null,
             errorMessage: null,
             blockers: [],
@@ -445,6 +452,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       worktreePath: dirty.path,
       branchPreserved: null,
       deletedBranch: null,
+      branchRetentionReason: null,
       failureCode: "worktree_busy",
       errorMessage: null,
       blockers: [
@@ -501,6 +509,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       worktreePath: cleanLooking.path,
       branchPreserved: null,
       deletedBranch: null,
+      branchRetentionReason: null,
       failureCode: "worktree_dirty",
       errorMessage: null,
       blockers: [],
@@ -526,6 +535,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       worktreePath: cleanLooking.path,
       branchPreserved: null,
       deletedBranch: null,
+      branchRetentionReason: null,
       failureCode: "worktree_not_managed",
       errorMessage: "raw fallback",
       blockers: [],
@@ -609,6 +619,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       worktreePath: target.path,
       branchPreserved: target.branch,
       deletedBranch: null,
+      branchRetentionReason: null,
       failureCode: null,
       errorMessage: null,
       blockers: [],
@@ -940,5 +951,89 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       "/wt/a1b2c3d4/pamu",
     );
     expect(sync.consumePendingStartInWorktree("ws-42")).toBeNull();
+  });
+
+  test("toggles autoRunWorktreeSetup, renders flat toggle, and surfaces branchRetentionReason on remove", async () => {
+    const saved: Array<{ workspaceId: string; autoRunWorktreeSetup: boolean }> =
+      [];
+    const infoMessages: string[] = [];
+    const { appToast } = await import("@/state");
+    const infoSpy = spyOn(appToast, "info").mockImplementation((msg) => {
+      infoMessages.push(String(msg));
+      return "toast-id";
+    });
+    const wt = makeWorktree({ bucket: "ret1", branch: "feat/unmerged" });
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => ({
+          workspaceId: "ws-1",
+          isGitRepo: true,
+          worktrees: [wt],
+        }),
+        setWorkspaceAutoRunWorktreeSetup: async (params) => {
+          saved.push(params);
+          return {
+            ...makeWorkspace(),
+            autoRunWorktreeSetup: params.autoRunWorktreeSetup,
+          };
+        },
+        removeManagedWorktree: async () => ({
+          status: "removed",
+          worktreePath: wt.path,
+          branchPreserved: "feat/unmerged",
+          deletedBranch: null,
+          branchRetentionReason: "unmerged_commits",
+          failureCode: null,
+          errorMessage: null,
+          blockers: [],
+          dirty: null,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+        }),
+      },
+    });
+
+    try {
+      const store = createManagedWorktreesDialogStore();
+      await store.getState().openDialog("ws-1");
+      expect(await store.getState().toggleAutoRunWorktreeSetup(true)).toBe(
+        true,
+      );
+      expect(saved).toEqual([
+        { workspaceId: "ws-1", autoRunWorktreeSetup: true },
+      ]);
+
+      store.getState().requestRemove(wt);
+      store.getState().setDeleteMergedBranch(true);
+      expect(await store.getState().confirmRemove()).toBe(true);
+      expect(infoMessages.length).toBeGreaterThan(0);
+
+      const html = await renderInLocale(
+        "en-US",
+        createElement(ManagedWorktreesDialogBody, {
+          workspaceName: "pamu",
+          list: { workspaceId: "ws-1", isGitRepo: true, worktrees: [wt] },
+          loading: false,
+          loadError: null,
+          pruningPath: null,
+          busy: false,
+          rowErrors: {},
+          autoRunWorktreeSetup: true,
+          onToggleAutoRunWorktreeSetup: () => {},
+          onReload: () => {},
+          onOpenThread: () => {},
+          onStartThreadInWorktree: () => {},
+          onRevealPath: () => {},
+          onRequestRemove: () => {},
+          onPrune: () => {},
+        }),
+      );
+      expect(html).toContain(
+        'data-testid="managed-worktrees-auto-run-setup-toggle"',
+      );
+    } finally {
+      infoSpy.mockRestore();
+    }
   });
 });

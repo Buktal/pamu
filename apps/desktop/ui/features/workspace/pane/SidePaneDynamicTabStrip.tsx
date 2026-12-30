@@ -20,12 +20,13 @@ import {
   AppContextMenuContent,
   AppContextMenuItem,
 } from "@/components/Overlays";
-import type {
-  BrowserSidePaneTab,
-  DiffSidePaneTab,
-  FileSidePaneTab,
-  SideChatSidePaneTab,
-  SubagentSidePaneTab,
+import {
+  type BrowserSidePaneTab,
+  type DiffSidePaneTab,
+  type FileSidePaneTab,
+  type SideChatSidePaneTab,
+  type SubagentSidePaneTab,
+  useThreadActivityStore,
 } from "@/state";
 import {
   resolveOrderedSidePaneTabs,
@@ -90,6 +91,9 @@ function renderTabLeadingIcon(
 // Renders all open flat dynamic tabs inside the right side-pane header strip.
 export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
   const { t } = useTranslation();
+  const pendingSideChatApprovalByThreadId = useThreadActivityStore(
+    (state) => state.pendingSideChatApprovalByThreadId,
+  );
 
   // Scrolls the newly activated tab into horizontal view inside the scrollable strip.
   useEffect(() => {
@@ -100,6 +104,9 @@ export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
 
   const items = resolveOrderedSidePaneTabs(props, t);
   if (items.length === 0) return null;
+  const sideChatTabById = new Map(
+    props.sideChatTabs.map((tab) => [tab.tabId, tab]),
+  );
 
   return (
     <ClosableTabs
@@ -109,49 +116,66 @@ export function SidePaneDynamicTabStrip(props: SidePaneDynamicTabStripProps) {
       className="shrink-0"
       listClassName="flex-nowrap gap-1"
     >
-      {items.map((item) => (
-        <ClosableTabItem
-          key={item.tabId}
-          value={item.tabId}
-          selected={props.activeSidePaneTabId === item.tabId}
-          title={item.tooltip}
-          tabTestId={item.tabTestId}
-          closeTestId={item.closeTestId}
-          closeAriaLabel={item.closeAriaLabel}
-          dataSidePaneTabId={item.tabId}
-          onClose={() => props.onCloseTab(item.tabId)}
-          leading={renderTabLeadingIcon(item, props.renderSubagentTabIcon)}
-          badge={
-            item.badge ? (
-              <span
-                aria-hidden="true"
-                className="shrink-0 font-mono text-xs font-semibold text-muted-foreground"
-              >
-                {item.badge}
-              </span>
-            ) : undefined
-          }
-          className="min-w-16 max-w-40 shrink-0"
-          contextMenu={
-            <AppContextMenuContent>
-              <AppContextMenuItem onClick={() => props.onCloseTab(item.tabId)}>
-                <span>{t("sidePane.closeTab")}</span>
-              </AppContextMenuItem>
-              <AppContextMenuItem
-                disabled={items.length <= 1}
-                onClick={() => props.onCloseOtherTabs(item.tabId)}
-              >
-                <span>{t("sidePane.closeOtherTabs")}</span>
-              </AppContextMenuItem>
-              <AppContextMenuItem onClick={props.onCloseAllTabs}>
-                <span>{t("sidePane.closeAllTabs")}</span>
-              </AppContextMenuItem>
-            </AppContextMenuContent>
-          }
-        >
-          {item.title}
-        </ClosableTabItem>
-      ))}
+      {items.map((item) => {
+        const sideChatChildId =
+          item.kind === "side-chat"
+            ? sideChatTabById.get(item.tabId)?.childThreadId
+            : null;
+        const hasSideChatApproval = Boolean(
+          sideChatChildId && pendingSideChatApprovalByThreadId[sideChatChildId],
+        );
+        return (
+          <ClosableTabItem
+            key={item.tabId}
+            value={item.tabId}
+            selected={props.activeSidePaneTabId === item.tabId}
+            title={item.tooltip}
+            tabTestId={item.tabTestId}
+            closeTestId={item.closeTestId}
+            closeAriaLabel={item.closeAriaLabel}
+            dataSidePaneTabId={item.tabId}
+            onClose={() => props.onCloseTab(item.tabId)}
+            leading={renderTabLeadingIcon(item, props.renderSubagentTabIcon)}
+            badge={
+              hasSideChatApproval ? (
+                <span
+                  data-testid={`side-chat-approval-badge-${item.tabId}`}
+                  className="size-2 shrink-0 rounded-full bg-warning"
+                  aria-hidden="true"
+                />
+              ) : item.badge ? (
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 font-mono text-xs font-semibold text-muted-foreground"
+                >
+                  {item.badge}
+                </span>
+              ) : undefined
+            }
+            className="min-w-16 max-w-40 shrink-0"
+            contextMenu={
+              <AppContextMenuContent>
+                <AppContextMenuItem
+                  onClick={() => props.onCloseTab(item.tabId)}
+                >
+                  <span>{t("sidePane.closeTab")}</span>
+                </AppContextMenuItem>
+                <AppContextMenuItem
+                  disabled={items.length <= 1}
+                  onClick={() => props.onCloseOtherTabs(item.tabId)}
+                >
+                  <span>{t("sidePane.closeOtherTabs")}</span>
+                </AppContextMenuItem>
+                <AppContextMenuItem onClick={props.onCloseAllTabs}>
+                  <span>{t("sidePane.closeAllTabs")}</span>
+                </AppContextMenuItem>
+              </AppContextMenuContent>
+            }
+          >
+            {item.title}
+          </ClosableTabItem>
+        );
+      })}
     </ClosableTabs>
   );
 }

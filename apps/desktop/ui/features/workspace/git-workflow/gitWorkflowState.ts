@@ -46,6 +46,7 @@ export interface GitWorkflowDataState {
 
   commitDialogOpen: boolean;
   commitIncludeUnstaged: boolean;
+  commitConfirmDefaultBranch: boolean;
   commitMessageDraft: string;
   commitErrorKey: TranslationKey | null;
   commitError: string | null;
@@ -92,6 +93,7 @@ export interface GitWorkflowStoreState extends GitWorkflowDataState {
   closeCommitDialog: (options?: { clearDraft?: boolean }) => void;
   setCommitMessage: (message: string) => void;
   setCommitIncludeUnstaged: (includeUnstaged: boolean) => void;
+  setCommitConfirmDefaultBranch: (confirmed: boolean) => void;
   submitCommit: () => Promise<boolean>;
   submitCommitAndPush: () => Promise<boolean>;
   retryCommitPush: () => Promise<boolean>;
@@ -156,6 +158,7 @@ export const INITIAL_GIT_WORKFLOW_STATE: GitWorkflowDataState = {
 
   commitDialogOpen: false,
   commitIncludeUnstaged: false,
+  commitConfirmDefaultBranch: false,
   commitMessageDraft: "",
   commitErrorKey: null,
   commitError: null,

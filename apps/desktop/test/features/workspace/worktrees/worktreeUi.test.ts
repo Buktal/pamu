@@ -526,6 +526,48 @@ describe("WorktreeCreationStage", () => {
     expect(html).toContain('data-testid="worktree-creation-discard"');
     expect(html).toContain("放弃并恢复草稿");
   });
+
+  test("renders running_setup phase with skip-wait and cancel-setup controls", async () => {
+    const html = await renderInLocale(
+      "en-US",
+      createElement(WorktreeCreationStage, {
+        creation: {
+          operationId: "op-setup",
+          workspace: makeWorkspace(),
+          startRef: "main",
+          branchName: "feat/setup",
+          promptText: "Run setup",
+          richDraft: null,
+          hasDraft: true,
+          execution: {
+            instanceId: "claude",
+            permissionMode: "read_only",
+            modelId: null,
+            reasoningEffort: null,
+          },
+          phase: "running_setup",
+          output: "",
+          resolvedBranchName: "feat/setup",
+          errorMessage: null,
+          errorId: null,
+          failureCode: null,
+          cancelling: false,
+          activeSetupTerminalId: "term-setup-1",
+          cancellingSetup: false,
+        },
+        busyAction: true,
+        onCancel: NOOP,
+        onCancelSetup: NOOP,
+        onSkipSetupWait: NOOP,
+        onRetry: NOOP,
+        onContinueMain: NOOP,
+        onDiscardDraft: NOOP,
+      }),
+    );
+
+    expect(html).toContain('data-testid="worktree-setup-skip-wait"');
+    expect(html).toContain('data-testid="worktree-setup-cancel"');
+  });
 });
 
 describe("Sidebar & TitleBar Worktree indicators and popovers", () => {

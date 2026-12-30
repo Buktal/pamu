@@ -78,6 +78,7 @@ function makePr(
     state: "open",
     isDraft: false,
     headBranch: "feat/pr-panel",
+    headOwner: null,
     baseBranch: "feat/git-remote-delivery",
     authorLogin: "Buktal",
     reviewDecision: "changes_requested",

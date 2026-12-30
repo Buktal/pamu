@@ -5,12 +5,14 @@
 
 import type {
   ManagedWorktreeInfo,
+  WorktreeBranchRetentionReason,
   WorktreeDirtySummary,
 } from "@pamu/contracts";
 import {
   formatWorktreeLabelParts,
   worktreeBlockerTranslationKey,
 } from "@/features/workspace/worktreeShared";
+import type { TranslationKey } from "@/i18n";
 
 export { worktreeBlockerTranslationKey };
 
@@ -62,4 +64,20 @@ export function requiresWorktreeForceConfirmation(
       input.health === "crash_leftover" ||
       input.serverRequiresForce,
   );
+}
+
+// Maps a backend `WorktreeBranchRetentionReason` to a localized toast message key.
+export function worktreeBranchRetentionReasonKey(
+  reason: WorktreeBranchRetentionReason,
+): TranslationKey {
+  switch (reason) {
+    case "checked_out_elsewhere":
+      return "worktreeManage.branchRetainedCheckedOut";
+    case "target_ref_unavailable":
+      return "worktreeManage.branchRetainedTargetRefUnavailable";
+    case "unmerged_commits":
+      return "worktreeManage.branchRetainedUnmerged";
+    case "delete_failed":
+      return "worktreeManage.branchRetainedDeleteFailed";
+  }
 }

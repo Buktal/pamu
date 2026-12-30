@@ -33,6 +33,7 @@ export {
 export { useWorkspaceGitSync } from "./useWorkspaceGitSync";
 export {
   type GitDiffViewStyle,
+  type GitRemoteSyncOperationKind,
   useWorkspaceGitStore,
   workspaceGitStore,
 } from "./workspaceGitStore";

@@ -327,6 +327,7 @@ describe("GitPushDialogBody", () => {
         userName: "Pamu Dev",
         userEmail: "dev@pamu.local",
         operationInProgress: null,
+        preparedCommitMessage: null,
       },
     };
 
@@ -348,6 +349,7 @@ describe("GitPushDialogBody", () => {
       state: "open",
       isDraft: false,
       headBranch: "feat/remote-push",
+      headOwner: null,
       baseBranch: "main",
       authorLogin: "Buktal",
       reviewDecision: "approved",

@@ -33,6 +33,7 @@ import { Dialog } from "@/components/ui/dialog";
 import {
   handoffFromPullRequestToPush,
   openPullRequestStatusInChangesPane,
+  pushAndCreatePullRequestAndRefreshGit,
 } from "@/features/workspace/delivery/executionRootDelivery";
 import { appToast } from "@/state";
 import {
@@ -44,6 +45,7 @@ import {
 } from "./GitPullRequestDialogSections";
 import {
   evaluatePullRequestCreateGuard,
+  evaluatePullRequestPushAndCreateGuard,
   resolveUnavailableGuidance,
 } from "./pullRequestModel";
 import { pullRequestStore, usePullRequestStore } from "./pullRequestStore";
@@ -53,28 +55,37 @@ export interface GitPullRequestDialogBodyProps {
   prepareResult: PreparePullRequestResult | null;
   prepareError: string | null;
   prepareErrorId: string | null;
+  selectedTargetRemote?: string | null;
   baseBranch: string;
   title: string;
   body: string;
   draft: boolean;
+  pushingBeforeCreate?: boolean;
+  pushError?: string | null;
+  confirmDefaultBranchPush?: boolean;
+  requiresDefaultBranchPushConfirm?: boolean;
   creating: boolean;
   createResult: CreatePullRequestResult | null;
   createError: string | null;
   createErrorCode: CommandFailureCode | null;
   createErrorId: string | null;
+  onTargetRemoteChange?: (remoteName: string) => void;
+  onConfirmDefaultBranchPushChange?: (confirmed: boolean) => void;
   onBaseBranchChange: (baseBranch: string) => void;
   onTitleChange: (title: string) => void;
   onBodyChange: (body: string) => void;
   onDraftChange: (draft: boolean) => void;
   onRecheck: () => void;
   onPushBranchFirst: () => void;
+  onPushAndCreate?: () => void;
+  onCancelPush?: () => void;
   onSubmit: () => void;
   onViewStatus: () => void;
   onOpenInBrowser: (url: string) => void;
   onClose: () => void;
 }
 
-// Renders pre-flight loading and prepare-error banners before a prepare payload arrives.
+// Renders pre-flight loading and prepare-error banners (including errors after a stale prepare result).
 function GitPullRequestPrepareBanners({
   preparing,
   prepareResult,
@@ -102,7 +113,7 @@ function GitPullRequestPrepareBanners({
         </div>
       )}
 
-      {prepareError && !prepareResult && (
+      {prepareError && (
         <StatusAlert
           tone="destructive"
           data-testid="pr-prepare-error"
@@ -139,13 +150,17 @@ function GitPullRequestDialogFooter({
   showUnavailable,
   showCreateForm,
   creating,
+  pushingBeforeCreate,
   draft,
   hasCreateError,
   canSubmit,
+  canPushAndCreate,
   onRecheck,
   onOpenInBrowser,
   onViewStatus,
   onClose,
+  onPushAndCreate,
+  onCancelPush,
   onSubmit,
 }: {
   prepareResult: PreparePullRequestResult | null;
@@ -153,17 +168,27 @@ function GitPullRequestDialogFooter({
   showUnavailable: boolean;
   showCreateForm: boolean;
   creating: boolean;
+  pushingBeforeCreate: boolean;
   draft: boolean;
   hasCreateError: boolean;
   canSubmit: boolean;
+  canPushAndCreate: boolean;
   onRecheck: () => void;
   onOpenInBrowser: (url: string) => void;
   onViewStatus: () => void;
   onClose: () => void;
+  onPushAndCreate?: () => void;
+  onCancelPush?: () => void;
   onSubmit: () => void;
 }) {
   const { t } = useTranslation();
+  const busy = creating || pushingBeforeCreate;
   const existingPr = prepareResult?.existingPullRequest ?? null;
+  const showPushAndCreate =
+    showCreateForm &&
+    prepareResult !== null &&
+    !prepareResult.branchPushed &&
+    Boolean(onPushAndCreate);
   const submitLabel = creating
     ? t("pullRequests.creatingAction")
     : draft
@@ -171,6 +196,13 @@ function GitPullRequestDialogFooter({
       : hasCreateError
         ? t("pullRequests.createRetryAction")
         : t("pullRequests.createAction");
+  const pushAndCreateLabel = pushingBeforeCreate
+    ? t("pullRequests.pushingBeforeCreateAction")
+    : creating
+      ? t("pullRequests.creatingAction")
+      : draft
+        ? t("pullRequests.pushAndCreateDraftAction")
+        : t("pullRequests.pushAndCreateAction");
 
   if (createResult) {
     return (
@@ -276,24 +308,38 @@ function GitPullRequestDialogFooter({
       <Button
         type="button"
         variant="outline"
-        disabled={creating}
-        onClick={onClose}
+        data-testid={
+          pushingBeforeCreate ? "pr-cancel-push" : "pr-cancel-action"
+        }
+        disabled={creating && !pushingBeforeCreate}
+        onClick={pushingBeforeCreate && onCancelPush ? onCancelPush : onClose}
       >
         {showCreateForm
           ? t("pullRequests.cancelAction")
           : t("pullRequests.closeAction")}
       </Button>
-      {showCreateForm && (
-        <Button
-          type="button"
-          data-testid="pr-create-submit"
-          disabled={!canSubmit}
-          onClick={onSubmit}
-        >
-          {creating ? <AppSpinner /> : <GitPullRequest />}
-          <span>{submitLabel}</span>
-        </Button>
-      )}
+      {showCreateForm &&
+        (showPushAndCreate ? (
+          <Button
+            type="button"
+            data-testid="pr-push-and-create-submit"
+            disabled={!canPushAndCreate}
+            onClick={onPushAndCreate}
+          >
+            {busy ? <AppSpinner /> : <GitPullRequest />}
+            <span>{pushAndCreateLabel}</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            data-testid="pr-create-submit"
+            disabled={!canSubmit}
+            onClick={onSubmit}
+          >
+            {creating ? <AppSpinner /> : <GitPullRequest />}
+            <span>{submitLabel}</span>
+          </Button>
+        ))}
     </AppDialogFooter>
   );
 }
@@ -332,19 +378,39 @@ function GitPullRequestDialogSectionsBody(props: {
           <GitPullRequestBranchGuards
             prepare={dialogProps.prepareResult}
             baseBranch={dialogProps.baseBranch}
-            disabled={dialogProps.creating || dialogProps.preparing}
+            disabled={
+              dialogProps.creating ||
+              Boolean(dialogProps.pushingBeforeCreate) ||
+              dialogProps.preparing
+            }
             onPushBranchFirst={dialogProps.onPushBranchFirst}
           />
           <GitPullRequestCreateForm
             prepare={dialogProps.prepareResult}
+            selectedTargetRemote={dialogProps.selectedTargetRemote ?? null}
             baseBranch={dialogProps.baseBranch}
             title={dialogProps.title}
             body={dialogProps.body}
             draft={dialogProps.draft}
-            disabled={dialogProps.creating || dialogProps.preparing}
+            disabled={
+              dialogProps.creating ||
+              Boolean(dialogProps.pushingBeforeCreate) ||
+              dialogProps.preparing
+            }
+            pushError={dialogProps.pushError ?? null}
+            requiresDefaultBranchPushConfirm={Boolean(
+              dialogProps.requiresDefaultBranchPushConfirm,
+            )}
+            confirmDefaultBranchPush={Boolean(
+              dialogProps.confirmDefaultBranchPush,
+            )}
             createError={dialogProps.createError}
             createErrorCode={dialogProps.createErrorCode}
             createErrorId={dialogProps.createErrorId}
+            onTargetRemoteChange={dialogProps.onTargetRemoteChange}
+            onConfirmDefaultBranchPushChange={
+              dialogProps.onConfirmDefaultBranchPushChange
+            }
             onBaseBranchChange={dialogProps.onBaseBranchChange}
             onTitleChange={dialogProps.onTitleChange}
             onBodyChange={dialogProps.onBodyChange}
@@ -361,6 +427,7 @@ function GitPullRequestDialogSectionsBody(props: {
 // Pure dialog body shared between the shell-mounted PR modal and static-markup tests.
 export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
   const { t } = useTranslation();
+  const pushingBeforeCreate = Boolean(props.pushingBeforeCreate);
   const guard = useMemo(
     () =>
       evaluatePullRequestCreateGuard({
@@ -369,6 +436,7 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
         title: props.title,
         preparing: props.preparing,
         creating: props.creating,
+        pushingBeforeCreate,
       }),
     [
       props.baseBranch,
@@ -376,6 +444,26 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
       props.prepareResult,
       props.preparing,
       props.title,
+      pushingBeforeCreate,
+    ],
+  );
+  const canPushAndCreate = useMemo(
+    () =>
+      evaluatePullRequestPushAndCreateGuard({
+        prepare: props.prepareResult,
+        baseBranch: props.baseBranch,
+        title: props.title,
+        preparing: props.preparing,
+        creating: props.creating,
+        pushingBeforeCreate,
+      }),
+    [
+      props.baseBranch,
+      props.creating,
+      props.prepareResult,
+      props.preparing,
+      props.title,
+      pushingBeforeCreate,
     ],
   );
 
@@ -413,13 +501,17 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
         showUnavailable={showUnavailable}
         showCreateForm={showCreateForm}
         creating={props.creating}
+        pushingBeforeCreate={pushingBeforeCreate}
         draft={props.draft}
         hasCreateError={Boolean(props.createError)}
         canSubmit={guard.canSubmit}
+        canPushAndCreate={canPushAndCreate}
         onRecheck={props.onRecheck}
         onOpenInBrowser={props.onOpenInBrowser}
         onViewStatus={props.onViewStatus}
         onClose={props.onClose}
+        onPushAndCreate={props.onPushAndCreate}
+        onCancelPush={props.onCancelPush}
         onSubmit={props.onSubmit}
       />
     </>
@@ -434,11 +526,25 @@ export function GitPullRequestDialog() {
   const prepareResult = usePullRequestStore((state) => state.prepareResult);
   const prepareError = usePullRequestStore((state) => state.prepareError);
   const prepareErrorId = usePullRequestStore((state) => state.prepareErrorId);
+  const selectedTargetRemote = usePullRequestStore(
+    (state) => state.selectedTargetRemote,
+  );
   const baseBranch = usePullRequestStore((state) => state.baseBranch);
   const title = usePullRequestStore((state) => state.title);
   const body = usePullRequestStore((state) => state.body);
   const draft = usePullRequestStore((state) => state.draft);
+  const pushingBeforeCreate = usePullRequestStore(
+    (state) => state.pushingBeforeCreate,
+  );
+  const pushError = usePullRequestStore((state) => state.pushError);
+  const confirmDefaultBranchPush = usePullRequestStore(
+    (state) => state.confirmDefaultBranchPush,
+  );
+  const requiresDefaultBranchPushConfirm = usePullRequestStore(
+    (state) => state.requiresDefaultBranchPushConfirm,
+  );
   const creating = usePullRequestStore((state) => state.creating);
+  const busy = creating || pushingBeforeCreate;
   const createResult = usePullRequestStore((state) => state.createResult);
   const createError = usePullRequestStore((state) => state.createError);
   const createErrorCode = usePullRequestStore((state) => state.createErrorCode);
@@ -465,14 +571,14 @@ export function GitPullRequestDialog() {
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !creating) {
+        if (!nextOpen && !busy) {
           pullRequestStore.getState().closePullRequestDialog();
         }
       }}
     >
       <AppDialogContent
         data-testid="git-pull-request-dialog"
-        showCloseButton={!creating}
+        showCloseButton={!busy}
         className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
         <GitPullRequestDialogBody
@@ -480,15 +586,26 @@ export function GitPullRequestDialog() {
           prepareResult={prepareResult}
           prepareError={prepareError}
           prepareErrorId={prepareErrorId}
+          selectedTargetRemote={selectedTargetRemote}
           baseBranch={baseBranch}
           title={title}
           body={body}
           draft={draft}
+          pushingBeforeCreate={pushingBeforeCreate}
+          pushError={pushError}
+          confirmDefaultBranchPush={confirmDefaultBranchPush}
+          requiresDefaultBranchPushConfirm={requiresDefaultBranchPushConfirm}
           creating={creating}
           createResult={createResult}
           createError={createError}
           createErrorCode={createErrorCode}
           createErrorId={createErrorId}
+          onTargetRemoteChange={(remoteName) =>
+            void pullRequestStore.getState().setTargetRemote(remoteName)
+          }
+          onConfirmDefaultBranchPushChange={(confirmed) =>
+            pullRequestStore.getState().setConfirmDefaultBranchPush(confirmed)
+          }
           onBaseBranchChange={(value) =>
             pullRequestStore.getState().setBaseBranch(value)
           }
@@ -499,6 +616,10 @@ export function GitPullRequestDialog() {
             void pullRequestStore.getState().recheckPreparePullRequest()
           }
           onPushBranchFirst={handlePushBranchFirst}
+          onPushAndCreate={() => void pushAndCreatePullRequestAndRefreshGit()}
+          onCancelPush={() =>
+            void pullRequestStore.getState().cancelPushBeforeCreate()
+          }
           onSubmit={() =>
             void pullRequestStore.getState().submitCreatePullRequest()
           }

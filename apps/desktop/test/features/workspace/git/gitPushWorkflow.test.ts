@@ -93,6 +93,7 @@ function makeSnapshot(overrides?: {
       userName: "Pamu Dev",
       userEmail: "dev@pamu.local",
       operationInProgress: null,
+      preparedCommitMessage: null,
     },
     staged,
     unstaged: [],
@@ -345,10 +346,12 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     let committed = false;
     let pushCalls = 0;
 
+    const pushCallsArgs: Array<{ confirmDefaultBranch?: boolean }> = [];
     installPushTestTransport(
       () =>
         makeSnapshot({
           branch: "main",
+          defaultBranch: "main",
           staged: committed ? [] : [makeEntry("src/main.ts")],
           aheadCount: committed ? 1 : 0,
         }),
@@ -371,7 +374,112 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
           return {
             commitOid: "1234567890abcdef1234567890abcdef12345678",
             branch: "main",
-            summary: makeSnapshot({ branch: "main", aheadCount: 1 }).summary,
+            summary: makeSnapshot({
+              branch: "main",
+              defaultBranch: "main",
+              aheadCount: 1,
+            }).summary,
+          };
+        },
+        previewGitPush: async () =>
+          makePreview({
+            localBranch: "main",
+            targetBranch: "main",
+            isDefaultBranch: true,
+            defaultBranch: "main",
+            aheadCount: 1,
+          }),
+        pushGitBranch: async (req) => {
+          pushCalls += 1;
+          pushCallsArgs.push({
+            confirmDefaultBranch: req.confirmDefaultBranch,
+          });
+          return {
+            ok: true,
+            operationId: req.operationId ?? "push-op-1",
+            cancelled: false,
+            failureKind: null,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/org/repo.git",
+            localBranch: "main",
+            targetBranch: "main",
+            upstreamBranch: "origin/main",
+            setUpstream: false,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: null,
+            summary: makeSnapshot({
+              branch: "main",
+              defaultBranch: "main",
+              aheadCount: 0,
+            }).summary,
+          };
+        },
+        cancelGitPush: async () => true,
+      },
+    );
+
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
+    await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
+
+    // (a) Blocks when default branch is known locally and inline confirmation is unchecked.
+    workflowStore.getState().openCommitDialog();
+    workflowStore.getState().setCommitMessage("chore: release prep");
+    const blocked = await workflowStore.getState().submitCommitAndPush();
+    expect(blocked).toBe(false);
+    expect(committed).toBe(false);
+    expect(pushCalls).toBe(0);
+    expect(workflowStore.getState().commitErrorKey).toBe(
+      "git.commitAndPushDisabledDefaultBranch",
+    );
+
+    // (b) Commits and pushes directly once inline default-branch confirmation is checked.
+    workflowStore.getState().setCommitConfirmDefaultBranch(true);
+    const confirmedOk = await workflowStore.getState().submitCommitAndPush();
+    expect(confirmedOk).toBe(true);
+    expect(committed).toBe(true);
+    expect(pushCalls).toBe(1);
+    expect(pushCallsArgs[0]?.confirmDefaultBranch).toBe(true);
+    expect(workflowStore.getState().commitDialogOpen).toBe(false);
+    expect(workflowStore.getState().pushDialogOpen).toBe(false);
+    expect(workflowStore.getState().commitConfirmDefaultBranch).toBe(false);
+
+    // (c) Safety fallback: unknown local defaultBranch still redirects to GitPushDialog.
+    committed = false;
+    pushCalls = 0;
+    installPushTestTransport(
+      () =>
+        makeSnapshot({
+          branch: "main",
+          defaultBranch: null,
+          staged: committed ? [] : [makeEntry("src/main.ts")],
+          aheadCount: committed ? 1 : 0,
+        }),
+      {
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch: "main",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async () => {
+          throw new Error("not used");
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async () => {
+          committed = true;
+          return {
+            commitOid: "abcdef1234567890abcdef1234567890abcdef12",
+            branch: "main",
+            summary: makeSnapshot({
+              branch: "main",
+              defaultBranch: null,
+              aheadCount: 1,
+            }).summary,
           };
         },
         previewGitPush: async () =>
@@ -384,22 +492,16 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
           }),
         pushGitBranch: async () => {
           pushCalls += 1;
-          throw new Error("should not push default branch directly");
+          throw new Error("should redirect to GitPushDialog");
         },
         cancelGitPush: async () => true,
       },
     );
-
-    const gitStore = createWorkspaceGitStore();
-    const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
-
     workflowStore.getState().openCommitDialog();
-    workflowStore.getState().setCommitMessage("chore: release prep");
-    const ok = await workflowStore.getState().submitCommitAndPush();
-
-    expect(ok).toBe(true);
-    expect(committed).toBe(true);
+    workflowStore.getState().setCommitMessage("chore: unknown default");
+    const redirected = await workflowStore.getState().submitCommitAndPush();
+    expect(redirected).toBe(true);
     expect(pushCalls).toBe(0);
     expect(workflowStore.getState().commitDialogOpen).toBe(false);
     expect(workflowStore.getState().pushDialogOpen).toBe(true);
@@ -537,6 +639,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
         state: "open",
         isDraft: false,
         headBranch: "feat/push",
+        headOwner: null,
         baseBranch: "main",
         authorLogin: "Buktal",
         reviewDecision: "review_required",
@@ -562,6 +665,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
         state: "merged",
         isDraft: false,
         headBranch: "feat/push",
+        headOwner: null,
         baseBranch: "main",
         authorLogin: "Buktal",
         reviewDecision: "approved",

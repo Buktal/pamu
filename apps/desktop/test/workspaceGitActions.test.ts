@@ -44,6 +44,7 @@ function makeSnapshot(
       userName: "Test User",
       userEmail: "test@example.com",
       operationInProgress: null,
+      preparedCommitMessage: null,
     },
     unstaged: [],
     staged: [],
@@ -76,21 +77,43 @@ describe("local Git discard/stash/fetch/pull store actions", () => {
         },
         fetchGitRemote: async () => {
           calls.push("fetch");
-          return makeSnapshot({
+          const snapshot = makeSnapshot({
             summary: {
               ...makeSnapshot().summary,
               behindCount: 2,
             },
           });
+          return {
+            ok: true,
+            status: "ok",
+            operationId: "op-fetch",
+            failureKind: null,
+            message: null,
+            outputExcerpt: null,
+            outputTruncated: false,
+            summary: snapshot.summary,
+            snapshot,
+          };
         },
         pullGitRemote: async () => {
           calls.push("pull");
-          return makeSnapshot({
+          const snapshot = makeSnapshot({
             summary: {
               ...makeSnapshot().summary,
               behindCount: 0,
             },
           });
+          return {
+            ok: true,
+            status: "ok",
+            operationId: "op-pull",
+            failureKind: null,
+            message: null,
+            outputExcerpt: null,
+            outputTruncated: false,
+            summary: snapshot.summary,
+            snapshot,
+          };
         },
       },
     });
@@ -108,9 +131,9 @@ describe("local Git discard/stash/fetch/pull store actions", () => {
       true,
     );
     expect(await store.getState().stashPop()).toBe(true);
-    expect(await store.getState().fetchRemote()).toBe(true);
+    expect((await store.getState().fetchRemote())?.status).toBe("ok");
     expect(store.getState().status?.summary.behindCount).toBe(2);
-    expect(await store.getState().pullRemote()).toBe(true);
+    expect((await store.getState().pullRemote())?.status).toBe("ok");
     expect(store.getState().status?.summary.behindCount).toBe(0);
     expect(calls).toEqual([
       "discard:src/a.ts",

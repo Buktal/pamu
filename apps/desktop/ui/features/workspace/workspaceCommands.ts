@@ -300,7 +300,7 @@ export async function createWorkspaceThread(
           serverUrl: null,
           providerConfig: null,
         };
-    const thread = await createThread({
+    const { thread } = await createThread({
       workspace: params.workspace.path,
       worktreeStrategy: params.worktreeStrategy ?? undefined,
       provider,

@@ -11,8 +11,10 @@ import type {
   ThreadWorktreeStrategy,
   Workspace,
   WorktreeCreationRecord,
+  WorktreeSetupDiagnosticCode,
 } from "@pamu/contracts";
 import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
+import type { TranslationKey } from "@/i18n";
 import {
   canRebuildMissingWorktree,
   isThreadWorktreeMissing,
@@ -60,7 +62,7 @@ export interface PendingCreationExecutionSettings {
 
 /** UI phase of an in-flight or failed new-worktree thread launch on the Home stage. */
 export type PendingWorktreeCreationPhase =
-  "creating" | "starting_session" | "failed" | "cancelled";
+  "creating" | "running_setup" | "starting_session" | "failed" | "cancelled";
 
 /** Complete state rendered by `WorktreeCreationStage` during creation and 3-way recovery. */
 export interface PendingWorktreeCreationState {
@@ -79,6 +81,8 @@ export interface PendingWorktreeCreationState {
   errorId: string | null;
   failureCode: CommandFailureCode | null;
   cancelling: boolean;
+  activeSetupTerminalId?: string | null;
+  cancellingSetup?: boolean;
 }
 
 // Returns the fresh default Home worktree selection (always disabled for every new draft).
@@ -220,4 +224,26 @@ export function applyCreationProgressRecord(
     failureCode: record.failureCode ?? current.failureCode,
     cancelling: false,
   };
+}
+
+// Maps each backend `WorktreeSetupDiagnosticCode` to a localized warning message key.
+export function worktreeSetupDiagnosticTranslationKey(
+  code: WorktreeSetupDiagnosticCode,
+): TranslationKey {
+  switch (code) {
+    case "symlink_rejected":
+      return "worktreeFlow.setupDiagnosticSymlink";
+    case "config_too_large":
+      return "worktreeFlow.setupDiagnosticTooLarge";
+    case "read_failed":
+      return "worktreeFlow.setupDiagnosticReadFailed";
+    case "invalid_json":
+      return "worktreeFlow.setupDiagnosticInvalidJson";
+    case "empty_command":
+      return "worktreeFlow.setupDiagnosticEmptyCommand";
+    case "command_too_long":
+      return "worktreeFlow.setupDiagnosticCommandTooLong";
+    case "invalid_control_chars":
+      return "worktreeFlow.setupDiagnosticControlChars";
+  }
 }

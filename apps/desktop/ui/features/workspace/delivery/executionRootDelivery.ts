@@ -155,6 +155,15 @@ export async function handoffFromPullRequestToPush(): Promise<void> {
   await gitWorkflowStore.getState().openPushDialog();
 }
 
+// Pushes the branch inline from the PR dialog, refreshes Git status, and completes PR creation.
+export async function pushAndCreatePullRequestAndRefreshGit(): Promise<boolean> {
+  const ok = await pullRequestStore.getState().pushAndCreatePullRequest();
+  void workspaceGitStore
+    .getState()
+    .refreshStatus({ silent: true, invalidateDiffs: false });
+  return ok;
+}
+
 // Executes remote push and immediately forces a branch Pull Request status refresh on success.
 export async function submitPushAndRefreshPullRequest(): Promise<boolean> {
   const ok = await gitWorkflowStore.getState().submitPush();

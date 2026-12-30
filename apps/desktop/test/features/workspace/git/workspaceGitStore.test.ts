@@ -105,6 +105,7 @@ function buildGitSnapshot(
       userName: "Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
+      preparedCommitMessage: null,
       ...options?.summary,
     },
     unstaged,
@@ -235,6 +236,7 @@ describe("workspaceGitStore", () => {
         userName: "Tester",
         userEmail: "tester@pamu.local",
         operationInProgress: null,
+        preparedCommitMessage: null,
       },
       unstaged: [
         makeEntry({ path: "src/slow.ts", kind: "modified" }),
@@ -334,6 +336,7 @@ describe("workspaceGitStore", () => {
         userName: null,
         userEmail: null,
         operationInProgress: null,
+        preparedCommitMessage: null,
       },
       unstaged: entries,
       staged: [],
@@ -442,5 +445,85 @@ describe("workspaceGitStore", () => {
     );
     expect(await first).toBe(true);
     expect(stageCalls).toBe(1);
+  });
+
+  test("runs fetch/pull independently of mutating, supports cancelRemoteSync, and commits fresh snapshot on diverged/conflict", async () => {
+    let resolveFetch!: (value: {
+      ok: boolean;
+      status: "ok" | "cancelled" | "diverged" | "conflict";
+      operationId: string;
+      failureKind: null;
+      message: string | null;
+      outputExcerpt: null;
+      outputTruncated: false;
+      summary: GitStatusSnapshot["summary"];
+      snapshot: GitStatusSnapshot;
+    }) => void;
+    const cancelledIds: string[] = [];
+    const base = buildGitSnapshot("ws-sync", {
+      unstaged: [makeEntry({ path: "src/a.ts", kind: "modified" })],
+    });
+    const stagedSnap = buildGitSnapshot("ws-sync", {
+      staged: [makeEntry({ path: "src/a.ts", kind: "modified", staged: true })],
+    });
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => base,
+        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+        stageGitFiles: async () => stagedSnap,
+        fetchGitRemote: () =>
+          new Promise((resolve) => {
+            resolveFetch = resolve;
+          }),
+        cancelGitRemoteSync: async (opId) => {
+          cancelledIds.push(opId);
+          return true;
+        },
+        pullGitRemote: async (req) => ({
+          ok: false,
+          status: "diverged",
+          operationId: req.operationId ?? "pull-1",
+          failureKind: null,
+          message: "diverged",
+          outputExcerpt: null,
+          outputTruncated: false,
+          summary: { ...base.summary, behindCount: 3 },
+          snapshot: {
+            ...base,
+            summary: { ...base.summary, behindCount: 3 },
+          },
+        }),
+      },
+    });
+
+    const store = createWorkspaceGitStore();
+    await store.getState().bindExecutionRoot(mainRoot("ws-sync"));
+
+    const fetchPromise = store.getState().fetchRemote();
+    expect(store.getState().remoteSyncing).toBe("fetch");
+    // Local staging must remain unblocked while fetch is pending.
+    expect(await store.getState().stageFiles(["src/a.ts"])).toBe(true);
+    expect(await store.getState().cancelRemoteSync()).toBe(true);
+    expect(cancelledIds).toHaveLength(1);
+
+    resolveFetch({
+      ok: false,
+      status: "cancelled",
+      operationId: cancelledIds[0] ?? "",
+      failureKind: null,
+      message: null,
+      outputExcerpt: null,
+      outputTruncated: false,
+      summary: stagedSnap.summary,
+      snapshot: stagedSnap,
+    });
+    expect((await fetchPromise)?.status).toBe("cancelled");
+    expect(store.getState().remoteSyncing).toBeNull();
+    expect(store.getState().mutationError).toBeNull();
+
+    const pullResult = await store.getState().pullRemote();
+    expect(pullResult?.status).toBe("diverged");
+    expect(store.getState().status?.summary.behindCount).toBe(3);
+    expect(store.getState().mutationError).not.toBeNull();
   });
 });

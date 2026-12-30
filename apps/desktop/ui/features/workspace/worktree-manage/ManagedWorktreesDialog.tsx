@@ -22,6 +22,7 @@ import {
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 
 import { useWorkspacesQuery } from "@/features/workspace";
@@ -41,6 +42,9 @@ export interface ManagedWorktreesDialogBodyProps {
   pruningPath: string | null;
   busy: boolean;
   rowErrors: Record<string, WorktreeRowError>;
+  autoRunWorktreeSetup?: boolean;
+  togglingAutoRun?: boolean;
+  onToggleAutoRunWorktreeSetup?: (next: boolean) => void;
   onReload: () => void;
   onOpenThread: (thread: ManagedWorktreeThreadRef) => void;
   onStartThreadInWorktree: (worktree: ManagedWorktreeInfo) => void;
@@ -99,6 +103,9 @@ export function ManagedWorktreesDialogBody({
   pruningPath,
   busy,
   rowErrors,
+  autoRunWorktreeSetup,
+  togglingAutoRun,
+  onToggleAutoRunWorktreeSetup,
   onReload,
   onOpenThread,
   onStartThreadInWorktree,
@@ -119,6 +126,26 @@ export function ManagedWorktreesDialogBody({
       />
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
+        {onToggleAutoRunWorktreeSetup && (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-recessed px-3.5 py-2.5">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-medium text-foreground">
+                {t("worktreeManage.autoRunSetupLabel")}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {t("worktreeManage.autoRunSetupDescription")}
+              </span>
+            </div>
+            <ToggleSwitch
+              testId="managed-worktrees-auto-run-setup-toggle"
+              ariaLabel={t("worktreeManage.autoRunSetupLabel")}
+              checked={Boolean(autoRunWorktreeSetup)}
+              disabled={Boolean(togglingAutoRun) || busy}
+              onCheckedChange={onToggleAutoRunWorktreeSetup}
+            />
+          </div>
+        )}
+
         {loadError && (
           <StatusAlert
             tone="destructive"
@@ -227,6 +254,11 @@ export function ManagedWorktreesDialog() {
             pruningPath={dialog.pruningPath}
             busy={busy}
             rowErrors={dialog.rowErrors}
+            autoRunWorktreeSetup={workspace?.autoRunWorktreeSetup ?? false}
+            togglingAutoRun={dialog.togglingAutoRun}
+            onToggleAutoRunWorktreeSetup={(next) =>
+              void dialog.toggleAutoRunWorktreeSetup(next)
+            }
             onReload={() => void dialog.reload()}
             onOpenThread={handleOpenThread}
             onStartThreadInWorktree={handleStartThreadInWorktree}

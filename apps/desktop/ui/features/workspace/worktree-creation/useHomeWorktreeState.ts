@@ -19,6 +19,7 @@ import {
   executeNewWorktreeThreadLaunch,
   type FailedWorktreeTurnHandoffParams,
   requestCancelWorktreeCreation,
+  requestStopWorktreeSetup,
   type WorktreeThreadLaunchOutcome,
 } from "./worktreeCreationFlow";
 import {
@@ -96,6 +97,8 @@ function createInitialPendingCreation(
     errorId: null,
     failureCode: null,
     cancelling: false,
+    activeSetupTerminalId: null,
+    cancellingSetup: false,
   };
 }
 
@@ -156,7 +159,13 @@ function useHomeWorktreeSelectionSync(
     ) {
       prevFocusNonceRef.current = homeComposerFocusNonce;
       setWorktreeSelection(createDefaultHomeWorktreeSelection());
-      setPendingCreation((prev) => (prev?.phase === "creating" ? prev : null));
+      setPendingCreation((prev) =>
+        prev?.phase === "creating" ||
+        prev?.phase === "running_setup" ||
+        prev?.phase === "starting_session"
+          ? prev
+          : null,
+      );
     }
   }, [
     activeWorkspaceId,
@@ -185,6 +194,7 @@ interface WorktreeCreationSharedParams {
   pendingCreation: PendingWorktreeCreationState | null;
   creationActionBusy: boolean;
   pendingPayloadRef: React.MutableRefObject<PendingPayloadSnapshot>;
+  skipSetupWaitResolveRef: React.MutableRefObject<(() => void) | null>;
   mountedRef: React.MutableRefObject<boolean>;
   setWorktreeSelection: React.Dispatch<
     React.SetStateAction<HomeWorktreeSelection>
@@ -204,6 +214,7 @@ async function executeCreationAttempt(
   params: Pick<
     WorktreeCreationSharedParams,
     | "pendingPayloadRef"
+    | "skipSetupWaitResolveRef"
     | "mountedRef"
     | "setWorktreeSelection"
     | "setPendingCreation"
@@ -220,6 +231,11 @@ async function executeCreationAttempt(
     attachments: request.attachments,
     references: request.references,
   };
+  let resolveSkip: (() => void) | null = null;
+  const skipWaitSignal = new Promise<void>((resolve) => {
+    resolveSkip = resolve;
+  });
+  params.skipSetupWaitResolveRef.current = resolveSkip;
   params.setCreationActionBusy(true);
   params.setPendingCreation(createInitialPendingCreation(operationId, request));
 
@@ -234,6 +250,7 @@ async function executeCreationAttempt(
     execution: request.execution,
     attachments: request.attachments,
     references: request.references,
+    skipWaitSignal,
     onProgress: (record) => {
       if (!params.mountedRef.current) return;
       params.setPendingCreation((prev) =>
@@ -244,6 +261,18 @@ async function executeCreationAttempt(
       if (!params.mountedRef.current) return;
       params.setPendingCreation((prev) =>
         prev && prev.operationId === operationId ? { ...prev, phase } : prev,
+      );
+    },
+    onSetupStarted: (terminalId) => {
+      if (!params.mountedRef.current) return;
+      params.setPendingCreation((prev) =>
+        prev && prev.operationId === operationId
+          ? {
+              ...prev,
+              activeSetupTerminalId: terminalId,
+              cancellingSetup: false,
+            }
+          : prev,
       );
     },
     onThreadCreatedAndCleared: () => {
@@ -261,6 +290,7 @@ async function executeCreationAttempt(
   });
 
   if (!params.mountedRef.current) return;
+  params.skipSetupWaitResolveRef.current = null;
   params.setCreationActionBusy(false);
 
   if (outcome.status === "completed") {
@@ -279,6 +309,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
     pendingCreation,
     creationActionBusy,
     pendingPayloadRef,
+    skipSetupWaitResolveRef,
     mountedRef,
     setWorktreeSelection,
     setPendingCreation,
@@ -294,6 +325,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
       executeCreationAttempt(
         {
           pendingPayloadRef,
+          skipSetupWaitResolveRef,
           mountedRef,
           setWorktreeSelection,
           setPendingCreation,
@@ -308,6 +340,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
       ),
     [
       mountedRef,
+      skipSetupWaitResolveRef,
       onClearSubmittedHomeAttachments,
       onClearSubmittedHomeDraft,
       onClearSubmittedHomeQuotes,
@@ -334,6 +367,28 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
     void requestCancelWorktreeCreation(pendingCreation.operationId);
   }, [pendingCreation, setPendingCreation]);
 
+  const cancelActiveSetup = useCallback(() => {
+    const terminalId = pendingCreation?.activeSetupTerminalId;
+    if (
+      pendingCreation?.phase !== "running_setup" ||
+      !terminalId ||
+      pendingCreation.cancellingSetup
+    ) {
+      return;
+    }
+    setPendingCreation((prev) =>
+      prev ? { ...prev, cancellingSetup: true } : prev,
+    );
+    void requestStopWorktreeSetup(terminalId);
+  }, [pendingCreation, setPendingCreation]);
+
+  const skipSetupWait = useCallback(() => {
+    if (pendingCreation?.phase !== "running_setup") return;
+    const resolve = skipSetupWaitResolveRef.current;
+    skipSetupWaitResolveRef.current = null;
+    resolve?.();
+  }, [pendingCreation, skipSetupWaitResolveRef]);
+
   const retryPendingCreation = useCallback(() => {
     if (!pendingCreation || creationActionBusy) return;
     void runCreationAttempt(crypto.randomUUID(), {
@@ -357,13 +412,15 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
   return {
     startNewWorktreeCreation,
     cancelPendingCreation,
+    cancelActiveSetup,
+    skipSetupWait,
     retryPendingCreation,
   };
 }
 
 // Owns main-workspace fallback continuation and draft restoration after failed Worktree creation.
 function useWorktreeCreationRecovery(
-  params: WorktreeCreationSharedParams & {
+  params: Omit<WorktreeCreationSharedParams, "skipSetupWaitResolveRef"> & {
     onRestoreHomeDraft: (
       promptText: string,
       richDraft: ComposerRichDraftPayload | null,
@@ -482,6 +539,7 @@ export function useHomeWorktreeState({
     attachments: [],
     references: [],
   });
+  const skipSetupWaitResolveRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -501,6 +559,7 @@ export function useHomeWorktreeState({
     pendingCreation,
     creationActionBusy,
     pendingPayloadRef,
+    skipSetupWaitResolveRef,
     mountedRef,
     setWorktreeSelection,
     setPendingCreation,

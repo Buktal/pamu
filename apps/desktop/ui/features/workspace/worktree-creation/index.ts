@@ -16,7 +16,10 @@ export {
   SidebarWorktreeIndicator,
   TitleBarWorkspaceBadge,
 } from "./WorktreeInfoPopover";
-export { rebuildMissingThreadWorktree } from "./worktreeCreationFlow";
+export {
+  rebuildMissingThreadWorktree,
+  runWorktreeBootstrap,
+} from "./worktreeCreationFlow";
 export {
   buildThreadWorktreeStrategy,
   type HomeWorktreeSelection,

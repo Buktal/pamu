@@ -363,6 +363,27 @@ export function resolveUnavailableGuidance(
   }
 }
 
+// Resolves the effective remote head branch name used by PR comparison and server-side validation.
+export function resolveEffectivePullRequestHeadBranch(
+  prepare: PreparePullRequestResult,
+): string | null {
+  return prepare.pushedRemoteBranch ?? prepare.headBranch;
+}
+
+// Returns whether the selected base branch illegally equals the head branch (same-repo PRs only).
+export function isPullRequestHeadEqualBase(
+  prepare: PreparePullRequestResult,
+  baseBranch: string,
+): boolean {
+  const trimmedBase = baseBranch.trim();
+  if (!trimmedBase || prepare.isCrossRepoFork) return false;
+  const effectiveHead = resolveEffectivePullRequestHeadBranch(prepare);
+  return Boolean(
+    (effectiveHead && trimmedBase === effectiveHead) ||
+      (prepare.headEqualsBase && trimmedBase === prepare.defaultBaseBranch),
+  );
+}
+
 // Evaluates whether submitting `createPullRequest` is currently allowed from pre-flight and form state.
 export function evaluatePullRequestCreateGuard(params: {
   prepare: PreparePullRequestResult | null;
@@ -370,11 +391,12 @@ export function evaluatePullRequestCreateGuard(params: {
   title: string;
   preparing: boolean;
   creating: boolean;
+  pushingBeforeCreate?: boolean;
 }): PullRequestCreateGuard {
   if (params.preparing) {
     return { canSubmit: false, blockReason: "preparing" };
   }
-  if (params.creating) {
+  if (params.creating || params.pushingBeforeCreate) {
     return { canSubmit: false, blockReason: "creating" };
   }
   const prepare = params.prepare;
@@ -391,10 +413,7 @@ export function evaluatePullRequestCreateGuard(params: {
   if (!trimmedBase) {
     return { canSubmit: false, blockReason: "empty_base" };
   }
-  if (
-    (prepare.headBranch && trimmedBase === prepare.headBranch) ||
-    (prepare.headEqualsBase && trimmedBase === prepare.defaultBaseBranch)
-  ) {
+  if (isPullRequestHeadEqualBase(prepare, trimmedBase)) {
     return { canSubmit: false, blockReason: "head_equals_base" };
   }
   if (!prepare.branchPushed) {
@@ -404,4 +423,34 @@ export function evaluatePullRequestCreateGuard(params: {
     return { canSubmit: false, blockReason: "empty_title" };
   }
   return { canSubmit: true, blockReason: null };
+}
+
+// Evaluates whether inline "Push & Create PR" is enabled for an unpushed branch.
+export function evaluatePullRequestPushAndCreateGuard(params: {
+  prepare: PreparePullRequestResult | null;
+  baseBranch: string;
+  title: string;
+  preparing: boolean;
+  creating: boolean;
+  pushingBeforeCreate: boolean;
+}): boolean {
+  if (params.preparing || params.creating || params.pushingBeforeCreate) {
+    return false;
+  }
+  const prepare = params.prepare;
+  if (
+    !prepare ||
+    prepare.unavailableReason !== null ||
+    prepare.existingPullRequest !== null ||
+    prepare.branchPushed ||
+    !prepare.headBranch ||
+    !prepare.pushRemoteName
+  ) {
+    return false;
+  }
+  const trimmedBase = params.baseBranch.trim();
+  if (!trimmedBase || isPullRequestHeadEqualBase(prepare, trimmedBase)) {
+    return false;
+  }
+  return params.title.trim().length > 0;
 }

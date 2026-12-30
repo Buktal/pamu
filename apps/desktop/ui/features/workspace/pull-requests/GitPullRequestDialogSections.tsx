@@ -20,9 +20,15 @@ import {
   RefreshCw,
   Terminal,
 } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppTextarea, FormFieldLabel } from "@/components/FormField";
+import {
+  AppCheckbox,
+  AppSelect,
+  AppTextarea,
+  FormFieldLabel,
+} from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
@@ -30,7 +36,9 @@ import { Input } from "@/components/ui/input";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import {
+  isPullRequestHeadEqualBase,
   resolveChecksStateMeta,
+  resolveEffectivePullRequestHeadBranch,
   resolvePullRequestStateMeta,
   resolveReviewDecisionMeta,
   resolveUnavailableGuidance,
@@ -209,9 +217,7 @@ export function GitPullRequestBranchGuards({
 }) {
   const { t } = useTranslation();
   const trimmedBase = baseBranch.trim();
-  const headEqualsBase =
-    (prepare.headBranch !== null && trimmedBase === prepare.headBranch) ||
-    (prepare.headEqualsBase && trimmedBase === prepare.defaultBaseBranch);
+  const headEqualsBase = isPullRequestHeadEqualBase(prepare, trimmedBase);
 
   return (
     <>
@@ -222,7 +228,8 @@ export function GitPullRequestBranchGuards({
           icon={<AlertCircle />}
           title={t("pullRequests.headEqualsBaseTitle")}
           description={t("pullRequests.headEqualsBaseDescription", {
-            branch: prepare.headBranch ?? trimmedBase,
+            branch:
+              resolveEffectivePullRequestHeadBranch(prepare) ?? trimmedBase,
           })}
           className="rounded-xl py-2.5"
         />
@@ -289,14 +296,63 @@ export function GitPullRequestBranchGuards({
   );
 }
 
+// Renders the target-remote dropdown when multiple GitHub remotes exist (e.g. fork + upstream).
+function GitPullRequestTargetRemoteField({
+  prepare,
+  selectedTargetRemote,
+  disabled,
+  onTargetRemoteChange,
+}: {
+  prepare: PreparePullRequestResult;
+  selectedTargetRemote: string | null;
+  disabled: boolean;
+  onTargetRemoteChange?: (remoteName: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (prepare.availableTargetRemotes.length <= 1 || !onTargetRemoteChange) {
+    return null;
+  }
+  const activeValue =
+    selectedTargetRemote ??
+    prepare.targetRemoteName ??
+    prepare.availableTargetRemotes[0]?.remoteName ??
+    "";
+  const options = prepare.availableTargetRemotes.map((remote) => ({
+    value: remote.remoteName,
+    label: `${remote.remoteName} (${remote.repositoryKey})`,
+  }));
+
+  return (
+    <div className="flex flex-col gap-1">
+      <FormFieldLabel
+        htmlFor="pr-target-remote-select"
+        className="text-xs text-muted-foreground"
+      >
+        {t("pullRequests.targetRemoteLabel")}
+      </FormFieldLabel>
+      <AppSelect
+        id="pr-target-remote-select"
+        testId="pr-target-remote-select"
+        ariaLabel={t("pullRequests.targetRemoteLabel")}
+        value={activeValue}
+        disabled={disabled}
+        options={options}
+        align="start"
+        triggerClassName="w-full"
+        onValueChange={onTargetRemoteChange}
+      />
+    </div>
+  );
+}
+
 // Renders the read-only head branch and editable target base branch inputs for PR creation.
 function GitPullRequestBranchRangeFields({
-  headBranch,
+  headLabel,
   baseBranch,
   disabled,
   onBaseBranchChange,
 }: {
-  headBranch: string | null;
+  headLabel: string | null;
   baseBranch: string;
   disabled: boolean;
   onBaseBranchChange: (value: string) => void;
@@ -310,8 +366,8 @@ function GitPullRequestBranchRangeFields({
           {t("pullRequests.headBranchLabel")}
         </FormFieldLabel>
         <div className="flex h-8 items-center rounded-lg bg-surface-recessed px-2.5 font-mono text-sm text-foreground">
-          <span title={headBranch ?? undefined} className="truncate">
-            {headBranch ?? "—"}
+          <span title={headLabel ?? undefined} className="truncate">
+            {headLabel ?? "—"}
           </span>
         </div>
       </div>
@@ -387,14 +443,20 @@ function GitPullRequestCreateErrorAlert({
 
 interface GitPullRequestCreateFormProps {
   prepare: PreparePullRequestResult;
+  selectedTargetRemote?: string | null;
   baseBranch: string;
   title: string;
   body: string;
   draft: boolean;
   disabled: boolean;
+  pushError?: string | null;
+  requiresDefaultBranchPushConfirm?: boolean;
+  confirmDefaultBranchPush?: boolean;
   createError: string | null;
   createErrorCode: CommandFailureCode | null;
   createErrorId: string | null;
+  onTargetRemoteChange?: (remoteName: string) => void;
+  onConfirmDefaultBranchPushChange?: (confirmed: boolean) => void;
   onBaseBranchChange: (value: string) => void;
   onTitleChange: (value: string) => void;
   onBodyChange: (value: string) => void;
@@ -403,10 +465,16 @@ interface GitPullRequestCreateFormProps {
   onSubmitShortcut?: () => void;
 }
 
-// Renders the interactive PR creation form with base branch, title, body, Draft toggle, and error alert.
+// Renders the interactive PR creation form with target remote, base branch, title, body, Draft toggle, and errors.
 export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const confirmPushId = useId();
+  const effectiveHead = resolveEffectivePullRequestHeadBranch(props.prepare);
+  const headLabel =
+    props.prepare.isCrossRepoFork && props.prepare.headOwner && effectiveHead
+      ? `${props.prepare.headOwner}:${effectiveHead}`
+      : effectiveHead;
 
   const handleKeyDown = (
     event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
@@ -422,8 +490,15 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
 
   return (
     <div className="flex flex-col gap-3">
+      <GitPullRequestTargetRemoteField
+        prepare={props.prepare}
+        selectedTargetRemote={props.selectedTargetRemote ?? null}
+        disabled={props.disabled}
+        onTargetRemoteChange={props.onTargetRemoteChange}
+      />
+
       <GitPullRequestBranchRangeFields
-        headBranch={props.prepare.headBranch}
+        headLabel={headLabel}
         baseBranch={props.baseBranch}
         disabled={props.disabled}
         onBaseBranchChange={props.onBaseBranchChange}
@@ -485,6 +560,41 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           onCheckedChange={props.onDraftChange}
         />
       </div>
+
+      {props.requiresDefaultBranchPushConfirm &&
+        props.onConfirmDefaultBranchPushChange && (
+          <label
+            htmlFor={confirmPushId}
+            className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground"
+          >
+            <AppCheckbox
+              id={confirmPushId}
+              data-testid="pr-confirm-default-branch-push"
+              checked={Boolean(props.confirmDefaultBranchPush)}
+              disabled={props.disabled}
+              onCheckedChange={(checked) =>
+                props.onConfirmDefaultBranchPushChange?.(Boolean(checked))
+              }
+              className="mt-0.5"
+            />
+            <span className="leading-snug">
+              {t("pullRequests.confirmDefaultBranchPushLabel", {
+                branch: props.prepare.headBranch ?? "",
+              })}
+            </span>
+          </label>
+        )}
+
+      {props.pushError && (
+        <StatusAlert
+          tone="destructive"
+          data-testid="pr-push-error"
+          icon={<AlertCircle />}
+          title={t("pullRequests.pushBeforeCreateErrorTitle")}
+          description={props.pushError}
+          className="rounded-xl py-2.5"
+        />
+      )}
 
       {props.createError && (
         <GitPullRequestCreateErrorAlert

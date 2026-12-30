@@ -28,6 +28,9 @@ function makeStatus(overrides?: {
   unstagedCount?: number;
   remotes?: string[];
   detachedHead?: boolean;
+  currentBranch?: string | null;
+  defaultBranch?: string | null;
+  operationInProgress?: GitStatusSnapshot["summary"]["operationInProgress"];
 }): GitStatusSnapshot {
   const stagedCount = overrides?.stagedCount ?? 1;
   const unstagedCount = overrides?.unstagedCount ?? 1;
@@ -41,13 +44,20 @@ function makeStatus(overrides?: {
       reason: null,
       repoRoot: "/repo",
       workspacePrefix: null,
-      currentBranch: overrides?.detachedHead ? null : "main",
+      currentBranch: overrides?.detachedHead
+        ? null
+        : overrides?.currentBranch !== undefined
+          ? overrides.currentBranch
+          : "main",
       detachedHead: overrides?.detachedHead ?? false,
       headOid: "abcdef123456",
       upstreamBranch: null,
       aheadCount: 0,
       behindCount: 0,
-      defaultBranch: "main",
+      defaultBranch:
+        overrides?.defaultBranch !== undefined
+          ? overrides.defaultBranch
+          : "main",
       remotes: overrides?.remotes ?? [],
       dirty: stagedCount > 0 || unstagedCount > 0,
       unstagedCount,
@@ -61,7 +71,8 @@ function makeStatus(overrides?: {
         overrides?.userEmail !== undefined
           ? overrides.userEmail
           : "dev@pamu.local",
-      operationInProgress: null,
+      operationInProgress: overrides?.operationInProgress ?? null,
+      preparedCommitMessage: null,
     },
     staged:
       stagedCount > 0
@@ -226,12 +237,73 @@ describe("Git workflow dialog bodies", () => {
       'disabled=""',
     );
 
-    const withRemoteHtml = renderToStaticMarkup(
+    const withRemoteDefaultHtml = renderToStaticMarkup(
       createElement(
         Dialog,
         { open: true },
         createElement(GitCommitDialogBody, {
           status: makeStatus({ remotes: ["origin"] }),
+          platform: "windows",
+          includeUnstaged: true,
+          confirmDefaultBranch: false,
+          message: "feat: commit and push",
+          mutationPending: false,
+          errorKey: null,
+          errorDetail: null,
+          onMessageChange: NOOP,
+          onIncludeUnstagedChange: NOOP,
+          onConfirmDefaultBranchChange: NOOP,
+          onSubmit: NOOP,
+          onSubmitAndPush: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(
+      extractButtonTag(withRemoteDefaultHtml, "git-commit-submit"),
+    ).not.toContain('disabled=""');
+    expect(
+      extractButtonTag(withRemoteDefaultHtml, "git-commit-and-push-submit"),
+    ).toContain('disabled=""');
+    expect(withRemoteDefaultHtml).toContain(
+      'data-testid="git-commit-confirm-default-branch"',
+    );
+
+    const withRemoteConfirmedHtml = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(GitCommitDialogBody, {
+          status: makeStatus({ remotes: ["origin"] }),
+          platform: "windows",
+          includeUnstaged: true,
+          confirmDefaultBranch: true,
+          message: "feat: commit and push",
+          mutationPending: false,
+          errorKey: null,
+          errorDetail: null,
+          onMessageChange: NOOP,
+          onIncludeUnstagedChange: NOOP,
+          onConfirmDefaultBranchChange: NOOP,
+          onSubmit: NOOP,
+          onSubmitAndPush: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(
+      extractButtonTag(withRemoteConfirmedHtml, "git-commit-and-push-submit"),
+    ).not.toContain('disabled=""');
+
+    const withFeatureBranchHtml = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(GitCommitDialogBody, {
+          status: makeStatus({
+            remotes: ["origin"],
+            currentBranch: "feat/inline-push",
+          }),
           platform: "windows",
           includeUnstaged: true,
           message: "feat: commit and push",
@@ -247,8 +319,67 @@ describe("Git workflow dialog bodies", () => {
       ),
     );
     expect(
-      extractButtonTag(withRemoteHtml, "git-commit-and-push-submit"),
+      extractButtonTag(withFeatureBranchHtml, "git-commit-and-push-submit"),
     ).not.toContain('disabled=""');
+    expect(withFeatureBranchHtml).not.toContain(
+      'data-testid="git-commit-confirm-default-branch"',
+    );
+
+    const mergeCompletionHtml = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(GitCommitDialogBody, {
+          status: makeStatus({
+            stagedCount: 0,
+            unstagedCount: 0,
+            operationInProgress: "merge",
+          }),
+          platform: "windows",
+          includeUnstaged: false,
+          message: "Merge branch 'feature'",
+          mutationPending: false,
+          errorKey: null,
+          errorDetail: null,
+          onMessageChange: NOOP,
+          onIncludeUnstagedChange: NOOP,
+          onSubmit: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(mergeCompletionHtml).toContain(
+      'data-testid="git-commit-completing-op-notice"',
+    );
+    expect(
+      extractButtonTag(mergeCompletionHtml, "git-commit-submit"),
+    ).not.toContain('disabled=""');
+
+    const rebaseHtml = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(GitCommitDialogBody, {
+          status: makeStatus({ operationInProgress: "rebase" }),
+          platform: "windows",
+          includeUnstaged: false,
+          message: "feat: blocked",
+          mutationPending: false,
+          errorKey: null,
+          errorDetail: null,
+          onMessageChange: NOOP,
+          onIncludeUnstagedChange: NOOP,
+          onSubmit: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(rebaseHtml).not.toContain(
+      'data-testid="git-commit-completing-op-notice"',
+    );
+    expect(extractButtonTag(rebaseHtml, "git-commit-submit")).toContain(
+      'disabled=""',
+    );
 
     const detachedHtml = renderToStaticMarkup(
       createElement(

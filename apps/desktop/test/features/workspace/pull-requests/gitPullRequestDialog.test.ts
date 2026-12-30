@@ -35,6 +35,7 @@ function makePr(
     state: "open",
     isDraft: false,
     headBranch: "feat/pr-panel",
+    headOwner: null,
     baseBranch: "feat/git-remote-delivery",
     authorLogin: "Buktal",
     reviewDecision: "approved",
@@ -64,11 +65,17 @@ function makePrepare(
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     headBranch: "feat/pr-panel",
+    headOwner: null,
     defaultBaseBranch: "feat/git-remote-delivery",
     branchPushed: true,
     aheadCount: 0,
     behindCount: 0,
     headEqualsBase: false,
+    pushRemoteName: "origin",
+    targetRemoteName: "origin",
+    availableTargetRemotes: [],
+    isCrossRepoFork: false,
+    pushedRemoteBranch: "feat/pr-panel",
     existingPullRequest: null,
     suggestedTitle: "feat: add pull request UI",
     suggestedBody: "Summary of changes",
@@ -340,6 +347,54 @@ describe("GitPullRequestDialogBody", () => {
     expect(extractButtonTag(headEqBaseHtml, "pr-create-submit")).toContain(
       'disabled=""',
     );
+
+    const dualRemoteUnpushedHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: true,
+          branchPushed: false,
+          pushRemoteName: "fork",
+          targetRemoteName: "upstream",
+          isCrossRepoFork: true,
+          headOwner: "contrib",
+          headBranch: "main",
+          pushedRemoteBranch: null,
+          defaultBaseBranch: "main",
+          availableTargetRemotes: [
+            {
+              remoteName: "upstream",
+              host: "github.com",
+              repositoryKey: "org/repo",
+              forgeKind: "github",
+              isCrossRepoFork: true,
+            },
+            {
+              remoteName: "fork",
+              host: "github.com",
+              repositoryKey: "contrib/repo",
+              forgeKind: "github",
+              isCrossRepoFork: false,
+            },
+          ],
+        }),
+        selectedTargetRemote: "upstream",
+        baseBranch: "main",
+        title: "feat: cross-repo PR",
+        onTargetRemoteChange: NOOP,
+        onPushAndCreate: NOOP,
+      }),
+    );
+    expect(dualRemoteUnpushedHtml).toContain(
+      'data-testid="pr-target-remote-select"',
+    );
+    expect(dualRemoteUnpushedHtml).toContain("contrib:main");
+    expect(dualRemoteUnpushedHtml).not.toContain(
+      'data-testid="pr-head-equals-base-alert"',
+    );
+    expect(
+      extractButtonTag(dualRemoteUnpushedHtml, "pr-push-and-create-submit"),
+    ).not.toContain('disabled=""');
   });
 
   test("surfaces behindCount > 0 with warning-surface banner and sync/push guidance in zh-CN and en-US (S2)", async () => {
@@ -414,5 +469,16 @@ describe("GitPullRequestDialogBody", () => {
     expect(successHtml).toContain("#309");
     expect(successHtml).toContain('data-testid="pr-success-view-status"');
     expect(successHtml).toContain('data-testid="pr-success-open-browser"');
+
+    const staleWithErrorHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({ branchPushed: false }),
+        prepareError: "Post-push refresh failed",
+        prepareErrorId: "err-post-push",
+      }),
+    );
+    expect(staleWithErrorHtml).toContain('data-testid="pr-prepare-error"');
+    expect(staleWithErrorHtml).toContain("err-post-push");
   });
 });

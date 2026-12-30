@@ -1,7 +1,7 @@
 /**
  * Host-mounted Local Commit dialog with manual multiline commit message,
  * dynamic `stagedOnly` vs `includeUnstaged` scope calculation, identity/conflict warnings,
- * IME-safe `Mod+Enter` submit, "Commit & Push" continuation (routing default branches to `GitPushDialog`),
+ * IME-safe `Mod+Enter` submit, "Commit & Push" continuation (inline default-branch confirm with `GitPushDialog` fallback when unknown),
  * partial-success recovery when local commit succeeds but push fails, and failure draft preservation.
  * Exports a pure `GitCommitDialogBody` for direct static-markup tests alongside the modal wrapper.
  */
@@ -58,12 +58,14 @@ import {
   type CommitPushPartialState,
   canCommitAndPush,
   formatPushFailureDetails,
+  isCommitTargetDefaultBranch,
   resolvePushFailureCopyKeys,
 } from "./gitPushModel";
 import {
   computeCommitScopeSummary,
   evaluateCommitSubmitGuard,
   hasGitIdentity,
+  isCompletableGitOperation,
 } from "./gitWorkflowModel";
 import { gitWorkflowStore, useGitWorkflowStore } from "./gitWorkflowStore";
 
@@ -71,6 +73,7 @@ export interface GitCommitDialogBodyProps {
   status: GitStatusSnapshot | null;
   platform: HostPlatform;
   includeUnstaged: boolean;
+  confirmDefaultBranch?: boolean;
   message: string;
   mutationPending: boolean;
   pushing?: boolean;
@@ -81,6 +84,7 @@ export interface GitCommitDialogBodyProps {
   branchSwitcherSlot?: ReactNode;
   onMessageChange: (message: string) => void;
   onIncludeUnstagedChange: (includeUnstaged: boolean) => void;
+  onConfirmDefaultBranchChange?: (confirmed: boolean) => void;
   onSubmit: () => void;
   onSubmitAndPush?: () => void;
   onCancelActivePush?: () => void;
@@ -121,14 +125,29 @@ export function GitCommitPreconditionAlerts({
         />
       )}
 
-      {operationInProgress !== null && (
-        <StatusAlert
-          tone="warning"
-          icon={<AlertTriangle />}
-          description={t("git.errorOperationInProgress")}
-          className="rounded-xl py-2.5"
-        />
-      )}
+      {operationInProgress !== null &&
+        !isCompletableGitOperation(operationInProgress) && (
+          <StatusAlert
+            tone="warning"
+            icon={<AlertTriangle />}
+            description={t("git.errorOperationInProgress")}
+            className="rounded-xl py-2.5"
+          />
+        )}
+
+      {!hasConflicts &&
+        operationInProgress !== null &&
+        isCompletableGitOperation(operationInProgress) && (
+          <StatusAlert
+            tone="info"
+            data-testid="git-commit-completing-op-notice"
+            icon={<AlertCircle />}
+            description={t("git.commitCompletingOperationNotice", {
+              operation: operationInProgress.replace("_", "-"),
+            })}
+            className="rounded-xl py-2.5"
+          />
+        )}
     </>
   );
 }
@@ -381,6 +400,9 @@ function GitCommitFooterActions({
 // Renders the scope card, message textarea, include-unstaged toggle, and error alert inside the commit form.
 function GitCommitFormInputs({
   includeUnstaged,
+  defaultBranchName,
+  confirmDefaultBranch,
+  completingOp,
   message,
   shortcutHint,
   busy,
@@ -389,8 +411,12 @@ function GitCommitFormInputs({
   onTextareaKeyDown,
   onMessageChange,
   onIncludeUnstagedChange,
+  onConfirmDefaultBranchChange,
 }: {
   includeUnstaged: boolean;
+  defaultBranchName: string | null;
+  confirmDefaultBranch: boolean;
+  completingOp: boolean;
   message: string;
   shortcutHint: string;
   busy: boolean;
@@ -399,6 +425,7 @@ function GitCommitFormInputs({
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onMessageChange: (message: string) => void;
   onIncludeUnstagedChange: (includeUnstaged: boolean) => void;
+  onConfirmDefaultBranchChange?: (confirmed: boolean) => void;
 }) {
   const { t } = useTranslation();
 
@@ -452,10 +479,33 @@ function GitCommitFormInputs({
         </span>
       </label>
 
-      {scope.fileCount === 0 && (
+      {scope.fileCount === 0 && !completingOp && (
         <p className="m-0 text-xs text-muted-foreground">
           {t("git.commitNoChangesInScope")}
         </p>
+      )}
+
+      {defaultBranchName && onConfirmDefaultBranchChange && (
+        <label
+          htmlFor="git-commit-confirm-default-branch"
+          className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground"
+        >
+          <AppCheckbox
+            id="git-commit-confirm-default-branch"
+            data-testid="git-commit-confirm-default-branch"
+            checked={confirmDefaultBranch}
+            disabled={busy}
+            onCheckedChange={(checked) =>
+              onConfirmDefaultBranchChange(Boolean(checked))
+            }
+            className="mt-0.5"
+          />
+          <span className="leading-snug">
+            {t("git.commitConfirmDefaultBranchLabel", {
+              branch: defaultBranchName,
+            })}
+          </span>
+        </label>
       )}
 
       {localizedError && (
@@ -509,12 +559,17 @@ function GitCommitDialogForm(props: {
   );
 
   const summary = dialogProps.status?.summary ?? null;
-  const canPush = canCommitAndPush(summary);
+  const onDefaultBranch = isCommitTargetDefaultBranch(summary);
+  const confirmDefaultBranch = Boolean(dialogProps.confirmDefaultBranch);
+  const canPush =
+    canCommitAndPush(summary) && (!onDefaultBranch || confirmDefaultBranch);
   const pushDisabledTooltip = summary?.detachedHead
     ? t("git.commitAndPushDisabledDetached")
     : (summary?.remotes.length ?? 0) === 0
       ? t("git.commitAndPushDisabledNoRemote")
-      : null;
+      : onDefaultBranch && !confirmDefaultBranch
+        ? t("git.commitAndPushDisabledDefaultBranch")
+        : null;
   const shortcutHint =
     dialogProps.platform === "macos" ? "⌘+Enter" : "Ctrl+Enter";
   const localizedError = dialogProps.errorKey
@@ -554,6 +609,13 @@ function GitCommitDialogForm(props: {
         />
         <GitCommitFormInputs
           includeUnstaged={dialogProps.includeUnstaged}
+          defaultBranchName={
+            onDefaultBranch ? (summary?.currentBranch ?? null) : null
+          }
+          confirmDefaultBranch={confirmDefaultBranch}
+          completingOp={isCompletableGitOperation(
+            summary?.operationInProgress ?? null,
+          )}
           message={dialogProps.message}
           shortcutHint={shortcutHint}
           busy={busy}
@@ -562,6 +624,9 @@ function GitCommitDialogForm(props: {
           onTextareaKeyDown={handleTextareaKeyDown}
           onMessageChange={dialogProps.onMessageChange}
           onIncludeUnstagedChange={dialogProps.onIncludeUnstagedChange}
+          onConfirmDefaultBranchChange={
+            dialogProps.onConfirmDefaultBranchChange
+          }
         />
       </AppDialogBody>
       <GitCommitFooterActions
@@ -633,6 +698,9 @@ export function GitCommitDialog() {
   const includeUnstaged = useGitWorkflowStore(
     (state) => state.commitIncludeUnstaged,
   );
+  const confirmDefaultBranch = useGitWorkflowStore(
+    (state) => state.commitConfirmDefaultBranch,
+  );
   const message = useGitWorkflowStore((state) => state.commitMessageDraft);
   const errorKey = useGitWorkflowStore((state) => state.commitErrorKey);
   const errorDetail = useGitWorkflowStore((state) => state.commitError);
@@ -662,6 +730,7 @@ export function GitCommitDialog() {
           status={status}
           platform={platform}
           includeUnstaged={includeUnstaged}
+          confirmDefaultBranch={confirmDefaultBranch}
           message={message}
           mutationPending={mutationPending}
           pushing={pushing}
@@ -675,6 +744,9 @@ export function GitCommitDialog() {
           }
           onIncludeUnstagedChange={(next) =>
             gitWorkflowStore.getState().setCommitIncludeUnstaged(next)
+          }
+          onConfirmDefaultBranchChange={(next) =>
+            gitWorkflowStore.getState().setCommitConfirmDefaultBranch(next)
           }
           onSubmit={() => void gitWorkflowStore.getState().submitCommit()}
           onSubmitAndPush={() =>
