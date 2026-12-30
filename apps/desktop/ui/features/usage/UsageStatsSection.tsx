@@ -1,16 +1,23 @@
 /**
  * Stateful container for Settings -> Data & usage -> Usage.
  * Owns strictly usage analytics: bare heading, optional multi-workspace filter,
- * lifetime + ranged dashboard queries, and unified Refresh (local queries + remote pricing).
+ * lifetime + ranged dashboard queries, and non-blocking Refresh (immediate local queries + background remote pricing).
  */
-import type { UsageDateRange, Workspace } from "@pamu/contracts";
+import {
+  PRICING_CATALOG_TTL_SECS,
+  type PricingSyncStatus,
+  type UsageDashboardSnapshot,
+  type UsageDateRange,
+  type Workspace,
+} from "@pamu/contracts";
 import {
   keepPreviousData,
+  type QueryClient,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Folder, Globe } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getUsageDashboard, syncModelPricing } from "@/agent/usage";
 import { Button } from "@/components/Button";
@@ -26,6 +33,65 @@ import {
 import { UsageDashboardBody } from "./UsageDashboardBody";
 
 const ALL_WORKSPACES_VALUE = "__all__";
+const PRICING_CATALOG_TTL_MS = PRICING_CATALOG_TTL_SECS * 1_000;
+
+// Determines whether a manual Refresh should also trigger a background remote pricing catalog sync.
+export function shouldSyncModelPricingOnRefresh(
+  snapshot: UsageDashboardSnapshot | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (snapshot === null) return true;
+  const { pricingStatus, summary } = snapshot;
+  if (pricingStatus.syncedAtMs === null) return true;
+  if (pricingStatus.lastError !== null) return true;
+  if (summary.cost.unknownCostTurns > 0) return true;
+  return nowMs - pricingStatus.syncedAtMs >= PRICING_CATALOG_TTL_MS;
+}
+
+// Refreshes local usage dashboard queries immediately while syncing stale or missing pricing in the background.
+export async function refreshUsageDashboard({
+  queryClient,
+  snapshot,
+  pricingSyncInFlight,
+  syncPricing = syncModelPricing,
+  nowMs = Date.now(),
+}: {
+  queryClient: QueryClient;
+  snapshot: UsageDashboardSnapshot | null;
+  pricingSyncInFlight: { current: boolean };
+  syncPricing?: () => Promise<PricingSyncStatus>;
+  nowMs?: number;
+}): Promise<void> {
+  const invalidateDashboard = () =>
+    queryClient.invalidateQueries({
+      queryKey: usageQueryKey({ kind: "dashboard" }),
+    });
+
+  if (
+    !pricingSyncInFlight.current &&
+    shouldSyncModelPricingOnRefresh(snapshot, nowMs)
+  ) {
+    const previousSyncedAtMs = snapshot?.pricingStatus.syncedAtMs ?? null;
+    pricingSyncInFlight.current = true;
+    void syncPricing()
+      .then((status) => {
+        if (
+          status.lastError === null &&
+          status.syncedAtMs !== null &&
+          status.syncedAtMs !== previousSyncedAtMs
+        ) {
+          return invalidateDashboard();
+        }
+        return undefined;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        pricingSyncInFlight.current = false;
+      });
+  }
+
+  await invalidateDashboard();
+}
 
 // Renders the bare page heading and optional workspace filter (shown only with > 1 workspace).
 function UsageStatsHeader({
@@ -88,6 +154,7 @@ export function UsageStatsSection() {
   const [dateRange, setDateRange] = useState<UsageDateRange>("7d");
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const pricingSyncInFlightRef = useRef(false);
 
   const effectiveWorkspaceId = resolveExistingWorkspaceId(
     workspaceId,
@@ -118,16 +185,21 @@ export function UsageStatsSection() {
     placeholderData: keepPreviousData,
   });
 
-  const invalidateAllUsage = async () => {
-    await queryClient.invalidateQueries({ queryKey: usageQueryKey() });
+  const invalidateDashboardUsage = async () => {
+    await queryClient.invalidateQueries({
+      queryKey: usageQueryKey({ kind: "dashboard" }),
+    });
   };
 
-  // Syncs remote pricing first, then refreshes local usage aggregates once without letting offline pricing block.
+  // Refreshes local usage aggregates immediately while syncing stale/missing remote pricing in the background.
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await syncModelPricing().catch(() => undefined);
-      await invalidateAllUsage();
+      await refreshUsageDashboard({
+        queryClient,
+        snapshot: lifetimeQuery.data ?? dashboardQuery.data ?? null,
+        pricingSyncInFlight: pricingSyncInFlightRef,
+      });
     } finally {
       setRefreshing(false);
     }
@@ -166,7 +238,7 @@ export function UsageStatsSection() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => void invalidateAllUsage()}
+              onClick={() => void invalidateDashboardUsage()}
             >
               {t("usage.retry")}
             </Button>
