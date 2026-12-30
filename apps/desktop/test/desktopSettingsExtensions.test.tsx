@@ -235,8 +235,7 @@ describe("desktop settings extensions", () => {
     expect(html).toContain("数据与统计");
     expect(html).not.toContain("使用与数据");
     expect(html).toContain('data-testid="shell-sidebar-header"');
-    expect(html).toContain("max-lg:sr-only");
-    expect(html).toContain("max-lg:size-10");
+    expect(html).toContain('data-compact="false"');
     const backBtnTag =
       html.match(
         /<button[^>]*data-testid="settings-back-to-workspace"[^>]*>/,
@@ -244,6 +243,17 @@ describe("desktop settings extensions", () => {
     expect(backBtnTag).toContain("h-8");
     expect(backBtnTag).toContain("px-2.5");
     expect(backBtnTag).toContain("bg-surface");
+
+    const compactHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <SettingsSidebar compact />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(compactHtml).toContain('data-compact="true"');
+    expect(compactHtml).toContain("sr-only");
+    expect(compactHtml).toContain("size-10");
   });
 
   test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {
