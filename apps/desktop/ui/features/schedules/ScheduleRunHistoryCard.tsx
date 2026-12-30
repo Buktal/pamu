@@ -108,22 +108,22 @@ export function ScheduleRunHistoryCard({
 
   return (
     <SettingsCard testId="schedules-history-card" divided={false}>
-      <Table className="min-w-[600px] text-sm">
+      <Table className="text-sm">
         <TableHeader>
           <TableRow className="border-b border-border bg-surface text-xs font-medium text-muted-foreground hover:bg-surface">
-            <TableHead className="px-4 py-2.5 font-medium text-muted-foreground">
+            <TableHead className="px-3 py-2.5 font-medium text-muted-foreground first:pl-4">
               {t("schedules.historyColTime")}
             </TableHead>
-            <TableHead className="px-4 py-2.5 font-medium text-muted-foreground">
+            <TableHead className="px-3 py-2.5 font-medium text-muted-foreground">
               {t("schedules.historyColTrigger")}
             </TableHead>
-            <TableHead className="px-4 py-2.5 font-medium text-muted-foreground">
+            <TableHead className="w-full px-3 py-2.5 font-medium text-muted-foreground">
               {t("schedules.historyColStatus")}
             </TableHead>
-            <TableHead className="px-4 py-2.5 font-medium text-muted-foreground">
+            <TableHead className="px-3 py-2.5 font-medium text-muted-foreground">
               {t("schedules.historyColMetrics")}
             </TableHead>
-            <TableHead className="px-4 py-2.5 text-right font-medium text-muted-foreground">
+            <TableHead className="px-3 py-2.5 text-right font-medium text-muted-foreground last:pr-4">
               {t("schedules.historyColAction")}
             </TableHead>
           </TableRow>
@@ -150,15 +150,15 @@ export function ScheduleRunHistoryCard({
                 data-run-status={run.status}
                 className="transition-colors hover:bg-hover/40"
               >
-                <TableCell className="px-4 py-3 whitespace-nowrap text-foreground tabular-nums">
+                <TableCell className="px-3 py-3 whitespace-nowrap text-foreground tabular-nums first:pl-4">
                   {formatScheduleTimestamp(run.startedAt, i18n.language)}
                 </TableCell>
-                <TableCell className="px-4 py-3 whitespace-nowrap text-muted-foreground">
+                <TableCell className="px-3 py-3 whitespace-nowrap text-muted-foreground">
                   {run.triggerKind === "manual"
                     ? t("schedules.triggerManual")
                     : t("schedules.triggerScheduled")}
                 </TableCell>
-                <TableCell className="px-4 py-3">
+                <TableCell className="w-full px-3 py-3 whitespace-normal">
                   <div className="flex items-center gap-2 text-foreground">
                     <span
                       aria-hidden="true"
@@ -172,31 +172,33 @@ export function ScheduleRunHistoryCard({
                     </span>
                   </div>
                   {detail && (
-                    <Popover>
-                      <PopoverTrigger
-                        render={
-                          <Pressable
-                            type="button"
-                            className="mt-0.5 block max-w-sm cursor-pointer truncate text-left text-xs text-subtle-foreground hover:text-foreground"
-                          />
-                        }
-                      >
-                        {detail}
-                      </PopoverTrigger>
-                      <AppPopoverContent
-                        align="start"
-                        side="bottom"
-                        className="w-96 max-w-[calc(100vw-2rem)] break-words p-3 text-xs text-popover-foreground shadow-md"
-                      >
-                        {detail}
-                      </AppPopoverContent>
-                    </Popover>
+                    <div className="mt-0.5 w-0 min-w-full">
+                      <Popover>
+                        <PopoverTrigger
+                          render={
+                            <Pressable
+                              type="button"
+                              className="block max-w-full cursor-pointer truncate text-left text-xs text-subtle-foreground hover:text-foreground"
+                            />
+                          }
+                        >
+                          {detail}
+                        </PopoverTrigger>
+                        <AppPopoverContent
+                          align="start"
+                          side="bottom"
+                          className="w-96 max-w-[calc(100vw-2rem)] break-words p-3 text-xs text-popover-foreground shadow-md"
+                        >
+                          {detail}
+                        </AppPopoverContent>
+                      </Popover>
+                    </div>
                   )}
                 </TableCell>
-                <TableCell className="px-4 py-3 whitespace-nowrap text-subtle-foreground tabular-nums">
+                <TableCell className="px-3 py-3 whitespace-nowrap text-subtle-foreground tabular-nums">
                   {formatRunMetrics(run, t)}
                 </TableCell>
-                <TableCell className="px-4 py-3 text-right whitespace-nowrap">
+                <TableCell className="px-3 py-3 text-right whitespace-nowrap last:pr-4">
                   {canOpen && (
                     <Button
                       type="button"
