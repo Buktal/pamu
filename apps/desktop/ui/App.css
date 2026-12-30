@@ -640,11 +640,18 @@ body {
 .pamu-xterm-host .xterm {
   height: 100%;
   padding: 6px 10px;
+  background-color: var(--terminal-bg);
 }
 
-.pamu-xterm-host .xterm-viewport {
+/* Specificity (0,3,0) out-ranks lazy-loaded @xterm/xterm/css/xterm.css (0,2,0) defaults regardless of chunk load order. */
+.pamu-xterm-host .xterm .xterm-viewport {
   background-color: var(--terminal-bg);
   scrollbar-width: none;
+}
+
+.pamu-xterm-host .xterm .composition-view {
+  background: var(--terminal-bg);
+  color: var(--terminal-fg);
 }
 
 /* Semantic surface tokens inherited into @pierre/diffs shadow DOM code and diff viewers. */
