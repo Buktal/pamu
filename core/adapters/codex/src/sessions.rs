@@ -85,22 +85,16 @@ pub(crate) async fn run_list_native_sessions(
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
 
-            let mut sessions = Vec::with_capacity(raw_threads.len());
-            for entry in raw_threads {
-                if is_excluded_codex_thread(entry) {
-                    continue;
-                }
-                let Some(summary) = parse_codex_summary(entry) else {
-                    continue;
-                };
-                if !sessions::workspace_matches(
-                    summary.workspace_path.as_deref(),
-                    request.workspace.as_deref(),
-                ) {
-                    continue;
-                }
-                sessions.push(summary);
-            }
+            let parsed: Vec<NativeSessionSummary> = raw_threads
+                .iter()
+                .filter(|entry| !is_excluded_codex_thread(entry))
+                .filter_map(parse_codex_summary)
+                .collect();
+            let mut sessions =
+                sessions::filter_by_workspace(parsed, request.workspace.as_deref(), |summary| {
+                    summary.workspace_path.as_deref()
+                })
+                .await;
 
             let next_cursor = response
                 .get("nextCursor")

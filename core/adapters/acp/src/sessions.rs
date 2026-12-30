@@ -30,20 +30,17 @@ const ACP_SESSIONS_TIMEOUT: Duration = Duration::from_secs(25);
 const ACP_LOAD_REPLAY_QUIET_WINDOW: Duration = Duration::from_millis(200);
 
 /// Converts an ACP `ListSessionsResponse` into a workspace-filtered `NativeSessionListPage`.
-fn normalize_acp_session_list(
+async fn normalize_acp_session_list(
     response: agent_client_protocol::v1::schema::ListSessionsResponse,
     workspace_filter: Option<&std::path::Path>,
 ) -> NativeSessionListPage {
-    let mut summaries = Vec::with_capacity(response.sessions.len());
+    let mut parsed = Vec::with_capacity(response.sessions.len());
     for info in response.sessions {
         let id = info.session_id.to_string();
         if id.trim().is_empty() {
             continue;
         }
         let workspace_path = (!info.cwd.as_os_str().is_empty()).then_some(info.cwd);
-        if !sessions::workspace_matches(workspace_path.as_deref(), workspace_filter) {
-            continue;
-        }
         let title = info
             .title
             .as_deref()
@@ -52,7 +49,7 @@ fn normalize_acp_session_list(
             .updated_at
             .as_deref()
             .and_then(sessions::parse_iso8601_ms);
-        summaries.push(NativeSessionSummary {
+        parsed.push(NativeSessionSummary {
             native_session_id: id,
             title: title.clone(),
             preview: title,
@@ -64,6 +61,9 @@ fn normalize_acp_session_list(
             external_lock_pid: None,
         });
     }
+    let summaries =
+        sessions::filter_by_workspace(parsed, workspace_filter, |s| s.workspace_path.as_deref())
+            .await;
     let next_cursor = response
         .next_cursor
         .map(|s| s.trim().to_string())
@@ -113,9 +113,13 @@ pub(crate) async fn run_list_native_sessions(
             }
 
             let mut list_req = ListSessionsRequest::new();
-            if let Some(workspace) = request.workspace.as_deref() {
-                let canonical =
-                    dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+            if let Some(workspace) = request.workspace.clone() {
+                let fallback = workspace.clone();
+                let canonical = tokio::task::spawn_blocking(move || {
+                    dunce::canonicalize(&workspace).unwrap_or(workspace)
+                })
+                .await
+                .unwrap_or(fallback);
                 list_req = list_req.cwd(canonical);
             }
             if let Some(cursor) = request
@@ -131,7 +135,8 @@ pub(crate) async fn run_list_native_sessions(
                 Ok(response) => Ok(Ok(normalize_acp_session_list(
                     response,
                     request.workspace.as_deref(),
-                ))),
+                )
+                .await)),
                 Err(error) => Ok(Err(classify_acp_session_op_error(error))),
             }
         })

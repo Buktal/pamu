@@ -139,32 +139,44 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
     per_file_timeout: Duration,
     total_timeout: Duration,
 ) -> (Vec<NativeSessionSummary>, HashSet<String>, bool) {
-    let mut results = Vec::new();
-    let mut excluded_ids = HashSet::new();
+    let deadline = tokio::time::Instant::now() + total_timeout;
+    let std_deadline = std::time::Instant::now() + total_timeout;
     let projects_dir = config_dir.join("projects");
-    let Ok(project_entries) = fs::read_dir(&projects_dir) else {
-        return (results, excluded_ids, false);
-    };
+    let walk_result = tokio::time::timeout(
+        total_timeout,
+        tokio::task::spawn_blocking(move || {
+            collect_local_claude_jsonl_files(&projects_dir, std_deadline)
+        }),
+    )
+    .await;
 
-    let jsonl_files = collect_local_claude_jsonl_files(project_entries);
-    let (scanned, truncated) = sessions::scan_files_with_budgets(
+    let (jsonl_files, walk_truncated) = match walk_result {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(_)) => return (Vec::new(), HashSet::new(), false),
+        Err(_) => return (Vec::new(), HashSet::new(), true),
+    };
+    if jsonl_files.is_empty() {
+        return (Vec::new(), HashSet::new(), walk_truncated);
+    }
+
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let (scanned, scan_truncated) = sessions::scan_files_with_budgets(
         jsonl_files,
         per_file_timeout,
-        total_timeout,
+        remaining,
         pre_read_claude_jsonl_meta,
     )
     .await;
 
+    let mut excluded_ids = HashSet::new();
+    let mut candidates = Vec::with_capacity(scanned.len());
     for meta in scanned {
         if meta.is_sidechain {
             excluded_ids.insert(meta.session_id);
             continue;
         }
-        if !sessions::workspace_matches(meta.workspace_path.as_deref(), workspace_filter) {
-            continue;
-        }
         let external_lock_pid = locks.get(&meta.session_id).map(|(pid, _)| *pid);
-        results.push(NativeSessionSummary {
+        candidates.push(NativeSessionSummary {
             native_session_id: meta.session_id,
             title: meta.title,
             preview: meta.preview,
@@ -177,13 +189,30 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
         });
     }
 
-    (results, excluded_ids, truncated)
+    let results = sessions::filter_by_workspace(candidates, workspace_filter, |s| {
+        s.workspace_path.as_deref()
+    })
+    .await;
+
+    (results, excluded_ids, walk_truncated || scan_truncated)
 }
 
-/// Gathers top-level Claude `.jsonl` files under `<config_dir>/projects/*`, excluding auxiliary dirs.
-fn collect_local_claude_jsonl_files(project_entries: fs::ReadDir) -> Vec<PathBuf> {
+/// Gathers top-level Claude `.jsonl` files under `<config_dir>/projects/*`, enforcing `deadline`.
+fn collect_local_claude_jsonl_files(
+    projects_dir: &Path,
+    deadline: std::time::Instant,
+) -> (Vec<PathBuf>, bool) {
     let mut jsonl_files = Vec::new();
+    if std::time::Instant::now() >= deadline {
+        return (jsonl_files, true);
+    }
+    let Ok(project_entries) = fs::read_dir(projects_dir) else {
+        return (jsonl_files, false);
+    };
     for project_entry in project_entries.flatten() {
+        if std::time::Instant::now() >= deadline {
+            return (jsonl_files, true);
+        }
         let project_path = project_entry.path();
         if !project_path.is_dir() || sessions::is_excluded_session_path(&project_path) {
             continue;
@@ -192,6 +221,9 @@ fn collect_local_claude_jsonl_files(project_entries: fs::ReadDir) -> Vec<PathBuf
             continue;
         };
         for file_entry in files.flatten() {
+            if std::time::Instant::now() >= deadline {
+                return (jsonl_files, true);
+            }
             let file_path = file_entry.path();
             if !file_path.is_file() || sessions::is_excluded_session_path(&file_path) {
                 continue;
@@ -201,7 +233,7 @@ fn collect_local_claude_jsonl_files(project_entries: fs::ReadDir) -> Vec<PathBuf
             }
         }
     }
-    jsonl_files
+    (jsonl_files, false)
 }
 
 /// Extracted metadata from the bounded leading prefix of one local Claude JSONL transcript.

@@ -1091,4 +1091,137 @@ mod shared_deep_modules {
         assert_eq!(questions[0].id, "choice");
         assert_eq!(questions[0].options[0].label, "opt-a");
     }
+
+    /// Verifies `filter_by_workspace` short-circuits on `None` and matches symlinked and
+    /// Windows-formatted workspace paths identically to `workspace_matches`.
+    #[tokio::test]
+    async fn filter_by_workspace_matches_symlinks_and_windows_paths() {
+        use std::path::{Path, PathBuf};
+
+        use crate::sessions::{filter_by_workspace, workspace_matches};
+
+        let temp = tempfile::tempdir().unwrap();
+        let target_ws = temp.path().join("target-workspace");
+        let other_ws = temp.path().join("other-workspace");
+        std::fs::create_dir_all(&target_ws).unwrap();
+        std::fs::create_dir_all(&other_ws).unwrap();
+
+        let symlink_ws = temp.path().join("target-symlink");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target_ws, &symlink_ws).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&target_ws, &symlink_ws).is_err() {
+            pamu_platform::process::create_windows_junction(&symlink_ws, &target_ws).unwrap();
+        }
+
+        // `None` filter returns all items immediately in original order.
+        let raw_items = vec![
+            ("a", Some(target_ws.clone())),
+            ("b", None),
+            ("c", Some(PathBuf::new())),
+        ];
+        let unfiltered =
+            filter_by_workspace(raw_items.clone(), None, |item| item.1.as_deref()).await;
+        assert_eq!(
+            unfiltered.iter().map(|i| i.0).collect::<Vec<_>>(),
+            vec!["a", "b", "c"]
+        );
+
+        let mut trailing = target_ws.to_string_lossy().into_owned();
+        trailing.push('/');
+        let mixed = vec![
+            ("direct", Some(target_ws.clone())),
+            ("symlink", Some(symlink_ws.clone())),
+            ("trailing", Some(PathBuf::from(trailing))),
+            ("other", Some(other_ws.clone())),
+            ("empty", Some(PathBuf::new())),
+            ("none", None),
+        ];
+        let matched = filter_by_workspace(mixed, Some(&symlink_ws), |item| item.1.as_deref()).await;
+        assert_eq!(
+            matched.iter().map(|i| i.0).collect::<Vec<_>>(),
+            vec!["direct", "symlink", "trailing"]
+        );
+
+        let win_filter = Path::new("D:/Projects/Pamu");
+        let win_items = vec![
+            ("win-backslash", Some(PathBuf::from(r"D:\Projects\Pamu\"))),
+            ("win-slash", Some(PathBuf::from("D:/Projects/Pamu/"))),
+            ("win-other", Some(PathBuf::from(r"D:\Projects\Other"))),
+        ];
+        let expected_win: Vec<&str> = win_items
+            .iter()
+            .filter(|(_, p)| workspace_matches(p.as_deref(), Some(win_filter)))
+            .map(|(id, _)| *id)
+            .collect();
+        let actual_win: Vec<&str> =
+            filter_by_workspace(win_items, Some(win_filter), |item| item.1.as_deref())
+                .await
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect();
+        assert_eq!(actual_win, expected_win);
+        assert_eq!(actual_win, vec!["win-backslash", "win-slash"]);
+    }
+
+    /// Verifies `filter_by_workspace` offloads repeated workspace canonicalization off a
+    /// current-thread Tokio runtime without stalling a concurrent 5 ms timer probe.
+    #[test]
+    fn filter_by_workspace_keeps_single_threaded_worker_responsive() {
+        use std::{
+            path::PathBuf,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            time::{Duration, Instant},
+        };
+
+        use crate::sessions::filter_by_workspace;
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut unique_ws = Vec::new();
+        for idx in 0..10 {
+            let ws = temp.path().join(format!("ws-{idx}"));
+            std::fs::create_dir_all(&ws).unwrap();
+            unique_ws.push(ws);
+        }
+        let target_ws = unique_ws[0].clone();
+        let batch: Vec<(usize, Option<PathBuf>)> = (0..500)
+            .map(|idx| (idx, Some(unique_ws[idx % 10].clone())))
+            .collect();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let done = Arc::new(AtomicBool::new(false));
+            let done_probe = Arc::clone(&done);
+            let probe = tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(5));
+                ticker.tick().await;
+                let mut prev = Instant::now();
+                let mut max_tick = Duration::ZERO;
+                while !done_probe.load(Ordering::Relaxed) {
+                    ticker.tick().await;
+                    let now = Instant::now();
+                    max_tick = max_tick.max(now.saturating_duration_since(prev));
+                    prev = now;
+                }
+                max_tick
+            });
+
+            tokio::task::yield_now().await;
+            let filtered =
+                filter_by_workspace(batch, Some(&target_ws), |item| item.1.as_deref()).await;
+            done.store(true, Ordering::Relaxed);
+            let max_tick = probe.await.unwrap();
+            assert_eq!(filtered.len(), 50);
+            assert!(
+                max_tick < Duration::from_millis(100),
+                "single-threaded worker stalled during filter_by_workspace: max_tick={max_tick:?}"
+            );
+        });
+    }
 }

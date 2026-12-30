@@ -75,29 +75,13 @@ pub(crate) async fn run_list_native_sessions(
     let Some(root) = resolve_pi_sessions_dir(&launch) else {
         return Ok(NativeSessionListPage::default());
     };
-    if !root.is_dir() {
-        return Ok(NativeSessionListPage::default());
-    }
-
-    let mut files = Vec::new();
-    collect_jsonl_files(&root, 0, &mut files);
-
-    let (scanned, scan_truncated) = sessions::scan_files_with_budgets(
-        files,
+    let (summaries, scan_truncated) = scan_pi_sessions_with_budgets(
+        root,
+        request.workspace.as_deref(),
         PI_FILE_PRE_READ_TIMEOUT,
         PI_SCAN_TOTAL_TIMEOUT,
-        pre_read_pi_session_meta,
     )
     .await;
-    let summaries: Vec<NativeSessionSummary> = scanned
-        .into_iter()
-        .filter(|summary| {
-            sessions::workspace_matches(
-                summary.workspace_path.as_deref(),
-                request.workspace.as_deref(),
-            )
-        })
-        .collect();
 
     let limit = if request.limit == 0 {
         DEFAULT_SCAN_PAGE_SIZE
@@ -114,6 +98,54 @@ pub(crate) async fn run_list_native_sessions(
         page.truncated = true;
     }
     Ok(page)
+}
+
+/// Walks Pi `.jsonl` session files under `root` and pre-reads metadata within caller-specified budgets.
+pub(crate) async fn scan_pi_sessions_with_budgets(
+    root: PathBuf,
+    workspace_filter: Option<&Path>,
+    per_file_timeout: Duration,
+    total_timeout: Duration,
+) -> (Vec<NativeSessionSummary>, bool) {
+    let deadline = tokio::time::Instant::now() + total_timeout;
+    let std_deadline = Instant::now() + total_timeout;
+    let walk_result = timeout(
+        total_timeout,
+        tokio::task::spawn_blocking(move || {
+            if Instant::now() >= std_deadline {
+                return (Vec::new(), true);
+            }
+            if !root.is_dir() {
+                return (Vec::new(), false);
+            }
+            let mut files = Vec::new();
+            let walk_truncated = collect_jsonl_files(&root, 0, std_deadline, &mut files);
+            (files, walk_truncated)
+        }),
+    )
+    .await;
+
+    let (files, walk_truncated) = match walk_result {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(_)) => return (Vec::new(), false),
+        Err(_) => return (Vec::new(), true),
+    };
+    if files.is_empty() {
+        return (Vec::new(), walk_truncated);
+    }
+
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let (scanned, scan_truncated) = sessions::scan_files_with_budgets(
+        files,
+        per_file_timeout,
+        remaining,
+        pre_read_pi_session_meta,
+    )
+    .await;
+    let summaries =
+        sessions::filter_by_workspace(scanned, workspace_filter, |s| s.workspace_path.as_deref())
+            .await;
+    (summaries, walk_truncated || scan_truncated)
 }
 
 /// Parses the active main branch of one Pi tree-structured `.jsonl` session file into read-only turns.
@@ -148,25 +180,39 @@ pub(crate) async fn run_read_native_session_history(
     })?
 }
 
-/// Recursively gathers `.jsonl` files under `dir` up to `PI_SESSION_WALK_MAX_DEPTH`, skipping auxiliary directories.
-fn collect_jsonl_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+/// Recursively gathers `.jsonl` files under `dir` up to `PI_SESSION_WALK_MAX_DEPTH`, returning whether `deadline` elapsed.
+fn collect_jsonl_files(
+    dir: &Path,
+    depth: usize,
+    deadline: Instant,
+    out: &mut Vec<PathBuf>,
+) -> bool {
+    if Instant::now() >= deadline {
+        return true;
+    }
     if depth > PI_SESSION_WALK_MAX_DEPTH || sessions::is_excluded_session_path(dir) {
-        return;
+        return false;
     }
     let Ok(entries) = fs::read_dir(dir) else {
-        return;
+        return false;
     };
     for entry in entries.flatten() {
+        if Instant::now() >= deadline {
+            return true;
+        }
         let path = entry.path();
         if sessions::is_excluded_session_path(&path) {
             continue;
         }
         if path.is_dir() {
-            collect_jsonl_files(&path, depth + 1, out);
+            if collect_jsonl_files(&path, depth + 1, deadline, out) {
+                return true;
+            }
         } else if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("jsonl") {
             out.push(path);
         }
     }
+    false
 }
 
 /// Pre-reads at most 16 lines and 64 KiB from one Pi `.jsonl` session file to build its summary.

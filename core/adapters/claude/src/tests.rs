@@ -1052,4 +1052,124 @@ mod sessions {
             );
         }
     }
+
+    /// Verifies `scan_local_claude_sessions_with_budgets` offloads directory traversal and workspace
+    /// filtering off a current-thread Tokio runtime, resolves symlinked workspaces, excludes sidechains,
+    /// and marks `truncated = true` when the directory walk exceeds `total_timeout`.
+    #[test]
+    fn scan_local_claude_sessions_offloads_walk_filters_symlinks_and_honors_budget() {
+        use std::{
+            collections::HashMap,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            time::{Duration, Instant},
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let config_dir = temp.path().join("claude-config");
+        let projects_dir = config_dir.join("projects");
+        std::fs::create_dir_all(&projects_dir).unwrap();
+
+        let target_ws = temp.path().join("ws-target");
+        let other_ws = temp.path().join("ws-other");
+        std::fs::create_dir_all(&target_ws).unwrap();
+        std::fs::create_dir_all(&other_ws).unwrap();
+
+        let symlink_ws = temp.path().join("ws-target-link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target_ws, &symlink_ws).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&target_ws, &symlink_ws).is_err() {
+            pamu_platform::process::create_windows_junction(&symlink_ws, &target_ws).unwrap();
+        }
+
+        for p in 0..40 {
+            let pdir = projects_dir.join(format!("proj-{p:02}"));
+            std::fs::create_dir_all(&pdir).unwrap();
+            let ws = if p % 2 == 0 { &target_ws } else { &other_ws };
+            let line = serde_json::json!({
+                "type": "user",
+                "sessionId": format!("claude-sid-{p}"),
+                "cwd": ws.to_string_lossy(),
+                "timestamp": "2026-04-01T12:00:00Z",
+                "message": { "role": "user", "content": format!("Prompt {p}") }
+            });
+            std::fs::write(pdir.join(format!("s-{p}.jsonl")), format!("{line}\n")).unwrap();
+        }
+        // Add a sidechain session in the target workspace to verify exclusion tracking.
+        let sidechain_line = serde_json::json!({
+            "type": "user",
+            "sessionId": "claude-sidechain",
+            "isSidechain": true,
+            "cwd": target_ws.to_string_lossy(),
+            "timestamp": "2026-04-01T12:00:00Z",
+            "message": { "role": "user", "content": "Sidechain prompt" }
+        });
+        std::fs::write(
+            projects_dir.join("proj-00").join("sidechain.jsonl"),
+            format!("{sidechain_line}\n"),
+        )
+        .unwrap();
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let done = Arc::new(AtomicBool::new(false));
+            let done_probe = Arc::clone(&done);
+            let probe = tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(5));
+                ticker.tick().await;
+                let mut prev = Instant::now();
+                let mut max_tick = Duration::ZERO;
+                while !done_probe.load(Ordering::Relaxed) {
+                    ticker.tick().await;
+                    let now = Instant::now();
+                    max_tick = max_tick.max(now.saturating_duration_since(prev));
+                    prev = now;
+                }
+                max_tick
+            });
+
+            tokio::task::yield_now().await;
+            let locks = HashMap::new();
+            let (summaries, excluded_ids, truncated) =
+                crate::sessions::local_scan::scan_local_claude_sessions_with_budgets(
+                    &config_dir,
+                    Some(&symlink_ws),
+                    &locks,
+                    Duration::from_secs(5),
+                    Duration::from_secs(30),
+                )
+                .await;
+            done.store(true, Ordering::Relaxed);
+            let max_tick = probe.await.unwrap();
+
+            assert!(!truncated);
+            assert_eq!(summaries.len(), 20);
+            assert!(excluded_ids.contains("claude-sidechain"));
+            assert!(
+                max_tick < Duration::from_millis(100),
+                "single-threaded worker stalled during Claude local scan: max_tick={max_tick:?}"
+            );
+
+            // Exhausted walk budget must return truncated = true.
+            let (_zero_summaries, _zero_excluded, zero_truncated) =
+                crate::sessions::local_scan::scan_local_claude_sessions_with_budgets(
+                    &config_dir,
+                    Some(&symlink_ws),
+                    &locks,
+                    Duration::from_secs(5),
+                    Duration::ZERO,
+                )
+                .await;
+            assert!(
+                zero_truncated,
+                "zero total_timeout must mark Claude scan truncated"
+            );
+        });
+    }
 }

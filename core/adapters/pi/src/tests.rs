@@ -661,3 +661,114 @@ async fn formats_pi_single_skill_as_native_command_and_multi_or_handoff_with_pat
     assert!(multi_msg.contains("[User invoked skill \"alpha\": /repo/.pi/skills/alpha/SKILL.md]"));
     assert!(multi_msg.contains("[User invoked skill \"beta\": /repo/.pi/skills/beta/SKILL.md]"));
 }
+
+/// Verifies `scan_pi_sessions_with_budgets` offloads directory traversal and workspace filtering
+/// off a current-thread Tokio runtime, resolves symlinked workspaces, skips `subagents`, and
+/// marks `truncated = true` when the directory walk exceeds `total_timeout`.
+#[test]
+fn scan_pi_sessions_offloads_walk_filters_symlinks_and_honors_budget() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let sessions_root = temp.path().join("pi-sessions");
+    std::fs::create_dir_all(&sessions_root).unwrap();
+
+    let target_ws = temp.path().join("ws-target");
+    let other_ws = temp.path().join("ws-other");
+    std::fs::create_dir_all(&target_ws).unwrap();
+    std::fs::create_dir_all(&other_ws).unwrap();
+
+    let symlink_ws = temp.path().join("ws-target-link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target_ws, &symlink_ws).unwrap();
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(&target_ws, &symlink_ws).is_err() {
+        pamu_platform::process::create_windows_junction(&symlink_ws, &target_ws).unwrap();
+    }
+
+    for idx in 0..40 {
+        let nested = sessions_root.join(format!("proj-{idx:02}"));
+        std::fs::create_dir_all(&nested).unwrap();
+        let ws = if idx % 2 == 0 { &target_ws } else { &other_ws };
+        let line = serde_json::json!({
+            "type": "session",
+            "cwd": ws.to_string_lossy(),
+            "title": format!("Pi Session {idx}"),
+            "timestamp": "2026-04-01T12:00:00Z"
+        });
+        std::fs::write(nested.join(format!("s-{idx}.jsonl")), format!("{line}\n")).unwrap();
+    }
+    // Excluded subagents directory should never be collected.
+    let subagents = sessions_root.join("subagents");
+    std::fs::create_dir_all(&subagents).unwrap();
+    std::fs::write(
+        subagents.join("child.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "session",
+                "cwd": target_ws.to_string_lossy(),
+                "title": "Subagent Child"
+            })
+        ),
+    )
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    rt.block_on(async move {
+        let done = Arc::new(AtomicBool::new(false));
+        let done_probe = Arc::clone(&done);
+        let probe = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(5));
+            ticker.tick().await;
+            let mut prev = Instant::now();
+            let mut max_tick = Duration::ZERO;
+            while !done_probe.load(Ordering::Relaxed) {
+                ticker.tick().await;
+                let now = Instant::now();
+                max_tick = max_tick.max(now.saturating_duration_since(prev));
+                prev = now;
+            }
+            max_tick
+        });
+
+        tokio::task::yield_now().await;
+        let (summaries, truncated) = crate::sessions::scan_pi_sessions_with_budgets(
+            sessions_root.clone(),
+            Some(&symlink_ws),
+            Duration::from_secs(5),
+            Duration::from_secs(30),
+        )
+        .await;
+        done.store(true, Ordering::Relaxed);
+        let max_tick = probe.await.unwrap();
+
+        assert!(!truncated);
+        assert_eq!(summaries.len(), 20);
+        assert!(
+            max_tick < Duration::from_millis(100),
+            "single-threaded worker stalled during Pi session scan: max_tick={max_tick:?}"
+        );
+
+        let (_zero_summaries, zero_truncated) = crate::sessions::scan_pi_sessions_with_budgets(
+            sessions_root,
+            Some(&symlink_ws),
+            Duration::from_secs(5),
+            Duration::ZERO,
+        )
+        .await;
+        assert!(
+            zero_truncated,
+            "zero total_timeout must mark Pi scan truncated"
+        );
+    });
+}

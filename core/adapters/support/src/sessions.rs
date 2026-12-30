@@ -3,7 +3,7 @@
 //! parsing, workspace path matching, preview compaction, and deterministic offset pagination.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::File,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -585,6 +585,48 @@ pub fn workspace_matches(candidate: Option<&Path>, filter: Option<&Path>) -> boo
     };
     normalize_workspace_key(&candidate_path.to_string_lossy())
         == normalize_workspace_key(&filter_path.to_string_lossy())
+}
+
+/// Filters `items` to those matching `workspace_filter` off the async runtime thread via a single
+/// `tokio::task::spawn_blocking` batch, canonicalizing the filter once and caching candidate keys.
+pub async fn filter_by_workspace<T, F>(
+    items: Vec<T>,
+    workspace_filter: Option<&Path>,
+    extract_path: F,
+) -> Vec<T>
+where
+    T: Send + 'static,
+    F: Fn(&T) -> Option<&Path> + Send + 'static,
+{
+    let Some(filter_path) = workspace_filter else {
+        return items;
+    };
+    if items.is_empty() {
+        return items;
+    }
+    let filter_owned = filter_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let filter_key = normalize_workspace_key(&filter_owned.to_string_lossy());
+        let mut cache: HashMap<PathBuf, String> = HashMap::new();
+        items
+            .into_iter()
+            .filter(|item| {
+                let Some(candidate_path) = extract_path(item).filter(|p| !p.as_os_str().is_empty())
+                else {
+                    return false;
+                };
+                if let Some(cached) = cache.get(candidate_path) {
+                    return cached == &filter_key;
+                }
+                let key = normalize_workspace_key(&candidate_path.to_string_lossy());
+                let matched = key == filter_key;
+                cache.insert(candidate_path.to_path_buf(), key);
+                matched
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Sorts discovered session summaries by recency descending and returns one bounded cursor page.

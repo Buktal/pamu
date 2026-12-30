@@ -56,7 +56,8 @@ pub(crate) async fn run_list_native_sessions(
             &excluded_ids,
             request.workspace.as_deref(),
             &locks,
-        );
+        )
+        .await;
     }
 
     let limit = if request.limit == 0 {
@@ -77,20 +78,22 @@ pub(crate) async fn run_list_native_sessions(
 }
 
 /// Merges SDK `listSessions` summaries into the local pre-read map while honoring exclusion and lock maps.
-fn merge_sdk_session_entries(
+async fn merge_sdk_session_entries(
     by_id: &mut HashMap<String, NativeSessionSummary>,
     sdk_entries: Vec<NativeSessionSummary>,
     excluded_ids: &HashSet<String>,
     workspace_filter: Option<&Path>,
     locks: &HashMap<String, (u32, Option<String>)>,
 ) {
-    for mut summary in sdk_entries {
-        if excluded_ids.contains(&summary.native_session_id) {
-            continue;
-        }
-        if !sessions::workspace_matches(summary.workspace_path.as_deref(), workspace_filter) {
-            continue;
-        }
+    let eligible: Vec<NativeSessionSummary> = sdk_entries
+        .into_iter()
+        .filter(|summary| !excluded_ids.contains(&summary.native_session_id))
+        .collect();
+    let filtered = sessions::filter_by_workspace(eligible, workspace_filter, |summary| {
+        summary.workspace_path.as_deref()
+    })
+    .await;
+    for mut summary in filtered {
         if let Some((pid, _)) = locks.get(&summary.native_session_id) {
             summary.external_lock_pid = Some(*pid);
         }
