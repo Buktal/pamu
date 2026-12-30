@@ -142,8 +142,6 @@ pub enum ExternalMcpTransportConfig {
         #[serde(default)]
         args: Vec<String>,
         #[serde(default)]
-        cwd: Option<String>,
-        #[serde(default)]
         env: Vec<ProviderEnvVarEntry>,
     },
     StreamableHttp(ExternalMcpRemoteTransportConfig),
@@ -163,15 +161,9 @@ impl ExternalMcpTransportConfig {
     /// Returns a copy with all opaque `secret_ref` handles cleared for sanitized projections.
     pub fn without_secret_refs(&self) -> Self {
         match self {
-            Self::Stdio {
-                command,
-                args,
-                cwd,
-                env,
-            } => Self::Stdio {
+            Self::Stdio { command, args, env } => Self::Stdio {
                 command: command.clone(),
                 args: args.clone(),
-                cwd: cwd.clone(),
                 env: env
                     .iter()
                     .map(|entry| ProviderEnvVarEntry {
@@ -326,12 +318,9 @@ pub fn validate_external_mcp_config(
         ));
     }
     match &config.transport {
-        ExternalMcpTransportConfig::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => validate_stdio_transport(command, args, cwd.as_deref(), env),
+        ExternalMcpTransportConfig::Stdio { command, args, env } => {
+            validate_stdio_transport(command, args, env)
+        }
         ExternalMcpTransportConfig::StreamableHttp(remote)
         | ExternalMcpTransportConfig::Sse(remote) => {
             validate_remote_transport(&remote.url, &remote.headers, &remote.auth)
@@ -339,11 +328,79 @@ pub fn validate_external_mcp_config(
     }
 }
 
-/// Validates stdio command, arguments, optional cwd, and secret-free environment variable list.
+/// Returns whether `${...}` sits in the authority port position of an HTTP(S) URL template.
+fn is_url_port_placeholder_position(prefix: &str, suffix: &str) -> bool {
+    if !prefix.ends_with(':') {
+        return false;
+    }
+    let Some((_, authority)) = prefix.split_once("://") else {
+        return false;
+    };
+    !authority.contains(['/', '?', '#'])
+        && (suffix.is_empty() || suffix.starts_with(['/', '?', '#']))
+}
+
+/// Validates a remote MCP endpoint URL template, permitting `${env:VAR}` (and optionally bare
+/// `${VAR}` / `${VAR:-default}` for workspace `.mcp.json` entries) while rejecting whitespace,
+/// control characters, oversized values, and non-HTTP(S) schemes.
+pub fn is_valid_remote_mcp_url_template(raw: &str, allow_bare_var: bool) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_EXTERNAL_MCP_URL_LEN
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return false;
+    }
+    if !trimmed.contains("${") {
+        return url::Url::parse(trimmed)
+            .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host());
+    }
+    let mut substituted = String::with_capacity(trimmed.len() + 16);
+    let mut rest = trimmed;
+    let mut index = 0usize;
+    while let Some(start) = rest.find("${") {
+        substituted.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            return false;
+        };
+        let inner = after[..end].trim();
+        let valid_token = if let Some(name) = inner.strip_prefix("env:") {
+            !name.trim().is_empty()
+        } else if allow_bare_var {
+            let var_name = inner
+                .split_once(":-")
+                .map_or(inner, |(name, _)| name)
+                .trim();
+            !var_name.is_empty() && crate::is_valid_env_var_name(var_name)
+        } else {
+            false
+        };
+        if !valid_token {
+            return false;
+        }
+        let suffix = &after[end + 1..];
+        if index == 0 && substituted.is_empty() {
+            substituted.push_str("https://placeholder.invalid");
+        } else if is_url_port_placeholder_position(&substituted, suffix) {
+            substituted.push_str("8080");
+        } else {
+            substituted.push_str("placeholder");
+        }
+        index += 1;
+        rest = suffix;
+    }
+    substituted.push_str(rest);
+    url::Url::parse(&substituted)
+        .is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host())
+}
+
+/// Validates stdio command, arguments, and secret-free environment variable list.
 fn validate_stdio_transport(
     command: &str,
     args: &[String],
-    cwd: Option<&str>,
     env: &[ProviderEnvVarEntry],
 ) -> Result<(), ExternalMcpConfigError> {
     let trimmed_cmd = command.trim();
@@ -370,13 +427,6 @@ fn validate_stdio_transport(
             "External MCP server argument contains NUL byte or exceeds max length",
         ));
     }
-    if let Some(dir) = cwd
-        && (dir.len() > 4096 || dir.contains('\0') || dir.contains('\n') || dir.contains('\r'))
-    {
-        return Err(ExternalMcpConfigError::new(
-            "External MCP server cwd contains invalid control characters",
-        ));
-    }
     validate_provider_env_entries(env, MAX_EXTERNAL_MCP_ENV_VARS, "External MCP server")
         .map_err(ExternalMcpConfigError::new)
 }
@@ -387,18 +437,7 @@ fn validate_remote_transport(
     headers: &[ExternalMcpHeaderEntry],
     auth: &ExternalMcpAuthConfig,
 ) -> Result<(), ExternalMcpConfigError> {
-    let trimmed = url.trim();
-    let parsed_url = url::Url::parse(trimmed).ok();
-    let valid_remote_url = parsed_url
-        .as_ref()
-        .is_some_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host());
-    if trimmed.is_empty()
-        || trimmed.len() > MAX_EXTERNAL_MCP_URL_LEN
-        || trimmed.contains('\0')
-        || trimmed.contains('\n')
-        || trimmed.contains('\r')
-        || !valid_remote_url
-    {
+    if !is_valid_remote_mcp_url_template(url, false) {
         return Err(ExternalMcpConfigError::new(
             "Remote external MCP URL must be a valid http:// or https:// URL",
         ));

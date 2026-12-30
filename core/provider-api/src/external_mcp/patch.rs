@@ -6,9 +6,49 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{ProviderEnvVarPatch, SecretFieldPatch};
+use crate::{ProviderEnvVarPatch, SecretFieldPatch, SessionMcpPolicy};
 
 use super::{ExternalMcpServerConfig, default_true};
+
+/// One in-memory hydrated environment entry for a stdio external MCP server, carrying a
+/// structured `sensitive` flag so adapters avoid error-prone substring matching on secret values.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HydratedMcpEnvEntry {
+    pub name: String,
+    pub value: String,
+    pub sensitive: bool,
+}
+
+impl HydratedMcpEnvEntry {
+    /// Constructs a non-sensitive hydrated environment entry.
+    pub fn plain(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            sensitive: false,
+        }
+    }
+
+    /// Constructs a sensitive hydrated environment entry that must stay redacted/env-forwarded.
+    pub fn secret(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+            sensitive: true,
+        }
+    }
+}
+
+impl fmt::Debug for HydratedMcpEnvEntry {
+    /// Redacts environment values in debug formatting so hydrated secrets never enter logs.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HydratedMcpEnvEntry")
+            .field("name", &self.name)
+            .field("sensitive", &self.sensitive)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
+}
 
 /// Patch payload describing one HTTP header entry during external MCP server creation or update.
 /// Shares the exact optional `value` / `secret` credential patch shape with `ProviderEnvVarPatch`.
@@ -76,8 +116,6 @@ pub enum ExternalMcpTransportInput {
         command: String,
         #[serde(default)]
         args: Vec<String>,
-        #[serde(default)]
-        cwd: Option<String>,
         #[serde(default)]
         env: Vec<ProviderEnvVarPatch>,
     },
@@ -156,8 +194,7 @@ pub enum HydratedExternalMcpTransport {
     Stdio {
         command: String,
         args: Vec<String>,
-        cwd: Option<String>,
-        env: Vec<(String, String)>,
+        env: Vec<HydratedMcpEnvEntry>,
     },
     StreamableHttp(HydratedExternalMcpRemoteTransport),
     Sse(HydratedExternalMcpRemoteTransport),
@@ -167,17 +204,11 @@ impl fmt::Debug for HydratedExternalMcpTransport {
     /// Formats transport metadata while redacting all env values, header values, and bearer tokens.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Stdio {
-                command,
-                args,
-                cwd,
-                env,
-            } => {
-                let env_keys: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+            Self::Stdio { command, args, env } => {
+                let env_keys: Vec<&str> = env.iter().map(|entry| entry.name.as_str()).collect();
                 f.debug_struct("Stdio")
                     .field("command", command)
                     .field("args_len", &args.len())
-                    .field("cwd", cwd)
                     .field("env_keys", &env_keys)
                     .finish()
             }
@@ -247,25 +278,21 @@ pub fn compute_external_mcp_fingerprint(servers: &[ResolvedExternalMcpServer]) -
         feed(&mut hasher, b"id:", &server.id);
         feed(&mut hasher, b"name:", &server.name);
         match &server.transport {
-            HydratedExternalMcpTransport::Stdio {
-                command,
-                args,
-                cwd,
-                env,
-            } => {
+            HydratedExternalMcpTransport::Stdio { command, args, env } => {
                 hasher.update(b"stdio");
                 feed(&mut hasher, b"cmd:", command);
                 for arg in args {
                     feed(&mut hasher, b"arg:", arg);
                 }
-                if let Some(dir) = cwd {
-                    feed(&mut hasher, b"cwd:", dir);
-                }
-                let mut sorted_env = env.clone();
-                sorted_env.sort();
-                for (k, v) in sorted_env {
-                    feed(&mut hasher, b"ek:", &k);
-                    feed(&mut hasher, b"ev:", &v);
+                let mut sorted_env: Vec<(&str, &str, bool)> = env
+                    .iter()
+                    .map(|entry| (entry.name.as_str(), entry.value.as_str(), entry.sensitive))
+                    .collect();
+                sorted_env.sort_unstable();
+                for (k, v, sensitive) in sorted_env {
+                    feed(&mut hasher, b"ek:", k);
+                    feed(&mut hasher, b"ev:", v);
+                    hasher.update([u8::from(sensitive)]);
                 }
             }
             HydratedExternalMcpTransport::StreamableHttp(remote) => {
@@ -277,6 +304,36 @@ pub fn compute_external_mcp_fingerprint(servers: &[ResolvedExternalMcpServer]) -
                 feed_remote_transport_hash(&mut hasher, remote, feed);
             }
         }
+    }
+    crate::util::format_hex_lower(&hasher.finalize())
+}
+
+/// Computes a deterministic SHA-256 hex key covering both enabled hydrated external MCP servers
+/// and sorted deduplicated `disabled_workspace_mcp_names` for pooled server isolation.
+pub fn compute_session_mcp_policy_hash(policy: &SessionMcpPolicy) -> String {
+    let ext_fp: std::borrow::Cow<'_, str> = if !policy.external_mcp_fingerprint.is_empty() {
+        std::borrow::Cow::Borrowed(policy.external_mcp_fingerprint.as_str())
+    } else if !policy.external_mcp_servers.is_empty() {
+        std::borrow::Cow::Owned(compute_external_mcp_fingerprint(
+            &policy.external_mcp_servers,
+        ))
+    } else {
+        std::borrow::Cow::Borrowed("")
+    };
+    if ext_fp.is_empty() && policy.disabled_workspace_mcp_names.is_empty() {
+        return String::new();
+    }
+    let mut disabled = policy.disabled_workspace_mcp_names.clone();
+    disabled.sort();
+    disabled.dedup();
+    let mut hasher = Sha256::new();
+    hasher.update(b"ext:");
+    hasher.update((ext_fp.len() as u64).to_le_bytes());
+    hasher.update(ext_fp.as_bytes());
+    for name in disabled {
+        hasher.update(b"dis:");
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
     }
     crate::util::format_hex_lower(&hasher.finalize())
 }

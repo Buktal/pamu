@@ -12,7 +12,6 @@ fn validates_stdio_and_remote_configs_and_collects_secret_refs() {
         transport: ExternalMcpTransportConfig::Stdio {
             command: "npx".into(),
             args: vec!["-y".into(), "@modelcontextprotocol/server-github".into()],
-            cwd: None,
             env: vec![
                 ProviderEnvVarEntry {
                     name: "GITHUB_TOKEN".into(),
@@ -73,7 +72,6 @@ fn rejects_plaintext_values_in_sensitive_fields_and_invalid_urls() {
         transport: ExternalMcpTransportConfig::Stdio {
             command: "node".into(),
             args: vec![],
-            cwd: None,
             env: vec![ProviderEnvVarEntry {
                 name: "API_KEY".into(),
                 sensitive: true,
@@ -193,4 +191,96 @@ fn external_mcp_id_validation_matches_regex_contract() {
     assert!(!is_valid_external_mcp_id("_leading_underscore"));
     assert!(!is_valid_external_mcp_id("bad.dot"));
     assert!(!is_valid_external_mcp_id(&"a".repeat(65)));
+}
+
+/// Verifies `compute_session_mcp_policy_hash` changes when disabled names or servers change.
+#[test]
+fn session_mcp_policy_hash_reflects_disabled_names_and_servers() {
+    use crate::SessionMcpPolicy;
+
+    let base = SessionMcpPolicy::default();
+    let base_hash = compute_session_mcp_policy_hash(&base);
+    let with_disabled = SessionMcpPolicy {
+        disabled_workspace_mcp_names: vec!["local-a".into()],
+        ..SessionMcpPolicy::default()
+    };
+    let with_disabled_hash = compute_session_mcp_policy_hash(&with_disabled);
+    assert_ne!(base_hash, with_disabled_hash);
+
+    let with_server = SessionMcpPolicy {
+        external_mcp_servers: vec![ResolvedExternalMcpServer {
+            id: "u1".into(),
+            name: "srv".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: "node".into(),
+                args: vec![],
+                env: vec![],
+            },
+            secret_values: vec![],
+        }],
+        ..SessionMcpPolicy::default()
+    };
+    assert_ne!(base_hash, compute_session_mcp_policy_hash(&with_server));
+    assert_ne!(
+        with_disabled_hash,
+        compute_session_mcp_policy_hash(&with_server)
+    );
+}
+
+/// Verifies `is_valid_remote_mcp_url_template` handles `${env:VAR}`, optional `${VAR}`, and invalid schemes/chars.
+#[test]
+fn remote_mcp_url_template_validation_enforces_scheme_and_var_syntax() {
+    assert!(is_valid_remote_mcp_url_template(
+        "https://mcp.example.com/${env:MCP_PATH}",
+        false
+    ));
+    assert!(is_valid_remote_mcp_url_template(
+        "https://${env:MCP_HOST}/mcp",
+        false
+    ));
+    assert!(!is_valid_remote_mcp_url_template(
+        "https://mcp.example.com/${MCP_PATH}",
+        false
+    ));
+    assert!(is_valid_remote_mcp_url_template(
+        "https://mcp.example.com/${MCP_PATH}",
+        true
+    ));
+    assert!(!is_valid_remote_mcp_url_template(
+        "ftp://mcp.example.com/mcp",
+        true
+    ));
+    assert!(!is_valid_remote_mcp_url_template(
+        "https://mcp.example.com/mcp with space",
+        true
+    ));
+    assert!(!is_valid_remote_mcp_url_template(
+        "https://mcp.example.com/mcp\nX-Inject: 1",
+        true
+    ));
+    assert!(is_valid_remote_mcp_url_template(
+        "http://localhost:${env:MCP_PORT}/mcp",
+        false
+    ));
+    assert!(is_valid_remote_mcp_url_template(
+        "https://${env:HOST}:${env:PORT}/mcp",
+        false
+    ));
+    assert!(is_valid_remote_mcp_url_template(
+        "https://[::1]:${env:PORT}/mcp",
+        false
+    ));
+    assert!(is_valid_remote_mcp_url_template(
+        "https://user:${env:PASS}@example.com/mcp",
+        false
+    ));
+    assert!(!is_valid_remote_mcp_url_template(
+        "http://localhost:${:-default}/mcp",
+        true
+    ));
+    assert!(!is_valid_remote_mcp_url_template(
+        "http://localhost:${env:PORT}:extra/mcp",
+        false
+    ));
 }

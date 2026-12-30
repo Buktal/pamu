@@ -165,6 +165,16 @@ pub trait ProviderAdapter: Send + Sync {
     fn overrides_native_mcp_by_name(&self) -> bool {
         false
     }
+
+    /// Returns an adapter-owned isolated profile/config directory for native extension discovery, if any.
+    fn native_config_dir(&self, _launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+        None
+    }
+
+    /// Releases any adapter-owned idle background processes or pools during runtime shutdown.
+    fn shutdown(&self) -> ProviderFuture<()> {
+        Box::pin(async {})
+    }
 }
 
 /// Ownership semantics of a thread workspace path after settings normalization.
@@ -422,6 +432,9 @@ pub enum ProviderAuthStatus {
     Unauthenticated {
         detail: Option<String>,
     },
+    NotRequired {
+        label: Option<String>,
+    },
     Unknown {
         detail: Option<String>,
     },
@@ -436,12 +449,33 @@ pub enum ProviderDiagnosticSeverity {
     Error,
 }
 
+/// Strongly typed machine code identifying a structured provider readiness diagnostic item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderDiagnosticCode {
+    ClaudeNodeReady,
+    ClaudeNodeMissing,
+    ClaudeNodeTooOld,
+    ClaudeNodeError,
+    ClaudeBridgeReady,
+    ClaudeBridgeMissing,
+    ClaudeBridgeUnreadable,
+    ClaudeCliReady,
+    ClaudeCliMissing,
+    ClaudeCliError,
+    #[serde(rename = "opencode_v1_unsupported")]
+    OpenCodeV1Unsupported,
+    PiInvalidLaunchArgs,
+    CodexShadowHome,
+    CodexShadowLink,
+}
+
 /// Structured readiness diagnostic emitted by provider probes (e.g. Claude Node/Bridge/CLI checks,
-/// OpenCode 1.x upgrade guidance, Pi launchArgs validation, or Antigravity profile warnings).
+/// OpenCode 1.x upgrade guidance, Pi launchArgs validation, or Codex shadow-home warnings).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDiagnosticItem {
-    pub code: String,
+    pub code: ProviderDiagnosticCode,
     pub severity: ProviderDiagnosticSeverity,
     pub summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -449,7 +449,16 @@ fn redact_known_key_tokens(input: &str) -> String {
 
     for matched in KNOWN_SECRET_TOKEN_RE.find_iter(input) {
         let start = matched.start();
-        if start > 0 && is_secret_token_byte(bytes[start - 1]) {
+        let candidate = &input[start..matched.end()];
+        let preceded_by_delim_before_strong_prefix = start > 0
+            && matches!(bytes[start - 1], b'_' | b'-')
+            && (candidate.starts_with("sk-ant-")
+                || candidate.starts_with("sk-proj-")
+                || candidate.starts_with("github_pat_"));
+        if start > 0
+            && is_secret_token_byte(bytes[start - 1])
+            && !preceded_by_delim_before_strong_prefix
+        {
             continue;
         }
         let mut end = matched.end();
