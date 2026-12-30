@@ -287,3 +287,112 @@ fn show_issue_with_data_dir(
             }
         });
 }
+
+/// Presents a non-destructive native exit confirmation dialog when the WebView cannot confirm in time.
+pub(in crate::lifecycle) fn show_native_exit_confirmation(
+    app: &AppHandle,
+    active_turns: usize,
+    pending_interactions: usize,
+    other_background_jobs: usize,
+) {
+    let english = resolve_native_english(app, None);
+    let (title, body, quit_label, stay_label) = if english {
+        let detail = if other_background_jobs > 0 {
+            format!(
+                "{active_turns} active task(s), {pending_interactions} pending request(s), {other_background_jobs} background task(s)"
+            )
+        } else {
+            format!("{active_turns} active task(s), {pending_interactions} pending request(s)")
+        };
+        (
+            "Quit Pamu?",
+            format!("Active work is still running ({detail}). Quit anyway?"),
+            "Quit Anyway",
+            "Stay",
+        )
+    } else {
+        let detail = if other_background_jobs > 0 {
+            format!(
+                "{active_turns} 个运行中的任务，{pending_interactions} 个待处理请求，{other_background_jobs} 个后台任务"
+            )
+        } else {
+            format!("{active_turns} 个运行中的任务，{pending_interactions} 个待处理请求")
+        };
+        (
+            "确定退出 Pamu？",
+            format!("仍有任务正在进行中（{detail}）。仍要退出吗？"),
+            "仍要退出",
+            "留在此处",
+        )
+    };
+    let host = app.clone();
+    app.dialog()
+        .message(body)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            quit_label.into(),
+            stay_label.into(),
+        ))
+        .show(move |quit_anyway| {
+            if quit_anyway {
+                exit::execute_shutdown(host);
+            } else {
+                host.state::<DesktopHost>().exit.cancel_prompt();
+            }
+        });
+}
+
+/// Presents a non-destructive bilingual prompt when the main WebView has not completed startup handshake.
+#[cfg(not(debug_assertions))]
+pub(in crate::lifecycle) fn show_ui_ready_timeout_dialog(
+    app: &AppHandle,
+    page_load_finished: bool,
+) {
+    let english = resolve_native_english(app, None);
+    let (title, body, reload_label, wait_label) = if english {
+        (
+            "Pamu Is Taking Longer to Load",
+            if page_load_finished {
+                "The page finished loading, but the interface has not reported ready yet. Would you like to reload the window or keep waiting?"
+            } else {
+                "The interface is still loading. Would you like to reload the window or keep waiting?"
+            },
+            "Reload Window",
+            "Keep Waiting",
+        )
+    } else {
+        (
+            "Pamu 启动加载较慢",
+            if page_load_finished {
+                "页面已加载完成，但界面尚未完成就绪确认。要重新加载窗口还是继续等待？"
+            } else {
+                "界面仍在加载中。要重新加载窗口还是继续等待？"
+            },
+            "重新加载",
+            "继续等待",
+        )
+    };
+    let host = app.clone();
+    app.dialog()
+        .message(body)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            reload_label.into(),
+            wait_label.into(),
+        ))
+        .show(move |reload| {
+            if reload {
+                if let Some(webview) = host.get_webview_window(MAIN_WINDOW) {
+                    host.state::<DesktopHost>()
+                        .startup
+                        .set_page_load_finished(false);
+                    let _ = webview.reload();
+                }
+                crate::lifecycle::startup::arm_ui_ready_timeout(&host);
+            } else {
+                diagnostics::info(stage::UI, "首屏就绪等待超时后用户选择继续等待");
+            }
+        });
+}

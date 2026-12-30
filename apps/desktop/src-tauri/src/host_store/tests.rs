@@ -420,18 +420,18 @@ mod settings_tests {
         assert_eq!(store.current().version, CURRENT_SETTINGS_VERSION);
         assert_eq!(store.current().terminal_shell, None);
         assert!(store.current().auto_check_updates);
-        assert!(!store.current().auto_download_and_install_updates);
+        assert!(!store.current().auto_download_updates);
         assert!(!store.current().auto_archive_enabled);
         assert_eq!(store.current().auto_archive_after_days, 30);
         assert!(path.exists());
     }
 
-    /// Quarantines current v1 settings missing required non-nullable fields while preserving original bytes.
+    /// Tolerantly fills missing fields from defaults while preserving valid user preferences.
     #[test]
-    fn quarantines_current_settings_with_missing_required_fields() {
+    fn fills_missing_fields_from_defaults_without_quarantining() {
         for field in [
             "autoCheckUpdates",
-            "autoDownloadAndInstallUpdates",
+            "autoDownloadUpdates",
             "autoArchiveEnabled",
             "autoArchiveAfterDays",
             "previousWorktreesDirectories",
@@ -448,27 +448,13 @@ mod settings_tests {
             let path = dir.path().join(SETTINGS_FILE_NAME);
             let mut raw_value = serde_json::to_value(DesktopSettings::default()).unwrap();
             raw_value.as_object_mut().unwrap().remove(field);
-            let original = serde_json::to_vec(&raw_value).unwrap();
-            fs::write(&path, &original).unwrap();
+            raw_value["theme"] = serde_json::json!("dark");
+            fs::write(&path, serde_json::to_vec(&raw_value).unwrap()).unwrap();
 
             let store = SettingsStore::load(dir.path()).unwrap();
-            assert_eq!(store.current(), DesktopSettings::default());
-            assert!(
-                !path.exists(),
-                "missing required field {field} must be quarantined"
-            );
-            let quarantined = fs::read_dir(dir.path())
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .find(|entry| {
-                    entry
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .starts_with(CORRUPT_PREFIX)
-                })
-                .unwrap();
-            assert_eq!(fs::read(quarantined).unwrap(), original);
+            assert_eq!(store.current().theme, ThemePreference::Dark);
+            assert!(store.recovery_notice().is_none());
+            assert!(path.exists());
         }
     }
 
@@ -480,7 +466,7 @@ mod settings_tests {
         assert!(!store.current().auto_archive_enabled);
         assert_eq!(store.current().auto_archive_after_days, 30);
 
-        for days in [3_u16, 7, 14, 30] {
+        for days in [1_u16, 3, 7, 14, 30, 60, 90, 365] {
             let updated = store
                 .update(|s| {
                     s.auto_archive_enabled = false;
@@ -491,13 +477,13 @@ mod settings_tests {
             assert!(!updated.auto_archive_enabled);
         }
 
-        for invalid in [0_u16, 1, 5, 31, 90] {
+        for invalid in [0_u16, 366, 1000] {
             let err = store
                 .update(|s| s.auto_archive_after_days = invalid)
                 .unwrap_err();
             assert_eq!(err, SettingsError::InvalidSettings);
         }
-        assert_eq!(store.current().auto_archive_after_days, 30);
+        assert_eq!(store.current().auto_archive_after_days, 365);
     }
 
     /// Verifies `terminalShell` persistence and validation bounds (exact 1,024 ok; 1,025 / NUL / newline / blank rejected).
@@ -728,6 +714,8 @@ mod settings_tests {
                     mode: OutboundProxyMode::Custom,
                     custom_url: Some("http://127.0.0.1:7890".into()),
                     no_proxy: Some("localhost,127.0.0.1".into()),
+                    username: None,
+                    password_secret_ref: None,
                 };
                 settings.disabled_user_skills = (0..MAX_DISABLED_USER_SKILLS)
                     .map(|i| format!("skill-{i}"))
@@ -743,7 +731,7 @@ mod settings_tests {
         let reloaded = SettingsStore::load(dir.path()).unwrap();
         assert_eq!(reloaded.current(), saved);
 
-        // Zoom out of range (below 80 or above 150) is rejected.
+        // Zoom out of range (below 50 or above 250) is rejected.
         for bad_zoom in [MIN_UI_ZOOM_PERCENT - 1, MAX_UI_ZOOM_PERCENT + 1] {
             let err = store
                 .update(|settings| settings.ui_zoom_percent = bad_zoom)
@@ -751,7 +739,7 @@ mod settings_tests {
             assert_eq!(err, SettingsError::InvalidSettings);
         }
 
-        // UI and code font sizes persist independently within 12–20px and reject out-of-range values.
+        // UI and code font sizes persist independently within 10–36px and reject out-of-range values.
         let sized = store
             .update(|settings| {
                 settings.ui_font_size = MIN_UI_FONT_SIZE;
@@ -786,6 +774,8 @@ mod settings_tests {
                         mode: OutboundProxyMode::Custom,
                         custom_url: bad_url,
                         no_proxy: None,
+                        username: None,
+                        password_secret_ref: None,
                     };
                 })
                 .unwrap_err();
@@ -1421,7 +1411,6 @@ mod external_mcp_store_tests {
                     transport: ExternalMcpTransportInput::Stdio {
                         command: "node".into(),
                         args: vec!["server.js".into()],
-                        cwd: None,
                         env: vec![],
                     },
                 },
@@ -1587,7 +1576,6 @@ mod external_mcp_store_tests {
                 transport: Some(ExternalMcpTransportInput::Stdio {
                     command: "npx".into(),
                     args: vec!["-y".into(), "demo-mcp".into()],
-                    cwd: None,
                     env: vec![ProviderEnvVarPatch {
                         name: "MCP_TOKEN".into(),
                         sensitive: true,
@@ -1688,7 +1676,6 @@ mod external_mcp_store_tests {
                 transport: ExternalMcpTransportInput::Stdio {
                     command: "npx".into(),
                     args: vec!["demo-mcp".into()],
-                    cwd: None,
                     env: vec![ProviderEnvVarPatch {
                         name: "MCP_ENV_SECRET".into(),
                         sensitive: true,
@@ -1767,7 +1754,6 @@ mod external_mcp_store_tests {
             transport: ExternalMcpTransportInput::Stdio {
                 command: "npx".into(),
                 args: vec!["-y".into(), "@mcp/demo".into()],
-                cwd: None,
                 env: vec![
                     ProviderEnvVarPatch {
                         name: "ENV_REF".into(),
@@ -2109,5 +2095,267 @@ mod external_mcp_store_tests {
         assert!(effects.refresh_codex_auth_watcher);
         assert_eq!(effects.catalog_invalidations, vec![None]);
         assert_eq!(effects.changed_external_mcp_ids, vec!["docs".to_string()]);
+    }
+
+    /// Verifies tolerant startup recovery repairs broken keys/entries, clamps numeric bounds,
+    /// backs up the original file, and records a `SettingsRecoveryNotice` while keeping
+    /// `version > CURRENT` fail-closed and runtime `try_update` strict.
+    #[test]
+    fn tolerant_loader_repairs_partial_settings_and_preserves_higher_version_fail_closed() {
+        use super::super::settings::{
+            DesktopSettings, MAX_AUTO_ARCHIVE_AFTER_DAYS, MAX_UI_ZOOM_PERCENT, MIN_UI_FONT_SIZE,
+            PendingSettings, SETTINGS_FILE_NAME, SettingsError, SettingsRecoveryKind,
+            ThemePreference,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        let mut raw = serde_json::to_value(DesktopSettings::default()).unwrap();
+        raw["theme"] = serde_json::json!("dark");
+        raw["uiZoomPercent"] = serde_json::json!(999);
+        raw["uiFontSize"] = serde_json::json!(4);
+        raw["autoArchiveAfterDays"] = serde_json::json!(500);
+        raw["providerInstances"]["broken"] = serde_json::json!({ "id": "wrong-id" });
+        raw["externalMcpServers"]["bad"] = serde_json::json!("not-an-object");
+        let original = serde_json::to_vec_pretty(&raw).unwrap();
+        fs::write(&path, &original).unwrap();
+
+        let pending = PendingSettings::inspect(dir.path()).unwrap();
+        let (store, commit) = pending.into_uncommitted_store();
+        commit.commit().unwrap();
+
+        let loaded = store.current();
+        assert_eq!(loaded.theme, ThemePreference::Dark);
+        assert_eq!(loaded.ui_zoom_percent, MAX_UI_ZOOM_PERCENT);
+        assert_eq!(loaded.ui_font_size, MIN_UI_FONT_SIZE);
+        assert_eq!(loaded.auto_archive_after_days, MAX_AUTO_ARCHIVE_AFTER_DAYS);
+        assert!(loaded.provider_instances.contains_key("claude"));
+        assert!(!loaded.provider_instances.contains_key("broken"));
+        assert!(!loaded.external_mcp_servers.contains_key("bad"));
+
+        let notice = store.recovery_notice().expect("must emit recovery notice");
+        assert_eq!(notice.kind, SettingsRecoveryKind::RepairedPartial);
+        let backup_name = notice.backup_file.expect("backup file created");
+        assert_eq!(fs::read(dir.path().join(backup_name)).unwrap(), original);
+        assert!(notice.dropped_keys.contains(&"uiZoomPercent".to_string()));
+        assert!(
+            notice
+                .dropped_entries
+                .contains(&"providerInstances.broken".to_string())
+        );
+
+        // Runtime writes remain strictly validated.
+        assert_eq!(
+            store.update(|s| s.ui_zoom_percent = 999).unwrap_err(),
+            SettingsError::InvalidSettings
+        );
+    }
+
+    /// Verifies outbound proxy password persists in `secrets.enc` (never plaintext in `settings.json`),
+    /// hydrates on demand, and is wiped during `reset_credentials_vault`.
+    #[test]
+    fn proxy_credentials_store_in_vault_and_clear_on_vault_reset() {
+        use pamu_agent_runtime::host_contracts::{
+            DesktopSettingsPatch, OutboundProxyMode, OutboundProxySettingsPatch,
+        };
+
+        use super::super::data_reset::reset_credentials_vault;
+        use super::super::settings::{SETTINGS_FILE_NAME, SettingsStore};
+        use super::super::settings_patch::{
+            commit_desktop_settings_patch_with_proxy, hydrate_outbound_proxy_credentials,
+        };
+        use super::secrets_tests::InMemoryMasterKeyProvider;
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            Arc::new(InMemoryMasterKeyProvider::default()),
+        );
+        let mut seen_creds = None;
+        commit_desktop_settings_patch_with_proxy(
+            &settings,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some("127.0.0.1:7890".into()),
+                    no_proxy: None,
+                    username: Some("corp-user".into()),
+                    password: Some(Some("top-secret-pass".into())),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+            |_, creds| {
+                seen_creds = creds;
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        let disk_json = fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+        assert!(!disk_json.contains("top-secret-pass"));
+        assert!(
+            settings
+                .current()
+                .outbound_proxy
+                .password_secret_ref
+                .is_some()
+        );
+        let hydrated =
+            hydrate_outbound_proxy_credentials(&settings.current().outbound_proxy, &secrets)
+                .unwrap()
+                .expect("credentials must hydrate");
+        assert_eq!(hydrated.username, "corp-user");
+        assert_eq!(hydrated.password, "top-secret-pass");
+        assert_eq!(seen_creds, Some(hydrated));
+
+        let reset = reset_credentials_vault(&settings, &secrets).unwrap();
+        assert_eq!(reset.result.cleared_secret_refs, 1);
+        assert!(
+            settings
+                .current()
+                .outbound_proxy
+                .password_secret_ref
+                .is_none()
+        );
+        assert!(
+            pamu_platform::http::current_outbound_proxy_with_credentials()
+                .1
+                .is_none()
+        );
+    }
+
+    /// Verifies recovery drops an entry with duplicate intra-entry `secretRef`, clamps persisted
+    /// `full_access` global provider seeds to `Ask`, and switches off `Custom` proxy without touching
+    /// the OS keyring or decrypting `secrets.enc`.
+    #[test]
+    fn settings_recovery_drops_intra_entry_duplicate_secret_ref_and_clamps_full_access_seed() {
+        use pamu_agent_runtime::host_contracts::{
+            DesktopSettingsPatch, OutboundProxyMode, OutboundProxySettingsPatch,
+            ProviderDefaultsPatch,
+        };
+        use pamu_provider_api::PermissionMode;
+
+        use super::super::secrets::{MasterKeyProvider, SecretStoreError};
+        use super::super::settings::{SETTINGS_FILE_NAME, SettingsStore};
+        use super::super::settings_patch::{
+            commit_desktop_settings_patch_with_proxy, hydrate_outbound_proxy_credentials,
+        };
+
+        /// Failing key provider proving off-`Custom` proxy switches and hydration skip the keyring.
+        struct FailingMasterKeyProvider;
+
+        impl MasterKeyProvider for FailingMasterKeyProvider {
+            fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+                Err(SecretStoreError::KeyringUnavailable)
+            }
+            fn store_key(&self, _key: &[u8; 32]) -> Result<(), SecretStoreError> {
+                Err(SecretStoreError::KeyringUnavailable)
+            }
+            fn delete_key(&self) -> Result<(), SecretStoreError> {
+                Err(SecretStoreError::KeyringUnavailable)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let bad_json = serde_json::json!({
+            "version": 1,
+            "outboundProxy": {
+                "mode": "custom",
+                "customUrl": "http://proxy.local:8080",
+                "passwordSecretRef": "sec_proxy_1"
+            },
+            "providerInstances": {
+                "claude": {
+                    "id": "claude",
+                    "providerKind": "claude",
+                    "displayName": "Claude",
+                    "enabled": true,
+                    "builtinDefault": true,
+                    "lastPermissionMode": "full_access",
+                    "environment": [],
+                    "config": { "providerKind": "claude", "binaryPath": null, "homePath": null, "customModels": [] }
+                },
+                "claude-dup": {
+                    "id": "claude-dup",
+                    "providerKind": "claude",
+                    "displayName": "Dup Claude",
+                    "enabled": true,
+                    "builtinDefault": false,
+                    "environment": [
+                        { "name": "API_A", "value": null, "sensitive": true, "secretRef": "sec_dup_1" },
+                        { "name": "API_B", "value": null, "sensitive": true, "secretRef": "sec_dup_1" }
+                    ],
+                    "config": { "providerKind": "claude", "binaryPath": null, "homePath": null, "customModels": [] }
+                }
+            }
+        });
+        fs::write(
+            dir.path().join(SETTINGS_FILE_NAME),
+            serde_json::to_string_pretty(&bad_json).unwrap(),
+        )
+        .unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        assert!(settings.recovery_notice().is_some());
+        assert_eq!(
+            settings
+                .current()
+                .provider_instances
+                .get("claude")
+                .expect("claude instance must exist")
+                .last_permission_mode,
+            Some(PermissionMode::Ask),
+            "persisted full_access global provider seed must be clamped to Ask on load"
+        );
+        assert!(
+            !settings
+                .current()
+                .provider_instances
+                .contains_key("claude-dup")
+        );
+
+        let secrets =
+            InstanceSecretStore::with_key_provider(dir.path(), Arc::new(FailingMasterKeyProvider));
+        // Switching proxy off Custom succeeds without decrypting secrets.enc even with a stored ref.
+        let mut applied_creds = None;
+        let saved = commit_desktop_settings_patch_with_proxy(
+            &settings,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::Direct,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: Some("proxy-user".into()),
+                    password: None,
+                }),
+                provider_defaults: Some(ProviderDefaultsPatch {
+                    instance_id: "claude".into(),
+                    last_permission_mode: Some(Some(PermissionMode::FullAccess)),
+                    last_model_id: None,
+                    last_reasoning_effort: None,
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+            |_, creds| {
+                applied_creds = creds;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.updated.outbound_proxy.mode, OutboundProxyMode::Direct);
+        assert!(applied_creds.is_none());
+        assert!(
+            hydrate_outbound_proxy_credentials(&saved.updated.outbound_proxy, &secrets)
+                .unwrap()
+                .is_none()
+        );
+        let claude = saved
+            .updated
+            .provider_instances
+            .get("claude")
+            .expect("claude instance must exist");
+        assert_eq!(claude.last_permission_mode, Some(PermissionMode::Ask));
     }
 }

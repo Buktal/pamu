@@ -19,7 +19,10 @@ use pamu_agent_runtime::{
         DesktopUpdateStatus as Status, UpdaterMessageCode,
     },
 };
-use pamu_platform::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
+use pamu_platform::http::{
+    OutboundProxyConfig, OutboundProxyCredentials, OutboundProxyMode,
+    current_outbound_proxy_with_credentials,
+};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
 use tauri_specta::Event;
@@ -130,7 +133,8 @@ impl UpdateManager {
         self.inner.lock().expect("lock poisoned").state.clone()
     }
 
-    /// Spawns a tracked background download/install pass when auto-check and auto-download are both enabled.
+    /// Spawns a tracked background download pass when auto-check and auto-download are both enabled.
+    /// Never triggers unattended installation or restarts; stops at `Status::Downloaded`.
     pub fn maybe_trigger_auto_download(&self) {
         let state = self.get_state();
         let (check_enabled, download_enabled) = self.auto_update_flags();
@@ -148,40 +152,22 @@ impl UpdateManager {
             .state::<DesktopHost>()
             .exit
             .track_background_task(async move {
-                match followup {
-                    super::policy::AutoUpdateFollowup::DownloadThenInstall => {
-                        let downloaded = mgr.download_update().await;
-                        if downloaded.status == Status::Downloaded && mgr.auto_download_enabled() {
-                            let _ = mgr.install_update_and_restart(false).await;
-                        }
-                    }
-                    super::policy::AutoUpdateFollowup::InstallIfIdle => {
-                        let _ = mgr.install_update_and_restart(false).await;
-                    }
-                    super::policy::AutoUpdateFollowup::None => {}
+                if followup == super::policy::AutoUpdateFollowup::DownloadOnly {
+                    let _ = mgr.download_update().await;
                 }
             });
     }
 
-    /// Reads current auto-check and auto-download/install flags from host settings.
+    /// Reads current auto-check and auto-download flags from host settings.
     fn auto_update_flags(&self) -> (bool, bool) {
         self.app
             .try_state::<DesktopHost>()
             .and_then(|host| {
                 let services = host.services()?;
                 let current = services.settings.current();
-                Some((
-                    current.auto_check_updates,
-                    current.auto_download_and_install_updates,
-                ))
+                Some((current.auto_check_updates, current.auto_download_updates))
             })
             .unwrap_or((false, false))
-    }
-
-    /// Returns whether automatic download and install is active under auto-check.
-    fn auto_download_enabled(&self) -> bool {
-        let (check_enabled, download_enabled) = self.auto_update_flags();
-        check_enabled && download_enabled
     }
 
     /// Runs a serialized HTTPS update manifest check via `tauri-plugin-updater`.
@@ -242,7 +228,7 @@ impl UpdateManager {
         let Some(mut update) = update else {
             return self.get_state();
         };
-        let current_proxy = current_outbound_proxy();
+        let current_proxy = current_outbound_proxy_with_credentials();
         if discovered_proxy.as_ref() != Some(&current_proxy) {
             match self.fetch_official_update(&endpoint).await {
                 Ok(Some((release, fresh_update, fresh_proxy))) => {
@@ -476,7 +462,7 @@ impl UpdateManager {
         Option<(
             DiscoveredRelease,
             Arc<tauri_plugin_updater::Update>,
-            OutboundProxyConfig,
+            (OutboundProxyConfig, Option<OutboundProxyCredentials>),
         )>,
         (UpdaterMessageCode, Option<String>),
     > {
@@ -496,8 +482,8 @@ impl UpdateManager {
                     .exit
                     .mark_ready_to_exit();
             });
-        let proxy_cfg = current_outbound_proxy();
-        let custom_proxy = build_updater_proxy(&proxy_cfg)
+        let (proxy_cfg, proxy_creds) = current_outbound_proxy_with_credentials();
+        let custom_proxy = build_updater_proxy(&proxy_cfg, proxy_creds.as_ref())
             .map_err(|e| (UpdaterMessageCode::CheckFailed, Some(e)))?;
         if matches!(
             proxy_cfg.mode,
@@ -541,7 +527,7 @@ impl UpdateManager {
                 .map(str::to_string),
             download_url: update.download_url.to_string(),
         };
-        Ok(Some((release, Arc::new(update), proxy_cfg)))
+        Ok(Some((release, Arc::new(update), (proxy_cfg, proxy_creds))))
     }
 
     async fn download_verified_bytes(
@@ -628,7 +614,13 @@ impl UpdateManager {
         if !host.exit.begin_shutdown() {
             return Err(UpdaterMessageCode::HostExiting);
         }
+        host.exit.reset_draft_flush_ack();
         let _ = ExitSettlingEvent(()).emit_to(&self.app, MAIN_WINDOW);
+        if host.startup.is_ready() {
+            host.exit
+                .wait_for_draft_flush(exit::DRAFT_FLUSH_ACK_BUDGET)
+                .await;
+        }
         exit::settle_host_resources_bounded(&self.app, EXIT_TOTAL_BUDGET).await;
         let _ = self.app.state::<DesktopHost>().exit.enter_update_install();
         Ok(())
@@ -641,8 +633,9 @@ impl UpdateManager {
         raw: Option<&str>,
         apply: impl FnOnce(&mut UpdaterData, UpdaterMessageCode, Option<String>, String),
     ) -> DesktopUpdateState {
-        let id = diagnostics::failure(stage::UPDATER, summary).to_string();
         let msg = raw.map(sanitize_updater_error).filter(|s| !s.is_empty());
+        let id =
+            diagnostics::failure_with_detail(stage::UPDATER, summary, msg.as_deref()).to_string();
         self.commit_state(|d| apply(d, code, msg, id))
     }
 

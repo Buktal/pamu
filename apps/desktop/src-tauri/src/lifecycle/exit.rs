@@ -12,10 +12,11 @@ use std::{
 use pamu_agent_runtime::{diagnostics, diagnostics::stage, model::RuntimeExitSummary};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
+    native_failure::show_native_exit_confirmation,
     startup::focus_main_window,
     window::{MAIN_WINDOW, persist_current_window_state},
 };
@@ -28,6 +29,12 @@ use crate::{
 pub const EXIT_TOTAL_BUDGET: Duration = Duration::from_secs(15);
 /// Bounded share of `EXIT_TOTAL_BUDGET` waiting for any in-flight cold restore/reset action before tearing down runtime.
 const EXIT_DATA_ACTION_WAIT: Duration = Duration::from_secs(4);
+/// Bounded time waiting for the frontend to flush pending drafts before runtime shutdown.
+pub(crate) const DRAFT_FLUSH_ACK_BUDGET: Duration = Duration::from_millis(500);
+/// Bounded time waiting for the frontend to acknowledge an emitted exit confirmation dialog.
+const EXIT_PROMPT_ACK_BUDGET: Duration = Duration::from_millis(800);
+/// Interval refreshing live exit-blocker counts while the exit confirmation dialog remains open.
+const EXIT_PROMPT_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 /// Hard failsafe watchdog deadline strictly after `EXIT_TOTAL_BUDGET` so graceful exit completes first.
 const EXIT_WATCHDOG_BUDGET: Duration = Duration::from_secs(17);
 #[cfg(windows)]
@@ -45,8 +52,42 @@ const PHASE_READY_TO_EXIT: u8 = 4;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExitRequestDecision {
     AlreadyShuttingDown,
+    AlreadyPrompting,
     ShutdownImmediately,
     Prompt(Box<RuntimeExitSummary>),
+    NativePrompt(Box<RuntimeExitSummary>),
+}
+
+/// Lost-wakeup-safe single-bit acknowledgement latch shared across draft flush and exit prompts.
+#[derive(Default)]
+struct AckLatch {
+    acked: AtomicBool,
+    notify: Notify,
+}
+
+impl AckLatch {
+    fn reset(&self) {
+        self.acked.store(false, Ordering::Release);
+    }
+
+    fn ack(&self) {
+        self.acked.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    async fn wait(&self, budget: Duration) -> bool {
+        if self.acked.load(Ordering::Acquire) {
+            return true;
+        }
+        let notified = self.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if self.acked.load(Ordering::Acquire) {
+            return true;
+        }
+        let _ = tokio::time::timeout(budget, notified).await;
+        self.acked.load(Ordering::Acquire)
+    }
 }
 
 /// Determines how closing the main window behaves per platform and fullscreen state.
@@ -87,6 +128,8 @@ pub fn classify_window_close(
 pub struct ExitCoordinator {
     phase: AtomicU8,
     host_settled: AtomicBool,
+    draft_flush: AckLatch,
+    exit_prompt: AckLatch,
     host_settlement: Mutex<()>,
     shutdown_token: CancellationToken,
     background_tasks: TaskTracker,
@@ -103,7 +146,7 @@ impl ExitCoordinator {
     }
 
     /// Evaluates an exit request against runtime active work,
-    /// transitioning `IDLE -> PROMPTING` when confirmation is required.
+    /// transitioning `IDLE -> PROMPTING` when confirmation is required (via WebView or native fallback).
     pub fn evaluate_exit_request(
         &self,
         runtime_summary: RuntimeExitSummary,
@@ -113,11 +156,56 @@ impl ExitCoordinator {
             return ExitRequestDecision::AlreadyShuttingDown;
         }
         let summary = runtime_summary;
-        if !summary.has_pending_work() || !ui_ready {
+        if !summary.has_pending_work() {
             return ExitRequestDecision::ShutdownImmediately;
         }
-        let _ = self.begin_prompt();
-        ExitRequestDecision::Prompt(Box::new(summary))
+        if !self.begin_prompt() {
+            return if self.is_shutting_down() {
+                ExitRequestDecision::AlreadyShuttingDown
+            } else {
+                ExitRequestDecision::AlreadyPrompting
+            };
+        }
+        if ui_ready {
+            ExitRequestDecision::Prompt(Box::new(summary))
+        } else {
+            ExitRequestDecision::NativePrompt(Box::new(summary))
+        }
+    }
+
+    /// Reports whether an exit confirmation prompt is currently active.
+    pub fn is_prompting(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == PHASE_PROMPTING
+    }
+
+    /// Resets the draft-flush acknowledgement before emitting `ExitSettlingEvent`.
+    pub(crate) fn reset_draft_flush_ack(&self) {
+        self.draft_flush.reset();
+    }
+
+    /// Records that the frontend finished flushing pending drafts before shutdown.
+    pub fn ack_draft_flush(&self) {
+        self.draft_flush.ack();
+    }
+
+    /// Waits up to `budget` for the frontend draft-flush acknowledgement.
+    pub(crate) async fn wait_for_draft_flush(&self, budget: Duration) -> bool {
+        self.draft_flush.wait(budget).await
+    }
+
+    /// Resets the exit-prompt acknowledgement before emitting `ExitPromptEvent`.
+    pub(crate) fn reset_exit_prompt_ack(&self) {
+        self.exit_prompt.reset();
+    }
+
+    /// Records that the frontend rendered the exit confirmation dialog.
+    pub fn ack_exit_prompt(&self) {
+        self.exit_prompt.ack();
+    }
+
+    /// Waits up to `budget` for the frontend exit-prompt acknowledgement.
+    pub(crate) async fn wait_for_exit_prompt_ack(&self, budget: Duration) -> bool {
+        self.exit_prompt.wait(budget).await
     }
 
     // Transitions from IDLE into PROMPTING when active work requires confirmation.
@@ -241,6 +329,48 @@ pub fn allow_immediate_exit(app: &AppHandle) {
     app.state::<DesktopHost>().exit.mark_ready_to_exit();
 }
 
+/// Schedules the bilingual native exit confirmation dialog summarizing all active blockers.
+fn show_native_exit_prompt(host: &AppHandle, summary: &RuntimeExitSummary) {
+    let active_turns = summary.active_turns.len();
+    let pending = summary.pending_interactions.len();
+    let other_jobs = summary.active_worktree_creations.len()
+        + summary.active_checkpoint_restores.len()
+        + summary.active_git_deliveries.len()
+        + summary.active_compactions.len();
+    let native_host = host.clone();
+    let _ = host.run_on_main_thread(move || {
+        show_native_exit_confirmation(&native_host, active_turns, pending, other_jobs);
+    });
+}
+
+/// Refreshes the open WebView exit prompt every second and proceeds to shutdown once work clears.
+fn spawn_exit_prompt_refresh_loop(host: AppHandle, runtime: pamu_agent_runtime::AgentRuntime) {
+    let shutdown = host.state::<DesktopHost>().exit.shutdown_token();
+    let refresh_host = host.clone();
+    host.state::<DesktopHost>()
+        .exit
+        .track_background_task(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = tokio::time::sleep(EXIT_PROMPT_REFRESH_INTERVAL) => {}
+                }
+                if !refresh_host.state::<DesktopHost>().exit.is_prompting() {
+                    break;
+                }
+                let next = runtime.exit_summary().await;
+                if !refresh_host.state::<DesktopHost>().exit.is_prompting() {
+                    break;
+                }
+                if !next.has_pending_work() {
+                    execute_shutdown(refresh_host);
+                    break;
+                }
+                let _ = ExitPromptEvent(next).emit_to(&refresh_host, MAIN_WINDOW);
+            }
+        });
+}
+
 /// Evaluates whether active work exists and either starts bounded shutdown immediately or prompts the user.
 pub fn request_exit(app: &AppHandle) {
     let host_state = app.state::<DesktopHost>();
@@ -261,18 +391,26 @@ pub fn request_exit(app: &AppHandle) {
 
         let ui_ready = host.state::<DesktopHost>().startup.is_ready();
         let runtime_summary = runtime.exit_summary().await;
-        let summary = {
+        let (summary, native_only) = {
             let desktop = host.state::<DesktopHost>();
             match desktop
                 .exit
                 .evaluate_exit_request(runtime_summary, ui_ready)
             {
                 ExitRequestDecision::AlreadyShuttingDown => return,
+                ExitRequestDecision::AlreadyPrompting => {
+                    let show_host = host.clone();
+                    let _ = host.run_on_main_thread(move || {
+                        focus_main_window(&show_host);
+                    });
+                    return;
+                }
                 ExitRequestDecision::ShutdownImmediately => {
                     execute_shutdown(host);
                     return;
                 }
-                ExitRequestDecision::Prompt(summary) => summary,
+                ExitRequestDecision::Prompt(summary) => (summary, false),
+                ExitRequestDecision::NativePrompt(summary) => (summary, true),
             }
         };
 
@@ -280,21 +418,44 @@ pub fn request_exit(app: &AppHandle) {
         let _ = host.run_on_main_thread(move || {
             focus_main_window(&show_host);
         });
-        if ExitPromptEvent(*summary)
+        if native_only {
+            show_native_exit_prompt(&host, &summary);
+            return;
+        }
+        host.state::<DesktopHost>().exit.reset_exit_prompt_ack();
+        if ExitPromptEvent(*summary.clone())
             .emit_to(&host, MAIN_WINDOW)
             .is_err()
         {
-            execute_shutdown(host);
+            show_native_exit_prompt(&host, &summary);
+            return;
         }
+        let acked = host
+            .state::<DesktopHost>()
+            .exit
+            .wait_for_exit_prompt_ack(EXIT_PROMPT_ACK_BUDGET)
+            .await;
+        if !host.state::<DesktopHost>().exit.is_prompting() {
+            return;
+        }
+        if !acked {
+            show_native_exit_prompt(&host, &summary);
+            return;
+        }
+        spawn_exit_prompt_refresh_loop(host, runtime);
     });
 }
 
-/// Runs the bounded 15-second shutdown sequence once: stop accepting new work, wait up to 9s for
-/// graceful runtime settlement, forcefully reclaim verified child process trees, clear run marker, and exit.
+/// Runs the bounded 15-second shutdown sequence once: wait briefly for frontend draft flush ACK,
+/// stop accepting new work, wait for graceful runtime settlement, reclaim verified child process
+/// trees, clear run marker, and exit.
 pub fn execute_shutdown(app: AppHandle) {
-    if !app.state::<DesktopHost>().exit.begin_shutdown() {
+    let host = app.state::<DesktopHost>();
+    if !host.exit.begin_shutdown() {
         return;
     }
+    host.exit.reset_draft_flush_ack();
+    let should_wait_draft_flush = host.startup.is_ready();
 
     diagnostics::info(stage::EXIT, "开始执行安全退出");
     let _ = ExitSettlingEvent(()).emit_to(&app, MAIN_WINDOW);
@@ -328,6 +489,13 @@ pub fn execute_shutdown(app: AppHandle) {
 
     tauri::async_runtime::spawn(async move {
         let exit_deadline = tokio::time::Instant::now() + EXIT_TOTAL_BUDGET;
+        if should_wait_draft_flush {
+            let _ = app
+                .state::<DesktopHost>()
+                .exit
+                .wait_for_draft_flush(DRAFT_FLUSH_ACK_BUDGET)
+                .await;
+        }
         // Wait briefly for any in-flight cold restore/reset commit within the shared EXIT_TOTAL_BUDGET.
         let data_action = app.state::<DesktopHost>().exit.data_action.clone();
         let _data_guard = tokio::time::timeout(EXIT_DATA_ACTION_WAIT, data_action.lock()).await;

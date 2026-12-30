@@ -4,7 +4,6 @@
 use pamu_agent_runtime::{
     CommandFailureCode, CommandFailureEnvelope, DiagnosticBundleError, RuntimeError,
     diagnostics::{self, stage},
-    redact_absolute_paths, redact_secrets,
 };
 use serde::{Serialize, Serializer};
 use tauri::{
@@ -89,16 +88,17 @@ pub(crate) fn ensure_main_window_label(label: &str) -> HostResult<()> {
 }
 
 /// Unified serializable host IPC error pairing a stable `CommandFailureCode`, a logged
-/// `Pamu 错误编号` (`errorId`), and a sanitized fallback message.
+/// `Pamu 错误编号` (`errorId`), and an optional sanitized diagnostic `detail` string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostCommandError {
     error_id: Uuid,
     code: CommandFailureCode,
-    message: String,
+    summary: &'static str,
+    detail: Option<String>,
 }
 
 impl HostCommandError {
-    /// Creates and logs a host error whose fallback message matches its controlled diagnostic summary.
+    /// Creates and logs a host error without dynamic detail.
     pub(crate) fn host(
         code: CommandFailureCode,
         stage: &'static str,
@@ -108,28 +108,27 @@ impl HostCommandError {
         Self {
             error_id,
             code,
-            message: summary.to_string(),
+            summary,
+            detail: None,
         }
     }
 
-    /// Creates a host error logging a controlled static summary while scrubbing secrets and
-    /// absolute filesystem paths from the fallback message.
-    pub(crate) fn host_with_message(
+    /// Creates a host error logging a controlled static summary alongside an optional redacted,
+    /// home-dir-folded, 1024-byte-capped diagnostic detail payload.
+    pub(crate) fn host_with_detail(
         code: CommandFailureCode,
         stage: &'static str,
         log_summary: &'static str,
-        message: impl Into<String>,
+        detail: impl Into<String>,
     ) -> Self {
-        let error_id = diagnostics::failure(stage, log_summary);
-        let scrubbed = redact_absolute_paths(&redact_secrets(&message.into()));
+        let raw = detail.into();
+        let sanitized = diagnostics::sanitize_diagnostic_detail(&raw);
+        let error_id = diagnostics::failure_with_detail(stage, log_summary, sanitized.as_deref());
         Self {
             error_id,
             code,
-            message: if scrubbed.trim().is_empty() {
-                log_summary.to_string()
-            } else {
-                scrubbed
-            },
+            summary: log_summary,
+            detail: sanitized,
         }
     }
 
@@ -138,20 +137,30 @@ impl HostCommandError {
         self.error_id
     }
 
+    /// Returns the controlled static summary associated with this failure for native fallback dialogs.
+    pub(crate) fn summary(&self) -> &'static str {
+        self.summary
+    }
+
     /// Builds the structured wire `CommandFailureEnvelope` serialized across Tauri IPC.
     pub(crate) fn envelope(&self) -> CommandFailureEnvelope {
         CommandFailureEnvelope {
             code: self.code,
             error_id: self.error_id.to_string(),
-            message: self.message.clone(),
+            detail: self.detail.clone(),
         }
     }
 }
 
 impl From<RuntimeError> for HostCommandError {
-    /// Logs the runtime error's controlled summary under `stage::RUNTIME` with its stable failure code.
+    /// Logs the runtime error's controlled summary and optional sanitized dynamic detail under `stage::RUNTIME`.
     fn from(error: RuntimeError) -> Self {
-        Self::host(error.code(), stage::RUNTIME, error.summary())
+        match error.detail() {
+            Some(detail) => {
+                Self::host_with_detail(error.code(), stage::RUNTIME, error.summary(), detail)
+            }
+            None => Self::host(error.code(), stage::RUNTIME, error.summary()),
+        }
     }
 }
 
@@ -167,7 +176,10 @@ impl From<SettingsPatchError> for HostCommandError {
     fn from(error: SettingsPatchError) -> Self {
         match error {
             SettingsPatchError::Settings(err) => Self::from(err),
-            SettingsPatchError::ProviderInstanceNotFound(instance_id) => Self::host_with_message(
+            SettingsPatchError::SecretStore(err) => {
+                Self::host(err.code(), stage::STORAGE, err.summary())
+            }
+            SettingsPatchError::ProviderInstanceNotFound(instance_id) => Self::host_with_detail(
                 CommandFailureCode::ProviderInstanceNotFound,
                 stage::PROVIDER,
                 "更新 Provider 设置失败",
@@ -186,19 +198,19 @@ impl From<TerminalAuthPrepError> for HostCommandError {
     /// Converts an ACP terminal-auth preparation failure into a structured `HostCommandError`.
     fn from(error: TerminalAuthPrepError) -> Self {
         match error {
-            TerminalAuthPrepError::InstanceNotFound(id) => Self::host_with_message(
+            TerminalAuthPrepError::InstanceNotFound(id) => Self::host_with_detail(
                 CommandFailureCode::ProviderInstanceNotFound,
                 stage::PROVIDER,
                 "Target ACP instance not found",
                 format!("Provider instance not found: {id}"),
             ),
-            TerminalAuthPrepError::NotAcpInstance(id) => Self::host_with_message(
+            TerminalAuthPrepError::NotAcpInstance(id) => Self::host_with_detail(
                 CommandFailureCode::AcpAuthMethodUnsupported,
                 stage::PROVIDER,
                 "Terminal authentication is only supported for generic ACP instances",
                 format!("Instance {id} is not a generic ACP instance"),
             ),
-            TerminalAuthPrepError::CliUnavailable(reason) => Self::host_with_message(
+            TerminalAuthPrepError::CliUnavailable(reason) => Self::host_with_detail(
                 CommandFailureCode::ProviderAuthFailed,
                 stage::PROVIDER,
                 "ACP CLI is currently unavailable",
@@ -207,7 +219,7 @@ impl From<TerminalAuthPrepError> for HostCommandError {
             TerminalAuthPrepError::MethodNotFound {
                 instance_id,
                 method_id,
-            } => Self::host_with_message(
+            } => Self::host_with_detail(
                 CommandFailureCode::AcpAuthMethodUnsupported,
                 stage::PROVIDER,
                 "ACP terminal authentication method not found",
@@ -218,7 +230,7 @@ impl From<TerminalAuthPrepError> for HostCommandError {
             TerminalAuthPrepError::InvalidCommandChars {
                 instance_id,
                 method_id,
-            } => Self::host_with_message(
+            } => Self::host_with_detail(
                 CommandFailureCode::AcpAuthMethodUnsupported,
                 stage::PROVIDER,
                 "ACP terminal authentication command contains invalid characters",
@@ -265,7 +277,7 @@ impl From<DiagnosticBundleError> for HostCommandError {
 }
 
 impl Serialize for HostCommandError {
-    /// Serializes as a structured `CommandFailureEnvelope` JSON object (`{ code, errorId, message }`).
+    /// Serializes as a structured `CommandFailureEnvelope` JSON object (`{ code, errorId, detail }`).
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.envelope().serialize(serializer)
     }

@@ -14,9 +14,6 @@ mod updater;
 #[cfg(test)]
 mod tests;
 
-/// Canonical reverse-DNS bundle identifier matching `tauri.conf.json` for OS keyring and power assertions.
-pub(crate) const APP_IDENTIFIER: &str = "win.buktal.pamu";
-
 /// Builds and runs the desktop host using the single `tauri-specta` v2 command and event registry.
 pub fn run() {
     let ipc = ipc::ipc_builder();

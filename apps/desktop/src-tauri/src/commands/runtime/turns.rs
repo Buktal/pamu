@@ -5,7 +5,7 @@ use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::stage,
     model::{
-        HistoryPageDirection, StreamMessage, ThreadHistoryPage, ThreadSnapshot,
+        HistoryPageDirection, StreamCloseReason, StreamMessage, ThreadHistoryPage, ThreadSnapshot,
         ThreadTraceSnapshot, TurnItemDetail,
     },
 };
@@ -180,7 +180,7 @@ pub async fn agent_subscribe(
                         snapshot: subscription.snapshot,
                     })
                     .map_err(|error| {
-                        HostCommandError::host_with_message(
+                        HostCommandError::host_with_detail(
                             CommandFailureCode::HostCommandFailed,
                             stage::HOST,
                             "无法发送线程初始快照",
@@ -197,7 +197,12 @@ pub async fn agent_subscribe(
         loop {
             let message = tokio::select! {
                 _ = &mut cancelled => break,
-                _ = shutdown.cancelled() => break,
+                _ = shutdown.cancelled() => {
+                    let _ = events.send(StreamMessage::Closed {
+                        reason: StreamCloseReason::Shutdown,
+                    });
+                    break;
+                }
                 event = receiver.recv() => match event {
                     Ok(event) => StreamMessage::Event(event),
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
@@ -210,17 +215,31 @@ pub async fn agent_subscribe(
                                 receiver = subscription.events;
                                 StreamMessage::Snapshot { snapshot: subscription.snapshot }
                             }
-                            Err(_) => break,
+                            Err(err) => {
+                                let reason = match err.code() {
+                                    CommandFailureCode::ThreadNotFound => StreamCloseReason::ThreadDeleted,
+                                    CommandFailureCode::ShuttingDown => StreamCloseReason::Shutdown,
+                                    _ => StreamCloseReason::LaggedResyncFailed,
+                                };
+                                let _ = events.send(StreamMessage::Closed { reason });
+                                break;
+                            }
                         }
                     }
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        let reason = runtime.classify_stream_close_reason(thread_id).await;
+                        let _ = events.send(StreamMessage::Closed { reason });
+                        break;
+                    }
                 },
             };
             if events.send(message).is_err() {
                 break;
             }
         }
+        drop(receiver);
         subscriptions.finish(subscription_id);
+        runtime.on_stream_subscription_closed(thread_id).await;
     });
     Ok(())
 }

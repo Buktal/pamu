@@ -43,7 +43,6 @@ notify-debouncer-full = { workspace = true }
 percent-encoding = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }
-shlex = { workspace = true }
 tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2.10.2"
@@ -62,6 +61,9 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "
 tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 zeroize = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+shlex = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }

@@ -4,7 +4,8 @@
 
 use pamu_agent_runtime::worktrees::{
     ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
-    RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, WorktreeCreationRecord,
+    RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, StartWorktreeSetupRequest,
+    WorktreeCreationRecord, WorktreeSetupStartResult, WorktreeSetupWaitResult,
     WorktreeStartRefsResult,
 };
 use tauri::State;
@@ -105,6 +106,36 @@ pub async fn agent_rebuild_thread_worktree(
     host.require_services()?
         .worktrees
         .rebuild_thread_worktree(thread_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Spawns a dedicated Setup PTY executing the verified worktree's `.pamu/worktree-setup.json` script.
+#[tauri::command]
+pub async fn agent_start_worktree_setup(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: StartWorktreeSetupRequest,
+) -> HostResult<WorktreeSetupStartResult> {
+    let services = host.require_services()?;
+    let configured_shell = services.settings.current().terminal_shell;
+    services
+        .worktrees
+        .start_setup(request, configured_shell)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Awaits settlement of a Setup PTY session and returns its authoritative OS exit code and cancel flag.
+#[tauri::command]
+pub async fn agent_wait_worktree_setup(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    terminal_id: Uuid,
+) -> HostResult<WorktreeSetupWaitResult> {
+    host.require_services()?
+        .worktrees
+        .wait_setup(terminal_id)
         .await
         .map_err(HostCommandError::from)
 }

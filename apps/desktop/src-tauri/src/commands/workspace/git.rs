@@ -8,7 +8,8 @@ use pamu_agent_runtime::{
     ExecutionRoot,
     git::{
         GitBranchListResult, GitBranchMutationResult, GitCommitRequest, GitCommitResult,
-        GitDiffResult, GitDiffScope, GitStatusSnapshot,
+        GitDiffResult, GitDiffScope, GitRemoteFetchRequest, GitRemotePullRequest,
+        GitRemoteSyncResult, GitStatusSnapshot,
     },
     pull_requests::{
         GitPushBranchRequest, GitPushBranchResult, GitPushPreview, GitPushPreviewRequest,
@@ -134,32 +135,30 @@ pub async fn agent_git_stash_pop(
         .map_err(HostCommandError::from)
 }
 
-/// Fetches remote refs with `--prune` and returns refreshed status.
+/// Fetches remote refs with `--prune` lock-free and returns refreshed full status.
 #[tauri::command]
 pub async fn agent_git_fetch(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
-    workspace_id: Uuid,
-    worktree_path: Option<String>,
-) -> HostResult<GitStatusSnapshot> {
+    request: GitRemoteFetchRequest,
+) -> HostResult<GitRemoteSyncResult> {
     host.require_services()?
         .git
-        .fetch_remote(ExecutionRoot::new(workspace_id, worktree_path))
+        .fetch_remote(request)
         .await
         .map_err(HostCommandError::from)
 }
 
-/// Fast-forward pulls the current branch (`git pull --ff-only`) and returns refreshed status.
+/// Runs a two-phase cancellable `git pull` and returns structured outcome and refreshed status.
 #[tauri::command]
 pub async fn agent_git_pull(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
-    workspace_id: Uuid,
-    worktree_path: Option<String>,
-) -> HostResult<GitStatusSnapshot> {
+    request: GitRemotePullRequest,
+) -> HostResult<GitRemoteSyncResult> {
     host.require_services()?
         .git
-        .pull_remote(ExecutionRoot::new(workspace_id, worktree_path))
+        .pull_remote(request)
         .await
         .map_err(HostCommandError::from)
 }
@@ -281,4 +280,17 @@ pub async fn agent_git_cancel_push(
     operation_id: String,
 ) -> HostResult<bool> {
     Ok(host.require_services()?.git.cancel_git_push(&operation_id))
+}
+
+/// Cancels an in-flight controlled Git fetch or pull and reclaims its subprocess tree.
+#[tauri::command]
+pub async fn agent_git_cancel_remote_sync(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    operation_id: String,
+) -> HostResult<bool> {
+    Ok(host
+        .require_services()?
+        .git
+        .cancel_git_remote_sync(&operation_id))
 }

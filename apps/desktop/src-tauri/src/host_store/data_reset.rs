@@ -54,9 +54,9 @@ pub fn reset_credentials_vault(
     // Hold the mutation lock across both steps; clear settings refs first so a settings I/O failure
     // never destroys the encrypted vault while leaving dangling `sec_*` references behind.
     super::transaction::execute_locked_settings_mutation(settings, || {
-        let (_, (cleared_secret_refs, affected_external_mcp_ids)) = settings
+        let (updated, (cleared_secret_refs, affected_external_mcp_ids)) = settings
             .try_update::<(usize, Vec<String>), SettingsError>(|cfg| {
-                let mut cleared = 0usize;
+                let mut cleared = cfg.outbound_proxy.clear_secret_refs();
                 for instance in cfg.provider_instances.values_mut() {
                     cleared += instance.clear_secret_refs();
                 }
@@ -74,6 +74,11 @@ pub fn reset_credentials_vault(
         let removed_vault_file = secrets
             .reset_vault()
             .map_err(CredentialsVaultResetError::SecretStore)?;
+        // Drop any cached plaintext proxy credentials from the shared HTTP pool immediately.
+        let _ = pamu_platform::http::configure_outbound_proxy_with_credentials(
+            updated.outbound_proxy.into(),
+            None,
+        );
         let mut effects = HostConfigEffects::default()
             .with_codex_watcher()
             .invalidate_all_catalogs();
@@ -114,7 +119,7 @@ pub fn reset_local_data(data_dir: &Path) -> io::Result<()> {
 /// Removes one owned entry without ever traversing symlinks or Windows NTFS reparse junctions.
 fn remove_owned_entry(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
-    if pamu_platform::paths::is_symlink_or_reparse_point(&meta) {
+    if pamu_platform::paths::is_symlink_or_name_surrogate(path, &meta).unwrap_or(true) {
         #[cfg(windows)]
         {
             use std::os::windows::fs::FileTypeExt;

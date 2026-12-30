@@ -78,7 +78,6 @@ pub fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
 #[tauri::command]
 pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<DataExportResult> {
     let app = main.app_handle();
-    let _action = claim_data_action(app)?;
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -104,6 +103,9 @@ pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<Data
             bytes_written: 0,
         });
     };
+
+    // Claim mutual exclusion only after the native Save dialog returns so an open OS dialog never blocks quit or updates.
+    let _action = claim_data_action(app)?;
 
     let runtime = app
         .state::<DesktopHost>()
@@ -303,7 +305,7 @@ fn report_cold_data_failure(
         app,
         data_dir,
         error.envelope().code,
-        &error.envelope().message,
+        error.summary(),
         error.error_id(),
     );
     error

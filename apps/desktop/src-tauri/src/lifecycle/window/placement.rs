@@ -9,9 +9,9 @@ pub const DEFAULT_WIDTH: u32 = 1200;
 /// Default window height in logical pixels on first launch.
 pub const DEFAULT_HEIGHT: u32 = 800;
 /// Minimum allowed window width in logical pixels.
-pub const MIN_WIDTH: u32 = 800;
+pub const MIN_WIDTH: u32 = 600;
 /// Minimum allowed window height in logical pixels.
-pub const MIN_HEIGHT: u32 = 560;
+pub const MIN_HEIGHT: u32 = 480;
 
 // Require a reachable titlebar strip inside an available monitor before reusing saved coordinates.
 const TITLEBAR_PROBE_WIDTH: i32 = 100;

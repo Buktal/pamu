@@ -27,7 +27,7 @@ fn resolve_host_context(
     host: &DesktopHost,
 ) -> HostResult<(PathBuf, DesktopSettings)> {
     let data_dir = app.path().app_data_dir().map_err(|err| {
-        HostCommandError::host_with_message(
+        HostCommandError::host_with_detail(
             CommandFailureCode::HostCommandFailed,
             stage::PROVIDER,
             "Failed to resolve user data directory",
@@ -67,7 +67,7 @@ pub async fn shell_marketplace_refresh_agent(
         .refresh_single_agent(&agent_id, &data_dir, &settings)
         .await
         .map_err(|msg| {
-            HostCommandError::host_with_message(
+            HostCommandError::host_with_detail(
                 CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
                 "Failed to refresh agent status",
@@ -89,7 +89,7 @@ pub async fn shell_marketplace_get_command_guidance(
         .get_command_guidance(&agent_id, action, &data_dir)
         .await
         .map_err(|msg| {
-            HostCommandError::host_with_message(
+            HostCommandError::host_with_detail(
                 CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
                 "Failed to load official command guidance",
@@ -110,7 +110,7 @@ pub async fn shell_acp_authenticate_instance(
     let trimmed_id = instance_id.trim();
     let trimmed_method = method_id.trim();
     if trimmed_id.is_empty() || trimmed_method.is_empty() {
-        return Err(HostCommandError::host_with_message(
+        return Err(HostCommandError::host_with_detail(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,
             "Invalid ACP authentication parameters",

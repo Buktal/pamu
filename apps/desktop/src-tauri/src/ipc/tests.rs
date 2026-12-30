@@ -1,7 +1,7 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
 //! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
 //! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
-//! 176-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! 188-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
 //! and all 15 typed events.
 
 #![expect(
@@ -439,7 +439,7 @@ mod mock_commands {
                     snapshot: subscription.snapshot,
                 })
                 .map_err(|error| {
-                    HostCommandError::host_with_message(
+                    HostCommandError::host_with_detail(
                         CommandFailureCode::HostCommandFailed,
                         stage::HOST,
                         "无法发送线程初始快照",
@@ -587,7 +587,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 176 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 188 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -599,8 +599,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        176,
-        "expected exact 176 Tauri IPC commands under src/commands/"
+        188,
+        "expected exact 188 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();
@@ -711,10 +711,7 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
         .expect_err("secondary window must be rejected");
     assert_eq!(denied.code, CommandFailureCode::MainWindowRequired);
     assert!(Uuid::parse_str(&denied.error_id).is_ok());
-    assert_eq!(
-        denied.message,
-        "Host command is restricted to the main window"
-    );
+    assert_eq!(denied.detail, None);
 
     // 2. Main window lists persisted threads through the real invoke pipeline.
     let threads = invoke_value(&main_win, "mock_agent_threads", serde_json::json!({}))
@@ -733,6 +730,7 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
                 prompt: "hello mock_app".into(),
                 rich_prompt_json: None,
                 references: Vec::new(),
+                skills: Vec::new(),
             }
         }),
     )
@@ -1063,8 +1061,7 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
                 branch_name: Some("feat/demo".into()),
                 worktree_path: None,
                 execution_path: None,
-                copied_include_files: vec![],
-                setup_hook: None,
+                bootstrap: None,
                 output: String::new(),
                 failure_code: None,
                 error_detail: None,

@@ -101,6 +101,8 @@ mod diagnostics_bundle_tests {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("http://127.0.0.1:7890".to_string()),
                 no_proxy: Some("localhost".to_string()),
+                username: None,
+                password_secret_ref: None,
             },
             disabled_user_skills: vec!["demo-skill".to_string()],
             ..DesktopSettings::default()
@@ -166,11 +168,11 @@ mod diagnostics_bundle_tests {
         );
     }
 
-    /// Verifies Pi `launch_args` are tokenized via `shlex::split` so quoted multi-word secrets
-    /// (such as `--api-key "my secret value"`) are redacted cleanly without leaking any fragment,
-    /// and malformed unbalanced quotes fail closed.
+    /// Verifies Pi `launch_args` are tokenized via `pamu_platform::tokenize_cli_args` so quoted
+    /// multi-word secrets (such as `--api-key "my secret value"`) are redacted cleanly without
+    /// leaking any fragment, and malformed unbalanced quotes fail closed.
     #[test]
-    fn pi_launch_args_redacts_quoted_secret_values_via_shlex() {
+    fn pi_launch_args_redacts_quoted_secret_values() {
         let pi_quoted = ProviderInstanceConfig {
             id: "pi-quoted".to_string(),
             provider_kind: ProviderKind::Pi,
@@ -241,12 +243,19 @@ mod nsis_hooks_tests {
         assert!(hooks.contains("$DeleteAppDataCheckboxState = 1"));
         assert!(hooks.contains("StrCpy $DeleteAppDataCheckboxState 0"));
         assert!(hooks.contains("$UpdateMode <> 1"));
-        assert!(hooks.contains("$APPDATA\\pamu"));
-        assert!(hooks.contains("$APPDATA\\pamu\\providers"));
-        assert!(hooks.contains("$APPDATA\\pamu\\antigravity-tmp"));
-        assert!(hooks.contains("$APPDATA\\pamu\\EBWebView"));
+        assert!(hooks.contains("$PROFILE\\.pamu\\data"));
+        assert!(hooks.contains("$PROFILE\\.pamu\\data\\providers"));
+        assert!(hooks.contains("$PROFILE\\.pamu\\data\\antigravity-tmp"));
+        assert!(hooks.contains("$LOCALAPPDATA\\pamu-webview"));
+        assert!(!hooks.contains("$APPDATA\\pamu"));
         assert!(!hooks.contains("win.buktal.pamu"));
-        assert!(!hooks.contains("$LOCALAPPDATA\\pamu"));
+        assert!(!hooks.contains("Delete \"$LOCALAPPDATA\\Pamu"));
+        assert!(!hooks.contains("PAMU_REMOVE_DIR_SAFE \"$LOCALAPPDATA\\Pamu"));
+        assert!(!hooks.contains("PAMU_REJECT_DIR_OVERLAP \"$R0\" \"$LOCALAPPDATA\\Pamu\""));
+        assert!(!hooks.contains("Delete \"$PROFILE\\.pamu\\worktrees"));
+        assert!(!hooks.contains("Delete \"$PROFILE\\.pamu\\dev"));
+        assert!(!hooks.contains("PAMU_REMOVE_DIR_SAFE \"$PROFILE\\.pamu\\worktrees"));
+        assert!(!hooks.contains("PAMU_REMOVE_DIR_SAFE \"$PROFILE\\.pamu\\dev"));
         // Must NEVER use NSIS `RMDir /r` (which traverses NTFS junctions and would wipe external targets or `worktrees\`).
         assert!(!hooks.contains("RMDir /r"));
         // Must NEVER touch external CLI directories.
@@ -260,8 +269,13 @@ mod app_directories_tests {
 
     use tauri::utils::config::AppDirectoriesOverride;
 
-    /// Loads base and platform Tauri config JSON files from the crate directory.
-    fn load_tauri_configs() -> (serde_json::Value, serde_json::Value, serde_json::Value) {
+    /// Loads base, platform, and dev Tauri config JSON files from the crate directory.
+    fn load_tauri_configs() -> (
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+    ) {
         let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let read_json = |name: &str| -> serde_json::Value {
             serde_json::from_str(&fs::read_to_string(crate_dir.join(name)).unwrap()).unwrap()
@@ -270,12 +284,13 @@ mod app_directories_tests {
             read_json("tauri.conf.json"),
             read_json("tauri.macos.conf.json"),
             read_json("tauri.linux.conf.json"),
+            read_json("tauri.dev.conf.json"),
         )
     }
 
     /// Merges base and active-platform `appDirectoriesOverride` declarations.
     fn load_merged_app_directories_override() -> AppDirectoriesOverride {
-        let (base_conf, macos_conf, linux_conf) = load_tauri_configs();
+        let (base_conf, macos_conf, linux_conf, _dev_conf) = load_tauri_configs();
         let _ = (&macos_conf, &linux_conf);
         let mut merged_override = base_conf["app"]["appDirectoriesOverride"].clone();
         #[cfg(target_os = "macos")]
@@ -295,46 +310,81 @@ mod app_directories_tests {
         serde_json::from_value(merged_override).unwrap()
     }
 
-    /// Verifies base and platform Tauri configs declare `pamu` directory overrides while keeping `win.buktal.pamu` ID.
+    /// Verifies base, platform, and dev Tauri configs isolate business data under `~/.pamu/{data,dev}`
+    /// and WebView caches under `$LOCALDATA/pamu-webview{,-dev}` without colliding with install paths.
     #[test]
     fn tauri_configs_declare_pamu_app_directories_override() {
-        let (base_conf, macos_conf, linux_conf) = load_tauri_configs();
+        let (base_conf, macos_conf, linux_conf, dev_conf) = load_tauri_configs();
         assert_eq!(base_conf["identifier"], "win.buktal.pamu");
         assert_eq!(
             base_conf["app"]["appDirectoriesOverride"]["config"],
-            "$CONFIG/pamu"
+            "$HOME/.pamu/data"
         );
         assert_eq!(
             base_conf["app"]["appDirectoriesOverride"]["data"],
-            "$DATA/pamu"
+            "$HOME/.pamu/data"
         );
         assert_eq!(
             base_conf["app"]["appDirectoriesOverride"]["localData"],
-            "$DATA/pamu"
+            "$LOCALDATA/pamu-webview"
         );
         assert_eq!(
             base_conf["app"]["appDirectoriesOverride"]["cache"],
-            "$DATA/pamu/cache"
+            "$LOCALDATA/pamu-webview/cache"
         );
         assert_eq!(
             base_conf["app"]["appDirectoriesOverride"]["log"],
-            "$DATA/pamu/logs"
+            "$HOME/.pamu/data/logs"
+        );
+        assert_eq!(base_conf["app"]["windows"][0]["minWidth"], 600);
+        assert_eq!(base_conf["app"]["windows"][0]["minHeight"], 480);
+        assert_eq!(
+            macos_conf["app"]["appDirectoriesOverride"]["localData"],
+            "$LOCALDATA/pamu"
         );
         assert_eq!(
             macos_conf["app"]["appDirectoriesOverride"]["cache"],
             "$CACHE/pamu"
         );
+        assert!(macos_conf["app"]["appDirectoriesOverride"]["log"].is_null());
         assert_eq!(
-            macos_conf["app"]["appDirectoriesOverride"]["log"],
-            "$HOME/Library/Logs/pamu"
+            linux_conf["app"]["appDirectoriesOverride"]["localData"],
+            "$LOCALDATA/pamu"
         );
         assert_eq!(
             linux_conf["app"]["appDirectoriesOverride"]["cache"],
             "$CACHE/pamu"
         );
+        assert_eq!(dev_conf["productName"], "Pamu Dev");
+        assert_eq!(dev_conf["identifier"], "win.buktal.pamu.dev");
+        assert_eq!(
+            dev_conf["app"]["appDirectoriesOverride"]["config"],
+            "$HOME/.pamu/dev"
+        );
+        assert_eq!(
+            dev_conf["app"]["appDirectoriesOverride"]["data"],
+            "$HOME/.pamu/dev"
+        );
+        assert_eq!(
+            dev_conf["app"]["appDirectoriesOverride"]["localData"],
+            "$LOCALDATA/pamu-webview-dev"
+        );
+        assert_eq!(
+            dev_conf["app"]["appDirectoriesOverride"]["cache"],
+            "$LOCALDATA/pamu-webview-dev/cache"
+        );
+        assert_eq!(
+            dev_conf["app"]["appDirectoriesOverride"]["log"],
+            "$HOME/.pamu/dev/logs"
+        );
+        assert!(
+            dev_conf["app"]["windows"].is_null(),
+            "tauri.dev.conf.json must not replace the base windows array"
+        );
     }
 
-    /// Verifies resolved Tauri app directories use `pamu` without colliding with Windows default install path.
+    /// Verifies resolved Tauri app directories place business data under `.pamu/data` without
+    /// colliding with the Windows default NSIS install folder.
     #[test]
     fn resolved_app_directories_use_pamu_without_install_dir_collision() {
         use tauri::Manager;
@@ -342,7 +392,7 @@ mod app_directories_tests {
 
         let parsed_override = load_merged_app_directories_override();
         let mut context = mock_context(noop_assets());
-        context.config_mut().identifier = crate::APP_IDENTIFIER.to_string();
+        context.config_mut().identifier = "win.buktal.pamu".to_string();
         context.config_mut().app.app_directories_override = Some(parsed_override);
         let app = mock_builder().build(context).unwrap();
         let path = app.path();
@@ -366,23 +416,22 @@ mod app_directories_tests {
                 "resolved directory must not contain bundle identifier: {rendered}"
             );
         }
-        assert_eq!(
-            config_dir.file_name().and_then(|s| s.to_str()),
-            Some("pamu")
-        );
-        assert_eq!(data_dir.file_name().and_then(|s| s.to_str()), Some("pamu"));
-        assert_eq!(
-            local_data_dir.file_name().and_then(|s| s.to_str()),
-            Some("pamu")
-        );
+        assert!(config_dir.ends_with(".pamu/data"));
+        assert!(data_dir.ends_with(".pamu/data"));
+        assert!(log_dir.ends_with(".pamu/data/logs"));
         #[cfg(windows)]
-        assert!(cache_dir.ends_with("pamu/cache"));
+        {
+            assert!(local_data_dir.ends_with("pamu-webview"));
+            assert!(cache_dir.ends_with("pamu-webview/cache"));
+        }
         #[cfg(not(windows))]
-        assert_eq!(cache_dir.file_name().and_then(|s| s.to_str()), Some("pamu"));
-        #[cfg(target_os = "macos")]
-        assert!(log_dir.ends_with("Library/Logs/pamu"));
-        #[cfg(not(target_os = "macos"))]
-        assert!(log_dir.ends_with("pamu/logs"));
+        {
+            assert_eq!(
+                local_data_dir.file_name().and_then(|s| s.to_str()),
+                Some("pamu")
+            );
+            assert_eq!(cache_dir.file_name().and_then(|s| s.to_str()), Some("pamu"));
+        }
         #[cfg(windows)]
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             let default_install_dir = PathBuf::from(local_app_data)
@@ -438,6 +487,16 @@ mod security_and_ipc_permissions_tests {
             !csp.split_whitespace().any(|token| token == "*"),
             "CSP must not allow wildcard sources: {csp}"
         );
+        assert!(
+            directives.contains(&"img-src 'self' data: blob: https:"),
+            "CSP must allow HTTPS inline images without localhost SSRF origins, got: {csp}"
+        );
+        let img_src = directives
+            .iter()
+            .find(|d| d.starts_with("img-src "))
+            .copied()
+            .unwrap_or("");
+        assert!(!img_src.contains("localhost") && !img_src.contains("127.0.0.1"));
     }
 
     /// Verifies `capabilities/default.json` grants least-privilege window permissions exclusively to
@@ -662,7 +721,7 @@ mod desktop_host_container_invariants_tests {
     }
 
     /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
-    /// under `src/commands/`, has exact count 176, uses strictly `shell_*` or `agent_*` prefixes,
+    /// under `src/commands/`, has exact count 188, uses strictly `shell_*` or `agent_*` prefixes,
     /// requires the `MainWindow` extractor, and never reintroduces retired command names.
     #[test]
     fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
@@ -729,8 +788,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            176,
-            "expected exact 176 production #[tauri::command] handlers under src/commands/"
+            188,
+            "expected exact 188 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [

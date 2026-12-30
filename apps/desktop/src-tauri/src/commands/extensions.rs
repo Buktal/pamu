@@ -38,7 +38,7 @@ async fn run_blocking_external_mcp_op<T: Send + 'static>(
         summary,
         move || {
             op().map_err(|err| {
-                HostCommandError::host_with_message(err.code, stage::STORAGE, summary, err.message)
+                HostCommandError::host_with_detail(err.code, stage::STORAGE, summary, err.message)
             })
         },
     )

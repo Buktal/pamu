@@ -42,6 +42,12 @@ pub(in crate::lifecycle) fn build_main_window(
             initial.code_font_size,
         ))
         .on_navigation(|url| is_allowed_webview_navigation(url, cfg!(debug_assertions)))
+        .on_page_load(|window, payload| {
+            let finished = matches!(payload.event(), tauri::webview::PageLoadEvent::Finished);
+            if let Some(host) = window.app_handle().try_state::<DesktopHost>() {
+                host.startup.set_page_load_finished(finished);
+            }
+        })
         .theme(to_tauri_theme(initial.theme))
         .inner_size(placement.width as f64, placement.height as f64)
         .min_inner_size(
@@ -160,7 +166,34 @@ pub fn first_frame_appearance_script(
 /// routes close requests through the unified exit barrier.
 pub fn attach_window_state_listener(window: &WebviewWindow) {
     let debounce_notify = Arc::new(Notify::new());
-    let worker_notify = Arc::clone(&debounce_notify);
+    spawn_window_geometry_saver(window, Arc::clone(&debounce_notify));
+
+    let handle = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            handle_window_close_requested(&handle, api);
+        }
+        WindowEvent::Focused(true) => {
+            if let Some(host) = handle.app_handle().try_state::<DesktopHost>() {
+                host.startup.set_pending_fullscreen_hide(false);
+            }
+        }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            if let Some(host) = handle.app_handle().try_state::<DesktopHost>()
+                && host.startup.has_pending_fullscreen_hide()
+                && !handle.is_fullscreen().unwrap_or(false)
+                && host.startup.take_pending_fullscreen_hide()
+            {
+                let _ = handle.hide();
+            }
+            debounce_notify.notify_one();
+        }
+        _ => {}
+    });
+}
+
+/// Runs a single resettable debounce loop persisting window geometry after move/resize bursts.
+fn spawn_window_geometry_saver(window: &WebviewWindow, worker_notify: Arc<Notify>) {
     let worker_win = window.clone();
     let host = window.app_handle().state::<DesktopHost>();
     let shutdown = host.exit.shutdown_token();
@@ -198,64 +231,62 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             }
         }
     });
+}
 
-    let handle = window.clone();
-    window.on_window_event(move |event| match event {
-        WindowEvent::CloseRequested { api, .. } => {
-            let app = handle.app_handle();
-            let host = app.state::<DesktopHost>();
-            if host.exit.is_ready_to_exit() {
-                return;
-            }
-            if !host.exit.is_shutting_down() {
-                enqueue_window_state_save(&handle);
-            }
-            api.prevent_close();
-            let is_fullscreen = handle.is_fullscreen().unwrap_or(false);
-            let close_to_tray = host
-                .services()
-                .is_some_and(|services| services.settings.current().close_to_tray);
-            let tray_available = host.tray.is_available();
-            match classify_window_close(
-                cfg!(target_os = "macos"),
-                is_fullscreen,
-                close_to_tray,
-                tray_available,
-            ) {
-                WindowCloseBehavior::LeaveFullScreen => {
-                    let _ = handle.set_fullscreen(false);
-                    // Track fullscreen-exit completion via ExitCoordinator instead of an untracked fixed sleep.
-                    let shutdown = host.exit.shutdown_token();
-                    let win = handle.clone();
-                    host.exit.track_background_task(async move {
-                        for _ in 0..24 {
-                            if !win.is_fullscreen().unwrap_or(false) {
-                                let _ = win.hide();
-                                return;
-                            }
-                            tokio::select! {
-                                _ = shutdown.cancelled() => return,
-                                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
-                            }
-                        }
-                        if !win.is_fullscreen().unwrap_or(false) {
-                            let _ = win.hide();
-                        }
-                    });
+/// Routes native window close requests to fullscreen exit, tray hide, or the exit barrier.
+fn handle_window_close_requested(handle: &WebviewWindow, api: &tauri::CloseRequestApi) {
+    let app = handle.app_handle();
+    let host = app.state::<DesktopHost>();
+    if host.exit.is_ready_to_exit() {
+        return;
+    }
+    if !host.exit.is_shutting_down() {
+        enqueue_window_state_save(handle);
+    }
+    api.prevent_close();
+    let is_fullscreen = handle.is_fullscreen().unwrap_or(false);
+    let close_to_tray = host
+        .services()
+        .is_some_and(|services| services.settings.current().close_to_tray);
+    let tray_available = if close_to_tray && !host.tray.is_available() {
+        crate::lifecycle::tray::ensure_system_tray(app)
+    } else {
+        host.tray.is_available()
+    };
+    match classify_window_close(
+        cfg!(target_os = "macos"),
+        is_fullscreen,
+        close_to_tray,
+        tray_available,
+    ) {
+        WindowCloseBehavior::LeaveFullScreen => {
+            host.startup.set_pending_fullscreen_hide(true);
+            let _ = handle.set_fullscreen(false);
+            let shutdown = host.exit.shutdown_token();
+            let win = handle.clone();
+            host.exit.track_background_task(async move {
+                tokio::select! {
+                    _ = shutdown.cancelled() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                 }
-                WindowCloseBehavior::HideWindow => {
-                    let _ = handle.hide();
+                if win
+                    .app_handle()
+                    .state::<DesktopHost>()
+                    .startup
+                    .take_pending_fullscreen_hide()
+                    && !win.is_fullscreen().unwrap_or(false)
+                {
+                    let _ = win.hide();
                 }
-                WindowCloseBehavior::RequestExit => {
-                    request_exit(app);
-                }
-            }
+            });
         }
-        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            debounce_notify.notify_one();
+        WindowCloseBehavior::HideWindow => {
+            let _ = handle.hide();
         }
-        _ => {}
-    });
+        WindowCloseBehavior::RequestExit => {
+            request_exit(app);
+        }
+    }
 }
 
 /// Captures window geometry on the main thread and offloads disk persistence to a tracked blocking task.

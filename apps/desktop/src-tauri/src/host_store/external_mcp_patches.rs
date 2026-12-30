@@ -48,12 +48,7 @@ pub(super) fn stage_transport_patch(
     };
 
     match input {
-        ExternalMcpTransportInput::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => {
+        ExternalMcpTransportInput::Stdio { command, args, env } => {
             for h in prev_headers {
                 if let Some(secret_ref) = &h.secret_ref {
                     obsolete.push(secret_ref.clone());
@@ -66,11 +61,6 @@ pub(super) fn stage_transport_patch(
             Ok(ExternalMcpTransportConfig::Stdio {
                 command: command.trim().to_string(),
                 args,
-                cwd: cwd
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
                 env: next_env,
             })
         }
@@ -107,12 +97,7 @@ pub(super) fn stage_clone_transport_secrets(
     batch: &mut SecretBatchPatch,
 ) -> Result<ExternalMcpTransportConfig, ExternalMcpStoreError> {
     match transport {
-        ExternalMcpTransportConfig::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => {
+        ExternalMcpTransportConfig::Stdio { command, args, env } => {
             let mut next_env = Vec::with_capacity(env.len());
             for entry in env {
                 let fresh_ref = stage_clone_ref(entry.secret_ref.as_deref(), batch)?;
@@ -126,7 +111,6 @@ pub(super) fn stage_clone_transport_secrets(
             Ok(ExternalMcpTransportConfig::Stdio {
                 command: command.clone(),
                 args: args.clone(),
-                cwd: cwd.clone(),
                 env: next_env,
             })
         }

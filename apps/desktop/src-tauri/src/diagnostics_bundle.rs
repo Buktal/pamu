@@ -110,7 +110,7 @@ pub(crate) async fn export_host_diagnostic_bundle(
     })
     .await
     .map_err(|_| {
-        HostCommandError::host_with_message(
+        HostCommandError::host_with_detail(
             CommandFailureCode::DiagnosticBundleFailed,
             stage::DIAGNOSTICS,
             "诊断包导出任务异常中止",
@@ -128,7 +128,7 @@ pub(crate) fn collect_known_secrets_for_diagnostics(
         return Ok(Vec::new());
     };
     store.try_collect_all_secret_values().map_err(|err| {
-        HostCommandError::host_with_message(
+        HostCommandError::host_with_detail(
             err.code(),
             stage::DIAGNOSTICS,
             "本地凭据库不可读，已拒绝导出诊断包以避免泄露未脱敏凭据",
@@ -170,7 +170,7 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         onboarding_dismissed: settings.onboarding_dismissed,
         terminal_shell: settings.terminal_shell.clone(),
         auto_check_updates: settings.auto_check_updates,
-        auto_download_and_install_updates: settings.auto_download_and_install_updates,
+        auto_download_updates: settings.auto_download_updates,
         auto_archive_enabled: settings.auto_archive_enabled,
         auto_archive_after_days: settings.auto_archive_after_days,
         worktrees_directory: settings.worktrees_directory.clone(),
@@ -183,21 +183,22 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         outbound_proxy_mode: settings.outbound_proxy.mode,
         outbound_proxy_custom_url: settings.outbound_proxy.custom_url.clone(),
         outbound_proxy_no_proxy: settings.outbound_proxy.no_proxy.clone(),
+        outbound_proxy_has_password: settings.outbound_proxy.password_secret_ref.is_some(),
         disabled_user_skills: settings.disabled_user_skills.clone(),
         provider_instance_count: settings.provider_instances.len(),
         external_mcp_server_count: settings.external_mcp_servers.len(),
     }
 }
 
-/// Parses shell-quoted Pi `launch_args` via `shlex::split` and masks secret-bearing flag values.
+/// Parses Pi `launch_args` via `pamu_platform::tokenize_cli_args` and masks secret-bearing flag values.
 /// Fails closed to a single `[REDACTED]` placeholder when unbalanced quotes prevent safe tokenization.
 fn redact_pi_launch_args(raw: &str) -> Vec<String> {
     if raw.trim().is_empty() {
         return Vec::new();
     }
-    match shlex::split(raw) {
-        Some(tokens) => redact_launch_arg_tokens(tokens),
-        None => vec!["[REDACTED]".to_string()],
+    match pamu_platform::tokenize_cli_args(raw) {
+        Ok(tokens) => redact_launch_arg_tokens(tokens),
+        Err(_) => vec!["[REDACTED]".to_string()],
     }
 }
 
