@@ -77,13 +77,25 @@ describe("AgentAvatar", () => {
     expect(fallback).toContain("--pamu-face-body:var(--agent-avatar-cyan)");
   });
 
-  test("renders all 7 eye expression layers and dedicated closed blink pills", () => {
+  test("renders tilted-dome body, all 7 eye expression layers, and dedicated closed blink pills", () => {
     const html = renderToStaticMarkup(<AgentAvatar />);
+    expect(html).toContain('class="pamu-agent-face-body"');
+    expect(html).toContain("rotate(-6)");
+    expect(html).not.toContain('rx="7"');
     for (const expression of ALL_EXPRESSIONS) {
       expect(html).toContain(`data-eye-expression="${expression}"`);
     }
     expect(html).toContain('class="pamu-agent-face-closed"');
-    expect(html).toContain('width="4" height="2" rx="1"');
+    expect(html).toContain('width="2" height="1.05" rx="0.525"');
+  });
+
+  test("renders outer bottom-left outcome badge with expected coordinates", () => {
+    const html = renderToStaticMarkup(
+      <AgentAvatar state="scanning" badge="completed" />,
+    );
+    expect(html).toContain('data-agent-result-badge="completed"');
+    expect(html).toContain('cx="3" cy="17" r="5.5"');
+    expect(html).toContain('stroke-width="1.5"');
   });
 });
 
@@ -145,13 +157,13 @@ describe("agentAvatarMotion", () => {
     const { face, dataset, properties } = createFakeFaceNode();
     dataset.motion = "blink";
     dataset.expression = "confused";
-    properties.set("--pamu-face-x", "-4px");
+    properties.set("--pamu-face-x", "-1.5px");
 
     resetAgentFaceDom(face, "sad");
     expect(dataset.expression).toBe("sad");
     expect(dataset.motion).toBe("idle");
     expect(properties.get("--pamu-face-x")).toBe("0px");
-    expect(properties.get("--pamu-face-y")).toBe("0.3px");
+    expect(properties.get("--pamu-face-y")).toBe("0.35px");
 
     resetAgentFaceDom(face, "idle");
     expect(dataset.expression).toBe("pill");

@@ -1,7 +1,7 @@
 /**
- * Animated two-eyed rounded-squircle avatar for agent instances and presets.
- * Body fill binds exclusively to App.css `--agent-avatar-*` tokens while only the eyes animate
- * through DOM attributes managed by `startAgentFaceMotion`.
+ * Animated two-eyed tilted-dome avatar for agent instances, model pickers, and subagents.
+ * Geometry lives solely in `agentAvatarShape.ts`, body fill binds to App.css `--agent-avatar-*`
+ * tokens, and only the eyes animate through DOM attributes managed by `startAgentFaceMotion`.
  */
 
 import type { ProviderAccentColor, ProviderKind } from "@pamu/contracts";
@@ -14,75 +14,113 @@ import {
   resetAgentFaceDom,
   startAgentFaceMotion,
 } from "./agentAvatarMotion";
+import { AGENT_AVATAR_SHAPE } from "./agentAvatarShape";
 
-const SHAPED_EXPRESSIONS = [
-  "pill",
-  "happy",
-  "sleepy",
-  "focused",
-  "sad",
-  "confused",
-] as const;
-
-const EXPRESSION_PATHS: Readonly<
-  Record<"happy" | "sleepy" | "focused" | "sad", readonly [string, string]>
-> = {
-  happy: ["M0 11 V8 A2 2 0 0 1 4 8 V11 Z", "M0 11 V8 A2 2 0 0 1 4 8 V11 Z"],
-  sleepy: ["M0 8 L4 7 V9 A2 2 0 0 1 0 9 Z", "M0 7 L4 8 V9 A2 2 0 0 1 0 9 Z"],
-  focused: [
-    "M0 6 L4 8 V10 A2 2 0 0 1 0 10 Z",
-    "M0 8 L4 6 V10 A2 2 0 0 1 0 10 Z",
-  ],
-  sad: ["M0 8 L4 6 V10 A2 2 0 0 1 0 10 Z", "M0 6 L4 8 V10 A2 2 0 0 1 0 10 Z"],
-};
-
-// Renders all 7 eye expression layers plus separate closed horizontal pills for clean blinks.
+// Renders all 7 eye expression layers plus dedicated closed horizontal pills for clean blinks.
 function AgentFaceEyes() {
+  const pillX = [
+    AGENT_AVATAR_SHAPE.leftEyeX - AGENT_AVATAR_SHAPE.pillWidth / 2,
+    AGENT_AVATAR_SHAPE.rightEyeX - AGENT_AVATAR_SHAPE.pillWidth / 2,
+  ] as const;
+  const pillY =
+    AGENT_AVATAR_SHAPE.eyeCenterY - AGENT_AVATAR_SHAPE.pillHeight / 2;
+  const blinkX = [
+    AGENT_AVATAR_SHAPE.leftEyeX - AGENT_AVATAR_SHAPE.blinkWidth / 2,
+    AGENT_AVATAR_SHAPE.rightEyeX - AGENT_AVATAR_SHAPE.blinkWidth / 2,
+  ] as const;
+  const blinkY =
+    AGENT_AVATAR_SHAPE.eyeCenterY - AGENT_AVATAR_SHAPE.blinkHeight / 2;
+
   return (
     <g className="pamu-agent-face-eyes">
       <g className="pamu-agent-face-bounce">
         <g className="pamu-agent-face-lids">
           <g data-eye-expression="dots" fill="var(--pamu-face-eye)">
-            {[5, 10, 15].map((cx) => (
-              <circle key={cx} cx={cx} cy={10} r={1.5} />
+            {AGENT_AVATAR_SHAPE.dotCentersX.map((cx) => (
+              <circle
+                key={cx}
+                cx={cx}
+                cy={AGENT_AVATAR_SHAPE.eyeCenterY}
+                r={AGENT_AVATAR_SHAPE.dotRadius}
+              />
             ))}
           </g>
-          {SHAPED_EXPRESSIONS.map((expression) => (
-            <g
-              key={expression}
-              data-eye-expression={expression}
-              fill="var(--pamu-face-eye)"
-            >
-              {[7, 13].map((x, index) => {
-                if (expression === "pill" || expression === "confused") {
-                  const isShort = expression === "confused" && index === 1;
-                  return (
-                    <rect
-                      key={x}
-                      x={x}
-                      y={isShort ? 8 : 6}
-                      width={4}
-                      height={isShort ? 4 : 6}
-                      rx={2}
-                    />
-                  );
-                }
-                const pathPair = EXPRESSION_PATHS[expression];
-                return (
-                  <path
-                    key={x}
-                    transform={`translate(${x} 0)`}
-                    d={pathPair[index === 0 ? 0 : 1]}
-                  />
-                );
-              })}
-            </g>
-          ))}
+          <g data-eye-expression="pill" fill="var(--pamu-face-eye)">
+            {pillX.map((x) => (
+              <rect
+                key={x}
+                x={x}
+                y={pillY}
+                width={AGENT_AVATAR_SHAPE.pillWidth}
+                height={AGENT_AVATAR_SHAPE.pillHeight}
+                rx={AGENT_AVATAR_SHAPE.pillRadius}
+              />
+            ))}
+          </g>
+          <g
+            data-eye-expression="happy"
+            fill="none"
+            stroke="var(--pamu-face-eye)"
+            strokeWidth={AGENT_AVATAR_SHAPE.happyStrokeWidth}
+            strokeLinecap="round"
+          >
+            {AGENT_AVATAR_SHAPE.happyPaths.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+          <g
+            data-eye-expression="sleepy"
+            fill="none"
+            stroke="var(--pamu-face-eye)"
+            strokeWidth={AGENT_AVATAR_SHAPE.sleepyStrokeWidth}
+            strokeLinecap="round"
+          >
+            {AGENT_AVATAR_SHAPE.sleepyPaths.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+          <g data-eye-expression="focused" fill="var(--pamu-face-eye)">
+            {AGENT_AVATAR_SHAPE.focusedPaths.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+          <g data-eye-expression="sad" fill="var(--pamu-face-eye)">
+            {AGENT_AVATAR_SHAPE.sadPaths.map((d) => (
+              <path key={d} d={d} />
+            ))}
+          </g>
+          <g data-eye-expression="confused" fill="var(--pamu-face-eye)">
+            <rect
+              x={pillX[0]}
+              y={pillY + AGENT_AVATAR_SHAPE.confusedLeftOffsetY}
+              width={AGENT_AVATAR_SHAPE.pillWidth}
+              height={
+                AGENT_AVATAR_SHAPE.pillHeight +
+                AGENT_AVATAR_SHAPE.confusedLeftHeightDelta
+              }
+              rx={AGENT_AVATAR_SHAPE.pillRadius}
+            />
+            <circle
+              cx={AGENT_AVATAR_SHAPE.rightEyeX}
+              cy={
+                AGENT_AVATAR_SHAPE.eyeCenterY +
+                AGENT_AVATAR_SHAPE.confusedDotOffsetY
+              }
+              r={AGENT_AVATAR_SHAPE.confusedDotRadius}
+            />
+          </g>
         </g>
         {/* Dedicated closed horizontal pills avoid squashing rounded vertical caps during blinks. */}
         <g className="pamu-agent-face-closed" fill="var(--pamu-face-eye)">
-          {[7, 13].map((x) => (
-            <rect key={x} x={x} y={8} width={4} height={2} rx={1} />
+          {blinkX.map((x) => (
+            <rect
+              key={x}
+              x={x}
+              y={blinkY}
+              width={AGENT_AVATAR_SHAPE.blinkWidth}
+              height={AGENT_AVATAR_SHAPE.blinkHeight}
+              rx={AGENT_AVATAR_SHAPE.blinkRadius}
+            />
           ))}
         </g>
       </g>
@@ -92,7 +130,7 @@ function AgentFaceEyes() {
 
 export type AgentAvatarBadge = "completed" | "failed" | "stopped";
 
-// Renders a compact bottom-left SVG outcome badge outside the eye zone so both eyes remain uncovered.
+// Renders a compact bottom-left SVG outcome badge outside the resting eye zone.
 function AgentResultBadge({
   badge,
   strokeColor,
@@ -100,6 +138,7 @@ function AgentResultBadge({
   badge: AgentAvatarBadge;
   strokeColor: string;
 }) {
+  const spec = AGENT_AVATAR_SHAPE.resultBadge;
   const fill =
     badge === "completed"
       ? "var(--success)"
@@ -114,30 +153,52 @@ function AgentResultBadge({
       data-agent-result-badge={badge}
       data-subagent-completion-badge={badge === "completed" ? "" : undefined}
     >
-      <circle cx={3} cy={17} r={5.5} fill={strokeColor} />
       <circle
-        cx={3}
-        cy={17}
-        r={5.5}
+        cx={spec.centerX}
+        cy={spec.centerY}
+        r={spec.radius}
+        fill={strokeColor}
+      />
+      <circle
+        cx={spec.centerX}
+        cy={spec.centerY}
+        r={spec.radius}
         fill={fill}
         stroke={strokeColor}
-        strokeWidth={1.5}
+        strokeWidth={spec.strokeWidth}
       />
       {badge === "completed" ? (
         <path
-          d="m0.5 17 1.7 1.7 3.3-3.4"
+          d={spec.completedPath}
           fill="none"
           stroke={foreground}
-          strokeWidth={1.5}
+          strokeWidth={spec.strokeWidth}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
       ) : badge === "stopped" ? (
-        <rect x={1} y={15} width={4} height={4} rx={0.5} fill={foreground} />
+        <rect
+          x={spec.stoppedRect.x}
+          y={spec.stoppedRect.y}
+          width={spec.stoppedRect.width}
+          height={spec.stoppedRect.height}
+          rx={spec.stoppedRect.rx}
+          fill={foreground}
+        />
       ) : (
         <g fill={foreground}>
-          <rect x={2.25} y={13.7} width={1.5} height={4} rx={0.75} />
-          <circle cx={3} cy={19.4} r={0.8} />
+          <rect
+            x={spec.failedBar.x}
+            y={spec.failedBar.y}
+            width={spec.failedBar.width}
+            height={spec.failedBar.height}
+            rx={spec.failedBar.rx}
+          />
+          <circle
+            cx={spec.failedDot.cx}
+            cy={spec.failedDot.cy}
+            r={spec.failedDot.r}
+          />
         </g>
       )}
     </g>
@@ -154,7 +215,7 @@ interface AgentAvatarProps {
   className?: string;
 }
 
-// Renders a static-body, eye-animated squircle avatar themed via App.css `--agent-avatar-*` tokens.
+// Renders a static tilted-dome body with eye-animated layers themed via App.css `--agent-avatar-*` tokens.
 export function AgentAvatar({
   color,
   providerKind,
@@ -168,15 +229,17 @@ export function AgentAvatar({
   const resolvedColor: ProviderAccentColor =
     color ??
     (providerKind ? DEFAULT_PROVIDER_ACCENT_COLOR[providerKind] : "cyan");
+  // Pause glances whenever an outcome badge is mounted so the left eye stays clear of the badge stroke.
+  const effectiveMotionPaused = motionPaused || badge !== null;
 
   useEffect(() => {
     const face = svgRef.current;
     if (!face) return;
-    if (!motionPaused) {
+    if (!effectiveMotionPaused) {
       return startAgentFaceMotion(face, state);
     }
     resetAgentFaceDom(face, state);
-  }, [state, motionPaused]);
+  }, [state, effectiveMotionPaused]);
 
   const style = {
     "--pamu-face-body": `var(--agent-avatar-${resolvedColor})`,
@@ -186,7 +249,7 @@ export function AgentAvatar({
     <svg
       ref={svgRef}
       aria-hidden="true"
-      viewBox="0 0 20 20"
+      viewBox={AGENT_AVATAR_SHAPE.viewBox}
       data-agent-avatar=""
       data-face-state={state}
       data-expression={BASE_AGENT_EXPRESSION[state]}
@@ -194,14 +257,14 @@ export function AgentAvatar({
       style={style}
       className={cn("pamu-agent-face size-5 overflow-visible", className)}
     >
-      <rect
-        className="pamu-agent-face-body"
-        width={20}
-        height={20}
-        rx={7}
-        fill="var(--pamu-face-body)"
-      />
-      <AgentFaceEyes />
+      <g transform={AGENT_AVATAR_SHAPE.bodyTransform}>
+        <path
+          className="pamu-agent-face-body"
+          d={AGENT_AVATAR_SHAPE.bodyPath}
+          fill="var(--pamu-face-body)"
+        />
+        <AgentFaceEyes />
+      </g>
       {badge && (
         <AgentResultBadge badge={badge} strokeColor={badgeStrokeColor} />
       )}

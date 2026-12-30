@@ -1,8 +1,10 @@
 /**
- * Imperative DOM animation controller for the two-eyed AgentAvatar squircle.
+ * Imperative DOM animation controller for the two-eyed AgentAvatar tilted dome.
  * Drives blinks, horizontal glances, and state expressions via dataset attributes and CSS custom
  * properties with a single active timer per avatar so animations never trigger React re-renders.
  */
+
+import { AGENT_AVATAR_SHAPE } from "./agentAvatarShape";
 
 export type AgentFaceState =
   "idle" | "waiting" | "scanning" | "content" | "sad";
@@ -58,7 +60,10 @@ export function resetAgentFaceDom(
   face.dataset.expression = BASE_AGENT_EXPRESSION[state];
   face.dataset.motion = "idle";
   face.style.setProperty("--pamu-face-x", "0px");
-  face.style.setProperty("--pamu-face-y", state === "sad" ? "0.3px" : "0px");
+  face.style.setProperty(
+    "--pamu-face-y",
+    state === "sad" ? AGENT_AVATAR_SHAPE.sadOffsetY : "0px",
+  );
 }
 
 interface MotionContext {
@@ -130,7 +135,10 @@ function maybeTriggerSpecialExpression(ctx: MotionContext): void {
 function runGlance(ctx: MotionContext): void {
   ctx.face.dataset.motion = "glance";
   ctx.lookingLeft = !ctx.lookingLeft;
-  ctx.face.style.setProperty("--pamu-face-x", ctx.lookingLeft ? "-4px" : "0px");
+  ctx.face.style.setProperty(
+    "--pamu-face-x",
+    ctx.lookingLeft ? AGENT_AVATAR_SHAPE.glanceOffsetX : "0px",
+  );
   ctx.schedule(360, () => maybeTriggerSpecialExpression(ctx));
 }
 
