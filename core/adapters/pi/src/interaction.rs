@@ -4,7 +4,9 @@
 use serde_json::{Value, json};
 
 use pamu_adapter_support::session;
-use pamu_provider_api::{Interaction, InteractionReply, Question, QuestionAnswer};
+use pamu_provider_api::{
+    Interaction, InteractionOptionKind, InteractionReply, Question, QuestionAnswer,
+};
 
 /// Returns whether a Pi `extension_ui_request` event requires an interactive user reply.
 pub(super) fn is_interactive(event: &Value) -> bool {
@@ -20,13 +22,19 @@ pub(super) fn decode(event: &Value) -> Interaction {
     let title = event["title"].as_str().unwrap_or("Pi needs your input");
     let detail = event["message"].as_str().unwrap_or_default();
     if event["method"] == "confirm" {
+        let command = event["command"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         return Interaction::Approval {
             title: title.into(),
             detail: detail.into(),
             options: vec![
-                session::option("allow", "Allow", None),
-                session::option("deny", "Deny", None),
+                session::option_with_kind("allow", "Allow", None, InteractionOptionKind::AllowOnce),
+                session::option_with_kind("deny", "Deny", None, InteractionOptionKind::DenyOnce),
             ],
+            command,
         };
     }
     let choices = event["options"]

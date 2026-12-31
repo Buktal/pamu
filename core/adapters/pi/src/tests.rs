@@ -351,8 +351,8 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
     ));
 }
 
-/// Verifies `resolve_launch_args` splits shell-quoted tokens via `shlex`, normalizes `--flag=value`
-/// pairs, and rejects reserved flags, unpaired `--provider`, and unmatched quotes.
+/// Verifies `resolve_launch_args` splits shell-quoted tokens via `tokenize_cli_args`, normalizes
+/// `--flag=value` pairs, and rejects reserved flags, unpaired `--provider`, and unmatched quotes.
 #[test]
 fn resolve_launch_args_splits_quoted_tokens_and_rejects_reserved_or_unmatched() {
     let args = crate::launch_args::resolve_launch_args(

@@ -150,24 +150,56 @@ pub fn is_symlink_or_name_surrogate(path: &Path, meta: &fs::Metadata) -> io::Res
     }
 }
 
+/// Queries whether an already-open Windows handle refers to a name-surrogate reparse point
+/// (`IsReparseTagNameSurrogate`), returning `Ok(false)` for transparent filters such as OneDrive
+/// Cloud Files, WOF/CompactOS, ProjFS, and NTFS Data Deduplication.
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "Win32 GetFileInformationByHandleEx reads ReparseTag on an open handle"
+)]
+pub(crate) fn query_windows_handle_is_name_surrogate(file: &fs::File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FileAttributeTagInfo, GetFileInformationByHandleEx,
+    };
+    const IS_REPARSE_TAG_NAME_SURROGATE_BIT: u32 = 0x2000_0000;
+
+    let mut info = FILE_ATTRIBUTE_TAG_INFO {
+        FileAttributes: 0,
+        ReparseTag: 0,
+    };
+    // SAFETY: `file` owns an open handle and `info` matches `FileAttributeTagInfo` layout and size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.ReparseTag & IS_REPARSE_TAG_NAME_SURROGATE_BIT) != 0)
+}
+
 /// Queries the Windows reparse tag for `path` with zero read access so cloud-backed placeholders
 /// are never hydrated, returning whether `IsReparseTagNameSurrogate(tag)` is set.
 #[cfg(windows)]
 #[expect(
     unsafe_code,
-    reason = "Win32 CreateFileW/GetFileInformationByHandleEx reads ReparseTag without hydrating cloud placeholders"
+    reason = "Win32 CreateFileW opens metadata-only handle without hydrating cloud placeholders"
 )]
 fn query_windows_reparse_is_name_surrogate(path: &Path) -> io::Result<bool> {
-    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Foundation::INVALID_HANDLE_VALUE,
         Storage::FileSystem::{
-            CreateFileW, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            FileAttributeTagInfo, GetFileInformationByHandleEx, OPEN_EXISTING,
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
         },
     };
-    const IS_REPARSE_TAG_NAME_SURROGATE_BIT: u32 = 0x2000_0000;
 
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: `wide` is null-terminated UTF-16; `desired_access = 0` queries metadata without hydration.
@@ -185,28 +217,9 @@ fn query_windows_reparse_is_name_surrogate(path: &Path) -> io::Result<bool> {
     if handle == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
-    let mut info = FILE_ATTRIBUTE_TAG_INFO {
-        FileAttributes: 0,
-        ReparseTag: 0,
-    };
-    // SAFETY: `handle` is open and `info` matches `FileAttributeTagInfo` layout and byte size.
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            handle,
-            FileAttributeTagInfo,
-            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
-            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
-        )
-    };
-    let err = io::Error::last_os_error();
-    // SAFETY: Close the owned metadata handle unconditionally before returning.
-    unsafe {
-        CloseHandle(handle);
-    }
-    if ok == 0 {
-        return Err(err);
-    }
-    Ok((info.ReparseTag & IS_REPARSE_TAG_NAME_SURROGATE_BIT) != 0)
+    // SAFETY: `handle` is a valid freshly opened Win32 handle owned exclusively by this scope.
+    let file = unsafe { fs::File::from_raw_handle(handle) };
+    query_windows_handle_is_name_surrogate(&file)
 }
 
 /// Returns whether `path` targets a network/UNC/SMB share or non-disk device namespace.
