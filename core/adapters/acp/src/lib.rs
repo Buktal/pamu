@@ -106,6 +106,10 @@ impl ProviderAdapter for AcpAdapter {
         self.flavor.load_cached_catalog(launch)
     }
 
+    fn persists_instance_catalog_cache(&self) -> bool {
+        self.flavor.persists_instance_catalog_cache()
+    }
+
     fn native_config_dir(&self, launch: &ResolvedProviderLaunch) -> Option<std::path::PathBuf> {
         self.flavor.native_config_dir(launch)
     }

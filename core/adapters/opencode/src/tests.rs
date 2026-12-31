@@ -1540,3 +1540,84 @@ async fn mcp_sync_preserves_failure_order_redacts_secrets_and_stops_on_closed_ev
 
     server_task.abort();
 }
+
+/// Verifies `decode_permission` only promotes `resources` to `command` when there is a single
+/// non-empty single-line entry.
+#[test]
+fn decode_permission_promotes_only_single_line_single_resource_command() {
+    let (single, _) = crate::interaction::decode_permission(
+        "sess-1",
+        &json!({
+            "id": "perm-1",
+            "action": "bash",
+            "resources": ["  cargo test --lib  "]
+        }),
+    )
+    .expect("single resource permission should decode");
+    assert!(matches!(
+        single,
+        pamu_provider_api::Interaction::Approval { command: Some(ref cmd), .. }
+            if cmd == "cargo test --lib"
+    ));
+
+    let (multi, _) = crate::interaction::decode_permission(
+        "sess-1",
+        &json!({
+            "id": "perm-2",
+            "action": "bash",
+            "resources": ["echo first", "rm -rf /"]
+        }),
+    )
+    .expect("multi resource permission should decode");
+    assert!(matches!(
+        multi,
+        pamu_provider_api::Interaction::Approval { command: None, .. }
+    ));
+
+    let (multiline, _) = crate::interaction::decode_permission(
+        "sess-1",
+        &json!({
+            "id": "perm-3",
+            "action": "shell",
+            "resources": ["echo ok\nrm -rf /"]
+        }),
+    )
+    .expect("multiline resource permission should decode");
+    assert!(matches!(
+        multiline,
+        pamu_provider_api::Interaction::Approval { command: None, .. }
+    ));
+}
+
+#[test]
+fn round12_decode_permission_recognizes_pwsh_run_shell_command_and_command_line_key() {
+    let (pwsh_perm, _) = crate::interaction::decode_permission(
+        "sess-1",
+        &json!({
+            "id": "perm-pwsh",
+            "action": "pwsh",
+            "resources": ["Get-ChildItem"]
+        }),
+    )
+    .expect("pwsh permission should decode");
+    assert!(matches!(
+        pwsh_perm,
+        pamu_provider_api::Interaction::Approval { command: Some(ref cmd), .. }
+            if cmd == "Get-ChildItem"
+    ));
+
+    let (shell_perm, _) = crate::interaction::decode_permission(
+        "sess-1",
+        &json!({
+            "id": "perm-rsc",
+            "action": "run_shell_command",
+            "CommandLine": "cargo test --lib"
+        }),
+    )
+    .expect("run_shell_command permission should decode");
+    assert!(matches!(
+        shell_perm,
+        pamu_provider_api::Interaction::Approval { command: Some(ref cmd), .. }
+            if cmd == "cargo test --lib"
+    ));
+}
