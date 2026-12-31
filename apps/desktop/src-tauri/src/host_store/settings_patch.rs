@@ -186,6 +186,24 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
     let catalog_invalidation = resolve_catalog_invalidation(&patch);
     let proxy_patch = patch.outbound_proxy.take();
     let default_worktrees_base = settings.default_worktrees_base_directory();
+    // Precompute canonical repository root outside the mutation/write lock when not already stored.
+    let precomputed_rule_scope_key = patch
+        .workspace_command_rules
+        .as_ref()
+        .map(|rules_patch| rules_patch.workspace_path.trim())
+        .filter(|trimmed| !trimmed.is_empty() && !trimmed.chars().any(char::is_control))
+        .filter(|trimmed| {
+            !settings
+                .current()
+                .workspace_command_rules
+                .contains_key(*trimmed)
+        })
+        .map(|trimmed| {
+            (
+                trimmed.to_string(),
+                resolve_canonical_repo_root_key(Path::new(trimmed)),
+            )
+        });
 
     let result = run_locked_host_mutation(settings, |mutation_guard| {
         let prev_proxy = proxy_patch
@@ -204,7 +222,12 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
                 None => Ok((SecretBatchPatch::default(), Vec::new(), None)),
             },
             |current, _commit: &SecretBatchCommit, prepared_proxy: Option<PreparedProxyPatch>| {
-                apply_desktop_settings_patch(current, patch, Some(&default_worktrees_base))?;
+                apply_desktop_settings_patch(
+                    current,
+                    patch,
+                    Some(&default_worktrees_base),
+                    precomputed_rule_scope_key.as_ref(),
+                )?;
                 if let Some(prepared) = prepared_proxy {
                     current.outbound_proxy = prepared.settings;
                     validate_settings(current)?;
@@ -263,11 +286,12 @@ fn resolve_catalog_invalidation(patch: &DesktopSettingsPatch) -> Option<Option<S
     }
 }
 
-/// Applies a validated `DesktopSettingsPatch`, normalizing `worktreesDirectory` against `default_base_dir`.
+/// Applies a validated `DesktopSettingsPatch`, reusing an optional off-lock canonical repo root key.
 pub(crate) fn apply_desktop_settings_patch(
     settings: &mut DesktopSettings,
     patch: DesktopSettingsPatch,
     default_worktrees_base: Option<&std::path::Path>,
+    precomputed_rule_scope: Option<&(String, String)>,
 ) -> Result<(), SettingsPatchError> {
     if let Some(theme) = patch.theme {
         settings.theme = theme;
@@ -349,7 +373,7 @@ pub(crate) fn apply_desktop_settings_patch(
         apply_workspace_reasoning_effort_patch(settings, effort_patch)?;
     }
     if let Some(command_rules_patch) = patch.workspace_command_rules {
-        apply_workspace_command_rules_patch(settings, command_rules_patch)?;
+        apply_workspace_command_rules_patch(settings, command_rules_patch, precomputed_rule_scope)?;
     }
     Ok(())
 }
@@ -360,7 +384,8 @@ fn apply_workspace_reasoning_effort_patch(
     patch: WorkspaceReasoningEffortPatch,
 ) -> Result<(), SettingsPatchError> {
     let scope_key = patch.scope_key.trim();
-    if scope_key.is_empty() || scope_key.len() > 256 || scope_key.chars().any(char::is_control) {
+    if !super::settings::is_valid_trimmed_token(scope_key, super::settings::MAX_SETTINGS_KEY_BYTES)
+    {
         return Err(SettingsError::InvalidSettings.into());
     }
     let next_effort = patch
@@ -373,7 +398,10 @@ fn apply_workspace_reasoning_effort_patch(
             settings.workspace_reasoning_efforts.remove(scope_key);
         }
         Some(effort) => {
-            if effort.len() > 64 || effort.chars().any(char::is_control) {
+            if !super::settings::is_valid_trimmed_token(
+                effort,
+                super::settings::MAX_REASONING_EFFORT_BYTES,
+            ) {
                 return Err(SettingsError::InvalidSettings.into());
             }
             settings
@@ -438,6 +466,7 @@ fn normalize_command_rule(
 fn resolve_command_rule_scope_key(
     settings: &DesktopSettings,
     raw_workspace_path: &str,
+    precomputed: Option<&(String, String)>,
 ) -> Result<String, SettingsError> {
     let trimmed = raw_workspace_path.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
@@ -445,6 +474,10 @@ fn resolve_command_rule_scope_key(
     }
     let key = if settings.workspace_command_rules.contains_key(trimmed) {
         trimmed.to_string()
+    } else if let Some((cached_raw, cached_key)) = precomputed
+        && cached_raw == trimmed
+    {
+        cached_key.clone()
     } else {
         resolve_canonical_repo_root_key(Path::new(trimmed))
     };
@@ -458,8 +491,9 @@ fn resolve_command_rule_scope_key(
 fn apply_workspace_command_rules_patch(
     settings: &mut DesktopSettings,
     patch: WorkspaceCommandRulesPatch,
+    precomputed: Option<&(String, String)>,
 ) -> Result<(), SettingsPatchError> {
-    let scope_key = resolve_command_rule_scope_key(settings, &patch.workspace_path)?;
+    let scope_key = resolve_command_rule_scope_key(settings, &patch.workspace_path, precomputed)?;
     match patch.action {
         WorkspaceCommandRuleAction::Upsert { rule } => {
             let normalized = normalize_command_rule(rule)?;
