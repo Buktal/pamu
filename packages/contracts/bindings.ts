@@ -371,6 +371,18 @@ export const commands = {
 	/** Prunes stale `prunable` managed worktree metadata records for `workspace_id`. */
 	agentPruneManagedWorktrees: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<PruneManagedWorktreesResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_prune_managed_worktrees", { workspaceId }, options)),
+	/**
+	 * Merges a clean managed worktree branch locally back into its target branch with conflict preflight
+	 * and optional post-merge worktree removal and merged branch deletion.
+	 */
+	agentMergeBackManagedWorktree: (request: MergeBackManagedWorktreeRequest, options?: InvokeOptions) =>
+		typedError<MergeBackManagedWorktreeResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_merge_back_managed_worktree", { request }, options)),
+	/**
+	 * Cleans up all eligible clean merged, clean unlinked, and unlocked missing/prunable worktrees
+	 * for `request.workspace_id` while safely skipping dirty, locked, submodule-containing, or busy entries.
+	 */
+	agentBulkCleanupManagedWorktrees: (request: BulkCleanupManagedWorktreesRequest, options?: InvokeOptions) =>
+		typedError<BulkCleanupManagedWorktreesResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_bulk_cleanup_managed_worktrees", { request }, options)),
 	/** Rebuilds a missing managed worktree for `thread_id` from its preserved local branch and restores writability. */
 	agentRebuildThreadWorktree: (threadId: string, options?: InvokeOptions) =>
 		typedError<RebuildThreadWorktreeResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_rebuild_thread_worktree", { threadId }, options)),
@@ -961,6 +973,32 @@ export type BrowserViewportBounds = {
 
 /**  Built-in first-class providers with official-channel CLI discovery and command guidance. */
 export type BuiltinProvider = "claude" | "codex" | "antigravity" | "opencode" | "pi";
+
+/**  Request payload for cleaning up all eligible merged, unlinked, and missing worktrees in one workspace. */
+export type BulkCleanupManagedWorktreesRequest = {
+	workspaceId: string,
+	deleteMergedBranches?: boolean,
+};
+
+/**  Aggregated outcome returned by `ManagedWorktreeService::bulk_cleanup`. */
+export type BulkCleanupManagedWorktreesResult = {
+	workspaceId: string,
+	removedPaths: string[],
+	prunedPaths: string[],
+	deletedBranches: string[],
+	skipped: BulkCleanupSkippedItem[],
+};
+
+/**  Reason one managed worktree candidate was skipped during bulk cleanup. */
+export type BulkCleanupSkipReason = "busy" | "dirty" | "locked" | "has_submodules" | "removing" | "failed";
+
+/**  Per-worktree skip entry reported inside `BulkCleanupManagedWorktreesResult`. */
+export type BulkCleanupSkippedItem = {
+	path: string,
+	branch: string | null,
+	reason: BulkCleanupSkipReason,
+	errorMessage: string | null,
+};
 
 /**  Diff comparison mode supported by `agent_get_checkpoint_diff`. */
 export type CheckpointDiffMode = "turn" | "restore_preview";
@@ -1995,6 +2033,7 @@ export type ManagedWorktreeInfo = {
 	prunableReason: string | null,
 	hasSubmodules: boolean,
 	dirty: WorktreeDirtySummary | null,
+	mergedIntoTarget: boolean,
 	probePending: boolean,
 	threads: ManagedWorktreeThreadRef[],
 	activeOperationId: string | null,
@@ -2135,6 +2174,37 @@ export type MenuAction = "open-settings" | "open-about" | "toggle-sidebar";
 
 /**  Typed backend push event for `pamu://menu-action`. */
 export type MenuActionEvent = MenuAction;
+
+/**  Request payload for merging a managed worktree branch locally back into a target branch. */
+export type MergeBackManagedWorktreeRequest = {
+	workspaceId: string,
+	worktreePath: string,
+	targetBranch?: string | null,
+	strategy: WorktreeMergeStrategy,
+	removeAfterMerge?: boolean,
+};
+
+/**  Structured outcome returned after attempting to merge a managed worktree branch back locally. */
+export type MergeBackManagedWorktreeResult = {
+	status: MergeBackWorktreeStatus,
+	worktreePath: string,
+	sourceBranch: string | null,
+	targetBranch: string | null,
+	strategy: WorktreeMergeStrategy,
+	mergedCommitOid: string | null,
+	removedWorktree: boolean,
+	deletedBranch: string | null,
+	branchRetentionReason: WorktreeBranchRetentionReason | null,
+	conflictFiles: string[],
+	blockers: WorktreeRemovalBlocker[],
+	dirty: WorktreeDirtySummary | null,
+	mainDirty: WorktreeDirtySummary | null,
+	failureCode: CommandFailureCode | null,
+	errorMessage: string | null,
+};
+
+/**  Outcome classification returned by `ManagedWorktreeService::merge_back`. */
+export type MergeBackWorktreeStatus = "merged" | "already_merged" | "main_checkout_dirty" | "conflicts" | "fast_forward_not_possible" | "worktree_dirty" | "blocked" | "invalid_target" | "failed";
 
 /**  One model advertised by a provider catalog, including optional vision capability and reasoning effort levels. */
 export type ModelInfo = {
@@ -4172,6 +4242,9 @@ export type WorktreeDirtySummary = {
 	isDirty: boolean,
 };
 
+/**  Local merge strategy supported when merging a managed worktree branch back into a target branch. */
+export type WorktreeMergeStrategy = "fast_forward" | "merge_commit" | "squash";
+
 /**  Asynchronous dirty and submodule probe result streamed for one verified managed worktree. */
 export type WorktreeProbeUpdate = {
 	workspaceId: string,
@@ -4179,6 +4252,7 @@ export type WorktreeProbeUpdate = {
 	path: string,
 	dirty: WorktreeDirtySummary | null,
 	hasSubmodules: boolean,
+	mergedIntoTarget: boolean,
 };
 
 /**  Structured occupancy summary describing one category of active resource blocking worktree removal. */

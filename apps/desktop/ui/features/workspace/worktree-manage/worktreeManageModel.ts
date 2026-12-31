@@ -7,6 +7,7 @@ import type {
   ManagedWorktreeInfo,
   WorktreeBranchRetentionReason,
   WorktreeDirtySummary,
+  WorktreeStartRefsResult,
 } from "@pamu/contracts";
 import {
   formatWorktreeLabelParts,
@@ -15,6 +16,22 @@ import {
 import type { TranslationKey } from "@/i18n";
 
 export { worktreeBlockerTranslationKey };
+
+export type BulkCleanupCandidateKind = "merged" | "unlinked" | "missing";
+
+export type BulkCleanupSkippedKind =
+  "dirty" | "locked" | "submodules" | "probe_pending";
+
+export interface BulkCleanupPlan {
+  eligible: Array<{
+    worktree: ManagedWorktreeInfo;
+    kind: BulkCleanupCandidateKind;
+  }>;
+  skipped: Array<{
+    worktree: ManagedWorktreeInfo;
+    kind: BulkCleanupSkippedKind;
+  }>;
+}
 
 export interface ForceConfirmationInput {
   health: ManagedWorktreeInfo["health"];
@@ -82,4 +99,89 @@ export function worktreeBranchRetentionReasonKey(
     case "delete_failed":
       return "worktreeManage.branchRetainedDeleteFailed";
   }
+}
+
+// Returns whether a managed worktree row is eligible for the inline local Merge-back workflow.
+export function isWorktreeMergeable(
+  worktree: Pick<ManagedWorktreeInfo, "health" | "branch" | "mergedIntoTarget">,
+): boolean {
+  if (worktree.health !== "ready" && worktree.health !== "orphan") {
+    return false;
+  }
+  if (!worktree.branch || worktree.mergedIntoTarget) {
+    return false;
+  }
+  return true;
+}
+
+// Classifies managed worktrees into safe bulk-cleanup candidates and protected skipped items.
+export function classifyBulkCleanupCandidates(
+  worktrees: readonly ManagedWorktreeInfo[],
+): BulkCleanupPlan {
+  const eligible: BulkCleanupPlan["eligible"] = [];
+  const skipped: BulkCleanupPlan["skipped"] = [];
+
+  for (const worktree of worktrees) {
+    if (
+      worktree.health === "creating" ||
+      worktree.health === "crash_leftover"
+    ) {
+      continue;
+    }
+    if (worktree.health === "missing" || worktree.prunable) {
+      if (worktree.locked) {
+        skipped.push({ worktree, kind: "locked" });
+      } else {
+        eligible.push({ worktree, kind: "missing" });
+      }
+      continue;
+    }
+
+    const isMerged = worktree.mergedIntoTarget;
+    const isUnlinked = worktree.health === "orphan";
+    if (!isMerged && !isUnlinked) continue;
+
+    if (worktree.probePending) {
+      skipped.push({ worktree, kind: "probe_pending" });
+    } else if (worktree.dirty?.isDirty) {
+      skipped.push({ worktree, kind: "dirty" });
+    } else if (worktree.locked) {
+      skipped.push({ worktree, kind: "locked" });
+    } else if (worktree.hasSubmodules) {
+      skipped.push({ worktree, kind: "submodules" });
+    } else {
+      eligible.push({
+        worktree,
+        kind: isMerged ? "merged" : "unlinked",
+      });
+    }
+  }
+
+  return { eligible, skipped };
+}
+
+// Resolves selectable local target branches and the preferred default target for one worktree branch.
+export function resolveMergeTargetOptions(
+  startRefs: WorktreeStartRefsResult | null,
+  sourceBranch: string | null,
+): { options: string[]; defaultTarget: string } {
+  const seen = new Set<string>();
+  const options: string[] = [];
+  for (const branch of startRefs?.localBranches ?? []) {
+    if (!branch || branch === sourceBranch || seen.has(branch)) continue;
+    seen.add(branch);
+    options.push(branch);
+  }
+  const headBranch = startRefs?.head?.branch ?? null;
+  if (headBranch && headBranch !== sourceBranch && !seen.has(headBranch)) {
+    options.unshift(headBranch);
+    seen.add(headBranch);
+  }
+  const defaultTarget =
+    (headBranch && seen.has(headBranch) ? headBranch : null) ??
+    (seen.has("main") ? "main" : null) ??
+    (seen.has("master") ? "master" : null) ??
+    options[0] ??
+    "";
+  return { options, defaultTarget };
 }

@@ -18,6 +18,7 @@ use crate::{
 };
 
 use super::{
+    branch_merge_proof::is_branch_merged_read_only,
     git_ops::{
         PorcelainWorktree, SourceRepo, detect_initialized_submodules, list_merge_bases,
         list_porcelain_worktrees, list_start_refs, probe_dirty_status_cancellable,
@@ -35,17 +36,21 @@ use super::{
 /// Maximum number of concurrent per-worktree Git dirty/submodule probes during async enrichment.
 pub const WORKTREE_PROBE_CONCURRENCY: usize = 4;
 
-/// Verified on-disk linked worktree scheduled for asynchronous dirty and submodule probing.
+/// Verified on-disk linked worktree scheduled for asynchronous dirty, submodule, and merge-proof probing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorktreeProbeTarget {
     pub path: String,
     pub worktree_toplevel: PathBuf,
     pub git_dir: PathBuf,
+    pub checkout_root: PathBuf,
+    pub git_common_dir: PathBuf,
+    pub branch: Option<String>,
 }
 
 /// Shared immutable context passed while assembling metadata entries for one workspace.
 struct MetadataBuildContext<'a> {
     workspace_id: Uuid,
+    source: &'a SourceRepo,
     merge_bases: &'a HashMap<String, String>,
     threads_by_key: &'a HashMap<String, Vec<ManagedWorktreeThreadRef>>,
     active_creations: &'a [WorktreeCreationRecord],
@@ -113,6 +118,7 @@ impl ManagedWorktreeService {
             if let Some(update) = updates.remove(&info.path) {
                 info.dirty = update.dirty;
                 info.has_submodules = update.has_submodules;
+                info.merged_into_target = update.merged_into_target;
                 info.probe_pending = false;
             }
         }
@@ -151,6 +157,7 @@ impl ManagedWorktreeService {
 
         let ctx = MetadataBuildContext {
             workspace_id,
+            source: &source,
             merge_bases: &merge_bases,
             threads_by_key: &threads_by_key,
             active_creations: &active_creations,
@@ -250,12 +257,25 @@ impl ManagedWorktreeService {
                 .ok();
                 let has_submodules =
                     detect_initialized_submodules(&target.worktree_toplevel, &target.git_dir);
+                let merged_into_target = if probe_cancel.is_cancelled() {
+                    false
+                } else {
+                    target.branch.as_deref().is_some_and(|branch| {
+                        is_branch_merged_read_only(
+                            &cli,
+                            &target.checkout_root,
+                            &target.git_common_dir,
+                            branch,
+                        )
+                    })
+                };
                 Ok(WorktreeProbeUpdate {
                     workspace_id,
                     request_seq,
                     path: target.path,
                     dirty,
                     has_submodules,
+                    merged_into_target,
                 })
             })
             .await;
@@ -268,6 +288,7 @@ impl ManagedWorktreeService {
             path: fallback_path,
             dirty: None,
             has_submodules: false,
+            merged_into_target: false,
         }))
     }
 
@@ -412,6 +433,9 @@ impl ManagedWorktreeService {
             path: path_str.clone(),
             worktree_toplevel: candidate.verified_path,
             git_dir,
+            checkout_root: ctx.source.checkout_root.clone(),
+            git_common_dir: ctx.source.git_common_dir.clone(),
+            branch: candidate.entry.branch.clone(),
         });
         let probe_pending = probe_target.is_some();
 
@@ -432,6 +456,7 @@ impl ManagedWorktreeService {
             prunable_reason: candidate.entry.prunable_reason,
             has_submodules: false,
             dirty: None,
+            merged_into_target: false,
             probe_pending,
             threads: thread_refs,
             active_operation_id: active_op_id,
@@ -574,6 +599,7 @@ fn append_in_flight_creation_entries(
             prunable_reason: None,
             has_submodules: false,
             dirty: None,
+            merged_into_target: false,
             probe_pending: false,
             threads: Vec::new(),
             active_operation_id: Some(creation.operation_id),

@@ -22,6 +22,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       badgeMissing: "目录缺失",
       badgeLocked: "已锁定",
       badgeSubmodules: "含子模块",
+      badgeMerged: "已合并",
       badgeCheckingStatus: "检查状态中…",
       badgeDirty: "未提交改动（{{count}}）",
       dirtyBreakdown:
@@ -110,6 +111,61 @@ export const worktreeManageLocale = defineLocaleBundle({
         pending_interaction: "{{count}} 条待处理确认请求",
         removing: "该工作副本正在移除中",
       },
+      mergeBack: {
+        action: "合并回分支",
+        targetBranchLabel: "目标分支",
+        targetBranchPlaceholder: "选择目标分支",
+        loadingTargets: "正在加载分支…",
+        strategyLabel: "合并策略",
+        strategyFastForward: "快进",
+        strategyMergeCommit: "合并提交",
+        strategySquash: "压缩提交",
+        removeAfterMerge: "合并后移除工作副本并删除已合并分支",
+        cancel: "取消",
+        submit: "合并到 {{branch}}",
+        submitDefault: "合并回主分支",
+        merging: "正在合并…",
+        mergedNotice: "已将「{{source}}」合并到「{{target}}」。",
+        mergedAndCleanedNotice:
+          "已将「{{source}}」合并到「{{target}}」，并清理了工作副本。",
+        alreadyMergedNotice: "「{{source}}」已合并到「{{target}}」。",
+        errorTitle: "无法合并回分支",
+        errorMainCheckoutDirty:
+          "主工作区存在未提交改动，请先提交或暂存后再合并。",
+        errorWorktreeDirty:
+          "当前工作副本存在未提交改动，请先提交或清理后再合并。",
+        errorFastForwardNotPossible:
+          "目标分支已有新提交，无法执行快进合并，请改用「合并提交」或「压缩提交」。",
+        errorConflicts: "检测到合并冲突（未改动主工作区）：",
+        errorBlocked: "当前工作副本存在活动占用，暂不可合并。",
+        errorInvalidTarget: "所选目标分支不可用或已在其他工作副本中检出。",
+        errorFailed: "合并回分支失败，请重试。",
+      },
+      bulkCleanup: {
+        headerAction: "清理已合并与失效（{{count}}）",
+        title: "清理已合并与失效工作副本？",
+        description:
+          "以下安全且无未提交改动的工作副本将被移除或清理，含未提交改动、锁定或子模块的工作副本将自动跳过。",
+        eligibleHeading: "将被清理（{{count}}）",
+        skippedHeading: "将自动跳过（{{count}}）",
+        reasonMerged: "已合并",
+        reasonUnlinked: "未关联对话",
+        reasonMissing: "目录缺失",
+        skipDirty: "含未提交改动",
+        skipLocked: "已锁定",
+        skipSubmodules: "含子模块",
+        skipProbePending: "状态检查中",
+        deleteMergedBranchesLabel: "同时安全删除已验证合并回基准分支的本地分支",
+        cancel: "取消",
+        confirmAction: "清理（{{count}}）",
+        cleaning: "正在清理…",
+        summaryNotice:
+          "已清理 {{cleaned}} 个工作副本（删除 {{branches}} 个已合并分支）。",
+        summaryWithSkippedNotice:
+          "已清理 {{cleaned}} 个工作副本，跳过 {{skipped}} 个受保护工作副本。",
+        nothingCleanedNotice: "没有可安全清理的工作副本。",
+        failed: "批量清理工作副本失败，请重试。",
+      },
     },
   },
   "en-US": {
@@ -129,6 +185,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       badgeMissing: "Missing on disk",
       badgeLocked: "Locked",
       badgeSubmodules: "Submodules",
+      badgeMerged: "Merged",
       badgeCheckingStatus: "Checking status…",
       badgeDirty: "Uncommitted ({{count}})",
       dirtyBreakdown:
@@ -222,6 +279,66 @@ export const worktreeManageLocale = defineLocaleBundle({
         active_turn: "{{count}} active task(s)",
         pending_interaction: "{{count}} pending prompt(s)",
         removing: "Removal already in progress",
+      },
+      mergeBack: {
+        action: "Merge back",
+        targetBranchLabel: "Target branch",
+        targetBranchPlaceholder: "Select target branch",
+        loadingTargets: "Loading branches…",
+        strategyLabel: "Merge strategy",
+        strategyFastForward: "Fast-forward",
+        strategyMergeCommit: "Merge commit",
+        strategySquash: "Squash",
+        removeAfterMerge:
+          "Remove worktree and delete merged branch after merge",
+        cancel: "Cancel",
+        submit: "Merge into {{branch}}",
+        submitDefault: "Merge back",
+        merging: "Merging…",
+        mergedNotice: 'Merged "{{source}}" into "{{target}}".',
+        mergedAndCleanedNotice:
+          'Merged "{{source}}" into "{{target}}" and cleaned up the worktree.',
+        alreadyMergedNotice:
+          '"{{source}}" is already merged into "{{target}}".',
+        errorTitle: "Cannot merge back",
+        errorMainCheckoutDirty:
+          "Main workspace checkout has uncommitted changes. Commit or stash them before merging.",
+        errorWorktreeDirty:
+          "This worktree has uncommitted changes. Commit or clean them before merging.",
+        errorFastForwardNotPossible:
+          "Target branch has diverged; fast-forward is not possible. Choose Merge commit or Squash.",
+        errorConflicts: "Merge conflicts detected (main checkout untouched):",
+        errorBlocked:
+          "This worktree has active tasks and cannot be merged right now.",
+        errorInvalidTarget:
+          "Selected target branch is unavailable or checked out in another worktree.",
+        errorFailed: "Failed to merge worktree back. Please retry.",
+      },
+      bulkCleanup: {
+        headerAction: "Clean up merged & stale ({{count}})",
+        title: "Clean up merged & stale worktrees?",
+        description:
+          "The clean merged, unlinked, and missing worktrees below will be removed or pruned. Dirty, locked, or submodule worktrees are automatically skipped.",
+        eligibleHeading: "Will be cleaned up ({{count}})",
+        skippedHeading: "Will be skipped ({{count}})",
+        reasonMerged: "Merged",
+        reasonUnlinked: "Unlinked",
+        reasonMissing: "Missing",
+        skipDirty: "Uncommitted changes",
+        skipLocked: "Locked",
+        skipSubmodules: "Submodules",
+        skipProbePending: "Checking status",
+        deleteMergedBranchesLabel:
+          "Also safely delete local branches proven merged into their base branch",
+        cancel: "Cancel",
+        confirmAction: "Clean up ({{count}})",
+        cleaning: "Cleaning up…",
+        summaryNotice:
+          "Cleaned up {{cleaned}} worktree(s) and deleted {{branches}} merged branch(es).",
+        summaryWithSkippedNotice:
+          "Cleaned up {{cleaned}} worktree(s); skipped {{skipped}} protected worktree(s).",
+        nothingCleanedNotice: "No eligible worktrees were cleaned up.",
+        failed: "Bulk cleanup failed. Please retry.",
       },
     },
   },

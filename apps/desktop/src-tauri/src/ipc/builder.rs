@@ -141,6 +141,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::worktrees::agent_list_worktree_creations,
             commands::worktrees::agent_remove_managed_worktree,
             commands::worktrees::agent_prune_managed_worktrees,
+            commands::worktrees::agent_merge_back_managed_worktree,
+            commands::worktrees::agent_bulk_cleanup_managed_worktrees,
             commands::worktrees::agent_rebuild_thread_worktree,
             commands::worktrees::agent_start_worktree_setup,
             commands::worktrees::agent_wait_worktree_setup,

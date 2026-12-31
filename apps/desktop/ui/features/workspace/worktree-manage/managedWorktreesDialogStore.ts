@@ -10,6 +10,7 @@ import type {
   ManagedWorktreeListResult,
   RemoveManagedWorktreeResult,
   WorktreeDirtySummary,
+  WorktreeMergeStrategy,
   WorktreeProbeUpdate,
   WorktreeRemovalBlocker,
 } from "@pamu/contracts";
@@ -34,9 +35,16 @@ import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
 import { appToast, useWorkbenchSyncStore } from "@/state";
 import {
+  type BulkCleanupConfirmState,
+  createMergeAndBulkActions,
+  type MergeBackPanelState,
+} from "./worktreeManageActions";
+import {
   requiresWorktreeForceConfirmation,
   worktreeBranchRetentionReasonKey,
 } from "./worktreeManageModel";
+
+export type { BulkCleanupConfirmState, MergeBackPanelState };
 
 export interface WorktreeRowError {
   message: string;
@@ -67,6 +75,10 @@ export interface ManagedWorktreesDialogState {
   rowErrors: Record<string, WorktreeRowError>;
   confirmTarget: RemoveWorktreeConfirmState | null;
   removing: boolean;
+  mergeBackPanel: MergeBackPanelState | null;
+  merging: boolean;
+  bulkCleanupConfirm: BulkCleanupConfirmState | null;
+  bulkCleaning: boolean;
   togglingAutoRun: boolean;
   openDialog: (workspaceId: string) => Promise<void>;
   closeDialog: () => void;
@@ -77,6 +89,16 @@ export interface ManagedWorktreesDialogState {
   setDeleteMergedBranch: (checked: boolean) => void;
   confirmRemove: () => Promise<boolean>;
   pruneWorktree: (worktree: ManagedWorktreeInfo) => Promise<boolean>;
+  openMergeBack: (worktree: ManagedWorktreeInfo) => Promise<void>;
+  closeMergeBack: () => void;
+  setMergeBackTargetBranch: (branch: string) => void;
+  setMergeBackStrategy: (strategy: WorktreeMergeStrategy) => void;
+  setMergeBackRemoveAfterMerge: (checked: boolean) => void;
+  submitMergeBack: () => Promise<boolean>;
+  requestBulkCleanup: () => void;
+  cancelBulkCleanup: () => void;
+  setBulkCleanupDeleteMergedBranches: (checked: boolean) => void;
+  confirmBulkCleanup: () => Promise<boolean>;
   toggleAutoRunWorktreeSetup: (next: boolean) => Promise<boolean>;
   reset: () => void;
 }
@@ -136,6 +158,10 @@ function createIdleDialogSlice(): Pick<
   | "rowErrors"
   | "confirmTarget"
   | "removing"
+  | "mergeBackPanel"
+  | "merging"
+  | "bulkCleanupConfirm"
+  | "bulkCleaning"
   | "togglingAutoRun"
 > {
   return {
@@ -148,6 +174,10 @@ function createIdleDialogSlice(): Pick<
     rowErrors: {},
     confirmTarget: null,
     removing: false,
+    mergeBackPanel: null,
+    merging: false,
+    bulkCleanupConfirm: null,
+    bulkCleaning: false,
     togglingAutoRun: false,
   };
 }
@@ -186,6 +216,7 @@ function applyProbeUpdateToDialogState(
             ...state.confirmTarget.worktree,
             dirty: update.dirty,
             hasSubmodules: update.hasSubmodules,
+            mergedIntoTarget: update.mergedIntoTarget,
             probePending: false,
           },
           dirty: update.dirty,
@@ -510,10 +541,17 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
       await get().reload();
     },
 
-    // Closes the dialog unless a removal or prune operation is actively running.
+    // Closes the dialog unless a removal, prune, merge-back, or bulk-cleanup operation is actively running.
     closeDialog: () => {
       const state = get();
-      if (state.removing || state.pruningPath !== null) return;
+      if (
+        state.removing ||
+        state.pruningPath !== null ||
+        state.merging ||
+        state.bulkCleaning
+      ) {
+        return;
+      }
       sessionGen += 1;
       listSeq += 1;
       set(createIdleDialogSlice());
@@ -568,6 +606,12 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
     // Prunes stale missing/prunable worktree metadata for the workspace and reloads the live list.
     pruneWorktree: (worktree) =>
       executePruneWorktree(get, set, worktree, getSessionGen),
+
+    ...createMergeAndBulkActions(get, set, getSessionGen, {
+      notifyRemoved: notifyRemovedWorktreeEffects,
+      invalidateQueries: invalidateWorkspaceQueries,
+      syncActiveThread: syncActiveThreadIfMatchingWorktree,
+    }),
 
     // Toggles workspace-level automatic execution of `.pamu/worktree-setup.json`.
     toggleAutoRunWorktreeSetup: async (next) => {

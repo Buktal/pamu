@@ -23,9 +23,10 @@ use pamu_agent_runtime::{
     model::CreateThread,
     terminal::CreateTerminalInput,
     worktrees::{
-        CreateManagedWorktreeRequest, DeleteThreadOptions, ManagedWorktreeHealth,
-        RemoveManagedWorktreeRequest, RemoveManagedWorktreeStatus, ThreadWorktreeStrategy,
-        WorktreeRemovalBlockerKind,
+        BulkCleanupManagedWorktreesRequest, BulkCleanupSkipReason, CreateManagedWorktreeRequest,
+        DeleteThreadOptions, ManagedWorktreeHealth, MergeBackManagedWorktreeRequest,
+        MergeBackWorktreeStatus, RemoveManagedWorktreeRequest, RemoveManagedWorktreeStatus,
+        ThreadWorktreeStrategy, WorktreeMergeStrategy, WorktreeRemovalBlockerKind,
     },
 };
 use pamu_provider_api::{
@@ -2728,5 +2729,448 @@ async fn list_metadata_and_stream_worktree_probes_enriches_and_preserves_removal
     assert!(full_dirty.dirty.as_ref().is_some_and(|d| d.is_dirty));
     assert_eq!(other_ws.id, other_ws.id);
 
+    services.runtime.shutdown().await;
+}
+
+/// Verifies local merge-back across fast-forward, merge commit, and squash strategies, optional
+/// post-merge worktree removal + merged branch deletion, read-only `merged_into_target` probing,
+/// and non-mutating preflight refusals for dirty main checkout, diverged fast-forward, and conflicts.
+#[tokio::test]
+async fn worktree_merge_back_strategies_and_preflight_safety() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+
+    // 1. Fast-forward merge without removal -> `merged_into_target` becomes true on list().
+    let wt_ff = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/ff-merge".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(Path::new(&wt_ff.path).join("ff.txt"), "fast-forward\n").unwrap();
+    run_git(Path::new(&wt_ff.path), &["add", "ff.txt"]);
+    run_git(Path::new(&wt_ff.path), &["commit", "-q", "-m", "ff commit"]);
+
+    let before_ff = services.worktrees.list(ws.id).await.unwrap();
+    assert!(
+        !before_ff
+            .worktrees
+            .iter()
+            .find(|w| w.path == wt_ff.path)
+            .unwrap()
+            .merged_into_target
+    );
+
+    let ff_res = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_ff.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(ff_res.status, MergeBackWorktreeStatus::Merged);
+    assert!(ff_res.merged_commit_oid.is_some());
+    assert!(!ff_res.removed_worktree);
+    assert!(repo.join("ff.txt").is_file());
+
+    let after_ff = services.worktrees.list(ws.id).await.unwrap();
+    assert!(
+        after_ff
+            .worktrees
+            .iter()
+            .find(|w| w.path == wt_ff.path)
+            .unwrap()
+            .merged_into_target,
+        "merged worktree must report merged_into_target == true"
+    );
+
+    // 2. Diverged branch: fast-forward rejected, merge_commit succeeds + removes worktree & deletes branch.
+    let wt_mc = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/merge-commit".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(Path::new(&wt_mc.path).join("mc.txt"), "merge commit\n").unwrap();
+    run_git(Path::new(&wt_mc.path), &["add", "mc.txt"]);
+    run_git(Path::new(&wt_mc.path), &["commit", "-q", "-m", "mc commit"]);
+
+    // Advance main so target has diverged.
+    fs::write(repo.join("main-only.txt"), "main advance\n").unwrap();
+    run_git(&repo, &["add", "main-only.txt"]);
+    run_git(&repo, &["commit", "-q", "-m", "advance main"]);
+
+    let ff_rejected = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_mc.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::FastForward,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        ff_rejected.status,
+        MergeBackWorktreeStatus::FastForwardNotPossible
+    );
+
+    let mc_res = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_mc.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::MergeCommit,
+            remove_after_merge: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(mc_res.status, MergeBackWorktreeStatus::Merged);
+    assert!(mc_res.removed_worktree);
+    assert_eq!(mc_res.deleted_branch.as_deref(), Some("feat/merge-commit"));
+    assert!(!Path::new(&wt_mc.path).exists());
+    assert!(repo.join("mc.txt").is_file());
+    assert!(run_git(&repo, &["branch", "--list", "feat/merge-commit"]).is_empty());
+
+    // 3. Squash merge + remove_after_merge removes worktree and proves squash-merge to delete branch.
+    let wt_sq = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/squash-merge".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(Path::new(&wt_sq.path).join("sq.txt"), "squash 1\n").unwrap();
+    run_git(Path::new(&wt_sq.path), &["add", "sq.txt"]);
+    run_git(Path::new(&wt_sq.path), &["commit", "-q", "-m", "sq 1"]);
+    fs::write(Path::new(&wt_sq.path).join("sq.txt"), "squash 2\n").unwrap();
+    run_git(Path::new(&wt_sq.path), &["add", "sq.txt"]);
+    run_git(Path::new(&wt_sq.path), &["commit", "-q", "-m", "sq 2"]);
+
+    let sq_res = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_sq.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::Squash,
+            remove_after_merge: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(sq_res.status, MergeBackWorktreeStatus::Merged);
+    assert!(sq_res.removed_worktree);
+    assert_eq!(sq_res.deleted_branch.as_deref(), Some("feat/squash-merge"));
+    assert_eq!(
+        fs::read_to_string(repo.join("sq.txt")).unwrap(),
+        "squash 2\n"
+    );
+
+    // 4. Dirty main checkout refuses merge-back before mutating anything.
+    let wt_conflict = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/conflict-branch".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(
+        Path::new(&wt_conflict.path).join("README.md"),
+        "branch edit\n",
+    )
+    .unwrap();
+    run_git(Path::new(&wt_conflict.path), &["add", "README.md"]);
+    run_git(
+        Path::new(&wt_conflict.path),
+        &["commit", "-q", "-m", "branch edit"],
+    );
+
+    fs::write(repo.join("uncommitted.txt"), "dirty main\n").unwrap();
+    let dirty_main_res = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_conflict.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::MergeCommit,
+            remove_after_merge: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        dirty_main_res.status,
+        MergeBackWorktreeStatus::MainCheckoutDirty
+    );
+    assert!(
+        dirty_main_res
+            .main_dirty
+            .as_ref()
+            .is_some_and(|d| d.is_dirty)
+    );
+    fs::remove_file(repo.join("uncommitted.txt")).unwrap();
+
+    // 5. Conflicting change on main -> isolated merge-tree reports Conflicts without dirtying main!
+    fs::write(repo.join("README.md"), "main conflicting edit\n").unwrap();
+    run_git(&repo, &["add", "README.md"]);
+    run_git(&repo, &["commit", "-q", "-m", "main edit"]);
+    let head_before = run_git(&repo, &["rev-parse", "HEAD"]);
+
+    let conflict_res = services
+        .worktrees
+        .merge_back(MergeBackManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_conflict.path.clone(),
+            target_branch: Some("main".into()),
+            strategy: WorktreeMergeStrategy::MergeCommit,
+            remove_after_merge: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(conflict_res.status, MergeBackWorktreeStatus::Conflicts);
+    assert!(
+        conflict_res
+            .conflict_files
+            .contains(&"README.md".to_string())
+    );
+    assert!(!conflict_res.removed_worktree);
+    assert_eq!(run_git(&repo, &["rev-parse", "HEAD"]), head_before);
+    assert!(
+        run_git(&repo, &["status", "--porcelain"]).is_empty(),
+        "isolated merge-tree conflict preflight must leave main checkout completely clean"
+    );
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `bulk_cleanup` removes clean merged, clean unlinked, and missing/prunable worktrees
+/// while skipping dirty, locked, and busy worktrees and only deleting proven-merged branches.
+#[tokio::test]
+async fn worktree_bulk_cleanup_removes_safe_and_skips_unsafe() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, mut started_rx) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+
+    // 1. Clean merged worktree (bound to a thread so it is `Ready`, yet merged into `main`).
+    let merged_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/bulk-merged".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap()
+        .thread;
+    let wt_merged_path = merged_thread.worktree_path.clone().unwrap();
+    let wt_merged_str = wt_merged_path.to_string_lossy().into_owned();
+    fs::write(wt_merged_path.join("merged.txt"), "merged\n").unwrap();
+    run_git(&wt_merged_path, &["add", "merged.txt"]);
+    run_git(&wt_merged_path, &["commit", "-q", "-m", "merged commit"]);
+    run_git(&repo, &["merge", "--ff-only", "feat/bulk-merged"]);
+
+    // 2. Clean unlinked orphan worktree with an UNMERGED commit (must be removed, branch preserved).
+    let wt_orphan = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/bulk-orphan-unmerged".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(Path::new(&wt_orphan.path).join("orphan.txt"), "unmerged\n").unwrap();
+    run_git(Path::new(&wt_orphan.path), &["add", "orphan.txt"]);
+    run_git(
+        Path::new(&wt_orphan.path),
+        &["commit", "-q", "-m", "orphan commit"],
+    );
+
+    // 3. Missing/prunable worktree.
+    let wt_missing = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/bulk-missing".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::remove_dir_all(&wt_missing.path).unwrap();
+
+    // 4. Dirty unlinked worktree -> must be skipped (`Dirty`).
+    let wt_dirty = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/bulk-dirty".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    fs::write(Path::new(&wt_dirty.path).join("dirty.txt"), "keep me\n").unwrap();
+
+    // 5. Locked unlinked worktree -> must be skipped (`Locked`).
+    let wt_locked = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/bulk-locked".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    run_git(&repo, &["worktree", "lock", &wt_locked.path]);
+
+    // 6. Busy worktree (active turn) -> must be skipped (`Busy`).
+    let busy_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/bulk-busy".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap()
+        .thread;
+    let wt_busy_str = busy_thread
+        .worktree_path
+        .clone()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let busy_turn = Uuid::new_v4();
+    services
+        .runtime
+        .send(busy_thread.id, busy_turn, "hold".into())
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
+        .await
+        .unwrap();
+
+    let result = services
+        .worktrees
+        .bulk_cleanup(BulkCleanupManagedWorktreesRequest {
+            workspace_id: ws.id,
+            delete_merged_branches: true,
+        })
+        .await
+        .unwrap();
+
+    assert!(result.removed_paths.contains(&wt_merged_str));
+    assert!(result.removed_paths.contains(&wt_orphan.path));
+    assert_eq!(result.pruned_paths, vec![wt_missing.path.clone()]);
+    assert!(
+        result
+            .deleted_branches
+            .contains(&"feat/bulk-merged".to_string())
+    );
+    assert!(
+        !result
+            .deleted_branches
+            .contains(&"feat/bulk-orphan-unmerged".to_string()),
+        "unmerged branch must never be deleted"
+    );
+    assert!(
+        !run_git(&repo, &["branch", "--list", "feat/bulk-orphan-unmerged"]).is_empty(),
+        "unmerged branch must still exist in git"
+    );
+    assert!(run_git(&repo, &["branch", "--list", "feat/bulk-merged"]).is_empty());
+
+    assert!(
+        result.skipped.iter().any(|item| {
+            item.path == wt_dirty.path && item.reason == BulkCleanupSkipReason::Dirty
+        })
+    );
+    assert!(result.skipped.iter().any(|item| {
+        item.path == wt_locked.path && item.reason == BulkCleanupSkipReason::Locked
+    }));
+    assert!(
+        result
+            .skipped
+            .iter()
+            .any(|item| { item.path == wt_busy_str && item.reason == BulkCleanupSkipReason::Busy })
+    );
+    assert!(Path::new(&wt_dirty.path).exists());
+    assert!(Path::new(&wt_locked.path).exists());
+    assert!(Path::new(&wt_busy_str).exists());
+
+    adapter.release(busy_turn).await;
+    let _ = wait_turn_terminal(&services.runtime, busy_thread.id, busy_turn).await;
     services.runtime.shutdown().await;
 }

@@ -222,15 +222,15 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Resolved target metadata validated at the entry of `ManagedWorktreeService::remove`.
-struct RemovalTarget {
-    workspace_id: Uuid,
-    workspace_path: PathBuf,
-    source: SourceRepo,
-    porcelain: PorcelainWorktree,
-    canonical_wt: PathBuf,
-    wt_str: String,
-    execution_root_key: String,
+/// Resolved target metadata validated at the entry of worktree removal or merge-back.
+pub(super) struct RemovalTarget {
+    pub(super) workspace_id: Uuid,
+    pub(super) workspace_path: PathBuf,
+    pub(super) source: SourceRepo,
+    pub(super) porcelain: PorcelainWorktree,
+    pub(super) canonical_wt: PathBuf,
+    pub(super) wt_str: String,
+    pub(super) execution_root_key: String,
 }
 
 impl ManagedWorktreeService {
@@ -304,15 +304,21 @@ impl ManagedWorktreeService {
         &self,
         request: &RemoveManagedWorktreeRequest,
     ) -> Result<RemovalTarget, RuntimeError> {
-        let workspace_path = self
-            .inner
-            .runtime
-            .workspace_path(request.workspace_id)
-            .await?;
+        self.resolve_managed_target_by_path(request.workspace_id, &request.worktree_path)
+            .await
+    }
+
+    /// Resolves and validates that `worktree_path` is a registered Pamu-managed worktree in `workspace_id`.
+    pub(super) async fn resolve_managed_target_by_path(
+        &self,
+        workspace_id: Uuid,
+        worktree_path: &str,
+    ) -> Result<RemovalTarget, RuntimeError> {
+        let workspace_path = self.inner.runtime.workspace_path(workspace_id).await?;
         let managed_roots = self.inner.runtime.managed_worktree_roots();
         let source = self.resolve_source_repo_blocking(&workspace_path).await?;
 
-        let raw_path = PathBuf::from(request.worktree_path.trim());
+        let raw_path = PathBuf::from(worktree_path.trim());
         let candidate_path = dunce::canonicalize(&raw_path).unwrap_or(raw_path);
         if extract_managed_worktree_parts(&candidate_path, &managed_roots).is_none() {
             return Err(RuntimeError::Worktree(WorktreeError::NotManaged));
@@ -332,7 +338,7 @@ impl ManagedWorktreeService {
         let execution_root_key = normalize_identity_key(&execution_path.to_string_lossy());
 
         Ok(RemovalTarget {
-            workspace_id: request.workspace_id,
+            workspace_id,
             workspace_path,
             source,
             porcelain,
