@@ -8,8 +8,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createRef } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { appButtonVariants } from "@/components/Button";
 import { PptxElementActionBar } from "@/components/document-preview/PptxElementActionBar";
 import {
+  AppCheckbox,
+  AppInputGroup,
+  AppInputGroupInput,
+  AppSelect,
   AppTextarea,
   FormField,
   FormFieldDescription,
@@ -17,6 +22,8 @@ import {
   FormFieldLabel,
   useFormFieldA11y,
 } from "@/components/FormField";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ExternalMcpFormDialogBody } from "@/features/extensions/mcp/ExternalMcpFormDialog";
@@ -95,8 +102,11 @@ describe("FormField React context ARIA wiring", () => {
     expect(errId).toBeTruthy();
     expect(describedBy).toBe(`${descId} ${errId}`);
     expect(extractAttr(inputTag, "aria-invalid")).toBe("true");
-    // Omit role="alert" on FormFieldError when already linked via aria-describedby inside FormField.
+    // Omit role="alert" on FormFieldError when already linked via aria-describedby inside FormField,
+    // while keeping a polite atomic live region so bound-control errors still announce on focus.
     expect(errTag).not.toContain('role="alert"');
+    expect(extractAttr(errTag, "aria-live")).toBe("polite");
+    expect(extractAttr(errTag, "aria-atomic")).toBe("true");
 
     const textareaHtml = renderToStaticMarkup(
       <FormField data-invalid={true}>
@@ -173,6 +183,129 @@ describe("FormField React context ARIA wiring", () => {
     expect(politeTag).toContain('id="polite-err"');
     expect(politeTag).toContain('role="status"');
     expect(politeTag).toContain('aria-live="polite"');
+  });
+
+  test("wires AppSelect, AppCheckbox, and ToggleSwitch inside FormField and avoids duplicate IDs", () => {
+    const selectHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Scope</FormFieldLabel>
+        <AppSelect
+          value="all"
+          onValueChange={() => {}}
+          ariaLabel="Scope"
+          testId="ctx-select"
+          options={[
+            {
+              value: "all",
+              label: "All workspaces",
+              trailing: <span data-testid="opt-trailing">42</span>,
+            },
+          ]}
+        />
+        <FormFieldDescription data-testid="ctx-select-desc">
+          Filter scope
+        </FormFieldDescription>
+      </FormField>,
+    );
+    const selectLabelFor = extractAttr(
+      /<label[^>]*>/.exec(selectHtml)?.[0] ?? "",
+      "for",
+    );
+    const selectTrigger = extractTagByTestId(selectHtml, "ctx-select");
+    const selectDesc = extractTagByTestId(selectHtml, "ctx-select-desc");
+    expect(extractAttr(selectTrigger, "id")).toBe(selectLabelFor);
+    expect(extractAttr(selectTrigger, "aria-describedby")).toBe(
+      extractAttr(selectDesc, "id"),
+    );
+    // Closed trigger renders plain label without injecting trailing popup count.
+    expect(selectHtml).not.toContain('data-testid="opt-trailing"');
+
+    const checkboxHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Accept</FormFieldLabel>
+        <AppCheckbox data-testid="ctx-checkbox" />
+        <FormFieldDescription data-testid="ctx-checkbox-desc">
+          Must accept terms
+        </FormFieldDescription>
+        <FormFieldError data-testid="ctx-checkbox-err">Required</FormFieldError>
+      </FormField>,
+    );
+    const checkboxLabelFor = extractAttr(
+      /<label[^>]*>/.exec(checkboxHtml)?.[0] ?? "",
+      "for",
+    );
+    const checkboxTag = extractTagByTestId(checkboxHtml, "ctx-checkbox");
+    const checkboxDesc = extractTagByTestId(checkboxHtml, "ctx-checkbox-desc");
+    const checkboxErr = extractTagByTestId(checkboxHtml, "ctx-checkbox-err");
+    // Base UI forwards `id` to the native labelable <input> while keeping ARIA attrs on the root control.
+    expect(checkboxLabelFor).toBeTruthy();
+    expect(checkboxHtml).toContain(`id="${checkboxLabelFor}"`);
+    expect(extractAttr(checkboxTag, "aria-describedby")).toBe(
+      `${extractAttr(checkboxDesc, "id")} ${extractAttr(checkboxErr, "id")}`,
+    );
+    expect(extractAttr(checkboxTag, "aria-invalid")).toBe("true");
+
+    const switchHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Enabled</FormFieldLabel>
+        <ToggleSwitch
+          checked={false}
+          onCheckedChange={() => {}}
+          ariaLabel="Enabled"
+          testId="ctx-switch"
+        />
+        <FormFieldDescription data-testid="ctx-switch-desc">
+          Turns feature on
+        </FormFieldDescription>
+        <FormFieldError data-testid="ctx-switch-err">Blocked</FormFieldError>
+      </FormField>,
+    );
+    const switchLabelFor = extractAttr(
+      /<label[^>]*>/.exec(switchHtml)?.[0] ?? "",
+      "for",
+    );
+    const switchTag = extractTagByTestId(switchHtml, "ctx-switch");
+    const switchDesc = extractTagByTestId(switchHtml, "ctx-switch-desc");
+    const switchErr = extractTagByTestId(switchHtml, "ctx-switch-err");
+    expect(switchLabelFor).toBeTruthy();
+    expect(switchHtml).toContain(`id="${switchLabelFor}"`);
+    expect(extractAttr(switchTag, "aria-describedby")).toBe(
+      `${extractAttr(switchDesc, "id")} ${extractAttr(switchErr, "id")}`,
+    );
+    expect(extractAttr(switchTag, "aria-invalid")).toBe("true");
+
+    const nonControlHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Proxy mode</FormFieldLabel>
+        <SegmentedControl
+          value="system"
+          onValueChange={() => {}}
+          ariaLabel="Proxy mode"
+          options={[{ value: "system", label: "System" }]}
+        />
+        <FormFieldError data-testid="non-control-err">
+          Invalid proxy
+        </FormFieldError>
+      </FormField>,
+    );
+    const nonControlLabel = /<label[^>]*>/.exec(nonControlHtml)?.[0] ?? "";
+    expect(extractAttr(nonControlLabel, "for")).toBeNull();
+    expect(extractTagByTestId(nonControlHtml, "non-control-err")).toContain(
+      'role="alert"',
+    );
+
+    const multiHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Pair</FormFieldLabel>
+        <Input data-testid="pair-1" />
+        <Input data-testid="pair-2" />
+      </FormField>,
+    );
+    const id1 = extractAttr(extractTagByTestId(multiHtml, "pair-1"), "id");
+    const id2 = extractAttr(extractTagByTestId(multiHtml, "pair-2"), "id");
+    expect(id1).toBeTruthy();
+    expect(id2).toBeTruthy();
+    expect(id1).not.toBe(id2);
   });
 });
 
@@ -374,8 +507,10 @@ describe("FormFieldError consumers and accessible naming", () => {
         />
       </Dialog>,
     );
-    expect(stdioHtml).toContain('aria-label="Variable name"');
-    expect(stdioHtml).toContain('aria-label="Variable value"');
+    expect(stdioHtml).toContain('aria-label="Variable name (API_HOST)"');
+    expect(stdioHtml).toContain('aria-label="Variable value (API_HOST)"');
+    expect(stdioHtml).toContain('aria-label="Variable name (API_SECRET)"');
+    expect(stdioHtml).toContain('aria-label="Variable value (API_SECRET)"');
 
     const httpDraft = {
       ...createEmptyExternalMcpDraft(),
@@ -403,8 +538,8 @@ describe("FormFieldError consumers and accessible naming", () => {
         />
       </Dialog>,
     );
-    expect(httpHtml).toContain('aria-label="Header name"');
-    expect(httpHtml).toContain('aria-label="Header value"');
+    expect(httpHtml).toContain('aria-label="Header name (X-API-Key)"');
+    expect(httpHtml).toContain('aria-label="Header value (X-API-Key)"');
   });
 
   test("PptxElementActionBar exposes localized accessible name independent of placeholder", async () => {
@@ -448,5 +583,50 @@ describe("FormFieldError consumers and accessible naming", () => {
       />,
     );
     expect(zhHtml).toContain('aria-label="元素补充说明"');
+  });
+
+  test("binds AppInputGroupInput once, honors explicit child id on FormFieldLabel, and guards aria-disabled hover", () => {
+    const groupHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Token</FormFieldLabel>
+        <AppInputGroup>
+          <AppInputGroupInput data-testid="grouped-input" />
+        </AppInputGroup>
+        <FormFieldDescription data-testid="grouped-desc">
+          Paste token
+        </FormFieldDescription>
+      </FormField>,
+    );
+    const labelFor = extractAttr(
+      /<label[^>]*>/.exec(groupHtml)?.[0] ?? "",
+      "for",
+    );
+    const groupedInput = extractTagByTestId(groupHtml, "grouped-input");
+    const groupedDesc = extractTagByTestId(groupHtml, "grouped-desc");
+    expect(extractAttr(groupedInput, "id")).toBe(labelFor);
+    expect(extractAttr(groupedInput, "aria-describedby")).toBe(
+      extractAttr(groupedDesc, "id"),
+    );
+
+    const explicitHtml = renderToStaticMarkup(
+      <FormField>
+        <FormFieldLabel>Custom ID</FormFieldLabel>
+        <Input id="caller-explicit-id" data-testid="explicit-input" />
+      </FormField>,
+    );
+    const explicitFor = extractAttr(
+      /<label[^>]*>/.exec(explicitHtml)?.[0] ?? "",
+      "for",
+    );
+    expect(explicitFor).toBe("caller-explicit-id");
+
+    for (const variant of [
+      "secondary",
+      "ghost",
+      "destructive-outline",
+      "link",
+    ] as const) {
+      expect(appButtonVariants({ variant })).toContain("aria-disabled:hover:");
+    }
   });
 });

@@ -3,7 +3,6 @@
  * annotation slots beneath the anchored line or range.
  */
 import type { DiffLineAnnotation } from "@pierre/diffs";
-import { cn } from "cn";
 import { Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,8 +16,12 @@ import {
   formatDiffLineRangeLabel,
   MAX_DIFF_COMMENT_BODY_CHARS,
 } from "@/lib/diff-comments";
-import { extractPathBasename } from "@/lib/executionRoot";
-import { isImeComposing, isModEnterSubmit } from "@/lib/shortcuts";
+import {
+  createImeCompositionGuard,
+  isSubmitEnterBlocked,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
+import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import type { CodeViewDiffAnnotation } from "./codeViewModel";
 
@@ -59,6 +62,7 @@ export function DiffLineCommentEditor({
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const [draft, setDraft] = useState(initialBody);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const imeGuardRef = useRef(createImeCompositionGuard());
 
   useEffect(() => {
     setDraft(initialBody);
@@ -66,6 +70,7 @@ export function DiffLineCommentEditor({
 
   useEffect(() => {
     textareaRef.current?.focus();
+    return () => imeGuardRef.current.reset();
   }, []);
 
   const rangeLabel = formatDiffLineRangeLabel(
@@ -73,7 +78,6 @@ export function DiffLineCommentEditor({
     range.startLine,
     range.endLine,
   );
-  const fileName = extractPathBasename(filePath);
   const canSave = draft.trim().length > 0;
 
   const handleSubmit = () => {
@@ -84,7 +88,7 @@ export function DiffLineCommentEditor({
   return (
     <div
       data-testid="diff-comment-editor"
-      className="m-2 rounded-xl border border-border bg-card p-3 font-sans text-foreground"
+      className="m-2 rounded-lg border border-border bg-card p-3 font-sans text-foreground"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
@@ -93,32 +97,28 @@ export function DiffLineCommentEditor({
               ? t("diffComments.editCommentTitle")
               : t("diffComments.addCommentTitle")}
           </span>
-          <span className="truncate font-mono text-subtle-foreground">
-            {fileName}
-          </span>
-          <span
-            className={cn(
-              "rounded px-1.5 py-px font-mono text-xs tabular-nums",
-              range.side === "deletions"
-                ? "bg-destructive-surface text-destructive-surface-foreground"
-                : "bg-success-surface text-success-surface-foreground",
-            )}
+          <StatusBadge
+            tone={range.side === "deletions" ? "destructive" : "success"}
+            className="font-mono font-normal tabular-nums"
           >
             {t(sideLabelKey(range.side))} {rangeLabel}
-          </span>
+          </StatusBadge>
         </div>
       </div>
 
       <AppTextarea
         ref={textareaRef}
         data-testid="diff-comment-textarea"
+        aria-label={`${isEditing ? t("diffComments.editCommentTitle") : t("diffComments.addCommentTitle")} (${filePath} ${rangeLabel})`}
         value={draft}
         maxLength={MAX_DIFF_COMMENT_BODY_CHARS}
         rows={3}
         placeholder={t("diffComments.placeholder")}
         onChange={(event) => setDraft(event.target.value)}
+        onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+        onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
         onKeyDown={(event) => {
-          if (isImeComposing(event.nativeEvent)) return;
+          if (shouldSuppressImeKeyEvent(event, imeGuardRef.current)) return;
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
@@ -126,6 +126,9 @@ export function DiffLineCommentEditor({
             return;
           }
           if (isModEnterSubmit(event.nativeEvent, platform)) {
+            if (isSubmitEnterBlocked(event.nativeEvent, imeGuardRef.current)) {
+              return;
+            }
             event.preventDefault();
             event.stopPropagation();
             handleSubmit();
@@ -146,7 +149,7 @@ export function DiffLineCommentEditor({
         </Button>
         <Button
           type="button"
-          variant="default"
+          variant="outline"
           size="sm"
           data-testid="diff-comment-save"
           disabled={!canSave}
@@ -171,32 +174,21 @@ export function DiffLineCommentCard({
     comment.startLine,
     comment.endLine,
   );
-  const fileName = extractPathBasename(comment.filePath);
 
   return (
     <div
       data-testid={`diff-comment-card-${comment.id}`}
       data-diff-comment-outdated={comment.outdated ? "true" : "false"}
-      className="m-2 rounded-xl border border-border bg-card p-3 font-sans text-foreground"
+      className="m-2 rounded-lg border border-border bg-card p-3 font-sans text-foreground"
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-          <span
-            title={comment.filePath}
-            className="truncate font-mono font-medium text-foreground"
-          >
-            {fileName}
-          </span>
-          <span
-            className={cn(
-              "rounded px-1.5 py-px font-mono text-xs tabular-nums",
-              comment.side === "deletions"
-                ? "bg-destructive-surface text-destructive-surface-foreground"
-                : "bg-success-surface text-success-surface-foreground",
-            )}
+          <StatusBadge
+            tone={comment.side === "deletions" ? "destructive" : "success"}
+            className="font-mono font-normal tabular-nums"
           >
             {t(sideLabelKey(comment.side))} {rangeLabel}
-          </span>
+          </StatusBadge>
           {comment.outdated && (
             <StatusBadge
               tone="warning"

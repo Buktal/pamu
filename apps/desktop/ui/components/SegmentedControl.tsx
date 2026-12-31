@@ -26,6 +26,7 @@ export interface SegmentedControlProps<T extends string> {
   size?: "xs" | "sm";
   variant?: "default" | "recessed";
   fullWidth?: boolean;
+  disabled?: boolean;
   testId?: string;
   className?: string;
 }
@@ -39,6 +40,7 @@ export function SegmentedControl<T extends string>({
   size = "sm",
   variant = "default",
   fullWidth = false,
+  disabled = false,
   testId,
   className,
 }: SegmentedControlProps<T>) {
@@ -46,6 +48,7 @@ export function SegmentedControl<T extends string>({
 
   return (
     <ToggleGroup
+      disabled={disabled}
       value={[value]}
       onValueChange={(next) => {
         const selected = next[0];
@@ -68,7 +71,7 @@ export function SegmentedControl<T extends string>({
         <ToggleGroupItem
           key={option.value}
           value={option.value}
-          disabled={option.disabled}
+          disabled={disabled || option.disabled}
           aria-label={option.ariaLabel}
           data-testid={option.testId}
           className={cn(
@@ -110,6 +113,7 @@ export interface MultiSelectToggleGroupProps<T extends string> {
   onValuesChange: (values: T[]) => void;
   options: readonly MultiSelectToggleOption<T>[];
   ariaLabel: string;
+  disabled?: boolean;
   testId?: string;
   className?: string;
 }
@@ -120,12 +124,14 @@ export function MultiSelectToggleGroup<T extends string>({
   onValuesChange,
   options,
   ariaLabel,
+  disabled = false,
   testId,
   className,
 }: MultiSelectToggleGroupProps<T>) {
   return (
     <ToggleGroup
       multiple
+      disabled={disabled}
       value={[...values]}
       onValueChange={(next) => {
         onValuesChange(next as T[]);
@@ -139,7 +145,7 @@ export function MultiSelectToggleGroup<T extends string>({
         <ToggleGroupItem
           key={option.value}
           value={option.value}
-          disabled={option.disabled}
+          disabled={disabled || option.disabled}
           aria-label={option.ariaLabel}
           data-testid={option.testId}
           className="inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-input px-2 text-sm font-medium text-muted-foreground transition-colors hover:border-border-hover hover:text-foreground data-pressed:border-border-hover data-pressed:bg-selected data-pressed:text-foreground"

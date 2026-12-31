@@ -564,7 +564,7 @@ function dispatchReopenClosedPayload(
     browser: ReturnType<typeof createBrowserTabActions>;
     subagents: ReturnType<typeof createSubagentAndSideChatActions>;
   },
-): void {
+): boolean {
   if (payload.kind === "files" || payload.kind === "changes") {
     const kind = payload.kind;
     set((state) => ({
@@ -578,7 +578,7 @@ function dispatchReopenClosedPayload(
       },
     }));
   } else if (payload.kind === "file") {
-    openers.fileAndDiff.openFileTab(payload.input);
+    return openers.fileAndDiff.openFileTab(payload.input) !== null;
   } else if (payload.kind === "diff") {
     openers.fileAndDiff.openDiffTab(payload.input);
   } else if (payload.kind === "browser") {
@@ -599,6 +599,7 @@ function dispatchReopenClosedPayload(
   } else if (payload.kind === "subagent-dir") {
     openers.subagents.openSubagentDirectoryTab(payload.threadId);
   }
+  return true;
 }
 
 // Builds uniform tab close, bulk close, thread-pruning, and recent-reopen actions.
@@ -625,21 +626,29 @@ function createTabCloseAndReopenActions(
     closeOtherSidePaneTabs: (tabId: string) =>
       closeBatchTabs(set, (id) => id === tabId),
     closeAllSidePaneTabs: () => closeBatchTabs(set, () => false),
-    reopenClosedSidePaneTab: (closedId: string) => {
+    reopenClosedSidePaneTab: (
+      closedId: string,
+    ): "reopened" | "limit_reached" | "missing" => {
       let target: RecentClosedSidePaneTab | undefined;
       set((state) => {
         target = state.recentClosedTabs.find(
           (item) => item.closedId === closedId,
         );
-        if (!target) return state;
-        return {
-          recentClosedTabs: state.recentClosedTabs.filter(
-            (item) => item.closedId !== closedId,
-          ),
-        };
+        return state;
       });
-      if (target?.payload)
-        dispatchReopenClosedPayload(set, target.payload, openers);
+      if (!target) return "missing";
+      if (
+        target.payload &&
+        !dispatchReopenClosedPayload(set, target.payload, openers)
+      ) {
+        return "limit_reached";
+      }
+      set((state) => ({
+        recentClosedTabs: state.recentClosedTabs.filter(
+          (item) => item.closedId !== closedId,
+        ),
+      }));
+      return "reopened";
     },
     closeTabsForThread: (threadId: string) => {
       let removed: SideChatSidePaneTab[] = [];
