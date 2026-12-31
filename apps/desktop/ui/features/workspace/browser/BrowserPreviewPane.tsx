@@ -9,12 +9,10 @@ import { revealWorkspacePath } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { ShortcutKbd } from "@/components/FormField";
+import { openFileLayoutTabIfAllowed } from "@/features/workspace/file-preview";
 import { DEFAULT_BROWSER_URL } from "@/lib/browser-preview";
-import {
-  buildExecutionRootKey,
-  extractPathBasename,
-} from "@/lib/executionRoot";
-import { appToast, type BrowserSidePaneTab, useLayoutStore } from "@/state";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { appToast, type BrowserSidePaneTab } from "@/state";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { useBrowserPaneController } from "./useBrowserPaneController";
 
@@ -32,12 +30,11 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
           sourceFile.workspaceId,
           sourceFile.worktreePath,
         );
-        useLayoutStore.getState().openFileTab({
+        openFileLayoutTabIfAllowed({
           rootKey,
           workspaceId: sourceFile.workspaceId,
           worktreePath: sourceFile.worktreePath,
           relativePath: sourceFile.relativePath,
-          title: extractPathBasename(sourceFile.relativePath),
         });
       }
     : undefined;

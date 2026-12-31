@@ -26,11 +26,7 @@ import {
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import {
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { GuardedActionButton } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -109,34 +105,22 @@ function SendCheckButton({
   ) => void;
 }) {
   const { t } = useTranslation();
-  const button = (
-    <Button
+  return (
+    <GuardedActionButton
       type="button"
       variant="outline"
       size="xs"
       data-testid={`pr-check-send-${check.name}`}
       disabled={agentAvailability.disabled}
+      disabledReason={
+        agentAvailability.reasonKey ? t(agentAvailability.reasonKey) : null
+      }
       onClick={() => onSendCheckToAgent(check, logResult)}
       className="shrink-0 gap-1"
     >
       <Sparkles className="size-3" />
       <span>{t("pullRequests.sendToAgentAction")}</span>
-    </Button>
-  );
-
-  if (!agentAvailability.disabled || !agentAvailability.reasonKey) {
-    return button;
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        {button}
-      </TooltipTrigger>
-      <AppTooltipContent side="top">
-        <span className="text-sm">{t(agentAvailability.reasonKey)}</span>
-      </AppTooltipContent>
-    </Tooltip>
+    </GuardedActionButton>
   );
 }
 
@@ -168,6 +152,29 @@ function PullRequestCheckLogPreview({
       >
         <AppSpinner className="size-3.5 shrink-0" />
         <span>{t("pullRequests.checkLogLoading")}</span>
+      </div>
+    );
+  }
+
+  if (!logSlice?.loaded && !logSlice?.error && !result) {
+    return (
+      <div
+        data-testid={`pr-check-log-idle-${check.name}`}
+        className="flex items-center justify-between gap-2 rounded-md bg-surface-recessed px-2.5 py-2 text-xs text-muted-foreground"
+      >
+        <span>{t("pullRequests.checkLogUnavailableGeneric")}</span>
+        {onRetryCheckLog && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid={`pr-check-log-retry-${check.name}`}
+            onClick={() => onRetryCheckLog(check)}
+          >
+            <RefreshCw />
+            <span>{t("pullRequests.linkedThreadsRetry")}</span>
+          </Button>
+        )}
       </div>
     );
   }
@@ -208,7 +215,7 @@ function PullRequestCheckLogPreview({
   return (
     <div
       data-testid={`pr-check-log-panel-${check.name}`}
-      className="flex flex-col gap-1.5 rounded-md border border-border-subtle bg-surface-recessed p-2"
+      className="flex flex-col gap-1.5 rounded-md bg-surface-recessed p-2"
     >
       {result?.available && result.excerpt ? (
         <>
@@ -220,9 +227,11 @@ function PullRequestCheckLogPreview({
           </pre>
           {result.truncated && (
             <span className="text-xs text-subtle-foreground">
-              {t("pullRequests.checkLogTruncatedNotice", {
-                totalLines: result.totalLines,
-              })}
+              {result.totalLines != null
+                ? t("pullRequests.checkLogTruncatedNotice", {
+                    totalLines: result.totalLines,
+                  })
+                : t("pullRequests.checkLogStreamTruncatedNotice")}
             </span>
           )}
         </>
@@ -273,6 +282,7 @@ function PullRequestCheckRow({
   ) => void;
 }) {
   const { t } = useTranslation();
+  const detailsUrl = check.detailsUrl;
   const statusMeta = resolveCheckStatusMeta(check.status);
   const canExpandLog = check.group === "attention" && Boolean(onToggleCheckLog);
   const tooltipText = check.description?.trim()
@@ -283,39 +293,39 @@ function PullRequestCheckRow({
     <li className="flex min-w-0 flex-col gap-1.5 rounded-lg px-2 py-1 text-sm transition-colors hover:bg-surface-hover">
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {canExpandLog && (
+          {canExpandLog ? (
             <Pressable
               type="button"
               data-testid={`pr-check-expand-${check.name}`}
               aria-expanded={expanded}
+              title={tooltipText}
               aria-label={
                 expanded
                   ? t("pullRequests.checkLogCollapseAria", { name: check.name })
                   : t("pullRequests.checkLogExpandAria", { name: check.name })
               }
               onClick={() => onToggleCheckLog?.(check)}
-              className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {expanded ? (
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
-                <ChevronRight className="size-3.5" />
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
               )}
+              <PullRequestCheckIcon status={check.status} />
+              <span className="min-w-0 truncate">{check.name}</span>
             </Pressable>
+          ) : (
+            <>
+              <PullRequestCheckIcon status={check.status} />
+              <span
+                title={tooltipText}
+                className="min-w-0 truncate text-sm text-foreground"
+              >
+                {check.name}
+              </span>
+            </>
           )}
-          <PullRequestCheckIcon status={check.status} />
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span className="min-w-0 truncate text-sm text-foreground">
-                  {check.name}
-                </span>
-              }
-            />
-            <AppTooltipContent side="top">
-              <span className="text-sm">{tooltipText}</span>
-            </AppTooltipContent>
-          </Tooltip>
           {check.isRequired && (
             <StatusBadge tone="neutral" className="shrink-0">
               {t("pullRequests.checksRequiredBadge")}
@@ -327,11 +337,11 @@ function PullRequestCheckRow({
           <span className="whitespace-nowrap text-xs text-muted-foreground">
             {t(statusMeta.labelKey)}
           </span>
-          {check.detailsUrl && (
+          {detailsUrl && (
             <Pressable
               type="button"
               data-testid={`pr-check-details-${check.name}`}
-              onClick={() => onOpenExternalUrl(check.detailsUrl as string)}
+              onClick={() => onOpenExternalUrl(detailsUrl)}
               className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-primary-surface-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>{t("pullRequests.checksDetailsAction")}</span>
@@ -438,7 +448,7 @@ export function PullRequestChecksList({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex max-h-60 flex-col gap-2 overflow-y-auto">
+      <div className="flex flex-col gap-2">
         <PullRequestChecksGroupSection
           testId="pr-checks-group-attention"
           heading={t("pullRequests.checksGroupAttention", {

@@ -120,6 +120,7 @@ export const pullRequestsLocale = defineLocaleBundle({
       checkLogUnavailableGeneric:
         "当前无法获取该检查的失败日志，请点击「详情」在浏览器查看。",
       checkLogTruncatedNotice: "仅展示日志末尾节选（共 {{totalLines}} 行）。",
+      checkLogStreamTruncatedNotice: "仅展示超大日志末尾节选。",
       checkLogExpandAria: "展开 {{name}} 失败日志",
       checkLogCollapseAria: "收起 {{name}} 失败日志",
       sendToAgentAction: "发给智能体",
@@ -129,6 +130,8 @@ export const pullRequestsLocale = defineLocaleBundle({
         "请先打开或创建一个对话，再将 PR 反馈发送给智能体。",
       sendToAgentDisabledBusy:
         "当前对话正在执行或等待确认，请待其空闲后再发送。",
+      sendToAgentDisabledReadOnly:
+        "当前对话为只读状态（已归档、工作区缺失或智能体不可用），无法发送 PR 反馈。",
       sendToAgentSuccess: "已将 PR 反馈发送至当前对话。",
       sendToAgentFailed: "无法将 PR 反馈发送至当前对话。",
       sectionLinkedThreadsTitle: "关联对话",
@@ -309,6 +312,8 @@ export const pullRequestsLocale = defineLocaleBundle({
         "Failure logs could not be loaded for this check. Use Details to inspect externally.",
       checkLogTruncatedNotice:
         "Showing bounded tail excerpt ({{totalLines}} total lines).",
+      checkLogStreamTruncatedNotice:
+        "Showing bounded tail excerpt from a large log.",
       checkLogExpandAria: "Expand failure log for {{name}}",
       checkLogCollapseAria: "Collapse failure log for {{name}}",
       sendToAgentAction: "Send to agent",
@@ -318,6 +323,8 @@ export const pullRequestsLocale = defineLocaleBundle({
         "Open or select an active chat thread before sending PR feedback to the agent.",
       sendToAgentDisabledBusy:
         "The active chat thread is busy or awaiting approval. Wait until it finishes before sending.",
+      sendToAgentDisabledReadOnly:
+        "The active chat thread is read-only (archived, missing worktree, or unavailable agent) and cannot receive PR feedback.",
       sendToAgentSuccess: "Sent PR feedback to the active chat.",
       sendToAgentFailed: "Failed to send PR feedback to the active chat.",
       sectionLinkedThreadsTitle: "Linked chats",

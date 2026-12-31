@@ -7,9 +7,12 @@ export {
 } from "./filePreviewModel";
 export {
   getExecutionRootFilePreviewSlice,
-  openWorkspaceFileTabInSidePane,
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
 } from "./filePreviewStore";
+export {
+  openFileLayoutTabIfAllowed,
+  openWorkspaceFileTabInSidePane,
+} from "./openFileTabInSidePane";
 
 export { useWorkspaceFileExternalSync } from "./workspaceFileSync";

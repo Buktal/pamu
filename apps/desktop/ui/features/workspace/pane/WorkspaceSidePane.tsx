@@ -28,16 +28,20 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import {
+  type HeaderReservedLeftSlot,
+  resolveLeftHeaderReserveClass,
   resolveRightHeaderReserveClass,
   WindowControls,
 } from "@/components/shell-chrome";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
+  appToast,
   type BrowserSidePaneTab,
   buildSubagentDirectoryTabId,
   type DiffSidePaneTab,
   type FileSidePaneTab,
+  MAX_OPEN_FILE_TABS,
   NEW_TAB_SIDE_PANE_ID,
   type RecentClosedSidePaneTab,
   resolvePlatformShellChrome,
@@ -70,6 +74,7 @@ export interface WorkspaceSidePaneProps {
   renderBrowserPane?: (tab: BrowserSidePaneTab) => ReactNode;
   showCloseButton?: boolean;
   showWindowControls?: boolean;
+  reservedLeftSlot?: HeaderReservedLeftSlot;
   reservedRightSlot?: SidePaneReservedRightSlot;
 }
 
@@ -336,6 +341,10 @@ export function WorkspaceSidePaneView(props: WorkspaceSidePaneViewProps) {
     TOGGLE_SIDE_PANE_SPEC,
     props.platform,
   );
+  const leftReserveClass = resolveLeftHeaderReserveClass(
+    props.reservedLeftSlot ?? "none",
+    props.platform === "macos",
+  );
   const rightReserveClass = resolveRightHeaderReserveClass(
     props.reservedRightSlot ?? "none",
   );
@@ -370,6 +379,7 @@ export function WorkspaceSidePaneView(props: WorkspaceSidePaneViewProps) {
           data-tauri-drag-region
           className={cn(
             "flex h-12 w-full min-w-0 shrink-0 items-center justify-between gap-1 border-b border-border/50 px-2 select-none",
+            leftReserveClass,
             rightReserveClass,
           )}
         >
@@ -524,7 +534,13 @@ export function WorkspaceSidePane(props: WorkspaceSidePaneProps) {
         onCloseTab={closeGuard.guardedCloseTab}
         onCloseOtherTabs={closeGuard.guardedCloseOtherTabs}
         onCloseAllTabs={closeGuard.guardedCloseAllTabs}
-        onReopenClosedTab={reopenClosedSidePaneTab}
+        onReopenClosedTab={(closedId) => {
+          if (reopenClosedSidePaneTab(closedId) === "limit_reached") {
+            appToast.error(
+              t("files.dirtyTabLimitReached", { max: MAX_OPEN_FILE_TABS }),
+            );
+          }
+        }}
         onToggleFullView={toggleSidePaneFullView}
         onReturnToConversation={() => setFullViewSurface("conversation")}
         onClosePane={() => setSidePaneOpen(false)}
