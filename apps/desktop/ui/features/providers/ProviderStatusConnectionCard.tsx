@@ -149,13 +149,13 @@ export function ProviderStatusConnectionCard({
     guidance: cliGuidance.guidance,
     providerName,
     hostActionsAvailable,
-    onExitRecheck: () => void onRecheck(instance.id),
+    onExitRecheck: () => onRecheck(instance.id),
   });
   const loginSetupRequest = buildLoginSetupRequest({
     active,
     providerName,
     hostActionsAvailable,
-    onExitRecheck: () => void onRecheck(instance.id),
+    onExitRecheck: () => onRecheck(instance.id),
   });
   const handleRunGuidance = guidanceSetupRequest
     ? () => launchSetupTerminal(guidanceSetupRequest)

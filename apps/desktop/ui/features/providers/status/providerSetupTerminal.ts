@@ -26,7 +26,7 @@ export function buildGuidanceSetupRequest(params: {
   guidance: CliCommandGuidance | null;
   providerName: string;
   hostActionsAvailable: boolean;
-  onExitRecheck: () => void;
+  onExitRecheck: () => Promise<void> | void;
 }): SetupTerminalRequest | null {
   const {
     active,
@@ -54,7 +54,7 @@ export function buildLoginSetupRequest(params: {
   active: ProviderInstanceState;
   providerName: string;
   hostActionsAvailable: boolean;
-  onExitRecheck: () => void;
+  onExitRecheck: () => Promise<void> | void;
 }): SetupTerminalRequest | null {
   const { active, providerName, hostActionsAvailable, onExitRecheck } = params;
   if (!hostActionsAvailable) return null;
