@@ -300,6 +300,8 @@ fn handle_window_close_requested(handle: &WebviewWindow, api: &tauri::CloseReque
                     && !win.is_fullscreen().unwrap_or(false)
                 {
                     let _ = win.hide();
+                    let host = win.app_handle().state::<DesktopHost>();
+                    sync_browser_preview_window_visibility(&win, &host);
                 }
             });
         }

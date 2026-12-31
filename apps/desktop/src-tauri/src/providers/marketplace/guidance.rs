@@ -6,16 +6,9 @@ use pamu_agent_runtime::{
         AcpRegistryEntry, BuiltinProvider, CliCommandGuidance, CliGuidanceAction,
         CliGuidanceChannelKind, CliGuidanceTemplateKind,
     },
-    terminal::{SetupTerminalAction, validate_setup_command},
+    terminal::{SetupCommandSpec, SetupShellKind, SetupTerminalAction, validate_setup_command},
 };
 use pamu_provider_api::AcpDistributionKind;
-
-/// Host-resolved official CLI setup or login command vetted for workspace-free PTY execution.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResolvedSetupCommand {
-    pub command: String,
-    pub requires_powershell: bool,
-}
 
 /// Single source of truth for built-in CLI interactive login commands mirroring
 /// `apps/desktop/ui/features/providers/providerDescriptorUi.ts`.
@@ -34,8 +27,13 @@ pub fn resolve_builtin_setup_command(
     provider: BuiltinProvider,
     action: SetupTerminalAction,
     platform: TargetPlatform,
-) -> Result<ResolvedSetupCommand, String> {
-    let (command, requires_powershell) = match action {
+) -> Result<SetupCommandSpec, String> {
+    let default_shell_kind = if platform == TargetPlatform::Windows {
+        SetupShellKind::PowerShell
+    } else {
+        SetupShellKind::PosixSh
+    };
+    let (command, shell_kind) = match action {
         SetupTerminalAction::Install => {
             let guidance = build_builtin_guidance(provider, CliGuidanceAction::Install, platform);
             let cmd = guidance.command.ok_or_else(|| {
@@ -44,10 +42,12 @@ pub fn resolve_builtin_setup_command(
                     provider.display_name()
                 )
             })?;
-            (
-                cmd,
-                guidance.channel_kind == CliGuidanceChannelKind::OfficialPowerShell,
-            )
+            let kind = if guidance.channel_kind == CliGuidanceChannelKind::OfficialPowerShell {
+                SetupShellKind::PowerShell
+            } else {
+                default_shell_kind
+            };
+            (cmd, kind)
         }
         SetupTerminalAction::Upgrade => {
             let guidance = build_builtin_guidance(provider, CliGuidanceAction::Upgrade, platform);
@@ -57,12 +57,17 @@ pub fn resolve_builtin_setup_command(
                     provider.display_name()
                 )
             })?;
-            (
-                cmd,
-                guidance.channel_kind == CliGuidanceChannelKind::OfficialPowerShell,
-            )
+            let kind = if guidance.channel_kind == CliGuidanceChannelKind::OfficialPowerShell {
+                SetupShellKind::PowerShell
+            } else {
+                default_shell_kind
+            };
+            (cmd, kind)
         }
-        SetupTerminalAction::Login => (builtin_login_command(provider).to_string(), false),
+        SetupTerminalAction::Login => (
+            builtin_login_command(provider).to_string(),
+            default_shell_kind,
+        ),
     };
 
     if !validate_setup_command(&command) {
@@ -72,9 +77,9 @@ pub fn resolve_builtin_setup_command(
         ));
     }
 
-    Ok(ResolvedSetupCommand {
+    Ok(SetupCommandSpec {
         command,
-        requires_powershell,
+        shell_kind,
     })
 }
 
