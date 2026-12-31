@@ -3745,6 +3745,9 @@ mod service_tests {
     fn round11_verify_restored_worktree_checks_unix_exec_bit() {
         use std::os::unix::fs::PermissionsExt;
 
+        use crate::checkpoints::classify::TreeEntry;
+        use crate::checkpoints::worktree_apply::verify_restored_worktree;
+
         let dir = tempfile::tempdir().unwrap();
         init_repo(dir.path());
         let cli = GitCli::new(GitBinaryPolicy::Auto);
