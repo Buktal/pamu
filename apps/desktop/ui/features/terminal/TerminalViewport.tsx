@@ -68,6 +68,7 @@ export interface TerminalViewportProps {
   quoteRequestNonce?: number;
   onFocusPane?: () => void;
   onEscapeFocus?: () => void;
+  allowEscapeFocusInModal?: boolean;
   onSelectionStateChange?: (hasSelection: boolean) => void;
   onSessionChange: (session: TerminalSessionInfo) => void;
   onConnectionStateChange: (
@@ -206,17 +207,26 @@ export function attachTerminalKeyboardPolicy(
   handlers: {
     onOpenFind: () => void;
     onEscapeFocus: () => void;
+    allowEscapeFocusInModal?: boolean | (() => boolean);
   },
 ): void {
   term.attachCustomKeyEventHandler((event) => {
+    const allowEscapeInModal =
+      typeof handlers.allowEscapeFocusInModal === "function"
+        ? handlers.allowEscapeFocusInModal()
+        : (handlers.allowEscapeFocusInModal ?? false);
     const decision = evaluateTerminalKeyEvent({
       event,
       platform: platformRef.current,
       hasSelection: term.hasSelection(),
       modalOpen: isBlockingModalOpen(),
+      allowEscapeInModal,
     });
     if (decision.preventDefault) {
       event.preventDefault();
+    }
+    if (decision.stopPropagation) {
+      event.stopPropagation();
     }
     if (decision.action === "copy") {
       void writeClipboardText(term.getSelection());
@@ -357,6 +367,7 @@ function mountTerminalViewport(
     executionRootRef: { current: ExecutionRootContext | null };
     platformRef: { current: HostPlatform };
     isResizingRef: { current: boolean };
+    allowEscapeFocusInModalRef: { current: boolean };
     callbacksRef: {
       current: {
         onSessionChange: (session: TerminalSessionInfo) => void;
@@ -391,6 +402,7 @@ function mountTerminalViewport(
     executionRootRef,
     platformRef,
     isResizingRef,
+    allowEscapeFocusInModalRef,
     callbacksRef,
     searchCallbacksRef,
     onHoverPathLinkChange,
@@ -420,6 +432,7 @@ function mountTerminalViewport(
   attachTerminalKeyboardPolicy(term, controller, platformRef, {
     onOpenFind: () => searchCallbacksRef.current.openSearchBar(),
     onEscapeFocus: () => callbacksRef.current.onEscapeFocus?.(),
+    allowEscapeFocusInModal: () => allowEscapeFocusInModalRef.current,
   });
   const selectionDisposable = term.onSelectionChange(() => {
     callbacksRef.current.onSelectionStateChange?.(term.hasSelection());
@@ -488,6 +501,7 @@ export function TerminalViewport({
   quoteRequestNonce = 0,
   onFocusPane,
   onEscapeFocus,
+  allowEscapeFocusInModal = false,
   onSelectionStateChange,
   onSessionChange,
   onConnectionStateChange,
@@ -508,6 +522,7 @@ export function TerminalViewport({
   const controllerRef = useRef<TerminalViewportController | null>(null);
   const isResizingRef = useRef(isResizing);
   const platformRef = useRef(platform);
+  const allowEscapeFocusInModalRef = useRef(allowEscapeFocusInModal);
   const executionRootRef = useRef(executionRoot);
   const sessionLabelRef = useRef(session.label);
   const autoFocusRef = useRef(autoFocus);
@@ -536,6 +551,7 @@ export function TerminalViewport({
     onEscapeFocus,
   };
   platformRef.current = platform;
+  allowEscapeFocusInModalRef.current = allowEscapeFocusInModal;
   executionRootRef.current = executionRoot;
   sessionLabelRef.current = session.label;
   autoFocusRef.current = autoFocus;
@@ -587,6 +603,7 @@ export function TerminalViewport({
       executionRootRef,
       platformRef,
       isResizingRef,
+      allowEscapeFocusInModalRef,
       callbacksRef,
       searchCallbacksRef,
       onHoverPathLinkChange: setHoveringPathLink,

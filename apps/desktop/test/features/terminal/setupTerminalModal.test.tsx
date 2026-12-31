@@ -13,7 +13,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
-import { SetupTerminalModal } from "@/features/terminal/SetupTerminalModal";
+import { Dialog } from "@/components/ui/dialog";
+import {
+  focusSetupTerminalControl,
+  SetupTerminalModal,
+  SetupTerminalModalContent,
+} from "@/features/terminal/SetupTerminalModal";
 import {
   createSetupTerminalSessionDriver,
   type SetupTerminalSessionSnapshot,
@@ -170,5 +175,104 @@ describe("SetupTerminalModal and setup session driver", () => {
       </I18nextProvider>,
     );
     expect(markup).toBe("");
+  });
+
+  test("focusSetupTerminalControl focuses the first enabled control in Stop -> Retry -> Close -> dialog-close order", () => {
+    expect(focusSetupTerminalControl(null)).toBe(false);
+
+    const makeDialogEl = (availableSelectors: string[]) => {
+      const focused: string[] = [];
+      const el = {
+        querySelector(selector: string) {
+          if (!availableSelectors.includes(selector)) return null;
+          return {
+            focus() {
+              focused.push(selector);
+            },
+          };
+        },
+      } as unknown as HTMLElement;
+      return { el, focused };
+    };
+
+    // Running state: enabled Stop button takes priority over Close and dialog-close.
+    const running = makeDialogEl([
+      '[data-testid="setup-terminal-stop"]:not(:disabled)',
+      '[data-testid="setup-terminal-close"]:not(:disabled)',
+      '[data-slot="dialog-close"]:not(:disabled)',
+    ]);
+    expect(focusSetupTerminalControl(running.el)).toBe(true);
+    expect(running.focused).toEqual([
+      '[data-testid="setup-terminal-stop"]:not(:disabled)',
+    ]);
+
+    // Stopping state: Stop is disabled (not matched by :not(:disabled)) and Retry is absent, so Close is focused.
+    const stopping = makeDialogEl([
+      '[data-testid="setup-terminal-close"]:not(:disabled)',
+      '[data-slot="dialog-close"]:not(:disabled)',
+    ]);
+    expect(focusSetupTerminalControl(stopping.el)).toBe(true);
+    expect(stopping.focused).toEqual([
+      '[data-testid="setup-terminal-close"]:not(:disabled)',
+    ]);
+
+    // Exited or error state: Stop is absent, Retry is enabled and focused before Close.
+    const exitedOrError = makeDialogEl([
+      '[data-testid="setup-terminal-retry"]:not(:disabled)',
+      '[data-testid="setup-terminal-close"]:not(:disabled)',
+      '[data-slot="dialog-close"]:not(:disabled)',
+    ]);
+    expect(focusSetupTerminalControl(exitedOrError.el)).toBe(true);
+    expect(exitedOrError.focused).toEqual([
+      '[data-testid="setup-terminal-retry"]:not(:disabled)',
+    ]);
+
+    // Fallback to top-right dialog-close when footer buttons are unavailable.
+    const dialogCloseOnly = makeDialogEl([
+      '[data-slot="dialog-close"]:not(:disabled)',
+    ]);
+    expect(focusSetupTerminalControl(dialogCloseOnly.el)).toBe(true);
+    expect(dialogCloseOnly.focused).toEqual([
+      '[data-slot="dialog-close"]:not(:disabled)',
+    ]);
+
+    // Empty dialog without focusable controls returns false.
+    const empty = makeDialogEl([]);
+    expect(focusSetupTerminalControl(empty.el)).toBe(false);
+    expect(empty.focused).toEqual([]);
+  });
+
+  test("SetupTerminalModal exposes ARIA live region roles on status and error banners", () => {
+    const markup = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <Dialog open>
+          <SetupTerminalModalContent
+            request={{
+              provider: "claude",
+              action: "install",
+              providerName: "Claude Code",
+              command: "curl -fsSL https://claude.ai/install.sh | bash",
+            }}
+            platform="linux"
+            session={null}
+            spawning={false}
+            spawnError="spawn failed"
+            stopping={false}
+            rechecking={false}
+            onSessionChange={() => {}}
+            onConnectionStateChange={() => {}}
+            onClosed={() => {}}
+            onStop={() => {}}
+            onRetry={() => {}}
+            onClose={() => {}}
+            onEscapeFocus={() => {}}
+          />
+        </Dialog>
+      </I18nextProvider>,
+    );
+    expect(markup).toContain(
+      'data-testid="setup-terminal-status" role="status" aria-live="polite" aria-atomic="true"',
+    );
+    expect(markup).toContain('data-testid="setup-terminal-error" role="alert"');
   });
 });

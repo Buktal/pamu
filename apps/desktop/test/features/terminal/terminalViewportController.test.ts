@@ -651,6 +651,7 @@ describe("TerminalViewportController", () => {
       ).toEqual({
         allowXterm: false,
         preventDefault: true,
+        stopPropagation: true,
         action: "escape-focus",
       });
     }
@@ -668,13 +669,44 @@ describe("TerminalViewportController", () => {
       }),
     ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
 
-    // Blocking modal prevents terminal focus escape from hijacking modal keyboard handling.
+    // Blocking modal prevents terminal focus escape from hijacking modal keyboard handling by default.
     expect(
       evaluateTerminalKeyEvent({
         event: keyEvent({ key: "Escape", shiftKey: true }),
         platform: "linux",
         hasSelection: false,
         modalOpen: true,
+      }),
+    ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
+
+    // Opt-in modal terminals allow Shift+Escape focus escape with stopPropagation while still respecting IME.
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      expect(
+        evaluateTerminalKeyEvent({
+          event: keyEvent({ key: "Escape", shiftKey: true }),
+          platform,
+          hasSelection: false,
+          modalOpen: true,
+          allowEscapeInModal: true,
+        }),
+      ).toEqual({
+        allowXterm: false,
+        preventDefault: true,
+        stopPropagation: true,
+        action: "escape-focus",
+      });
+    }
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({
+          key: "Escape",
+          shiftKey: true,
+          isComposing: true,
+        }),
+        platform: "macos",
+        hasSelection: false,
+        modalOpen: true,
+        allowEscapeInModal: true,
       }),
     ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
 
@@ -689,7 +721,12 @@ describe("TerminalViewportController", () => {
         platform: "macos",
         hasSelection: false,
       }),
-    ).toEqual({ allowXterm: false, preventDefault: true, action: "none" });
+    ).toEqual({
+      allowXterm: false,
+      preventDefault: true,
+      stopPropagation: true,
+      action: "none",
+    });
 
     // Extra modifiers and unmodified Escape/Tab/Shift+Tab remain unaffected for the PTY.
     for (const event of [
@@ -705,6 +742,8 @@ describe("TerminalViewportController", () => {
           event,
           platform: "windows",
           hasSelection: false,
+          modalOpen: true,
+          allowEscapeInModal: true,
         }),
       ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
     }
