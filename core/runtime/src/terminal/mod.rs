@@ -8,6 +8,7 @@ mod manager;
 mod model;
 mod pty_session;
 mod scrollback;
+mod session_policy;
 mod setup;
 mod shell;
 
