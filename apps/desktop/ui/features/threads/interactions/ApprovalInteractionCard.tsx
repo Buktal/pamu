@@ -41,6 +41,7 @@ import {
   type ApprovalImpactKind,
   classifyApprovalOptionTone,
   extractCommandRulePattern,
+  hasUnsafeShellSyntaxForAllowRule,
   selectAllowOnceOptionId,
   selectDenyOptionId,
   summarizeApprovalRequest,
@@ -102,6 +103,217 @@ const IMPACT_META: Record<
   tool: { labelKey: "thread.approvalImpactTool", icon: Wrench },
 };
 
+// Renders the approval card heading, tool metadata, impact badge, queue count, and dismiss button.
+function ApprovalCardHeader({
+  request,
+  summary,
+  queueCount,
+  submitting,
+  onDismiss,
+}: {
+  request: ApprovalRequest;
+  summary: ReturnType<typeof summarizeApprovalRequest>;
+  queueCount: number;
+  submitting: boolean;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  const impactMeta = IMPACT_META[summary.impactKind];
+  const ImpactIcon = impactMeta.icon;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <ShieldAlert className="size-4 shrink-0 text-warning-surface-foreground" />
+        <span className="text-base font-medium text-foreground">
+          {t("thread.approvalCardTitle")}
+        </span>
+        {request.subagentOrigin && (
+          <SubagentOriginBadge origin={request.subagentOrigin} />
+        )}
+        <span className="font-mono text-xs text-muted-foreground">
+          {summary.toolName}
+        </span>
+        {summary.impactKind === "command" || summary.impactKind === "write" ? (
+          <StatusBadge tone={IMPACT_BADGE_TONE[summary.impactKind]}>
+            <ImpactIcon />
+            <span>{t(impactMeta.labelKey)}</span>
+          </StatusBadge>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <ImpactIcon className="size-3.5" />
+            <span>{t(impactMeta.labelKey)}</span>
+          </span>
+        )}
+        {queueCount > 1 && (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {t("thread.interactionQueueBadge", {
+              current: 1,
+              total: queueCount,
+            })}
+          </span>
+        )}
+      </div>
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        disabled={submitting}
+        onClick={onDismiss}
+        className="gap-1 text-muted-foreground"
+      >
+        <X />
+        <span>{t("thread.approvalDismissAction")}</span>
+      </Button>
+    </div>
+  );
+}
+
+// Renders approval rationale, target summary, and collapsible raw JSON/text detail.
+function ApprovalCardPayload({
+  summary,
+  showRawDetail,
+  onShowRawDetailChange,
+}: {
+  summary: ReturnType<typeof summarizeApprovalRequest>;
+  showRawDetail: boolean;
+  onShowRawDetailChange: (open: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  if (!summary.reason && !summary.targetSummary && !summary.rawDetail) {
+    return null;
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-surface-recessed px-3 py-2.5">
+      {summary.reason && (
+        <p className="text-sm leading-relaxed text-foreground">
+          {summary.reason}
+        </p>
+      )}
+      {summary.targetSummary && (
+        <code className="pamu-code-body block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-foreground">
+          {summary.targetSummary}
+        </code>
+      )}
+      {summary.rawDetail && (
+        <Collapsible
+          open={showRawDetail}
+          onOpenChange={onShowRawDetailChange}
+          className="flex flex-col gap-1.5"
+        >
+          <CollapsibleTrigger
+            render={
+              <Pressable
+                type="button"
+                className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              />
+            }
+          >
+            {showRawDetail ? (
+              <ChevronDown className="size-3.5" />
+            ) : (
+              <ChevronRight className="size-3.5" />
+            )}
+            <span>
+              {showRawDetail
+                ? t("thread.approvalDetailsHide")
+                : t("thread.approvalDetailsShow")}
+            </span>
+          </CollapsibleTrigger>
+          <SmoothCollapsibleContent>
+            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] border-t border-border-subtle pt-2 font-mono text-xs text-muted-foreground">
+              {summary.rawDetail}
+            </pre>
+          </SmoothCollapsibleContent>
+        </Collapsible>
+      )}
+    </div>
+  );
+}
+
+// Renders workspace command allow/deny rule shortcuts beneath the approval choices.
+function ApprovalRuleActionBar({
+  commandRulePattern,
+  targetSummary,
+  allowOnceOptionId,
+  denyOptionId,
+  allowRuleUnsafe,
+  submitting,
+  onSaveCommandRule,
+}: {
+  commandRulePattern: string;
+  targetSummary: string | null;
+  allowOnceOptionId: string | null;
+  denyOptionId: string | null;
+  allowRuleUnsafe: boolean;
+  submitting: boolean;
+  onSaveCommandRule: NonNullable<
+    ApprovalInteractionCardProps["onSaveCommandRule"]
+  >;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex shrink-0 flex-col gap-2 border-t border-border-subtle pt-2">
+      {commandRulePattern !== targetSummary && (
+        <div className="flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
+          <span className="shrink-0 pt-0.5">
+            {t("thread.approvalWorkspaceRuleScope")}
+          </span>
+          <code className="max-h-16 min-w-0 overflow-y-auto rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs whitespace-pre-wrap break-all [overflow-wrap:anywhere] text-foreground">
+            {commandRulePattern}
+          </code>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {allowOnceOptionId && !allowRuleUnsafe && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={submitting}
+            onClick={() =>
+              onSaveCommandRule("allow", commandRulePattern, {
+                type: "choose",
+                optionId: allowOnceOptionId,
+              })
+            }
+            className="gap-1.5"
+            data-testid="approval-always-allow-button"
+          >
+            <ShieldCheck className="size-3.5 text-success-surface-foreground" />
+            <span>{t("thread.approvalAlwaysAllowRule")}</span>
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="destructive-outline"
+          size="xs"
+          data-testid="approval-never-allow-button"
+          disabled={submitting}
+          onClick={() =>
+            onSaveCommandRule(
+              "deny",
+              commandRulePattern,
+              denyOptionId
+                ? { type: "choose", optionId: denyOptionId }
+                : { type: "dismiss" },
+            )
+          }
+          className="gap-1.5"
+        >
+          <ShieldBan className="size-3.5" />
+          <span>{t("thread.approvalNeverAllowRule")}</span>
+        </Button>
+        {allowRuleUnsafe && (
+          <span className="text-xs text-subtle-foreground">
+            {t("thread.approvalRuleUnsafeSyntaxHint")}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Renders one pending approval request docked above the thread composer.
 export function ApprovalInteractionCard({
   request,
@@ -112,60 +324,70 @@ export function ApprovalInteractionCard({
   onSaveCommandRule,
 }: ApprovalInteractionCardProps) {
   const { t } = useTranslation();
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(-1);
   const [showRawDetail, setShowRawDetail] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Focuses the approval card on mount so keyboard navigation and 1/2/3 shortcuts work immediately.
+  // Focuses the approval card on mount unless the user is actively typing in an input or terminal.
   useEffect(() => {
-    cardRef.current?.focus();
+    const active =
+      typeof document !== "undefined"
+        ? (document.activeElement as HTMLElement | null)
+        : null;
+    const typingElsewhere =
+      active !== null &&
+      active !== document.body &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.isContentEditable ||
+        Boolean(active.closest(".xterm, [contenteditable='true']")));
+    if (!typingElsewhere) {
+      cardRef.current?.focus();
+    }
   }, []);
 
   const summary = summarizeApprovalRequest(request.title, request.detail);
   const commandRulePattern = extractCommandRulePattern(
     request.title,
     request.detail,
+    request.command,
   );
+  const allowRuleUnsafe = commandRulePattern
+    ? hasUnsafeShellSyntaxForAllowRule(commandRulePattern)
+    : false;
   const allowOnceOptionId = selectAllowOnceOptionId(request.options);
   const denyOptionId = selectDenyOptionId(request.options);
-  const impactMeta = IMPACT_META[summary.impactKind];
-  const ImpactIcon = impactMeta.icon;
   const boundedSelectedIndex =
-    request.options.length === 0
+    request.options.length === 0 || selectedIndex < 0
       ? -1
       : Math.min(selectedIndex, request.options.length - 1);
 
-  // Moves highlight and DOM focus together so pressing Enter always activates the highlighted option.
   const focusOptionAt = (nextIndex: number) => {
     setSelectedIndex(nextIndex);
     optionRefs.current[nextIndex]?.focus();
   };
 
-  // Dispatches the exact provider option ID verbatim without rewriting or inferring values.
   const submitOption = (option: InteractionOption) => {
     if (submitting) return;
     onRespond({ type: "choose", optionId: option.id });
   };
 
-  // Supports ArrowUp/ArrowDown, 1/2/3 digit shortcuts, and Escape navigation while yielding to IME composition and text inputs.
   const handleCardKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (isImeComposing(event.nativeEvent) || submitting) return;
     const target = event.target as HTMLElement | null;
-    const inTextField =
-      target !== null &&
-      (target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable);
+    const inOptionsOrRoot =
+      target === cardRef.current ||
+      target?.closest('[data-approval-options="true"]') !== null;
     if (
-      !inTextField &&
+      inOptionsOrRoot &&
+      !event.shiftKey &&
       !event.metaKey &&
       !event.ctrlKey &&
       !event.altKey &&
       /^[1-9]$/.test(event.key)
     ) {
-      const idx = Number.parseInt(event.key, 10) - 1;
-      const matched = request.options[idx];
+      const matched = request.options[Number.parseInt(event.key, 10) - 1];
       if (matched) {
         event.preventDefault();
         submitOption(matched);
@@ -174,12 +396,18 @@ export function ApprovalInteractionCard({
     }
     if (event.key === "ArrowDown" && request.options.length > 0) {
       event.preventDefault();
-      focusOptionAt((boundedSelectedIndex + 1) % request.options.length);
+      focusOptionAt(
+        boundedSelectedIndex < 0
+          ? 0
+          : (boundedSelectedIndex + 1) % request.options.length,
+      );
     } else if (event.key === "ArrowUp" && request.options.length > 0) {
       event.preventDefault();
       focusOptionAt(
-        (boundedSelectedIndex - 1 + request.options.length) %
-          request.options.length,
+        boundedSelectedIndex < 0
+          ? request.options.length - 1
+          : (boundedSelectedIndex - 1 + request.options.length) %
+              request.options.length,
       );
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -197,177 +425,66 @@ export function ApprovalInteractionCard({
       className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <ShieldAlert className="size-4 shrink-0 text-warning-surface-foreground" />
-            <span className="text-base font-medium text-foreground">
-              {t("thread.approvalCardTitle")}
-            </span>
-            {request.subagentOrigin && (
-              <SubagentOriginBadge origin={request.subagentOrigin} />
-            )}
-            <span className="font-mono text-xs text-muted-foreground">
-              {summary.toolName}
-            </span>
-            {summary.impactKind === "command" ||
-            summary.impactKind === "write" ? (
-              <StatusBadge tone={IMPACT_BADGE_TONE[summary.impactKind]}>
-                <ImpactIcon />
-                <span>{t(impactMeta.labelKey)}</span>
-              </StatusBadge>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                <ImpactIcon className="size-3.5" />
-                <span>{t(impactMeta.labelKey)}</span>
-              </span>
-            )}
-            {queueCount > 1 && (
-              <StatusBadge tone="neutral" className="font-normal">
-                {t("thread.interactionQueueBadge", {
-                  current: 1,
-                  total: queueCount,
-                })}
-              </StatusBadge>
-            )}
-          </div>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            disabled={submitting}
-            onClick={() => onRespond({ type: "dismiss" })}
-            className="gap-1 text-muted-foreground"
-          >
-            <X />
-            <span>{t("thread.approvalDismissAction")}</span>
-          </Button>
-        </div>
-
-        {(summary.reason || summary.targetSummary || summary.rawDetail) && (
-          <div className="flex flex-col gap-2 rounded-xl bg-surface-recessed px-3 py-2.5">
-            {summary.reason && (
-              <p className="text-sm leading-relaxed text-foreground">
-                {summary.reason}
-              </p>
-            )}
-
-            {summary.targetSummary && (
-              <code className="block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
-                {summary.targetSummary}
-              </code>
-            )}
-
-            {summary.rawDetail && (
-              <Collapsible
-                open={showRawDetail}
-                onOpenChange={setShowRawDetail}
-                className="flex flex-col gap-1.5"
-              >
-                <CollapsibleTrigger
-                  render={
-                    <Pressable
-                      type="button"
-                      className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    />
-                  }
-                >
-                  {showRawDetail ? (
-                    <ChevronDown className="size-3.5" />
-                  ) : (
-                    <ChevronRight className="size-3.5" />
-                  )}
-                  <span>
-                    {showRawDetail
-                      ? t("thread.approvalDetailsHide")
-                      : t("thread.approvalDetailsShow")}
-                  </span>
-                </CollapsibleTrigger>
-                <SmoothCollapsibleContent>
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] border-t border-border-subtle pt-2 font-mono text-xs text-muted-foreground">
-                    {summary.rawDetail}
-                  </pre>
-                </SmoothCollapsibleContent>
-              </Collapsible>
-            )}
-          </div>
-        )}
+        <ApprovalCardHeader
+          request={request}
+          summary={summary}
+          queueCount={queueCount}
+          submitting={submitting}
+          onDismiss={() => onRespond({ type: "dismiss" })}
+        />
+        <ApprovalCardPayload
+          summary={summary}
+          showRawDetail={showRawDetail}
+          onShowRawDetailChange={setShowRawDetail}
+        />
       </div>
 
-      <div className="flex shrink-0 flex-col gap-1">
-        {request.options.map((option, index) => {
-          const tone = classifyApprovalOptionTone(option);
-          const highlighted = index === boundedSelectedIndex;
-          return (
-            <Pressable
-              key={option.id}
-              ref={(node) => {
-                optionRefs.current[index] = node;
-              }}
-              type="button"
-              disabled={submitting}
-              onFocus={() => setSelectedIndex(index)}
-              onClick={() => submitOption(option)}
-              className={cn(optionRowVariants({ tone, highlighted }))}
-            >
-              <span className="w-5 shrink-0 font-mono text-sm font-medium text-muted-foreground">
-                {index + 1}.
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-base font-medium">{option.label}</span>
-                {option.description && (
-                  <span className="text-sm text-muted-foreground">
-                    {option.description}
-                  </span>
-                )}
-              </span>
-            </Pressable>
-          );
-        })}
+      <div
+        data-approval-options="true"
+        className="flex shrink-0 flex-col gap-1"
+      >
+        {request.options.map((option, index) => (
+          <Pressable
+            key={option.id}
+            ref={(node) => {
+              optionRefs.current[index] = node;
+            }}
+            type="button"
+            disabled={submitting}
+            onFocus={() => setSelectedIndex(index)}
+            onClick={() => submitOption(option)}
+            className={cn(
+              optionRowVariants({
+                tone: classifyApprovalOptionTone(option),
+                highlighted: index === boundedSelectedIndex,
+              }),
+            )}
+          >
+            <span className="w-5 shrink-0 font-mono text-sm font-medium text-muted-foreground">
+              {index + 1}.
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-base font-medium">{option.label}</span>
+              {option.description && (
+                <span className="text-sm text-muted-foreground">
+                  {option.description}
+                </span>
+              )}
+            </span>
+          </Pressable>
+        ))}
       </div>
 
       {onSaveCommandRule && commandRulePattern && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle pt-2">
-          {allowOnceOptionId && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={submitting}
-              onClick={() =>
-                onSaveCommandRule("allow", commandRulePattern, {
-                  type: "choose",
-                  optionId: allowOnceOptionId,
-                })
-              }
-              className="gap-1.5"
-              data-testid="approval-always-allow-button"
-            >
-              <ShieldCheck className="size-3.5 text-success-surface-foreground" />
-              <span>{t("thread.approvalAlwaysAllowRule")}</span>
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid="approval-never-allow-button"
-            disabled={submitting}
-            onClick={() =>
-              onSaveCommandRule(
-                "deny",
-                commandRulePattern,
-                denyOptionId
-                  ? { type: "choose", optionId: denyOptionId }
-                  : { type: "dismiss" },
-              )
-            }
-            className="gap-1.5 text-destructive-surface-foreground hover:bg-destructive-surface"
-          >
-            <ShieldBan className="size-3.5" />
-            <span>{t("thread.approvalNeverAllowRule")}</span>
-          </Button>
-        </div>
+        <ApprovalRuleActionBar
+          commandRulePattern={commandRulePattern}
+          targetSummary={summary.targetSummary}
+          allowOnceOptionId={allowOnceOptionId}
+          denyOptionId={denyOptionId}
+          allowRuleUnsafe={allowRuleUnsafe}
+          submitting={submitting}
+          onSaveCommandRule={onSaveCommandRule}
+        />
       )}
 
       {errorMessage && (

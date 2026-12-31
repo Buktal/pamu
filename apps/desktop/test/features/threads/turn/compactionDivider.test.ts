@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Thread, ThreadSnapshot, Turn, TurnItem } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -15,7 +16,10 @@ import {
   hasActiveCompaction,
 } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { executeCompactionCancellation } from "@/features/threads/submission/useThreadSubmissionHandlers";
+import {
+  type CompactionCancelLatchEntry,
+  executeCompactionCancellation,
+} from "@/features/threads/submission/useThreadSubmissionHandlers";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   buildTimelineRows,
@@ -498,8 +502,9 @@ describe("CompactionDivider and AssistantMessageRow compaction rendering", () =>
 
 describe("executeCompactionCancellation latching and error recovery", () => {
   test("latches cancelling state after IPC resolves and suppresses duplicate cancel clicks", async () => {
-    const inFlightRef = { current: false };
-    const cancellingThreadIdRef = { current: null as string | null };
+    const latchesRef = {
+      current: new LRUCache<string, CompactionCancelLatchEntry>({ max: 20 }),
+    };
     const cancellingUpdates: Array<string | null> = [];
     const errors: Array<string | null> = [];
     let cancelCalls = 0;
@@ -507,45 +512,108 @@ describe("executeCompactionCancellation latching and error recovery", () => {
     const first = await executeCompactionCancellation({
       threadId: "th-1",
       projectedThreadId: "th-1",
+      compactionKey: "cmp-1",
       exitSettling: false,
       isCompactionStopping: false,
-      inFlightRef,
-      cancellingThreadIdRef,
-      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      latchesRef,
+      onCancellingChange: (next) => cancellingUpdates.push(next),
       setThreadSendError: (_id, msg) => errors.push(msg),
       cancelCompaction: async () => {
         cancelCalls += 1;
       },
-      syncActiveThreadSnapshot: async () => {},
+      syncThreadSnapshot: async () => {},
       fallbackError: "Interrupt failed",
     });
 
     expect(first).toBe(true);
     expect(cancelCalls).toBe(1);
-    expect(inFlightRef.current).toBe(false);
-    expect(cancellingThreadIdRef.current).toBe("th-1");
+    expect(latchesRef.current.get("th-1")).toEqual({
+      inFlight: false,
+      compactionKey: "cmp-1",
+      startingPhase: false,
+    });
     expect(cancellingUpdates).toEqual(["th-1"]);
     expect(errors).toEqual([null]);
 
-    // A second click before settlement is suppressed without firing another IPC call.
+    // A second click for the same compaction is suppressed without firing another IPC call.
     const second = await executeCompactionCancellation({
       threadId: "th-1",
       projectedThreadId: "th-1",
+      compactionKey: "cmp-1",
       exitSettling: false,
       isCompactionStopping: false,
-      inFlightRef,
-      cancellingThreadIdRef,
-      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      latchesRef,
+      onCancellingChange: (next) => cancellingUpdates.push(next),
       setThreadSendError: (_id, msg) => errors.push(msg),
       cancelCompaction: async () => {
         cancelCalls += 1;
       },
-      syncActiveThreadSnapshot: async () => {},
+      syncThreadSnapshot: async () => {},
       fallbackError: "Interrupt failed",
     });
 
     expect(second).toBe(false);
     expect(cancelCalls).toBe(1);
+
+    // A back-to-back new compaction key is allowed cleanly without requiring an intermediate idle tick.
+    const nextCompaction = await executeCompactionCancellation({
+      threadId: "th-1",
+      projectedThreadId: "th-1",
+      compactionKey: "cmp-2",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      onCancellingChange: (next) => cancellingUpdates.push(next),
+      setThreadSendError: (_id, msg) => errors.push(msg),
+      cancelCompaction: async () => {
+        cancelCalls += 1;
+      },
+      syncThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+    expect(nextCompaction).toBe(true);
+    expect(cancelCalls).toBe(2);
+  });
+
+  test("isolates in-flight cancels across threads so Thread A never blocks Thread B", async () => {
+    const latchesRef = {
+      current: new LRUCache<string, CompactionCancelLatchEntry>({ max: 20 }),
+    };
+    let resolveFirst!: () => void;
+    const firstPromise = executeCompactionCancellation({
+      threadId: "th-a",
+      projectedThreadId: "th-a",
+      compactionKey: "cmp-a",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      onCancellingChange: () => {},
+      setThreadSendError: () => {},
+      cancelCompaction: () =>
+        new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      syncThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    const second = await executeCompactionCancellation({
+      threadId: "th-b",
+      projectedThreadId: "th-b",
+      compactionKey: "cmp-b",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      onCancellingChange: () => {},
+      setThreadSendError: () => {},
+      cancelCompaction: async () => {},
+      syncThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(second).toBe(true);
+    resolveFirst();
+    expect(await firstPromise).toBe(true);
   });
 
   test("suppresses cancel when backend already reports isCompactionStopping", async () => {
@@ -553,16 +621,18 @@ describe("executeCompactionCancellation latching and error recovery", () => {
     const result = await executeCompactionCancellation({
       threadId: "th-1",
       projectedThreadId: "th-1",
+      compactionKey: "cmp-1",
       exitSettling: false,
       isCompactionStopping: true,
-      inFlightRef: { current: false },
-      cancellingThreadIdRef: { current: null },
-      setCancellingThreadId: () => {},
+      latchesRef: {
+        current: new LRUCache<string, CompactionCancelLatchEntry>({ max: 20 }),
+      },
+      onCancellingChange: () => {},
       setThreadSendError: () => {},
       cancelCompaction: async () => {
         cancelCalls += 1;
       },
-      syncActiveThreadSnapshot: async () => {},
+      syncThreadSnapshot: async () => {},
       fallbackError: "Interrupt failed",
     });
 
@@ -570,45 +640,46 @@ describe("executeCompactionCancellation latching and error recovery", () => {
     expect(cancelCalls).toBe(0);
   });
 
-  test("clears latch and surfaces error on IPC failure, or syncs snapshot on turn_not_active", async () => {
-    const inFlightRef = { current: false };
-    const cancellingThreadIdRef = { current: null as string | null };
+  test("clears latch and surfaces error on IPC failure, or syncs target thread snapshot on turn_not_active", async () => {
+    const latchesRef = {
+      current: new LRUCache<string, CompactionCancelLatchEntry>({ max: 20 }),
+    };
     const cancellingUpdates: Array<string | null> = [];
     const errors: Array<string | null> = [];
-    let synced = 0;
+    const syncedThreadIds: string[] = [];
 
     const failed = await executeCompactionCancellation({
       threadId: "th-1",
       projectedThreadId: "th-1",
+      compactionKey: "cmp-1",
       exitSettling: false,
       isCompactionStopping: false,
-      inFlightRef,
-      cancellingThreadIdRef,
-      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      latchesRef,
+      onCancellingChange: (next) => cancellingUpdates.push(next),
       setThreadSendError: (_id, msg) => errors.push(msg),
       cancelCompaction: async () => {
         throw new Error("IPC timeout");
       },
-      syncActiveThreadSnapshot: async () => {
-        synced += 1;
+      syncThreadSnapshot: async (id) => {
+        syncedThreadIds.push(id);
       },
       fallbackError: "Interrupt failed",
     });
 
     expect(failed).toBe(false);
-    expect(cancellingThreadIdRef.current).toBeNull();
+    expect(latchesRef.current.has("th-1")).toBe(false);
     expect(cancellingUpdates).toEqual(["th-1", null]);
     expect(errors).toEqual([null, "IPC timeout"]);
-    expect(synced).toBe(0);
+    expect(syncedThreadIds).toEqual([]);
 
     const notActive = await executeCompactionCancellation({
-      threadId: "th-1",
-      projectedThreadId: "th-1",
+      threadId: "th-target",
+      projectedThreadId: "th-target",
+      compactionKey: "cmp-2",
       exitSettling: false,
       isCompactionStopping: false,
-      inFlightRef,
-      cancellingThreadIdRef,
-      setCancellingThreadId: (next) => cancellingUpdates.push(next),
+      latchesRef,
+      onCancellingChange: (next) => cancellingUpdates.push(next),
       setThreadSendError: (_id, msg) => errors.push(msg),
       cancelCompaction: async () => {
         throw new CommandFailure({
@@ -616,14 +687,116 @@ describe("executeCompactionCancellation latching and error recovery", () => {
           detail: "Turn is not active",
         });
       },
-      syncActiveThreadSnapshot: async () => {
-        synced += 1;
+      syncThreadSnapshot: async (id) => {
+        syncedThreadIds.push(id);
       },
       fallbackError: "Interrupt failed",
     });
 
     expect(notActive).toBe(false);
-    expect(cancellingThreadIdRef.current).toBeNull();
-    expect(synced).toBe(1);
+    expect(latchesRef.current.has("th-target")).toBe(false);
+    expect(syncedThreadIds).toEqual(["th-target"]);
+  });
+
+  test("clears latch immediately when compaction settles to idle while cancel IPC is in flight", async () => {
+    const latchesRef = {
+      current: new LRUCache<string, CompactionCancelLatchEntry>({ max: 20 }),
+    };
+    const cancellingUpdates: Array<string | null> = [];
+    let resolveCancel!: () => void;
+    let currentState: "running" | "idle" = "running";
+
+    const cancelPromise = executeCompactionCancellation({
+      threadId: "th-idle-race",
+      projectedThreadId: "th-idle-race",
+      compactionKey: "cmp-race",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      getLatestCompaction: () => ({
+        compactionState: currentState,
+        compactionKey: currentState === "idle" ? null : "cmp-race",
+      }),
+      onCancellingChange: (next) => cancellingUpdates.push(next),
+      setThreadSendError: () => {},
+      cancelCompaction: () =>
+        new Promise<void>((resolve) => {
+          resolveCancel = resolve;
+        }),
+      syncThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    expect(latchesRef.current.has("th-idle-race")).toBe(true);
+    currentState = "idle";
+    resolveCancel();
+    expect(await cancelPromise).toBe(true);
+    expect(latchesRef.current.has("th-idle-race")).toBe(false);
+    expect(cancellingUpdates).toEqual(["th-idle-race", null]);
+  });
+
+  test("round12: preserves latch while hydrating (undefined) and clears on projection eviction (null)", async () => {
+    const latchesRef = {
+      current: new LRUCache<string, CompactionCancelLatchEntry>({ max: 20 }),
+    };
+    let resolveCancel!: () => void;
+    let latestState:
+      | { compactionState: "running" | "idle"; compactionKey: string | null }
+      | null
+      | undefined = {
+      compactionState: "running",
+      compactionKey: "cmp-hydrate",
+    };
+
+    const hydratingPromise = executeCompactionCancellation({
+      threadId: "th-hydrate",
+      projectedThreadId: "th-hydrate",
+      compactionKey: "cmp-hydrate",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      getLatestCompaction: () => latestState,
+      onCancellingChange: () => {},
+      setThreadSendError: () => {},
+      cancelCompaction: () =>
+        new Promise<void>((resolve) => {
+          resolveCancel = resolve;
+        }),
+      syncThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    latestState = undefined;
+    resolveCancel();
+    expect(await hydratingPromise).toBe(true);
+    expect(latchesRef.current.has("th-hydrate")).toBe(true);
+
+    let resolveEvict!: () => void;
+    latestState = {
+      compactionState: "running",
+      compactionKey: "cmp-evict",
+    };
+    const evictPromise = executeCompactionCancellation({
+      threadId: "th-evict",
+      projectedThreadId: "th-evict",
+      compactionKey: "cmp-evict",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      getLatestCompaction: () => latestState,
+      onCancellingChange: () => {},
+      setThreadSendError: () => {},
+      cancelCompaction: () =>
+        new Promise<void>((resolve) => {
+          resolveEvict = resolve;
+        }),
+      syncThreadSnapshot: async () => {},
+      fallbackError: "Interrupt failed",
+    });
+
+    latestState = null;
+    resolveEvict();
+    expect(await evictPromise).toBe(true);
+    expect(latchesRef.current.has("th-evict")).toBe(false);
   });
 });

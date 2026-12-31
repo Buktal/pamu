@@ -14,7 +14,8 @@ import type {
   Turn,
   TurnItem,
 } from "@pamu/contracts";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   applyStreamMessage,
@@ -43,6 +44,7 @@ import {
   isLiveSearchQueryActive,
   useThreadSearch,
 } from "@/features/threads/useThreadSearch";
+import { serializePromptWithQuotes } from "@/lib/selection-quotes";
 import { useNavigationStore } from "@/state";
 
 // Builds a deterministic Thread fixture for projection selector tests.
@@ -288,6 +290,27 @@ describe("structural projection selector isolation", () => {
     const matches = findTimelineMatches(liveRows, "chunk-60");
     expect(matches).toHaveLength(1);
     expect(matches[0]?.rowKey).toBe("t-active");
+
+    // Round 12: search skips pamu-quote JSON fences and aligns offsets with visiblePrompt.
+    const quotedTurn: Turn = {
+      ...makeTurn("t-quoted", "completed", "ok"),
+      prompt: serializePromptWithQuotes("Visible alpha prompt", [
+        {
+          id: "q-1",
+          sourceKind: "assistant",
+          text: "quoted-only-needle",
+        },
+      ]),
+    };
+    const quotedRows = buildTimelineRows([quotedTurn]);
+    expect(findTimelineMatches(quotedRows, "quoted-only-needle")).toEqual([]);
+    const visibleMatches = findTimelineMatches(quotedRows, "alpha");
+    expect(visibleMatches).toHaveLength(1);
+    expect(visibleMatches[0]).toMatchObject({
+      targetKind: "user_prompt",
+      start: 8,
+      end: 13,
+    });
   });
 
   test("notifies on terminal turn transition, plan, requests, compaction, and metadata changes", () => {
@@ -586,6 +609,50 @@ function SearchHarness({
   return null;
 }
 
+// Top-level harness exposing `useThreadSearch` query and jump-nonce state across re-renders.
+function SearchNonceHarness({
+  rows,
+  onCapture,
+}: {
+  rows: readonly TimelineRow[];
+  onCapture: (state: ReturnType<typeof useThreadSearch>) => void;
+}) {
+  const search = useThreadSearch({
+    threadId: "thread-iso-1",
+    rows,
+    anchorNonce: 0,
+    hasPendingInteraction: false,
+    activeTurnInterruptible: false,
+    onInterrupt: async () => {},
+  });
+  onCapture(search);
+  return null;
+}
+
+function createSearchHookContainer(): HTMLElement {
+  const ownerDocument = {
+    nodeType: 9,
+    defaultView: null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument,
+    childNodes: [],
+    firstChild: null,
+    lastChild: null,
+    textContent: "",
+    appendChild() {},
+    removeChild() {},
+    insertBefore() {},
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as HTMLElement;
+}
+
 describe("in-thread search live-tail gating", () => {
   afterEach(() => {
     useNavigationStore.setState({ searchOpen: false, primedSearch: null });
@@ -642,6 +709,150 @@ describe("in-thread search live-tail gating", () => {
     );
     expect(captured.searchRows).toBe(baseRows);
     expect(captured.matchCount).toBe(0);
+  });
+
+  test("round11: resets searchJumpNonce to 0 on clear, close, and primedSearch", async () => {
+    const originalDocument = globalThis.document;
+    const originalWindow = globalThis.window;
+    const originalActFlag = (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT;
+    let root: Root | null = null;
+    try {
+      Object.defineProperty(globalThis, "window", {
+        value: {
+          event: undefined,
+          HTMLIFrameElement: class {},
+          addEventListener() {},
+          removeEventListener() {},
+        },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: {
+          body: {},
+          activeElement: null,
+          addEventListener() {},
+          removeEventListener() {},
+        },
+        configurable: true,
+        writable: true,
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = true;
+
+      const baseRows = buildTimelineRows([
+        makeTurn("t-1", "completed", "alpha match"),
+        makeTurn("t-2", "completed", "beta match"),
+      ]);
+      useNavigationStore.setState({ searchOpen: true, primedSearch: null });
+      const latest: { current: ReturnType<typeof useThreadSearch> | null } = {
+        current: null,
+      };
+      root = createRoot(createSearchHookContainer());
+      await act(async () => {
+        root?.render(
+          createElement(SearchNonceHarness, {
+            rows: baseRows,
+            onCapture: (s) => {
+              latest.current = s;
+            },
+          }),
+        );
+      });
+
+      await act(async () => {
+        latest.current?.handleSearchQueryChange("alpha");
+      });
+      expect(latest.current?.searchJumpNonce).toBe(1);
+
+      // Clearing query resets nonce to 0 immediately.
+      await act(async () => {
+        latest.current?.handleSearchQueryChange("");
+      });
+      expect(latest.current?.searchJumpNonce).toBe(0);
+
+      // Closing search resets nonce to 0.
+      await act(async () => {
+        latest.current?.handleSearchQueryChange("alpha");
+      });
+      expect(latest.current?.searchJumpNonce).toBe(1);
+      await act(async () => {
+        useNavigationStore.setState({ searchOpen: false });
+      });
+      expect(latest.current?.searchJumpNonce).toBe(0);
+
+      // Priming search for an unloaded turn resets any stale nonce to 0 instead of jumping to matches[0].
+      await act(async () => {
+        useNavigationStore.setState({ searchOpen: true });
+      });
+      await act(async () => {
+        latest.current?.handleSearchQueryChange("alpha");
+      });
+      expect(latest.current?.searchJumpNonce).toBe(1);
+      await act(async () => {
+        useNavigationStore.setState({
+          primedSearch: {
+            turnId: "t-unloaded",
+            query: "beta",
+            nonce: 9,
+          },
+        });
+      });
+      expect(latest.current?.searchQuery).toBe("beta");
+      expect(latest.current?.searchJumpNonce).toBe(0);
+
+      // Once the primed turn is present, it jumps explicitly to that turn's match.
+      await act(async () => {
+        useNavigationStore.setState({
+          primedSearch: {
+            turnId: "t-2",
+            query: "beta",
+            nonce: 10,
+          },
+        });
+      });
+      expect(latest.current?.searchJumpNonce).toBe(1);
+      const activeMatch =
+        latest.current?.matches[latest.current.effectiveActiveMatchIndex];
+      expect(
+        activeMatch !== undefined
+          ? latest.current?.searchRows[activeMatch.rowIndex]?.turnId
+          : undefined,
+      ).toBe("t-2");
+    } finally {
+      try {
+        if (root) {
+          await act(async () => {
+            root?.unmount();
+          });
+        }
+      } finally {
+        if (originalDocument === undefined) {
+          Reflect.deleteProperty(globalThis, "document");
+        } else {
+          Object.defineProperty(globalThis, "document", {
+            value: originalDocument,
+            configurable: true,
+            writable: true,
+          });
+        }
+        if (originalWindow === undefined) {
+          Reflect.deleteProperty(globalThis, "window");
+        } else {
+          Object.defineProperty(globalThis, "window", {
+            value: originalWindow,
+            configurable: true,
+            writable: true,
+          });
+        }
+        (
+          globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+        ).IS_REACT_ACT_ENVIRONMENT = originalActFlag;
+      }
+    }
   });
 });
 

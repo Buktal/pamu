@@ -7,8 +7,10 @@
 
 import type {
   CheckpointRestorePreview,
+  CheckpointRestoreScope,
   ForkThreadTarget,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   FileCode2,
@@ -17,16 +19,17 @@ import {
   MessageSquareText,
   Undo2,
 } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
 import { AppDialogFooter } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { RestoreOverwriteConfirmGate } from "@/features/threads/checkpoints/CheckpointRestoreDialog";
 import { getSelectedConflictPaths } from "@/features/threads/checkpoints/checkpointRestoreModel";
 import type { TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 import {
   canSubmitRewind,
   type RewindAvailability,
@@ -88,6 +91,7 @@ export function RewindModeSelector({
   onModeChange: (mode: RewindMode) => void;
 }) {
   const { t } = useTranslation();
+  const groupId = useId();
   const options: Array<{
     value: RewindMode;
     title: string;
@@ -120,41 +124,48 @@ export function RewindModeSelector({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div
-        role="radiogroup"
+      <RadioGroup
+        value={mode}
+        onValueChange={(next) => {
+          if (typeof next === "string") {
+            onModeChange(next as RewindMode);
+          }
+        }}
         aria-label={t("thread.rewindModeLabel")}
         className="grid grid-cols-1 gap-2 sm:grid-cols-3"
       >
         {options.map((option) => {
-          const selected = mode === option.value;
+          const itemId = `${groupId}-${option.value}`;
           return (
-            <Pressable
+            <label
               key={option.value}
-              role="radio"
-              aria-checked={selected}
-              data-testid={`rewind-mode-${option.value}`}
-              disabled={option.disabled}
-              onClick={() => onModeChange(option.value)}
+              htmlFor={itemId}
               className={cn(
-                "flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors",
-                selected
-                  ? "border-primary bg-primary/5 text-foreground"
-                  : "border-border-subtle bg-surface text-foreground hover:bg-surface-muted",
+                "flex cursor-pointer flex-col items-start gap-1 rounded-lg border border-transparent bg-surface p-3 text-left text-foreground transition-colors hover:bg-surface-hover has-focus-visible:ring-2 has-focus-visible:ring-ring has-data-checked:border-primary has-data-checked:bg-primary-surface",
                 option.disabled &&
                   "cursor-not-allowed opacity-50 hover:bg-surface",
               )}
             >
-              <div className="flex items-center gap-1.5 text-sm font-medium">
-                {option.icon}
-                <span>{option.title}</span>
+              <div className="flex w-full items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm font-medium">
+                  {option.icon}
+                  <span>{option.title}</span>
+                </div>
+                <RadioGroupItem
+                  id={itemId}
+                  value={option.value}
+                  data-testid={`rewind-mode-${option.value}`}
+                  disabled={option.disabled}
+                  className="focus-visible:border-control-border focus-visible:ring-0 disabled:opacity-100 data-checked:focus-visible:border-primary"
+                />
               </div>
               <span className="text-xs leading-snug text-muted-foreground">
                 {option.description}
               </span>
-            </Pressable>
+            </label>
           );
         })}
-      </div>
+      </RadioGroup>
 
       {availability.conversationUnavailableReason && (
         <StatusAlert
@@ -172,12 +183,16 @@ export function RewindModeSelector({
       {!availability.filesAllowed &&
         availability.filesUnavailableReason &&
         availability.filesUnavailableReason !== "not_git_repo" &&
-        !availability.conversationUnavailableReason && (
+        availability.filesUnavailableReason !==
+          availability.conversationUnavailableReason && (
           <p
             data-testid="rewind-files-unavailable-hint"
             className="text-xs text-muted-foreground"
           >
-            {t(getFilesUnavailableKey(availability.filesUnavailableReason))}
+            {availability.filesUnavailableReason === "restore_in_progress" &&
+            availability.isGitRepo
+              ? t("thread.rewindBlockedRestoreInProgressGit")
+              : t(getFilesUnavailableKey(availability.filesUnavailableReason))}
           </p>
         )}
     </div>
@@ -190,6 +205,7 @@ export function RewindDestinationSection({
   target,
   isGitRepo,
   isFirstTurn,
+  currentRootBlockedByRestore = false,
   submitting,
   onTargetChange,
 }: {
@@ -197,14 +213,15 @@ export function RewindDestinationSection({
   target: ForkThreadTarget;
   isGitRepo: boolean;
   isFirstTurn: boolean;
+  currentRootBlockedByRestore?: boolean;
   submitting: boolean;
   onTargetChange: (target: ForkThreadTarget) => void;
 }) {
   const { t } = useTranslation();
-  if (mode === "files_only") return null;
+  if (mode === "files_only" || (!isGitRepo && !isFirstTurn)) return null;
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface-muted/40 px-3.5 py-2.5">
+    <div className="flex flex-col gap-2 border-t border-border-subtle pt-3">
       {isGitRepo && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -221,7 +238,7 @@ export function RewindDestinationSection({
               {
                 value: "current_root",
                 label: t("thread.rewindDestinationCurrentRoot"),
-                disabled: submitting,
+                disabled: submitting || currentRootBlockedByRestore,
               },
               {
                 value: "new_worktree",
@@ -232,11 +249,11 @@ export function RewindDestinationSection({
           />
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        {isFirstTurn
-          ? t("thread.rewindFirstTurnHint")
-          : t("thread.rewindNonDestructiveHint")}
-      </p>
+      {isFirstTurn && (
+        <p className="m-0 text-xs text-muted-foreground">
+          {t("thread.rewindFirstTurnHint")}
+        </p>
+      )}
     </div>
   );
 }
@@ -244,9 +261,12 @@ export function RewindDestinationSection({
 // Renders the sticky dialog footer with overwrite confirmation, `"Load prompt only"`, Cancel, and primary Submit CTA.
 export function RewindDialogFooter({
   mode,
+  target,
+  scope,
   availability,
   preview,
   previewLoading,
+  previewError,
   selectedPaths,
   confirmOverwriteConflicts,
   submitting,
@@ -257,9 +277,12 @@ export function RewindDialogFooter({
   onSubmit,
 }: {
   mode: RewindMode;
+  target?: ForkThreadTarget;
+  scope?: CheckpointRestoreScope;
   availability: RewindAvailability;
   preview: CheckpointRestorePreview | null;
   previewLoading: boolean;
+  previewError?: unknown;
   selectedPaths: ReadonlySet<string>;
   confirmOverwriteConflicts: boolean;
   submitting: boolean;
@@ -277,12 +300,15 @@ export function RewindDialogFooter({
       : 0;
   const canSubmit = canSubmitRewind({
     mode,
+    target,
     availability,
     preview,
     selectedPaths,
     confirmOverwriteConflicts,
     submitting,
     previewLoading,
+    scope,
+    previewError,
   });
 
   const submitLabel =
@@ -293,7 +319,10 @@ export function RewindDialogFooter({
         : t("thread.rewindSubmitConversationOnly");
 
   return (
-    <AppDialogFooter className="mx-0 mb-0 shrink-0 flex-col items-stretch gap-3 bg-transparent px-5 py-3.5 sm:flex-col sm:justify-start">
+    <AppDialogFooter
+      flush={false}
+      className="shrink-0 flex-col items-stretch gap-3 bg-transparent px-5 py-3.5 sm:flex-col sm:justify-start"
+    >
       {involvesFiles && (
         <RestoreOverwriteConfirmGate
           conflictCount={selectedConflictCount}

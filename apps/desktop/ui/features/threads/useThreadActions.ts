@@ -101,6 +101,7 @@ interface UseThreadActionsParams {
   modelId: string | null;
   reasoningEffort: string | null;
   activeTurn: Turn | null;
+  activeCompactionTurn?: Turn | null;
   compactionState?: ComposerCompactionState;
   isCompactionStopping?: boolean;
   latestTurnId: string | null;
@@ -571,6 +572,7 @@ function buildCompactionActionsParams(
     threadId: params.threadId,
     projectedThreadId: params.projectedThreadId,
     activeTurn: params.activeTurn,
+    activeCompactionTurn: params.activeCompactionTurn ?? null,
     compactionState: params.compactionState,
     isCompactionStopping: params.isCompactionStopping,
     isArchived: params.isArchived,

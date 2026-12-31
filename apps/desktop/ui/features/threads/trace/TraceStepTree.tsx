@@ -1,9 +1,10 @@
 /**
- * Left chronological reply and step tree for the Call Trace workbench.
- * Renders fixed-geometry Pressable rows along a crisp hairline guide rail with
- * collapsible turn groups, roving tabindex Arrow/Home/End keyboard navigation, and scroll sync.
+ * Virtualized left chronological reply and step tree for the Call Trace workbench.
+ * Renders fixed-geometry Pressable rows via `@tanstack/react-virtual` along a crisp hairline guide
+ * rail with collapsible turn groups, roving tabindex Arrow/Home/End keyboard navigation, and scroll sync.
  */
 
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import {
   AlertCircle,
@@ -16,11 +17,13 @@ import {
   MessageSquare,
   MessageSquareText,
   Minimize2,
+  ShieldBan,
   ShieldCheck,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { escapeAttrValue } from "@/features/threads/timeline/timelineDomPort";
 import { SubagentStatusAvatar } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolKindIcon } from "@/features/threads/turn/ToolCallRow";
 import type { SimpleTranslateFn } from "@/i18n";
@@ -35,10 +38,34 @@ import {
 interface TraceStepTreeProps {
   groups: readonly TraceTurnGroup[];
   selectedStepId: string | null;
+  collapsedTurns?: ReadonlySet<string>;
+  focusedNodeKey?: string | null;
   omittedOlderTurnCount?: number;
+  onToggleTurn?: (turnId: string) => void;
   onSelectStep: (stepId: string) => void;
+  onFocusNode?: (nodeKey: string) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
 }
+
+type FlatTraceRow =
+  | {
+      kind: "turn";
+      key: string;
+      group: TraceTurnGroup;
+      isFirst: boolean;
+      collapsed: boolean;
+      setSize: number;
+      posInSet: number;
+    }
+  | {
+      kind: "step";
+      key: string;
+      step: TraceStepEntry;
+      isPrompt: boolean;
+      hasRunningChild: boolean;
+      setSize: number;
+      posInSet: number;
+    };
 
 // Resolves the localized display title for one trace step row.
 export function resolveTraceStepTitle(
@@ -115,7 +142,12 @@ export function TraceStepIcon({ step }: { step: TraceStepEntry }) {
     case "fork_notice":
       return <GitFork className={iconClass} />;
     case "permission_rule_audit":
-      return <ShieldCheck className={iconClass} />;
+      return step.item?.kind === "permission_rule_audit" &&
+        step.item.effect === "deny" ? (
+        <ShieldBan className={iconClass} />
+      ) : (
+        <ShieldCheck className={iconClass} />
+      );
     case "failure":
       return (
         <AlertCircle className="size-3.5 shrink-0 text-destructive-surface-foreground" />
@@ -125,16 +157,63 @@ export function TraceStepIcon({ step }: { step: TraceStepEntry }) {
   }
 }
 
+// Flattens turn headers and expanded steps into one linear list for virtualized rendering.
+function buildFlatTraceRows(
+  groups: readonly TraceTurnGroup[],
+  collapsedTurns: ReadonlySet<string>,
+): FlatTraceRow[] {
+  const rows: FlatTraceRow[] = [];
+  for (let idx = 0; idx < groups.length; idx += 1) {
+    const group = groups[idx];
+    if (!group) continue;
+    const collapsed = collapsedTurns.has(group.turn.id);
+    rows.push({
+      kind: "turn",
+      key: `turn:${group.turn.id}`,
+      group,
+      isFirst: idx === 0,
+      collapsed,
+      setSize: groups.length,
+      posInSet: idx + 1,
+    });
+    if (collapsed) continue;
+    const promptStep = group.steps.find((s) => s.kind === "user_turn");
+    const childSteps = group.steps.filter((s) => s.kind !== "user_turn");
+    const hasRunningChild = childSteps.some((s) => s.status === "running");
+    const ordered = promptStep ? [promptStep, ...childSteps] : childSteps;
+    for (let stepIdx = 0; stepIdx < ordered.length; stepIdx += 1) {
+      const step = ordered[stepIdx];
+      if (!step) continue;
+      rows.push({
+        kind: "step",
+        key: `step:${step.id}`,
+        step,
+        isPrompt: step.kind === "user_turn",
+        hasRunningChild,
+        setSize: ordered.length,
+        posInSet: stepIdx + 1,
+      });
+    }
+  }
+  return rows;
+}
+
 // Renders one fixed-geometry selectable step row with roving tabindex inside a reply group.
 function TraceStepRow({
   step,
   selected,
+  tabStop,
+  setSize,
+  posInSet,
   onSelect,
   hidePreview = false,
   suppressRunningIndicator = false,
 }: {
   step: TraceStepEntry;
   selected: boolean;
+  tabStop: boolean;
+  setSize: number;
+  posInSet: number;
   onSelect: () => void;
   hidePreview?: boolean;
   suppressRunningIndicator?: boolean;
@@ -153,11 +232,15 @@ function TraceStepRow({
   return (
     <Pressable
       type="button"
-      role="option"
-      tabIndex={selected ? 0 : -1}
+      role="treeitem"
+      aria-level={2}
+      aria-setsize={setSize}
+      aria-posinset={posInSet}
+      tabIndex={tabStop ? 0 : -1}
       aria-selected={selected}
       data-testid={`trace-step-row-${step.kind}`}
       data-trace-step-id={step.id}
+      data-trace-tree-node={`step:${step.id}`}
       onClick={onSelect}
       className={cn(
         "flex w-full min-w-0 items-start gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -179,18 +262,6 @@ function TraceStepRow({
           >
             {label}
           </span>
-          {showRunning && (
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-info"
-            />
-          )}
-          {step.isAnomaly && (
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-destructive"
-            />
-          )}
         </span>
         {showPreview && (
           <span className="truncate font-mono text-xs text-subtle-foreground">
@@ -216,139 +287,314 @@ function TraceStepRow({
   );
 }
 
-// Renders one sticky-headed collapsible turn group with its prompt and nested execution steps.
-function TraceTurnSection({
+// Renders one collapsible turn header row inside the virtualized trace tree.
+function TraceTurnHeaderRow({
   group,
   isFirst,
   collapsed,
   selectedStepId,
+  focusedNodeKey,
+  setSize,
+  posInSet,
   onToggleCollapse,
-  onSelectStep,
 }: {
   group: TraceTurnGroup;
   isFirst: boolean;
   collapsed: boolean;
   selectedStepId: string | null;
+  focusedNodeKey: string | null;
+  setSize: number;
+  posInSet: number;
   onToggleCollapse: () => void;
-  onSelectStep: (stepId: string) => void;
 }) {
   const { t } = useTranslation();
-  const promptStep = group.steps.find((s) => s.kind === "user_turn");
-  const childSteps = group.steps.filter((s) => s.kind !== "user_turn");
-  const hasRunningChild = childSteps.some((s) => s.status === "running");
+  const turnNodeKey = `turn:${group.turn.id}`;
+  const holdsCollapsedSelection =
+    collapsed &&
+    selectedStepId !== null &&
+    group.steps.some((s) => s.id === selectedStepId);
+  const turnTabStop =
+    focusedNodeKey !== null
+      ? focusedNodeKey === turnNodeKey
+      : holdsCollapsedSelection;
 
   return (
-    <section className={cn(!collapsed && "pb-1.5")}>
-      <Pressable
-        type="button"
-        aria-expanded={!collapsed}
-        aria-label={t("trace.toggleTurnGroup")}
-        onClick={onToggleCollapse}
-        className={cn(
-          "sticky top-0 z-10 flex w-full min-w-0 items-center justify-between gap-2 border-b border-border-subtle bg-panel px-3 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          !isFirst && "border-t",
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          {collapsed ? (
-            <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" />
-          ) : (
-            <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
-          )}
-          <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-muted-foreground">
-            #{group.ordinal}
-          </span>
-          <span className="truncate text-xs text-subtle-foreground">
-            {formatTracePromptPreview(group.turn.prompt) ||
-              t("trace.stepUserTurn")}
-          </span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums text-subtle-foreground">
-          {group.usage && (
-            <span>
-              {t("trace.turnTokensCompact", {
-                tokens: formatCompactTokens(group.usage.tokens.totalTokens),
-              })}
-            </span>
-          )}
-          <span>{formatTraceDuration(group.durationMs)}</span>
-        </span>
-      </Pressable>
-      {!collapsed && (
-        <div className="space-y-0.5 px-2 pt-1.5">
-          {promptStep && (
-            <TraceStepRow
-              step={promptStep}
-              selected={promptStep.id === selectedStepId}
-              onSelect={() => onSelectStep(promptStep.id)}
-              hidePreview
-              suppressRunningIndicator={hasRunningChild}
-            />
-          )}
-          {childSteps.length > 0 && (
-            <div className="ml-3 space-y-0.5 border-l border-border-subtle pl-2">
-              {childSteps.map((step) => (
-                <TraceStepRow
-                  key={step.id}
-                  step={step}
-                  selected={step.id === selectedStepId}
-                  onSelect={() => onSelectStep(step.id)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
+    <Pressable
+      type="button"
+      role="treeitem"
+      aria-level={1}
+      aria-setsize={setSize}
+      aria-posinset={posInSet}
+      aria-expanded={!collapsed}
+      aria-selected={holdsCollapsedSelection}
+      tabIndex={turnTabStop ? 0 : -1}
+      data-trace-tree-node={turnNodeKey}
+      onClick={onToggleCollapse}
+      className={cn(
+        "flex w-full min-w-0 items-center justify-between gap-2 border-b border-border-subtle bg-panel px-3 py-1.5 text-left transition-colors duration-150 ease-out hover:bg-surface-hover motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        !isFirst && "border-t",
       )}
-    </section>
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        {collapsed ? (
+          <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" />
+        ) : (
+          <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
+        )}
+        <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-muted-foreground">
+          #{group.ordinal}
+        </span>
+        <span className="truncate text-xs text-subtle-foreground">
+          {formatTracePromptPreview(group.turn.prompt) ||
+            t("trace.stepUserTurn")}
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums text-subtle-foreground">
+        {group.usage && (
+          <span>
+            {t("trace.turnTokensCompact", {
+              tokens: formatCompactTokens(group.usage.tokens.totalTokens),
+            })}
+          </span>
+        )}
+        <span>{formatTraceDuration(group.durationMs)}</span>
+      </span>
+    </Pressable>
   );
 }
 
-// Renders all visible replies and nested execution steps with roving keyboard navigation.
+// Resolves whether one flattened tree row owns the roving `tabIndex={0}` stop.
+function isFlatRowTabStop(
+  row: FlatTraceRow,
+  focusedNodeKey: string | null,
+  selectedStepId: string | null,
+): boolean {
+  if (row.kind === "turn") {
+    const holdsCollapsedSelection =
+      row.collapsed &&
+      selectedStepId !== null &&
+      row.group.steps.some((step) => step.id === selectedStepId);
+    return focusedNodeKey !== null
+      ? focusedNodeKey === row.key
+      : holdsCollapsedSelection;
+  }
+  return (
+    focusedNodeKey === row.key ||
+    (focusedNodeKey === null && row.step.id === selectedStepId)
+  );
+}
+
+// Resolves the fallback roving focus target when the active row is virtualized out of view.
+function resolveFallbackTabStopKey(
+  groups: readonly TraceTurnGroup[],
+  flatRows: readonly FlatTraceRow[],
+  focusedNodeKey: string | null,
+  selectedStepId: string | null,
+): string | null {
+  if (focusedNodeKey !== null) {
+    if (flatRows.some((row) => row.key === focusedNodeKey)) {
+      return focusedNodeKey;
+    }
+  }
+  if (selectedStepId !== null) {
+    const directStepKey = `step:${selectedStepId}`;
+    if (flatRows.some((row) => row.key === directStepKey)) {
+      return directStepKey;
+    }
+    const owner = groups.find((group) =>
+      group.steps.some((step) => step.id === selectedStepId),
+    );
+    if (owner) {
+      const turnKey = `turn:${owner.turn.id}`;
+      if (flatRows.some((row) => row.key === turnKey)) return turnKey;
+    }
+  }
+  return flatRows[0]?.key ?? null;
+}
+
+// Renders all visible replies and nested execution steps with virtualized roving tabindex TreeView navigation.
+// Focuses a mounted trace tree node by key without hijacking scroll position.
+function focusNodeByKey(container: HTMLElement | null, key: string): boolean {
+  if (!container) return false;
+  const node = container.querySelector<HTMLElement>(
+    `[data-trace-tree-node="${escapeAttrValue(key)}"]`,
+  );
+  if (!node) return false;
+  if (document.activeElement !== node) {
+    node.focus({ preventScroll: true });
+  }
+  return true;
+}
+
+// Renders one virtualized turn-header or step row inside `TraceStepTree`.
+function TraceTreeVirtualRow({
+  row,
+  selectedStepId,
+  focusedNodeKey,
+  onToggleTurn,
+  onFocusNode,
+  onSelectStep,
+}: {
+  row: FlatTraceRow;
+  selectedStepId: string | null;
+  focusedNodeKey: string | null;
+  onToggleTurn: (turnId: string) => void;
+  onFocusNode?: (nodeKey: string) => void;
+  onSelectStep: (stepId: string) => void;
+}) {
+  if (row.kind === "turn") {
+    return (
+      <TraceTurnHeaderRow
+        group={row.group}
+        isFirst={row.isFirst}
+        collapsed={row.collapsed}
+        selectedStepId={selectedStepId}
+        focusedNodeKey={focusedNodeKey}
+        setSize={row.setSize}
+        posInSet={row.posInSet}
+        onToggleCollapse={() => onToggleTurn(row.group.turn.id)}
+      />
+    );
+  }
+  return (
+    <div
+      className={cn(
+        "px-2 py-0.5",
+        !row.isPrompt && "ml-5 border-l border-border-subtle pl-2",
+      )}
+    >
+      <TraceStepRow
+        step={row.step}
+        selected={row.step.id === selectedStepId}
+        tabStop={isFlatRowTabStop(row, focusedNodeKey, selectedStepId)}
+        setSize={row.setSize}
+        posInSet={row.posInSet}
+        hidePreview={row.isPrompt}
+        suppressRunningIndicator={row.isPrompt && row.hasRunningChild}
+        onSelect={() => {
+          onFocusNode?.(row.key);
+          onSelectStep(row.step.id);
+        }}
+      />
+    </div>
+  );
+}
+
+// Reconciles keyboard focus after TanStack Virtual scrolls or mounts the target node.
+function flushPendingTraceTreeFocus(
+  listEl: HTMLDivElement | null,
+  flatRows: readonly FlatTraceRow[],
+  virtualItems: readonly { key: unknown }[],
+  pendingKey: string | null,
+): string | null {
+  if (!pendingKey || !listEl) return pendingKey;
+  if (!flatRows.some((row) => row.key === pendingKey)) return null;
+  if (!virtualItems.some((item) => String(item.key) === pendingKey)) {
+    return pendingKey;
+  }
+  const active = document.activeElement;
+  if (active && active !== document.body && !listEl.contains(active)) {
+    return null;
+  }
+  return focusNodeByKey(listEl, pendingKey) ? null : pendingKey;
+}
+
 export function TraceStepTree({
   groups,
   selectedStepId,
+  collapsedTurns: controlledCollapsed,
+  focusedNodeKey: controlledFocusedNodeKey = null,
   omittedOlderTurnCount = 0,
+  onToggleTurn,
   onSelectStep,
+  onFocusNode,
   onKeyDown,
 }: TraceStepTreeProps) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement | null>(null);
-  const [collapsedTurns, setCollapsedTurns] = useState<ReadonlySet<string>>(
+  const lastRevealedNodeKeyRef = useRef<string | null>(null);
+  const pendingFocusNodeKeyRef = useRef<string | null>(null);
+  const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const collapsedTurns = controlledCollapsed ?? localCollapsed;
+  const flatRows = useMemo(
+    () => buildFlatTraceRows(groups, collapsedTurns),
+    [groups, collapsedTurns],
+  );
+  const flatRowsRef = useRef(flatRows);
+  flatRowsRef.current = flatRows;
+  const virtualizer = useVirtualizer({
+    count: flatRows.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: (index) => (flatRows[index]?.kind === "turn" ? 32 : 44),
+    overscan: 12,
+    initialRect: { width: 320, height: 640 },
+    getItemKey: (index) => flatRows[index]?.key ?? index,
+  });
 
-  // Automatically expand a turn group when selection moves inside it via waterfall or prev/next controls.
-  useEffect(() => {
-    if (!selectedStepId) return;
-    const ownerGroup = groups.find((group) =>
-      group.steps.some((step) => step.id === selectedStepId),
+  const targetNodeKey =
+    controlledFocusedNodeKey ??
+    (selectedStepId ? `step:${selectedStepId}` : null);
+  const virtualItems = virtualizer.getVirtualItems();
+  const virtualItemsRef = useRef(virtualItems);
+  virtualItemsRef.current = virtualItems;
+  const virtualWindowKey = JSON.stringify(
+    virtualItems.map((item) => String(item.key)),
+  );
+  const hasMountedTabStop = virtualItems.some((virtualRow) => {
+    const row = flatRows[virtualRow.index];
+    return (
+      row !== undefined &&
+      isFlatRowTabStop(row, controlledFocusedNodeKey, selectedStepId)
     );
-    if (!ownerGroup) return;
-    setCollapsedTurns((prev) => {
-      if (!prev.has(ownerGroup.turn.id)) return prev;
-      const next = new Set(prev);
-      next.delete(ownerGroup.turn.id);
-      return next;
-    });
-  }, [groups, selectedStepId]);
+  });
 
+  // Scroll only when the focused/selected target key changes so live ticks never hijack manual scrolling.
   useEffect(() => {
-    if (!selectedStepId || !listRef.current) return;
-    const node = listRef.current.querySelector<HTMLElement>(
-      `[data-trace-step-id="${CSS.escape(selectedStepId)}"]`,
-    );
-    if (!node) return;
-    node.scrollIntoView({ block: "nearest" });
-    if (
-      listRef.current.contains(document.activeElement) &&
-      document.activeElement !== node
-    ) {
-      node.focus({ preventScroll: true });
+    if (!targetNodeKey || !listRef.current) {
+      pendingFocusNodeKeyRef.current = null;
+      lastRevealedNodeKeyRef.current = targetNodeKey;
+      return;
     }
-  }, [selectedStepId]);
+    if (lastRevealedNodeKeyRef.current === targetNodeKey) return;
+    lastRevealedNodeKeyRef.current = targetNodeKey;
+    const focusInsideTree = listRef.current.contains(document.activeElement);
+    const rowIndex = flatRowsRef.current.findIndex(
+      (row) => row.key === targetNodeKey,
+    );
+    if (rowIndex >= 0) {
+      virtualizer.scrollToIndex(rowIndex, { align: "auto" });
+      if (focusInsideTree) {
+        pendingFocusNodeKeyRef.current = focusNodeByKey(
+          listRef.current,
+          targetNodeKey,
+        )
+          ? null
+          : targetNodeKey;
+      }
+    } else if (focusInsideTree) {
+      pendingFocusNodeKeyRef.current = null;
+    }
+  }, [targetNodeKey, virtualizer]);
+
+  // Flush deferred keyboard focus once TanStack Virtual mounts the scrolled-to target node.
+  useEffect(() => {
+    void virtualWindowKey;
+    pendingFocusNodeKeyRef.current = flushPendingTraceTreeFocus(
+      listRef.current,
+      flatRowsRef.current,
+      virtualItemsRef.current,
+      pendingFocusNodeKeyRef.current,
+    );
+  }, [virtualWindowKey]);
 
   const toggleTurn = (turnId: string) => {
-    setCollapsedTurns((prev) => {
+    if (onToggleTurn) {
+      onToggleTurn(turnId);
+      return;
+    }
+    setLocalCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(turnId)) next.delete(turnId);
       else next.add(turnId);
@@ -356,19 +602,37 @@ export function TraceStepTree({
     });
   };
 
+  const handleTreeKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('[role="treeitem"]')) return;
+    onKeyDown(event);
+  };
+
+  const handleContainerFocus = (event: React.FocusEvent<HTMLDivElement>) => {
+    if (event.target !== listRef.current) return;
+    const fallbackKey = resolveFallbackTabStopKey(
+      groups,
+      flatRows,
+      controlledFocusedNodeKey,
+      selectedStepId,
+    );
+    if (!fallbackKey) return;
+    const rowIndex = flatRows.findIndex((row) => row.key === fallbackKey);
+    if (rowIndex >= 0) virtualizer.scrollToIndex(rowIndex, { align: "auto" });
+    pendingFocusNodeKeyRef.current = focusNodeByKey(
+      listRef.current,
+      fallbackKey,
+    )
+      ? null
+      : fallbackKey;
+  };
+
   return (
-    <div
-      ref={listRef}
-      role="listbox"
-      aria-label={t("trace.treeAria")}
-      data-testid="trace-step-tree"
-      onKeyDown={onKeyDown}
-      className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain focus-visible:outline-none"
-    >
+    <div className="flex min-h-0 min-w-0 flex-col">
       {omittedOlderTurnCount > 0 && (
         <div
           data-testid="trace-omitted-notice"
-          className="border-b border-border-subtle px-3.5 py-1.5 text-xs text-subtle-foreground"
+          className="shrink-0 border-b border-border-subtle px-3.5 py-1.5 text-xs text-subtle-foreground"
         >
           {t("trace.omittedOlderTurnsNotice", {
             shown: groups.length,
@@ -376,17 +640,44 @@ export function TraceStepTree({
           })}
         </div>
       )}
-      {groups.map((group, idx) => (
-        <TraceTurnSection
-          key={group.turn.id}
-          group={group}
-          isFirst={idx === 0 && omittedOlderTurnCount === 0}
-          collapsed={collapsedTurns.has(group.turn.id)}
-          selectedStepId={selectedStepId}
-          onToggleCollapse={() => toggleTurn(group.turn.id)}
-          onSelectStep={onSelectStep}
-        />
-      ))}
+      <div
+        ref={listRef}
+        role="tree"
+        tabIndex={!hasMountedTabStop && flatRows.length > 0 ? 0 : undefined}
+        aria-label={t("trace.treeAria")}
+        data-testid="trace-step-tree"
+        onFocus={handleContainerFocus}
+        onKeyDown={handleTreeKeyDown}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain focus-visible:outline-none"
+      >
+        <div
+          style={{ height: virtualizer.getTotalSize() }}
+          className="relative w-full"
+        >
+          {virtualItems.map((virtualRow) => {
+            const row = flatRows[virtualRow.index];
+            if (!row) return null;
+            return (
+              <div
+                key={row.key}
+                data-index={virtualRow.index}
+                ref={virtualizer.measureElement}
+                style={{ transform: `translateY(${virtualRow.start}px)` }}
+                className="absolute top-0 left-0 w-full"
+              >
+                <TraceTreeVirtualRow
+                  row={row}
+                  selectedStepId={selectedStepId}
+                  focusedNodeKey={controlledFocusedNodeKey}
+                  onToggleTurn={toggleTurn}
+                  onFocusNode={onFocusNode}
+                  onSelectStep={onSelectStep}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

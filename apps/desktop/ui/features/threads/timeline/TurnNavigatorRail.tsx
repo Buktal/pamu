@@ -15,6 +15,8 @@ import { ScrollFadeViewport } from "@/components/motion";
 import { AppHoverCardContent } from "@/components/Overlays";
 import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
 import { extractAssistantTurnMarkdown } from "@/features/threads/submission/turnHistory";
+import { formatPromptSelectionPreview } from "@/lib/selection-quotes";
+import { escapeAttrValue } from "./timelineDomPort";
 import type { TimelineRow } from "./timelineModel";
 
 /** Minimum number of real user turns required to show the turn navigator rail. */
@@ -53,7 +55,10 @@ export function buildTurnNavigatorItems(
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex];
     if (!row?.showUserRow) continue;
-    const compactUser = row.turn.prompt.replace(/\s+/g, " ").trim();
+    const compactUser = formatPromptSelectionPreview(
+      row.turn.prompt,
+      "compact",
+    );
     const preview =
       compactUser.length > 140
         ? `${compactUser.slice(0, 139).trimEnd()}…`
@@ -113,6 +118,170 @@ export interface TurnNavigatorRailProps {
   onSelectTurn: (item: TurnNavigatorItem, navIndex: number) => void;
 }
 
+// Reconciles deferred keyboard focus once TanStack Virtual mounts the target tick.
+function flushDeferredTickFocus(
+  rail: HTMLDivElement | null,
+  items: readonly TurnNavigatorItem[],
+  pendingTurnId: string | null,
+): string | null {
+  if (!pendingTurnId || !rail) return pendingTurnId;
+  if (!items.some((item) => item.turnId === pendingTurnId)) return null;
+  const active = document.activeElement;
+  if (active && active !== document.body && !rail.contains(active)) return null;
+  const target = rail.querySelector<HTMLButtonElement>(
+    `[data-turn-id="${escapeAttrValue(pendingTurnId)}"]`,
+  );
+  if (!target) return pendingTurnId;
+  if (document.activeElement !== target) {
+    target.focus({ preventScroll: true });
+  }
+  return null;
+}
+
+// Focuses a mounted tick or queues its ID until TanStack Virtual renders the row.
+function focusOrQueueTick(
+  rail: HTMLDivElement | null,
+  turnId: string,
+  pendingFocusTurnIdRef: React.RefObject<string | null>,
+): void {
+  const target = rail?.querySelector<HTMLButtonElement>(
+    `[data-turn-id="${escapeAttrValue(turnId)}"]`,
+  );
+  if (target) {
+    pendingFocusTurnIdRef.current = null;
+    target.focus({ preventScroll: true });
+  } else {
+    pendingFocusTurnIdRef.current = turnId;
+  }
+}
+
+// Renders one positioned navigator tick button with its HoverCard turn preview.
+function TurnNavigatorTick({
+  item,
+  navIndex,
+  startPx,
+  isActive,
+  tabStop,
+  interactionIndex,
+  onHover,
+  onFocus,
+  onBlur,
+  onKeyDown,
+  onSelect,
+}: {
+  item: TurnNavigatorItem;
+  navIndex: number;
+  startPx: number;
+  isActive: boolean;
+  tabStop: boolean;
+  interactionIndex: number | null;
+  onHover: (index: number) => void;
+  onFocus: (index: number, turnId: string) => void;
+  onBlur: (index: number) => void;
+  onKeyDown: (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    navIndex: number,
+  ) => void;
+  onSelect: (item: TurnNavigatorItem, navIndex: number) => void;
+}) {
+  const { t } = useTranslation();
+  const distance =
+    interactionIndex !== null ? navIndex - interactionIndex : undefined;
+  const visualState = resolveTurnTickVisualState(distance);
+  const showScrollActiveColor = interactionIndex === null && isActive;
+  const userPreview =
+    item.preview ||
+    t("thread.turnNavigatorEmptyPreview", { index: item.userTurnNumber });
+  const assistantText =
+    item.assistantPreviewKind === "text"
+      ? item.assistantPreview
+      : item.assistantPreviewKind === "running"
+        ? t("thread.statusRunningHint")
+        : t("thread.emptyResponse");
+
+  return (
+    <div
+      className="absolute top-0 left-0 h-2.5 w-6"
+      style={{ transform: `translateY(${startPx}px)` }}
+    >
+      <HoverCard>
+        <HoverCardTrigger
+          delay={120}
+          closeDelay={80}
+          render={
+            <Pressable
+              type="button"
+              tabIndex={tabStop ? 0 : -1}
+              data-testid="turn-navigator-tick"
+              data-turn-id={item.turnId}
+              data-active={isActive ? "true" : undefined}
+              aria-current={isActive ? "step" : undefined}
+              aria-label={t("thread.turnNavigatorItemAria", {
+                index: item.userTurnNumber,
+                preview: userPreview,
+              })}
+              onPointerEnter={() => onHover(navIndex)}
+              onFocus={() => onFocus(navIndex, item.turnId)}
+              onBlur={() => onBlur(navIndex)}
+              onKeyDown={(event) => onKeyDown(event, navIndex)}
+              onClick={() => onSelect(item, navIndex)}
+              className="relative flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          <span className="pamu-turn-nav-enter block" aria-hidden="true">
+            <span
+              className={cn(
+                "block h-0.5 w-2 origin-left rounded-full transition-[opacity,transform,background-color] duration-150 ease-out motion-reduce:transition-none",
+                visualState.colorTone === "focus" || showScrollActiveColor
+                  ? "bg-foreground"
+                  : item.isRunning
+                    ? "bg-info"
+                    : "bg-subtle-foreground",
+              )}
+              style={{
+                opacity: showScrollActiveColor
+                  ? 0.9
+                  : item.isRunning
+                    ? Math.max(visualState.opacity, 0.72)
+                    : visualState.opacity,
+                transform: `scaleX(${visualState.scaleX})`,
+              }}
+            />
+          </span>
+        </HoverCardTrigger>
+
+        <AppHoverCardContent
+          side="right"
+          align="start"
+          sideOffset={8}
+          data-testid="turn-navigator-preview"
+          className="w-80 max-w-[calc(100vw-2rem)] border border-border bg-popover p-3 text-popover-foreground shadow-md"
+        >
+          <div className="space-y-1.5">
+            <span className="block font-mono text-xs tabular-nums text-subtle-foreground">
+              #{item.userTurnNumber}
+            </span>
+            <p className="m-0 line-clamp-2 whitespace-pre-line text-sm font-medium leading-snug text-foreground">
+              {userPreview}
+            </p>
+            <p
+              className={cn(
+                "m-0 line-clamp-3 whitespace-pre-line text-sm leading-snug",
+                item.assistantPreviewKind === "text"
+                  ? "text-popover-foreground/80"
+                  : "text-muted-foreground",
+              )}
+            >
+              {assistantText}
+            </p>
+          </div>
+        </AppHoverCardContent>
+      </HoverCard>
+    </div>
+  );
+}
+
 // Renders the virtualized left-edge tick rail with hover mountain scaling and per-tick HoverCard previews.
 export function TurnNavigatorRail({
   items,
@@ -121,10 +290,17 @@ export function TurnNavigatorRail({
 }: TurnNavigatorRailProps) {
   const { t } = useTranslation();
   const railScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusTurnIdRef = useRef<string | null>(null);
   const [interactionIndex, setInteractionIndex] = useState<number | null>(null);
+  const [focusedTurnId, setFocusedTurnId] = useState<string | null>(null);
 
   const clampedActive =
     items.length > 0 ? clamp(activeIndex, 0, items.length - 1) : 0;
+  const focusedIdx = focusedTurnId
+    ? items.findIndex((item) => item.turnId === focusedTurnId)
+    : -1;
+  const tabStopIndex = focusedIdx >= 0 ? focusedIdx : clampedActive;
+  const tabStopTurnId = items[tabStopIndex]?.turnId ?? null;
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -138,39 +314,60 @@ export function TurnNavigatorRail({
     virtualizer.scrollToIndex(clampedActive, { align: "auto" });
   }, [clampedActive, items.length, virtualizer]);
 
-  // Moves roving focus across navigator ticks with ArrowUp, ArrowDown, Home, and End keys.
-  const handleTickKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    const rail = railScrollRef.current;
-    if (!rail) return;
-    const buttons = Array.from(
-      rail.querySelectorAll<HTMLButtonElement>(
-        '[data-testid="turn-navigator-tick"]',
-      ),
+  const virtualRows = virtualizer.getVirtualItems();
+  const virtualWindowKey = JSON.stringify(
+    virtualRows.map((virtualRow) => items[virtualRow.index]?.turnId ?? ""),
+  );
+
+  // Flush deferred keyboard focus once TanStack Virtual mounts the scrolled-to tick.
+  useEffect(() => {
+    void virtualWindowKey;
+    pendingFocusTurnIdRef.current = flushDeferredTickFocus(
+      railScrollRef.current,
+      items,
+      pendingFocusTurnIdRef.current,
     );
-    if (buttons.length === 0) return;
-    const currentIdx = buttons.indexOf(event.currentTarget);
+  }, [items, virtualWindowKey]);
+
+  const handleTickKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    navIndex: number,
+  ) => {
+    if (!railScrollRef.current || items.length === 0) return;
     let nextIdx: number | null = null;
     if (event.key === "ArrowDown") {
-      nextIdx =
-        currentIdx < 0 ? 0 : Math.min(buttons.length - 1, currentIdx + 1);
+      nextIdx = Math.min(items.length - 1, navIndex + 1);
     } else if (event.key === "ArrowUp") {
-      nextIdx =
-        currentIdx < 0 ? buttons.length - 1 : Math.max(0, currentIdx - 1);
-    } else if (event.key === "Home") {
-      nextIdx = 0;
-    } else if (event.key === "End") {
-      nextIdx = buttons.length - 1;
-    }
+      nextIdx = Math.max(0, navIndex - 1);
+    } else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = items.length - 1;
     if (nextIdx === null) return;
     event.preventDefault();
-    buttons[nextIdx]?.focus();
+    const nextItem = items[nextIdx];
+    if (!nextItem) return;
+    setFocusedTurnId(nextItem.turnId);
+    virtualizer.scrollToIndex(nextIdx, { align: "auto" });
+    focusOrQueueTick(
+      railScrollRef.current,
+      nextItem.turnId,
+      pendingFocusTurnIdRef,
+    );
   };
 
-  if (items.length < TURN_NAVIGATOR_MIN_TURNS) {
-    return null;
-  }
+  const handleRailContainerFocus = (
+    event: React.FocusEvent<HTMLDivElement>,
+  ) => {
+    if (event.target !== event.currentTarget || !tabStopTurnId) return;
+    virtualizer.scrollToIndex(tabStopIndex, { align: "auto" });
+    focusOrQueueTick(
+      railScrollRef.current,
+      tabStopTurnId,
+      pendingFocusTurnIdRef,
+    );
+  };
 
-  const virtualRows = virtualizer.getVirtualItems();
+  if (items.length < TURN_NAVIGATOR_MIN_TURNS) return null;
+
   const renderedRows =
     virtualRows.length > 0
       ? virtualRows
@@ -178,6 +375,9 @@ export function TurnNavigatorRail({
           index,
           start: index * TURN_NAVIGATOR_TICK_PITCH_PX,
         }));
+  const hasMountedTabStop = renderedRows.some(
+    (virtualRow) => items[virtualRow.index]?.turnId === tabStopTurnId,
+  );
 
   return (
     <nav
@@ -188,6 +388,8 @@ export function TurnNavigatorRail({
       <ScrollFadeViewport
         ref={railScrollRef}
         hideScrollbar
+        tabIndex={!hasMountedTabStop ? 0 : undefined}
+        onFocus={handleRailContainerFocus}
         onPointerLeave={() => setInteractionIndex(null)}
         onScroll={() => setInteractionIndex(null)}
         className="pointer-events-auto absolute top-1/2 left-0 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 py-1"
@@ -197,117 +399,30 @@ export function TurnNavigatorRail({
           style={{ height: `${items.length * TURN_NAVIGATOR_TICK_PITCH_PX}px` }}
         >
           {renderedRows.map((virtualRow) => {
-            const navIndex = virtualRow.index;
-            const item = items[navIndex];
+            const item = items[virtualRow.index];
             if (!item) return null;
-            const isActive = navIndex === clampedActive;
-            const distance =
-              interactionIndex !== null
-                ? navIndex - interactionIndex
-                : undefined;
-            const visualState = resolveTurnTickVisualState(distance);
-            const showScrollActiveColor = interactionIndex === null && isActive;
-            const userPreview =
-              item.preview ||
-              t("thread.turnNavigatorEmptyPreview", {
-                index: item.userTurnNumber,
-              });
-            const assistantText =
-              item.assistantPreviewKind === "text"
-                ? item.assistantPreview
-                : item.assistantPreviewKind === "running"
-                  ? t("thread.statusRunningHint")
-                  : t("thread.emptyResponse");
-
             return (
-              <div
+              <TurnNavigatorTick
                 key={item.turnId}
-                className="absolute top-0 left-0 h-2.5 w-6"
-                style={{ transform: `translateY(${virtualRow.start}px)` }}
-              >
-                <HoverCard>
-                  <HoverCardTrigger
-                    delay={120}
-                    closeDelay={80}
-                    render={
-                      <Pressable
-                        type="button"
-                        tabIndex={isActive ? 0 : -1}
-                        data-testid="turn-navigator-tick"
-                        data-turn-id={item.turnId}
-                        data-active={isActive ? "true" : undefined}
-                        aria-current={isActive ? "step" : undefined}
-                        aria-label={t("thread.turnNavigatorItemAria", {
-                          index: item.userTurnNumber,
-                          preview: userPreview,
-                        })}
-                        onPointerEnter={() => setInteractionIndex(navIndex)}
-                        onFocus={() => setInteractionIndex(navIndex)}
-                        onBlur={() =>
-                          setInteractionIndex((current) =>
-                            current === navIndex ? null : current,
-                          )
-                        }
-                        onKeyDown={handleTickKeyDown}
-                        onClick={() => onSelectTurn(item, navIndex)}
-                        className="relative flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      />
-                    }
-                  >
-                    <span
-                      className="pamu-turn-nav-enter block"
-                      aria-hidden="true"
-                    >
-                      <span
-                        className={cn(
-                          "block h-0.5 w-2 origin-left rounded-full transition-[opacity,transform,background-color] duration-150 ease-out motion-reduce:transition-none",
-                          visualState.colorTone === "focus" ||
-                            showScrollActiveColor
-                            ? "bg-foreground"
-                            : item.isRunning
-                              ? "bg-info"
-                              : "bg-subtle-foreground",
-                        )}
-                        style={{
-                          opacity: showScrollActiveColor
-                            ? 0.9
-                            : item.isRunning
-                              ? Math.max(visualState.opacity, 0.72)
-                              : visualState.opacity,
-                          transform: `scaleX(${visualState.scaleX})`,
-                        }}
-                      />
-                    </span>
-                  </HoverCardTrigger>
-
-                  <AppHoverCardContent
-                    side="right"
-                    align="start"
-                    sideOffset={8}
-                    data-testid="turn-navigator-preview"
-                    className="w-80 max-w-[calc(100vw-2rem)] border border-border bg-popover p-3 text-popover-foreground shadow-md"
-                  >
-                    <div className="space-y-1.5">
-                      <span className="block font-mono text-xs tabular-nums text-subtle-foreground">
-                        #{item.userTurnNumber}
-                      </span>
-                      <p className="m-0 line-clamp-2 whitespace-pre-line text-sm font-medium leading-snug text-foreground">
-                        {userPreview}
-                      </p>
-                      <p
-                        className={cn(
-                          "m-0 line-clamp-3 whitespace-pre-line text-sm leading-snug",
-                          item.assistantPreviewKind === "text"
-                            ? "text-popover-foreground/80"
-                            : "text-muted-foreground",
-                        )}
-                      >
-                        {assistantText}
-                      </p>
-                    </div>
-                  </AppHoverCardContent>
-                </HoverCard>
-              </div>
+                item={item}
+                navIndex={virtualRow.index}
+                startPx={virtualRow.start}
+                isActive={virtualRow.index === clampedActive}
+                tabStop={virtualRow.index === tabStopIndex}
+                interactionIndex={interactionIndex}
+                onHover={setInteractionIndex}
+                onFocus={(idx, turnId) => {
+                  setInteractionIndex(idx);
+                  setFocusedTurnId(turnId);
+                }}
+                onBlur={(idx) =>
+                  setInteractionIndex((current) =>
+                    current === idx ? null : current,
+                  )
+                }
+                onKeyDown={handleTickKeyDown}
+                onSelect={onSelectTurn}
+              />
             );
           })}
         </div>
