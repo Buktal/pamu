@@ -103,10 +103,17 @@ if [[ "\${1:-}" == "api" ]]; then
     fi
     shift
   done
-  if [[ "$slurp" == "true" ]]; then
-    exec jq -s -r "$jq_expr" "${payloadPath}"
+  if [[ "$slurp" == "true" && -n "$jq_expr" ]]; then
+    echo "the \`--slurp\` option is not supported with \`--jq\` or \`--template\`" >&2
+    exit 1
   fi
-  exec jq -r "$jq_expr" "${payloadPath}"
+  if [[ "$slurp" == "true" ]]; then
+    exec jq -s '.' "${payloadPath}"
+  fi
+  if [[ -n "$jq_expr" ]]; then
+    exec jq -r "$jq_expr" "${payloadPath}"
+  fi
+  exec cat "${payloadPath}"
 fi
 echo "Unexpected gh invocation: $*" >&2
 exit 2

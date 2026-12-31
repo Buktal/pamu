@@ -50,7 +50,7 @@ if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; t
 fi
 
 passed_checks="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?per_page=100" \
-  --jq '[.[].check_runs[] | select(.app.slug == "github-actions")] | group_by(.name | sub("^Desktop packages / "; ""))[] | max_by(.id) | select(.status == "completed" and .conclusion == "success") | (.name | sub("^Desktop packages / "; ""))')"
+  | jq -r '[.[].check_runs[] | select(.app.slug == "github-actions")] | group_by(.name | sub("^Desktop packages / "; ""))[] | max_by(.id) | select(.status == "completed" and .conclusion == "success") | (.name | sub("^Desktop packages / "; ""))')"
 
 has_passing_check() {
   local target="$1"
