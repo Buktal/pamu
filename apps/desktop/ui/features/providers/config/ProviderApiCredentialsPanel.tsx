@@ -5,7 +5,7 @@
 
 import type { ProviderKind } from "@pamu/contracts";
 import { AlertTriangle, PlugZap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSelect, type AppSelectOption } from "@/components/FormField";
@@ -19,11 +19,14 @@ import {
   type ApiCredentialsValidationError,
   applyProviderPresetToEnv,
   clearEnvVarSecrets,
+  clearNonDefaultPresetBaseUrls,
   findOrphanedApiKeyEnvNames,
-  inferProviderPresetFromEnv,
+  formatApiCredentialErrorMessage,
+  type PinnedPresetEnv,
   PROVIDER_API_CREDENTIAL_BINDINGS,
   readPlainEnvVar,
   readSecretEnvVarDraft,
+  resolveActiveApiCredentialEnvNames,
   upsertPlainEnvVar,
   upsertSecretEnvVar,
 } from "./providerPresets";
@@ -35,6 +38,10 @@ export interface ProviderApiCredentialsPanelProps {
   rows: readonly EnvVarDraftRow[];
   disabled: boolean;
   isDirty?: boolean;
+  customSelected?: boolean;
+  onCustomSelectedChange?: (next: boolean) => void;
+  pinnedPresetEnv?: PinnedPresetEnv | null;
+  onPinnedPresetEnvChange?: (next: PinnedPresetEnv | null) => void;
   canTestConnection?: boolean;
   isTestingConnection?: boolean;
   validationError?: ApiCredentialsValidationError | null;
@@ -48,21 +55,18 @@ function ApiConnectionTestRow({
   canTestConnection,
   isTestingConnection,
   validationError,
+  validationErrorId,
   onTestConnection,
 }: {
   disabled: boolean;
   canTestConnection: boolean;
   isTestingConnection: boolean;
   validationError: ApiCredentialsValidationError | null;
+  validationErrorId: string;
   onTestConnection: () => void;
 }) {
   const { t } = useTranslation();
-  const validationMessage =
-    validationError === "missing_api_key"
-      ? t("provider.apiValidationMissingKey")
-      : validationError === "invalid_base_url"
-        ? t("provider.apiValidationInvalidBaseUrl")
-        : null;
+  const validationMessage = formatApiCredentialErrorMessage(validationError, t);
 
   return (
     <SettingsRow
@@ -71,8 +75,10 @@ function ApiConnectionTestRow({
       description={
         validationMessage ? (
           <span
+            id={validationErrorId}
+            role="alert"
             data-testid="provider-api-validation-error"
-            className="text-sm text-destructive"
+            className="text-sm text-destructive-surface-foreground"
           >
             {validationMessage}
           </span>
@@ -85,6 +91,7 @@ function ApiConnectionTestRow({
           type="button"
           variant="outline"
           size="sm"
+          aria-describedby={validationMessage ? validationErrorId : undefined}
           data-testid="provider-test-connection-button"
           disabled={disabled || !canTestConnection || isTestingConnection}
           onClick={onTestConnection}
@@ -108,7 +115,10 @@ export function ProviderApiCredentialsPanel({
   providerKind,
   rows,
   disabled,
-  isDirty = false,
+  customSelected: controlledCustomSelected,
+  onCustomSelectedChange,
+  pinnedPresetEnv: controlledPinnedPresetEnv,
+  onPinnedPresetEnvChange,
   canTestConnection = true,
   isTestingConnection = false,
   validationError = null,
@@ -116,25 +126,56 @@ export function ProviderApiCredentialsPanel({
   onChange,
 }: ProviderApiCredentialsPanelProps) {
   const { t } = useTranslation();
+  const validationErrorId = useId();
   const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
-  const [customSelected, setCustomSelected] = useState(false);
+  const [uncontrolledCustomSelected, setUncontrolledCustomSelected] =
+    useState(false);
+  const [uncontrolledPinnedPresetEnv, setUncontrolledPinnedPresetEnv] =
+    useState<PinnedPresetEnv | null>(null);
+  const customSelected = controlledCustomSelected ?? uncontrolledCustomSelected;
+  const pinnedPresetEnv =
+    controlledPinnedPresetEnv !== undefined
+      ? controlledPinnedPresetEnv
+      : uncontrolledPinnedPresetEnv;
+  const setCustomSelected = (next: boolean) => {
+    if (onCustomSelectedChange) {
+      onCustomSelectedChange(next);
+    } else {
+      setUncontrolledCustomSelected(next);
+    }
+  };
+  const setPinnedPresetEnv = (next: PinnedPresetEnv | null) => {
+    if (onPinnedPresetEnvChange) {
+      onPinnedPresetEnvChange(next);
+    } else {
+      setUncontrolledPinnedPresetEnv(next);
+    }
+  };
 
+  const prevProviderKindRef = useRef(providerKind);
   useEffect(() => {
-    if (!isDirty) setCustomSelected(false);
-  }, [isDirty]);
+    if (prevProviderKindRef.current !== providerKind) {
+      prevProviderKindRef.current = providerKind;
+      if (controlledPinnedPresetEnv === undefined) {
+        setUncontrolledPinnedPresetEnv(null);
+      }
+      if (controlledCustomSelected === undefined) {
+        setUncontrolledCustomSelected(false);
+      }
+    }
+  }, [controlledCustomSelected, controlledPinnedPresetEnv, providerKind]);
 
   if (!binding) return null;
 
-  const inferredPreset = customSelected
-    ? null
-    : inferProviderPresetFromEnv(providerKind, rows);
+  const resolved = resolveActiveApiCredentialEnvNames(providerKind, rows, {
+    customSelected,
+    pinnedPresetEnv,
+  });
+  const inferredPreset = resolved.inferredPreset;
+  const activeApiKeyEnv = resolved.activeApiKeyEnv;
+  const activeBaseUrlEnv = resolved.activeBaseUrlEnv;
   const selectedPresetValue =
     !customSelected && inferredPreset ? inferredPreset.id : CUSTOM_PRESET_ID;
-
-  const activeApiKeyEnv =
-    inferredPreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
-  const activeBaseUrlEnv =
-    inferredPreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
 
   const currentBaseUrl = readPlainEnvVar(rows, activeBaseUrlEnv);
   const currentApiKeyDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
@@ -157,10 +198,15 @@ export function ProviderApiCredentialsPanel({
     },
   ];
 
-  // Switches endpoint preset or enables custom compatible endpoint editing without wiping drafts.
+  // Switches endpoint preset or enables custom compatible endpoint editing, clearing stale non-default preset URLs.
   const handleSelectPreset = (presetId: string) => {
+    setPinnedPresetEnv(null);
     if (presetId === CUSTOM_PRESET_ID) {
       setCustomSelected(true);
+      const cleaned = clearNonDefaultPresetBaseUrls(providerKind, rows);
+      if (cleaned.length !== rows.length) {
+        onChange(cleaned);
+      }
       return;
     }
     const preset = binding.presets.find((item) => item.id === presetId);
@@ -243,6 +289,12 @@ export function ProviderApiCredentialsPanel({
             draft={currentApiKeyDraft}
             disabled={disabled}
             ariaLabel={`${t("provider.apiKeyFieldLabel")} (${activeApiKeyEnv})`}
+            ariaInvalid={validationError === "missing_api_key"}
+            ariaDescribedBy={
+              validationError === "missing_api_key"
+                ? validationErrorId
+                : undefined
+            }
             placeholder={t("provider.secretEnterNewPlaceholder")}
             inputTestId="provider-firstclass-apikey-input"
             maskedBadgeTestId="provider-firstclass-apikey-masked"
@@ -273,13 +325,29 @@ export function ProviderApiCredentialsPanel({
             id={`provider-firstclass-baseurl-${providerKind}`}
             data-testid="provider-firstclass-baseurl-input"
             type="text"
+            aria-invalid={
+              validationError === "invalid_base_url" ? true : undefined
+            }
+            aria-describedby={
+              validationError === "invalid_base_url"
+                ? validationErrorId
+                : undefined
+            }
             disabled={disabled}
             value={currentBaseUrl}
             onChange={(event) => {
-              setCustomSelected(false);
-              onChange(
-                upsertPlainEnvVar(rows, activeBaseUrlEnv, event.target.value),
-              );
+              const nextValue = event.target.value;
+              if (
+                !customSelected &&
+                inferredPreset !== null &&
+                nextValue.trim() !== inferredPreset.baseUrl
+              ) {
+                setPinnedPresetEnv({
+                  apiKeyEnvName: inferredPreset.apiKeyEnvName,
+                  baseUrlEnvName: inferredPreset.baseUrlEnvName,
+                });
+              }
+              onChange(upsertPlainEnvVar(rows, activeBaseUrlEnv, nextValue));
             }}
             placeholder={binding.baseUrlPlaceholder}
             className="h-8 w-full border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
@@ -293,6 +361,7 @@ export function ProviderApiCredentialsPanel({
           canTestConnection={canTestConnection}
           isTestingConnection={isTestingConnection}
           validationError={validationError}
+          validationErrorId={validationErrorId}
           onTestConnection={onTestConnection}
         />
       )}

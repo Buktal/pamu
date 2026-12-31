@@ -1,16 +1,11 @@
 /**
  * Environment variable editor for Provider Instances supporting normal and `sensitive` secret bindings.
- * Reuses `SecretField` (compact mode) for sensitive rows so stored values are never echoed and
- * keep/set/clear transitions stay consistent across every secret channel.
+ * Delegates row editing and zero-echo 3-state secret transitions to shared `SecretKeyValueRowsEditor`.
  */
 
-import { Plus, Trash2 } from "lucide-react";
+import { MAX_ENV_VARS_PER_INSTANCE } from "@pamu/contracts";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
-import { FormFieldDescription, FormFieldLabel } from "@/components/FormField";
-import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
-import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Input } from "@/components/ui/input";
+import { SecretKeyValueRowsEditor } from "@/components/secret-field";
 import type { EnvVarDraftRow } from "./providerFieldSchema";
 
 export interface ProviderEnvVarsEditorProps {
@@ -19,27 +14,9 @@ export interface ProviderEnvVarsEditorProps {
   onChange: (next: EnvVarDraftRow[]) => void;
 }
 
-// Projects a sensitive EnvVarDraftRow onto a SecretFieldDraft for the shared SecretField editor.
-function envRowToSecretDraft(row: EnvVarDraftRow): SecretFieldDraft {
-  return {
-    hasStoredSecret: row.hasStoredSecret,
-    mode: row.secretMode,
-    inputValue: row.value,
-  };
-}
-
-// Applies a SecretFieldDraft transition back onto an EnvVarDraftRow without echoing stored values.
-function applySecretDraftToEnvRow(
-  row: EnvVarDraftRow,
-  secret: SecretFieldDraft,
-): EnvVarDraftRow {
-  return {
-    ...row,
-    hasStoredSecret: secret.hasStoredSecret,
-    secretMode: secret.mode,
-    value: secret.inputValue,
-  };
-}
+// Mirrors Rust bounds from core/provider-api/src/instances/{mod.rs,patch.rs}.
+const MAX_ENV_VAR_NAME_LEN = 128;
+const MAX_ENV_VAR_VALUE_BYTES = 8192;
 
 // Renders an editable list of instance environment variables with strict sensitive-value masking.
 export function ProviderEnvVarsEditor({
@@ -49,156 +26,36 @@ export function ProviderEnvVarsEditor({
 }: ProviderEnvVarsEditorProps) {
   const { t } = useTranslation();
 
-  // Updates a single environment variable row identified by rowId.
-  const updateRow = (
-    rowId: string,
-    updater: (row: EnvVarDraftRow) => EnvVarDraftRow,
-  ) => {
-    onChange(rows.map((row) => (row.rowId === rowId ? updater(row) : row)));
-  };
-
-  // Appends a blank non-sensitive environment variable row.
-  const addRow = () => {
-    const nextRow: EnvVarDraftRow = {
-      rowId: `env-new-${Date.now()}-${rows.length}`,
-      name: "",
-      sensitive: false,
-      value: "",
-      hasStoredSecret: false,
-      secretMode: "set",
-    };
-    onChange([...rows, nextRow]);
-  };
-
-  // Removes an environment variable row by rowId.
-  const removeRow = (rowId: string) => {
-    onChange(rows.filter((row) => row.rowId !== rowId));
-  };
-
   return (
-    <div data-testid="provider-env-editor" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <FormFieldLabel className="shrink-0">
-            {t("provider.envVarsLabel")}
-          </FormFieldLabel>
-          <FormFieldDescription className="truncate">
-            {t("provider.envVarsHint")}
-          </FormFieldDescription>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="env-add-row-button"
-          disabled={disabled}
-          onClick={addRow}
-          className="shrink-0"
-        >
-          <Plus data-icon="inline-start" />
-          {t("provider.envAddRow")}
-        </Button>
-      </div>
-
-      {rows.length > 0 && (
-        <div className="flex flex-col gap-2">
-          {rows.map((row, index) => (
-            <div
-              key={row.rowId}
-              data-testid={`env-row-${index}`}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <Input
-                type="text"
-                aria-label={t("provider.envNamePlaceholder")}
-                placeholder={t("provider.envNamePlaceholder")}
-                disabled={disabled}
-                value={row.name}
-                onChange={(event) =>
-                  updateRow(row.rowId, (prev) => ({
-                    ...prev,
-                    name: event.target.value,
-                  }))
-                }
-                className="h-8 w-40 shrink-0 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-              />
-
-              {row.sensitive ? (
-                <SecretField
-                  compact
-                  draft={envRowToSecretDraft(row)}
-                  disabled={disabled}
-                  ariaLabel={t("provider.envValuePlaceholder")}
-                  placeholder={t("provider.secretEnterNewPlaceholder")}
-                  maskedBadgeTestId={`env-masked-badge-${index}`}
-                  replaceTestId={`env-replace-secret-${index}`}
-                  clearTestId={`env-clear-secret-${index}`}
-                  keepTestId={`env-keep-secret-${index}`}
-                  inputTestId={`env-value-input-${index}`}
-                  onChange={(nextSecret) =>
-                    updateRow(row.rowId, (prev) =>
-                      applySecretDraftToEnvRow(prev, nextSecret),
-                    )
-                  }
-                />
-              ) : (
-                <Input
-                  type="text"
-                  autoComplete="off"
-                  data-testid={`env-value-input-${index}`}
-                  aria-label={t("provider.envValuePlaceholder")}
-                  placeholder={t("provider.envValuePlaceholder")}
-                  disabled={disabled}
-                  value={row.value}
-                  onChange={(event) =>
-                    updateRow(row.rowId, (prev) => ({
-                      ...prev,
-                      value: event.target.value,
-                    }))
-                  }
-                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-                />
-              )}
-
-              <div className="flex shrink-0 items-center gap-1.5">
-                <ToggleSwitch
-                  checked={row.sensitive}
-                  disabled={disabled}
-                  ariaLabel={t("provider.envSensitiveLabel")}
-                  testId={`env-sensitive-toggle-${index}`}
-                  onCheckedChange={(nextSensitive) =>
-                    updateRow(row.rowId, (prev) => ({
-                      ...prev,
-                      sensitive: nextSensitive,
-                      value: nextSensitive ? "" : prev.value,
-                      secretMode: nextSensitive
-                        ? prev.hasStoredSecret
-                          ? "keep"
-                          : "set"
-                        : "keep",
-                    }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {t("provider.envSensitiveShort")}
-                </span>
-              </div>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                disabled={disabled}
-                aria-label={t("provider.envRemoveRow")}
-                onClick={() => removeRow(row.rowId)}
-                className="shrink-0 text-muted-foreground hover:text-destructive-surface-foreground"
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <SecretKeyValueRowsEditor
+      rows={rows}
+      label={t("provider.envVarsLabel")}
+      description={t("provider.envVarsHint")}
+      addLabel={t("provider.envAddRow")}
+      keyLabel={t("provider.envNamePlaceholder")}
+      valueLabel={t("provider.envValuePlaceholder")}
+      keyPlaceholder={t("provider.envNamePlaceholder")}
+      valuePlaceholder={t("provider.envValuePlaceholder")}
+      secretPlaceholder={t("provider.secretEnterNewPlaceholder")}
+      sensitiveLabel={t("provider.envSensitiveShort")}
+      removeLabel={t("provider.envRemoveRow")}
+      disabled={disabled}
+      maxRows={MAX_ENV_VARS_PER_INSTANCE}
+      maxNameBytes={MAX_ENV_VAR_NAME_LEN}
+      maxValueBytes={MAX_ENV_VAR_VALUE_BYTES}
+      containerTestId="provider-env-editor"
+      addButtonTestId="env-add-row-button"
+      rowIdPrefix="env-new"
+      getRowTestIds={(_row, index) => ({
+        row: `env-row-${index}`,
+        valueInput: `env-value-input-${index}`,
+        maskedBadge: `env-masked-badge-${index}`,
+        replaceSecret: `env-replace-secret-${index}`,
+        clearSecret: `env-clear-secret-${index}`,
+        keepSecret: `env-keep-secret-${index}`,
+        sensitiveToggle: `env-sensitive-toggle-${index}`,
+      })}
+      onChange={(next) => onChange(next)}
+    />
   );
 }

@@ -413,7 +413,7 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
           <span>{t(viewModel.settlingStatusKey)}</span>
         </div>
       ) : (
-        <AppDialogBody>
+        <AppDialogBody className="-mx-3 -my-2 px-3 py-2 [scrollbar-gutter:auto]">
           <UpdateDialogMainContent
             state={state}
             viewModel={viewModel}

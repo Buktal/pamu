@@ -164,7 +164,7 @@ const ScheduleTaskRow = memo(function ScheduleTaskRow({
         onClick={() => onEdit(task, "config")}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
       >
-        <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-background text-muted-foreground">
+        <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
           <Clock className="size-4" />
           <span
             aria-hidden="true"
@@ -388,7 +388,7 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
       ) : (
         <div className="flex flex-col gap-3">
           <SettingsResourceGroupHeader
-            title={t("schedules.pageTitle")}
+            title={t("schedules.listHeading")}
             count={props.filteredTasks.length}
             actions={
               <>

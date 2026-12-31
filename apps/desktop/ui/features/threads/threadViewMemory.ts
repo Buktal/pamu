@@ -7,6 +7,8 @@ import { useCallback, useSyncExternalStore } from "react";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 import { useQuestionDraftStore } from "./interactions/questionDraftStore";
 import { threadSubmitRegistry } from "./submission";
+import { clearThreadEditAndResendState } from "./submission/editAndResend";
+import { clearThreadCompactionLatch } from "./submission/useThreadSubmissionHandlers";
 import type { ScrollAnchorState } from "./timeline/scrollAnchor";
 
 /** Maximum expanded disclosure keys retained per thread so long histories cannot grow renderer memory unboundedly. */
@@ -180,4 +182,6 @@ export function clearThreadUiState(threadId: string): void {
   threadViewMemory.clearThread(threadId);
   useQuestionDraftStore.getState().clearThreadDrafts(threadId);
   threadSubmitRegistry.clear(threadId);
+  clearThreadCompactionLatch(threadId);
+  clearThreadEditAndResendState(threadId);
 }

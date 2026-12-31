@@ -82,7 +82,7 @@ pub(crate) fn inspect_linked_worktree_for_removal(
 
     let (locked, lock_reason) = inspect_lock_file(&verified.git_dir)?;
     let has_submodules =
-        detect_initialized_submodules_strict(cli, &verified.worktree_toplevel, &verified.git_dir);
+        detect_initialized_submodules_strict(cli, &verified.worktree_toplevel, &verified.git_dir)?;
     let dirty = probe_dirty_status(cli, &verified.worktree_toplevel)?;
 
     Ok(WorktreeRemovalSafetyCheck {

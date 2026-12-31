@@ -64,6 +64,7 @@ export interface NativeSessionImportDialogBodyProps {
   loading: boolean;
   loadingMore: boolean;
   loadError: string | null;
+  loadMoreError?: string | null;
   selectedIds: readonly string[];
   importing: boolean;
   importingCount: number;
@@ -80,6 +81,7 @@ export interface NativeSessionImportDialogBodyProps {
   onLoadMore: () => void;
   onToggleSelect: (nativeSession: string) => void;
   onSelectAllVisible: (nativeSessions: readonly string[]) => void;
+  onDeselectVisible?: (nativeSessions: readonly string[]) => void;
   onClearSelection: () => void;
   onImportSelected: () => void;
   onImportAsCopy: (candidate: NativeSessionImportCandidate) => void;
@@ -147,10 +149,15 @@ function ImportScanWorkspacePane({
         visibleCount={visibleCandidates.length}
         visibleSelectableIds={visibleSelectableIds}
         visibleSelectedCount={visibleSelectedCount}
+        hiddenSelectedCount={Math.max(
+          0,
+          props.selectedIds.length - visibleSelectedCount,
+        )}
         loading={props.loading}
         loadError={props.loadError}
         importing={props.importing}
         onSelectAllVisible={props.onSelectAllVisible}
+        onDeselectVisible={props.onDeselectVisible}
         onClearSelection={props.onClearSelection}
       />
 
@@ -162,6 +169,7 @@ function ImportScanWorkspacePane({
           loading={props.loading}
           loadingMore={props.loadingMore}
           loadError={props.loadError}
+          loadMoreError={props.loadMoreError}
           importing={props.importing}
           importingCopySessionId={props.importingCopySessionId}
           locale={props.locale}
@@ -207,10 +215,22 @@ export function NativeSessionImportDialogBody(
   );
   const sessionCounts = useMemo(
     () =>
-      props.selectedInstanceId && !props.loading
-        ? { [props.selectedInstanceId]: props.sessions.length }
+      props.selectedInstanceId && !props.loading && !props.loadError
+        ? {
+            [props.selectedInstanceId]:
+              props.nextCursor !== null || props.truncated
+                ? `${props.sessions.length}+`
+                : String(props.sessions.length),
+          }
         : undefined,
-    [props.loading, props.selectedInstanceId, props.sessions.length],
+    [
+      props.loadError,
+      props.loading,
+      props.nextCursor,
+      props.selectedInstanceId,
+      props.sessions.length,
+      props.truncated,
+    ],
   );
 
   if (props.eligibleInstances.length === 0) {
@@ -328,7 +348,7 @@ export function NativeSessionImportDialog() {
     const resolvedWorkspaceId =
       workspaceId ??
       threads.find((item) => item.id === threadId)?.workspaceId ??
-      state.scopedWorkspaceId ??
+      (state.scope === "current" ? state.scopedWorkspaceId : null) ??
       null;
     setActiveView("home");
     selectThread(threadId, resolvedWorkspaceId);
@@ -372,6 +392,7 @@ export function NativeSessionImportDialog() {
           loading={state.loading}
           loadingMore={state.loadingMore}
           loadError={state.loadError}
+          loadMoreError={state.loadMoreError}
           selectedIds={state.selectedIds}
           importing={state.importing}
           importingCount={state.importingCount}
@@ -387,6 +408,7 @@ export function NativeSessionImportDialog() {
           onLoadMore={() => void state.loadMore()}
           onToggleSelect={state.toggleSelectCandidate}
           onSelectAllVisible={state.selectAllCandidates}
+          onDeselectVisible={state.deselectCandidates}
           onClearSelection={state.clearSelection}
           onImportSelected={() => void state.importSelected()}
           onImportAsCopy={(candidate) =>

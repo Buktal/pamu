@@ -133,10 +133,12 @@ impl ProviderAdapter for ExitFixtureAdapter {
                                             interaction: Interaction::Approval {
                                                 title: "Run cargo test".into(),
                                                 detail: "cargo test".into(),
+                                                command: None,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),
                                                     description: None,
+                                                    kind: None,
                                                 }],
                                             },
                                         },
@@ -185,10 +187,12 @@ impl ProviderAdapter for ExitFixtureAdapter {
                                             interaction: Interaction::Approval {
                                                 title: "Late approval during shutdown".into(),
                                                 detail: "should be ignored".into(),
+                                                command: None,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),
                                                     description: None,
+                                                    kind: None,
                                                 }],
                                             },
                                         },

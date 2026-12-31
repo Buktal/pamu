@@ -12,16 +12,10 @@ import type {
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import { cn } from "cn";
-import { Info, Plus, RefreshCw } from "lucide-react";
+import { Info, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import {
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
 import {
   SettingsCard,
   SettingsDashedEmptyState,
@@ -29,6 +23,7 @@ import {
   SettingsResourceGroupHeader,
 } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
+import { ExtensionsRefreshButton } from "@/features/extensions/ExtensionDetailParts";
 import { ExtensionsDiagnosticsAlert } from "@/features/extensions/ExtensionsDiagnosticsAlert";
 import { ExtensionsToolbar } from "@/features/extensions/ExtensionsToolbar";
 import { filterMcpDiagnostics } from "@/features/extensions/skillHelpers";
@@ -131,29 +126,12 @@ function ConfiguredMcpSection({
         count={servers.length}
         actions={
           <>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-lg"
-                    disabled={isFetching}
-                    aria-label={t("extensions.refresh")}
-                    data-testid="mcp-refresh-btn"
-                    onClick={onRefresh}
-                  />
-                }
-              >
-                <RefreshCw
-                  className={cn(
-                    "size-3.5",
-                    isFetching && "animate-spin motion-reduce:animate-none",
-                  )}
-                />
-              </TooltipTrigger>
-              <AppTooltipContent>{t("extensions.refresh")}</AppTooltipContent>
-            </Tooltip>
+            <ExtensionsRefreshButton
+              isFetching={isFetching}
+              testId="mcp-refresh-btn"
+              mode="icon"
+              onRefresh={onRefresh}
+            />
 
             {servers.length > 0 && (
               <Button
@@ -282,6 +260,12 @@ export function ExternalMcpSectionBody({
   });
 
   const showConfiguredSection = !isSearching || grouped.userPamu.length > 0;
+  const showWorkspaceRefresh =
+    !showConfiguredSection && visibleWorkspaceServers.length > 0;
+  const showNativeRefresh =
+    !showConfiguredSection &&
+    visibleWorkspaceServers.length === 0 &&
+    grouped.providerNative.length > 0;
 
   return (
     <div data-testid="external-mcp-section" className="flex flex-col gap-6">
@@ -319,6 +303,14 @@ export function ExternalMcpSectionBody({
         <SettingsDashedEmptyState
           testId="mcp-all-empty-state"
           title={t("extensions.noMatchingResults")}
+          action={
+            <ExtensionsRefreshButton
+              isFetching={isFetching}
+              testId="mcp-refresh-btn"
+              mode="button"
+              onRefresh={onRefresh}
+            />
+          }
         />
       ) : (
         <div className="flex flex-col gap-6">
@@ -345,6 +337,16 @@ export function ExternalMcpSectionBody({
               <SettingsResourceGroupHeader
                 title={t("extensions.mcp.sectionWorkspaceTitle")}
                 count={visibleWorkspaceServers.length}
+                actions={
+                  showWorkspaceRefresh ? (
+                    <ExtensionsRefreshButton
+                      isFetching={isFetching}
+                      testId="mcp-refresh-btn"
+                      mode="icon"
+                      onRefresh={onRefresh}
+                    />
+                  ) : undefined
+                }
               />
               {snapshot.workspaceMcpTruncated && (
                 <StatusAlert
@@ -376,6 +378,16 @@ export function ExternalMcpSectionBody({
               <SettingsResourceGroupHeader
                 title={t("extensions.mcp.sectionNativeTitle")}
                 count={grouped.providerNative.length}
+                actions={
+                  showNativeRefresh ? (
+                    <ExtensionsRefreshButton
+                      isFetching={isFetching}
+                      testId="mcp-refresh-btn"
+                      mode="icon"
+                      onRefresh={onRefresh}
+                    />
+                  ) : undefined
+                }
               />
               <SettingsCard
                 testId="mcp-native-section"

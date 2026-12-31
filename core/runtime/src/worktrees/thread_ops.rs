@@ -37,6 +37,13 @@ use super::{
     },
 };
 
+/// Allocated managed worktree destination plus rollback and bootstrap metadata.
+pub(crate) struct AllocatedWorktree {
+    pub(crate) workspace_path: PathBuf,
+    pub(crate) destination: ForkWorktreeDestination,
+    pub(crate) bootstrap: WorktreeBootstrapSummary,
+}
+
 /// Result of checking out a preserved local branch into a freshly allocated managed worktree bucket.
 struct RebuiltWorktreeCheckout {
     bucket_dir: PathBuf,
@@ -137,20 +144,15 @@ impl ManagedWorktreeService {
         }
     }
 
-    /// Allocates a managed Git worktree, runs `operation` against the new destination, returns the
-    /// operation result alongside bootstrap metadata on success, and rolls back on error.
-    pub(crate) async fn run_in_new_worktree<T, F, Fut>(
+    /// Resolves/registers the source workspace, trims `worktree_start_head`, and creates a managed
+    /// Git worktree returning its destination, workspace root, and bootstrap summary.
+    pub(crate) async fn allocate_new_worktree(
         &self,
         source_workspace_id: Option<Uuid>,
         source_workspace_path: PathBuf,
         worktree_start_head: Option<&WorktreeStartHead>,
         worktree_branch_name: Option<String>,
-        operation: F,
-    ) -> Result<(T, WorktreeBootstrapSummary), RuntimeError>
-    where
-        F: FnOnce(ForkWorktreeDestination) -> Fut,
-        Fut: std::future::Future<Output = Result<T, RuntimeError>>,
-    {
+    ) -> Result<AllocatedWorktree, RuntimeError> {
         let (workspace_id, workspace_path) = match source_workspace_id {
             Some(id) => (id, self.inner.runtime.workspace_path(id).await?),
             None => {
@@ -181,23 +183,15 @@ impl ManagedWorktreeService {
                 branch_name: worktree_branch_name,
             })
             .await?;
-        let destination = ForkWorktreeDestination {
-            worktree_toplevel: PathBuf::from(&created.worktree.path),
-            execution_path: PathBuf::from(&created.worktree.execution_path),
-            branch: created.worktree.branch.clone(),
-        };
-        match operation(destination).await {
-            Ok(result) => Ok((result, created.bootstrap)),
-            Err(err) => {
-                self.rollback_new_worktree(
-                    &workspace_path,
-                    &created.worktree.path,
-                    created.worktree.branch.as_deref(),
-                )
-                .await;
-                Err(err)
-            }
-        }
+        Ok(AllocatedWorktree {
+            workspace_path,
+            destination: ForkWorktreeDestination {
+                worktree_toplevel: PathBuf::from(&created.worktree.path),
+                execution_path: PathBuf::from(&created.worktree.execution_path),
+                branch: created.worktree.branch,
+            },
+            bootstrap: created.bootstrap,
+        })
     }
 
     /// Forks an existing thread either on its current execution root (`CurrentRoot`) or inside a
@@ -214,29 +208,46 @@ impl ManagedWorktreeService {
                 self.inner.runtime.execute_prepared_fork(plan, None).await
             }
             ForkThreadTarget::NewWorktree => {
-                let source_workspace_id = plan.source_thread.workspace_id;
-                let source_workspace_path = plan.source_thread.workspace.clone();
-                let (mut result, bootstrap) = self
-                    .run_in_new_worktree(
-                        source_workspace_id,
-                        source_workspace_path,
+                let allocated = self
+                    .allocate_new_worktree(
+                        plan.source_thread.workspace_id,
+                        plan.source_thread.workspace.clone(),
                         request.worktree_start_head.as_ref(),
                         request.worktree_branch_name.clone(),
-                        |destination| {
-                            self.inner
-                                .runtime
-                                .execute_prepared_fork(plan, Some(destination))
-                        },
                     )
                     .await?;
-                result.worktree_bootstrap = Some(bootstrap);
-                Ok(result)
+                let wt_path = allocated
+                    .destination
+                    .worktree_toplevel
+                    .to_string_lossy()
+                    .into_owned();
+                let branch = allocated.destination.branch.clone();
+                match self
+                    .inner
+                    .runtime
+                    .execute_prepared_fork(plan, Some(allocated.destination))
+                    .await
+                {
+                    Ok(mut result) => {
+                        result.worktree_bootstrap = Some(allocated.bootstrap);
+                        Ok(result)
+                    }
+                    Err(err) => {
+                        self.rollback_new_worktree(
+                            &allocated.workspace_path,
+                            &wt_path,
+                            branch.as_deref(),
+                        )
+                        .await;
+                        Err(err)
+                    }
+                }
             }
         }
     }
 
     /// Atomically rolls back a freshly created managed worktree, its bucket directory, and its new branch.
-    async fn rollback_new_worktree(
+    pub(crate) async fn rollback_new_worktree(
         &self,
         workspace_path: &std::path::Path,
         worktree_path: &str,

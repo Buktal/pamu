@@ -276,7 +276,11 @@ function consumeMessage(
   }
   if (
     message.type === "system" &&
-    ctx.subagents.consumeTaskSystemMessage(turn, message)
+    ctx.subagents.consumeTaskSystemMessage(
+      turn,
+      message,
+      turn.deferredResult !== null,
+    )
   ) {
     if (
       message.subtype === "task_notification" &&

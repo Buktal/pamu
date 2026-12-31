@@ -6,11 +6,11 @@ import { describe, expect, test } from "bun:test";
 import type { FailureDetail, Turn } from "@pamu/contracts";
 import {
   formatFailureDiagnosticsText,
-  formatFailureRawDetail,
   hasDistinctRawDetail,
   isLatestFailedTurn,
   resolveTurnFailure,
-} from "@/features/threads/turn/turnFailureModel";
+} from "@/features/threads/failure";
+import { formatStructuredJsonText } from "@/lib/format";
 
 // Builds a Turn fixture with optional status and structured failure detail.
 function makeTurn(overrides: Partial<Turn> = {}): Turn {
@@ -132,19 +132,46 @@ describe("turnFailureModel", () => {
     expect(formatted).toContain("Summary: Authentication failed");
     expect(formatted).toContain("Authorization: Bearer [REDACTED]");
     expect(formatted).toContain("(truncated to 32 KiB)");
+
+    const omittedErrorId = formatFailureDiagnosticsText(
+      {
+        category: "unknown",
+        code: null,
+        summary: "Fallback error",
+        errorId: "turn-synthetic-1",
+        retryable: true,
+        rawDetail: null,
+        rawDetailTruncated: false,
+        resetAtMs: null,
+        retryAfterMs: null,
+      },
+      {
+        heading: "Pamu Turn Failure Diagnostics",
+        categoryLabel: "Category",
+        categoryName: "Unknown",
+        codeLabel: "Code",
+        errorIdLabel: "Pamu Error ID",
+        summaryLabel: "Summary",
+        detailLabel: "Raw Details",
+        truncatedNotice: "(truncated to 32 KiB)",
+      },
+      null,
+    );
+    expect(omittedErrorId).not.toContain("Pamu Error ID:");
+    expect(omittedErrorId).not.toContain("turn-synthetic-1");
   });
 
   test("pretty-prints valid JSON raw details while leaving plain text and stack traces untouched", () => {
     const compactJson = '{"error":{"code":"rate_limit","message":"Slow down"}}';
-    expect(formatFailureRawDetail(compactJson)).toBe(
+    expect(formatStructuredJsonText(compactJson)).toBe(
       '{\n  "error": {\n    "code": "rate_limit",\n    "message": "Slow down"\n  }\n}',
     );
 
     const stackTrace = "Error: ECONNRESET\n    at Socket.onError (net.js:12:4)";
-    expect(formatFailureRawDetail(stackTrace)).toBe(stackTrace);
+    expect(formatStructuredJsonText(stackTrace)).toBe(stackTrace);
 
     const brokenJson = '{"error": "unterminated';
-    expect(formatFailureRawDetail(brokenJson)).toBe(brokenJson);
+    expect(formatStructuredJsonText(brokenJson)).toBe(brokenJson);
   });
 
   test("detects whether rawDetail carries content distinct from summary", () => {

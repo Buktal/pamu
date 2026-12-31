@@ -35,6 +35,8 @@ export interface SecretFieldProps {
   label?: string;
   hint?: string;
   ariaLabel?: string;
+  ariaInvalid?: boolean;
+  ariaDescribedBy?: string;
   placeholder?: string;
   maskedBadgeTestId?: string;
   replaceTestId?: string;
@@ -56,6 +58,8 @@ export function SecretField({
   label,
   hint,
   ariaLabel,
+  ariaInvalid = false,
+  ariaDescribedBy,
   placeholder,
   maskedBadgeTestId,
   replaceTestId,
@@ -91,6 +95,10 @@ export function SecretField({
     onChange(cancelSecretEdit(draft));
   };
 
+  const scopeLabel = ariaLabel ?? label;
+  const scopedActionAria = (actionText: string) =>
+    scopeLabel ? `${actionText} (${scopeLabel})` : undefined;
+
   const control = isStoredKeep ? (
     <div
       className={cn(
@@ -110,6 +118,7 @@ export function SecretField({
           type="button"
           variant="ghost"
           size="xs"
+          aria-label={scopedActionAria(t("provider.secretReplace"))}
           data-testid={replaceTestId}
           disabled={disabled}
           onClick={handleReplace}
@@ -120,6 +129,7 @@ export function SecretField({
           type="button"
           variant="ghost"
           size="xs"
+          aria-label={scopedActionAria(t("provider.secretClear"))}
           data-testid={clearTestId}
           disabled={disabled}
           onClick={handleClear}
@@ -140,6 +150,7 @@ export function SecretField({
           type="button"
           variant="ghost"
           size="xs"
+          aria-label={scopedActionAria(t("provider.secretKeep"))}
           data-testid={keepTestId}
           disabled={disabled}
           onClick={handleKeep}
@@ -160,7 +171,12 @@ export function SecretField({
           id={id}
           type={inputRevealed ? "text" : "password"}
           autoComplete="off"
+          spellCheck={false}
+          autoCapitalize="none"
+          autoCorrect="off"
           aria-label={ariaLabel ?? label}
+          aria-invalid={ariaInvalid || undefined}
+          aria-describedby={ariaDescribedBy}
           data-testid={inputTestId}
           disabled={disabled}
           value={draft.inputValue}
@@ -175,11 +191,11 @@ export function SecretField({
             size="icon-xs"
             disabled={disabled}
             data-testid={toggleRevealTestId}
-            aria-label={
+            aria-label={scopedActionAria(
               inputRevealed
                 ? t("provider.secretHideValue")
-                : t("provider.secretShowValue")
-            }
+                : t("provider.secretShowValue"),
+            )}
             aria-pressed={inputRevealed}
             onClick={() => setRevealed((prev) => !prev)}
             className="text-muted-foreground hover:text-foreground"
@@ -193,6 +209,7 @@ export function SecretField({
           type="button"
           variant="ghost"
           size="xs"
+          aria-label={scopedActionAria(t("provider.secretKeep"))}
           data-testid={keepTestId}
           disabled={disabled}
           onClick={handleKeep}

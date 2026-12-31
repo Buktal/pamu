@@ -14,8 +14,11 @@ use std::{
 
 use lru::LruCache;
 use pamu_agent_runtime::{
-    WorkspaceReferenceIssue, host_contracts::MAX_BROWSER_LOCAL_ASSET_BYTES,
-    resolve_contained_workspace_file,
+    host_contracts::MAX_BROWSER_LOCAL_ASSET_BYTES, workspace_files::parse_safe_relative_path,
+};
+use pamu_platform::fs_atomic::{
+    ContainedFileReadError, inspect_regular_file_metadata_contained,
+    read_bounded_regular_file_contained,
 };
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use tokio::{
@@ -290,23 +293,16 @@ async fn serve_target(
     let Some(rel_path) = decode_safe_relative_path(raw_rel) else {
         return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
     };
-    let resolved = match tokio::task::spawn_blocking(move || {
-        resolve_contained_workspace_file(&root, &rel_path)
-    })
-    .await
-    .unwrap_or(Err(WorkspaceReferenceIssue::OutOfWorkspace))
-    {
-        Ok(path) => path,
-        Err(WorkspaceReferenceIssue::Missing) => {
+    let Some(safe_rel) = parse_safe_relative_path(&rel_path) else {
+        return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
+    };
+    let content_type = resolve_asset_content_type(&safe_rel);
+    let (content_len, body) = match read_bounded_asset(root, safe_rel, is_head).await {
+        Ok((len, bytes)) => (len, bytes),
+        Err(ContainedFileReadError::NotFound) => {
             return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
         }
-        Err(_) => {
-            return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
-        }
-    };
-    let (content_len, body) = match read_bounded_asset(&resolved, is_head).await {
-        Ok(Some(res)) => res,
-        Ok(None) => {
+        Err(ContainedFileReadError::TooLarge) => {
             return write_status_response(
                 stream,
                 413,
@@ -316,37 +312,39 @@ async fn serve_target(
             )
             .await;
         }
-        Err(_) => {
+        Err(ContainedFileReadError::InvalidPath | ContainedFileReadError::NotRegularFile) => {
+            return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
+        }
+        Err(ContainedFileReadError::Io(_)) => {
             return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
         }
     };
-    let content_type = resolve_asset_content_type(&resolved);
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {content_len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
     );
     write_timed_response(stream, header.as_bytes(), if is_head { &[] } else { &body }).await
 }
 
-/// Opens `path` and reads at most `MAX_BROWSER_LOCAL_ASSET_BYTES` without TOCTOU growth races.
-async fn read_bounded_asset(path: &Path, is_head: bool) -> std::io::Result<Option<(u64, Vec<u8>)>> {
-    let file = tokio::fs::File::open(path).await?;
-    let meta = file.metadata().await?;
-    if !meta.is_file() {
-        return Err(std::io::Error::from(std::io::ErrorKind::NotFound));
-    }
-    if meta.len() > MAX_BROWSER_LOCAL_ASSET_BYTES {
-        return Ok(None);
-    }
-    if is_head {
-        return Ok(Some((meta.len(), Vec::new())));
-    }
-    let mut body = Vec::with_capacity(meta.len().min(65_536) as usize);
-    let mut reader = file.take(MAX_BROWSER_LOCAL_ASSET_BYTES + 1);
-    reader.read_to_end(&mut body).await?;
-    if (body.len() as u64) > MAX_BROWSER_LOCAL_ASSET_BYTES {
-        return Ok(None);
-    }
-    Ok(Some((body.len() as u64, body)))
+/// Reads `safe_rel` inside `root` with pinned ancestor directories and a hard byte cap.
+async fn read_bounded_asset(
+    root: PathBuf,
+    safe_rel: PathBuf,
+    is_head: bool,
+) -> Result<(u64, Vec<u8>), ContainedFileReadError> {
+    tokio::task::spawn_blocking(move || {
+        if is_head {
+            let meta = inspect_regular_file_metadata_contained(&root, &safe_rel)?;
+            if meta.len() > MAX_BROWSER_LOCAL_ASSET_BYTES {
+                return Err(ContainedFileReadError::TooLarge);
+            }
+            return Ok((meta.len(), Vec::new()));
+        }
+        let bytes =
+            read_bounded_regular_file_contained(&root, &safe_rel, MAX_BROWSER_LOCAL_ASSET_BYTES)?;
+        Ok((bytes.len() as u64, bytes))
+    })
+    .await
+    .map_err(|err| ContainedFileReadError::Io(std::io::Error::other(err)))?
 }
 
 /// Percent-decodes path segments into a POSIX relative path, rejecting traversal, backslashes, NUL bytes, and drives/ADS.

@@ -13,7 +13,7 @@ use pamu_platform::paths::{
 
 use crate::extensions::ProviderConfigRoots;
 
-use super::discovery::{
+use super::roots::{
     SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_root_for_spec,
     join_relative_dir,
 };

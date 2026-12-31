@@ -290,9 +290,11 @@ export function buildDiffReviewSubmissionPayload(
 ): {
   visiblePrompt: string;
   quotes: SelectionQuoteItem[];
+  includedCommentIds: string[];
   truncatedCount: number;
 } {
   const quotes: SelectionQuoteItem[] = [];
+  const includedCommentIds: string[] = [];
   let totalChars = 0;
   let truncatedCount = 0;
 
@@ -310,12 +312,23 @@ export function buildDiffReviewSubmissionPayload(
       continue;
     }
     quotes.push(quote);
+    includedCommentIds.push(comment.id);
     totalChars += quote.text.length;
   }
 
   return {
     visiblePrompt: visibleHeader.trim(),
     quotes,
+    includedCommentIds,
     truncatedCount,
   };
+}
+
+// Namespaces historical checkpoint diff comments away from live working-tree comments for the same root.
+export function buildCheckpointDiffCommentScopeKey(
+  rootKey: string,
+  threadId: string,
+  turnId: string,
+): string {
+  return `${rootKey}::checkpoint::${threadId}::${turnId}`;
 }

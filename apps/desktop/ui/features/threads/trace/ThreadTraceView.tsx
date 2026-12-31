@@ -46,17 +46,40 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
       <TraceOverviewHeader
         metrics={state.model.metrics}
         waterfall={state.waterfall}
-        searchQuery={state.searchQuery}
-        onSearchQueryChange={state.setSearchQuery}
+        searchQuery={state.searchInput}
+        onSearchQueryChange={state.handleSearchInputChange}
+        onSearchCompositionChange={state.handleSearchCompositionChange}
         searchInputRef={state.searchInputRef}
         onlyAnomalies={state.onlyAnomalies}
         onToggleAnomalies={() => state.setOnlyAnomalies((prev) => !prev)}
         selectedStepId={state.selectedStepId}
-        onSelectStep={state.setSelectedStepId}
+        onSelectStep={state.revealAndSelectStep}
         nativeSession={state.nativeSession}
+        loading={state.loading}
         refreshing={state.refreshing}
         onRefresh={state.refresh}
       />
+
+      {state.error && state.model.groups.length > 0 && (
+        <div className="shrink-0 px-3.5 pt-2">
+          <StatusAlert
+            tone="warning"
+            density="compact"
+            icon={<AlertCircle />}
+            description={state.error}
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={state.retry}
+              >
+                {t("trace.retry")}
+              </Button>
+            }
+          />
+        </div>
+      )}
 
       {state.loading && state.model.groups.length === 0 ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 text-muted-foreground">
@@ -116,8 +139,12 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
           <TraceStepTree
             groups={state.filtered.groups}
             selectedStepId={state.selectedStepId}
+            collapsedTurns={state.collapsedTurns}
+            focusedNodeKey={state.focusedNodeKey}
             omittedOlderTurnCount={state.omittedOlderTurnCount}
-            onSelectStep={state.setSelectedStepId}
+            onToggleTurn={state.toggleTurn}
+            onSelectStep={state.revealAndSelectStep}
+            onFocusNode={state.setFocusedNodeKey}
             onKeyDown={state.handleTreeKeyDown}
           />
           {state.selectedStep ? (
@@ -136,12 +163,12 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
               }
               onSelectPreviousStep={
                 previousStep
-                  ? () => state.setSelectedStepId(previousStep.id)
+                  ? () => state.revealAndSelectStep(previousStep.id)
                   : undefined
               }
               onSelectNextStep={
                 nextStep
-                  ? () => state.setSelectedStepId(nextStep.id)
+                  ? () => state.revealAndSelectStep(nextStep.id)
                   : undefined
               }
             />

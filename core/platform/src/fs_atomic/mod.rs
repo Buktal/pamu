@@ -1,6 +1,8 @@
 //! Shared atomic file replacement, bounded transient I/O retries absorbing Windows antivirus and
 //! sharing locks, bounded regular-file reads, and symlink/NTFS-reparse ancestor guards.
 
+mod contained;
+
 use std::{
     fs::{self, File},
     io::{self, ErrorKind, Read, Write as _},
@@ -10,6 +12,12 @@ use std::{
 };
 
 use crate::paths::is_symlink_or_name_surrogate;
+
+pub use self::contained::{
+    ContainedAtomicWriteError, ContainedFileReadError, inspect_regular_file_metadata_contained,
+    read_bounded_regular_file_contained, read_bounded_regular_file_contained_with_metadata,
+    write_bytes_atomic_contained,
+};
 
 /// Bounded exponential retry backoff delays (ms) absorbing transient OS file locks on rename.
 pub const DEFAULT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 400];
@@ -156,23 +164,98 @@ pub enum BoundedFileReadError {
     TooLarge,
 }
 
-/// Opens a regular file once, rejects non-regular targets, and reads at most `max_bytes` bytes.
+/// Opens a regular file once, rejects symlinks/non-regular targets, and reads at most `max_bytes` bytes.
 pub fn read_bounded_regular_file(
     path: &Path,
     max_bytes: u64,
 ) -> Result<Vec<u8>, BoundedFileReadError> {
-    let file = File::open(path).map_err(BoundedFileReadError::Io)?;
-    if !file.metadata().map_err(BoundedFileReadError::Io)?.is_file() {
+    let (file, metadata) = open_regular_file_no_follow(path)?;
+    read_handle_bounded(file, metadata, max_bytes).map(|(bytes, _)| bytes)
+}
+
+/// Opens a regular file without following symlinks or Windows name-surrogate reparse points,
+/// returning the validated handle and metadata. Uses `O_NONBLOCK` on Unix so FIFOs never block.
+pub(super) fn open_regular_file_no_follow(
+    path: &Path,
+) -> Result<(fs::File, fs::Metadata), BoundedFileReadError> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|err| {
+        #[cfg(unix)]
+        if err.raw_os_error() == Some(libc::ELOOP) {
+            return BoundedFileReadError::NotRegularFile;
+        }
+        BoundedFileReadError::Io(err)
+    })?;
+    let metadata = file.metadata().map_err(BoundedFileReadError::Io)?;
+    #[cfg(windows)]
+    let (file, metadata) = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if metadata.file_type().is_symlink() {
+            return Err(BoundedFileReadError::NotRegularFile);
+        }
+        if (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            if crate::paths::query_windows_handle_is_name_surrogate(&file)
+                .map_err(BoundedFileReadError::Io)?
+            {
+                return Err(BoundedFileReadError::NotRegularFile);
+            }
+            // Transparent non-surrogate reparse points (OneDrive, CompactOS, ProjFS, Dedup) must
+            // be reopened without `FILE_FLAG_OPEN_REPARSE_POINT` so reads hydrate/decompress.
+            // Keep `initial_handle` open across the identity check so Windows cannot reuse its file index.
+            let initial_handle =
+                same_file::Handle::from_file(file).map_err(BoundedFileReadError::Io)?;
+            let reopened = fs::File::open(path).map_err(BoundedFileReadError::Io)?;
+            let reopened_handle = same_file::Handle::from_file(
+                reopened.try_clone().map_err(BoundedFileReadError::Io)?,
+            )
+            .map_err(BoundedFileReadError::Io)?;
+            if reopened_handle != initial_handle {
+                return Err(BoundedFileReadError::NotRegularFile);
+            }
+            drop(reopened_handle);
+            drop(initial_handle);
+            let reopened_metadata = reopened.metadata().map_err(BoundedFileReadError::Io)?;
+            (reopened, reopened_metadata)
+        } else {
+            (file, metadata)
+        }
+    };
+    if !metadata.is_file() {
         return Err(BoundedFileReadError::NotRegularFile);
     }
-    let mut bytes = Vec::new();
+    Ok((file, metadata))
+}
+
+/// Validates an open regular-file handle's size against `max_bytes` and reads its contents.
+pub(super) fn read_handle_bounded(
+    file: File,
+    metadata: fs::Metadata,
+    max_bytes: u64,
+) -> Result<(Vec<u8>, fs::Metadata), BoundedFileReadError> {
+    if metadata.len() > max_bytes {
+        return Err(BoundedFileReadError::TooLarge);
+    }
+    let mut bytes = Vec::with_capacity((metadata.len() as usize).min(256 * 1024));
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(BoundedFileReadError::Io)?;
     if bytes.len() as u64 > max_bytes {
         return Err(BoundedFileReadError::TooLarge);
     }
-    Ok(bytes)
+    Ok((bytes, metadata))
 }
 
 /// Returns whether any existing path component along `rel` under `root` is a symlink or NTFS reparse point.

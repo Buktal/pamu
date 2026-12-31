@@ -144,6 +144,89 @@ function useThreadSearchShortcuts({
   );
 }
 
+// Tracks raw vs IME-committed in-thread search text, active match index, and jump nonce.
+function useThreadSearchQueryState(
+  searchOpen: boolean,
+  primedSearch: PrimedThreadSearch | null,
+) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [committedSearchQuery, setCommittedSearchQuery] = useState("");
+  const searchQueryRef = useRef("");
+  const committedSearchQueryRef = useRef("");
+  const composingRef = useRef(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [searchJumpNonce, setSearchJumpNonce] = useState(0);
+
+  // Clears query and match selection whenever search closes from any trigger (TitleBar, X, Esc, or thread switch).
+  useEffect(() => {
+    if (!searchOpen) {
+      searchQueryRef.current = "";
+      committedSearchQueryRef.current = "";
+      composingRef.current = false;
+      setSearchQuery("");
+      setCommittedSearchQuery("");
+      setActiveMatchIndex(0);
+      setSearchJumpNonce(0);
+    }
+  }, [searchOpen]);
+
+  // Primes in-thread search highlighting from a workspace search jump once received.
+  const appliedPrimedNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!primedSearch || primedSearch.nonce === appliedPrimedNonceRef.current) {
+      return;
+    }
+    appliedPrimedNonceRef.current = primedSearch.nonce;
+    searchQueryRef.current = primedSearch.query;
+    committedSearchQueryRef.current = primedSearch.query;
+    composingRef.current = false;
+    setSearchQuery(primedSearch.query);
+    setCommittedSearchQuery(primedSearch.query);
+    setSearchJumpNonce(0);
+  }, [primedSearch]);
+
+  const handleSearchQueryChange = useCallback((nextQuery: string) => {
+    searchQueryRef.current = nextQuery;
+    setSearchQuery(nextQuery);
+    if (composingRef.current) return;
+    if (nextQuery === committedSearchQueryRef.current) return;
+    committedSearchQueryRef.current = nextQuery;
+    setCommittedSearchQuery(nextQuery);
+    setActiveMatchIndex(0);
+    if (nextQuery.trim().length > 0) {
+      setSearchJumpNonce((value) => value + 1);
+    } else {
+      setSearchJumpNonce(0);
+    }
+  }, []);
+
+  const handleSearchCompositionChange = useCallback((composing: boolean) => {
+    composingRef.current = composing;
+    if (composing) return;
+    const settled = searchQueryRef.current;
+    if (settled === committedSearchQueryRef.current) return;
+    committedSearchQueryRef.current = settled;
+    setCommittedSearchQuery(settled);
+    setActiveMatchIndex(0);
+    if (settled.trim().length > 0) {
+      setSearchJumpNonce((value) => value + 1);
+    } else {
+      setSearchJumpNonce(0);
+    }
+  }, []);
+
+  return {
+    searchQuery,
+    committedSearchQuery,
+    activeMatchIndex,
+    setActiveMatchIndex,
+    searchJumpNonce,
+    setSearchJumpNonce,
+    handleSearchQueryChange,
+    handleSearchCompositionChange,
+  };
+}
+
 // Manages in-thread Mod+F search query, match navigation, primed workspace-search jump alignment, and scoped shortcuts.
 export function useThreadSearch({
   threadId = null,
@@ -160,12 +243,22 @@ export function useThreadSearch({
   );
   const primedSearch = useNavigationStore((state) => state.primedSearch);
   const setSearchOpen = useNavigationStore((state) => state.setSearchOpen);
+  const queryState = useThreadSearchQueryState(searchOpen, primedSearch);
+  const {
+    searchQuery,
+    committedSearchQuery,
+    activeMatchIndex,
+    setActiveMatchIndex,
+    searchJumpNonce,
+    setSearchJumpNonce,
+    handleSearchQueryChange,
+    handleSearchCompositionChange,
+  } = queryState;
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
-  const [searchJumpNonce, setSearchJumpNonce] = useState(0);
-
-  const hasActiveSearchQuery = isLiveSearchQueryActive(searchOpen, searchQuery);
+  const hasActiveSearchQuery = isLiveSearchQueryActive(
+    searchOpen,
+    committedSearchQuery,
+  );
   const liveTurns = useLiveSearchTurns(threadId, hasActiveSearchQuery);
   const searchRows = useMemo(
     () =>
@@ -177,9 +270,9 @@ export function useThreadSearch({
   const matches = useMemo(
     () =>
       hasActiveSearchQuery
-        ? findTimelineMatches(searchRows, searchQuery)
+        ? findTimelineMatches(searchRows, committedSearchQuery)
         : EMPTY_SEARCH_MATCHES,
-    [hasActiveSearchQuery, searchQuery, searchRows],
+    [committedSearchQuery, hasActiveSearchQuery, searchRows],
   );
   // Derive an always-valid match index during render so streaming hits never flash "0 / 1".
   const effectiveActiveMatchIndex =
@@ -191,24 +284,6 @@ export function useThreadSearch({
 
   const openSearch = useCallback(() => setSearchOpen(true), [setSearchOpen]);
   const closeSearch = useCallback(() => setSearchOpen(false), [setSearchOpen]);
-
-  // Clears query and match selection whenever search closes from any trigger (TitleBar, X, Esc, or thread switch).
-  useEffect(() => {
-    if (!searchOpen) {
-      setSearchQuery("");
-      setActiveMatchIndex(0);
-    }
-  }, [searchOpen]);
-
-  // Primes in-thread search highlighting from a workspace search jump once received.
-  const appliedPrimedNonceRef = useRef<number>(0);
-  useEffect(() => {
-    if (!primedSearch || primedSearch.nonce === appliedPrimedNonceRef.current) {
-      return;
-    }
-    appliedPrimedNonceRef.current = primedSearch.nonce;
-    setSearchQuery(primedSearch.query);
-  }, [primedSearch]);
 
   // Aligns active match highlight and drives search scroll to the matched row inside the anchored turn.
   const appliedMatchJumpKeyRef = useRef<string | null>(null);
@@ -228,7 +303,15 @@ export function useThreadSearch({
       setActiveMatchIndex(matchIdx);
       setSearchJumpNonce((value) => value + 1);
     }
-  }, [anchorNonce, matches, primedSearch, searchOpen, searchRows]);
+  }, [
+    anchorNonce,
+    matches,
+    primedSearch,
+    searchOpen,
+    searchRows,
+    setActiveMatchIndex,
+    setSearchJumpNonce,
+  ]);
 
   const stepSearch = useCallback(
     (direction: 1 | -1) => {
@@ -239,16 +322,8 @@ export function useThreadSearch({
       });
       setSearchJumpNonce((value) => value + 1);
     },
-    [matches.length],
+    [matches.length, setActiveMatchIndex, setSearchJumpNonce],
   );
-
-  const handleSearchQueryChange = useCallback((nextQuery: string) => {
-    setSearchQuery(nextQuery);
-    setActiveMatchIndex(0);
-    if (nextQuery.trim().length > 0) {
-      setSearchJumpNonce((value) => value + 1);
-    }
-  }, []);
 
   useThreadSearchShortcuts({
     searchOpen,
@@ -264,6 +339,7 @@ export function useThreadSearch({
     searchFocusNonce,
     primedSearch: primedSearch as PrimedThreadSearch | null,
     searchQuery,
+    committedSearchQuery,
     searchRows,
     matches,
     effectiveActiveMatchIndex,
@@ -271,5 +347,6 @@ export function useThreadSearch({
     closeSearch,
     stepSearch,
     handleSearchQueryChange,
+    handleSearchCompositionChange,
   };
 }

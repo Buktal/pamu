@@ -148,8 +148,10 @@ export async function reorderWorkspaceList(
   const queryClient = resolveQueryClient(options);
   await workspaceReorderMutex.acquire();
   try {
+    await queryClient.cancelQueries({ queryKey: WORKSPACES_QUERY_KEY });
     const previous =
       queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
+    const previousOrder = previous?.map((ws) => ws.id) ?? null;
     if (previous) {
       queryClient.setQueryData<Workspace[]>(
         WORKSPACES_QUERY_KEY,
@@ -161,8 +163,14 @@ export async function reorderWorkspaceList(
       queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, updated);
       return updated;
     } catch (error) {
-      if (previous) {
-        queryClient.setQueryData<Workspace[]>(WORKSPACES_QUERY_KEY, previous);
+      if (previousOrder) {
+        queryClient.setQueryData<Workspace[]>(
+          WORKSPACES_QUERY_KEY,
+          (current) =>
+            current
+              ? applyOptimisticWorkspaceOrder(current, previousOrder)
+              : current,
+        );
       }
       appToast.errorFromUnknown(error, "errors.reorderWorkspacesFailed");
       return null;

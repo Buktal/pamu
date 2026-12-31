@@ -60,8 +60,8 @@ pub use instances::{
     validate_provider_instance_config,
 };
 pub use interactions::{
-    Interaction, InteractionOption, InteractionReply, InteractionRequest, Question, QuestionAnswer,
-    QuestionTextFormat,
+    Interaction, InteractionOption, InteractionOptionKind, InteractionReply, InteractionRequest,
+    Question, QuestionAnswer, QuestionTextFormat,
 };
 pub use protocol::{ProviderCommand, ProviderEvent, ProviderNotice};
 pub use session_ops::{
@@ -75,7 +75,7 @@ pub use session_ops::{
     SubagentOrigin, SubagentStatus, apply_history_import_budget, clamp_imported_turn_to_bytes,
     imported_turn_utf8_bytes,
 };
-pub use tools::{classify_tool_kind, classify_tool_kind_with_hint};
+pub use tools::{APPROVAL_COMMAND_JSON_KEYS, classify_tool_kind, classify_tool_kind_with_hint};
 pub use turn::{
     ExecutionPlan, FailureCategory, FailureDetail, INLINE_CODE_COMMENT_INSTRUCTIONS,
     MAX_TURN_SKILLS, PermissionMode, PlanStep, PlanStepStatus, ProviderFailure, SkillReference,

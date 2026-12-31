@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -27,8 +27,7 @@ use super::{
         RestoreCheckpointResult, pre_restore_ref_name,
     },
     worktree_apply::{
-        rollback_paths_to_commit, run_git_restore_worktree, safe_delete_worktree_file,
-        verify_restored_worktree,
+        execute_apply_and_verify, group_restore_operations, rollback_paths_to_commit,
     },
 };
 
@@ -57,29 +56,32 @@ impl CheckpointService {
     pub(crate) async fn validate_restore_preflight(
         &self,
         request: &RestoreCheckpointRequest,
+        for_new_worktree: bool,
     ) -> Result<(), RuntimeError> {
         self.inner.runtime.ensure_not_shutting_down().await?;
         let selected_normalized = normalize_selected_paths(&request.selected_paths)?;
-        let thread = self.inner.runtime.thread_record(request.thread_id).await?;
-        let execution_root = thread.execution_root().to_path_buf();
-        if !execution_root.is_dir() {
-            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
-        }
-        let exec_key = normalize_identity_key(&execution_root.to_string_lossy());
-        if self
-            .inner
-            .active_restores
-            .has_active_for(request.thread_id, &exec_key)
-        {
-            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
-        }
-        let guards = self
-            .inner
-            .runtime
-            .inspect_thread_checkpoint_guards(request.thread_id)
-            .await?;
-        if guards.has_active_turn || guards.has_pending_interaction {
-            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+        if !for_new_worktree {
+            let thread = self.inner.runtime.thread_record(request.thread_id).await?;
+            let execution_root = thread.execution_root().to_path_buf();
+            if !execution_root.is_dir() {
+                return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+            }
+            let exec_key = normalize_identity_key(&execution_root.to_string_lossy());
+            if self
+                .inner
+                .active_restores
+                .has_active_for(request.thread_id, &exec_key)
+            {
+                return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+            }
+            let guards = self
+                .inner
+                .runtime
+                .inspect_thread_checkpoint_guards(request.thread_id)
+                .await?;
+            if guards.has_active_turn || guards.has_pending_interaction {
+                return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+            }
         }
         let plan = self
             .build_restore_plan(request.thread_id, request.turn_id, request.scope)
@@ -88,34 +90,30 @@ impl CheckpointService {
             &plan,
             &selected_normalized,
             request.allow_overwrite_conflicts,
+            for_new_worktree,
         )?;
         Ok(())
     }
 
     /// Restores selected checkpoint files directly into a freshly created managed worktree
-    /// without mutating the source thread's execution root or its SQLite checkpoint statuses.
+    /// without evaluating source-workspace baseline/conflict checks or mutating source statuses.
     pub(crate) async fn restore_checkpoint_into_worktree(
         &self,
         request: &RestoreCheckpointRequest,
+        target_repo_root: &Path,
         target_execution_root: &Path,
     ) -> Result<RestoreCheckpointResult, RuntimeError> {
         self.inner.runtime.ensure_not_shutting_down().await?;
         let selected_normalized = normalize_selected_paths(&request.selected_paths)?;
-        if !target_execution_root.is_dir() {
+        if !target_repo_root.is_dir() || !target_execution_root.is_dir() {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
         }
         let plan = self
             .build_restore_plan(request.thread_id, request.turn_id, request.scope)
             .await?;
-        let ops = validate_and_build_ops(
-            &plan,
-            &selected_normalized,
-            request.allow_overwrite_conflicts,
-        )?;
-        self.apply_and_verify_ops(target_execution_root, target_execution_root, &ops, |_| {
-            Ok(())
-        })
-        .await?;
+        let ops = validate_and_build_ops(&plan, &selected_normalized, false, true)?;
+        self.apply_and_verify_ops(target_repo_root, target_execution_root, &ops, |_| Ok(()))
+            .await?;
         let now_ms = now_epoch_millis();
         let overall_status = if ops.skipped_logical_paths.is_empty() {
             CheckpointStatus::Restored
@@ -134,18 +132,27 @@ impl CheckpointService {
         })
     }
 
-    /// Core transactional restore entry accepting a post-apply step before post-write verification.
-    pub(super) async fn restore_checkpoint_with<F>(
+    /// Applies a `CurrentRoot` checkpoint restore while retaining the `pre-restore` snapshot ref
+    /// and deferring checkpoint status persistence until the caller commits after child creation.
+    pub(crate) async fn begin_staged_restore(
         &self,
-        request: RestoreCheckpointRequest,
+        request: &RestoreCheckpointRequest,
+    ) -> Result<StagedCurrentRootRestore, RuntimeError> {
+        self.begin_staged_restore_with(request, |_| Ok(())).await
+    }
+
+    /// Applies a cancellation-safe `CurrentRoot` restore inside a blocking task owning `ActiveRestoreGuard`
+    /// so dropping the awaiting future never releases the root lock mid-write or skips rollback.
+    async fn begin_staged_restore_with<F>(
+        &self,
+        request: &RestoreCheckpointRequest,
         post_apply: F,
-    ) -> Result<RestoreCheckpointResult, RuntimeError>
+    ) -> Result<StagedCurrentRootRestore, RuntimeError>
     where
         F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
     {
         self.inner.runtime.ensure_not_shutting_down().await?;
         let selected_normalized = normalize_selected_paths(&request.selected_paths)?;
-
         let thread = self.inner.runtime.thread_record(request.thread_id).await?;
         let execution_root = thread.execution_root().to_path_buf();
         if !execution_root.is_dir() {
@@ -153,7 +160,7 @@ impl CheckpointService {
         }
         let exec_str = execution_root.to_string_lossy().into_owned();
         let tx_id = Uuid::new_v4();
-        let _active_guard = self.acquire_restore_guards(
+        let active_guard = self.acquire_restore_guards(
             &execution_root,
             ActiveRestoreEntry {
                 tx_id,
@@ -164,15 +171,105 @@ impl CheckpointService {
                 selected_file_count: selected_normalized.len() as u32,
             },
         )?;
-
-        self.execute_restore_under_guard(
-            tx_id,
-            &request,
+        let guards = self
+            .inner
+            .runtime
+            .inspect_thread_checkpoint_guards(request.thread_id)
+            .await?;
+        if guards.has_active_turn || guards.has_pending_interaction {
+            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
+        }
+        let plan = self
+            .build_restore_plan(request.thread_id, request.turn_id, request.scope)
+            .await?;
+        let ops = validate_and_build_ops(
+            &plan,
             &selected_normalized,
-            &execution_root,
-            post_apply,
-        )
+            request.allow_overwrite_conflicts,
+            false,
+        )?;
+        let pre_restore_ref = pre_restore_ref_name(request.thread_id, tx_id);
+        let state = StagedRestoreInput {
+            tx_id,
+            request: request.clone(),
+            execution_root,
+            plan,
+            ops,
+            pre_restore_ref,
+            active_guard,
+        };
+        let inner = Arc::clone(&self.inner);
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            apply_staged_restore_blocking(state, inner, handle, post_apply)
+        })
         .await
+        .map_err(|err| {
+            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(format!(
+                "checkpoint restore apply failed: {err}"
+            )))
+        })?
+    }
+
+    /// Commits a staged `CurrentRoot` restore's checkpoint statuses and deletes `pre-restore`
+    /// inside a shielded task so caller cancellation cannot split SQLite status from disk state.
+    pub(crate) async fn commit_staged_restore(
+        &self,
+        staged: StagedCurrentRootRestore,
+    ) -> Result<RestoreCheckpointResult, RuntimeError> {
+        let inner = Arc::clone(&self.inner);
+        tokio::spawn(commit_staged_restore_task(inner, staged))
+            .await
+            .map_err(|err| {
+                RuntimeError::Checkpoint(CheckpointError::RestoreFailed(format!(
+                    "checkpoint restore commit task failed: {err}"
+                )))
+            })?
+    }
+
+    /// Rolls back a staged `CurrentRoot` restore inside a shielded task so caller cancellation
+    /// mid-rollback cannot trigger a duplicate `Drop` rollback.
+    pub(crate) async fn rollback_staged_restore(
+        &self,
+        mut staged: StagedCurrentRootRestore,
+        cause: RuntimeError,
+    ) -> RuntimeError {
+        let inner = Arc::clone(&self.inner);
+        let handle = tokio::spawn(async move {
+            let s = staged.disarm().expect("staged restore already consumed");
+            let err = rollback_failed_restore_inner(
+                &inner,
+                &s.plan.repo_root,
+                &s.execution_root,
+                &s.pre_snap.commit_oid,
+                &s.pre_snap.ref_name,
+                &s.ops.all_concrete_paths,
+                s.tx_id,
+                cause,
+            )
+            .await
+            .unwrap_err();
+            drop(s.active_guard);
+            err
+        });
+        handle.await.unwrap_or_else(|join_err| {
+            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(format!(
+                "checkpoint restore rollback task failed: {join_err}"
+            )))
+        })
+    }
+
+    /// Core transactional restore entry accepting a post-apply step before post-write verification.
+    pub(super) async fn restore_checkpoint_with<F>(
+        &self,
+        request: RestoreCheckpointRequest,
+        post_apply: F,
+    ) -> Result<RestoreCheckpointResult, RuntimeError>
+    where
+        F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
+    {
+        let staged = self.begin_staged_restore_with(&request, post_apply).await?;
+        self.commit_staged_restore(staged).await
     }
 
     /// Acquires `WorktreeRemovalGate` transiently and registers the short per-execution-root
@@ -186,96 +283,6 @@ impl CheckpointService {
         let active_guard = self.inner.active_restores.try_begin(entry)?;
         drop(removal_guard);
         Ok(active_guard)
-    }
-
-    /// Runs TOCTOU verification, `pre-restore` capture, file writes, verification, and commit/rollback
-    /// while holding the execution root's atomic restore lock.
-    async fn execute_restore_under_guard<F>(
-        &self,
-        tx_id: Uuid,
-        request: &RestoreCheckpointRequest,
-        selected_normalized: &[String],
-        execution_root: &Path,
-        post_apply: F,
-    ) -> Result<RestoreCheckpointResult, RuntimeError>
-    where
-        F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
-    {
-        let guards = self
-            .inner
-            .runtime
-            .inspect_thread_checkpoint_guards(request.thread_id)
-            .await?;
-        if guards.has_active_turn || guards.has_pending_interaction {
-            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
-        }
-
-        let plan = self
-            .build_restore_plan(request.thread_id, request.turn_id, request.scope)
-            .await?;
-        let ops = validate_and_build_ops(
-            &plan,
-            selected_normalized,
-            request.allow_overwrite_conflicts,
-        )?;
-
-        let pre_restore_ref = pre_restore_ref_name(request.thread_id, tx_id);
-        let pre_snap = self
-            .capture_pre_restore_snapshot(execution_root, &pre_restore_ref)
-            .await?;
-
-        let apply_result = self
-            .apply_and_verify_ops(&plan.repo_root, execution_root, &ops, post_apply)
-            .await;
-
-        match apply_result {
-            Ok(()) => {
-                self.commit_successful_restore(
-                    tx_id,
-                    request,
-                    execution_root,
-                    &plan,
-                    &ops,
-                    &pre_snap,
-                )
-                .await
-            }
-            Err(apply_err) => {
-                self.rollback_failed_restore(
-                    &plan.repo_root,
-                    execution_root,
-                    &pre_snap.commit_oid,
-                    &pre_restore_ref,
-                    &ops.all_concrete_paths,
-                    apply_err,
-                )
-                .await
-            }
-        }
-    }
-
-    /// Captures the hidden `pre-restore` safety snapshot prior to mutating any worktree files.
-    async fn capture_pre_restore_snapshot(
-        &self,
-        execution_root: &Path,
-        pre_restore_ref: &str,
-    ) -> Result<CapturedSnapshot, RuntimeError> {
-        let request = CaptureSnapshotRequest {
-            cwd: execution_root.to_path_buf(),
-            checkpoint_ref: pre_restore_ref.to_string(),
-            timeout: self.inner.policy.git_op_timeout,
-            cancel: None,
-        };
-        let cli = Arc::clone(&self.inner.cli);
-        let outcome = self
-            .run_blocking("checkpoint pre-restore capture failed", move || {
-                capture_checkpoint_snapshot(&cli, &request)
-            })
-            .await?;
-        match outcome {
-            CaptureOutcome::Captured(snap) => Ok(snap),
-            CaptureOutcome::NonGit => Err(RuntimeError::Checkpoint(CheckpointError::Unavailable)),
-        }
     }
 
     /// Applies worktree-only `git restore`, safe deletions, `post_apply` step, and post-write verification.
@@ -297,156 +304,17 @@ impl CheckpointService {
         let timeout = self.inner.policy.git_op_timeout;
 
         self.run_blocking("checkpoint restore apply failed", move || {
-            // Delete paths created after the checkpoint BEFORE restoring so file<->directory swaps never collide.
-            for rel_path in &delete_paths {
-                safe_delete_worktree_file(&repo, &exec, rel_path)?;
-            }
-            for (before_commit, entries) in &restore_groups {
-                let paths: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
-                run_git_restore_worktree(&cli, &repo, before_commit, &paths, timeout)?;
-            }
-            post_apply(&repo)?;
-            verify_restored_worktree(&cli, &repo, &restore_groups, &delete_paths, timeout)
+            execute_apply_and_verify(
+                &cli,
+                &repo,
+                &exec,
+                &restore_groups,
+                &delete_paths,
+                timeout,
+                post_apply,
+            )
         })
         .await
-    }
-
-    /// Persists checkpoint statuses in one atomic transaction, rolls back disk on DB failure, and removes `pre-restore`.
-    async fn commit_successful_restore(
-        &self,
-        tx_id: Uuid,
-        request: &RestoreCheckpointRequest,
-        execution_root: &Path,
-        plan: &ComputedRestorePlan,
-        ops: &ConcreteRestoreOps,
-        pre_snap: &CapturedSnapshot,
-    ) -> Result<RestoreCheckpointResult, RuntimeError> {
-        let now_ms = now_epoch_millis();
-        let selected_set: HashSet<&str> = ops
-            .applied_logical_paths
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let mut updates = Vec::new();
-        for cp in &plan.included_checkpoints {
-            let fallback_paths: Vec<String>;
-            let turn_paths: &[String] = match plan.turn_file_paths.get(&cp.turn_id) {
-                Some(paths) => paths.as_slice(),
-                None => {
-                    fallback_paths = cp
-                        .files
-                        .iter()
-                        .map(|f| normalize_rel_path(&f.path))
-                        .collect();
-                    fallback_paths.as_slice()
-                }
-            };
-            if !turn_paths.iter().any(|p| {
-                selected_set.contains(p.as_str())
-                    || ops.already_at_baseline_paths.contains(p.as_str())
-            }) {
-                continue;
-            }
-            // Count both newly applied paths and paths already matching baseline as covered so
-            // unchanged entries never downgrade a completely restored turn to `PartiallyRestored`.
-            let all_covered = !turn_paths.is_empty()
-                && turn_paths.iter().all(|p| {
-                    selected_set.contains(p.as_str())
-                        || ops.already_at_baseline_paths.contains(p.as_str())
-                });
-            let next_status = if all_covered {
-                CheckpointStatus::Restored
-            } else {
-                CheckpointStatus::PartiallyRestored
-            };
-            updates.push((cp.turn_id, next_status));
-        }
-
-        if let Err(err) = self
-            .inner
-            .runtime
-            .update_turn_checkpoints_status_and_broadcast(
-                request.thread_id,
-                &updates,
-                Some(now_ms),
-                now_ms,
-            )
-            .await
-        {
-            log::warn!(
-                target: "pamu::checkpoints",
-                "failed to persist restored checkpoint statuses for thread {}: {err}",
-                request.thread_id
-            );
-            return self
-                .rollback_failed_restore(
-                    &plan.repo_root,
-                    execution_root,
-                    &pre_snap.commit_oid,
-                    &pre_snap.ref_name,
-                    &ops.all_concrete_paths,
-                    err,
-                )
-                .await;
-        }
-
-        let repo_str = plan.repo_root.to_string_lossy();
-        self.cleanup_orphan_checkpoint_refs(
-            &repo_str,
-            vec![pre_snap.ref_name.clone()],
-            "pre-restore ref cleanup",
-        )
-        .await;
-
-        let overall_status = if ops.skipped_logical_paths.is_empty() {
-            CheckpointStatus::Restored
-        } else {
-            CheckpointStatus::PartiallyRestored
-        };
-        Ok(RestoreCheckpointResult {
-            tx_id,
-            thread_id: request.thread_id,
-            turn_id: request.turn_id,
-            scope: request.scope,
-            status: overall_status,
-            restored_paths: ops.applied_logical_paths.clone(),
-            skipped_paths: ops.skipped_logical_paths.clone(),
-            restored_at: now_ms,
-        })
-    }
-
-    /// Reverses a failed mid-way restore using the in-process `pre-restore` snapshot and cleans its ref.
-    async fn rollback_failed_restore(
-        &self,
-        repo_root: &Path,
-        execution_root: &Path,
-        pre_restore_commit: &str,
-        pre_restore_ref: &str,
-        concrete_paths: &[String],
-        apply_err: RuntimeError,
-    ) -> Result<RestoreCheckpointResult, RuntimeError> {
-        let cli = Arc::clone(&self.inner.cli);
-        let repo = repo_root.to_path_buf();
-        let exec = execution_root.to_path_buf();
-        let pre_commit = pre_restore_commit.to_string();
-        let pre_ref = pre_restore_ref.to_string();
-        let paths = concrete_paths.to_vec();
-        let timeout = self.inner.policy.git_op_timeout;
-
-        let rollback_res = self
-            .run_blocking("checkpoint automatic pre-restore rollback", move || {
-                rollback_paths_to_commit(&cli, &repo, &exec, &pre_commit, &paths, timeout)?;
-                let _ = delete_checkpoint_refs(&cli, &repo, &[pre_ref]);
-                Ok(())
-            })
-            .await;
-
-        match rollback_res {
-            Ok(()) => Err(apply_err),
-            Err(rb_err) => Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
-                format!("restore failed and automatic rollback failed: {rb_err}"),
-            ))),
-        }
     }
 }
 
@@ -466,11 +334,77 @@ fn normalize_selected_paths(raw_paths: &[String]) -> Result<Vec<String>, Runtime
     Ok(out)
 }
 
-/// Enforces TOCTOU conflict rules and splits selected preview entries into restore vs safe-delete operations.
+struct StagedRestoreInput {
+    tx_id: Uuid,
+    request: RestoreCheckpointRequest,
+    execution_root: PathBuf,
+    plan: ComputedRestorePlan,
+    ops: ConcreteRestoreOps,
+    pre_restore_ref: String,
+    active_guard: ActiveRestoreGuard,
+}
+
+struct StagedRestoreState {
+    tx_id: Uuid,
+    request: RestoreCheckpointRequest,
+    execution_root: PathBuf,
+    plan: ComputedRestorePlan,
+    ops: ConcreteRestoreOps,
+    pre_snap: CapturedSnapshot,
+    active_guard: ActiveRestoreGuard,
+}
+
+/// In-flight `CurrentRoot` checkpoint restore holding its active root lock and `pre-restore` snapshot.
+/// Dispatches an automatic rollback if dropped uncommitted (e.g., on task cancellation).
+pub(crate) struct StagedCurrentRootRestore {
+    state: Option<StagedRestoreState>,
+    inner: Option<Arc<super::service::CheckpointServiceInner>>,
+    tokio_handle: Option<tokio::runtime::Handle>,
+}
+
+impl StagedCurrentRootRestore {
+    /// Transfers ownership of staged state and disarms automatic `Drop` rollback.
+    fn disarm(&mut self) -> Option<StagedRestoreState> {
+        self.inner = None;
+        self.tokio_handle = None;
+        self.state.take()
+    }
+}
+
+impl Drop for StagedCurrentRootRestore {
+    fn drop(&mut self) {
+        let (Some(inner), Some(handle), Some(s)) = (
+            self.inner.take(),
+            self.tokio_handle.take(),
+            self.state.take(),
+        ) else {
+            return;
+        };
+        let timeout = inner.policy.git_op_timeout;
+        let cli = Arc::clone(&inner.cli);
+        handle.spawn_blocking(move || {
+            let _keep_lock = s.active_guard;
+            let _ = rollback_and_cleanup_pre_restore(
+                &cli,
+                &s.plan.repo_root,
+                &s.execution_root,
+                &s.pre_snap.commit_oid,
+                &s.pre_snap.ref_name,
+                &s.ops.all_concrete_paths,
+                timeout,
+                s.tx_id,
+            );
+        });
+    }
+}
+
+/// Enforces TOCTOU conflict rules (skipped for freshly created worktrees) and splits selected
+/// preview entries into restore vs safe-delete operations.
 fn validate_and_build_ops(
     plan: &ComputedRestorePlan,
     selected_paths: &[String],
     allow_overwrite_conflicts: bool,
+    for_new_worktree: bool,
 ) -> Result<ConcreteRestoreOps, RuntimeError> {
     let restorable = matches!(
         plan.target_status,
@@ -496,8 +430,12 @@ fn validate_and_build_ops(
             CheckpointRestoreFileClassification::Unavailable => {
                 return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
             }
-            CheckpointRestoreFileClassification::AlreadyAtBaseline => continue,
-            CheckpointRestoreFileClassification::ExternalModified if !allow_overwrite_conflicts => {
+            CheckpointRestoreFileClassification::AlreadyAtBaseline if !for_new_worktree => {
+                continue;
+            }
+            CheckpointRestoreFileClassification::ExternalModified
+                if !for_new_worktree && !allow_overwrite_conflicts =>
+            {
                 return Err(RuntimeError::Checkpoint(
                     CheckpointError::ConflictConfirmationRequired,
                 ));
@@ -511,12 +449,15 @@ fn validate_and_build_ops(
         return Err(RuntimeError::Checkpoint(CheckpointError::SelectionEmpty));
     }
 
-    let already_at_baseline_paths: HashSet<String> = plan
-        .entries
-        .iter()
-        .filter(|e| e.classification == CheckpointRestoreFileClassification::AlreadyAtBaseline)
-        .map(|e| e.path.clone())
-        .collect();
+    let already_at_baseline_paths: HashSet<String> = if for_new_worktree {
+        HashSet::new()
+    } else {
+        plan.entries
+            .iter()
+            .filter(|e| e.classification == CheckpointRestoreFileClassification::AlreadyAtBaseline)
+            .map(|e| e.path.clone())
+            .collect()
+    };
     let applied_logical_paths: Vec<String> =
         selected_entries.iter().map(|e| e.path.clone()).collect();
     let skipped_logical_paths: Vec<String> = plan
@@ -542,77 +483,299 @@ fn validate_and_build_ops(
     })
 }
 
-/// Groups concrete restore and delete operations from validated preview entries by source commit.
-#[expect(
-    clippy::type_complexity,
-    reason = "internal tuple mirrors ConcreteRestoreOps fields cleanly"
-)]
-fn group_restore_operations(
-    selected_entries: &[&PlannedRestoreEntry],
-) -> (
-    Vec<String>,
-    Vec<(String, Vec<(String, TreeEntry)>)>,
-    Vec<String>,
-) {
-    let mut commit_order: Vec<String> = Vec::new();
-    let mut restore_map: HashMap<String, Vec<(String, TreeEntry)>> = HashMap::new();
-    let mut delete_paths: Vec<String> = Vec::new();
-    let mut concrete_seen = HashSet::new();
-    let mut all_concrete_paths = Vec::new();
+/// Commits staged checkpoint statuses in SQLite, disarms `Drop` rollback immediately on success
+/// (before ref cleanup), and keeps `active_guard` alive until `pre-restore` ref cleanup completes.
+async fn commit_staged_restore_task(
+    inner: Arc<super::service::CheckpointServiceInner>,
+    mut staged: StagedCurrentRootRestore,
+) -> Result<RestoreCheckpointResult, RuntimeError> {
+    let now_ms = now_epoch_millis();
+    let updates = {
+        let s = staged
+            .state
+            .as_ref()
+            .expect("staged restore already consumed");
+        build_restore_status_updates(&s.plan, &s.ops)
+    };
+    let (tx_id, thread_id) = {
+        let s = staged
+            .state
+            .as_ref()
+            .expect("staged restore already consumed");
+        (s.tx_id, s.request.thread_id)
+    };
 
-    for entry in selected_entries {
-        if concrete_seen.insert(entry.path.clone()) {
-            all_concrete_paths.push(entry.path.clone());
-            if let Some(ref tree_entry) = entry.before_entry {
-                push_restore_entry(
-                    &mut commit_order,
-                    &mut restore_map,
-                    &entry.target_before_commit,
-                    entry.path.clone(),
-                    tree_entry.clone(),
-                );
-            } else {
-                delete_paths.push(entry.path.clone());
+    if let Err(err) = inner
+        .runtime
+        .update_turn_checkpoints_status_and_broadcast(thread_id, &updates, Some(now_ms), now_ms)
+        .await
+    {
+        log::warn!(
+            target: "pamu::checkpoints",
+            "failed to persist restored checkpoint statuses for thread {thread_id}: {err}",
+        );
+        let s = staged.disarm().expect("staged restore already consumed");
+        let res = rollback_failed_restore_inner(
+            &inner,
+            &s.plan.repo_root,
+            &s.execution_root,
+            &s.pre_snap.commit_oid,
+            &s.pre_snap.ref_name,
+            &s.ops.all_concrete_paths,
+            tx_id,
+            err,
+        )
+        .await;
+        drop(s.active_guard);
+        return res;
+    }
+
+    // Disarm immediately after SQLite commit so Drop rollback can never fire during ref cleanup.
+    let s = staged.disarm().expect("staged restore already consumed");
+    let cli = Arc::clone(&inner.cli);
+    let repo = s.plan.repo_root.clone();
+    let pre_ref = s.pre_snap.ref_name.clone();
+    if let Err(err) = tokio::task::spawn_blocking(move || {
+        delete_checkpoint_refs(&cli, &repo, std::slice::from_ref(&pre_ref))
+    })
+    .await
+    .map_err(|join_err| join_err.to_string())
+    .and_then(|res| res.map_err(|e| e.to_string()))
+    {
+        log::warn!(target: "pamu::checkpoints", "pre-restore ref cleanup failed: {err}");
+    }
+    drop(s.active_guard);
+
+    let overall_status = if s.ops.skipped_logical_paths.is_empty() {
+        CheckpointStatus::Restored
+    } else {
+        CheckpointStatus::PartiallyRestored
+    };
+    Ok(RestoreCheckpointResult {
+        tx_id: s.tx_id,
+        thread_id: s.request.thread_id,
+        turn_id: s.request.turn_id,
+        scope: s.request.scope,
+        status: overall_status,
+        restored_paths: s.ops.applied_logical_paths,
+        skipped_paths: s.ops.skipped_logical_paths,
+        restored_at: now_ms,
+    })
+}
+
+/// Computes per-turn `Restored` vs `PartiallyRestored` checkpoint status transitions.
+fn build_restore_status_updates(
+    plan: &ComputedRestorePlan,
+    ops: &ConcreteRestoreOps,
+) -> Vec<(Uuid, CheckpointStatus)> {
+    let selected_set: HashSet<&str> = ops
+        .applied_logical_paths
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut updates = Vec::new();
+    for cp in &plan.included_checkpoints {
+        let fallback_paths: Vec<String>;
+        let turn_paths: &[String] = match plan.turn_file_paths.get(&cp.turn_id) {
+            Some(paths) => paths.as_slice(),
+            None => {
+                fallback_paths = cp
+                    .files
+                    .iter()
+                    .map(|f| normalize_rel_path(&f.path))
+                    .collect();
+                fallback_paths.as_slice()
             }
+        };
+        if !turn_paths.iter().any(|p| {
+            selected_set.contains(p.as_str()) || ops.already_at_baseline_paths.contains(p.as_str())
+        }) {
+            continue;
         }
-        if let Some(ref old_p) = entry.old_path
-            && concrete_seen.insert(old_p.clone())
-        {
-            all_concrete_paths.push(old_p.clone());
-            if let Some(ref old_entry) = entry.old_path_before_entry {
-                let old_commit = entry
-                    .old_path_before_commit
-                    .as_deref()
-                    .unwrap_or(&entry.target_before_commit);
-                push_restore_entry(
-                    &mut commit_order,
-                    &mut restore_map,
-                    old_commit,
-                    old_p.clone(),
-                    old_entry.clone(),
-                );
+        // Count both newly applied paths and paths already matching baseline as covered so
+        // unchanged entries never downgrade a completely restored turn to `PartiallyRestored`.
+        let all_covered = !turn_paths.is_empty()
+            && turn_paths.iter().all(|p| {
+                selected_set.contains(p.as_str())
+                    || ops.already_at_baseline_paths.contains(p.as_str())
+            });
+        let next_status = if all_covered {
+            CheckpointStatus::Restored
+        } else {
+            CheckpointStatus::PartiallyRestored
+        };
+        updates.push((cp.turn_id, next_status));
+    }
+    updates
+}
+
+/// Rolls back modified paths to `pre_restore_commit`, removing `pre_restore_ref` only on success
+/// so a failed rollback always keeps the safety snapshot pinned for manual recovery.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single-source blocking rollback helper shared across drop, async rollback, and apply failure paths"
+)]
+pub(super) fn rollback_and_cleanup_pre_restore(
+    cli: &crate::git::cli::GitCli,
+    repo_root: &Path,
+    execution_root: &Path,
+    pre_restore_commit: &str,
+    pre_restore_ref: &str,
+    concrete_paths: &[String],
+    timeout: std::time::Duration,
+    tx_id: Uuid,
+) -> Result<(), RuntimeError> {
+    match rollback_paths_to_commit(
+        cli,
+        repo_root,
+        execution_root,
+        pre_restore_commit,
+        concrete_paths,
+        timeout,
+    ) {
+        Ok(()) => {
+            let _ = delete_checkpoint_refs(cli, repo_root, &[pre_restore_ref.to_string()]);
+            Ok(())
+        }
+        Err(err) => {
+            log::warn!(
+                target: "pamu::checkpoints",
+                "rollback failed for restore {tx_id}; retaining safety ref {pre_restore_ref}: {err}"
+            );
+            Err(err)
+        }
+    }
+}
+
+/// Reverses a failed restore using the `pre-restore` snapshot and removes its hidden ref on success.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "passes transaction context and error cause directly into the shielded rollback task"
+)]
+async fn rollback_failed_restore_inner(
+    inner: &Arc<super::service::CheckpointServiceInner>,
+    repo_root: &Path,
+    execution_root: &Path,
+    pre_restore_commit: &str,
+    pre_restore_ref: &str,
+    concrete_paths: &[String],
+    tx_id: Uuid,
+    apply_err: RuntimeError,
+) -> Result<RestoreCheckpointResult, RuntimeError> {
+    let cli = Arc::clone(&inner.cli);
+    let repo = repo_root.to_path_buf();
+    let exec = execution_root.to_path_buf();
+    let pre_commit = pre_restore_commit.to_string();
+    let pre_ref = pre_restore_ref.to_string();
+    let paths = concrete_paths.to_vec();
+    let timeout = inner.policy.git_op_timeout;
+
+    let rollback_res = tokio::task::spawn_blocking(move || {
+        rollback_and_cleanup_pre_restore(
+            &cli,
+            &repo,
+            &exec,
+            &pre_commit,
+            &pre_ref,
+            &paths,
+            timeout,
+            tx_id,
+        )
+    })
+    .await
+    .map_err(|err| {
+        RuntimeError::Checkpoint(CheckpointError::RestoreFailed(format!(
+            "checkpoint automatic pre-restore rollback failed: {err}"
+        )))
+    })
+    .and_then(|res| res);
+
+    match rollback_res {
+        Ok(()) => Err(apply_err),
+        Err(rb_err) => Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+            format!("restore failed and automatic rollback failed: {rb_err}"),
+        ))),
+    }
+}
+
+/// Captures the `pre-restore` snapshot and applies staged restore operations on a single blocking
+/// thread while owning `ActiveRestoreGuard`, so cancelling the awaiting future cannot leak an
+/// orphaned `pre-restore` ref or release the root lock before rollback completes.
+fn apply_staged_restore_blocking<F>(
+    input: StagedRestoreInput,
+    inner: Arc<super::service::CheckpointServiceInner>,
+    tokio_handle: tokio::runtime::Handle,
+    post_apply: F,
+) -> Result<StagedCurrentRootRestore, RuntimeError>
+where
+    F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
+{
+    let cli = Arc::clone(&inner.cli);
+    let timeout = inner.policy.git_op_timeout;
+    let capture_req = CaptureSnapshotRequest {
+        cwd: input.execution_root.clone(),
+        checkpoint_ref: input.pre_restore_ref.clone(),
+        timeout,
+        cancel: None,
+    };
+    let capture_res = capture_checkpoint_snapshot(&cli, &capture_req);
+    let pre_snap = match capture_res {
+        Ok(CaptureOutcome::Captured(snap)) => snap,
+        other => {
+            // Best-effort cleanup in case Git updated the ref before returning an error.
+            let _ = delete_checkpoint_refs(
+                &cli,
+                &input.plan.repo_root,
+                std::slice::from_ref(&input.pre_restore_ref),
+            );
+            drop(input.active_guard);
+            return Err(match other {
+                Err(err) => err,
+                _ => RuntimeError::Checkpoint(CheckpointError::Unavailable),
+            });
+        }
+    };
+    let state = StagedRestoreState {
+        tx_id: input.tx_id,
+        request: input.request,
+        execution_root: input.execution_root,
+        plan: input.plan,
+        ops: input.ops,
+        pre_snap,
+        active_guard: input.active_guard,
+    };
+    match execute_apply_and_verify(
+        &cli,
+        &state.plan.repo_root,
+        &state.execution_root,
+        &state.ops.restore_by_commit,
+        &state.ops.delete_paths,
+        timeout,
+        post_apply,
+    ) {
+        Ok(()) => Ok(StagedCurrentRootRestore {
+            state: Some(state),
+            inner: Some(inner),
+            tokio_handle: Some(tokio_handle),
+        }),
+        Err(apply_err) => {
+            let rb_res = rollback_and_cleanup_pre_restore(
+                &cli,
+                &state.plan.repo_root,
+                &state.execution_root,
+                &state.pre_snap.commit_oid,
+                &state.pre_snap.ref_name,
+                &state.ops.all_concrete_paths,
+                timeout,
+                state.tx_id,
+            );
+            drop(state);
+            match rb_res {
+                Ok(()) => Err(apply_err),
+                Err(rb_err) => Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                    format!("restore failed and automatic rollback failed: {rb_err}"),
+                ))),
             }
         }
     }
-
-    let restore_by_commit = commit_order
-        .into_iter()
-        .filter_map(|commit| restore_map.remove(&commit).map(|items| (commit, items)))
-        .collect();
-    (all_concrete_paths, restore_by_commit, delete_paths)
-}
-
-/// Appends one `(path, TreeEntry)` restore item grouped by its source commit while preserving order.
-fn push_restore_entry(
-    order: &mut Vec<String>,
-    map: &mut HashMap<String, Vec<(String, TreeEntry)>>,
-    commit: &str,
-    path: String,
-    entry: TreeEntry,
-) {
-    let bucket = map.entry(commit.to_string()).or_insert_with(|| {
-        order.push(commit.to_string());
-        Vec::new()
-    });
-    bucket.push((path, entry));
 }

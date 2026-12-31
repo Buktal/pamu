@@ -97,7 +97,7 @@ export function OnboardingView() {
         guidance: guidance.guidance,
         providerName: selectedName,
         hostActionsAvailable,
-        onExitRecheck: () => void recheckInstance(selectedEntry.instance.id),
+        onExitRecheck: () => recheckInstance(selectedEntry.instance.id),
       })
     : null;
   const loginSetupRequest = selectedEntry
@@ -105,7 +105,7 @@ export function OnboardingView() {
         active: selectedEntry,
         providerName: selectedName,
         hostActionsAvailable,
-        onExitRecheck: () => void recheckInstance(selectedEntry.instance.id),
+        onExitRecheck: () => recheckInstance(selectedEntry.instance.id),
       })
     : null;
 

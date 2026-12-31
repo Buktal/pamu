@@ -61,34 +61,41 @@ export function buildBrowserTabId(slotKey: string): string {
   return `browser:${slotKey}`;
 }
 
-// Evicts the least-recently-accessed non-active tab until `tabs.length < maxTabs`.
+// Evicts the least-recently-accessed evictable tab until `tabs.length < maxTabs`, returning `null` if none can be evicted.
 function evictLruTab<T extends { tabId: string; lastAccessedAt: number }>(
   tabs: T[],
   activeTabId: string,
   maxTabs: number,
-): T[] {
+  canEvict?: (tab: T) => boolean,
+): T[] | null {
   const evicted: T[] = [];
   while (tabs.length >= maxTabs) {
-    let victimIndex = -1;
-    let oldestAccess = Number.POSITIVE_INFINITY;
+    let nonActiveVictim = -1;
+    let oldestNonActive = Number.POSITIVE_INFINITY;
+    let activeVictim = -1;
+    let oldestActive = Number.POSITIVE_INFINITY;
     for (let idx = 0; idx < tabs.length; idx += 1) {
       const candidate = tabs[idx];
-      if (!candidate) continue;
-      if (
-        candidate.tabId !== activeTabId &&
-        candidate.lastAccessedAt < oldestAccess
-      ) {
-        oldestAccess = candidate.lastAccessedAt;
-        victimIndex = idx;
+      if (!candidate || (canEvict && !canEvict(candidate))) continue;
+      if (candidate.tabId !== activeTabId) {
+        if (candidate.lastAccessedAt < oldestNonActive) {
+          oldestNonActive = candidate.lastAccessedAt;
+          nonActiveVictim = idx;
+        }
+      } else if (candidate.lastAccessedAt < oldestActive) {
+        oldestActive = candidate.lastAccessedAt;
+        activeVictim = idx;
       }
     }
-    const removed = tabs.splice(victimIndex === -1 ? 0 : victimIndex, 1);
+    const victimIndex = nonActiveVictim !== -1 ? nonActiveVictim : activeVictim;
+    if (victimIndex === -1) return null;
+    const removed = tabs.splice(victimIndex, 1);
     evicted.push(...removed);
   }
   return evicted;
 }
 
-// Appends a tab into a bounded LRU slice while preferring non-active eviction victims.
+// Appends a tab into a bounded LRU slice while preferring non-active evictable victims.
 export function pushBoundedLruTab<
   T extends { tabId: string; lastAccessedAt: number },
 >(
@@ -97,12 +104,20 @@ export function pushBoundedLruTab<
   maxTabs: number,
   entry: T,
   onEvicted?: (evicted: T[]) => void,
-): { nextTabs: T[]; evictedIds: string[] } {
+  canEvict?: (tab: T) => boolean,
+): { accepted: boolean; nextTabs: T[]; evictedIds: string[] } {
   const nextTabs = [...tabs];
-  const evicted = evictLruTab(nextTabs, activeSidePaneTabId, maxTabs);
+  const evicted = evictLruTab(nextTabs, activeSidePaneTabId, maxTabs, canEvict);
+  if (evicted === null) {
+    return { accepted: false, nextTabs: [...tabs], evictedIds: [] };
+  }
   if (evicted.length > 0) onEvicted?.(evicted);
   nextTabs.push(entry);
-  return { nextTabs, evictedIds: evicted.map((tab) => tab.tabId) };
+  return {
+    accepted: true,
+    nextTabs,
+    evictedIds: evicted.map((tab) => tab.tabId),
+  };
 }
 
 // Removes one tab from a dynamic collection, updates tab order, records recent close, and picks neighbor.
@@ -116,10 +131,11 @@ export function closeOrderedDynamicTab<T extends { tabId: string }>(
     | "sideChatTabs"
     | "browserTabs",
   tabId: string,
+  recordClosed = true,
 ): Partial<LayoutStoreState> | LayoutStoreState {
   if (!tabs.some((tab) => tab.tabId === tabId)) return state;
   const removed = new Set([tabId]);
-  const snapshot = snapshotSidePaneTab(state, tabId);
+  const snapshot = recordClosed ? snapshotSidePaneTab(state, tabId) : null;
   const nextOrder = removeTabsFromOrder(state.sidePaneTabOrder, removed);
   return {
     [key]: tabs.filter((tab) => tab.tabId !== tabId),
@@ -369,62 +385,96 @@ export function closeSingleTabPatch(
   return state;
 }
 
+// Applies an open/focus update for one file preview tab with bounded LRU eviction.
+function openFileTabPatch(
+  state: LayoutStoreState,
+  input: OpenFileTabInput,
+  tabId: string,
+  title: string,
+  now: number,
+  accessSeq: number,
+): Partial<LayoutStoreState> | null {
+  const existing = state.fileTabs.find((tab) => tab.tabId === tabId);
+  if (existing) {
+    return {
+      sidePaneOpen: true,
+      fullViewSurface: "side-pane",
+      activeSidePaneTabId: tabId,
+      sidePaneTabOrder: ensureTabInOrder(state.sidePaneTabOrder, tabId),
+      fileTabs: state.fileTabs.map((tab) =>
+        tab.tabId === tabId
+          ? { ...tab, title, lastAccessedAt: accessSeq }
+          : tab,
+      ),
+    };
+  }
+  const result = pushBoundedLruTab(
+    state.fileTabs,
+    state.activeSidePaneTabId,
+    MAX_OPEN_FILE_TABS,
+    {
+      tabId,
+      rootKey: input.rootKey,
+      workspaceId: input.workspaceId,
+      worktreePath: input.worktreePath,
+      relativePath: input.relativePath,
+      title,
+      openedAt: now,
+      lastAccessedAt: accessSeq,
+    },
+    undefined,
+    (tab) => !state.protectedFileTabIds[tab.tabId],
+  );
+  if (!result.accepted) return null;
+  const orderAfterEvict = removeTabsFromOrder(
+    state.sidePaneTabOrder,
+    new Set(result.evictedIds),
+  );
+  return {
+    sidePaneOpen: true,
+    fullViewSurface: "side-pane",
+    activeSidePaneTabId: tabId,
+    fileTabs: result.nextTabs,
+    sidePaneTabOrder: ensureTabInOrder(orderAfterEvict, tabId),
+  };
+}
+
 // Builds top-level file and checkpoint diff tab actions for `useLayoutStore`.
 export function createFileAndDiffTabActions(set: LayoutSet) {
   return {
-    openFileTab: (input: OpenFileTabInput) => {
+    openFileTab: (input: OpenFileTabInput): string | null => {
       const tabId = buildFileSidePaneTabId(input.rootKey, input.relativePath);
       const accessSeq = nextDynamicTabAccessSeq();
       const now = Date.now();
       const title =
         input.title?.trim() || extractPathBasename(input.relativePath);
+      let openedTabId: string | null = tabId;
       set((state) => {
-        const existing = state.fileTabs.find((tab) => tab.tabId === tabId);
-        if (existing) {
-          return {
-            sidePaneOpen: true,
-            fullViewSurface: "side-pane",
-            activeSidePaneTabId: tabId,
-            sidePaneTabOrder: ensureTabInOrder(state.sidePaneTabOrder, tabId),
-            fileTabs: state.fileTabs.map((tab) =>
-              tab.tabId === tabId
-                ? { ...tab, title, lastAccessedAt: accessSeq }
-                : tab,
-            ),
-          };
+        const patch = openFileTabPatch(
+          state,
+          input,
+          tabId,
+          title,
+          now,
+          accessSeq,
+        );
+        if (!patch) {
+          openedTabId = null;
+          return state;
         }
-        const { nextTabs, evictedIds } = pushBoundedLruTab(
-          state.fileTabs,
-          state.activeSidePaneTabId,
-          MAX_OPEN_FILE_TABS,
-          {
-            tabId,
-            rootKey: input.rootKey,
-            workspaceId: input.workspaceId,
-            worktreePath: input.worktreePath,
-            relativePath: input.relativePath,
-            title,
-            openedAt: now,
-            lastAccessedAt: accessSeq,
-          },
-        );
-        const orderAfterEvict = removeTabsFromOrder(
-          state.sidePaneTabOrder,
-          new Set(evictedIds),
-        );
-        return {
-          sidePaneOpen: true,
-          fullViewSurface: "side-pane",
-          activeSidePaneTabId: tabId,
-          fileTabs: nextTabs,
-          sidePaneTabOrder: ensureTabInOrder(orderAfterEvict, tabId),
-        };
+        return patch;
       });
-      return tabId;
+      return openedTabId;
     },
-    closeFileTab: (tabId: string) =>
-      set((state) =>
-        closeOrderedDynamicTab(state, state.fileTabs, "fileTabs", tabId),
+    closeFileTab: (tabId: string, opts?: { recordClosed?: boolean }) =>
+      set((s) =>
+        closeOrderedDynamicTab(
+          s,
+          s.fileTabs,
+          "fileTabs",
+          tabId,
+          opts?.recordClosed ?? true,
+        ),
       ),
     openDiffTab: (input: OpenDiffTabInput) => {
       const tabId = buildDiffSidePaneTabId(

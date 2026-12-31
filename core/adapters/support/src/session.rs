@@ -45,12 +45,28 @@ pub async fn emit(
         .map_err(|_| format!("Pamu closed the {provider} session"))
 }
 
-/// Constructs an `InteractionOption` from string slices.
+/// Constructs an `InteractionOption` from string slices without an explicit semantic kind.
 pub fn option(id: &str, label: &str, description: Option<&str>) -> InteractionOption {
     InteractionOption {
         id: id.into(),
         label: label.into(),
         description: description.map(str::to_string),
+        kind: None,
+    }
+}
+
+/// Constructs an `InteractionOption` tagged with its typed `InteractionOptionKind`.
+pub fn option_with_kind(
+    id: &str,
+    label: &str,
+    description: Option<&str>,
+    kind: pamu_provider_api::InteractionOptionKind,
+) -> InteractionOption {
+    InteractionOption {
+        id: id.into(),
+        label: label.into(),
+        description: description.map(str::to_string),
+        kind: Some(kind),
     }
 }
 

@@ -9,6 +9,7 @@ import {
   type Workspace,
   type WorkspaceCommandRule,
 } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 
 export type CommandRuleEffectFilter = "all" | CommandRuleEffect;
 export type CommandRulePatternError = "empty" | "too_long" | "control_chars";
@@ -100,6 +101,16 @@ export function validateCommandRulePattern(
     }
   }
   return null;
+}
+
+// Formats a command-rule pattern validation error with the configured max-length interpolation.
+export function formatCommandRulePatternError(
+  error: CommandRulePatternError,
+  t: TFunction,
+): string {
+  return t(`settings.permissions.error.${error}`, {
+    max: MAX_COMMAND_RULE_PATTERN_CHARS,
+  });
 }
 
 // Flattens and filters persisted workspace command rules by scope, effect, and search query.

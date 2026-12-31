@@ -273,6 +273,7 @@ pub(in crate::runtime) struct ProviderTurnDispatch {
     pub provider: Arc<dyn ProviderAdapter>,
     pub input: TurnInput,
     pub workspace_trust: SessionMcpPolicy,
+    pub repo_root_key: String,
     pub db_pending_handoff: Option<PendingHandoff>,
 }
 

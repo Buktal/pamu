@@ -614,7 +614,8 @@ describe("checkpointRestoreDialogStore async controller", () => {
     expect(store.getState().open).toBe(true);
     expect(store.getState().request?.threadId).toBe("thread-b");
     expect(store.getState().submitting).toBe(false);
-    expect(store.getState().restoreInProgress).toBe(false);
+    // Owned lock stays held until thread A's in-flight disk restore actually settles.
+    expect(store.getState().restoreInProgress).toBe(true);
 
     resolveRestoreA({
       txId: "tx-stale",
@@ -628,8 +629,186 @@ describe("checkpointRestoreDialogStore async controller", () => {
     });
     const staleResult = await submitPromise;
     expect(staleResult).toBeNull();
+    expect(store.getState().restoreInProgress).toBe(false);
     expect(store.getState().open).toBe(true);
     expect(store.getState().request?.threadId).toBe("thread-b");
     expect(store.getState().submitError).toBeNull();
+  });
+
+  test("rejects stale in-flight inline diff after cache-hit or binary switch", async () => {
+    let resolveSlowDiff!: (res: CheckpointDiffResult) => void;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () =>
+          makePreview([
+            makeFile({ path: "src/slow.ts", classification: "safe" }),
+            makeFile({
+              path: "src/cached.ts",
+              classification: "safe",
+              isBinary: true,
+            }),
+          ]),
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: (req) => {
+          if (req.path === "src/slow.ts") {
+            return new Promise<CheckpointDiffResult>((resolve) => {
+              resolveSlowDiff = resolve;
+            });
+          }
+          throw new Error("unexpected diff fetch");
+        },
+      },
+    });
+    const store = createCheckpointRestoreDialogStore();
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+
+    const slowPromise = store.getState().toggleExpandedDiffPath("src/slow.ts");
+    await store.getState().toggleExpandedDiffPath("src/cached.ts");
+    expect(store.getState().inlineDiffLoading).toBe(false);
+    expect(store.getState().expandedDiffPath).toBe("src/cached.ts");
+
+    resolveSlowDiff({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      mode: "restore_preview",
+      path: "src/slow.ts",
+      diff: "stale diff",
+      truncated: false,
+      totalBytes: 10,
+    });
+    await slowPromise;
+    expect(store.getState().inlineDiffLoading).toBe(false);
+    expect(
+      store.getState().inlineDiffCache[
+        buildInlineDiffCacheKey("turn", "restore_preview", "src/slow.ts")
+      ],
+    ).toBeUndefined();
+  });
+
+  test("round10: clears expandedDiffPath when refreshed row becomes non-selectable and resets inline diff on scope mismatch", async () => {
+    let previewCall = 0;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async (req) => {
+          previewCall += 1;
+          if (previewCall === 1) {
+            return makePreview([
+              makeFile({ path: "src/app.ts", classification: "safe" }),
+            ]);
+          }
+          if (previewCall === 2) {
+            return makePreview([
+              makeFile({
+                path: "src/app.ts",
+                classification: "already_at_baseline",
+                defaultSelected: false,
+              }),
+            ]);
+          }
+          if (req.scope === "cumulative") {
+            throw new CommandFailure({
+              code: "checkpoint_restore_failed",
+              errorId: "ERR-SCOPE-1",
+              message: "scope load failed",
+            });
+          }
+          return makePreview([
+            makeFile({ path: "src/other.ts", classification: "safe" }),
+          ]);
+        },
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => ({
+          threadId: req.threadId,
+          turnId: req.turnId,
+          mode: req.mode,
+          path: req.path ?? "",
+          diff: "@@ -1 +1 @@\n-a\n+b\n",
+          truncated: false,
+          totalBytes: 18,
+        }),
+      },
+    });
+    const store = createCheckpointRestoreDialogStore();
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+    await store.getState().toggleExpandedDiffPath("src/app.ts");
+    expect(store.getState().expandedDiffPath).toBe("src/app.ts");
+
+    // Refresh reclassifies expanded file to already_at_baseline -> collapses cleanly.
+    await store.getState().loadPreview();
+    expect(store.getState().expandedDiffPath).toBeNull();
+
+    // Load a different file with turn scope, expand it, then fail loading cumulative scope.
+    await store.getState().loadPreview("turn");
+    await store.getState().toggleExpandedDiffPath("src/other.ts");
+    expect(store.getState().expandedDiffPath).toBe("src/other.ts");
+    await store.getState().loadPreview("cumulative");
+    expect(store.getState().preview).toBeNull();
+    expect(store.getState().expandedDiffPath).toBeNull();
+    expect(store.getState().inlineDiffCache).toEqual({});
+    expect(store.getState().inlineDiffOrder).toEqual([]);
+    expect(store.getState().inlineDiffError).toBeNull();
+  });
+
+  test("round12: evicts oldest inline diff entries once cumulative UTF-8 bytes exceed 16 MiB", async () => {
+    const chunk = "a".repeat(6 * 1024 * 1024);
+    const files = ["src/one.ts", "src/two.ts", "src/three.ts"].map((path) =>
+      makeFile({ path, classification: "safe" }),
+    );
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => makePreview(files),
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => ({
+          threadId: req.threadId,
+          turnId: req.turnId,
+          mode: req.mode,
+          path: req.path ?? null,
+          diff: chunk,
+          truncated: false,
+          totalBytes: chunk.length,
+        }),
+      },
+    });
+    const store = createCheckpointRestoreDialogStore();
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+
+    await store.getState().toggleExpandedDiffPath("src/one.ts");
+    await store.getState().toggleExpandedDiffPath("src/two.ts");
+    await store.getState().toggleExpandedDiffPath("src/three.ts");
+
+    const cache = store.getState().inlineDiffCache;
+    expect(
+      cache[buildInlineDiffCacheKey("turn", "restore_preview", "src/one.ts")],
+    ).toBeUndefined();
+    expect(
+      cache[buildInlineDiffCacheKey("turn", "restore_preview", "src/two.ts")],
+    ).toBeDefined();
+    expect(
+      cache[buildInlineDiffCacheKey("turn", "restore_preview", "src/three.ts")],
+    ).toBeDefined();
   });
 });

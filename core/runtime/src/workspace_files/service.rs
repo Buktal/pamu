@@ -272,6 +272,36 @@ impl WorkspaceFilesService {
         Ok(resolved.canonical_path)
     }
 
+    /// Resolves a strictly contained non-`.git`, non-symlink-escaping file inside `target`,
+    /// returning `(canonical_root, canonical_file, rel_inside_root)`.
+    pub async fn resolve_contained_file(
+        &self,
+        target: ExecutionRoot,
+        relative_path: String,
+    ) -> Result<(PathBuf, PathBuf, PathBuf), RuntimeError> {
+        let resolved_root = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved_root.execution_path;
+        tokio::task::spawn_blocking(move || {
+            let canonical_root = super::canonicalize_workspace_root(&execution_root)?;
+            let canonical_file =
+                super::resolve_contained_workspace_file(&canonical_root, &relative_path)
+                    .map_err(super::validate::issue_to_runtime_error)?;
+            let rel_inside_root = canonical_file
+                .strip_prefix(&canonical_root)
+                .map_err(|_| {
+                    RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidPath)
+                })?
+                .to_path_buf();
+            Ok((canonical_root, canonical_file, rel_inside_root))
+        })
+        .await
+        .map_err(|_| task_failed("workspace contained path resolution task failed"))?
+    }
+
     /// Updates the active non-recursive OS watch set for expanded directories of a validated `ExecutionRoot`.
     /// Passing `None` or an empty directory list releases all active watches immediately.
     pub async fn watch_execution_root_directories(

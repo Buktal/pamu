@@ -3,7 +3,11 @@
  * custom free-text answers, per-question masked sensitive input, draft retention, and verbatim option IDs.
  */
 
-import type { InteractionReply, InteractionRequest } from "@pamu/contracts";
+import type {
+  InteractionReply,
+  InteractionRequest,
+  Question,
+} from "@pamu/contracts";
 import { cva } from "class-variance-authority";
 import { cn } from "cn";
 import {
@@ -15,10 +19,11 @@ import {
   HelpCircle,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
+  AppCheckbox,
   AppInputGroup,
   AppInputGroupInput,
   AppTextarea,
@@ -27,6 +32,7 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { localizeElicitationOption } from "@/i18n";
 import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
@@ -60,7 +66,7 @@ const stepPillVariants = cva(
 );
 
 const questionOptionRowVariants = cva(
-  "flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+  "flex w-full cursor-pointer items-start gap-3 rounded-xl px-3 py-2 text-left text-base transition-colors has-focus-visible:ring-2 has-focus-visible:ring-ring has-data-disabled:pointer-events-none has-data-disabled:opacity-50",
   {
     variants: {
       selected: {
@@ -69,26 +75,6 @@ const questionOptionRowVariants = cva(
       },
     },
     defaultVariants: { selected: false },
-  },
-);
-
-const questionOptionIndicatorVariants = cva(
-  "mt-0.5 flex size-4 shrink-0 items-center justify-center border",
-  {
-    variants: {
-      multiple: {
-        true: "rounded-sm",
-        false: "rounded-full",
-      },
-      selected: {
-        true: "border-primary bg-primary text-primary-foreground",
-        false: "border-border bg-surface",
-      },
-    },
-    defaultVariants: {
-      multiple: false,
-      selected: false,
-    },
   },
 );
 
@@ -104,7 +90,7 @@ interface QuestionInteractionCardProps {
 
 type QuestionItem = QuestionRequest["questions"][number];
 
-// Renders selectable single- or multi-choice rows with keyboard ArrowUp/ArrowDown navigation and proper ARIA roles.
+// Renders selectable single- or multi-choice rows using CLI-owned RadioGroup and AppCheckbox primitives.
 function QuestionOptionsList({
   question,
   selectedOptionIds,
@@ -117,65 +103,7 @@ function QuestionOptionsList({
   onToggleOption: (optionId: string) => void;
 }) {
   const { t } = useTranslation();
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const handleOptionKeyDown = (
-    event: React.KeyboardEvent<HTMLButtonElement>,
-    currentIdx: number,
-  ) => {
-    if (isImeComposing(event.nativeEvent) || submitting) return;
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const count = question.options.length;
-    if (count === 0) return;
-    const nextIdx =
-      event.key === "ArrowDown"
-        ? (currentIdx + 1) % count
-        : currentIdx <= 0
-          ? count - 1
-          : currentIdx - 1;
-    event.preventDefault();
-    optionRefs.current[nextIdx]?.focus();
-  };
-
-  const optionItems = question.options.map((option, index) => {
-    const selected = selectedOptionIds.includes(option.id);
-    return (
-      <Pressable
-        key={option.id}
-        ref={(node) => {
-          optionRefs.current[index] = node;
-        }}
-        type="button"
-        role={question.multiple ? undefined : "radio"}
-        aria-checked={question.multiple ? undefined : selected}
-        aria-pressed={question.multiple ? selected : undefined}
-        disabled={submitting}
-        onKeyDown={(event) => handleOptionKeyDown(event, index)}
-        onClick={() => onToggleOption(option.id)}
-        className={cn(questionOptionRowVariants({ selected }))}
-      >
-        <span
-          className={cn(
-            questionOptionIndicatorVariants({
-              multiple: question.multiple,
-              selected,
-            }),
-          )}
-        >
-          {selected && <Check className="size-3" />}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-base font-medium">
-            {localizeElicitationOption(option.label, t)}
-          </span>
-          {option.description && (
-            <span className="text-sm text-muted-foreground">
-              {option.description}
-            </span>
-          )}
-        </span>
-      </Pressable>
-    );
-  });
+  const groupId = useId();
 
   if (question.multiple) {
     return (
@@ -183,19 +111,79 @@ function QuestionOptionsList({
         aria-label={question.prompt}
         className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0"
       >
-        {optionItems}
+        {question.options.map((option) => {
+          const selected = selectedOptionIds.includes(option.id);
+          const itemId = `${groupId}-${option.id}`;
+          return (
+            <label
+              key={option.id}
+              htmlFor={itemId}
+              className={cn(questionOptionRowVariants({ selected }))}
+            >
+              <AppCheckbox
+                id={itemId}
+                checked={selected}
+                disabled={submitting}
+                onCheckedChange={() => onToggleOption(option.id)}
+                className="mt-0.5 shrink-0 focus-visible:border-control-border focus-visible:ring-0 data-checked:focus-visible:border-primary"
+              />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-base font-medium">
+                  {localizeElicitationOption(option.label, t)}
+                </span>
+                {option.description && (
+                  <span className="text-sm text-muted-foreground">
+                    {option.description}
+                  </span>
+                )}
+              </span>
+            </label>
+          );
+        })}
       </fieldset>
     );
   }
 
   return (
-    <div
-      role="radiogroup"
+    <RadioGroup
+      value={selectedOptionIds[0] ?? ""}
+      onValueChange={(nextValue) => {
+        if (typeof nextValue === "string" && nextValue) {
+          onToggleOption(nextValue);
+        }
+      }}
       aria-label={question.prompt}
       className="flex flex-col gap-1"
     >
-      {optionItems}
-    </div>
+      {question.options.map((option) => {
+        const selected = selectedOptionIds.includes(option.id);
+        const itemId = `${groupId}-${option.id}`;
+        return (
+          <label
+            key={option.id}
+            htmlFor={itemId}
+            className={cn(questionOptionRowVariants({ selected }))}
+          >
+            <RadioGroupItem
+              id={itemId}
+              value={option.id}
+              disabled={submitting}
+              className="mt-0.5 shrink-0 focus-visible:border-control-border focus-visible:ring-0 data-checked:focus-visible:border-primary"
+            />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-base font-medium">
+                {localizeElicitationOption(option.label, t)}
+              </span>
+              {option.description && (
+                <span className="text-sm text-muted-foreground">
+                  {option.description}
+                </span>
+              )}
+            </span>
+          </label>
+        );
+      })}
+    </RadioGroup>
   );
 }
 
@@ -227,9 +215,11 @@ function QuestionCustomTextInput({
   return (
     <div className="flex flex-col gap-1">
       {question.sensitive ? (
-        <AppInputGroup className="h-auto rounded-xl border-border-subtle bg-surface px-1.5 py-0.5">
+        <AppInputGroup className="h-auto rounded-lg px-1.5 py-0.5">
           <AppInputGroupInput
             type={isCurrentRevealed ? "text" : "password"}
+            autoComplete="off"
+            spellCheck={false}
             value={customText}
             disabled={submitting}
             onCompositionStart={onCompositionStart}
@@ -246,6 +236,7 @@ function QuestionCustomTextInput({
               variant="ghost"
               size="icon-sm"
               disabled={submitting}
+              aria-pressed={isCurrentRevealed}
               aria-label={
                 isCurrentRevealed
                   ? t("thread.questionHideSecret")
@@ -273,7 +264,7 @@ function QuestionCustomTextInput({
           onKeyDown={onKeyDown}
           placeholder={t("thread.questionCustomInputPlaceholder")}
           aria-label={question.prompt}
-          className="min-h-0 w-full resize-none rounded-xl border-border-subtle bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-2 focus-visible:ring-ring/50 md:text-sm"
+          className="min-h-0 w-full resize-none rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground md:text-sm"
         />
       )}
     </div>
@@ -351,7 +342,7 @@ function QuestionCardFooter({
 
         <Button
           type="button"
-          size="default"
+          size="sm"
           disabled={!canSubmit}
           onClick={onSubmit}
           className="gap-1.5"
@@ -360,6 +351,150 @@ function QuestionCardFooter({
           <span>{t("thread.questionSubmitAction")}</span>
         </Button>
       </div>
+    </div>
+  );
+}
+
+// Renders the question card heading, step counter, queue badge, and dismiss control.
+function QuestionCardHeader({
+  request,
+  currentIndex,
+  questionCount,
+  queueCount,
+  submitting,
+  onDismiss,
+}: {
+  request: QuestionRequest;
+  currentIndex: number;
+  questionCount: number;
+  queueCount: number;
+  submitting: boolean;
+  onDismiss: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <HelpCircle className="size-4 shrink-0 text-info-surface-foreground" />
+        <span className="text-base font-medium text-foreground">
+          {t("thread.questionCardTitle")}
+        </span>
+        {request.subagentOrigin && (
+          <SubagentOriginBadge origin={request.subagentOrigin} />
+        )}
+        {questionCount > 1 && (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {t("thread.questionStepProgress", {
+              current: currentIndex + 1,
+              total: questionCount,
+            })}
+          </span>
+        )}
+        {queueCount > 1 && (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {t("thread.interactionQueueBadge", {
+              current: 1,
+              total: queueCount,
+            })}
+          </span>
+        )}
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        disabled={submitting}
+        onClick={onDismiss}
+        className="gap-1 text-muted-foreground"
+      >
+        <X />
+        <span>{t("thread.questionDismissAction")}</span>
+      </Button>
+    </div>
+  );
+}
+
+// Renders the active question prompt, option list, text field, and validation feedback.
+function QuestionActiveBody({
+  question,
+  selectedOptionIds,
+  customText,
+  isCurrentRevealed,
+  currentValidation,
+  submitting,
+  onToggleOption,
+  onTextChange,
+  onKeyDown,
+  onCompositionStart,
+  onCompositionEnd,
+  onToggleReveal,
+}: {
+  question: Question;
+  selectedOptionIds: string[];
+  customText: string;
+  isCurrentRevealed: boolean;
+  currentValidation: ReturnType<typeof validateQuestionDraft>;
+  submitting: boolean;
+  onToggleOption: (optionId: string) => void;
+  onTextChange: (text: string) => void;
+  onKeyDown: (
+    event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => void;
+  onCompositionStart: () => void;
+  onCompositionEnd: () => void;
+  onToggleReveal: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="-mx-2 -my-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-2 py-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-base font-medium leading-snug text-foreground">
+          {question.prompt}
+        </p>
+        {!question.required && (
+          <span className="text-xs text-muted-foreground">
+            {t("thread.questionOptionalHint")}
+          </span>
+        )}
+        {question.sensitive && (
+          <StatusBadge tone="warning">
+            {t("thread.questionSensitiveHint")}
+          </StatusBadge>
+        )}
+      </div>
+      {question.options.length > 0 && (
+        <QuestionOptionsList
+          question={question}
+          selectedOptionIds={selectedOptionIds}
+          submitting={submitting}
+          onToggleOption={onToggleOption}
+        />
+      )}
+      {question.allowsText && (
+        <QuestionCustomTextInput
+          question={question}
+          customText={customText}
+          isCurrentRevealed={isCurrentRevealed}
+          submitting={submitting}
+          onTextChange={onTextChange}
+          onKeyDown={onKeyDown}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
+          onToggleReveal={onToggleReveal}
+        />
+      )}
+      {currentValidation && (
+        <StatusAlert
+          tone="destructive"
+          density="compact"
+          data-testid="question-validation-error"
+          description={
+            currentValidation.params
+              ? t(currentValidation.key, currentValidation.params)
+              : t(currentValidation.key)
+          }
+        />
+      )}
     </div>
   );
 }
@@ -472,48 +607,20 @@ export function QuestionInteractionCard({
       onKeyDown={handleCardKeyDown}
       className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <HelpCircle className="size-4 shrink-0 text-info-surface-foreground" />
-          <span className="text-base font-medium text-foreground">
-            {t("thread.questionCardTitle")}
-          </span>
-          {request.subagentOrigin && (
-            <SubagentOriginBadge origin={request.subagentOrigin} />
-          )}
-          {questions.length > 1 && (
-            <StatusBadge tone="info">
-              {t("thread.questionStepProgress", {
-                current: currentIndex + 1,
-                total: questions.length,
-              })}
-            </StatusBadge>
-          )}
-          {queueCount > 1 && (
-            <StatusBadge tone="neutral" className="font-normal">
-              {t("thread.interactionQueueBadge", {
-                current: 1,
-                total: queueCount,
-              })}
-            </StatusBadge>
-          )}
-        </div>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          disabled={submitting}
-          onClick={() => onRespond({ type: "dismiss" })}
-          className="gap-1 text-muted-foreground"
-        >
-          <X />
-          <span>{t("thread.questionDismissAction")}</span>
-        </Button>
-      </div>
+      <QuestionCardHeader
+        request={request}
+        currentIndex={currentIndex}
+        questionCount={questions.length}
+        queueCount={queueCount}
+        submitting={submitting}
+        onDismiss={() => onRespond({ type: "dismiss" })}
+      />
 
       {questions.length > 1 && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <nav
+          aria-label={t("thread.questionStepsAria")}
+          className="flex flex-wrap items-center gap-1.5"
+        >
           {questions.map((question, index) => {
             const answered = isQuestionAnswered(question, draft[question.id]);
             const stepState =
@@ -522,80 +629,49 @@ export function QuestionInteractionCard({
                 : answered
                   ? "answered"
                   : "idle";
+            const label = t(
+              answered
+                ? "thread.questionStepAnsweredLabel"
+                : "thread.questionStepLabel",
+              { index: index + 1, prompt: question.prompt },
+            );
             return (
               <Pressable
                 key={question.id}
                 type="button"
+                aria-label={label}
                 aria-current={index === currentIndex ? "step" : undefined}
                 disabled={submitting}
                 onClick={() => setStepIndex(index)}
                 className={cn(stepPillVariants({ state: stepState }))}
               >
                 <span>{index + 1}</span>
-                {answered && <Check className="size-3" />}
+                {answered && <Check aria-hidden="true" className="size-3" />}
               </Pressable>
             );
           })}
-        </div>
+        </nav>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-base font-medium leading-snug text-foreground">
-            {currentQuestion.prompt}
-          </p>
-          {!currentQuestion.required && (
-            <StatusBadge tone="neutral" className="font-normal">
-              {t("thread.questionOptionalHint")}
-            </StatusBadge>
-          )}
-          {currentQuestion.sensitive && (
-            <StatusBadge tone="warning">
-              {t("thread.questionSensitiveHint")}
-            </StatusBadge>
-          )}
-        </div>
-
-        {currentQuestion.options.length > 0 && (
-          <QuestionOptionsList
-            question={currentQuestion}
-            selectedOptionIds={selectedOptionIds}
-            submitting={submitting}
-            onToggleOption={handleToggleOption}
-          />
-        )}
-
-        {currentQuestion.allowsText && (
-          <QuestionCustomTextInput
-            question={currentQuestion}
-            customText={customText}
-            isCurrentRevealed={isCurrentRevealed}
-            submitting={submitting}
-            onTextChange={handleTextChange}
-            onKeyDown={handleInputKeyDown}
-            onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
-            onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
-            onToggleReveal={() =>
-              setRevealedByQuestionId((prev) => ({
-                ...prev,
-                [currentQuestion.id]: !isCurrentRevealed,
-              }))
-            }
-          />
-        )}
-        {currentValidation && (
-          <StatusAlert
-            tone="destructive"
-            density="compact"
-            data-testid="question-validation-error"
-            description={
-              currentValidation.params
-                ? t(currentValidation.key, currentValidation.params)
-                : t(currentValidation.key)
-            }
-          />
-        )}
-      </div>
+      <QuestionActiveBody
+        question={currentQuestion}
+        selectedOptionIds={selectedOptionIds}
+        customText={customText}
+        isCurrentRevealed={isCurrentRevealed}
+        currentValidation={currentValidation}
+        submitting={submitting}
+        onToggleOption={handleToggleOption}
+        onTextChange={handleTextChange}
+        onKeyDown={handleInputKeyDown}
+        onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+        onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
+        onToggleReveal={() =>
+          setRevealedByQuestionId((prev) => ({
+            ...prev,
+            [currentQuestion.id]: !isCurrentRevealed,
+          }))
+        }
+      />
 
       {errorMessage && (
         <StatusAlert

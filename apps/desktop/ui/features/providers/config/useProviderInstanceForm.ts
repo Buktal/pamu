@@ -18,6 +18,8 @@ import {
   useRef,
   useState,
 } from "react";
+import i18n from "@/i18n";
+import { appToast } from "@/state";
 import {
   createInstanceFormDraft,
   type EditInstanceValidationError,
@@ -50,9 +52,11 @@ export interface ProviderInstanceFormController {
     transformDraft?: (
       current: ProviderInstanceFormDraft,
     ) => ProviderInstanceFormDraft,
-  ) => Promise<void>;
+  ) => Promise<ProviderInstanceConfig | null>;
   handleResetDraft: () => void;
-  runWithSavedDraft: (action: () => Promise<void>) => Promise<void>;
+  runWithSavedDraft: (
+    action: (saved: ProviderInstanceConfig) => Promise<void>,
+  ) => Promise<void>;
 }
 
 // Compares two env draft rows by persisted value/secret fields while ignoring synthetic `rowId`.
@@ -219,8 +223,8 @@ export function useProviderInstanceForm({
       transformDraft?: (
         current: ProviderInstanceFormDraft,
       ) => ProviderInstanceFormDraft,
-    ) => {
-      if (saving || validationError !== null) return;
+    ): Promise<ProviderInstanceConfig | null> => {
+      if (saving || validationError !== null) return null;
       setSaving(true);
       try {
         const effectiveDraft = transformDraft ? transformDraft(draft) : draft;
@@ -229,8 +233,14 @@ export function useProviderInstanceForm({
         if (saved) {
           syncedInstanceRef.current = saved;
           setDraft(createInstanceFormDraft(saved));
-          await onRecheck(saved.id);
+          try {
+            await onRecheck(saved.id);
+          } catch {
+            // Preserve the resolved saved instance even when the follow-up probe fails.
+          }
+          return saved;
         }
+        return null;
       } finally {
         setSaving(false);
       }
@@ -243,18 +253,24 @@ export function useProviderInstanceForm({
     setDraft(createInstanceFormDraft(instance));
   }, [instance]);
 
-  // Persists any unsaved changes before running an Antigravity host action so backend calls never read stale config.
+  // Persists any unsaved changes before running a host action so backend calls never read stale config.
   const runWithSavedDraft = useCallback(
-    async (action: () => Promise<void>) => {
+    async (action: (saved: ProviderInstanceConfig) => Promise<void>) => {
       if (saving) return;
+      if (validationError !== null) {
+        appToast.error(i18n.t(validationError));
+        return;
+      }
       setSaving(true);
       let ready = false;
+      let savedInstance = instance;
       try {
         ready = await persistDraftBeforeAction({
           existing: instance,
           draft,
           onUpdate,
           onSaved: (saved) => {
+            savedInstance = saved;
             syncedInstanceRef.current = saved;
             setDraft(createInstanceFormDraft(saved));
           },
@@ -263,10 +279,10 @@ export function useProviderInstanceForm({
         setSaving(false);
       }
       if (ready) {
-        await action();
+        await action(savedInstance);
       }
     },
-    [draft, instance, onUpdate, saving],
+    [draft, instance, onUpdate, saving, validationError],
   );
 
   return {

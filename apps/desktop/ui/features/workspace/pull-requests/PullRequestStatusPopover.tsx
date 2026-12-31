@@ -8,36 +8,22 @@ import type {
   PullRequestCheck,
   PullRequestCheckLogResult,
   PullRequestLinkedThread,
-  PullRequestReviewDecision,
   PullRequestReviewThread,
   PullRequestSnapshot,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  ExternalLink,
-  GitPullRequest,
-  RefreshCw,
-  Sparkles,
-  XCircle,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, GitPullRequest } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useThreadProjection } from "@/agent/projection";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import {
-  AppPopoverContent,
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { AppPopoverContent } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
+import { isThreadWritable } from "@/lib/utils";
 import { appToast, useNavigationStore, useThreadActivityStore } from "@/state";
 import {
   getPullRequestCheckRowKey,
@@ -47,21 +33,25 @@ import {
   navigateToPullRequestLinkedThread,
   PullRequestLinkedThreads,
 } from "./PullRequestLinkedThreads";
+import {
+  AutoFixAllButton,
+  PullRequestPopoverHeader,
+  PullRequestReviewSection,
+  ReviewDecisionIcon,
+} from "./PullRequestPopoverSections";
 import { PullRequestReviewThreads } from "./PullRequestReviewThreads";
 import {
   type AgentDispatchAvailability,
-  buildCheckFailurePrompt,
   buildReviewThreadPrompt,
-  dispatchPullRequestPromptToActiveThread,
+  dispatchLockedPullRequestCheckPrompt,
+  dispatchLockedSinglePullRequestPrompt,
+  refreshPullRequestPopoverChecks,
   resolveAgentDispatchAvailability,
-  runPullRequestAutoFixAll,
+  runLockedPullRequestAutoFixAll,
 } from "./pullRequestAgentActions";
 import {
   groupPullRequestChecks,
   resolveChecksStateMeta,
-  resolvePullRequestStateMeta,
-  resolveReviewDecisionMeta,
-  resolveReviewerStateMeta,
 } from "./pullRequestModel";
 import {
   getExecutionRootPullRequestSlice,
@@ -71,6 +61,10 @@ import {
   pullRequestStore,
   usePullRequestStore,
 } from "./pullRequestStore";
+import {
+  buildLinkedThreadsKey,
+  selectLinkedThreadsForPullRequest,
+} from "./pullRequestStoreState";
 
 export interface PullRequestStatusPopoverBodyProps {
   pullRequest: PullRequestSnapshot;
@@ -106,209 +100,6 @@ export interface PullRequestStatusPopoverBodyProps {
 
 export interface PullRequestStatusPopoverProps {
   pullRequest: PullRequestSnapshot;
-}
-
-// Renders a compact semantic review-decision icon for toolbar trigger pills.
-function ReviewDecisionIcon({
-  decision,
-}: {
-  decision: PullRequestReviewDecision;
-}) {
-  switch (decision) {
-    case "approved":
-      return (
-        <CheckCircle2
-          aria-hidden="true"
-          className="size-3 shrink-0 text-success"
-        />
-      );
-    case "changes_requested":
-      return (
-        <XCircle
-          aria-hidden="true"
-          className="size-3 shrink-0 text-destructive-surface-foreground"
-        />
-      );
-    case "review_required":
-      return (
-        <Clock
-          aria-hidden="true"
-          className="size-3 shrink-0 text-warning-surface-foreground"
-        />
-      );
-    default:
-      return null;
-  }
-}
-
-// Renders the PR header block with `#number`, state/draft badge, branch range, diff stats, and refresh/browser actions.
-function PullRequestPopoverHeader({
-  pullRequest,
-  refreshing,
-  onRefresh,
-  onOpenExternalUrl,
-}: {
-  pullRequest: PullRequestSnapshot;
-  refreshing: boolean;
-  onRefresh: () => void;
-  onOpenExternalUrl: (url: string) => void;
-}) {
-  const { t } = useTranslation();
-  const stateMeta = resolvePullRequestStateMeta(
-    pullRequest.state,
-    pullRequest.isDraft,
-  );
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-xs font-medium text-muted-foreground">
-              #{pullRequest.number}
-            </span>
-            <StatusBadge tone={stateMeta.tone}>
-              {t(stateMeta.labelKey)}
-            </StatusBadge>
-          </div>
-          <p className="m-0 line-clamp-2 text-base font-medium text-popover-foreground">
-            {pullRequest.title}
-          </p>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid="pr-status-refresh"
-            aria-label={t("pullRequests.refreshStatusAria")}
-            disabled={refreshing}
-            onClick={onRefresh}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <RefreshCw className={cn(refreshing && "animate-spin")} />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid="pr-status-open-browser"
-            onClick={() => onOpenExternalUrl(pullRequest.url)}
-          >
-            <ExternalLink />
-            <span>{t("pullRequests.openInBrowserAction")}</span>
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
-          <span className="truncate">{pullRequest.headBranch}</span>
-          <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
-          <span className="truncate">{pullRequest.baseBranch}</span>
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
-          <span className="text-git-added">+{pullRequest.additions}</span>
-          <span className="text-git-deleted">-{pullRequest.deletions}</span>
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// Renders the aggregate review decision badge and per-reviewer latest verdicts list.
-function PullRequestReviewSection({
-  pullRequest,
-}: {
-  pullRequest: PullRequestSnapshot;
-}) {
-  const { t } = useTranslation();
-  const reviewMeta = resolveReviewDecisionMeta(pullRequest.reviewDecision);
-
-  return (
-    <section data-testid="pr-review-section" className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
-          {t("pullRequests.sectionReviewTitle")}
-        </span>
-        <StatusBadge tone={reviewMeta.tone}>
-          {t(reviewMeta.labelKey)}
-        </StatusBadge>
-      </div>
-
-      {pullRequest.reviewers.length > 0 ? (
-        <ul className="m-0 flex list-none flex-col gap-1 p-0">
-          {pullRequest.reviewers.map((reviewer) => {
-            const verdictMeta = resolveReviewerStateMeta(reviewer.state);
-            return (
-              <li
-                key={reviewer.login}
-                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm"
-              >
-                <span className="min-w-0 truncate text-sm text-foreground">
-                  {reviewer.name?.trim() || `@${reviewer.login}`}
-                </span>
-                <StatusBadge tone={verdictMeta.tone} className="shrink-0">
-                  {t(verdictMeta.labelKey)}
-                </StatusBadge>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="m-0 px-2 text-xs text-muted-foreground">
-          {t("pullRequests.sectionReviewersEmpty")}
-        </p>
-      )}
-    </section>
-  );
-}
-
-// Renders the single primary Auto-fix all button with a disabled reason tooltip when unavailable.
-function AutoFixAllButton({
-  agentAvailability,
-  autoFixingAll,
-  onAutoFixAll,
-}: {
-  agentAvailability: AgentDispatchAvailability;
-  autoFixingAll: boolean;
-  onAutoFixAll: () => void;
-}) {
-  const { t } = useTranslation();
-  const button = (
-    <Button
-      type="button"
-      variant="default"
-      size="xs"
-      data-testid="pr-auto-fix-all"
-      disabled={agentAvailability.disabled || autoFixingAll}
-      onClick={onAutoFixAll}
-      className="w-full justify-center gap-1.5"
-    >
-      <Sparkles className="size-3.5 shrink-0" />
-      <span>
-        {autoFixingAll
-          ? t("pullRequests.autoFixAllSending")
-          : t("pullRequests.autoFixAllAction")}
-      </span>
-    </Button>
-  );
-
-  if (!agentAvailability.disabled || !agentAvailability.reasonKey) {
-    return button;
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex w-full" />}>
-        {button}
-      </TooltipTrigger>
-      <AppTooltipContent side="top">
-        <span className="text-sm">{t(agentAvailability.reasonKey)}</span>
-      </AppTooltipContent>
-    </Tooltip>
-  );
 }
 
 // Pure popover body shared between `PullRequestStatusPopover` and static-markup tests.
@@ -415,9 +206,23 @@ export function PullRequestStatusPopoverBody({
           <span className="text-xs font-medium text-muted-foreground">
             {t("pullRequests.sectionChecksTitle")}
           </span>
-          <StatusBadge tone={checksMeta.tone}>
-            {t(checksMeta.labelKey)}
-          </StatusBadge>
+          {pullRequest.checksState === "failing" ||
+          pullRequest.checksState === "pending" ? (
+            <StatusBadge tone={checksMeta.tone}>
+              {t(checksMeta.labelKey)}
+            </StatusBadge>
+          ) : (
+            <span
+              className={cn(
+                "text-xs",
+                pullRequest.checksState === "passing"
+                  ? "font-medium text-success"
+                  : "text-muted-foreground",
+              )}
+            >
+              {t(checksMeta.labelKey)}
+            </span>
+          )}
         </div>
         <PullRequestChecksList
           checks={pullRequest.checks}
@@ -497,7 +302,14 @@ export function PullRequestStatusPopover({
   const [expandedCheckKeys, setExpandedCheckKeys] = useState<Set<string>>(
     () => new Set(),
   );
-  const [dispatching, setDispatching] = useState(false);
+  const mountedRef = useRef(true);
+  const popoverSessionRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const open = usePullRequestStore((state) => state.statusPopoverOpen);
   const activeRootKey = usePullRequestStore((state) => state.activeRootKey);
@@ -507,6 +319,11 @@ export function PullRequestStatusPopover({
   );
   const checkLogsByKey = usePullRequestStore((state) => state.checkLogsByKey);
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const dispatchKind = usePullRequestStore((state) =>
+    activeThreadId
+      ? (state.dispatchingByThreadId[activeThreadId] ?? null)
+      : null,
+  );
   const activeThreadBusy = useThreadActivityStore((state) =>
     activeThreadId
       ? Boolean(
@@ -516,24 +333,38 @@ export function PullRequestStatusPopover({
       : false,
   );
 
+  const activeThreadProjection = useThreadProjection(activeThreadId);
+  const threadWritable = activeThreadProjection?.snapshot?.thread
+    ? isThreadWritable(activeThreadProjection.snapshot.thread)
+    : true;
   const slice = getExecutionRootPullRequestSlice(byRoot, activeRootKey);
+  const linkedThreads = selectLinkedThreadsForPullRequest(slice, pullRequest);
   const reviewThreadsSlice = getPullRequestReviewThreadsSlice(
     reviewThreadsByPr,
     pullRequest,
   );
+  const isDispatchingForThread = dispatchKind !== null;
   const agentAvailability = resolveAgentDispatchAvailability({
     activeThreadId,
     activeThreadBusy,
-    dispatching,
+    threadWritable,
+    dispatching: isDispatchingForThread,
   });
 
-  // Resets disclosure states whenever the popover closes.
+  // Resets disclosure states and invalidates in-flight popover refreshes on close, root, or PR change.
+  const prKey = buildLinkedThreadsKey(pullRequest);
+  const sessionKey = `${open}\0${activeRootKey ?? ""}\0${prKey}`;
+  const prevSessionKeyRef = useRef(sessionKey);
   useEffect(() => {
-    if (!open) {
-      setShowCompletedChecks(false);
+    if (prevSessionKeyRef.current !== sessionKey) {
+      prevSessionKeyRef.current = sessionKey;
+      popoverSessionRef.current += 1;
       setExpandedCheckKeys(new Set());
     }
-  }, [open]);
+    if (!open) {
+      setShowCompletedChecks(false);
+    }
+  }, [open, sessionKey]);
 
   // Opens an external PR or check-details URL through the validated desktop host opener.
   const handleOpenExternalUrl = (url: string) => {
@@ -565,69 +396,91 @@ export function PullRequestStatusPopover({
     }
   };
 
-  // Dispatches a bounded prompt to the active thread with toast feedback.
   const dispatchPrompt = async (prompt: string) => {
-    if (!activeThreadId) return;
-    setDispatching(true);
+    const store = pullRequestStore.getState();
     try {
-      await dispatchPullRequestPromptToActiveThread({ activeThreadId, prompt });
+      const outcome = await dispatchLockedSinglePullRequestPrompt({
+        activeThreadId,
+        prompt,
+        tryBeginDispatch: store.tryBeginAgentDispatch,
+        endDispatch: store.endAgentDispatch,
+      });
+      if (outcome !== "dispatched") return;
       appToast.success(t("pullRequests.sendToAgentSuccess"));
       pullRequestStore.getState().setStatusPopoverOpen(false);
     } catch {
       appToast.error(t("pullRequests.sendToAgentFailed"));
-    } finally {
-      setDispatching(false);
     }
   };
 
-  // Fetches cached/on-demand check log if needed and sends the check failure to the active agent.
   const handleSendCheckToAgent = (
     check: PullRequestCheck,
     cachedLogResult?: PullRequestCheckLogResult | null,
   ) => {
-    if (!activeThreadId) return;
-    setDispatching(true);
-    void (async () => {
-      try {
-        const logResult =
-          cachedLogResult ??
-          (await pullRequestStore.getState().loadCheckLog(pullRequest, check));
-        await dispatchPullRequestPromptToActiveThread({
-          activeThreadId,
-          prompt: buildCheckFailurePrompt(pullRequest, check, logResult),
-        });
+    const store = pullRequestStore.getState();
+    void dispatchLockedPullRequestCheckPrompt({
+      activeThreadId,
+      pr: pullRequest,
+      check,
+      cachedLogResult,
+      tryBeginDispatch: store.tryBeginAgentDispatch,
+      endDispatch: store.endAgentDispatch,
+      loadCheckLog: (pr, item) =>
+        pullRequestStore.getState().loadCheckLog(pr, item),
+    })
+      .then((outcome) => {
+        if (outcome !== "dispatched") return;
         appToast.success(t("pullRequests.sendToAgentSuccess"));
         pullRequestStore.getState().setStatusPopoverOpen(false);
-      } catch {
-        appToast.error(t("pullRequests.sendToAgentFailed"));
-      } finally {
-        setDispatching(false);
-      }
-    })();
+      })
+      .catch(() => appToast.error(t("pullRequests.sendToAgentFailed")));
   };
 
-  // Bundles all unresolved review threads and failing CI check logs into one Auto-fix all turn.
   const handleAutoFixAll = () => {
     if (!activeThreadId) return;
-    setDispatching(true);
     const store = pullRequestStore.getState();
-    void runPullRequestAutoFixAll({
+    void runLockedPullRequestAutoFixAll({
       pr: pullRequest,
-      activeThreadId,
+      threadId: activeThreadId,
+      tryBeginDispatch: store.tryBeginAgentDispatch,
+      endDispatch: store.endAgentDispatch,
       loadReviewThreads: (pr) => store.loadReviewThreads(pr),
       loadCheckLog: (pr, check) => store.loadCheckLog(pr, check),
       getCheckLogsByKey: () => pullRequestStore.getState().checkLogsByKey,
     })
-      .then(() => {
+      .then((dispatched) => {
+        if (!dispatched) return;
         appToast.success(t("pullRequests.sendToAgentSuccess"));
         pullRequestStore.getState().setStatusPopoverOpen(false);
       })
-      .catch(() => {
-        appToast.error(t("pullRequests.sendToAgentFailed"));
-      })
-      .finally(() => {
-        setDispatching(false);
-      });
+      .catch(() => appToast.error(t("pullRequests.sendToAgentFailed")));
+  };
+
+  const handleRefreshPopover = () => {
+    const store = pullRequestStore.getState();
+    const capturedSession = popoverSessionRef.current;
+    const capturedRootKey = store.activeRootKey;
+    const capturedBranch = store.activeBranch;
+    void refreshPullRequestPopoverChecks({
+      expandedSnapshot: new Set(expandedCheckKeys),
+      getCheckRowKey: getPullRequestCheckRowKey,
+      isStillValid: (nextPr) => {
+        const latest = pullRequestStore.getState();
+        return (
+          mountedRef.current &&
+          popoverSessionRef.current === capturedSession &&
+          latest.statusPopoverOpen &&
+          latest.activeRootKey === capturedRootKey &&
+          latest.activeBranch === capturedBranch &&
+          (!nextPr || buildLinkedThreadsKey(nextPr) === prKey)
+        );
+      },
+      refreshBranchStatus: () =>
+        store.refreshBranchStatus({ forceRefresh: true }),
+      loadCheckLog: (pr, check, opts) =>
+        pullRequestStore.getState().loadCheckLog(pr, check, opts),
+      onExpandedKeysChange: setExpandedCheckKeys,
+    });
   };
 
   return (
@@ -650,7 +503,7 @@ export function PullRequestStatusPopover({
           pullRequest={pullRequest}
           refreshing={slice.refreshing || slice.loading}
           showCompletedChecks={showCompletedChecks}
-          linkedThreads={slice.linkedThreads}
+          linkedThreads={linkedThreads}
           linkedThreadsLoading={slice.linkedThreadsLoading}
           linkedThreadsError={slice.linkedThreadsError}
           activeThreadId={activeThreadId}
@@ -663,15 +516,11 @@ export function PullRequestStatusPopover({
             getPullRequestCheckLogSlice(checkLogsByKey, pullRequest, check)
           }
           agentAvailability={agentAvailability}
-          autoFixingAll={dispatching}
+          autoFixingAll={dispatchKind === "autofix"}
           onToggleCompletedChecks={() =>
             setShowCompletedChecks((prev) => !prev)
           }
-          onRefresh={() =>
-            void pullRequestStore
-              .getState()
-              .refreshBranchStatus({ forceRefresh: true })
-          }
+          onRefresh={handleRefreshPopover}
           onOpenExternalUrl={handleOpenExternalUrl}
           onRetryLinkedThreads={() =>
             void pullRequestStore.getState().loadLinkedThreads(pullRequest)

@@ -41,6 +41,7 @@ export interface DiffCommentStoreState {
     body: string,
   ) => DiffCommentMutationResult;
   deleteComment: (rootKey: string, commentId: string) => void;
+  deleteComments: (rootKey: string, commentIds: readonly string[]) => void;
   clearRootComments: (rootKey: string) => void;
   reconcileFileComments: (
     rootKey: string,
@@ -194,6 +195,20 @@ export const useDiffCommentStore = create<DiffCommentStoreState>(
         const existing = state.commentsByRoot[rootKey];
         if (!existing) return state;
         const filtered = existing.filter((item) => item.id !== commentId);
+        if (filtered.length === existing.length) return state;
+        if (filtered.length === 0) return removeRootBucketPatch(state, rootKey);
+        return {
+          commentsByRoot: { ...state.commentsByRoot, [rootKey]: filtered },
+        };
+      }),
+
+    deleteComments: (rootKey, commentIds) =>
+      set((state) => {
+        if (commentIds.length === 0) return state;
+        const existing = state.commentsByRoot[rootKey];
+        if (!existing) return state;
+        const toDelete = new Set(commentIds);
+        const filtered = existing.filter((item) => !toDelete.has(item.id));
         if (filtered.length === existing.length) return state;
         if (filtered.length === 0) return removeRootBucketPatch(state, rootKey);
         return {

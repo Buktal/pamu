@@ -422,35 +422,32 @@ fn scan_user_global_rules(
             continue;
         };
         let path = base_dir.join(file_name);
-        let canonical =
-            match resolve_local_canonical_path_from_base(&base_dir, Path::new(file_name)) {
-                Ok((resolved, _)) => resolved,
-                Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => {
-                    continue;
-                }
-                Err(LocalPathError::NetworkPath) => {
-                    out.diagnostics.push(rule_diagnostic(
-                        "symlink_escape",
-                        ExtensionDiagnosticSeverity::Warning,
-                        Some(format_user_rule_display_path(roots, &path)),
-                        "Blocked user-global rule symlink/junction targeting a network/UNC path",
-                    ));
-                    continue;
-                }
-                Err(_) => {
-                    if !path_entry_exists(&path) {
-                        continue;
-                    }
-                    path.clone()
-                }
-            };
-        if !seen_paths.insert(canonical) {
+        let display_path = format_user_rule_display_path(roots, &path);
+        let canonical = match resolve_local_canonical_path(&path) {
+            Ok((resolved, _)) => resolved,
+            Err(LocalPathError::Io(ref err))
+                if err.kind() == io::ErrorKind::NotFound && !path_entry_exists(&path) =>
+            {
+                continue;
+            }
+            Err(err) => {
+                out.diagnostics.push(local_path_error_diagnostic(
+                    ExtensionDiagnosticDomain::Rule,
+                    Some(display_path),
+                    &err,
+                    "rule_unreadable",
+                    ExtensionDiagnosticSeverity::Error,
+                    "user-global rule file",
+                ));
+                continue;
+            }
+        };
+        if !canonical.is_file() || !seen_paths.insert(canonical.clone()) {
             continue;
         }
-        let display_path = format_user_rule_display_path(roots, &path);
         let title = file_name.to_string();
         let entry = read_rule_entry(
-            &path,
+            &canonical,
             format!("user:{rel_path}"),
             title,
             ProjectRuleScope::UserGlobal,
