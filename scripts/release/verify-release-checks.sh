@@ -49,8 +49,8 @@ if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; t
   exit 1
 fi
 
-passed_checks="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?per_page=100" \
-  --jq '.check_runs[] | select(.status == "completed" and .conclusion == "success") | .name')"
+passed_checks="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?per_page=100" \
+  --jq '[.[].check_runs[] | select(.app.slug == "github-actions")] | group_by(.name | sub("^Desktop packages / "; ""))[] | max_by(.id) | select(.status == "completed" and .conclusion == "success") | (.name | sub("^Desktop packages / "; ""))')"
 
 has_passing_check() {
   local target="$1"
@@ -78,7 +78,7 @@ required_packaging_checks=(
 
 missing_packaging_checks=()
 for check_name in "${required_packaging_checks[@]}"; do
-  if ! has_passing_check "$check_name" && ! has_passing_check "${reusable_prefix}${check_name}"; then
+  if ! has_passing_check "$check_name"; then
     missing_packaging_checks+=("$check_name")
   fi
 done
