@@ -48,6 +48,7 @@ pub(crate) struct SessionSpawnSpec {
     pub(crate) shell: String,
     pub(crate) explicit_shell: Option<String>,
     pub(crate) label: String,
+    pub(crate) script_id: Option<String>,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     pub(crate) policy: TerminalPolicy,
@@ -93,6 +94,7 @@ impl SessionHandle {
             cwd: spec.cwd,
             shell: spec.shell,
             label: spec.label,
+            script_id: spec.script_id,
             status: TerminalStatus::Starting,
             pid: None,
             exit_code: None,
@@ -144,6 +146,16 @@ impl SessionHandle {
     /// Returns the workspace identifier owning this terminal session.
     pub(crate) fn workspace_id(&self) -> Uuid {
         self.workspace_id
+    }
+
+    /// Returns the optional workspace script identifier associated with this session.
+    pub(crate) fn script_id(&self) -> Option<String> {
+        self.state
+            .lock()
+            .expect("lock poisoned")
+            .info
+            .script_id
+            .clone()
     }
 
     /// Returns the optional validated worktree path owning this terminal session.

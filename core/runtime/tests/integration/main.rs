@@ -55,5 +55,6 @@ mod workspace_extensions_acceptance;
 mod workspace_file_preview_and_watch;
 mod workspace_files;
 mod workspace_git_acceptance;
+mod workspace_scripts;
 mod workspace_trust_guard;
 mod worktree_boundary_acceptance;

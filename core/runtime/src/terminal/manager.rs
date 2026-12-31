@@ -136,7 +136,7 @@ impl TerminalManager {
         input: CreateTerminalInput,
         configured_shell: Option<String>,
     ) -> Result<TerminalSessionInfo, RuntimeError> {
-        self.create_with_optional_launch(input, configured_shell, None)
+        self.create_with_optional_launch(input, configured_shell, None, None)
             .await
     }
 
@@ -147,7 +147,19 @@ impl TerminalManager {
         configured_shell: Option<String>,
         launch: PtyLaunchCommand,
     ) -> Result<TerminalSessionInfo, RuntimeError> {
-        self.create_with_optional_launch(input, configured_shell, Some(launch))
+        self.create_with_optional_launch(input, configured_shell, Some(launch), None)
+            .await
+    }
+
+    /// Spawns a dedicated PTY session tagged with `script_id` executing `launch` directly as its root process.
+    pub(crate) async fn create_script_session_with_id(
+        &self,
+        input: CreateTerminalInput,
+        configured_shell: Option<String>,
+        launch: PtyLaunchCommand,
+        script_id: Option<String>,
+    ) -> Result<TerminalSessionInfo, RuntimeError> {
+        self.create_with_optional_launch(input, configured_shell, Some(launch), script_id)
             .await
     }
 
@@ -188,6 +200,7 @@ impl TerminalManager {
                 shell: effective_shell,
                 explicit_shell: None,
                 label: session_label,
+                script_id: None,
                 cols,
                 rows,
                 policy: self.inner.policy,
@@ -217,6 +230,7 @@ impl TerminalManager {
         input: CreateTerminalInput,
         configured_shell: Option<String>,
         custom_launch: Option<PtyLaunchCommand>,
+        script_id: Option<String>,
     ) -> Result<TerminalSessionInfo, RuntimeError> {
         self.ensure_not_shutting_down()?;
         let resolved_root = self
@@ -284,6 +298,7 @@ impl TerminalManager {
                 shell: effective_shell.clone(),
                 explicit_shell,
                 label,
+                script_id: normalize_trimmed_option(script_id.as_deref()),
                 cols,
                 rows,
                 policy: self.inner.policy,
@@ -390,6 +405,37 @@ impl TerminalManager {
                 && normalize_identity_key(session.execution_root_key()) == wanted
         })
         .await
+    }
+
+    /// Stops all active (`starting` or `running`) sessions tagged with `script_id` inside
+    /// `execution_root_key`, reclaiming each process tree through `ManagedProcessGuard`.
+    pub(crate) async fn stop_active_script_sessions(
+        &self,
+        workspace_id: Uuid,
+        execution_root_key: &str,
+        script_id: &str,
+    ) -> Vec<Uuid> {
+        let wanted_root = normalize_identity_key(execution_root_key);
+        let targets: Vec<(Uuid, Arc<SessionHandle>)> = {
+            let sessions = self.inner.sessions.lock().expect("lock poisoned");
+            sessions
+                .iter()
+                .filter(|(_, session)| {
+                    session.workspace_id() == workspace_id
+                        && normalize_identity_key(session.execution_root_key()) == wanted_root
+                        && session.script_id().as_deref() == Some(script_id)
+                        && session.info().status.is_active_pty()
+                })
+                .map(|(&id, session)| (id, Arc::clone(session)))
+                .collect()
+        };
+        let mut stopped_ids = Vec::with_capacity(targets.len());
+        for (id, session) in targets {
+            if session.stop().await.is_ok() {
+                stopped_ids.push(id);
+            }
+        }
+        stopped_ids
     }
 
     /// Terminates and removes all open terminal sessions (active or exited) belonging to `workspace_id`.

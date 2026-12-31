@@ -1170,3 +1170,128 @@ fn detect_initialized_submodules_fast_and_strict_modes() {
         &bare_admin
     ));
 }
+
+/// Verifies `.pamu/scripts.json` and extended `.pamu/worktree-setup.json` parsing, precedence,
+/// backward compatibility with `setupCommand`-only files, and security validation guardrails.
+#[test]
+fn workspace_scripts_discovery_precedence_and_validation_guardrails() {
+    use super::bootstrap::{
+        discover_workspace_scripts_config, discover_worktree_setup_hook_detailed,
+    };
+    use super::types::{
+        WorkspaceScriptDefinition, WorkspaceScriptRunMode, WorktreeSetupDiagnosticCode,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let pamu_dir = tmp.path().join(".pamu");
+    fs::create_dir_all(&pamu_dir).unwrap();
+
+    // 1. Existing `setupCommand`-only worktree-setup.json remains fully valid.
+    fs::write(
+        pamu_dir.join("worktree-setup.json"),
+        r#"{ "setupCommand": "bun install" }"#,
+    )
+    .unwrap();
+    let (hook, diag) = discover_worktree_setup_hook_detailed(tmp.path());
+    assert!(diag.is_none());
+    assert_eq!(hook.unwrap().command, "bun install");
+    let (discovered, scripts_diag) = discover_workspace_scripts_config(tmp.path());
+    assert!(scripts_diag.is_none());
+    assert!(discovered.scripts.is_empty());
+    assert!(discovered.archive_command.is_none());
+
+    // 2. Extended worktree-setup.json with `scripts` + `archiveCommand`, overridden by `.pamu/scripts.json`.
+    fs::write(
+        pamu_dir.join("worktree-setup.json"),
+        r#"{
+            "archiveCommand": "rm -rf .old-cache",
+            "scripts": [
+                { "id": "dev", "name": "Dev", "command": "bun dev", "runMode": "nonconcurrent" },
+                { "id": "test", "name": "Test", "command": "bun test", "runMode": "concurrent" }
+            ]
+        }"#,
+    )
+    .unwrap();
+    // Scripts-only worktree-setup.json without setupCommand must NOT emit EmptyCommand diagnostic.
+    let (hook_none, diag_none) = discover_worktree_setup_hook_detailed(tmp.path());
+    assert!(hook_none.is_none());
+    assert!(diag_none.is_none());
+
+    fs::write(
+        pamu_dir.join("scripts.json"),
+        r#"{
+            "archiveCommand": "rm -rf .new-cache",
+            "scripts": [
+                { "id": "dev", "name": "Dev Server", "command": "bun run dev", "cwd": "apps/web", "runMode": "nonconcurrent" }
+            ]
+        }"#,
+    )
+    .unwrap();
+    let (merged, merged_diag) = discover_workspace_scripts_config(tmp.path());
+    assert!(merged_diag.is_none());
+    assert_eq!(merged.archive_command.as_deref(), Some("rm -rf .new-cache"));
+    assert_eq!(merged.scripts.len(), 2);
+    assert_eq!(merged.scripts[0].id, "dev");
+    assert_eq!(merged.scripts[0].name, "Dev Server");
+    assert_eq!(merged.scripts[0].cwd.as_deref(), Some("apps/web"));
+    assert_eq!(
+        merged.scripts[0].run_mode,
+        WorkspaceScriptRunMode::Nonconcurrent
+    );
+    assert_eq!(merged.scripts[1].id, "test");
+    assert_eq!(
+        merged.scripts[1].run_mode,
+        WorkspaceScriptRunMode::Concurrent
+    );
+
+    // 3. Reject parent-dir escape in `cwd` and control characters in `command`.
+    let escape_err = super::bootstrap::validate_workspace_scripts(&[WorkspaceScriptDefinition {
+        id: "bad".into(),
+        name: "Bad".into(),
+        command: "echo hi".into(),
+        cwd: Some("../outside".into()),
+        run_mode: WorkspaceScriptRunMode::Nonconcurrent,
+    }])
+    .unwrap_err();
+    assert_eq!(
+        escape_err.code,
+        WorktreeSetupDiagnosticCode::SymlinkRejected
+    );
+
+    let ctrl_err = super::bootstrap::validate_workspace_scripts(&[WorkspaceScriptDefinition {
+        id: "ctrl".into(),
+        name: "Ctrl".into(),
+        command: "echo \u{0007}bell".into(),
+        cwd: None,
+        run_mode: WorkspaceScriptRunMode::Nonconcurrent,
+    }])
+    .unwrap_err();
+    assert_eq!(
+        ctrl_err.code,
+        WorktreeSetupDiagnosticCode::InvalidControlChars
+    );
+
+    // 4. Reject config files exceeding 16 KiB.
+    let huge = format!(r#"{{ "archiveCommand": "{}" }}"#, "a".repeat(17 * 1024));
+    fs::write(pamu_dir.join("scripts.json"), huge).unwrap();
+    let (_cfg, size_diag) = discover_workspace_scripts_config(tmp.path());
+    assert_eq!(
+        size_diag.unwrap().code,
+        WorktreeSetupDiagnosticCode::ConfigTooLarge
+    );
+
+    // 5. Reject symlinked `.pamu/scripts.json` on Unix.
+    #[cfg(unix)]
+    {
+        let outside = tmp.path().join("outside.json");
+        fs::write(&outside, r#"{ "archiveCommand": "echo pwn" }"#).unwrap();
+        let scripts_path = pamu_dir.join("scripts.json");
+        fs::remove_file(&scripts_path).unwrap();
+        std::os::unix::fs::symlink(&outside, &scripts_path).unwrap();
+        let (_cfg, sym_diag) = discover_workspace_scripts_config(tmp.path());
+        assert_eq!(
+            sym_diag.unwrap().code,
+            WorktreeSetupDiagnosticCode::SymlinkRejected
+        );
+    }
+}

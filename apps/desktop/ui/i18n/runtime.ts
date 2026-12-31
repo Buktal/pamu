@@ -31,6 +31,7 @@ import { browserPreviewLocale } from "@/features/workspace/browser/i18n";
 import { gitLocale } from "@/features/workspace/git/i18n";
 import { workspacePaneLocale } from "@/features/workspace/pane/i18n";
 import { pullRequestsLocale } from "@/features/workspace/pull-requests/i18n";
+import { workspaceScriptsLocale } from "@/features/workspace/scripts/i18n";
 import { worktreeFlowLocale } from "@/features/workspace/worktree-creation/i18n";
 import { worktreeManageLocale } from "@/features/workspace/worktree-manage/i18n";
 import type { LocaleShape } from "./bundle";
@@ -45,6 +46,7 @@ export const DOMAIN_LOCALE_BUNDLES = {
   worktreeFlow: worktreeFlowLocale,
   git: gitLocale,
   pullRequests: pullRequestsLocale,
+  workspaceScripts: workspaceScriptsLocale,
   settings: settingsLocale,
   updater: updaterLocale,
   marketplace: marketplaceLocale,
@@ -74,6 +76,7 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.worktreeFlow["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.git["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.pullRequests["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.workspaceScripts["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.settings["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.updater["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.marketplace["zh-CN"],
@@ -103,6 +106,7 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.worktreeFlow["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.git["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.pullRequests["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.workspaceScripts["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.settings["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.updater["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.marketplace["en-US"],

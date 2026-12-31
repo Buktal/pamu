@@ -142,6 +142,9 @@ pub struct TerminalSessionInfo {
     pub cwd: String,
     pub shell: String,
     pub label: String,
+    #[serde(default)]
+    #[specta(optional)]
+    pub script_id: Option<String>,
     pub status: TerminalStatus,
     pub pid: Option<u32>,
     pub exit_code: Option<i32>,

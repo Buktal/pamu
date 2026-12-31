@@ -89,6 +89,7 @@ interface TitleBarProps {
   threadChrome?: TitleBarThreadChrome | null;
   breadcrumb?: readonly TitleBarBreadcrumbItem[] | null;
   showSidePaneToggle?: boolean;
+  scriptsSlot?: ReactNode;
   showTerminalToggle?: boolean;
   terminalOpen?: boolean;
   onToggleTerminal?: () => void;
@@ -251,6 +252,7 @@ export function TitleBar({
   threadChrome = null,
   breadcrumb = null,
   showSidePaneToggle = false,
+  scriptsSlot = null,
   showTerminalToggle = false,
   terminalOpen = false,
   onToggleTerminal,
@@ -472,6 +474,8 @@ export function TitleBar({
         <TitleBarHelpMenu />
 
         <ReturnToSidePaneButton />
+
+        {scriptsSlot}
 
         {showTerminalToggle && onToggleTerminal && (
           <Tooltip>

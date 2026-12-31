@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 195 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 200 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 195 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 200 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -144,6 +144,9 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::worktrees::agent_rebuild_thread_worktree,
             commands::worktrees::agent_start_worktree_setup,
             commands::worktrees::agent_wait_worktree_setup,
+            commands::worktrees::agent_list_workspace_scripts,
+            commands::worktrees::agent_start_workspace_script,
+            commands::worktrees::agent_start_worktree_archive,
             // Checkpoints
             commands::checkpoints::agent_get_checkpoint_diff,
             commands::checkpoints::agent_preview_checkpoint_restore,
@@ -171,6 +174,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::workspaces::agent_relocate_workspace,
             commands::runtime::workspaces::agent_update_workspace_defaults,
             commands::runtime::workspaces::agent_set_workspace_auto_run_worktree_setup,
+            commands::runtime::workspaces::agent_save_workspace_local_scripts,
+            commands::runtime::workspaces::agent_set_workspace_trusted_repo_scripts,
             commands::runtime::workspaces::agent_preview_workspace_remove,
             commands::runtime::workspaces::agent_remove_workspace,
             // Runtime: threads

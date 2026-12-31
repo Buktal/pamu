@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::model::{Workspace, WorkspaceRemovePreview};
+use pamu_agent_runtime::{
+    model::{Workspace, WorkspaceRemovePreview},
+    worktrees::WorkspaceScriptDefinition,
+};
 use pamu_provider_api::PermissionMode;
 use tauri::State;
 use uuid::Uuid;
@@ -101,6 +104,36 @@ pub async fn agent_set_workspace_auto_run_worktree_setup(
     host.require_services()?
         .runtime
         .set_workspace_auto_run_worktree_setup(workspace_id, auto_run_worktree_setup)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Validates and persists local SQLite workspace script overrides for `workspace_id`.
+#[tauri::command]
+pub async fn agent_save_workspace_local_scripts(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    scripts: Vec<WorkspaceScriptDefinition>,
+) -> HostResult<Workspace> {
+    host.require_services()?
+        .runtime
+        .save_workspace_local_scripts(workspace_id, scripts)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Updates the workspace-level trust preference for repository-defined scripts.
+#[tauri::command]
+pub async fn agent_set_workspace_trusted_repo_scripts(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    trusted: bool,
+) -> HostResult<Workspace> {
+    host.require_services()?
+        .runtime
+        .set_workspace_trusted_repo_scripts(workspace_id, trusted)
         .await
         .map_err(HostCommandError::from)
 }

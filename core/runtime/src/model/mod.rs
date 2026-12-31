@@ -39,6 +39,7 @@ use crate::checkpoints::TurnCheckpointSummary;
 use crate::session_ops::{CompactionStatus, ContextHandoffStrategy, TurnKind};
 use crate::worktrees::{
     ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeResult, ThreadWorktreeStrategy,
+    WorkspaceScriptDefinition,
 };
 
 /// Maximum number of closable side-chat tabs retained simultaneously per parent thread.
@@ -157,6 +158,12 @@ pub struct Workspace {
     pub default_permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub auto_run_worktree_setup: bool,
+    #[serde(default)]
+    #[specta(optional)]
+    pub local_scripts: Vec<WorkspaceScriptDefinition>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub trusted_repo_scripts: bool,
 }
 
 /// Impact summary displayed before removing a registered workspace from Pamu.

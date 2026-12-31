@@ -65,6 +65,28 @@ export const setWorkspaceAutoRunWorktreeSetup = bindCommand(
     ),
 );
 
+export const saveWorkspaceLocalScripts = bindCommand(
+  "saveWorkspaceLocalScripts",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentSaveWorkspaceLocalScripts(
+        params.workspaceId,
+        params.scripts,
+      ),
+    ),
+);
+
+export const setWorkspaceTrustedRepoScripts = bindCommand(
+  "setWorkspaceTrustedRepoScripts",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentSetWorkspaceTrustedRepoScripts(
+        params.workspaceId,
+        params.trusted,
+      ),
+    ),
+);
+
 export const previewWorkspaceRemove = bindCommand(
   "previewWorkspaceRemove",
   (workspaceId) =>
@@ -406,6 +428,29 @@ export const waitWorktreeSetup = bindCommand(
   "waitWorktreeSetup",
   (terminalId) =>
     unwrapCommand(() => ipcCommands.agentWaitWorktreeSetup(terminalId)),
+);
+
+export const listWorkspaceScripts = bindCommand(
+  "listWorkspaceScripts",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentListWorkspaceScripts(
+        params.workspaceId,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
+export const startWorkspaceScript = bindCommand(
+  "startWorkspaceScript",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentStartWorkspaceScript(request)),
+);
+
+export const startWorktreeArchive = bindCommand(
+  "startWorktreeArchive",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentStartWorktreeArchive(request)),
 );
 
 export const onWorktreeCreationProgress = bindCommand(

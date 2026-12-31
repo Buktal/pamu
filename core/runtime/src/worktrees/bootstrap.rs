@@ -2,6 +2,7 @@
 //! setup command discovery for newly created managed Git worktrees.
 
 use std::{
+    collections::HashSet,
     fs::{self, OpenOptions},
     io::{self, Read},
     path::{Component, Path},
@@ -15,7 +16,10 @@ use serde::Deserialize;
 
 use crate::workspace_files::validate::is_git_metadata_name;
 
-use super::types::{WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode};
+use super::types::{
+    MAX_SCRIPT_CWD_CHARS, MAX_SCRIPT_ID_CHARS, MAX_SCRIPT_NAME_CHARS, MAX_WORKSPACE_SCRIPTS,
+    WorkspaceScriptDefinition, WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode,
+};
 
 /// Maximum `.worktreeinclude` file size read from the source repository root (64 KiB).
 const MAX_WORKTREE_INCLUDE_SPEC_BYTES: u64 = 64 * 1024;
@@ -47,11 +51,21 @@ pub(crate) struct RawWorktreeBootstrap {
     pub setup_diagnostic: Option<WorktreeSetupDiagnostic>,
 }
 
-/// Optional repository-local worktree setup descriptor stored at `.pamu/worktree-setup.json`.
+/// Optional repository-local script and worktree hook descriptor stored at
+/// `.pamu/worktree-setup.json` or `.pamu/scripts.json`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WorktreeSetupConfig {
     setup_command: Option<String>,
+    archive_command: Option<String>,
+    scripts: Option<Vec<WorkspaceScriptDefinition>>,
+}
+
+/// Validated workspace scripts and lifecycle hooks discovered from `.pamu/` config files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DiscoveredWorkspaceScriptsConfig {
+    pub archive_command: Option<String>,
+    pub scripts: Vec<WorkspaceScriptDefinition>,
 }
 
 /// Returns whether a relative path stays strictly inside its root without parent-dir traversal or `.git` segments.
@@ -314,21 +328,227 @@ pub(crate) struct DiscoveredWorktreeSetupHook {
     pub command: String,
 }
 
-/// Builds a structured diagnostic when `.pamu/worktree-setup.json` cannot be accepted.
-fn setup_diag(
+/// Builds a structured diagnostic when a `.pamu/` script config cannot be accepted.
+fn make_diag(
     code: WorktreeSetupDiagnosticCode,
     message: impl Into<String>,
-) -> (
-    Option<DiscoveredWorktreeSetupHook>,
-    Option<WorktreeSetupDiagnostic>,
-) {
-    (
-        None,
-        Some(WorktreeSetupDiagnostic {
-            code,
-            message: message.into(),
-        }),
-    )
+) -> WorktreeSetupDiagnostic {
+    WorktreeSetupDiagnostic {
+        code,
+        message: message.into(),
+    }
+}
+
+/// Validates a multiline command string (`setupCommand`, `archiveCommand`, or script `command`).
+fn validate_command_text(raw: &str, field_name: &str) -> Result<String, WorktreeSetupDiagnostic> {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let command = normalized.trim().to_string();
+    if command.is_empty() {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::EmptyCommand,
+            format!("{field_name} is empty"),
+        ));
+    }
+    if command.chars().count() > MAX_WORKTREE_SETUP_COMMAND_CHARS {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::CommandTooLong,
+            format!("{field_name} exceeds the 8,192 character limit"),
+        ));
+    }
+    if command
+        .chars()
+        .any(|ch| ch == '\0' || (ch.is_control() && ch != '\n' && ch != '\t'))
+    {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::InvalidControlChars,
+            format!("{field_name} contains unsupported control characters"),
+        ));
+    }
+    Ok(command)
+}
+
+/// Validates a single-line script metadata field (`id` or `name`) rejecting control characters.
+fn validate_single_line_field(
+    raw: &str,
+    field_name: &str,
+    max_chars: usize,
+) -> Result<String, WorktreeSetupDiagnostic> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::EmptyCommand,
+            format!("script {field_name} is empty"),
+        ));
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::CommandTooLong,
+            format!("script {field_name} exceeds the {max_chars} character limit"),
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::InvalidControlChars,
+            format!("script {field_name} contains unsupported control characters"),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validates an optional workspace-relative `cwd` rejecting parent-dir escapes, absolute paths, and `.git`.
+fn validate_script_cwd(raw: Option<&str>) -> Result<Option<String>, WorktreeSetupDiagnostic> {
+    let Some(raw_text) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_SCRIPT_CWD_CHARS {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::CommandTooLong,
+            format!("script cwd exceeds the {MAX_SCRIPT_CWD_CHARS} character limit"),
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::InvalidControlChars,
+            "script cwd contains unsupported control characters",
+        ));
+    }
+    let normalized = trimmed.replace('\\', "/");
+    if normalized.starts_with('/') || !is_safe_relative_worktree_path(Path::new(&normalized)) {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::SymlinkRejected,
+            "script cwd must be a safe relative path inside the workspace",
+        ));
+    }
+    Ok(Some(normalized))
+}
+
+/// Validates and normalizes a slice of workspace script definitions for repo configs or SQLite overrides.
+pub fn validate_workspace_scripts(
+    scripts: &[WorkspaceScriptDefinition],
+) -> Result<Vec<WorkspaceScriptDefinition>, WorktreeSetupDiagnostic> {
+    if scripts.len() > MAX_WORKSPACE_SCRIPTS {
+        return Err(make_diag(
+            WorktreeSetupDiagnosticCode::ConfigTooLarge,
+            format!("scripts exceeds the {MAX_WORKSPACE_SCRIPTS} script limit"),
+        ));
+    }
+    let mut seen_ids = HashSet::with_capacity(scripts.len());
+    let mut validated = Vec::with_capacity(scripts.len());
+    for entry in scripts {
+        let id = validate_single_line_field(&entry.id, "id", MAX_SCRIPT_ID_CHARS)?;
+        if !seen_ids.insert(id.clone()) {
+            return Err(make_diag(
+                WorktreeSetupDiagnosticCode::InvalidJson,
+                format!("duplicate script id '{id}'"),
+            ));
+        }
+        let name = validate_single_line_field(&entry.name, "name", MAX_SCRIPT_NAME_CHARS)?;
+        let command = validate_command_text(&entry.command, &format!("script '{id}' command"))?;
+        let cwd = validate_script_cwd(entry.cwd.as_deref())?;
+        validated.push(WorkspaceScriptDefinition {
+            id,
+            name,
+            command,
+            cwd,
+            run_mode: entry.run_mode,
+        });
+    }
+    Ok(validated)
+}
+
+/// Safely reads and parses `<execution_root>/.pamu/<file_name>` enforcing symlink, size, and escape checks.
+fn read_pamu_config_file(
+    execution_root: &Path,
+    file_name: &str,
+) -> (Option<WorktreeSetupConfig>, Option<WorktreeSetupDiagnostic>) {
+    let pamu_dir = execution_root.join(".pamu");
+    let Ok(dir_meta) = fs::symlink_metadata(&pamu_dir) else {
+        return (None, None);
+    };
+    if is_symlink_or_name_surrogate(&pamu_dir, &dir_meta).unwrap_or(true) {
+        return (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::SymlinkRejected,
+                ".pamu directory cannot be a symlink or reparse point",
+            )),
+        );
+    }
+    if !dir_meta.file_type().is_dir() {
+        return (None, None);
+    }
+    let config_path = pamu_dir.join(file_name);
+    let Ok(meta) = fs::symlink_metadata(&config_path) else {
+        return (None, None);
+    };
+    if is_symlink_or_name_surrogate(&config_path, &meta).unwrap_or(true) {
+        return (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::SymlinkRejected,
+                format!(".pamu/{file_name} cannot be a symlink or reparse point"),
+            )),
+        );
+    }
+    if !meta.file_type().is_file() {
+        return (None, None);
+    }
+    if meta.len() > MAX_SETUP_CONFIG_BYTES {
+        return (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::ConfigTooLarge,
+                format!(".pamu/{file_name} exceeds the 16 KiB limit"),
+            )),
+        );
+    }
+    let (Ok(canonical_root), Ok(canonical_config)) = (
+        dunce::canonicalize(execution_root),
+        dunce::canonicalize(&config_path),
+    ) else {
+        return (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::ReadFailed,
+                format!("Failed to resolve .pamu/{file_name} path"),
+            )),
+        );
+    };
+    if !canonical_config.starts_with(&canonical_root) {
+        return (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::SymlinkRejected,
+                format!(".pamu/{file_name} escapes the workspace root"),
+            )),
+        );
+    }
+    let raw = match fs::read_to_string(&canonical_config) {
+        Ok(text) => text,
+        Err(err) => {
+            return (
+                None,
+                Some(make_diag(
+                    WorktreeSetupDiagnosticCode::ReadFailed,
+                    format!("Failed to read .pamu/{file_name}: {err}"),
+                )),
+            );
+        }
+    };
+    match serde_json::from_str::<WorktreeSetupConfig>(&raw) {
+        Ok(cfg) => (Some(cfg), None),
+        Err(err) => (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::InvalidJson,
+                format!("Invalid JSON in .pamu/{file_name}: {err}"),
+            )),
+        ),
+    }
 }
 
 /// Discovers an optional setup script declared in `<worktree_root>/.pamu/worktree-setup.json`,
@@ -340,97 +560,75 @@ pub(crate) fn discover_worktree_setup_hook_detailed(
     Option<DiscoveredWorktreeSetupHook>,
     Option<WorktreeSetupDiagnostic>,
 ) {
-    let pamu_dir = worktree_root.join(".pamu");
-    let Ok(dir_meta) = fs::symlink_metadata(&pamu_dir) else {
+    let (parsed, diag) = read_pamu_config_file(worktree_root, "worktree-setup.json");
+    if diag.is_some() {
+        return (None, diag);
+    }
+    let Some(parsed) = parsed else {
         return (None, None);
     };
-    if is_symlink_or_name_surrogate(&pamu_dir, &dir_meta).unwrap_or(true) {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::SymlinkRejected,
-            ".pamu directory cannot be a symlink or reparse point",
-        );
-    }
-    if !dir_meta.file_type().is_dir() {
-        return (None, None);
-    }
-    let config_path = pamu_dir.join("worktree-setup.json");
-    let Ok(meta) = fs::symlink_metadata(&config_path) else {
-        return (None, None);
-    };
-    if is_symlink_or_name_surrogate(&config_path, &meta).unwrap_or(true) {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::SymlinkRejected,
-            ".pamu/worktree-setup.json cannot be a symlink or reparse point",
-        );
-    }
-    if !meta.file_type().is_file() {
-        return (None, None);
-    }
-    if meta.len() > MAX_SETUP_CONFIG_BYTES {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::ConfigTooLarge,
-            ".pamu/worktree-setup.json exceeds the 16 KiB limit",
-        );
-    }
-    let (Ok(canonical_root), Ok(canonical_config)) = (
-        dunce::canonicalize(worktree_root),
-        dunce::canonicalize(&config_path),
-    ) else {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::ReadFailed,
-            "Failed to resolve .pamu/worktree-setup.json path",
-        );
-    };
-    if !canonical_config.starts_with(&canonical_root) {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::SymlinkRejected,
-            ".pamu/worktree-setup.json escapes the worktree root",
-        );
-    }
-    let raw = match fs::read_to_string(&canonical_config) {
-        Ok(text) => text,
-        Err(err) => {
-            return setup_diag(
-                WorktreeSetupDiagnosticCode::ReadFailed,
-                format!("Failed to read .pamu/worktree-setup.json: {err}"),
-            );
+    let has_other_fields = parsed.archive_command.is_some() || parsed.scripts.is_some();
+    let Some(raw_setup) = parsed.setup_command else {
+        if has_other_fields {
+            return (None, None);
         }
+        return (
+            None,
+            Some(make_diag(
+                WorktreeSetupDiagnosticCode::EmptyCommand,
+                "setupCommand in .pamu/worktree-setup.json is empty",
+            )),
+        );
     };
-    let parsed: WorktreeSetupConfig = match serde_json::from_str(&raw) {
-        Ok(cfg) => cfg,
-        Err(err) => {
-            return setup_diag(
-                WorktreeSetupDiagnosticCode::InvalidJson,
-                format!("Invalid JSON in .pamu/worktree-setup.json: {err}"),
-            );
+    match validate_command_text(&raw_setup, "setupCommand in .pamu/worktree-setup.json") {
+        Ok(command) => (Some(DiscoveredWorktreeSetupHook { command }), None),
+        Err(err) => (None, Some(err)),
+    }
+}
+
+/// Discovers repository-defined workspace scripts and `archiveCommand` from `.pamu/scripts.json`
+/// and `.pamu/worktree-setup.json`, with `.pamu/scripts.json` taking precedence on duplicates.
+pub(crate) fn discover_workspace_scripts_config(
+    execution_root: &Path,
+) -> (
+    DiscoveredWorkspaceScriptsConfig,
+    Option<WorktreeSetupDiagnostic>,
+) {
+    let (setup_cfg, setup_diag) = read_pamu_config_file(execution_root, "worktree-setup.json");
+    let (scripts_cfg, scripts_diag) = read_pamu_config_file(execution_root, "scripts.json");
+    let mut diagnostic = scripts_diag.or(setup_diag);
+    let mut result = DiscoveredWorkspaceScriptsConfig::default();
+
+    for cfg in [setup_cfg, scripts_cfg].into_iter().flatten() {
+        if let Some(raw_archive) = cfg.archive_command {
+            match validate_command_text(&raw_archive, "archiveCommand") {
+                Ok(cmd) => result.archive_command = Some(cmd),
+                Err(err) if diagnostic.is_none() => diagnostic = Some(err),
+                Err(_) => {}
+            }
         }
-    };
-    let normalized = parsed
-        .setup_command
-        .unwrap_or_default()
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    let command = normalized.trim().to_string();
-    if command.is_empty() {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::EmptyCommand,
-            "setupCommand in .pamu/worktree-setup.json is empty",
-        );
+        if let Some(raw_scripts) = cfg.scripts {
+            match validate_workspace_scripts(&raw_scripts) {
+                Ok(valid) => merge_script_definitions(&mut result.scripts, valid),
+                Err(err) if diagnostic.is_none() => diagnostic = Some(err),
+                Err(_) => {}
+            }
+        }
     }
-    if command.chars().count() > MAX_WORKTREE_SETUP_COMMAND_CHARS {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::CommandTooLong,
-            "setupCommand exceeds the 8,192 character limit",
-        );
+
+    (result, diagnostic)
+}
+
+/// Merges `incoming` scripts into `target`, replacing existing entries with matching `id` in place.
+fn merge_script_definitions(
+    target: &mut Vec<WorkspaceScriptDefinition>,
+    incoming: Vec<WorkspaceScriptDefinition>,
+) {
+    for script in incoming {
+        if let Some(existing) = target.iter_mut().find(|item| item.id == script.id) {
+            *existing = script;
+        } else if target.len() < MAX_WORKSPACE_SCRIPTS {
+            target.push(script);
+        }
     }
-    if command
-        .chars()
-        .any(|ch| ch == '\0' || (ch.is_control() && ch != '\n' && ch != '\t'))
-    {
-        return setup_diag(
-            WorktreeSetupDiagnosticCode::InvalidControlChars,
-            "setupCommand contains unsupported control characters",
-        );
-    }
-    (Some(DiscoveredWorktreeSetupHook { command }), None)
 }

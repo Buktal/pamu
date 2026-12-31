@@ -363,6 +363,56 @@ impl AgentRuntime {
             .unwrap_or(false)
     }
 
+    /// Reads persisted local workspace script overrides and repo script trust flag without probing Git.
+    pub(crate) async fn workspace_script_prefs(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<(Vec<crate::worktrees::WorkspaceScriptDefinition>, bool), RuntimeError> {
+        self.inner
+            .store
+            .read(move |store| {
+                let ws = store.workspace(workspace_id)?;
+                Ok((
+                    ws.local_scripts,
+                    ws.trusted_repo_scripts || ws.auto_run_worktree_setup,
+                ))
+            })
+            .await
+    }
+
+    /// Validates and persists local workspace script overrides in SQLite without touching Git files.
+    pub async fn save_workspace_local_scripts(
+        &self,
+        workspace_id: Uuid,
+        scripts: Vec<crate::worktrees::WorkspaceScriptDefinition>,
+    ) -> Result<Workspace, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let validated = crate::worktrees::validate_workspace_scripts(&scripts).map_err(|diag| {
+            RuntimeError::Worktree(crate::WorktreeError::SetupHookUnavailable(diag.message))
+        })?;
+        let stored = self
+            .inner
+            .store
+            .write(move |store| store.update_workspace_local_scripts(workspace_id, &validated))
+            .await?;
+        Ok(hydrate_workspace(stored))
+    }
+
+    /// Updates whether repository-defined workspace scripts are trusted for `workspace_id`.
+    pub async fn set_workspace_trusted_repo_scripts(
+        &self,
+        workspace_id: Uuid,
+        trusted: bool,
+    ) -> Result<Workspace, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let stored = self
+            .inner
+            .store
+            .write(move |store| store.update_workspace_trusted_repo_scripts(workspace_id, trusted))
+            .await?;
+        Ok(hydrate_workspace(stored))
+    }
+
     /// Returns affected active thread, archived thread, and scheduled task counts before removal.
     pub async fn preview_workspace_remove(
         &self,
@@ -490,5 +540,7 @@ fn hydrate_workspace(stored: StoredWorkspace) -> Workspace {
         default_model_id: stored.default_model_id,
         default_permission_mode: stored.default_permission_mode,
         auto_run_worktree_setup: stored.auto_run_worktree_setup,
+        local_scripts: stored.local_scripts,
+        trusted_repo_scripts: stored.trusted_repo_scripts,
     }
 }

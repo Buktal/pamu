@@ -4,7 +4,8 @@
 
 use pamu_agent_runtime::worktrees::{
     ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
-    RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, StartWorktreeSetupRequest,
+    RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, StartWorkspaceScriptRequest,
+    StartWorktreeSetupRequest, WorkspaceScriptStartResult, WorkspaceScriptsSnapshot,
     WorktreeCreationRecord, WorktreeProbeUpdate, WorktreeSetupStartResult, WorktreeSetupWaitResult,
     WorktreeStartRefsResult,
 };
@@ -156,6 +157,53 @@ pub async fn agent_wait_worktree_setup(
     host.require_services()?
         .worktrees
         .wait_setup(terminal_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Lists merged repository and local SQLite workspace scripts plus optional `archiveCommand`.
+#[tauri::command]
+pub async fn agent_list_workspace_scripts(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceScriptsSnapshot> {
+    host.require_services()?
+        .worktrees
+        .list_workspace_scripts(workspace_id, worktree_path)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Spawns a dedicated PTY session running a named workspace script for a workspace or worktree.
+#[tauri::command]
+pub async fn agent_start_workspace_script(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: StartWorkspaceScriptRequest,
+) -> HostResult<WorkspaceScriptStartResult> {
+    let services = host.require_services()?;
+    let configured_shell = services.settings.current().terminal_shell;
+    services
+        .worktrees
+        .start_workspace_script(request, configured_shell)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Spawns a dedicated Archive PTY executing the verified worktree's configured `archiveCommand`.
+#[tauri::command]
+pub async fn agent_start_worktree_archive(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: StartWorktreeSetupRequest,
+) -> HostResult<WorktreeSetupStartResult> {
+    let services = host.require_services()?;
+    let configured_shell = services.settings.current().terminal_shell;
+    services
+        .worktrees
+        .start_archive(request, configured_shell)
         .await
         .map_err(HostCommandError::from)
 }

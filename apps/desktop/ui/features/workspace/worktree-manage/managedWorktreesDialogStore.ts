@@ -19,9 +19,16 @@ import {
   pruneManagedWorktrees,
   removeManagedWorktree,
   setWorkspaceAutoRunWorktreeSetup,
+  setWorkspaceTrustedRepoScripts,
+  startWorktreeArchive,
+  waitWorktreeSetup,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
+import {
+  requestRepoScriptTrustConfirmation,
+  useWorkspaceScriptsStore,
+} from "@/features/workspace/scripts";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   resolveWorktreeRemovalFailureMessage,
@@ -199,6 +206,49 @@ function applyProbeUpdateToDialogState(
   };
 }
 
+// Runs a configured `archiveCommand` in a labeled terminal tab before removing a healthy managed worktree.
+async function runWorktreeArchiveHook(
+  workspaceId: string,
+  worktree: ManagedWorktreeInfo,
+  archiveCommand: string,
+  trustedRepoScripts: boolean,
+): Promise<boolean> {
+  if (!trustedRepoScripts) {
+    const decision = await requestRepoScriptTrustConfirmation({
+      workspaceId,
+      workspaceName: worktree.repoName,
+      scriptName: "Worktree Archive",
+      command: archiveCommand,
+    });
+    if (!decision.run) return true;
+    if (decision.rememberTrust) {
+      await setWorkspaceTrustedRepoScripts({ workspaceId, trusted: true });
+    }
+  }
+
+  const started = await startWorktreeArchive({
+    workspaceId,
+    worktreePath: worktree.path,
+    label: "Worktree Archive",
+    cols: 120,
+    rows: 32,
+  });
+  useWorkbenchSyncStore.getState().requestAdoptTerminalSession({
+    root: {
+      workspaceId,
+      workspaceName: worktree.repoName,
+      worktreePath: worktree.path,
+      rootKey: buildExecutionRootKey(workspaceId, worktree.path),
+    },
+    session: started.terminal,
+    openDrawer: true,
+  });
+  const settled = await waitWorktreeSetup(started.terminal.terminalId);
+  return (
+    !settled.cancelled && (settled.exitCode === null || settled.exitCode === 0)
+  );
+}
+
 // Executes one safe worktree removal attempt, handling removed/requires_force/blocked/error outcomes.
 async function executeConfirmRemove(
   get: () => ManagedWorktreesDialogState,
@@ -228,6 +278,28 @@ async function executeConfirmRemove(
   });
 
   try {
+    const rootKey = buildExecutionRootKey(workspaceId, target.worktree.path);
+    const cachedSnapshot =
+      useWorkspaceScriptsStore.getState().snapshotsByRoot[rootKey] ?? null;
+    const isHealthy =
+      target.worktree.health !== "missing" &&
+      target.worktree.health !== "crash_leftover";
+    if (isHealthy && cachedSnapshot?.archiveCommand) {
+      const archiveOk = await runWorktreeArchiveHook(
+        workspaceId,
+        target.worktree,
+        cachedSnapshot.archiveCommand,
+        cachedSnapshot.trustedRepoScripts,
+      );
+      if (getSessionGen() !== expectedSessionGen) return false;
+      if (!archiveOk) {
+        return applyRemovalFailureState(
+          set,
+          target.worktree.path,
+          i18n.t("workspaceScripts.archiveFailedToast"),
+        );
+      }
+    }
     const result = await removeManagedWorktree({
       workspaceId,
       worktreePath: target.worktree.path,
@@ -526,6 +598,16 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
     requestRemove: (worktree) => {
       if (get().removing || worktree.health === "creating") return;
       set({ confirmTarget: createConfirmTarget(worktree) });
+      const workspaceId = get().workspaceId;
+      if (
+        workspaceId &&
+        worktree.health !== "missing" &&
+        worktree.health !== "crash_leftover"
+      ) {
+        void useWorkspaceScriptsStore
+          .getState()
+          .loadScripts(workspaceId, worktree.path);
+      }
     },
 
     // Dismisses the removal confirmation modal unless removal is actively executing.

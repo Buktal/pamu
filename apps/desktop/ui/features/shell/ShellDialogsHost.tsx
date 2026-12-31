@@ -12,6 +12,7 @@ import { useCheckpointRestoreDialogStore } from "@/features/threads/checkpoints/
 import { useRewindDialogStore } from "@/features/threads/rewind/rewindDialogStore";
 import { useGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { usePullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
+import { useWorkspaceScriptsStore } from "@/features/workspace/scripts/workspaceScriptsStore";
 import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
@@ -49,6 +50,16 @@ const WorktreeSetupConfirmDialog = lazy(() =>
   import(
     "@/features/workspace/worktree-creation/WorktreeSetupConfirmDialog"
   ).then((m) => ({ default: m.WorktreeSetupConfirmDialog })),
+);
+const WorkspaceScriptsConfigureDialog = lazy(() =>
+  import("@/features/workspace/scripts/WorkspaceScriptsConfigureDialog").then(
+    (m) => ({ default: m.WorkspaceScriptsConfigureDialog }),
+  ),
+);
+const WorkspaceScriptTrustDialog = lazy(() =>
+  import("@/features/workspace/scripts/WorkspaceScriptTrustDialog").then(
+    (m) => ({ default: m.WorkspaceScriptTrustDialog }),
+  ),
 );
 const CommandPaletteDialog = lazy(() =>
   import("./command-palette/CommandPaletteDialog").then((m) => ({
@@ -118,6 +129,12 @@ export function ShellDialogsHost({
   const worktreeSetupConfirmOpen = useWorktreeSetupConfirmStore(
     (state) => state.pending !== null,
   );
+  const workspaceScriptsConfigureOpen = useWorkspaceScriptsStore(
+    (state) => state.configureOpen,
+  );
+  const workspaceScriptTrustOpen = useWorkspaceScriptsStore(
+    (state) => state.pendingTrust !== null,
+  );
   const gitWorkflowDialogOpen = useGitWorkflowStore(
     (state) =>
       state.createBranchOpen ||
@@ -156,6 +173,8 @@ export function ShellDialogsHost({
       {exitPromptOpen && <ExitConfirmDialog />}
       {trustDialogOpen && <WorkspaceTrustDialog />}
       {worktreeSetupConfirmOpen && <WorktreeSetupConfirmDialog />}
+      {workspaceScriptsConfigureOpen && <WorkspaceScriptsConfigureDialog />}
+      {workspaceScriptTrustOpen && <WorkspaceScriptTrustDialog />}
       {commandPaletteOpen && <CommandPaletteDialog />}
       {(gitWorkflowDialogOpen || pullRequestDialogOpen) && (
         <ExecutionRootDeliveryHost />

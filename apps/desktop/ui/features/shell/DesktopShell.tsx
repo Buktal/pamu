@@ -66,6 +66,7 @@ import {
   type TitleBarBreadcrumbItem,
   type TitleBarThreadChrome,
 } from "./titlebar/TitleBar";
+import { TitleBarScriptsMenu } from "./titlebar/TitleBarScriptsMenu";
 import type { TitleBarThreadTitleMenuConfig } from "./titlebar/TitleBarThreadTitle";
 import { useTitleBarThreadMenu } from "./titlebar/useTitleBarThreadMenu";
 import { useAppShellStage } from "./useAppShellStage";
@@ -519,6 +520,11 @@ export function DesktopShell() {
           stage.activeView === "schedules" ? schedulesBreadcrumb : null
         }
         showSidePaneToggle={false}
+        scriptsSlot={
+          stage.canShowSidePane && stage.activeExecutionRoot ? (
+            <TitleBarScriptsMenu executionRoot={stage.activeExecutionRoot} />
+          ) : null
+        }
         showTerminalToggle={stage.canShowSidePane}
         terminalOpen={stage.showTerminalDrawer}
         onToggleTerminal={stage.handleToggleTerminal}

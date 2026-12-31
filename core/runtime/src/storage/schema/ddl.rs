@@ -41,6 +41,8 @@ CREATE TABLE workspaces (
         OR default_permission_mode IN ('read_only', 'ask', 'auto_edit', 'full_access')
     ),
     auto_run_worktree_setup INTEGER NOT NULL DEFAULT 0 CHECK (auto_run_worktree_setup IN (0, 1)),
+    local_scripts_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(local_scripts_json) AND json_type(local_scripts_json) = 'array'),
+    trusted_repo_scripts INTEGER NOT NULL DEFAULT 0 CHECK (trusted_repo_scripts IN (0, 1)),
     sort_order INTEGER NOT NULL DEFAULT 0 CHECK (sort_order >= 0),
     last_opened_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,

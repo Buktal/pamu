@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError, error::RuntimeCoreError, model::WorkspaceRemovePreview,
-    workspace::CanonicalWorkspace,
+    workspace::CanonicalWorkspace, worktrees::WorkspaceScriptDefinition,
 };
 
 use super::{
@@ -46,10 +46,12 @@ pub(crate) struct StoredWorkspace {
     pub default_model_id: Option<String>,
     pub default_permission_mode: Option<PermissionMode>,
     pub auto_run_worktree_setup: bool,
+    pub local_scripts: Vec<WorkspaceScriptDefinition>,
+    pub trusted_repo_scripts: bool,
 }
 
 /// Shared column list selected from `workspaces`.
-const WORKSPACE_COLUMNS: &str = "id, path, name, sort_order, last_opened_at, default_instance_id, default_model_id, default_permission_mode, auto_run_worktree_setup";
+const WORKSPACE_COLUMNS: &str = "id, path, name, sort_order, last_opened_at, default_instance_id, default_model_id, default_permission_mode, auto_run_worktree_setup, local_scripts_json, trusted_repo_scripts";
 
 /// Migrates extension enable/disable overrides before a merged workspace row is deleted,
 /// keeping the newest `updated_at` row on primary-key conflicts.
@@ -139,17 +141,26 @@ fn merge_workspace_records_tx(
         params![existing_id, workspace_id],
     )?;
     migrate_workspace_extensions_tx(tx, workspace_id, existing_id)?;
-    let source_auto_run: i64 = tx.query_row(
-        "SELECT auto_run_worktree_setup FROM workspaces WHERE id = ?",
+    let (source_auto_run, source_trusted, source_scripts_json): (i64, i64, String) = tx.query_row(
+        "SELECT auto_run_worktree_setup, trusted_repo_scripts, local_scripts_json FROM workspaces WHERE id = ?",
         [workspace_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let existing_scripts_json: String = tx.query_row(
+        "SELECT local_scripts_json FROM workspaces WHERE id = ?",
+        [existing_id],
         |row| row.get(0),
     )?;
+    let merged_scripts_json =
+        merge_local_scripts_json(&existing_scripts_json, &source_scripts_json);
     tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
     tx.execute(
         "UPDATE workspaces
          SET path = ?1,
              name = ?2,
              auto_run_worktree_setup = MAX(auto_run_worktree_setup, ?5),
+             trusted_repo_scripts = MAX(trusted_repo_scripts, ?6),
+             local_scripts_json = ?7,
              last_opened_at = ?3,
              updated_at = MAX(updated_at, ?3)
          WHERE id = ?4",
@@ -159,6 +170,8 @@ fn merge_workspace_records_tx(
             now_ms,
             existing_id,
             source_auto_run,
+            source_trusted,
+            merged_scripts_json,
         ],
     )?;
     recompact_workspace_sort_orders_tx(tx)?;
@@ -300,6 +313,67 @@ impl Store {
                 now_ms,
                 workspace_id,
             ])?
+        };
+        if updated == 0 {
+            return Err(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound));
+        }
+        let stored = {
+            let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+            let mut stmt = tx.prepare_cached(&sql)?;
+            stmt.query_row([workspace_id], read_workspace)?
+        };
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Persists validated local workspace script overrides on `workspace_id`.
+    pub fn update_workspace_local_scripts(
+        &mut self,
+        workspace_id: Uuid,
+        scripts: &[WorkspaceScriptDefinition],
+    ) -> Result<StoredWorkspace, RuntimeError> {
+        let json = serde_json::to_string(scripts).map_err(|err| {
+            RuntimeError::Worktree(crate::error::WorktreeError::SetupHookUnavailable(format!(
+                "Failed to serialize workspace scripts: {err}"
+            )))
+        })?;
+        let tx = self.write_tx()?;
+        let now_ms = crate::support::now_epoch_millis();
+        let updated = {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE workspaces
+                 SET local_scripts_json = ?, updated_at = ?
+                 WHERE id = ?",
+            )?;
+            stmt.execute(params![json, now_ms, workspace_id])?
+        };
+        if updated == 0 {
+            return Err(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound));
+        }
+        let stored = {
+            let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+            let mut stmt = tx.prepare_cached(&sql)?;
+            stmt.query_row([workspace_id], read_workspace)?
+        };
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Updates whether repository-defined workspace scripts are trusted for `workspace_id`.
+    pub fn update_workspace_trusted_repo_scripts(
+        &mut self,
+        workspace_id: Uuid,
+        trusted: bool,
+    ) -> Result<StoredWorkspace, RuntimeError> {
+        let tx = self.write_tx()?;
+        let now_ms = crate::support::now_epoch_millis();
+        let updated = {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE workspaces
+                 SET trusted_repo_scripts = ?, updated_at = ?
+                 WHERE id = ?",
+            )?;
+            stmt.execute(params![i64::from(trusted), now_ms, workspace_id])?
         };
         if updated == 0 {
             return Err(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound));
@@ -573,7 +647,25 @@ pub(super) fn upsert_workspace_in_tx(
         default_model_id: None,
         default_permission_mode: None,
         auto_run_worktree_setup: false,
+        local_scripts: Vec::new(),
+        trusted_repo_scripts: false,
     })
+}
+
+/// Merges two serialized `local_scripts_json` arrays while preserving `existing` entries on duplicate IDs.
+fn merge_local_scripts_json(existing_json: &str, incoming_json: &str) -> String {
+    let mut merged: Vec<WorkspaceScriptDefinition> =
+        serde_json::from_str(existing_json).unwrap_or_default();
+    let incoming: Vec<WorkspaceScriptDefinition> =
+        serde_json::from_str(incoming_json).unwrap_or_default();
+    for script in incoming {
+        if !merged.iter().any(|item| item.id == script.id)
+            && merged.len() < crate::worktrees::MAX_WORKSPACE_SCRIPTS
+        {
+            merged.push(script);
+        }
+    }
+    serde_json::to_string(&merged).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// Maps a `workspaces` table row into an internal `StoredWorkspace`.
@@ -584,6 +676,11 @@ fn read_workspace(row: &Row<'_>) -> rusqlite::Result<StoredWorkspace> {
         .map(|raw| PermissionMode::parse(raw).ok_or(rusqlite::types::FromSqlError::InvalidType))
         .transpose()?;
     let auto_run_raw: i64 = row.get("auto_run_worktree_setup")?;
+    let trusted_raw: i64 = row.get("trusted_repo_scripts")?;
+    let local_scripts_json: String = row.get("local_scripts_json")?;
+    let local_scripts: Vec<WorkspaceScriptDefinition> =
+        serde_json::from_str(&local_scripts_json)
+            .map_err(|err| rusqlite::types::FromSqlError::Other(Box::new(err)))?;
     Ok(StoredWorkspace {
         id: row.get("id")?,
         path: row.get::<_, String>("path")?.into(),
@@ -594,5 +691,7 @@ fn read_workspace(row: &Row<'_>) -> rusqlite::Result<StoredWorkspace> {
         default_model_id: row.get("default_model_id")?,
         default_permission_mode,
         auto_run_worktree_setup: auto_run_raw == 1,
+        local_scripts,
+        trusted_repo_scripts: trusted_raw == 1,
     })
 }

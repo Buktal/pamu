@@ -423,3 +423,100 @@ pub struct ActiveWorktreeCreationSummary {
     pub branch_name: Option<String>,
     pub worktree_path: Option<String>,
 }
+
+/// Maximum number of scripts accepted per repository config or per local workspace override list.
+pub const MAX_WORKSPACE_SCRIPTS: usize = 32;
+
+/// Maximum accepted Unicode character length for a workspace script identifier.
+pub const MAX_SCRIPT_ID_CHARS: usize = 64;
+
+/// Maximum accepted Unicode character length for a workspace script display name.
+pub const MAX_SCRIPT_NAME_CHARS: usize = 80;
+
+/// Maximum accepted Unicode character length for an optional relative script working directory.
+pub const MAX_SCRIPT_CWD_CHARS: usize = 256;
+
+/// Concurrency mode governing whether starting a script stops its active session in the same execution root.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceScriptRunMode {
+    Concurrent,
+    #[default]
+    Nonconcurrent,
+}
+
+/// Origin of a resolved workspace script shown in the TitleBar Run menu.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceScriptSource {
+    Repo,
+    Local,
+}
+
+/// Persisted or repository-declared workspace script definition.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceScriptDefinition {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub run_mode: WorkspaceScriptRunMode,
+}
+
+/// Resolved workspace script returned to the UI with its origin (`repo` or `local`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedWorkspaceScript {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub run_mode: WorkspaceScriptRunMode,
+    pub source: WorkspaceScriptSource,
+}
+
+/// Snapshot of merged repository and local workspace scripts for an execution root.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceScriptsSnapshot {
+    pub workspace_id: Uuid,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub scripts: Vec<ResolvedWorkspaceScript>,
+    #[serde(default)]
+    pub archive_command: Option<String>,
+    #[serde(default)]
+    pub diagnostic: Option<WorktreeSetupDiagnostic>,
+    #[serde(default)]
+    pub trusted_repo_scripts: bool,
+}
+
+/// Request payload launching a named workspace script inside a dedicated PTY session.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartWorkspaceScriptRequest {
+    pub workspace_id: Uuid,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    pub script_id: String,
+    #[serde(default)]
+    pub cols: Option<u16>,
+    #[serde(default)]
+    pub rows: Option<u16>,
+}
+
+/// Response returned after spawning a workspace script PTY session.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceScriptStartResult {
+    pub terminal: TerminalSessionInfo,
+    pub script: ResolvedWorkspaceScript,
+    #[serde(default)]
+    pub stopped_terminal_ids: Vec<Uuid>,
+}

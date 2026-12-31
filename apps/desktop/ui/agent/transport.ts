@@ -122,6 +122,7 @@ import type {
   StageAttachmentInput,
   StagedAttachment,
   StartupRecoveryState,
+  StartWorkspaceScriptRequest,
   StartWorktreeSetupRequest,
   StreamMessage,
   TerminalSessionInfo,
@@ -169,6 +170,9 @@ import type {
   WorkspaceReference,
   WorkspaceReferenceValidation,
   WorkspaceRemovePreview,
+  WorkspaceScriptDefinition,
+  WorkspaceScriptStartResult,
+  WorkspaceScriptsSnapshot,
   WorktreeCreationProgressEvent,
   WorktreeCreationRecord,
   WorktreeProbeUpdate,
@@ -224,6 +228,14 @@ export interface AgentTransport {
   setWorkspaceAutoRunWorktreeSetup(params: {
     workspaceId: string;
     autoRunWorktreeSetup: boolean;
+  }): Promise<Workspace>;
+  saveWorkspaceLocalScripts(params: {
+    workspaceId: string;
+    scripts: WorkspaceScriptDefinition[];
+  }): Promise<Workspace>;
+  setWorkspaceTrustedRepoScripts(params: {
+    workspaceId: string;
+    trusted: boolean;
   }): Promise<Workspace>;
   previewWorkspaceRemove(workspaceId: string): Promise<WorkspaceRemovePreview>;
   removeWorkspace(workspaceId: string): Promise<void>;
@@ -487,6 +499,16 @@ export interface AgentTransport {
     request: StartWorktreeSetupRequest,
   ): Promise<WorktreeSetupStartResult>;
   waitWorktreeSetup(terminalId: string): Promise<WorktreeSetupWaitResult>;
+  listWorkspaceScripts(params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceScriptsSnapshot>;
+  startWorkspaceScript(
+    request: StartWorkspaceScriptRequest,
+  ): Promise<WorkspaceScriptStartResult>;
+  startWorktreeArchive(
+    request: StartWorktreeSetupRequest,
+  ): Promise<WorktreeSetupStartResult>;
   onWorktreeCreationProgress(
     onEvent: (event: WorktreeCreationProgressEvent) => void,
   ): Promise<UnlistenFn>;

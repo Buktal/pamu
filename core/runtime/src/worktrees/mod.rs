@@ -24,6 +24,7 @@ use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 
 pub use self::bootstrap::{
     MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
+    validate_workspace_scripts,
 };
 pub use self::reconcile::{WORKTREE_PROBE_CONCURRENCY, WorktreeProbeTarget};
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
@@ -32,16 +33,19 @@ pub use self::service::ManagedWorktreeService;
 pub use self::types::{
     ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
     CreateThreadResult, DeleteThreadOptions, ExclusiveWorktreeDeletePreview,
-    MAX_RETAINED_WORKTREE_CREATIONS, ManagedWorktreeHealth, ManagedWorktreeInfo,
+    MAX_RETAINED_WORKTREE_CREATIONS, MAX_SCRIPT_CWD_CHARS, MAX_SCRIPT_ID_CHARS,
+    MAX_SCRIPT_NAME_CHARS, MAX_WORKSPACE_SCRIPTS, ManagedWorktreeHealth, ManagedWorktreeInfo,
     ManagedWorktreeListResult, ManagedWorktreeThreadRef, PAMU_CREATE_LOCK_REASON_PREFIX,
     PruneManagedWorktreesResult, RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest,
-    RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, StartWorktreeSetupRequest,
-    ThreadWorktreeStrategy, WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeBootstrapSummary,
-    WorktreeBranchRetentionReason, WorktreeCreationPhase, WorktreeCreationProgressEvent,
-    WorktreeCreationRecord, WorktreeDirtySummary, WorktreeProbeUpdate, WorktreeRemovalBlocker,
-    WorktreeRemovalBlockerKind, WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode,
-    WorktreeSetupHookInfo, WorktreeSetupStartResult, WorktreeSetupWaitResult, WorktreeStartHead,
-    WorktreeStartRefsResult,
+    RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, ResolvedWorkspaceScript,
+    StartWorkspaceScriptRequest, StartWorktreeSetupRequest, ThreadWorktreeStrategy,
+    WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorkspaceScriptDefinition, WorkspaceScriptRunMode,
+    WorkspaceScriptSource, WorkspaceScriptStartResult, WorkspaceScriptsSnapshot,
+    WorktreeBootstrapSummary, WorktreeBranchRetentionReason, WorktreeCreationPhase,
+    WorktreeCreationProgressEvent, WorktreeCreationRecord, WorktreeDirtySummary,
+    WorktreeProbeUpdate, WorktreeRemovalBlocker, WorktreeRemovalBlockerKind,
+    WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode, WorktreeSetupHookInfo,
+    WorktreeSetupStartResult, WorktreeSetupWaitResult, WorktreeStartHead, WorktreeStartRefsResult,
 };
 
 /// Configurable timeout policy injected when opening `ManagedWorktreeService`.

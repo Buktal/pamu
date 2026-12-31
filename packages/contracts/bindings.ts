@@ -380,6 +380,15 @@ export const commands = {
 	/** Awaits settlement of a Setup PTY session and returns its authoritative OS exit code and cancel flag. */
 	agentWaitWorktreeSetup: (terminalId: string, options?: InvokeOptions) =>
 		typedError<WorktreeSetupWaitResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_wait_worktree_setup", { terminalId }, options)),
+	/** Lists merged repository and local SQLite workspace scripts plus optional `archiveCommand`. */
+	agentListWorkspaceScripts: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<WorkspaceScriptsSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_workspace_scripts", { workspaceId, worktreePath }, options)),
+	/** Spawns a dedicated PTY session running a named workspace script for a workspace or worktree. */
+	agentStartWorkspaceScript: (request: StartWorkspaceScriptRequest, options?: InvokeOptions) =>
+		typedError<WorkspaceScriptStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_start_workspace_script", { request }, options)),
+	/** Spawns a dedicated Archive PTY executing the verified worktree's configured `archiveCommand`. */
+	agentStartWorktreeArchive: (request: StartWorktreeSetupRequest, options?: InvokeOptions) =>
+		typedError<WorktreeSetupStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_start_worktree_archive", { request }, options)),
 	/** Returns a bounded unified diff (<= 8 MiB) for one turn's checkpoint or restore impact preview. */
 	agentGetCheckpointDiff: (request: CheckpointDiffRequest, options?: InvokeOptions) =>
 		typedError<CheckpointDiffResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_checkpoint_diff", { request }, options)),
@@ -458,6 +467,12 @@ export const commands = {
 	/** Updates the workspace-level preference controlling automatic worktree setup script execution. */
 	agentSetWorkspaceAutoRunWorktreeSetup: (workspaceId: string, autoRunWorktreeSetup: boolean, options?: InvokeOptions) =>
 		typedError<Workspace, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_workspace_auto_run_worktree_setup", { workspaceId, autoRunWorktreeSetup }, options)),
+	/** Validates and persists local SQLite workspace script overrides for `workspace_id`. */
+	agentSaveWorkspaceLocalScripts: (workspaceId: string, scripts: WorkspaceScriptDefinition[], options?: InvokeOptions) =>
+		typedError<Workspace, CommandFailureEnvelope>(__TAURI_INVOKE("agent_save_workspace_local_scripts", { workspaceId, scripts }, options)),
+	/** Updates the workspace-level trust preference for repository-defined scripts. */
+	agentSetWorkspaceTrustedRepoScripts: (workspaceId: string, trusted: boolean, options?: InvokeOptions) =>
+		typedError<Workspace, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_workspace_trusted_repo_scripts", { workspaceId, trusted }, options)),
 	/** Returns affected active thread, archived thread, and scheduled task counts before removing a workspace. */
 	agentPreviewWorkspaceRemove: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<WorkspaceRemovePreview, CommandFailureEnvelope>(__TAURI_INVOKE("agent_preview_workspace_remove", { workspaceId }, options)),
@@ -2917,6 +2932,16 @@ export type RemoveManagedWorktreeResult = {
 /**  Outcome classification returned by `ManagedWorktreeService::remove` and coupled thread deletion. */
 export type RemoveManagedWorktreeStatus = "removed" | "blocked" | "requires_force" | "failed";
 
+/**  Resolved workspace script returned to the UI with its origin (`repo` or `local`). */
+export type ResolvedWorkspaceScript = {
+	id: string,
+	name: string,
+	command: string,
+	cwd: string | null,
+	runMode: WorkspaceScriptRunMode,
+	source: WorkspaceScriptSource,
+};
+
 /**  Request payload for `agent_restore_checkpoint`. */
 export type RestoreCheckpointRequest = {
 	threadId: string,
@@ -3188,6 +3213,15 @@ export type StagedAttachment = {
 	thumbnailDataUrl: string | null,
 };
 
+/**  Request payload launching a named workspace script inside a dedicated PTY session. */
+export type StartWorkspaceScriptRequest = {
+	workspaceId: string,
+	worktreePath?: string | null,
+	scriptId: string,
+	cols?: number | null,
+	rows?: number | null,
+};
+
 /**  Request payload launching the discovered `.pamu/worktree-setup.json` script inside a Setup PTY. */
 export type StartWorktreeSetupRequest = {
 	workspaceId: string,
@@ -3292,6 +3326,7 @@ export type TerminalSessionInfo = {
 	cwd: string,
 	shell: string,
 	label: string,
+	scriptId?: string | null,
 	status: TerminalStatus,
 	pid: number | null,
 	exitCode: number | null,
@@ -3948,6 +3983,8 @@ export type Workspace = {
 	defaultModelId: string | null,
 	defaultPermissionMode: PermissionMode | null,
 	autoRunWorktreeSetup: boolean,
+	localScripts?: WorkspaceScriptDefinition[],
+	trustedRepoScripts?: boolean,
 };
 
 /**  One persisted command allow or deny rule scoped to a canonical repository root. */
@@ -4120,6 +4157,38 @@ export type WorkspaceRemovePreview = {
 	activeThreadCount: number,
 	archivedThreadCount: number,
 	scheduledTaskCount: number,
+};
+
+/**  Persisted or repository-declared workspace script definition. */
+export type WorkspaceScriptDefinition = {
+	id: string,
+	name: string,
+	command: string,
+	cwd: string | null,
+	runMode: WorkspaceScriptRunMode,
+};
+
+/**  Concurrency mode governing whether starting a script stops its active session in the same execution root. */
+export type WorkspaceScriptRunMode = "concurrent" | "nonconcurrent";
+
+/**  Origin of a resolved workspace script shown in the TitleBar Run menu. */
+export type WorkspaceScriptSource = "repo" | "local";
+
+/**  Response returned after spawning a workspace script PTY session. */
+export type WorkspaceScriptStartResult = {
+	terminal: TerminalSessionInfo,
+	script: ResolvedWorkspaceScript,
+	stoppedTerminalIds: string[],
+};
+
+/**  Snapshot of merged repository and local workspace scripts for an execution root. */
+export type WorkspaceScriptsSnapshot = {
+	workspaceId: string,
+	worktreePath: string | null,
+	scripts: ResolvedWorkspaceScript[],
+	archiveCommand: string | null,
+	diagnostic: WorktreeSetupDiagnostic | null,
+	trustedRepoScripts: boolean,
 };
 
 /**  Unified bootstrap report returned directly whenever a managed worktree is created or rebuilt. */
