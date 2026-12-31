@@ -15,6 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
+import { StatusBadge } from "@/components/StatusBadge";
 import { PROVIDER_UI_CATALOG } from "@/features/providers";
 import { localizeCliBrokenReason } from "@/i18n";
 import { AgentBrandIcon } from "./AgentBrandIcon";
@@ -129,17 +130,15 @@ export function MarketplaceCard({
                 {upgradePair}
               </span>
             ) : showBadge ? (
-              <span
+              <StatusBadge
+                tone={badge.tone}
                 data-testid={`marketplace-version-badge-${entry.id}`}
                 title={versionDetail ?? undefined}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0 text-xs font-medium",
-                  badge.toneClass,
-                )}
+                className="shrink-0 gap-1 px-1.5 py-0"
               >
                 <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
                 <span>{t(badge.labelKey)}</span>
-              </span>
+              </StatusBadge>
             ) : null}
             {showOriginBadge && entry.origin === "builtin" ? (
               <span

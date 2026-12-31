@@ -295,13 +295,43 @@ export function inferProviderPresetFromEnv(
   const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
   if (!binding) return null;
 
-  // Prefer an exact non-empty Base URL match first so multi-endpoint providers (OpenCode/Pi) restore accurately.
-  for (const preset of binding.presets) {
-    if (preset.baseUrl.length === 0) continue;
-    const currentUrl = readPlainEnvVar(rows, preset.baseUrlEnvName).trim();
-    if (currentUrl === preset.baseUrl) {
+  // Prefer an exact non-empty Base URL match whose own API key is populated so custom URLs
+  // that happen to match a preset URL do not re-bind to an empty sibling key on remount.
+  const urlMatchedPresets = binding.presets.filter(
+    (preset) =>
+      preset.baseUrl.length > 0 &&
+      readPlainEnvVar(rows, preset.baseUrlEnvName).trim() === preset.baseUrl,
+  );
+  for (const preset of urlMatchedPresets) {
+    if (
+      hasPopulatedSecretDraft(readSecretEnvVarDraft(rows, preset.apiKeyEnvName))
+    ) {
       return preset;
     }
+  }
+  if (urlMatchedPresets.length > 0) {
+    const hasAnyPopulatedManagedKey =
+      hasPopulatedSecretDraft(
+        readSecretEnvVarDraft(rows, binding.defaultApiKeyEnvName),
+      ) ||
+      binding.presets.some((preset) =>
+        hasPopulatedSecretDraft(
+          readSecretEnvVarDraft(rows, preset.apiKeyEnvName),
+        ),
+      );
+    return hasAnyPopulatedManagedKey ? null : urlMatchedPresets[0];
+  }
+
+  // When any preset Base URL env var or the default Base URL holds a custom URL matching no preset,
+  // do not fall back to an orphaned secret.
+  const hasAnyCustomBaseUrl =
+    readPlainEnvVar(rows, binding.defaultBaseUrlEnvName).trim().length > 0 ||
+    binding.presets.some(
+      (preset) =>
+        readPlainEnvVar(rows, preset.baseUrlEnvName).trim().length > 0,
+    );
+  if (hasAnyCustomBaseUrl) {
+    return null;
   }
 
   // Next, match a preset whose non-default API key env var is populated or stored in the secret vault.
@@ -317,20 +347,129 @@ export function inferProviderPresetFromEnv(
   }
 
   // Finally, if no non-empty Base URL is configured on any preset env var, match the default official preset.
-  const hasAnyBaseUrl = binding.presets.some(
-    (preset) => readPlainEnvVar(rows, preset.baseUrlEnvName).trim().length > 0,
+  return (
+    binding.presets.find(
+      (preset) =>
+        preset.baseUrl === "" &&
+        preset.apiKeyEnvName === binding.defaultApiKeyEnvName,
+    ) ?? null
   );
-  if (!hasAnyBaseUrl) {
-    return (
-      binding.presets.find(
-        (preset) =>
-          preset.baseUrl === "" &&
-          preset.apiKeyEnvName === binding.defaultApiKeyEnvName,
-      ) ?? null
-    );
-  }
+}
 
-  return null;
+// Returns whether a secret draft row holds a stored secret or non-empty unsaved replacement.
+function hasPopulatedSecretDraft(secret: SecretFieldDraft): boolean {
+  return (
+    (secret.hasStoredSecret && secret.mode !== "clear") ||
+    (secret.mode === "set" && secret.inputValue.trim().length > 0)
+  );
+}
+
+export interface PinnedPresetEnv {
+  apiKeyEnvName: string;
+  baseUrlEnvName: string;
+}
+
+export interface ApiCredentialEnvOptions {
+  customSelected?: boolean;
+  pinnedPresetEnv?: PinnedPresetEnv | null;
+}
+
+// Resolves active API key and Base URL env var names while preserving preset keys during custom URL edits.
+export function resolveActiveApiCredentialEnvNames(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+  options?: ApiCredentialEnvOptions,
+): {
+  inferredPreset: ProviderApiEndpointPreset | null;
+  activeApiKeyEnv: string;
+  activeBaseUrlEnv: string;
+} {
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
+  if (!binding) {
+    return {
+      inferredPreset: null,
+      activeApiKeyEnv: "",
+      activeBaseUrlEnv: "",
+    };
+  }
+  if (options?.customSelected) {
+    return {
+      inferredPreset: null,
+      activeApiKeyEnv: binding.defaultApiKeyEnvName,
+      activeBaseUrlEnv: binding.defaultBaseUrlEnvName,
+    };
+  }
+  const inferredPreset = inferProviderPresetFromEnv(providerKind, rows);
+  if (inferredPreset) {
+    return {
+      inferredPreset,
+      activeApiKeyEnv: inferredPreset.apiKeyEnvName,
+      activeBaseUrlEnv: inferredPreset.baseUrlEnvName,
+    };
+  }
+  if (options?.pinnedPresetEnv) {
+    return {
+      inferredPreset: null,
+      activeApiKeyEnv: options.pinnedPresetEnv.apiKeyEnvName,
+      activeBaseUrlEnv: options.pinnedPresetEnv.baseUrlEnvName,
+    };
+  }
+  const siblingBaseUrlPreset = binding.presets.find(
+    (preset) =>
+      preset.baseUrlEnvName !== binding.defaultBaseUrlEnvName &&
+      readPlainEnvVar(rows, preset.baseUrlEnvName).trim().length > 0,
+  );
+  if (siblingBaseUrlPreset) {
+    return {
+      inferredPreset: null,
+      activeApiKeyEnv: siblingBaseUrlPreset.apiKeyEnvName,
+      activeBaseUrlEnv: siblingBaseUrlPreset.baseUrlEnvName,
+    };
+  }
+  const hasCustomDefaultUrl =
+    readPlainEnvVar(rows, binding.defaultBaseUrlEnvName).trim().length > 0;
+  const hasDefaultKey = hasPopulatedSecretDraft(
+    readSecretEnvVarDraft(rows, binding.defaultApiKeyEnvName),
+  );
+  if (hasCustomDefaultUrl && !hasDefaultKey) {
+    const presetWithKey = binding.presets.find(
+      (preset) =>
+        preset.baseUrlEnvName === binding.defaultBaseUrlEnvName &&
+        preset.apiKeyEnvName !== binding.defaultApiKeyEnvName &&
+        hasPopulatedSecretDraft(
+          readSecretEnvVarDraft(rows, preset.apiKeyEnvName),
+        ),
+    );
+    if (presetWithKey) {
+      return {
+        inferredPreset: null,
+        activeApiKeyEnv: presetWithKey.apiKeyEnvName,
+        activeBaseUrlEnv: binding.defaultBaseUrlEnvName,
+      };
+    }
+  }
+  return {
+    inferredPreset: null,
+    activeApiKeyEnv: binding.defaultApiKeyEnvName,
+    activeBaseUrlEnv: binding.defaultBaseUrlEnvName,
+  };
+}
+
+// Clears non-default preset Base URL env vars so switching to Custom persists cleanly across reloads.
+export function clearNonDefaultPresetBaseUrls(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+): EnvVarDraftRow[] {
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
+  if (!binding) return [...rows];
+  const nonDefaultBaseUrls = new Set<string>();
+  for (const preset of binding.presets) {
+    if (preset.baseUrlEnvName !== binding.defaultBaseUrlEnvName) {
+      nonDefaultBaseUrls.add(preset.baseUrlEnvName);
+    }
+  }
+  if (nonDefaultBaseUrls.size === 0) return [...rows];
+  return rows.filter((row) => !nonDefaultBaseUrls.has(row.name.trim()));
 }
 
 // Applies a curated provider endpoint preset by setting its Base URL env var and clearing conflicting sibling Base URL vars.
@@ -464,15 +603,13 @@ export function isValidApiBaseUrl(raw: string): boolean {
 export function validateApiCredentialsDraft(
   providerKind: ProviderKind,
   rows: readonly EnvVarDraftRow[],
+  options?: ApiCredentialEnvOptions,
 ): ApiCredentialsValidationError | null {
   const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
   if (!binding) return null;
 
-  const inferredPreset = inferProviderPresetFromEnv(providerKind, rows);
-  const activeApiKeyEnv =
-    inferredPreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
-  const activeBaseUrlEnv =
-    inferredPreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
+  const { activeApiKeyEnv, activeBaseUrlEnv } =
+    resolveActiveApiCredentialEnvNames(providerKind, rows, options);
 
   const secretDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
   const hasApiKey =
@@ -487,5 +624,21 @@ export function validateApiCredentialsDraft(
     return "invalid_base_url";
   }
 
+  return null;
+}
+
+// Formats an API credential validation error code into localized action-neutral copy.
+export function formatApiCredentialErrorMessage(
+  error: ApiCredentialsValidationError | null,
+  t: (
+    key:
+      | "provider.apiValidationMissingKey"
+      | "provider.apiValidationInvalidBaseUrl",
+  ) => string,
+): string | null {
+  if (error === "missing_api_key") return t("provider.apiValidationMissingKey");
+  if (error === "invalid_base_url") {
+    return t("provider.apiValidationInvalidBaseUrl");
+  }
   return null;
 }

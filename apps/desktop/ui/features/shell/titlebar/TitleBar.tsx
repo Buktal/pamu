@@ -31,6 +31,9 @@ import {
 import { SegmentedControl } from "@/components/SegmentedControl";
 import {
   BrandBadge,
+  type HeaderReservedLeftSlot,
+  type HeaderReservedRightSlot,
+  resolveLeftHeaderReserveClass,
   resolveRightHeaderReserveClass,
   WindowControls,
 } from "@/components/shell-chrome";
@@ -55,9 +58,7 @@ const TOGGLE_SIDEBAR_SPEC = getShortcutSpec("toggle-sidebar");
 const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
 const TOGGLE_TERMINAL_SPEC = getShortcutSpec("toggle-terminal");
 
-export type HeaderReservedLeftSlot = "none" | "toggle" | "toggle-and-new";
-export type HeaderReservedRightSlot =
-  "none" | "toggle" | "window-controls" | "both";
+export type { HeaderReservedLeftSlot, HeaderReservedRightSlot };
 
 export interface TitleBarThreadChrome {
   title: string;
@@ -287,16 +288,10 @@ export function TitleBar({
     TOGGLE_TERMINAL_SPEC,
     platform,
   );
-  const reservedLeftClass =
-    reservedLeftSlot === "toggle-and-new"
-      ? isMac
-        ? "pl-34"
-        : "pl-18"
-      : reservedLeftSlot === "toggle"
-        ? isMac
-          ? "pl-26"
-          : "pl-10"
-        : "";
+  const reservedLeftClass = resolveLeftHeaderReserveClass(
+    reservedLeftSlot,
+    isMac,
+  );
   const reservedRightClass = resolveRightHeaderReserveClass(reservedRightSlot);
 
   return (

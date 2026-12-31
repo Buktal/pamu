@@ -27,6 +27,7 @@ import {
 } from "@/components/Overlays";
 import { ChartContainer } from "@/components/ui/chart";
 import { ActivityHeatmap } from "@/features/usage/ActivityHeatmap";
+import { UsageDashboardBody } from "@/features/usage/UsageDashboardBody";
 import UsageDistributionChart from "@/features/usage/UsageDistributionChart";
 import UsageTrendChart from "@/features/usage/UsageTrendChart";
 import i18n from "@/i18n";
@@ -381,5 +382,57 @@ describe("Usage charts and heatmap accessibility", () => {
     expect(typeof sampleCell?.props.onFocus).toBe("function");
     expect(typeof sampleCell?.props.onBlur).toBe("function");
     expect(typeof sampleCell?.props.onMouseEnter).toBe("function");
+    const tooltipClass = String(tooltipContent?.props.className ?? "");
+    expect(tooltipClass).not.toContain("max-w-none");
+    expect(tooltipClass).not.toContain("whitespace-nowrap");
+    expect(tooltipClass).toContain("max-w-[calc(100vw-1rem)]");
+  });
+
+  test("UsageDashboardBody summary strip uses focusable tooltip triggers instead of native title attributes", async () => {
+    const html = await renderInLocale(
+      "en-US",
+      <UsageDashboardBody
+        snapshot={{
+          dateRange: "7d",
+          workspaceId: null,
+          summary: {
+            tokens: CLAUDE_MODEL.tokens,
+            cost: CLAUDE_MODEL.cost,
+            totalTurns: 4,
+            activeDays: 1,
+            activeProviders: 1,
+            activeModels: 1,
+            cacheHitRate: 0.2,
+            durationMsSum: 1_200,
+          },
+          dailySeries: SAMPLE_POINTS,
+          heatmapDays: SAMPLE_HEATMAP_DAYS,
+          providers: SAMPLE_PROVIDERS,
+          models: SAMPLE_MODELS,
+          threads: [],
+          pricingStatus: {
+            syncedAtMs: 1_765_000_000_000,
+            modelCount: 10,
+            sourceUrl: "https://models.dev/api.json",
+            usingCachedFallback: false,
+            cooldownUntilMs: null,
+            lastError: null,
+          },
+          rawRecordCount: 4,
+          rollupRowCount: 1,
+        }}
+        dateRange="7d"
+        refreshing={true}
+        onRefresh={() => {}}
+        onDateRangeChange={() => {}}
+      />,
+    );
+    const strip = html.match(
+      /<section[^>]*data-testid="usage-summary-strip"[\s\S]*?<\/section>/,
+    )?.[0];
+    expect(strip).toBeDefined();
+    expect(strip).not.toContain('title="');
+    expect(strip).toContain('data-slot="tooltip-trigger"');
+    expect(html).toContain("motion-reduce:animate-none");
   });
 });
