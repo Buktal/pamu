@@ -23,6 +23,7 @@ import {
 import {
   applyShiftTabOutdent,
   applyTabIndent,
+  resolveQuickEditorKeyAction,
 } from "@/features/workspace/file-preview/quickEditHelpers";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import { findDirtyFileSidePaneTabs } from "@/features/workspace/pane/useDirtyFileTabCloseGuard";
@@ -114,6 +115,134 @@ describe("quickEditHelpers keyboard indentation", () => {
       value: "plain",
       selectionStart: 0,
       selectionEnd: 0,
+    });
+  });
+
+  test("handles Tab indentation, Escape-then-Tab focus release, typing disarm, and double Escape cancel", () => {
+    const base = {
+      shiftKey: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      escapeArmed: false,
+      saving: false,
+    };
+
+    // Default Tab and Shift+Tab keep indentation active.
+    expect(resolveQuickEditorKeyAction({ ...base, key: "Tab" })).toEqual({
+      kind: "indent",
+      direction: "indent",
+      nextEscapeArmed: false,
+    });
+    expect(
+      resolveQuickEditorKeyAction({ ...base, key: "Tab", shiftKey: true }),
+    ).toEqual({
+      kind: "indent",
+      direction: "outdent",
+      nextEscapeArmed: false,
+    });
+
+    // First Escape arms focus-release mode without cancelling edit mode.
+    const firstEscape = resolveQuickEditorKeyAction({
+      ...base,
+      key: "Escape",
+    });
+    expect(firstEscape).toEqual({
+      kind: "arm_escape",
+      nextEscapeArmed: true,
+    });
+
+    // Escape followed by Tab releases focus and disarms.
+    expect(
+      resolveQuickEditorKeyAction({
+        ...base,
+        key: "Tab",
+        escapeArmed: firstEscape.nextEscapeArmed,
+      }),
+    ).toEqual({
+      kind: "release_focus",
+      nextEscapeArmed: false,
+    });
+
+    // Holding Shift before Shift+Tab preserves armed state until Tab releases focus.
+    const shiftDown = resolveQuickEditorKeyAction({
+      ...base,
+      key: "Shift",
+      shiftKey: true,
+      escapeArmed: firstEscape.nextEscapeArmed,
+    });
+    expect(shiftDown).toEqual({
+      kind: "noop",
+      nextEscapeArmed: true,
+    });
+    expect(
+      resolveQuickEditorKeyAction({
+        ...base,
+        key: "Tab",
+        shiftKey: true,
+        escapeArmed: shiftDown.nextEscapeArmed,
+      }),
+    ).toEqual({
+      kind: "release_focus",
+      nextEscapeArmed: false,
+    });
+
+    // Non-modifier editing keypresses disarm Escape so subsequent Tab indents again.
+    const typed = resolveQuickEditorKeyAction({
+      ...base,
+      key: "a",
+      escapeArmed: firstEscape.nextEscapeArmed,
+    });
+    expect(typed).toEqual({
+      kind: "noop",
+      nextEscapeArmed: false,
+    });
+    expect(
+      resolveQuickEditorKeyAction({
+        ...base,
+        key: "Tab",
+        escapeArmed: typed.nextEscapeArmed,
+      }),
+    ).toEqual({
+      kind: "indent",
+      direction: "indent",
+      nextEscapeArmed: false,
+    });
+
+    // Double Escape requests cancel and resets armed state.
+    expect(
+      resolveQuickEditorKeyAction({
+        ...base,
+        key: "Escape",
+        escapeArmed: firstEscape.nextEscapeArmed,
+      }),
+    ).toEqual({
+      kind: "cancel",
+      nextEscapeArmed: false,
+    });
+
+    // Mod+S saves and disarms, and saving=true suppresses Escape arm/cancel.
+    expect(
+      resolveQuickEditorKeyAction({
+        ...base,
+        key: "s",
+        metaKey: true,
+        escapeArmed: true,
+      }),
+    ).toEqual({
+      kind: "save",
+      nextEscapeArmed: false,
+    });
+    expect(
+      resolveQuickEditorKeyAction({
+        ...base,
+        key: "Escape",
+        escapeArmed: true,
+        saving: true,
+      }),
+    ).toEqual({
+      kind: "noop",
+      nextEscapeArmed: false,
     });
   });
 });
@@ -394,6 +523,19 @@ describe("filePreviewStore quick edit lifecycle", () => {
     expect(html).toContain('data-testid="file-preview-unsaved-badge"');
     expect(html).toContain('data-testid="file-preview-conflict-overwrite"');
     expect(html).toContain('data-testid="file-preview-conflict-reload"');
+    expect(html).toContain('data-testid="workspace-file-quick-editor-hint"');
+    expect(html).toContain(i18n.t("files.editFocusExitHint"));
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain("focus-visible:outline-none");
+    expect(html).toContain("focus-visible:ring-2");
+    expect(html).toContain("focus-visible:ring-inset");
+    expect(html).toContain("focus-visible:ring-ring");
+    const describedByMatch = html.match(/aria-describedby="([^"]+)"/);
+    expect(describedByMatch?.[1]).toBeTruthy();
+    expect(html).toContain(
+      `id="${describedByMatch?.[1] ?? ""}" data-testid="workspace-file-quick-editor-hint"`,
+    );
   });
 
   test("findDirtyFileSidePaneTabs identifies only tabs with unsaved drafts", async () => {

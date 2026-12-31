@@ -186,3 +186,68 @@ export function resolvePreviewEditDisabledReason(
   if (classified.truncated) return "files.editDisabledTruncated";
   return null;
 }
+
+const MODIFIER_KEYS = new Set([
+  "Shift",
+  "Control",
+  "Meta",
+  "Alt",
+  "AltGraph",
+  "CapsLock",
+]);
+
+export interface QuickEditorKeyInput {
+  key: string;
+  shiftKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  escapeArmed: boolean;
+  saving: boolean;
+}
+
+export type QuickEditorKeyAction =
+  | { kind: "save"; nextEscapeArmed: false }
+  | { kind: "arm_escape"; nextEscapeArmed: true }
+  | { kind: "cancel"; nextEscapeArmed: false }
+  | { kind: "release_focus"; nextEscapeArmed: false }
+  | {
+      kind: "indent";
+      direction: "indent" | "outdent";
+      nextEscapeArmed: false;
+    }
+  | { kind: "noop"; nextEscapeArmed: boolean };
+
+// Resolves quick-editor keyboard shortcuts and two-step Escape-then-Tab focus release transitions.
+export function resolveQuickEditorKeyAction(
+  input: QuickEditorKeyInput,
+): QuickEditorKeyAction {
+  if ((input.metaKey || input.ctrlKey) && input.key.toLowerCase() === "s") {
+    return { kind: "save", nextEscapeArmed: false };
+  }
+  if (input.key === "Escape") {
+    if (input.saving) {
+      return { kind: "noop", nextEscapeArmed: false };
+    }
+    return input.escapeArmed
+      ? { kind: "cancel", nextEscapeArmed: false }
+      : { kind: "arm_escape", nextEscapeArmed: true };
+  }
+  if (input.key === "Tab") {
+    if (input.escapeArmed) {
+      return { kind: "release_focus", nextEscapeArmed: false };
+    }
+    if (input.metaKey || input.ctrlKey || input.altKey) {
+      return { kind: "noop", nextEscapeArmed: false };
+    }
+    return {
+      kind: "indent",
+      direction: input.shiftKey ? "outdent" : "indent",
+      nextEscapeArmed: false,
+    };
+  }
+  if (MODIFIER_KEYS.has(input.key)) {
+    return { kind: "noop", nextEscapeArmed: input.escapeArmed };
+  }
+  return { kind: "noop", nextEscapeArmed: false };
+}

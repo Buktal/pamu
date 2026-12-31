@@ -117,6 +117,9 @@ export const workspacePaneLocale = defineLocaleBundle({
       unsavedBadge: "未保存",
       savedNotice: "已保存 {{name}}",
       editEditorAriaLabel: "编辑 {{path}}",
+      editFocusExitHint: "按 Esc 后再按 Tab 可移出焦点",
+      editFocusReleaseArmed:
+        "已进入焦点移出状态。按 Tab 离开编辑器，或再次按 Esc 退出编辑模式。",
       editDisabledTruncated: "文件超过 8 MiB 预览上限，仅支持只读查看",
       editDisabledBinary: "二进制文件不支持内置文本编辑",
       editDisabledImage: "图片文件不支持内置文本编辑",
@@ -256,6 +259,9 @@ export const workspacePaneLocale = defineLocaleBundle({
       unsavedBadge: "Unsaved",
       savedNotice: "Saved {{name}}",
       editEditorAriaLabel: "Edit {{path}}",
+      editFocusExitHint: "Press Esc then Tab to move focus out",
+      editFocusReleaseArmed:
+        "Focus release armed. Press Tab to leave the editor, or Esc again to exit edit mode.",
       editDisabledTruncated:
         "Files larger than 8 MiB are read-only in quick preview",
       editDisabledBinary: "Binary files cannot be edited inline",
