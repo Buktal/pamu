@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { DiffLineCommentTrigger } from "@/components/code-view";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   AppTooltipContent,
@@ -42,6 +43,8 @@ export interface GitDiffViewerHeaderProps {
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
   mutating: boolean;
+  lineCommentsEnabled?: boolean;
+  onOpenLineCommentPicker?: (invoker?: HTMLElement | null) => void;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -61,6 +64,8 @@ export function GitDiffViewerHeader({
   diffStyle,
   wrapLines,
   mutating,
+  lineCommentsEnabled = false,
+  onOpenLineCommentPicker,
   onDiffStyleChange,
   onToggleWrapLines,
   onToggleStageEntry,
@@ -137,6 +142,12 @@ export function GitDiffViewerHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {lineCommentsEnabled && onOpenLineCommentPicker && (
+          <DiffLineCommentTrigger
+            onClick={onOpenLineCommentPicker}
+            testId="git-diff-add-comment"
+          />
+        )}
         {showDiffLayoutControls && (
           <div className="hidden @[600px]/diff-viewer:inline-flex">
             <SegmentedControl

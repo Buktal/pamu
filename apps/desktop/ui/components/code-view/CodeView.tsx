@@ -336,7 +336,7 @@ function FileCodeViewInner(
           reviewAnnotation ? renderCodeViewReviewAnnotation : undefined
         }
         className={cn(
-          "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none",
+          "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
           props.className,
         )}
       />
@@ -540,7 +540,7 @@ function DiffCodeViewInner(
         }
         renderAnnotation={renderDiffAnnotation ? renderAnnotation : undefined}
         className={cn(
-          "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none",
+          "pamu-code-view-surface min-h-0 flex-1 overflow-auto bg-background outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
           props.className,
         )}
       />

@@ -313,4 +313,54 @@ describe("CheckpointDiffPaneBody and fetchTurnCheckpointDiff", () => {
     expect(primaryMatch?.[0]).toContain('disabled=""');
     expect(menuMatch?.[0]).not.toContain('disabled=""');
   });
+
+  test("renders keyboard add-comment trigger in header only when enableLineComments is true", async () => {
+    const enabledHtml = await renderPaneBody("en-US", {
+      file: TEXT_FILE,
+      diff: {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        mode: "turn",
+        path: TEXT_FILE.path,
+        diff: SAMPLE_PATCH,
+        truncated: false,
+        totalBytes: SAMPLE_PATCH.length,
+      },
+      loading: false,
+      error: null,
+      diffStyle: "unified",
+      wrapLines: false,
+      enableLineComments: true,
+      onOpenLineCommentPicker: NOOP,
+      onDiffStyleChange: NOOP,
+      onToggleWrapLines: NOOP,
+      onRetry: NOOP,
+    });
+    expect(enabledHtml).toContain('data-testid="checkpoint-diff-add-comment"');
+
+    const disabledHtml = await renderPaneBody("en-US", {
+      file: TEXT_FILE,
+      diff: {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        mode: "turn",
+        path: TEXT_FILE.path,
+        diff: SAMPLE_PATCH,
+        truncated: false,
+        totalBytes: SAMPLE_PATCH.length,
+      },
+      loading: false,
+      error: null,
+      diffStyle: "unified",
+      wrapLines: false,
+      enableLineComments: false,
+      onOpenLineCommentPicker: NOOP,
+      onDiffStyleChange: NOOP,
+      onToggleWrapLines: NOOP,
+      onRetry: NOOP,
+    });
+    expect(disabledHtml).not.toContain(
+      'data-testid="checkpoint-diff-add-comment"',
+    );
+  });
 });

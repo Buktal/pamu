@@ -10,6 +10,7 @@ import type {
   GitDiffScope,
 } from "@pamu/contracts";
 import type { DiffLineAnnotation } from "@pierre/diffs";
+import type { CodeViewHandle } from "@pierre/diffs/react";
 import { cn } from "cn";
 import {
   AlertCircle,
@@ -19,12 +20,20 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Ref,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   CodeView,
   type CodeViewDiffAnnotation,
+  DiffLinePickerDialog,
   DiffReviewBar,
   renderDiffCommentAnnotation,
   useDiffLineComments,
@@ -77,6 +86,7 @@ function GitDiffViewerBody({
   isNarrowPane,
   wrapLines,
   lineCommentsEnabled,
+  codeViewerRef,
   diffAnnotations,
   renderAnnotation,
   selectedLineRange,
@@ -95,6 +105,9 @@ function GitDiffViewerBody({
   isNarrowPane: boolean;
   wrapLines: boolean;
   lineCommentsEnabled: boolean;
+  codeViewerRef?: Ref<
+    CodeViewHandle<CodeViewDiffAnnotation | undefined, undefined>
+  >;
   diffAnnotations: ReturnType<typeof useDiffLineComments>["diffAnnotations"];
   renderAnnotation: (
     annotation: DiffLineAnnotation<CodeViewDiffAnnotation>,
@@ -284,6 +297,7 @@ function GitDiffViewerBody({
       selectedLineRange={selectedLineRange}
       enableLineComments={lineCommentsEnabled}
       onDiffLineCommentTrigger={onLineCommentTrigger}
+      viewerRef={codeViewerRef}
     />
   );
 }
@@ -311,6 +325,10 @@ export function GitDiffViewerPane({
 }: GitDiffViewerPaneProps) {
   const { t } = useTranslation();
   const paneRef = useRef<HTMLElement | null>(null);
+  const codeViewerRef = useRef<CodeViewHandle<
+    CodeViewDiffAnnotation | undefined,
+    undefined
+  > | null>(null);
   const [isNarrowPane, setIsNarrowPane] = useState(false);
 
   // Degrades persisted split diffs to unified below 600px where the Split toggle is hidden.
@@ -342,6 +360,7 @@ export function GitDiffViewerPane({
     fileDiffs: activeFileDiffs,
     enabled: lineCommentsEnabled,
     paneRef,
+    codeViewerRef,
     submitting: submittingDiffReview,
     onSubmitReview: onSubmitDiffReview,
   });
@@ -421,6 +440,8 @@ export function GitDiffViewerPane({
         diffStyle={diffStyle}
         wrapLines={wrapLines}
         mutating={mutating}
+        lineCommentsEnabled={lineCommentsEnabled}
+        onOpenLineCommentPicker={diffComments.openLinePicker}
         onDiffStyleChange={onDiffStyleChange}
         onToggleWrapLines={onToggleWrapLines}
         onToggleStageEntry={onToggleStageEntry}
@@ -440,6 +461,7 @@ export function GitDiffViewerPane({
           isNarrowPane={isNarrowPane}
           wrapLines={wrapLines}
           lineCommentsEnabled={lineCommentsEnabled}
+          codeViewerRef={codeViewerRef}
           diffAnnotations={diffComments.diffAnnotations}
           renderAnnotation={renderAnnotation}
           selectedLineRange={diffComments.selectedLineRange}
@@ -457,6 +479,15 @@ export function GitDiffViewerPane({
           submitting={submittingDiffReview}
           onClear={diffComments.handleClearAll}
           onSubmit={onSubmitDiffReview}
+        />
+      )}
+      {lineCommentsEnabled && (
+        <DiffLinePickerDialog
+          open={diffComments.isLinePickerOpen}
+          onOpenChange={diffComments.setLinePickerOpen}
+          filePath={displayPath}
+          fileDiffs={activeFileDiffs}
+          onConfirm={diffComments.handleLinePickerConfirm}
         />
       )}
     </section>

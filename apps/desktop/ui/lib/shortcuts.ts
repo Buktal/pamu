@@ -26,7 +26,8 @@ export type ShortcutLabelKey =
   | "settings.shortcutOpenSettings"
   | "settings.shortcutQuitApp"
   | "settings.shortcutCloseView"
-  | "settings.shortcutSubmitDiffReview";
+  | "settings.shortcutSubmitDiffReview"
+  | "settings.shortcutAddDiffComment";
 
 export type ShortcutId =
   | "new-thread"
@@ -44,7 +45,8 @@ export type ShortcutId =
   | "open-settings"
   | "quit-app"
   | "close-view"
-  | "submit-diff-review";
+  | "submit-diff-review"
+  | "add-diff-comment";
 
 export interface ShortcutSpec {
   id: ShortcutId;
@@ -225,6 +227,14 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
     labelKey: "settings.shortcutSubmitDiffReview",
     key: "Enter",
     requiresMod: true,
+    scope: "thread",
+  },
+  {
+    id: "add-diff-comment",
+    labelKey: "settings.shortcutAddDiffComment",
+    key: "c",
+    requiresMod: true,
+    requiresShift: true,
     scope: "thread",
   },
 ];

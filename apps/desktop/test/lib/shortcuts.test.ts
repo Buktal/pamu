@@ -230,6 +230,38 @@ describe("shortcuts", () => {
         "windows",
       ),
     ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "c", ctrlKey: true, shiftKey: true }),
+        "windows",
+      ),
+    ).toBe("add-diff-comment");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "C", metaKey: true, shiftKey: true }),
+        "macos",
+      ),
+    ).toBe("add-diff-comment");
+    expect(
+      matchAppShortcut(keyEvent({ key: "c", ctrlKey: true }), "windows"),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "c", ctrlKey: true, shiftKey: true, repeat: true }),
+        "windows",
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({
+          key: "c",
+          ctrlKey: true,
+          shiftKey: true,
+          isComposing: true,
+        }),
+        "windows",
+      ),
+    ).toBeNull();
   });
 
   test("ignores keyboard events during active IME composition", () => {
@@ -311,6 +343,12 @@ describe("shortcuts", () => {
     expect(
       formatShortcutLabel(getShortcutSpec("cycle-permission-mode"), "windows"),
     ).toBe("Ctrl+Shift+M");
+    expect(
+      formatShortcutLabel(getShortcutSpec("add-diff-comment"), "macos"),
+    ).toBe("⌘⇧C");
+    expect(
+      formatShortcutLabel(getShortcutSpec("add-diff-comment"), "windows"),
+    ).toBe("Ctrl+Shift+C");
   });
 
   test("matches IME-safe Mod+Enter submit chords per platform", () => {

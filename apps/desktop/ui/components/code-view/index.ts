@@ -14,5 +14,9 @@ export {
   DiffLineCommentEditor,
   renderDiffCommentAnnotation,
 } from "./DiffCommentWidgets";
+export {
+  DiffLineCommentTrigger,
+  DiffLinePickerDialog,
+} from "./DiffLinePickerDialog";
 export { DiffReviewBar } from "./DiffReviewBar";
 export { useDiffLineComments } from "./useDiffLineComments";

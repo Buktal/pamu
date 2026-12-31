@@ -8,7 +8,7 @@
 - **作用域优先级**：`composer > thread > global`，同作用域按 LIFO 派发。
 - **冲突保护**：输入法组合态（`isComposing` / `keyCode === 229`）自动让位；除 `zoom-in` / `zoom-out` 外忽略按住连发（`event.repeat`）；模态框打开时按模态门控限制触发；「终端冒泡」按平台区分（macOS 使用 `⌘` 与终端 `Ctrl` 序列隔离；Windows / Linux 保留 `Ctrl+B`、`Ctrl+J` 给终端 TTY 程序；Windows 禁用 `Ctrl+Q`，统一使用 `Alt+F4` 关闭/退出，Linux 保留全局 `Ctrl+Q` 但不从终端冒泡）。
 
-## 快捷键清单（16 项）
+## 快捷键清单（17 项）
 
 | ID                       | 组合键            | 作用域     | 终端冒泡                          | 作用                                   |
 | ------------------------ | ----------------- | ---------- | --------------------------------- | -------------------------------------- |
@@ -28,3 +28,4 @@
 | `quit-app`               | `Mod+Q`           | `global`   | 仅 macOS（Win 禁用，用 `Alt+F4`） | 退出应用                               |
 | `close-view`             | `Esc`             | `global`   | 否                                | 关闭当前弹窗或视图                     |
 | `submit-diff-review`     | `Mod+Enter`       | `thread`   | 否                                | 批量提交差异行内评审意见               |
+| `add-diff-comment`       | `Mod+Shift+C`     | `thread`   | 否                                | 打开差异行内评审行号选择器             |

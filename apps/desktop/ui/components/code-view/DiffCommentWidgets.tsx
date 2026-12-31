@@ -8,7 +8,12 @@ import { Pencil, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppTextarea } from "@/components/FormField";
+import {
+  AppTextarea,
+  FormField,
+  FormFieldDescription,
+  FormFieldLabel,
+} from "@/components/FormField";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   type DiffCommentSide,
@@ -18,7 +23,12 @@ import {
   MAX_DIFF_COMMENT_BODY_CHARS,
 } from "@/lib/diff-comments";
 import { extractPathBasename } from "@/lib/executionRoot";
-import { isImeComposing, isModEnterSubmit } from "@/lib/shortcuts";
+import {
+  formatShortcutLabel,
+  getShortcutSpec,
+  isImeComposing,
+  isModEnterSubmit,
+} from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import type { CodeViewDiffAnnotation } from "./codeViewModel";
 
@@ -27,6 +37,7 @@ export interface DiffLineCommentEditorProps {
   range: DiffLineRange;
   initialBody?: string;
   isEditing?: boolean;
+  focusNonce?: number;
   onSave: (body: string) => boolean;
   onCancel: () => void;
 }
@@ -52,6 +63,7 @@ export function DiffLineCommentEditor({
   range,
   initialBody = "",
   isEditing = false,
+  focusNonce = 0,
   onSave,
   onCancel,
 }: DiffLineCommentEditorProps) {
@@ -65,8 +77,9 @@ export function DiffLineCommentEditor({
   }, [initialBody]);
 
   useEffect(() => {
+    void focusNonce;
     textareaRef.current?.focus();
-  }, []);
+  }, [focusNonce]);
 
   const rangeLabel = formatDiffLineRangeLabel(
     range.side,
@@ -74,6 +87,10 @@ export function DiffLineCommentEditor({
     range.endLine,
   );
   const fileName = extractPathBasename(filePath);
+  const submitShortcut = formatShortcutLabel(
+    getShortcutSpec("submit-diff-review"),
+    platform,
+  );
   const canSave = draft.trim().length > 0;
 
   const handleSubmit = () => {
@@ -86,8 +103,8 @@ export function DiffLineCommentEditor({
       data-testid="diff-comment-editor"
       className="m-2 rounded-xl border border-border bg-card p-3 font-sans text-foreground"
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+      <FormField className="gap-2">
+        <FormFieldLabel className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-normal">
           <span className="font-medium text-foreground">
             {isEditing
               ? t("diffComments.editCommentTitle")
@@ -106,33 +123,37 @@ export function DiffLineCommentEditor({
           >
             {t(sideLabelKey(range.side))} {rangeLabel}
           </span>
-        </div>
-      </div>
+        </FormFieldLabel>
 
-      <AppTextarea
-        ref={textareaRef}
-        data-testid="diff-comment-textarea"
-        value={draft}
-        maxLength={MAX_DIFF_COMMENT_BODY_CHARS}
-        rows={3}
-        placeholder={t("diffComments.placeholder")}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (isImeComposing(event.nativeEvent)) return;
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-            return;
-          }
-          if (isModEnterSubmit(event.nativeEvent, platform)) {
-            event.preventDefault();
-            event.stopPropagation();
-            handleSubmit();
-          }
-        }}
-        className="min-h-18 resize-y text-sm"
-      />
+        <AppTextarea
+          ref={textareaRef}
+          data-testid="diff-comment-textarea"
+          value={draft}
+          maxLength={MAX_DIFF_COMMENT_BODY_CHARS}
+          rows={3}
+          placeholder={t("diffComments.placeholder")}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (isImeComposing(event.nativeEvent)) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancel();
+              return;
+            }
+            if (isModEnterSubmit(event.nativeEvent, platform)) {
+              event.preventDefault();
+              event.stopPropagation();
+              handleSubmit();
+            }
+          }}
+          className="min-h-18 resize-y text-sm"
+        />
+
+        <FormFieldDescription className="text-xs">
+          {t("diffComments.textareaHint", { submitShortcut })}
+        </FormFieldDescription>
+      </FormField>
 
       <div className="mt-2 flex items-center justify-end gap-1.5">
         <Button
@@ -261,6 +282,7 @@ export function renderDiffCommentAnnotation(
         range={meta.range}
         initialBody={meta.initialBody}
         isEditing={meta.editingCommentId !== null}
+        focusNonce={meta.focusNonce}
         onSave={handlers.onSave}
         onCancel={handlers.onCancel}
       />

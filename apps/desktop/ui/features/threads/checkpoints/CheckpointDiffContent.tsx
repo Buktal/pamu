@@ -8,9 +8,10 @@ import type {
   CheckpointFileSummary,
 } from "@pamu/contracts";
 import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import type { CodeViewHandle } from "@pierre/diffs/react";
 import { cn } from "cn";
 import { AlertCircle, AlertTriangle, RefreshCw } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, type Ref, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { CodeView, type CodeViewDiffAnnotation } from "@/components/code-view";
@@ -39,6 +40,9 @@ export interface CheckpointDiffContentProps {
   selectedLineRange?: SelectedLineRange | null;
   enableLineComments?: boolean;
   onDiffLineCommentTrigger?: (range: SelectedLineRange) => void;
+  codeViewerRef?: Ref<
+    CodeViewHandle<CodeViewDiffAnnotation | undefined, undefined>
+  >;
 }
 
 // Formats a byte count using binary IEC units (`B`, `KiB`, `MiB`) with clean integer MiB labels when exact.
@@ -170,6 +174,7 @@ export function CheckpointDiffContent({
   selectedLineRange,
   enableLineComments,
   onDiffLineCommentTrigger,
+  codeViewerRef,
 }: CheckpointDiffContentProps) {
   const { t } = useTranslation();
   const isDialog = variant === "dialog";
@@ -271,6 +276,7 @@ export function CheckpointDiffContent({
       onDiffLineCommentTrigger={
         isCodeDiff ? onDiffLineCommentTrigger : undefined
       }
+      viewerRef={isCodeDiff ? codeViewerRef : undefined}
     />
   );
 

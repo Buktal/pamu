@@ -10,13 +10,17 @@ import type { TFunction } from "i18next";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  CodeView,
   DiffLineCommentCard,
   DiffLineCommentEditor,
+  DiffLineCommentTrigger,
   DiffReviewBar,
 } from "@/components/code-view";
+import { restoreDiffCommentFocus } from "@/components/code-view/useDiffLineComments";
 import { submitDiffReviewComments } from "@/features/shell/useDiffReviewSubmission";
 import type { SubmitComposerTurnParams } from "@/features/threads/submission/turnSubmission";
 import { GitChangeList } from "@/features/workspace/changes/GitChangeList";
+import { GitDiffViewerHeader } from "@/features/workspace/changes/GitDiffViewerHeader";
 import type { DiffLineComment } from "@/lib/diff-comments";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import {
@@ -101,6 +105,17 @@ describe("diffLineComments widgets and batch submission", () => {
     expect(editorHtml).toContain("+L10-L14");
     expect(editorHtml).toContain('data-testid="diff-comment-save"');
     expect(editorHtml).toContain('data-testid="diff-comment-cancel"');
+    // Verify FormField programmatic label and description ARIA association on the textarea.
+    const textareaIdMatch = editorHtml.match(
+      /<textarea[^>]*data-testid="diff-comment-textarea"[^>]*id="([^"]+)"/,
+    );
+    const textareaDescribedByMatch = editorHtml.match(
+      /<textarea[^>]*data-testid="diff-comment-textarea"[^>]*aria-describedby="([^"]+)"/,
+    );
+    expect(textareaIdMatch?.[1]).toBeTruthy();
+    expect(textareaDescribedByMatch?.[1]).toBeTruthy();
+    expect(editorHtml).toContain(`for="${textareaIdMatch?.[1]}"`);
+    expect(editorHtml).toContain(`id="${textareaDescribedByMatch?.[1]}"`);
 
     const outdatedComment: DiffLineComment = {
       id: "c-outdated",
@@ -295,5 +310,122 @@ describe("diffLineComments widgets and batch submission", () => {
     expect(
       useNavigationStore.getState().homeComposerFocusNonce,
     ).toBeGreaterThan(prevFocusNonce);
+  });
+
+  test("renders DiffLineCommentTrigger in GitDiffViewerHeader only when lineCommentsEnabled is true", () => {
+    const entry: GitChangeEntry = {
+      path: "src/app.ts",
+      workspaceRelativePath: "src/app.ts",
+      originalPath: null,
+      kind: "modified",
+      additions: 4,
+      deletions: 1,
+      isBinary: false,
+      staged: false,
+      conflicted: false,
+      untracked: false,
+    };
+    const triggerHtml = renderToStaticMarkup(
+      createElement(DiffLineCommentTrigger, {
+        onClick: () => {},
+        testId: "custom-add-comment",
+      }),
+    );
+    expect(triggerHtml).toContain('data-testid="custom-add-comment"');
+    expect(triggerHtml).toContain('aria-label="');
+
+    const headerEnabled = renderToStaticMarkup(
+      createElement(GitDiffViewerHeader, {
+        entry,
+        scope: "unstaged",
+        displayPath: "src/app.ts",
+        highLineMode: false,
+        showDiffLayoutControls: true,
+        showWrapControl: true,
+        canOpenWorkspaceFile: true,
+        diffStyle: "unified",
+        wrapLines: false,
+        mutating: false,
+        lineCommentsEnabled: true,
+        onOpenLineCommentPicker: () => {},
+        onDiffStyleChange: () => {},
+        onToggleWrapLines: () => {},
+        onToggleStageEntry: () => {},
+        onOpenExternal: () => {},
+      }),
+    );
+    expect(headerEnabled).toContain('data-testid="git-diff-add-comment"');
+
+    const headerDisabled = renderToStaticMarkup(
+      createElement(GitDiffViewerHeader, {
+        entry,
+        scope: "unstaged",
+        displayPath: "src/app.ts",
+        highLineMode: false,
+        showDiffLayoutControls: true,
+        showWrapControl: true,
+        canOpenWorkspaceFile: true,
+        diffStyle: "unified",
+        wrapLines: false,
+        mutating: false,
+        lineCommentsEnabled: false,
+        onOpenLineCommentPicker: () => {},
+        onDiffStyleChange: () => {},
+        onToggleWrapLines: () => {},
+        onToggleStageEntry: () => {},
+        onOpenExternal: () => {},
+      }),
+    );
+    expect(headerDisabled).not.toContain('data-testid="git-diff-add-comment"');
+  });
+
+  test("renders visible focus-visible outline classes on CodeView surface", () => {
+    const fileHtml = renderToStaticMarkup(
+      createElement(CodeView, {
+        type: "file",
+        path: "src/app.ts",
+        content: "export const ok = true;\n",
+      }),
+    );
+    expect(fileHtml).toContain("focus-visible:outline-ring");
+    expect(fileHtml).toContain("focus-visible:outline-2");
+  });
+
+  test("restores focus to connected invoking control or falls back to paneRef", () => {
+    let invokerFocused = 0;
+    let paneFocused = 0;
+    const connectedInvoker = {
+      isConnected: true,
+      focus: () => {
+        invokerFocused += 1;
+      },
+    } as unknown as HTMLElement;
+    const pane = {
+      isConnected: true,
+      focus: () => {
+        paneFocused += 1;
+      },
+    } as unknown as HTMLElement;
+
+    const invokerRef: { current: HTMLElement | null } = {
+      current: connectedInvoker,
+    };
+    const paneRef: { current: HTMLElement | null } = { current: pane };
+
+    restoreDiffCommentFocus(invokerRef, paneRef);
+    expect(invokerFocused).toBe(1);
+    expect(paneFocused).toBe(0);
+    expect(invokerRef.current).toBeNull();
+
+    // Disconnected invoker falls back to paneRef.current.
+    invokerRef.current = {
+      isConnected: false,
+      focus: () => {
+        invokerFocused += 1;
+      },
+    } as unknown as HTMLElement;
+    restoreDiffCommentFocus(invokerRef, paneRef);
+    expect(invokerFocused).toBe(1);
+    expect(paneFocused).toBe(1);
   });
 });

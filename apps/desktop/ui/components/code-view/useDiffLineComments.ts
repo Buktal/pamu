@@ -8,12 +8,14 @@ import type {
   FileDiffMetadata,
   SelectedLineRange,
 } from "@pierre/diffs";
+import type { CodeViewHandle } from "@pierre/diffs/react";
 import type { TFunction } from "i18next";
 import {
   type RefObject,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,7 +37,10 @@ import {
   selectRootDiffComments,
   useDiffCommentStore,
 } from "@/state";
-import type { CodeViewDiffAnnotation } from "./codeViewModel";
+import {
+  buildDiffCodeViewItemId,
+  type CodeViewDiffAnnotation,
+} from "./codeViewModel";
 
 interface ActiveDiffCommentComposer {
   rootKey: string;
@@ -43,6 +48,7 @@ interface ActiveDiffCommentComposer {
   range: DiffLineRange;
   initialBody: string;
   editingCommentId: string | null;
+  focusNonce: number;
 }
 
 export interface UseDiffLineCommentsParams {
@@ -51,6 +57,10 @@ export interface UseDiffLineCommentsParams {
   fileDiffs: readonly FileDiffMetadata[] | null;
   enabled: boolean;
   paneRef: RefObject<HTMLElement | null>;
+  codeViewerRef?: RefObject<CodeViewHandle<
+    CodeViewDiffAnnotation | undefined,
+    undefined
+  > | null>;
   submitting?: boolean;
   onSubmitReview?: () => void;
 }
@@ -63,6 +73,38 @@ function resolveDeepActiveElement(): Element | null {
     current = current.shadowRoot.activeElement;
   }
   return current;
+}
+
+// Returns the currently focused control when it supports programmatic `.focus()`, excluding `document.body`.
+function resolveFocusableActiveElement(): HTMLElement | null {
+  const active = resolveDeepActiveElement();
+  if (
+    !active ||
+    (typeof document !== "undefined" && active === document.body)
+  ) {
+    return null;
+  }
+  if (typeof (active as HTMLElement).focus !== "function") return null;
+  return active as HTMLElement;
+}
+
+// Restores keyboard focus to the recorded invoking control (when still connected) or falls back to `paneRef`.
+export function restoreDiffCommentFocus(
+  invokerRef: RefObject<HTMLElement | null>,
+  paneRef: RefObject<HTMLElement | null>,
+  options?: { skipActiveElement?: boolean },
+): void {
+  const candidate = invokerRef.current;
+  invokerRef.current = null;
+  const active = options?.skipActiveElement ? resolveDeepActiveElement() : null;
+  if (
+    candidate?.isConnected &&
+    (!options?.skipActiveElement || candidate !== active)
+  ) {
+    candidate.focus();
+    return;
+  }
+  paneRef.current?.focus();
 }
 
 // Checks whether the currently focused element is an editable text field or textarea.
@@ -150,6 +192,7 @@ function buildDiffCommentAnnotations(params: {
           range: composer.range,
           initialBody: composer.initialBody,
           editingCommentId: comment.id,
+          focusNonce: composer.focusNonce,
         },
       });
       continue;
@@ -173,6 +216,7 @@ function buildDiffCommentAnnotations(params: {
         range: composer.range,
         initialBody: composer.initialBody,
         editingCommentId: null,
+        focusNonce: composer.focusNonce,
       },
     });
   }
@@ -211,14 +255,64 @@ function useDiffReviewSubmitShortcut(params: {
   );
 }
 
-// Owns inline diff comment composer state and store mutation callbacks for one active file.
+// Registers the pane-scoped `Mod+Shift+C` shortcut to open `DiffLinePickerDialog` with IME and focus guards.
+function useAddDiffCommentShortcut(params: {
+  paneRef: RefObject<HTMLElement | null>;
+  enabled: boolean;
+  isEditorOpen: boolean;
+  isPickerOpen: boolean;
+  onOpenPicker: (invoker?: HTMLElement | null) => void;
+}) {
+  const { paneRef, enabled, isEditorOpen, isPickerOpen, onOpenPicker } = params;
+  useShortcut(
+    "add-diff-comment",
+    (event) => {
+      if (!enabled || isEditorOpen || isPickerOpen || isImeComposing(event)) {
+        return false;
+      }
+      if (!isFocusInsidePane(paneRef.current)) return false;
+      if (isEditableFocusTarget(resolveDeepActiveElement())) return false;
+      onOpenPicker(resolveFocusableActiveElement());
+      return true;
+    },
+    { scope: "thread", enabled: enabled && !isEditorOpen && !isPickerOpen },
+  );
+}
+
+// Computes the next inline comment composer state when triggered for a line range.
+function buildTriggeredComposer(
+  prev: ActiveDiffCommentComposer | null,
+  params: { rootKey: string; filePath: string; range: DiffLineRange },
+): ActiveDiffCommentComposer {
+  const { rootKey, filePath, range } = params;
+  const sameRange =
+    prev !== null &&
+    prev.editingCommentId === null &&
+    prev.rootKey === rootKey &&
+    prev.filePath === filePath &&
+    prev.range.side === range.side &&
+    prev.range.startLine === range.startLine &&
+    prev.range.endLine === range.endLine;
+  return {
+    rootKey,
+    filePath,
+    range,
+    initialBody: sameRange ? prev.initialBody : "",
+    editingCommentId: null,
+    focusNonce: (prev?.focusNonce ?? 0) + 1,
+  };
+}
+
+// Owns inline diff comment composer state, focus restoration, and store mutation callbacks for one active file.
 function useDiffCommentMutations(params: {
   rootKey: string | null;
   filePath: string | null;
   fileDiffs: readonly FileDiffMetadata[] | null;
   enabled: boolean;
+  paneRef: RefObject<HTMLElement | null>;
+  invokerRef: RefObject<HTMLElement | null>;
 }) {
-  const { rootKey, filePath, fileDiffs, enabled } = params;
+  const { rootKey, filePath, fileDiffs, enabled, paneRef, invokerRef } = params;
   const { t } = useTranslation();
   const [composer, setComposer] = useState<ActiveDiffCommentComposer | null>(
     null,
@@ -235,35 +329,22 @@ function useDiffCommentMutations(params: {
   const handleLineCommentTrigger = useCallback(
     (range: SelectedLineRange) => {
       if (!enabled || !rootKey || !filePath) return;
+      if (!invokerRef.current) {
+        invokerRef.current = resolveFocusableActiveElement();
+      }
       const normalized = normalizeDiffLineRange(range);
-      setComposer((prev) => {
-        if (
-          prev &&
-          prev.editingCommentId === null &&
-          prev.rootKey === rootKey &&
-          prev.filePath === filePath &&
-          prev.range.side === normalized.side &&
-          prev.range.startLine === normalized.startLine &&
-          prev.range.endLine === normalized.endLine
-        ) {
-          return prev;
-        }
-        return {
-          rootKey,
-          filePath,
-          range: normalized,
-          initialBody: "",
-          editingCommentId: null,
-        };
-      });
+      setComposer((prev) =>
+        buildTriggeredComposer(prev, { rootKey, filePath, range: normalized }),
+      );
     },
-    [enabled, filePath, rootKey],
+    [enabled, filePath, invokerRef, rootKey],
   );
 
   const handleEditComment = useCallback(
     (comment: DiffLineComment) => {
       if (!rootKey) return;
-      setComposer({
+      invokerRef.current = resolveFocusableActiveElement();
+      setComposer((prev) => ({
         rootKey,
         filePath: comment.filePath,
         range: {
@@ -273,9 +354,10 @@ function useDiffCommentMutations(params: {
         },
         initialBody: comment.body,
         editingCommentId: comment.id,
-      });
+        focusNonce: (prev?.focusNonce ?? 0) + 1,
+      }));
     },
-    [rootKey],
+    [invokerRef, rootKey],
   );
 
   const handleDeleteComment = useCallback(
@@ -285,8 +367,9 @@ function useDiffCommentMutations(params: {
       setComposer((prev) =>
         prev?.editingCommentId === commentId ? null : prev,
       );
+      restoreDiffCommentFocus(invokerRef, paneRef, { skipActiveElement: true });
     },
-    [rootKey],
+    [invokerRef, paneRef, rootKey],
   );
 
   const handleSaveComment = useCallback(
@@ -315,12 +398,16 @@ function useDiffCommentMutations(params: {
         return false;
       }
       setComposer(null);
+      restoreDiffCommentFocus(invokerRef, paneRef);
       return true;
     },
-    [composer, fileDiffs, rootKey, t],
+    [composer, fileDiffs, invokerRef, paneRef, rootKey, t],
   );
 
-  const handleCancelComposer = useCallback(() => setComposer(null), []);
+  const handleCancelComposer = useCallback(() => {
+    setComposer(null);
+    restoreDiffCommentFocus(invokerRef, paneRef);
+  }, [invokerRef, paneRef]);
   const handleClearAll = useCallback(() => {
     if (!rootKey) return;
     useDiffCommentStore.getState().clearRootComments(rootKey);
@@ -338,16 +425,101 @@ function useDiffCommentMutations(params: {
   };
 }
 
-// Coordinates inline diff comment state, anchor reconciliation, annotations, and `Mod+Enter` submission.
+// Manages modal line picker state, `add-diff-comment` shortcut, and `CodeViewHandle.scrollTo` on confirm.
+function useDiffLinePickerController(params: {
+  rootKey: string | null;
+  filePath: string | null;
+  fileDiffs: readonly FileDiffMetadata[] | null;
+  enabled: boolean;
+  isEditorOpen: boolean;
+  paneRef: RefObject<HTMLElement | null>;
+  invokerRef: RefObject<HTMLElement | null>;
+  codeViewerRef?: RefObject<CodeViewHandle<
+    CodeViewDiffAnnotation | undefined,
+    undefined
+  > | null>;
+  onTriggerRange: (range: SelectedLineRange) => void;
+}) {
+  const {
+    rootKey,
+    filePath,
+    fileDiffs,
+    enabled,
+    isEditorOpen,
+    paneRef,
+    invokerRef,
+    codeViewerRef,
+    onTriggerRange,
+  } = params;
+  const [isLinePickerOpen, setLinePickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || !filePath || !rootKey) {
+      setLinePickerOpen(false);
+    }
+  }, [enabled, filePath, rootKey]);
+
+  const openLinePicker = useCallback(
+    (invoker?: HTMLElement | null) => {
+      if (!enabled || !rootKey || !filePath) return;
+      invokerRef.current = invoker ?? resolveFocusableActiveElement();
+      setLinePickerOpen(true);
+    },
+    [enabled, filePath, invokerRef, rootKey],
+  );
+
+  const handleLinePickerConfirm = useCallback(
+    (range: DiffLineRange) => {
+      setLinePickerOpen(false);
+      onTriggerRange({
+        start: range.startLine,
+        end: range.endLine,
+        side: range.side,
+        endSide: range.side,
+      });
+      const firstDiff = fileDiffs?.[0];
+      if (firstDiff && codeViewerRef?.current) {
+        codeViewerRef.current.scrollTo({
+          type: "line",
+          id: buildDiffCodeViewItemId(firstDiff, 0),
+          lineNumber: range.endLine,
+          side: range.side,
+          align: "center",
+          behavior: "instant",
+        });
+      }
+    },
+    [codeViewerRef, fileDiffs, onTriggerRange],
+  );
+
+  useAddDiffCommentShortcut({
+    paneRef,
+    enabled,
+    isEditorOpen,
+    isPickerOpen: isLinePickerOpen,
+    onOpenPicker: openLinePicker,
+  });
+
+  return {
+    isLinePickerOpen,
+    setLinePickerOpen,
+    openLinePicker,
+    handleLinePickerConfirm,
+  };
+}
+
+// Coordinates inline diff comment state, anchor reconciliation, annotations, line picker, and shortcuts.
 export function useDiffLineComments({
   rootKey,
   filePath,
   fileDiffs,
   enabled,
   paneRef,
+  codeViewerRef,
   submitting = false,
   onSubmitReview,
 }: UseDiffLineCommentsParams) {
+  const invokerRef = useRef<HTMLElement | null>(null);
   const rootComments = useDiffCommentStore((state) =>
     selectRootDiffComments(state, rootKey),
   );
@@ -356,6 +528,19 @@ export function useDiffLineComments({
     filePath,
     fileDiffs,
     enabled,
+    paneRef,
+    invokerRef,
+  });
+  const picker = useDiffLinePickerController({
+    rootKey,
+    filePath,
+    fileDiffs,
+    enabled,
+    isEditorOpen: mutations.composer !== null,
+    paneRef,
+    invokerRef,
+    codeViewerRef,
+    onTriggerRange: mutations.handleLineCommentTrigger,
   });
 
   const catalog = useMemo(
@@ -427,6 +612,10 @@ export function useDiffLineComments({
     diffAnnotations,
     selectedLineRange,
     isEditorOpen: mutations.composer !== null,
+    isLinePickerOpen: picker.isLinePickerOpen,
+    setLinePickerOpen: picker.setLinePickerOpen,
+    openLinePicker: picker.openLinePicker,
+    handleLinePickerConfirm: picker.handleLinePickerConfirm,
     handleLineCommentTrigger: mutations.handleLineCommentTrigger,
     handleEditComment: mutations.handleEditComment,
     handleDeleteComment: mutations.handleDeleteComment,

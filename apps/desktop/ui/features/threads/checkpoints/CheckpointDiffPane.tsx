@@ -8,6 +8,7 @@ import type {
   CheckpointFileSummary,
 } from "@pamu/contracts";
 import type { DiffLineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import type { CodeViewHandle } from "@pierre/diffs/react";
 import { cn } from "cn";
 import {
   Code2,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   type ReactNode,
+  type Ref,
   type RefObject,
   useCallback,
   useEffect,
@@ -34,6 +36,8 @@ import { openInExternalEditor, revealWorkspacePath } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   type CodeViewDiffAnnotation,
+  DiffLineCommentTrigger,
+  DiffLinePickerDialog,
   DiffReviewBar,
   renderDiffCommentAnnotation,
   useDiffLineComments,
@@ -84,7 +88,12 @@ export interface CheckpointDiffPaneBodyProps {
   selectedLineRange?: SelectedLineRange | null;
   enableLineComments?: boolean;
   onDiffLineCommentTrigger?: (range: SelectedLineRange) => void;
+  onOpenLineCommentPicker?: (invoker?: HTMLElement | null) => void;
+  codeViewerRef?: Ref<
+    CodeViewHandle<CodeViewDiffAnnotation | undefined, undefined>
+  >;
   reviewBar?: ReactNode;
+  linePickerDialog?: ReactNode;
 }
 
 export interface CheckpointDiffPaneProps {
@@ -118,6 +127,8 @@ function CheckpointDiffPaneHeader({
   classified,
   diffStyle,
   wrapLines,
+  lineCommentsEnabled = false,
+  onOpenLineCommentPicker,
   openMenuItems,
   onPrimaryOpen,
   onDiffStyleChange,
@@ -129,6 +140,8 @@ function CheckpointDiffPaneHeader({
   classified: ReturnType<typeof classifyCheckpointDiff> | null;
   diffStyle: "unified" | "split";
   wrapLines: boolean;
+  lineCommentsEnabled?: boolean;
+  onOpenLineCommentPicker?: (invoker?: HTMLElement | null) => void;
   openMenuItems?: readonly OpenSplitButtonMenuItem[];
   onPrimaryOpen?: () => void;
   onDiffStyleChange: (style: "unified" | "split") => void;
@@ -185,6 +198,13 @@ function CheckpointDiffPaneHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {lineCommentsEnabled && onOpenLineCommentPicker && (
+          <DiffLineCommentTrigger
+            size="xs"
+            onClick={onOpenLineCommentPicker}
+            testId="checkpoint-diff-add-comment"
+          />
+        )}
         {highLineMode && (
           <StatusBadge tone="neutral" className="font-normal">
             {t("checkpoints.diffHighLineBadge")}
@@ -261,7 +281,10 @@ export function CheckpointDiffPaneBody({
   selectedLineRange,
   enableLineComments,
   onDiffLineCommentTrigger,
+  onOpenLineCommentPicker,
+  codeViewerRef,
   reviewBar,
+  linePickerDialog,
 }: CheckpointDiffPaneBodyProps) {
   const { fileName, parentDir } = splitCheckpointPath(file.path);
   const classified = useMemo(
@@ -284,6 +307,8 @@ export function CheckpointDiffPaneBody({
         classified={classified}
         diffStyle={diffStyle}
         wrapLines={wrapLines}
+        lineCommentsEnabled={Boolean(enableLineComments)}
+        onOpenLineCommentPicker={onOpenLineCommentPicker}
         openMenuItems={openMenuItems}
         onPrimaryOpen={onPrimaryOpen}
         onDiffStyleChange={onDiffStyleChange}
@@ -306,9 +331,11 @@ export function CheckpointDiffPaneBody({
           selectedLineRange={selectedLineRange}
           enableLineComments={enableLineComments}
           onDiffLineCommentTrigger={onDiffLineCommentTrigger}
+          codeViewerRef={codeViewerRef}
         />
       </div>
       {reviewBar}
+      {linePickerDialog}
     </section>
   );
 }
@@ -324,6 +351,10 @@ export function CheckpointDiffPane({
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const paneRef = useRef<HTMLElement | null>(null);
+  const codeViewerRef = useRef<CodeViewHandle<
+    CodeViewDiffAnnotation | undefined,
+    undefined
+  > | null>(null);
   const [diff, setDiff] = useState<CheckpointDiffResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -473,6 +504,7 @@ export function CheckpointDiffPane({
     fileDiffs: activeFileDiffs,
     enabled: lineCommentsEnabled,
     paneRef,
+    codeViewerRef,
     submitting: submittingDiffReview,
     onSubmitReview: onSubmitDiffReview,
   });
@@ -511,6 +543,8 @@ export function CheckpointDiffPane({
       selectedLineRange={diffComments.selectedLineRange}
       enableLineComments={lineCommentsEnabled}
       onDiffLineCommentTrigger={diffComments.handleLineCommentTrigger}
+      onOpenLineCommentPicker={diffComments.openLinePicker}
+      codeViewerRef={codeViewerRef}
       reviewBar={
         onSubmitDiffReview ? (
           <DiffReviewBar
@@ -520,6 +554,17 @@ export function CheckpointDiffPane({
             submitting={submittingDiffReview}
             onClear={diffComments.handleClearAll}
             onSubmit={onSubmitDiffReview}
+          />
+        ) : undefined
+      }
+      linePickerDialog={
+        lineCommentsEnabled ? (
+          <DiffLinePickerDialog
+            open={diffComments.isLinePickerOpen}
+            onOpenChange={diffComments.setLinePickerOpen}
+            filePath={filePath}
+            fileDiffs={activeFileDiffs}
+            onConfirm={diffComments.handleLinePickerConfirm}
           />
         ) : undefined
       }

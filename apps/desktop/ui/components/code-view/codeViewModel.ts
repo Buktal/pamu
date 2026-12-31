@@ -151,6 +151,7 @@ export type CodeViewDiffAnnotation =
       range: DiffLineRange;
       initialBody: string;
       editingCommentId: string | null;
+      focusNonce?: number;
     };
 
 // Returns subtle semantic styling for inline review severity badges (P0..P3).
@@ -212,6 +213,15 @@ function serializeDiffAnnotationsKey<LAnnotation>(
     .join("|");
 }
 
+// Builds the deterministic `CodeViewDiffItem.id` used by both item assembly and `CodeViewHandle.scrollTo`.
+export function buildDiffCodeViewItemId(
+  fileDiff: FileDiffMetadata,
+  index: number,
+): string {
+  const fileName = fileDiff.name || fileDiff.prevName || `diff-${index}`;
+  return `diff:${index}:${fileDiff.prevName ?? ""}:${fileName}`;
+}
+
 // Builds one controlled `CodeViewDiffItem` with a deterministic content version hash and optional line annotations.
 export function buildDiffCodeViewItem<LAnnotation = undefined>(
   fileDiff: FileDiffMetadata,
@@ -224,7 +234,7 @@ export function buildDiffCodeViewItem<LAnnotation = undefined>(
     `${fileName}\u0000${fileDiff.prevName ?? ""}\u0000${fileDiff.type}\u0000${fileDiff.unifiedLineCount}\u0000${fileDiff.splitLineCount}\u0000${fileDiff.additionCharacterCount}\u0000${fileDiff.deletionCharacterCount}\u0000${fileDiff.cacheKey ?? ""}\u0000${annotationKey}`,
   );
   return {
-    id: `diff:${index}:${fileDiff.prevName ?? ""}:${fileName}`,
+    id: buildDiffCodeViewItemId(fileDiff, index),
     type: "diff",
     version,
     fileDiff,

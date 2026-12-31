@@ -22,3 +22,11 @@ export {
   reconcileDiffCommentsWithCatalog,
   totalDiffCommentsQuoteChars,
 } from "./diffCommentModel";
+export {
+  buildDiffLinePickerCatalog,
+  type DiffLinePickerCatalog,
+  formatValidLineRangesSummary,
+  getDiffPickerSideLines,
+  resolveInitialLinePickerState,
+  validateDiffLinePickerInput,
+} from "./diffLinePickerModel";
