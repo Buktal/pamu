@@ -1,10 +1,7 @@
 //! Workspace-free setup terminal helpers: home-directory resolution, control-character command
 //! validation, and ephemeral `0600` temp-script construction shared with worktree setup runners.
 
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{io::Write, path::PathBuf};
 
 use crate::{RuntimeError, error::TerminalError};
 
@@ -239,9 +236,9 @@ pub(crate) fn write_temp_setup_script(
 
 /// Extracts the lowercase shell executable stem without trailing `.exe`.
 fn normalized_shell_basename(effective_shell: &str) -> String {
-    let file_name = Path::new(effective_shell)
-        .file_name()
-        .and_then(|name| name.to_str())
+    let file_name = effective_shell
+        .rsplit(['/', '\\'])
+        .next()
         .unwrap_or(effective_shell)
         .to_ascii_lowercase();
     file_name
