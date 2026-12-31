@@ -8,6 +8,7 @@ import type { StoreApi, UseBoundStore } from "zustand";
 import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
 import { useCopyFeedback } from "@/lib/clipboard";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { useLayoutStore } from "@/state";
 import {
   classifyWorkspaceFilePreview,
   splitBreadcrumbSegments,
@@ -16,6 +17,7 @@ import {
   getExecutionRootFilePreviewSlice,
   isPreviewEditable,
   isTabDirty,
+  MAX_FILE_PREVIEW_TABS,
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
   type WorkspaceFilePreviewTab,
@@ -177,17 +179,38 @@ export function usePreviewPaneModel({
   useEffect(() => {
     if (!relativePath) return;
     if (!activeTab) {
-      void actions.openFileTab({
-        workspaceId: executionRoot.workspaceId,
-        worktreePath: executionRoot.worktreePath,
-        rootKey: executionRoot.rootKey,
-        executionRootKey: executionRoot.executionRootKey,
-        workspaceName: executionRoot.workspaceName,
-        workspacePath: executionRoot.workspacePath,
-        executionPath: executionRoot.executionPath,
-        relativePath,
-      });
-      return;
+      let cancelled = false;
+      void actions
+        .openFileTab({
+          workspaceId: executionRoot.workspaceId,
+          worktreePath: executionRoot.worktreePath,
+          rootKey: executionRoot.rootKey,
+          executionRootKey: executionRoot.executionRootKey,
+          workspaceName: executionRoot.workspaceName,
+          workspacePath: executionRoot.workspacePath,
+          executionPath: executionRoot.executionPath,
+          relativePath,
+        })
+        .then((result) => {
+          if (cancelled || result.ok || result.reason !== "dirty_tab_limit") {
+            return;
+          }
+          onError?.(
+            t("files.previewCacheDirtyLimitReached", {
+              max: MAX_FILE_PREVIEW_TABS,
+            }),
+          );
+          const layout = useLayoutStore.getState();
+          const tab = layout.fileTabs.find(
+            (item) =>
+              item.relativePath === relativePath &&
+              item.rootKey === executionRoot.rootKey,
+          );
+          if (tab) layout.closeFileTab(tab.tabId, { recordClosed: false });
+        });
+      return () => {
+        cancelled = true;
+      };
     }
     if (
       activeTab.status.kind === "evicted" ||
@@ -199,9 +222,11 @@ export function usePreviewPaneModel({
     actions,
     activeTab,
     executionRoot,
+    onError,
     relativePath,
     rootKey,
     slice.activeTabPath,
+    t,
   ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preview identity resets dimensions from the previous image.

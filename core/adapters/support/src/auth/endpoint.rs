@@ -3,11 +3,13 @@
 //! Enforces strict URL validation, bounded timeouts and body sizes, JSON model-payload verification,
 //! and zero raw API key leakage across `Debug` output and error messages.
 
-use std::{collections::HashSet, fmt, time::Duration};
+use std::{
+    collections::HashSet, error::Error as _, fmt, net::SocketAddr, sync::Arc, time::Duration,
+};
 
 use pamu_platform::http::{
-    BoundedHttpError, is_loopback_url, read_bounded_response,
-    shared_loopback_same_origin_redirect_http_client, shared_same_origin_redirect_http_client,
+    BoundedHttpError, build_no_redirect_http_client_with_dns_resolver, is_loopback_url,
+    read_bounded_response,
 };
 use pamu_provider_api::{
     ModelInfo, ProviderAuthStatus, ProviderError, lookup_env_non_empty,
@@ -106,7 +108,80 @@ impl ApiEndpointError {
     }
 }
 
-/// Validates an API Base URL (http/https only, non-empty host, no control chars, userinfo, query, or fragment).
+/// Upper bound on models extracted from one `/models` payload within the 2 MiB response cap.
+pub(crate) const MAX_API_DISCOVERED_MODELS: usize = 2_000;
+
+/// Returns true when `ip` is link-local, unspecified, or cloud-metadata SSRF target,
+/// while keeping loopback and RFC 1918 private LAN addresses allowed for local inference servers.
+fn is_blocked_api_ip(ip: std::net::IpAddr) -> bool {
+    const ALIBABA_IMDS_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(100, 100, 100, 200);
+    const AZURE_WIRESERVER_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(168, 63, 129, 16);
+    const AWS_IMDS_V6: std::net::Ipv6Addr =
+        std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
+
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.octets()[0] == 0
+                || v4.is_link_local()
+                || v4 == ALIBABA_IMDS_V4
+                || v4 == AZURE_WIRESERVER_V4
+        }
+        std::net::IpAddr::V6(v6) => {
+            if v6.is_unspecified() || v6.is_unicast_link_local() || v6 == AWS_IMDS_V6 {
+                return true;
+            }
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_api_ip(std::net::IpAddr::V4(mapped));
+            }
+            if !v6.is_loopback()
+                && let Some(compat) = v6.to_ipv4()
+            {
+                return is_blocked_api_ip(std::net::IpAddr::V4(compat));
+            }
+            let segs = v6.segments();
+            // RFC 2765 IPv4-translated IPv6 prefix (`::ffff:0:0:0/96`).
+            if segs[0..4] == [0, 0, 0, 0] && segs[4] == 0xffff && segs[5] == 0 {
+                let embedded =
+                    std::net::Ipv4Addr::from(((segs[6] as u32) << 16) | (segs[7] as u32));
+                return is_blocked_api_ip(std::net::IpAddr::V4(embedded));
+            }
+            // RFC 6052 well-known NAT64 prefix (`64:ff9b::/96`).
+            if segs[0] == 0x0064
+                && segs[1] == 0xff9b
+                && segs[2] == 0
+                && segs[3] == 0
+                && segs[4] == 0
+                && segs[5] == 0
+            {
+                let embedded =
+                    std::net::Ipv4Addr::from(((segs[6] as u32) << 16) | (segs[7] as u32));
+                return is_blocked_api_ip(std::net::IpAddr::V4(embedded));
+            }
+            // RFC 8215 local-use NAT64 prefix (`64:ff9b:1::/48`).
+            if segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001 {
+                return true;
+            }
+            // 6to4 prefix (`2002::/16`) embeds an IPv4 address in segments 1..=2.
+            if segs[0] == 0x2002 {
+                let embedded =
+                    std::net::Ipv4Addr::from(((segs[1] as u32) << 16) | (segs[2] as u32));
+                return is_blocked_api_ip(std::net::IpAddr::V4(embedded));
+            }
+            // Teredo prefix (`2001:0000::/32`) embeds server IPv4 in segments 2..=3 and inverted client IPv4 in 6..=7.
+            if segs[0] == 0x2001 && segs[1] == 0x0000 {
+                let server = std::net::Ipv4Addr::from(((segs[2] as u32) << 16) | (segs[3] as u32));
+                let client =
+                    std::net::Ipv4Addr::from(!(((segs[6] as u32) << 16) | (segs[7] as u32)));
+                return is_blocked_api_ip(std::net::IpAddr::V4(server))
+                    || is_blocked_api_ip(std::net::IpAddr::V4(client));
+            }
+            false
+        }
+    }
+}
+
+/// Validates an API Base URL (http/https only, non-empty host, no control chars, userinfo, query,
+/// fragment, unspecified/link-local/IMDS IPs, or well-known cloud metadata hostnames).
 pub fn validate_api_base_url(raw: &str) -> Result<Url, ApiEndpointError> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -129,6 +204,24 @@ pub fn validate_api_base_url(raw: &str) -> Result<Url, ApiEndpointError> {
         || parsed.fragment().is_some()
     {
         return Err(ApiEndpointError::InvalidBaseUrl);
+    }
+    match parsed.host() {
+        Some(url::Host::Ipv4(v4)) if is_blocked_api_ip(std::net::IpAddr::V4(v4)) => {
+            return Err(ApiEndpointError::InvalidBaseUrl);
+        }
+        Some(url::Host::Ipv6(v6)) if is_blocked_api_ip(std::net::IpAddr::V6(v6)) => {
+            return Err(ApiEndpointError::InvalidBaseUrl);
+        }
+        Some(url::Host::Domain(domain)) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "metadata.google.internal" | "metadata.goog" | "metadata.azure.internal"
+            ) {
+                return Err(ApiEndpointError::InvalidBaseUrl);
+            }
+        }
+        _ => {}
     }
     Ok(parsed)
 }
@@ -248,18 +341,17 @@ pub fn resolve_multi_provider_api_endpoint(
     let openrouter_key = lookup_env_non_empty(environment, "OPENROUTER_API_KEY");
     let deepseek_key = lookup_env_non_empty(environment, "DEEPSEEK_API_KEY");
 
-    let has_anthropic =
-        anthropic_url.is_some() || anthropic_key.is_some() || anthropic_token.is_some();
-    let has_openai = openai_url.is_some()
-        || openai_key.is_some()
-        || openrouter_key.is_some()
-        || deepseek_key.is_some();
+    let has_anthropic_cred = anthropic_key.is_some() || anthropic_token.is_some();
+    let has_anthropic = anthropic_url.is_some() || has_anthropic_cred;
+    let has_openai_cred =
+        openai_key.is_some() || openrouter_key.is_some() || deepseek_key.is_some();
+    let has_openai = openai_url.is_some() || has_openai_cred;
 
     if !has_anthropic && !has_openai {
         return None;
     }
 
-    if anthropic_url.is_some() || (has_anthropic && !has_openai) {
+    if has_anthropic_cred || (has_anthropic && !has_openai_cred) {
         return resolve_claude_api_endpoint(environment).map(|res| {
             res.map(|mut ep| {
                 if prefix_models {
@@ -270,27 +362,34 @@ pub fn resolve_multi_provider_api_endpoint(
         });
     }
 
-    let (api_key_env, key_value, default_base, prefix) = if let Some(val) = openai_key {
-        ("OPENAI_API_KEY", val, DEFAULT_OPENAI_BASE_URL, "openai")
+    let (api_key_env, key_value, resolved_base, prefix) = if let Some(val) = openai_key {
+        (
+            "OPENAI_API_KEY",
+            val,
+            openai_url.unwrap_or(DEFAULT_OPENAI_BASE_URL),
+            "openai",
+        )
     } else if let Some(val) = openrouter_key {
         (
             "OPENROUTER_API_KEY",
             val,
-            DEFAULT_OPENROUTER_BASE_URL,
+            lookup_env_non_empty(environment, "OPENROUTER_BASE_URL")
+                .unwrap_or(DEFAULT_OPENROUTER_BASE_URL),
             "openrouter",
         )
     } else if let Some(val) = deepseek_key {
         (
             "DEEPSEEK_API_KEY",
             val,
-            DEFAULT_DEEPSEEK_BASE_URL,
+            lookup_env_non_empty(environment, "DEEPSEEK_BASE_URL")
+                .unwrap_or(DEFAULT_DEEPSEEK_BASE_URL),
             "deepseek",
         )
     } else {
         return Some(Err(ApiEndpointError::MissingApiKey));
     };
 
-    let parsed_base = match validate_api_base_url(openai_url.unwrap_or(default_base)) {
+    let parsed_base = match validate_api_base_url(resolved_base) {
         Ok(url) => url,
         Err(err) => return Some(Err(err)),
     };
@@ -326,17 +425,70 @@ pub async fn probe_api_endpoint_auth(
     }
 }
 
+/// Sentinel error surfaced by `SafeApiEndpointDnsResolver` when DNS returns a blocked SSRF address.
+#[derive(Debug)]
+struct BlockedApiEndpointIpError;
+
+impl fmt::Display for BlockedApiEndpointIpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("resolved endpoint IP address is blocked")
+    }
+}
+
+impl std::error::Error for BlockedApiEndpointIpError {}
+
+/// DNS resolver validating every resolved IP against `is_blocked_api_ip` at connect time to prevent
+/// DNS rebinding TOCTOU. Note: when a user-configured HTTP/SOCKS proxy resolves DNS remotely,
+/// `validate_api_base_url` still guards literal IPs and known cloud metadata hostnames.
+struct SafeApiEndpointDnsResolver;
+
+impl reqwest::dns::Resolve for SafeApiEndpointDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::time::timeout(
+                Duration::from_secs(2),
+                tokio::net::lookup_host((host.as_str(), 0)),
+            )
+            .await
+            .map_err(|_| -> Box<dyn std::error::Error + Send + Sync> {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "DNS resolution timed out",
+                ))
+            })?
+            .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) })?
+            .collect();
+            if addrs.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "DNS resolution returned no addresses",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            if addrs.iter().any(|addr| is_blocked_api_ip(addr.ip())) {
+                return Err(
+                    Box::new(BlockedApiEndpointIpError) as Box<dyn std::error::Error + Send + Sync>
+                );
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 /// Queries `endpoint.models_url` with the configured API key and bounded timeout/body size,
 /// validating the HTTP status and JSON model list payload without leaking credentials.
 pub async fn probe_api_endpoint_models(
     endpoint: &ConfiguredApiEndpoint,
     secret_values: &[String],
 ) -> Result<Vec<ModelInfo>, ApiEndpointError> {
-    let client = if is_loopback_url(&endpoint.models_url) {
-        shared_loopback_same_origin_redirect_http_client()
-    } else {
-        shared_same_origin_redirect_http_client()
-    };
+    let client = build_no_redirect_http_client_with_dns_resolver(
+        is_loopback_url(&endpoint.models_url),
+        API_ENDPOINT_PROBE_TIMEOUT,
+        Arc::new(SafeApiEndpointDnsResolver),
+    )
+    .map_err(|_| ApiEndpointError::ConnectFailed)?;
 
     let mut request = client
         .get(endpoint.models_url.clone())
@@ -394,6 +546,13 @@ fn classify_reqwest_error(
     api_key: &str,
     secret_values: &[String],
 ) -> ApiEndpointError {
+    let mut source = error.source();
+    while let Some(err) = source {
+        if err.is::<BlockedApiEndpointIpError>() {
+            return ApiEndpointError::InvalidBaseUrl;
+        }
+        source = err.source();
+    }
     let mut secrets = secret_values.to_vec();
     if !api_key.is_empty() {
         secrets.push(api_key.to_string());
@@ -419,8 +578,11 @@ fn parse_models_payload(
         .ok_or(ApiEndpointError::UnexpectedResponse)?;
 
     let mut seen = HashSet::new();
-    let mut models = Vec::with_capacity(entries.len());
+    let mut models = Vec::with_capacity(entries.len().min(MAX_API_DISCOVERED_MODELS));
     for entry in entries {
+        if models.len() >= MAX_API_DISCOVERED_MODELS {
+            break;
+        }
         let Some(raw_id) = entry
             .get("id")
             .or_else(|| entry.get("model"))

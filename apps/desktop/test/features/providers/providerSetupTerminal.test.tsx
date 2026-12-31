@@ -119,6 +119,9 @@ describe("ProviderCommandLine and setup terminal wiring", () => {
     );
     expect(withRun).toContain('data-testid="provider-login-copy"');
     expect(withRun).toContain('data-testid="provider-login-run"');
+    expect(withRun).toContain('data-variant="outline"');
+    expect(withRun).toContain("bg-surface-recessed");
+    expect(withRun).not.toContain('data-variant="secondary"');
   });
 
   test("buildGuidanceSetupRequest and buildLoginSetupRequest restrict to built-in non-OAuth host-runnable commands", () => {

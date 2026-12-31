@@ -189,16 +189,19 @@ fn make_approval_request(id: Uuid, turn_id: Uuid, title: &str) -> InteractionReq
         interaction: Interaction::Approval {
             title: title.into(),
             detail: "{\"command\":\"echo hi\"}".into(),
+            command: None,
             options: vec![
                 InteractionOption {
                     id: "allow".into(),
                     label: "Allow once".into(),
                     description: None,
+                    kind: None,
                 },
                 InteractionOption {
                     id: "deny".into(),
                     label: "Deny".into(),
                     description: None,
+                    kind: None,
                 },
             ],
         },
@@ -221,11 +224,13 @@ fn build_multi_question_request(turn_id: Uuid) -> InteractionRequest {
                             id: "opt-staging".into(),
                             label: "Staging".into(),
                             description: Some("Pre-production cluster".into()),
+                            kind: None,
                         },
                         InteractionOption {
                             id: "opt-prod".into(),
                             label: "Production".into(),
                             description: None,
+                            kind: None,
                         },
                     ],
                     multiple: false,
@@ -241,11 +246,13 @@ fn build_multi_question_request(turn_id: Uuid) -> InteractionRequest {
                             id: "chk-lint".into(),
                             label: "Lint".into(),
                             description: None,
+                            kind: None,
                         },
                         InteractionOption {
                             id: "chk-test".into(),
                             label: "Tests".into(),
                             description: None,
+                            kind: None,
                         },
                     ],
                     multiple: true,

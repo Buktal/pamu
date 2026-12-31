@@ -20,15 +20,17 @@ import { useThreadStructuralProjection } from "@/agent/projection";
 import { Button } from "@/components/Button";
 import { AppCheckbox } from "@/components/FormField";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import {
   RestoreFileGroupSection,
   RestorePreviewFileRow,
@@ -90,15 +92,12 @@ function RestoreDialogHeader({
   onScopeChange: (scope: CheckpointRestoreScope) => void;
 }) {
   const { t } = useTranslation();
-  const showScopeToggle =
-    cumulativeAvailable || scope === "cumulative" || includedTurnCount > 1;
+  const showScopeToggle = cumulativeAvailable || includedTurnCount > 1;
 
   return (
-    <DialogHeader className="shrink-0 gap-2 border-b border-border-subtle px-5 py-4 pr-12">
+    <AppDialogHeader flush className="shrink-0">
       <div className="flex flex-col gap-1">
-        <AppDialogTitle className="text-lg font-semibold">
-          {t("checkpoints.restoreDialogTitle")}
-        </AppDialogTitle>
+        <AppDialogTitle>{t("checkpoints.restoreDialogTitle")}</AppDialogTitle>
         <AppDialogDescription>
           {t("checkpoints.restoreDialogDescription")}
         </AppDialogDescription>
@@ -138,7 +137,7 @@ function RestoreDialogHeader({
           )}
         </div>
       )}
-    </DialogHeader>
+    </AppDialogHeader>
   );
 }
 
@@ -183,7 +182,9 @@ export function RestoreOverwriteConfirmGate({
 
 // Renders the sticky dialog footer with inline secondary conflict-overwrite confirmation and action buttons.
 function RestoreDialogFooter({
+  scope,
   preview,
+  previewError,
   selectedPaths,
   confirmOverwriteConflicts,
   submitting,
@@ -192,7 +193,9 @@ function RestoreDialogFooter({
   onCancel,
   onSubmit,
 }: {
+  scope: CheckpointRestoreScope;
   preview: CheckpointRestorePreview | null;
+  previewError: ParsedCheckpointError | null;
   selectedPaths: ReadonlySet<string>;
   confirmOverwriteConflicts: boolean;
   submitting: boolean;
@@ -218,10 +221,15 @@ function RestoreDialogFooter({
     confirmOverwriteConflicts,
     submitting,
     loading,
+    scope,
+    previewError,
   });
 
   return (
-    <AppDialogFooter className="mx-0 mb-0 shrink-0 flex-col items-stretch gap-3 bg-transparent px-5 py-3.5 sm:flex-col sm:justify-start">
+    <AppDialogFooter
+      flush={false}
+      className="shrink-0 flex-col items-stretch gap-3 bg-transparent px-5 py-3.5 sm:flex-col sm:justify-start"
+    >
       <RestoreOverwriteConfirmGate
         conflictCount={selectedConflictCount}
         checked={confirmOverwriteConflicts}
@@ -286,10 +294,12 @@ export function RestoreDialogAlerts({
   toctouRefreshed,
   preview,
   submitError,
+  ignoreRestoreInProgress = false,
 }: {
   toctouRefreshed: boolean;
   preview: CheckpointRestorePreview | null;
   submitError: ParsedCheckpointError | null;
+  ignoreRestoreInProgress?: boolean;
 }) {
   const { t } = useTranslation();
   const submitErrorIdText = submitError?.errorId
@@ -320,14 +330,18 @@ export function RestoreDialogAlerts({
         />
       )}
 
-      {preview?.blockedReason && (
-        <StatusAlert
-          tone="warning"
-          icon={<AlertTriangle />}
-          data-testid="checkpoint-restore-blocked-alert"
-          description={t(getRestoreBlockedReasonKey(preview.blockedReason))}
-        />
-      )}
+      {preview?.blockedReason &&
+        !(
+          ignoreRestoreInProgress &&
+          preview.blockedReason === "restore_in_progress"
+        ) && (
+          <StatusAlert
+            tone="warning"
+            icon={<AlertTriangle />}
+            data-testid="checkpoint-restore-blocked-alert"
+            description={t(getRestoreBlockedReasonKey(preview.blockedReason))}
+          />
+        )}
 
       {submitError && (
         <StatusAlert
@@ -544,7 +558,7 @@ export function CheckpointRestoreDialogBody(
         onScopeChange={props.onScopeChange}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 py-4">
         <RestoreDialogAlerts
           toctouRefreshed={props.toctouRefreshed}
           preview={preview}
@@ -561,10 +575,12 @@ export function CheckpointRestoreDialogBody(
           onSetAllSafeSelected={props.onSetAllSafeSelected}
           renderRow={renderRow}
         />
-      </div>
+      </AppDialogBody>
 
       <RestoreDialogFooter
+        scope={props.scope}
         preview={preview}
+        previewError={previewError}
         selectedPaths={selectedPaths}
         confirmOverwriteConflicts={props.confirmOverwriteConflicts}
         submitting={submitting}

@@ -854,6 +854,44 @@ mod fs_atomic {
         );
     }
 
+    /// Verifies ancestor-pinned contained read and metadata helpers enforce containment and size limits.
+    #[test]
+    fn round10_contained_read_and_metadata_read_regular_file_and_reject_traversal_and_oversized() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("nested")).unwrap();
+        let target = root.join("nested/note.txt");
+        std::fs::write(&target, b"hello world").unwrap();
+
+        let meta =
+            inspect_regular_file_metadata_contained(&root, Path::new("nested/note.txt")).unwrap();
+        assert_eq!(meta.len(), 11);
+        let (bytes, read_meta) = read_bounded_regular_file_contained_with_metadata(
+            &root,
+            Path::new("nested/note.txt"),
+            11,
+        )
+        .unwrap();
+        assert_eq!(bytes, b"hello world");
+        assert_eq!(read_meta.len(), 11);
+        assert_eq!(
+            read_bounded_regular_file_contained(&root, Path::new("nested/note.txt"), 11).unwrap(),
+            b"hello world"
+        );
+        assert!(matches!(
+            read_bounded_regular_file_contained(&root, Path::new("nested/note.txt"), 5),
+            Err(ContainedFileReadError::TooLarge)
+        ));
+        assert!(matches!(
+            read_bounded_regular_file_contained(&root, Path::new("../escape.txt"), 32),
+            Err(ContainedFileReadError::InvalidPath)
+        ));
+        assert!(matches!(
+            read_bounded_regular_file_contained(&root, Path::new("nested/missing.txt"), 32),
+            Err(ContainedFileReadError::NotFound)
+        ));
+    }
+
     /// Verifies `write_file_atomic` streams into a sibling temp file, atomically replaces the target, and leaves no partial file on error.
     #[test]
     fn write_file_atomic_commits_or_rolls_back_cleanly() {
@@ -1480,5 +1518,45 @@ SET "TARGET=%NPX_CLI_JS%"
             dunce::canonicalize(&resolved).unwrap(),
             dunce::canonicalize(&bin_path).unwrap()
         );
+    }
+
+    /// Verifies `read_bounded_stream_tail` and UTF-8 continuation stripping at exact, under, over, and zero limits.
+    #[tokio::test]
+    async fn read_bounded_stream_tail_exact_and_utf8_boundaries() {
+        let input = b"hello";
+        assert_eq!(
+            crate::process::read_bounded_stream_tail(&mut &input[..], 10)
+                .await
+                .unwrap(),
+            (b"hello".to_vec(), false)
+        );
+        assert_eq!(
+            crate::process::read_bounded_stream_tail(&mut &input[..], 5)
+                .await
+                .unwrap(),
+            (b"hello".to_vec(), false)
+        );
+        assert_eq!(
+            crate::process::read_bounded_stream_tail(&mut &input[..], 3)
+                .await
+                .unwrap(),
+            (b"llo".to_vec(), true)
+        );
+        assert_eq!(
+            crate::process::read_bounded_stream_tail(&mut &input[..], 0)
+                .await
+                .unwrap(),
+            (Vec::new(), true)
+        );
+
+        // Multi-chunk circular wrap + UTF-8 continuation-byte trimming.
+        let utf8 = "前缀-中文-尾".repeat(1200);
+        let bytes = utf8.as_bytes();
+        let (tail, truncated) = crate::process::read_bounded_tail_utf8_lossy(Some(bytes), 100)
+            .await
+            .unwrap();
+        assert!(truncated);
+        assert!(utf8.ends_with(&tail));
+        assert!(!tail.is_empty());
     }
 }

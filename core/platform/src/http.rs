@@ -365,6 +365,28 @@ fn same_origin_redirect_policy() -> Policy {
     })
 }
 
+/// Builds a no-redirect HTTP client using a caller-supplied DNS resolver and active proxy policy.
+pub fn build_no_redirect_http_client_with_dns_resolver(
+    loopback: bool,
+    connect_timeout: Duration,
+    resolver: Arc<dyn reqwest::dns::Resolve>,
+) -> Result<Client, String> {
+    let mut builder = Client::builder()
+        .user_agent(user_agent())
+        .connect_timeout(connect_timeout)
+        .redirect(Policy::none())
+        .dns_resolver(resolver);
+    if loopback {
+        builder = builder.no_proxy();
+    } else {
+        let pool = pool_load();
+        builder = apply_proxy(builder, &pool.config, pool.credentials.as_ref())?;
+    }
+    builder
+        .build()
+        .map_err(|err| format!("Failed to build pinned-DNS HTTP client: {err}"))
+}
+
 /// Builds all shared `reqwest::Client` instances for the given normalized proxy config and credentials.
 fn build_pool(
     config: OutboundProxyConfig,

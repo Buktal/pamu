@@ -272,3 +272,30 @@ export function appendBoundedSelectionQuote(
   }
   return { ok: true, quotes: [...current, candidate], duplicate: false };
 }
+
+// Formats a raw user prompt into a clean single-line preview without leaking `pamu-quote` JSON fences.
+export function formatPromptSelectionPreview(
+  rawPrompt: string,
+  mode: "compact" | "first-line",
+): string {
+  const normalize = (value: string): string => {
+    if (mode === "compact") return value.replace(/\s+/g, " ").trim();
+    for (const line of value.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+    return "";
+  };
+  const parsed = parsePromptSelectionQuotes(rawPrompt);
+  const visible = normalize(parsed.visiblePrompt);
+  if (visible) return visible;
+  const firstQuote = parsed.quotes[0];
+  if (!firstQuote) return "";
+  if (firstQuote.sourceKind === "pptx" && firstQuote.pptxElement?.comment) {
+    return normalize(firstQuote.pptxElement.comment);
+  }
+  if (firstQuote.sourceKind === "web" && firstQuote.webElement) {
+    return `<${firstQuote.webElement.tagName}> ${firstQuote.webElement.selector}`;
+  }
+  return normalize(firstQuote.text);
+}

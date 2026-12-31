@@ -422,8 +422,11 @@ function NewWorktreeSection({
             onChange={(event) => setBranchFilter(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" || event.key === "Process") {
-                handleImeSafeSearchEscape(event, branchFilter, () =>
-                  setBranchFilter(""),
+                handleImeSafeSearchEscape(
+                  event,
+                  branchFilter,
+                  () => setBranchFilter(""),
+                  imeGuardRef.current,
                 );
                 return;
               }

@@ -610,7 +610,6 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
       frozenHistoryRef,
       setPinnedToBottom,
     });
-
   const virtualItems = virtualizer.getVirtualItems();
   const virtualWindowKey = virtualItems.map((item) => item.index).join(",");
   const { showMarkdownFallbackRing, syncHighlightsNow } = useTimelineSearchSync(
@@ -627,7 +626,6 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
       jumpNonce: params.jumpNonce,
     },
   );
-
   useTimelineControllerSync({
     threadId,
     rows,
@@ -649,7 +647,6 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     onClearAnchoredTurn: params.onClearAnchoredTurn,
     onLoadOlderHistory: params.onLoadOlderHistory,
   });
-
   const { activeNavIndex, handleSelectNavTurn, syncActiveNavFromViewport } =
     useTurnNavigatorState({
       navItems,
@@ -662,7 +659,6 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
       frozenHistoryRef,
       liveTailRef,
     });
-
   const handleScroll = useRafTimelineScrollHandler({
     controller,
     syncActiveNavFromViewport,
@@ -670,7 +666,6 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     loadingOlder: params.loadingOlder,
     hasAnchoredTurn: params.anchoredTurnId !== null,
   });
-
   return {
     scrollContainerRef,
     setFrozenHistoryElement,

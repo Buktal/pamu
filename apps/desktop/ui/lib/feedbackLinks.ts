@@ -106,12 +106,14 @@ function sanitizeVersion(raw: string | null | undefined): string | null {
 
 const NIL_ERROR_ID = "00000000-0000-0000-0000-000000000000";
 
-// Normalizes a traceable Pamu Error ID, suppressing blank and nil (`Uuid::nil()`) placeholder IDs.
+// Normalizes a traceable Pamu Error ID, suppressing blank, nil (`Uuid::nil()`), and synthetic turn IDs.
 export function normalizeReportableErrorId(
   raw: string | null | undefined,
+  excludedTurnId?: string | null,
 ): string | null {
   const cleaned = sanitizeSingleLineToken(raw, MAX_ERROR_ID_CHARS, true);
   if (!cleaned || cleaned === NIL_ERROR_ID) return null;
+  if (excludedTurnId && cleaned === excludedTurnId.trim()) return null;
   return cleaned;
 }
 

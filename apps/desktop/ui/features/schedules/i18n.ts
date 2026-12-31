@@ -9,6 +9,8 @@ export const schedulesLocale = defineLocaleBundle({
   "zh-CN": {
     schedules: {
       pageTitle: "定时任务",
+      listHeading: "任务列表",
+      viewRunDetailAria: "查看运行详情",
       breadcrumbNewTask: "新建任务",
       searchPlaceholder: "搜索任务名称或指令…",
       searchLabel: "搜索定时任务",
@@ -154,6 +156,8 @@ export const schedulesLocale = defineLocaleBundle({
   "en-US": {
     schedules: {
       pageTitle: "Scheduled tasks",
+      listHeading: "Tasks",
+      viewRunDetailAria: "View run details",
       breadcrumbNewTask: "New task",
       searchPlaceholder: "Search task names or instructions…",
       searchLabel: "Search scheduled tasks",

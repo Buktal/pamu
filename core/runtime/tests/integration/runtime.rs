@@ -102,10 +102,12 @@ impl ProviderAdapter for ReplayAdapter {
                                     interaction: Interaction::Approval {
                                         title: "Write file".into(),
                                         detail: "fixture.txt".into(),
+                                        command: None,
                                         options: vec![InteractionOption {
                                             id: "native-allow-once".into(),
                                             label: "Allow once".into(),
                                             description: None,
+                                            kind: None,
                                         }],
                                     },
                                 };

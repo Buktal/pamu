@@ -70,43 +70,41 @@ function UsageTrendDataTable({
   chartData,
 }: UsageTrendDataTableProps) {
   return (
-    <div className="sr-only">
-      <table className="sr-only" data-testid="usage-trend-data-table">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{dateHeader}</th>
-            <th scope="col">{totalTokensHeader}</th>
-            <th scope="col">{costHeader}</th>
+    <table className="sr-only" data-testid="usage-trend-data-table">
+      <caption>{caption}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{dateHeader}</th>
+          <th scope="col">{totalTokensHeader}</th>
+          <th scope="col">{costHeader}</th>
+          {series.map((s) => (
+            <th key={s.key} scope="col">
+              {s.label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {chartData.map((datum) => (
+          <tr key={datum.date}>
+            <th scope="row">{datum.date}</th>
+            <td>{`${formatCompactTokens(datum.totalTokens)} ${tokensUnit}`}</td>
+            <td>
+              {formatEstimatedAwareUsageUsd(
+                datum.costNanodollars,
+                datum.costConfidence,
+                unknownCostLabel,
+              )}
+            </td>
             {series.map((s) => (
-              <th key={s.key} scope="col">
-                {s.label}
-              </th>
+              <td key={s.key}>
+                {`${formatCompactTokens(Number(datum[s.key] ?? 0))} ${tokensUnit}`}
+              </td>
             ))}
           </tr>
-        </thead>
-        <tbody>
-          {chartData.map((datum) => (
-            <tr key={datum.date}>
-              <th scope="row">{datum.date}</th>
-              <td>{`${formatCompactTokens(datum.totalTokens)} ${tokensUnit}`}</td>
-              <td>
-                {formatEstimatedAwareUsageUsd(
-                  datum.costNanodollars,
-                  datum.costConfidence,
-                  unknownCostLabel,
-                )}
-              </td>
-              {series.map((s) => (
-                <td key={s.key}>
-                  {`${formatCompactTokens(Number(datum[s.key] ?? 0))} ${tokensUnit}`}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

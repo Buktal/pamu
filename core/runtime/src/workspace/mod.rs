@@ -9,7 +9,8 @@ pub mod worktree_roots;
 
 pub(crate) use canonical::{
     CanonicalWorkspace, GitHeadState, canonicalize_local_workspace, find_git_dir,
-    identity_key_for_stored_path, inspect_workspace, read_git_head_state,
+    identity_key_for_stored_path, inspect_workspace, normalize_stored_path_identity_key,
+    read_git_head_state,
 };
 pub use canonical::{normalize_identity_key, resolve_canonical_repo_root_key};
 pub(crate) use roots::resolve_validated_execution_root;

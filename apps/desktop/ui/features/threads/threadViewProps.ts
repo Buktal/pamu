@@ -104,6 +104,7 @@ export function buildThreadActionsParams(params: {
     modelId: providerSwitch.effectiveModelId,
     reasoningEffort: providerSwitch.effectiveReasoningEffort,
     activeTurn: summary.activeTurn,
+    activeCompactionTurn: summary.activeCompactionTurn,
     compactionState: summary.compactionState,
     isCompactionStopping: summary.isCompactionStopping,
     latestTurnId: summary.latestTurnId,

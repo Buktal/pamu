@@ -13,7 +13,7 @@ import type {
 } from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cloneExternalMcpServer,
@@ -28,12 +28,14 @@ import {
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useExtensionsScope } from "@/features/extensions/useWorkspaceExtensions";
+import { extractErrorMessage } from "@/i18n";
 import {
   appToast,
   EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
   WORKSPACE_EXTENSIONS_QUERY_PREFIX,
 } from "@/state";
 import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
+import type { ExternalMcpBatchCreateResult } from "./ExternalMcpJsonPasteFields";
 import { ExternalMcpSectionBody } from "./ExternalMcpSectionBody";
 import { runMcpBusyMutation } from "./mcpHelpers";
 import { NativeMcpImportDialog } from "./NativeMcpImportDialog";
@@ -82,7 +84,7 @@ interface ExternalMcpDialogsProps {
   onSubmitCreate: (input: CreateExternalMcpServerInput) => Promise<void>;
   onSubmitCreateBatch: (
     inputs: CreateExternalMcpServerInput[],
-  ) => Promise<void>;
+  ) => Promise<ExternalMcpBatchCreateResult>;
   onSubmitUpdate: (input: UpdateExternalMcpServerInput) => Promise<void>;
   onCloseForm: () => void;
   onSubmitImport: (request: ImportNativeMcpServerRequest) => Promise<void>;
@@ -216,6 +218,7 @@ export function ExternalMcpSection({
   );
   const [probingIds, setProbingIds] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const invalidateAll = async () => {
     await Promise.all([
@@ -232,6 +235,10 @@ export function ExternalMcpSection({
   const handleOpenEdit = (server: McpServerState) => {
     const found =
       userConfigsQuery.data?.find((cfg) => cfg.id === server.id) ?? null;
+    if (!found) {
+      appToast.errorKey("errors.loadSettingsFailed");
+      return;
+    }
     setEditingConfig(found);
     setFormOpen(true);
   };
@@ -240,7 +247,13 @@ export function ExternalMcpSection({
   const runBusyMutation = async (
     operation: () => Promise<void>,
   ): Promise<void> => {
-    await runMcpBusyMutation(setBusy, operation);
+    if (busyRef.current) return;
+    busyRef.current = true;
+    try {
+      await runMcpBusyMutation(setBusy, operation);
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   const handleCreate = (input: CreateExternalMcpServerInput) =>
@@ -250,14 +263,47 @@ export function ExternalMcpSection({
       await invalidateAll();
     });
 
-  const handleCreateBatch = (inputs: CreateExternalMcpServerInput[]) =>
-    runBusyMutation(async () => {
+  const handleCreateBatch = async (
+    inputs: CreateExternalMcpServerInput[],
+  ): Promise<ExternalMcpBatchCreateResult> => {
+    if (busyRef.current) {
+      return { status: "busy" };
+    }
+    busyRef.current = true;
+    const createdNames: string[] = [];
+    const failed: Array<{ name: string; error: string }> = [];
+    setBusy(true);
+    try {
       for (const input of inputs) {
-        await createExternalMcpServer(input);
+        try {
+          await createExternalMcpServer(input);
+          createdNames.push(input.name);
+        } catch (error) {
+          failed.push({
+            name: input.name,
+            error: extractErrorMessage(error) ?? String(error),
+          });
+        }
       }
-      setFormOpen(false);
-      await invalidateAll();
-    });
+      if (failed.length === 0) {
+        setFormOpen(false);
+      }
+      return { status: "completed", createdNames, failed };
+    } finally {
+      try {
+        if (createdNames.length > 0) {
+          try {
+            await invalidateAll();
+          } catch (error) {
+            appToast.errorFromUnknown(error, "errors.refreshExtensionsFailed");
+          }
+        }
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+  };
 
   const handleUpdate = (input: UpdateExternalMcpServerInput) =>
     runBusyMutation(async () => {

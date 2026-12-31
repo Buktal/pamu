@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
+  Link2,
   ShieldAlert,
   SkipForward,
 } from "lucide-react";
@@ -88,6 +89,8 @@ function OutcomeStatusIcon({
     >
       {kind === "imported" ? (
         <CheckCircle2 className="size-4" />
+      ) : kind === "already_imported" ? (
+        <Link2 className="size-4" />
       ) : kind === "failed" ? (
         <AlertCircle className="size-4" />
       ) : (

@@ -1333,3 +1333,75 @@ fn write_workspace_file_rejects_boundary_escapes_git_paths_and_oversized_payload
         );
     }
 }
+
+#[test]
+fn round8_write_bytes_atomic_contained_updates_nested_regular_file_and_rejects_escape() {
+    use pamu_platform::fs_atomic::{ContainedAtomicWriteError, write_bytes_atomic_contained};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("nested")).unwrap();
+    fs::write(root.join("nested/note.txt"), "before").unwrap();
+
+    let meta = write_bytes_atomic_contained(&root, Path::new("nested/note.txt"), b"after", None)
+        .expect("contained write to nested regular file should succeed");
+    assert!(meta.is_some());
+    assert_eq!(
+        fs::read_to_string(root.join("nested/note.txt")).unwrap(),
+        "after"
+    );
+
+    assert!(matches!(
+        write_bytes_atomic_contained(&root, Path::new("../escape.txt"), b"x", None),
+        Err(ContainedAtomicWriteError::InvalidPath)
+    ));
+    assert!(matches!(
+        write_bytes_atomic_contained(&root, Path::new("nested/missing.txt"), b"x", None),
+        Err(ContainedAtomicWriteError::NotFound)
+    ));
+}
+
+#[test]
+fn round12_concurrent_write_workspace_file_serializes_sha256_check() {
+    use std::sync::{Arc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("shared.txt"), "initial").unwrap();
+    let initial_sha = preview::sha256_hex(b"initial");
+
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|idx| {
+            let root = root.clone();
+            let sha = initial_sha.clone();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                write_workspace_file(
+                    &root,
+                    &WorkspaceFileWriteRequest {
+                        relative_path: "shared.txt".to_string(),
+                        content: format!("writer-{idx}"),
+                        expected_sha256: Some(sha),
+                        force_overwrite: false,
+                    },
+                )
+            })
+        })
+        .collect();
+
+    let mut ok_count = 0usize;
+    let mut conflict_count = 0usize;
+    for handle in handles {
+        match handle.join().unwrap() {
+            Ok(_) => ok_count += 1,
+            Err(RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::Conflict)) => {
+                conflict_count += 1;
+            }
+            Err(other) => panic!("expected Ok or Conflict, got {other:?}"),
+        }
+    }
+    assert_eq!(ok_count, 1);
+    assert_eq!(conflict_count, 1);
+}

@@ -75,9 +75,12 @@ export function ProviderDetailHeader({
                 onKeyDown={(event) => {
                   if (isImeComposing(event.nativeEvent)) return;
                   if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
                     onDisplayNameChange(nameBeforeEdit);
                     setEditingName(false);
                   } else if (event.key === "Enter") {
+                    event.preventDefault();
                     setEditingName(false);
                   }
                 }}

@@ -4,8 +4,8 @@
 
 use std::env;
 
-use pamu_platform::process::find_executable_in_path;
 pub use pamu_platform::process::strip_outer_quotes;
+use pamu_platform::process::{find_bare_executable_in_abs_path_with, native_entry};
 
 use super::model::{
     MAX_TERMINAL_SHELL_CHARS, TERMINAL_SHELL_ENV_VAR, TerminalShellInfo, TerminalShellSource,
@@ -40,13 +40,40 @@ pub fn normalize_terminal_shell_input(raw: Option<&str>) -> Result<Option<String
     Ok(Some(unquoted.to_string()))
 }
 
+/// Resolves `candidate` to a verified absolute native executable satisfying `accept` without
+/// probing bare relative names against the host cwd (or `.cmd`/`.bat` shims on Windows).
+pub(super) fn resolve_executable_path_with(
+    candidate: &str,
+    accept: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    let filter = |entry: &std::path::Path| native_entry(entry).filter(|p| accept(p));
+    let path = std::path::Path::new(candidate);
+    if path.is_absolute() {
+        filter(path)
+    } else {
+        find_bare_executable_in_abs_path_with(candidate, filter)
+    }
+}
+
+/// Resolves `candidate` to a verified absolute native executable without probing bare relative
+/// names against the host process's current working directory (or `.cmd`/`.bat` shims on Windows).
+pub(super) fn resolve_executable_path(candidate: &str) -> Option<std::path::PathBuf> {
+    resolve_executable_path_with(candidate, |_| true)
+}
+
+/// Returns whether `candidate` points to an existing absolute file or resolves on `PATH`
+/// without probing bare relative names against the host process's current working directory.
+pub(super) fn executable_exists(candidate: &str) -> bool {
+    resolve_executable_path(candidate).is_some()
+}
+
 /// Resolves the effective terminal shell using the live process environment, optional `settings.json`
 /// `terminalShell` value, and platform auto-detection.
 pub fn resolve_terminal_shell(configured_shell: Option<&str>) -> TerminalShellInfo {
     resolve_terminal_shell_with(
         configured_shell,
         |key| env::var(key).ok(),
-        |candidate| find_executable_in_path(candidate).is_some(),
+        executable_exists,
         cfg!(windows),
     )
 }

@@ -177,6 +177,10 @@ impl AcpFlavor for AntigravityFlavor {
         (!catalog.models.is_empty() || !catalog.slash_commands.is_empty()).then_some(catalog)
     }
 
+    fn persists_instance_catalog_cache(&self) -> bool {
+        true
+    }
+
     /// Returns the deterministic isolated `--gemini-dir` profile directory for native MCP discovery.
     fn native_config_dir(&self, launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
         Some(resolve_profile_dir(launch))

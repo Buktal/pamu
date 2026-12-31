@@ -35,7 +35,12 @@ import {
 import { writeClipboardText as writeSystemClipboardText } from "@/lib/clipboard";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { subscribeTerminalTypography } from "@/lib/theme";
-import { appToast, isBlockingModalOpen } from "@/state";
+import {
+  appToast,
+  isBlockingModalOpen,
+  selectIsBlockingModalOpen,
+  useDialogStore,
+} from "@/state";
 import {
   createTerminalPathValidator,
   createTerminalWorkspaceLinkProvider,
@@ -68,6 +73,7 @@ export interface TerminalViewportProps {
   quoteRequestNonce?: number;
   onFocusPane?: () => void;
   onEscapeFocus?: () => void;
+  allowEscapeFocusInModal?: boolean;
   onSelectionStateChange?: (hasSelection: boolean) => void;
   onSessionChange: (session: TerminalSessionInfo) => void;
   onConnectionStateChange: (
@@ -125,7 +131,6 @@ function createXtermInstance(
     getExecutionRoot: () => ExecutionRootContext | null;
     onSearchResultsChange: (resultIndex: number, resultCount: number) => void;
     onHoverPathLinkChange: (hovering: boolean) => void;
-    escapeHintId: string;
   },
 ): {
   term: Terminal;
@@ -182,7 +187,6 @@ function createXtermInstance(
   );
 
   term.open(host);
-  term.textarea?.setAttribute("aria-describedby", options.escapeHintId);
   return {
     term,
     fitAddon,
@@ -206,6 +210,7 @@ export function attachTerminalKeyboardPolicy(
   handlers: {
     onOpenFind: () => void;
     onEscapeFocus: () => void;
+    allowEscapeFocusInModalRef?: { current: boolean };
   },
 ): void {
   term.attachCustomKeyEventHandler((event) => {
@@ -214,6 +219,9 @@ export function attachTerminalKeyboardPolicy(
       platform: platformRef.current,
       hasSelection: term.hasSelection(),
       modalOpen: isBlockingModalOpen(),
+      allowEscapeFocusInModal: Boolean(
+        handlers.allowEscapeFocusInModalRef?.current,
+      ),
     });
     if (decision.preventDefault) {
       event.preventDefault();
@@ -240,19 +248,24 @@ export function TerminalViewportHints({
   hoveringPathLink,
   terminalFocused,
   escapeHintId,
+  showEscapeHint = true,
 }: {
   platform: HostPlatform;
   hoveringPathLink: boolean;
   terminalFocused: boolean;
   escapeHintId: string;
+  showEscapeHint?: boolean;
 }) {
   const { t } = useTranslation();
+  const showFocusedEscapeBadge = showEscapeHint && terminalFocused;
   return (
     <>
-      <span id={escapeHintId} className="sr-only">
-        {t("terminal.escapeFocusHint")}
-      </span>
-      {(hoveringPathLink || terminalFocused) && (
+      {showEscapeHint && (
+        <span id={escapeHintId} className="sr-only">
+          {t("terminal.escapeFocusHint")}
+        </span>
+      )}
+      {(hoveringPathLink || showFocusedEscapeBadge) && (
         <div className="pointer-events-none absolute right-3 bottom-2 z-20 flex items-center gap-1.5">
           {hoveringPathLink && (
             <div
@@ -265,7 +278,7 @@ export function TerminalViewportHints({
                 : t("terminal.pathLinkHoverHint")}
             </div>
           )}
-          {terminalFocused && (
+          {showFocusedEscapeBadge && (
             <div
               data-testid="terminal-focus-escape-hint"
               aria-hidden="true"
@@ -356,6 +369,7 @@ function mountTerminalViewport(
   params: {
     executionRootRef: { current: ExecutionRootContext | null };
     platformRef: { current: HostPlatform };
+    allowEscapeFocusInModalRef: { current: boolean };
     isResizingRef: { current: boolean };
     callbacksRef: {
       current: {
@@ -379,7 +393,6 @@ function mountTerminalViewport(
     };
     onHoverPathLinkChange: (hovering: boolean) => void;
     onTerminalFocusChange: (focused: boolean) => void;
-    escapeHintId: string;
   },
 ): {
   term: Terminal;
@@ -395,7 +408,6 @@ function mountTerminalViewport(
     searchCallbacksRef,
     onHoverPathLinkChange,
     onTerminalFocusChange,
-    escapeHintId,
   } = params;
   const { term, fitAddon, searchAddon, disposeAddons } = createXtermInstance(
     host,
@@ -404,7 +416,6 @@ function mountTerminalViewport(
       onSearchResultsChange: (index, count) =>
         searchCallbacksRef.current.handleResultsChange(index, count),
       onHoverPathLinkChange,
-      escapeHintId,
     },
   );
   const controller = new TerminalViewportController({
@@ -420,6 +431,7 @@ function mountTerminalViewport(
   attachTerminalKeyboardPolicy(term, controller, platformRef, {
     onOpenFind: () => searchCallbacksRef.current.openSearchBar(),
     onEscapeFocus: () => callbacksRef.current.onEscapeFocus?.(),
+    allowEscapeFocusInModalRef: params.allowEscapeFocusInModalRef,
   });
   const selectionDisposable = term.onSelectionChange(() => {
     callbacksRef.current.onSelectionStateChange?.(term.hasSelection());
@@ -488,6 +500,7 @@ export function TerminalViewport({
   quoteRequestNonce = 0,
   onFocusPane,
   onEscapeFocus,
+  allowEscapeFocusInModal = false,
   onSelectionStateChange,
   onSessionChange,
   onConnectionStateChange,
@@ -508,6 +521,7 @@ export function TerminalViewport({
   const controllerRef = useRef<TerminalViewportController | null>(null);
   const isResizingRef = useRef(isResizing);
   const platformRef = useRef(platform);
+  const allowEscapeFocusInModalRef = useRef(allowEscapeFocusInModal);
   const executionRootRef = useRef(executionRoot);
   const sessionLabelRef = useRef(session.label);
   const autoFocusRef = useRef(autoFocus);
@@ -526,6 +540,9 @@ export function TerminalViewport({
   const [menuHasSelection, setMenuHasSelection] = useState(false);
   const [hoveringPathLink, setHoveringPathLink] = useState(false);
   const [terminalFocused, setTerminalFocused] = useState(false);
+  const blockingModalOpen = useDialogStore(selectIsBlockingModalOpen);
+  const escapeFocusEnabled =
+    Boolean(onEscapeFocus) && (!blockingModalOpen || allowEscapeFocusInModal);
 
   callbacksRef.current = {
     onSessionChange,
@@ -536,6 +553,7 @@ export function TerminalViewport({
     onEscapeFocus,
   };
   platformRef.current = platform;
+  allowEscapeFocusInModalRef.current = allowEscapeFocusInModal;
   executionRootRef.current = executionRoot;
   sessionLabelRef.current = session.label;
   autoFocusRef.current = autoFocus;
@@ -586,12 +604,12 @@ export function TerminalViewport({
     const mounted = mountTerminalViewport(host, {
       executionRootRef,
       platformRef,
+      allowEscapeFocusInModalRef,
       isResizingRef,
       callbacksRef,
       searchCallbacksRef,
       onHoverPathLinkChange: setHoveringPathLink,
       onTerminalFocusChange: setTerminalFocused,
-      escapeHintId,
     });
     termRef.current = mounted.term;
     searchAddonRef.current = mounted.searchAddon;
@@ -603,7 +621,18 @@ export function TerminalViewport({
       searchAddonRef.current = null;
       controllerRef.current = null;
     };
-  }, [escapeHintId]);
+  }, []);
+
+  // Advertises the Shift+Escape aria-describedby hint only while focus escape is actually active.
+  useEffect(() => {
+    const textarea = termRef.current?.textarea;
+    if (!textarea) return;
+    if (escapeFocusEnabled) {
+      textarea.setAttribute("aria-describedby", escapeHintId);
+    } else {
+      textarea.removeAttribute("aria-describedby");
+    }
+  }, [escapeFocusEnabled, escapeHintId]);
 
   // Attaches to the backend terminal session whenever `terminalId` changes.
   useEffect(() => {
@@ -752,6 +781,7 @@ export function TerminalViewport({
         hoveringPathLink={hoveringPathLink}
         terminalFocused={terminalFocused}
         escapeHintId={escapeHintId}
+        showEscapeHint={escapeFocusEnabled}
       />
     </div>
   );

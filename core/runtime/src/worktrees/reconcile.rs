@@ -249,7 +249,7 @@ impl ManagedWorktreeService {
                 )
                 .ok();
                 let has_submodules =
-                    detect_initialized_submodules(&target.worktree_toplevel, &target.git_dir);
+                    detect_initialized_submodules(&cli, &target.worktree_toplevel, &target.git_dir);
                 Ok(WorktreeProbeUpdate {
                     workspace_id,
                     request_seq,

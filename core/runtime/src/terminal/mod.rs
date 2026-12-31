@@ -29,7 +29,9 @@ pub use model::{
 };
 pub use scrollback::ScrollbackBuffer;
 pub(crate) use setup::write_temp_setup_script;
-pub use setup::{SETUP_TERMINAL_EXECUTION_ROOT_KEY, validate_setup_command};
+pub use setup::{
+    SETUP_TERMINAL_EXECUTION_ROOT_KEY, SetupCommandSpec, SetupShellKind, validate_setup_command,
+};
 pub use shell::{
     is_valid_terminal_shell, normalize_terminal_shell_input, resolve_terminal_shell,
     resolve_terminal_shell_with, strip_outer_quotes,

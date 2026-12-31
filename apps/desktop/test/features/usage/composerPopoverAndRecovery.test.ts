@@ -18,7 +18,7 @@ import {
   ContextUsagePopoverBody,
   deriveContextUsageRingModel,
 } from "@/features/threads/composer";
-import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
+import { TurnFailureCard } from "@/features/threads/failure";
 import i18n from "@/i18n";
 import { useDialogStore } from "@/state";
 
@@ -208,7 +208,11 @@ function findByTestId(node: ReactNode, testId: string): AnyElement | null {
   }
   if (typeof el.type === "function") {
     const name = el.type.name;
-    if (name === "TurnFailureActions" || name === "TurnFailureDetailModal") {
+    if (
+      name === "TurnFailureActions" ||
+      name === "TurnFailureDetailModal" ||
+      name === "FailureDiagnosticsMenu"
+    ) {
       return findByTestId(captureElement(el), testId);
     }
   }
@@ -246,9 +250,7 @@ describe("In-thread TurnFailureCard recovery", () => {
     expect(html).toContain("Resets in ~2m");
     expect(html).toContain('data-testid="turn-failure-retry-button"');
     expect(html).toContain('data-testid="turn-failure-switch-provider-button"');
-    expect(html).toContain(
-      'data-testid="turn-failure-export-diagnostics-button"',
-    );
+    expect(html).toContain('data-testid="turn-failure-more-actions-button"');
     expect(html).not.toContain('data-testid="turn-failure-reprobe-button"');
     expect(html).not.toContain(
       'data-testid="turn-failure-provider-settings-button"',
@@ -291,9 +293,7 @@ describe("In-thread TurnFailureCard recovery", () => {
       );
       expect(html).toContain("Agent settings");
       expect(html).not.toContain("Agent Marketplace");
-      expect(html).toContain(
-        'data-testid="turn-failure-export-diagnostics-button"',
-      );
+      expect(html).toContain('data-testid="turn-failure-more-actions-button"');
     }
   });
 

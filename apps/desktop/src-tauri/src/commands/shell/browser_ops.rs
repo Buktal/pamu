@@ -14,7 +14,6 @@ use uuid::Uuid;
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
-    lifecycle::window::is_window_minimized_or_hidden,
 };
 
 /// Maps a browser-preview validation or runtime error string to a structured host failure.
@@ -31,7 +30,6 @@ pub async fn shell_browser_navigate(
     url: String,
     bounds: BrowserViewportBounds,
 ) -> HostResult<String> {
-    let window_hidden = is_window_minimized_or_hidden(main.window());
     host.browser_preview
         .navigate(
             main.window().clone(),
@@ -39,7 +37,6 @@ pub async fn shell_browser_navigate(
             tab_id,
             url,
             bounds,
-            window_hidden,
         )
         .await
         .map_err(|msg| browser_err(CommandFailureCode::InvalidExternalUrl, msg))
@@ -54,9 +51,8 @@ pub async fn shell_browser_sync_bounds(
     bounds: BrowserViewportBounds,
 ) -> HostResult<()> {
     let scale_factor = main.window().scale_factor().unwrap_or(1.0);
-    let window_hidden = is_window_minimized_or_hidden(main.window());
     host.browser_preview
-        .sync_bounds(&tab_id, bounds, scale_factor, window_hidden)
+        .sync_bounds(&tab_id, bounds, scale_factor)
         .await
         .map_err(|msg| browser_err(CommandFailureCode::HostCommandFailed, msg))
 }
@@ -176,17 +172,9 @@ pub async fn shell_browser_prepare_workspace_file(
         ));
     }
     let services = host.require_services()?;
-    let canonical_root = services
+    let (canonical_root, canonical_file, rel_inside_root) = services
         .workspace_files
-        .resolve_entry_path(
-            ExecutionRoot::new(workspace_id, worktree_path.clone()),
-            String::new(),
-        )
-        .await
-        .map_err(HostCommandError::from)?;
-    let canonical_file = services
-        .workspace_files
-        .resolve_entry_path(
+        .resolve_contained_file(
             ExecutionRoot::new(workspace_id, worktree_path),
             relative_path,
         )
@@ -210,15 +198,6 @@ pub async fn shell_browser_prepare_workspace_file(
             "HTML preview file exceeds the 32 MiB limit",
         ));
     }
-    let rel_inside_root = canonical_file
-        .strip_prefix(&canonical_root)
-        .map_err(|_| {
-            browser_err(
-                CommandFailureCode::InvalidPath,
-                "HTML preview target escapes the workspace root",
-            )
-        })?
-        .to_path_buf();
     host.browser_preview
         .prepare_workspace_file(canonical_root, &rel_inside_root)
         .await

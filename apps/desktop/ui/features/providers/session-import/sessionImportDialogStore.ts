@@ -49,6 +49,7 @@ export interface SessionImportDialogState {
   loading: boolean;
   loadingMore: boolean;
   loadError: string | null;
+  loadMoreError: string | null;
   selectedIds: string[];
   importing: boolean;
   importingCount: number;
@@ -63,6 +64,7 @@ export interface SessionImportDialogState {
   setKeyword: (keyword: string) => void;
   toggleSelectCandidate: (nativeSessionId: string) => void;
   selectAllCandidates: (nativeSessions: readonly string[]) => void;
+  deselectCandidates: (nativeSessions: readonly string[]) => void;
   clearSelection: () => void;
   reload: () => Promise<void>;
   loadMore: () => Promise<void>;
@@ -101,6 +103,7 @@ function createIdleSlice(): Pick<
   | "loading"
   | "loadingMore"
   | "loadError"
+  | "loadMoreError"
   | "selectedIds"
   | "importing"
   | "importingCount"
@@ -122,6 +125,7 @@ function createIdleSlice(): Pick<
     loading: false,
     loadingMore: false,
     loadError: null,
+    loadMoreError: null,
     selectedIds: [],
     importing: false,
     importingCount: 0,
@@ -153,11 +157,12 @@ async function runScanRequest(params: {
 
   set(
     append
-      ? { loadingMore: true, loadError: null }
+      ? { loadingMore: true, loadMoreError: null }
       : {
           loading: true,
           loadingMore: false,
           loadError: null,
+          loadMoreError: null,
           sessions: [],
           nextCursor: null,
           truncated: false,
@@ -181,15 +186,17 @@ async function runScanRequest(params: {
       loading: false,
       loadingMore: false,
       loadError: null,
+      loadMoreError: null,
     }));
   } catch (error) {
     if (seq !== getLatestSeq()) return;
-    set({
-      loading: false,
-      loadingMore: false,
-      loadError:
-        extractErrorMessage(error) ?? i18n.t("sessionImport.loadErrorFallback"),
-    });
+    const message =
+      extractErrorMessage(error) ?? i18n.t("sessionImport.loadErrorFallback");
+    set(
+      append
+        ? { loadingMore: false, loadMoreError: message }
+        : { loading: false, loadingMore: false, loadError: message },
+    );
   }
 }
 
@@ -353,6 +360,7 @@ function buildSelectionAndFilterActions(
   | "setKeyword"
   | "toggleSelectCandidate"
   | "selectAllCandidates"
+  | "deselectCandidates"
   | "clearSelection"
 > {
   const { get, set } = ctx;
@@ -378,7 +386,7 @@ function buildSelectionAndFilterActions(
       });
     },
 
-    // Replaces the current multi-selection with the given visible selectable session identifiers.
+    // Adds the given visible selectable session identifiers into the current multi-selection.
     selectAllCandidates: (nativeSessions) => {
       const state = get();
       const selectableSet = new Set(
@@ -387,7 +395,15 @@ function buildSelectionAndFilterActions(
           .map((item) => item.nativeSessionId),
       );
       const next = nativeSessions.filter((id) => selectableSet.has(id));
-      set({ selectedIds: [...new Set(next)] });
+      set({ selectedIds: [...new Set([...state.selectedIds, ...next])] });
+    },
+
+    // Removes only the given visible session identifiers, preserving selections hidden by active filters.
+    deselectCandidates: (nativeSessions) => {
+      const removeSet = new Set(nativeSessions);
+      set((prev) => ({
+        selectedIds: prev.selectedIds.filter((id) => !removeSet.has(id)),
+      }));
     },
 
     // Clears all selected candidates.

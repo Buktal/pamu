@@ -39,6 +39,7 @@ pub struct GhCommandOutput {
     pub exit_code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
+    pub stdout_truncated: bool,
 }
 
 impl GhCommandOutput {
@@ -114,6 +115,25 @@ impl GhCliRunner {
         cwd: Option<&Path>,
         args: &[&str],
     ) -> Result<GhCommandOutput, RuntimeError> {
+        self.run_inner(cwd, args, false).await
+    }
+
+    /// Executes one `gh` CLI invocation keeping the last `GH_MAX_STREAM_BYTES` of stdout for CI logs.
+    pub async fn run_tail(
+        &self,
+        cwd: Option<&Path>,
+        args: &[&str],
+    ) -> Result<GhCommandOutput, RuntimeError> {
+        self.run_inner(cwd, args, true).await
+    }
+
+    /// Shared `gh` subprocess execution supporting either prefix or tail bounded stdout capture.
+    async fn run_inner(
+        &self,
+        cwd: Option<&Path>,
+        args: &[&str],
+        tail_stdout: bool,
+    ) -> Result<GhCommandOutput, RuntimeError> {
         let binary = self
             .resolve_binary()
             .ok_or(RuntimeError::PullRequest(PullRequestError::GhNotInstalled))?;
@@ -134,7 +154,12 @@ impl GhCliRunner {
         let stdout_pipe = child.take_stdout();
         let stderr_pipe = child.take_stderr();
         let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
-            process::read_bounded_utf8_lossy(stdout_pipe, GH_MAX_STREAM_BYTES).await
+            if tail_stdout {
+                process::read_bounded_tail_utf8_lossy(stdout_pipe, GH_MAX_STREAM_BYTES).await
+            } else {
+                let text = process::read_bounded_utf8_lossy(stdout_pipe, GH_MAX_STREAM_BYTES).await;
+                Ok((text, false))
+            }
         }));
         let stderr_task = AbortOnDropHandle::new(tokio::spawn(async move {
             process::read_bounded_utf8_lossy(stderr_pipe, GH_MAX_STREAM_BYTES).await
@@ -143,11 +168,18 @@ impl GhCliRunner {
         let wait_result = tokio::time::timeout(self.timeout, child.wait()).await;
         match wait_result {
             Ok(Ok(status)) => {
-                let stdout = process::drain_pipe_task(stdout_task).await.ok_or_else(|| {
-                    RuntimeError::PullRequest(PullRequestError::CommandFailed(
-                        "gh stdout pipe did not close cleanly after process exit".into(),
-                    ))
-                })?;
+                let (stdout, stdout_truncated) = process::drain_pipe_task(stdout_task)
+                    .await
+                    .ok_or_else(|| {
+                        RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                            "gh stdout pipe did not close cleanly after process exit".into(),
+                        ))
+                    })?
+                    .map_err(|error| {
+                        RuntimeError::PullRequest(PullRequestError::CommandFailed(format!(
+                            "failed reading gh stdout stream: {error}"
+                        )))
+                    })?;
                 let stderr = process::drain_pipe_task(stderr_task)
                     .await
                     .unwrap_or_default();
@@ -155,6 +187,7 @@ impl GhCliRunner {
                     exit_code: status.code(),
                     stdout,
                     stderr,
+                    stdout_truncated,
                 })
             }
             Ok(Err(error)) => {
