@@ -55,6 +55,84 @@ function extractPlaceholders(template: string): string[] {
   return [...matches].sort();
 }
 
+// Removes `{{placeholder}}` interpolation tokens before checking user-facing wording.
+function stripPlaceholders(template: string): string {
+  return template.replace(/\{\{\s*[a-zA-Z0-9_]+\s*\}\}/g, "");
+}
+
+const BANNED_ZH_LAYER_B =
+  /线程|轮次|Provider|原生会话|执行根目录|受管 Worktree|系统宿主|桌面宿主|游离 HEAD|将在后续版本接入|将在后续步骤接入|数据与存储|重置凭据库|Providers（智能体市场）|子 Agent|SQLite|原生内联|ACP Registry payload/i;
+const BANNED_EN_LAYER_B =
+  /\b(thread|threads|turn|turns|provider|providers|native session|execution root|managed worktree|desktop host|fail-closed|redacted stderr|schema version|subprocess tree|pagination cursor|SQLite|native inline|over-cap|exit code is 0)\b|Data & Storage|Reset credential vault|Providers \(Agent Marketplace\)|ACP Registry payload/i;
+
+// Documented key-level allowlist for legitimate external domain terms that overlap with Layer A words.
+const LAYER_B_TERMINOLOGY_ALLOWLIST: Readonly<
+  Record<"zh-CN" | "en-US", ReadonlySet<string>>
+> = {
+  "zh-CN": new Set([
+    // GitHub pull request review threads ("评论线程"), not Pamu Thread.
+    "pullRequests.reviewThreadsTruncatedNotice",
+    // Literal Pi CLI flag `--provider`.
+    "provider.diagPiArgsProviderNeedsModel",
+  ]),
+  "en-US": new Set([
+    // GitHub pull request review threads, not Pamu Thread.
+    "pullRequests.reviewThreadsTruncatedNotice",
+    // Literal Pi CLI flag `--provider`.
+    "provider.diagPiArgsProviderNeedsModel",
+    // External API service provider label ("自定义服务商"), not Pamu Provider runtime.
+    "provider.authLabelCustomProvider",
+    // English verb "Turn ... on or off" in switch aria-labels, not Pamu Turn.
+    "extensions.toggleUserSkillLabel",
+    "extensions.toggleWorkspaceSkillLabel",
+    "extensions.mcp.toggleAriaLabel",
+  ]),
+};
+
+// Scans a domain bundle dictionary for forbidden Layer-A or backend jargon outside the allowlist.
+function findLayerBTerminologyViolations(
+  bundles: Record<
+    string,
+    {
+      readonly "zh-CN": Record<string, unknown>;
+      readonly "en-US": Record<string, unknown>;
+    }
+  >,
+): {
+  zhViolations: string[];
+  enViolations: string[];
+  seenZhKeys: Set<string>;
+  seenEnKeys: Set<string>;
+} {
+  const zhViolations: string[] = [];
+  const enViolations: string[] = [];
+  const seenZhKeys = new Set<string>();
+  const seenEnKeys = new Set<string>();
+
+  for (const [domainName, bundle] of Object.entries(bundles)) {
+    const domainZh = flattenBundle(bundle["zh-CN"]);
+    const domainEn = flattenBundle(bundle["en-US"]);
+
+    for (const [key, value] of Object.entries(domainZh)) {
+      seenZhKeys.add(key);
+      if (LAYER_B_TERMINOLOGY_ALLOWLIST["zh-CN"].has(key)) continue;
+      if (BANNED_ZH_LAYER_B.test(stripPlaceholders(value))) {
+        zhViolations.push(`${domainName}:zh-CN:${key}: ${value}`);
+      }
+    }
+
+    for (const [key, value] of Object.entries(domainEn)) {
+      seenEnKeys.add(key);
+      if (LAYER_B_TERMINOLOGY_ALLOWLIST["en-US"].has(key)) continue;
+      if (BANNED_EN_LAYER_B.test(stripPlaceholders(value))) {
+        enViolations.push(`${domainName}:en-US:${key}: ${value}`);
+      }
+    }
+  }
+
+  return { zhViolations, enViolations, seenZhKeys, seenEnKeys };
+}
+
 describe("i18n domain locality, parity, and terminology", () => {
   const zhRaw = i18n.getResourceBundle("zh-CN", "translation") as Record<
     string,
@@ -134,30 +212,78 @@ describe("i18n domain locality, parity, and terminology", () => {
     expect(isTranslationKey("errors.codes.not_a_real_code")).toBe(false);
   });
 
-  test("uses consistent zh-CN user-facing copy without leaking 会话 outside 终端会话 or 原生会话", () => {
+  test("uses consistent zh-CN user-facing copy without leaking 会话 outside 终端会话", () => {
     const leakedKeys = Object.entries(zhBundle)
       .filter(([, value]) => {
-        const stripped = value.replace(/终端会话|原生会话/g, "");
+        const stripped = value.replace(/终端会话/g, "");
         return stripped.includes("会话");
       })
       .map(([key, value]) => `${key}: ${value}`);
     expect(leakedKeys).toEqual([]);
   });
 
-  test("keeps the errors bundle strictly in Layer-B copy with updated navigation paths and units", () => {
+  test("enforces Layer-B vocabulary and excludes backend jargon across all domain bundles", () => {
+    const { zhViolations, enViolations, seenZhKeys, seenEnKeys } =
+      findLayerBTerminologyViolations(DOMAIN_LOCALE_BUNDLES);
+
+    for (const key of LAYER_B_TERMINOLOGY_ALLOWLIST["zh-CN"]) {
+      expect(seenZhKeys.has(key)).toBe(true);
+    }
+    for (const key of LAYER_B_TERMINOLOGY_ALLOWLIST["en-US"]) {
+      expect(seenEnKeys.has(key)).toBe(true);
+    }
+
+    expect(zhViolations).toEqual([]);
+    expect(enViolations).toEqual([]);
+  });
+
+  test("flags forbidden Layer-A and backend terms on non-allowlisted keys with key and value", () => {
+    const { zhViolations, enViolations } = findLayerBTerminologyViolations({
+      sample: {
+        "zh-CN": {
+          demo: {
+            providerLeak: "请检查 Provider 配置",
+            sqliteLeak: "无法打开 SQLite 快照",
+            nativeSessionLeak: "尚未绑定原生会话",
+            placeholderOnly: "正在连接 {{provider}}",
+          },
+        },
+        "en-US": {
+          demo: {
+            providerLeak: "Open Provider settings",
+            executionRootLeak: "Already running in this execution root",
+            nativeSessionLeak: "No bound native session",
+            sqliteLeak: "Failed SQLite integrity check",
+            placeholderOnly: "Connecting to {{provider}}",
+          },
+        },
+      },
+    });
+
+    expect(zhViolations).toEqual([
+      "sample:zh-CN:demo.providerLeak: 请检查 Provider 配置",
+      "sample:zh-CN:demo.sqliteLeak: 无法打开 SQLite 快照",
+      "sample:zh-CN:demo.nativeSessionLeak: 尚未绑定原生会话",
+    ]);
+    expect(enViolations).toEqual([
+      "sample:en-US:demo.providerLeak: Open Provider settings",
+      "sample:en-US:demo.executionRootLeak: Already running in this execution root",
+      "sample:en-US:demo.nativeSessionLeak: No bound native session",
+      "sample:en-US:demo.sqliteLeak: Failed SQLite integrity check",
+    ]);
+  });
+
+  test("keeps the errors bundle free of legacy units/punctuation and uses updated navigation paths", () => {
     const errorsZh = flattenBundle(DOMAIN_LOCALE_BUNDLES.errors["zh-CN"]);
     const errorsEn = flattenBundle(DOMAIN_LOCALE_BUNDLES.errors["en-US"]);
 
-    const bannedZh =
-      /线程|轮次|Provider|原生会话|执行根目录|受管 Worktree|系统宿主|桌面宿主|KiB|MiB|GiB|游离 HEAD|->|\.\.\.|将在后续版本接入|将在后续步骤接入|数据与存储|重置凭据库|Providers（智能体市场）|子 Agent/;
-    const bannedEn =
-      /\b(thread|threads|turn|turns|provider|providers|native session|execution root|managed worktree|desktop host|fail-closed|redacted stderr|schema version|subprocess tree|pagination cursor|KiB|MiB|GiB)\b|->|\.\.\.|Data & Storage|Reset credential vault|Providers \(Agent Marketplace\)/i;
+    const bannedStyle = /\b(KiB|MiB|GiB)\b|->|\.\.\./;
 
     const zhViolations = Object.entries(errorsZh)
-      .filter(([, value]) => bannedZh.test(value))
+      .filter(([, value]) => bannedStyle.test(value))
       .map(([key, value]) => `${key}: ${value}`);
     const enViolations = Object.entries(errorsEn)
-      .filter(([, value]) => bannedEn.test(value))
+      .filter(([, value]) => bannedStyle.test(value))
       .map(([key, value]) => `${key}: ${value}`);
 
     expect(zhViolations).toEqual([]);

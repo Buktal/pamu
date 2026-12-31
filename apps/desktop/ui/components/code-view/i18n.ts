@@ -67,7 +67,7 @@ export const diffCommentsLocale = defineLocaleBundle({
         "Pending review comments reached the total payload limit",
       errorSubmitFailed: "Failed to submit review comments",
       errorThreadReadOnly:
-        "Active thread is read-only and cannot accept review comments",
+        "Active chat is read-only and cannot accept review comments",
       fileCommentCountAria: "{{count}} pending review comments",
     },
   },

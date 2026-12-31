@@ -255,7 +255,7 @@ describe("In-thread TurnFailureCard recovery", () => {
     );
   });
 
-  test("renders provider recovery with Provider settings label for auth, network, process, and provider categories", async () => {
+  test("renders provider recovery with Agent settings label for auth, network, process, and provider categories", async () => {
     for (const category of [
       "auth",
       "network",
@@ -289,7 +289,7 @@ describe("In-thread TurnFailureCard recovery", () => {
       expect(html).toContain(
         'data-testid="turn-failure-provider-settings-button"',
       );
-      expect(html).toContain("Provider settings");
+      expect(html).toContain("Agent settings");
       expect(html).not.toContain("Agent Marketplace");
       expect(html).toContain(
         'data-testid="turn-failure-export-diagnostics-button"',

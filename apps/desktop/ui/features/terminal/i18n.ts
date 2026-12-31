@@ -164,7 +164,7 @@ export const terminalLocale = defineLocaleBundle({
         "Running the official command in your home directory. Readiness rechecks automatically when it exits.",
       setupModalCommandLabel: "Official command",
       setupModalRecheckingNotice:
-        "Command exited. Rechecking provider readiness automatically…",
+        "Command exited. Rechecking agent readiness automatically…",
       setupModalRetry: "Retry",
     },
   },

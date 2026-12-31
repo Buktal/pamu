@@ -16,7 +16,7 @@ export const storageLocale = defineLocaleBundle({
       databaseDescription: "存储本地对话、工作区索引与输入草稿。",
       exportTitle: "导出数据快照",
       exportDescription:
-        "将本地对话数据库导出为独立的 SQLite 快照文件，不包含应用设置与凭据。",
+        "将本地对话数据库导出为独立的备份快照文件，不包含应用设置与凭据。",
       exportAction: "导出快照",
       restoreTitle: "从快照恢复",
       restoreDescription:
@@ -90,7 +90,7 @@ export const storageLocale = defineLocaleBundle({
         "Stores local chats, workspace indexes, and input drafts.",
       exportTitle: "Export snapshot",
       exportDescription:
-        "Export local chats to a SQLite snapshot, excluding settings and credentials.",
+        "Export local chats to a standalone backup snapshot, excluding settings and credentials.",
       exportAction: "Export snapshot",
       restoreTitle: "Restore from snapshot",
       restoreDescription:
