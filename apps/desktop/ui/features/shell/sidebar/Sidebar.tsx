@@ -13,7 +13,15 @@ import type {
   WorkspaceRemovePreview,
 } from "@pamu/contracts";
 import { Clock, MessageCirclePlus, Search } from "lucide-react";
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { previewThreadDelete, previewWorkspaceRemove } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
@@ -67,6 +75,10 @@ import {
   useSettingsStore,
 } from "@/state";
 import { useRelativeTimeNow } from "./relativeTimeClock";
+import {
+  SidebarLoadingSkeleton,
+  SidebarQueryErrorAlert,
+} from "./SidebarQueryStates";
 import { useWorkspaceDragReorder } from "./useWorkspaceDragReorder";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
@@ -317,6 +329,102 @@ function SidebarWorkspaceList({
   );
 }
 
+// Renders the scrollable workspace viewport, separating loading, error/retry, empty, and populated states.
+function SidebarScrollBody({
+  hasGroups,
+  workspacesLoading,
+  threadsLoading,
+  workspacesError,
+  threadsError,
+  onRetryWorkspaces,
+  onRetryThreads,
+  workspaceList,
+}: {
+  hasGroups: boolean;
+  workspacesLoading: boolean;
+  threadsLoading: boolean;
+  workspacesError: boolean;
+  threadsError: boolean;
+  onRetryWorkspaces: () => void;
+  onRetryThreads: () => void;
+  workspaceList: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ScrollFadeViewport hideScrollbar className="flex min-h-0 flex-1 flex-col">
+      {!hasGroups ? (
+        workspacesError ? (
+          <SidebarQueryErrorAlert
+            testId="sidebar-workspaces-error"
+            description={t("sidebar.workspacesLoadFailed")}
+            onRetry={onRetryWorkspaces}
+          />
+        ) : workspacesLoading || threadsLoading ? (
+          <SidebarLoadingSkeleton />
+        ) : (
+          <SidebarEmptyWorkspaces />
+        )
+      ) : (
+        <>
+          {threadsError ? (
+            <SidebarQueryErrorAlert
+              testId="sidebar-threads-error"
+              description={t("sidebar.threadsLoadFailed")}
+              className="mb-2"
+              onRetry={onRetryThreads}
+            />
+          ) : null}
+          {workspaceList}
+        </>
+      )}
+    </ScrollFadeViewport>
+  );
+}
+
+// Renders the lazy-loaded delete and workspace-removal confirmation modals for the sidebar.
+function SidebarDialogs({
+  pendingDeleteThread,
+  pendingRemoveWorkspace,
+  onConfirmDeleteThread,
+  onConfirmRemoveWorkspace,
+  onCloseDeleteThread,
+  onCloseRemoveWorkspace,
+}: {
+  pendingDeleteThread: Thread | null;
+  pendingRemoveWorkspace: {
+    workspace: Workspace;
+    preview: WorkspaceRemovePreview;
+  } | null;
+  onConfirmDeleteThread: (
+    thread: Thread,
+    options?: DeleteThreadOptions,
+  ) => Promise<boolean>;
+  onConfirmRemoveWorkspace: (workspace: Workspace) => Promise<boolean>;
+  onCloseDeleteThread: () => void;
+  onCloseRemoveWorkspace: () => void;
+}) {
+  return (
+    <Suspense fallback={null}>
+      {pendingDeleteThread !== null && (
+        <ThreadDeleteDialog
+          thread={pendingDeleteThread}
+          onInspectImpact={previewThreadDelete}
+          onConfirmDelete={onConfirmDeleteThread}
+          onClose={onCloseDeleteThread}
+        />
+      )}
+      {pendingRemoveWorkspace !== null && (
+        <WorkspaceRemoveDialog
+          workspace={pendingRemoveWorkspace.workspace}
+          preview={pendingRemoveWorkspace.preview}
+          onConfirm={onConfirmRemoveWorkspace}
+          onClose={onCloseRemoveWorkspace}
+        />
+      )}
+    </Suspense>
+  );
+}
+
 // Removes empty workspaces immediately and stages a confirmation dialog when records would cascade.
 export async function requestRemoveWorkspace(
   workspace: Workspace,
@@ -339,6 +447,24 @@ export async function requestRemoveWorkspace(
   } catch (error) {
     appToast.errorFromUnknown(error, "errors.removeWorkspaceFailed");
   }
+}
+
+// Formats the platform-aware keyboard shortcut labels displayed across sidebar controls.
+function formatSidebarShortcuts(platform: HostPlatform) {
+  return {
+    sidebarToggleShortcut: formatShortcutLabel(
+      getShortcutSpec("toggle-sidebar"),
+      platform,
+    ),
+    newThreadShortcut: formatShortcutLabel(
+      getShortcutSpec("new-thread"),
+      platform,
+    ),
+    searchShortcut: formatShortcutLabel(
+      getShortcutSpec("search-threads"),
+      platform,
+    ),
+  };
 }
 
 // Left navigation rail shown in workspace mode across light and dark themes.
@@ -377,8 +503,18 @@ export function Sidebar({
     () => new Set(instances.map((entry) => entry.instance.id)),
     [instances],
   );
-  const { workspaces } = useWorkspacesQuery();
-  const { threads } = useThreadsQuery();
+  const {
+    workspaces,
+    isLoading: workspacesLoading,
+    isError: workspacesError,
+    refetch: refetchWorkspaces,
+  } = useWorkspacesQuery();
+  const {
+    threads,
+    isLoading: threadsLoading,
+    isError: threadsError,
+    refetch: refetchThreads,
+  } = useThreadsQuery();
   const nowMs = useRelativeTimeNow();
   const hostActionsAvailable = isDesktopHost();
   useScheduledTasksSubscription(hostActionsAvailable);
@@ -394,18 +530,8 @@ export function Sidebar({
   } | null>(null);
 
   const isMac = platform === "macos";
-  const sidebarToggleShortcut = formatShortcutLabel(
-    getShortcutSpec("toggle-sidebar"),
-    platform,
-  );
-  const newThreadShortcut = formatShortcutLabel(
-    getShortcutSpec("new-thread"),
-    platform,
-  );
-  const searchShortcut = formatShortcutLabel(
-    getShortcutSpec("search-threads"),
-    platform,
-  );
+  const { sidebarToggleShortcut, newThreadShortcut, searchShortcut } =
+    formatSidebarShortcuts(platform);
 
   const grouped = useMemo(
     () => groupThreadsByWorkspace(workspaces, threads, ""),
@@ -543,13 +669,19 @@ export function Sidebar({
           onOpenSearch={() => setCommandPaletteOpen(true)}
         />
 
-        <ScrollFadeViewport
-          hideScrollbar
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          {grouped.groups.length === 0 ? (
-            <SidebarEmptyWorkspaces />
-          ) : (
+        <SidebarScrollBody
+          hasGroups={grouped.groups.length > 0}
+          workspacesLoading={workspacesLoading}
+          threadsLoading={threadsLoading}
+          workspacesError={workspacesError}
+          threadsError={threadsError}
+          onRetryWorkspaces={() => {
+            void refetchWorkspaces();
+          }}
+          onRetryThreads={() => {
+            void refetchThreads();
+          }}
+          workspaceList={
             <SidebarWorkspaceList
               groups={grouped.groups}
               collapsedIds={collapsedIds}
@@ -581,8 +713,8 @@ export function Sidebar({
               onExportThread={handleExportThread}
               onRequestDeleteThread={setPendingDeleteThread}
             />
-          )}
-        </ScrollFadeViewport>
+          }
+        />
       </div>
 
       <ShellSidebarFooter
@@ -592,24 +724,14 @@ export function Sidebar({
         onOpenSettings={() => setActiveView("settings")}
       />
 
-      <Suspense fallback={null}>
-        {pendingDeleteThread !== null && (
-          <ThreadDeleteDialog
-            thread={pendingDeleteThread}
-            onInspectImpact={previewThreadDelete}
-            onConfirmDelete={handleConfirmDeleteThread}
-            onClose={() => setPendingDeleteThread(null)}
-          />
-        )}
-        {pendingRemoveWorkspace !== null && (
-          <WorkspaceRemoveDialog
-            workspace={pendingRemoveWorkspace.workspace}
-            preview={pendingRemoveWorkspace.preview}
-            onConfirm={handleConfirmRemoveWorkspace}
-            onClose={() => setPendingRemoveWorkspace(null)}
-          />
-        )}
-      </Suspense>
+      <SidebarDialogs
+        pendingDeleteThread={pendingDeleteThread}
+        pendingRemoveWorkspace={pendingRemoveWorkspace}
+        onConfirmDeleteThread={handleConfirmDeleteThread}
+        onConfirmRemoveWorkspace={handleConfirmRemoveWorkspace}
+        onCloseDeleteThread={() => setPendingDeleteThread(null)}
+        onCloseRemoveWorkspace={() => setPendingRemoveWorkspace(null)}
+      />
     </aside>
   );
 }
