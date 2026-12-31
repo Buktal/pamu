@@ -13,7 +13,7 @@ import type {
   NativeMcpKeyValueEntry,
   NativeMcpSecretFill,
 } from "@pamu/contracts";
-import { Download, Eye, EyeOff, ShieldAlert } from "lucide-react";
+import { Download, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -27,6 +27,7 @@ import {
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
+import { SecretField } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -194,65 +195,35 @@ function RedactedSecretInputs({
   disabled: boolean;
   onChangeValue: (name: string, nextValue: string) => void;
 }) {
-  const { t } = useTranslation();
-  const [revealed, setRevealed] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-
-  const toggleReveal = (name: string) => {
-    setRevealed((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name);
-      else next.add(name);
-      return next;
-    });
-  };
-
   return (
     <>
-      {entries.map((entry) => {
-        const isShown = revealed.has(entry.name);
-        return (
-          <div key={entry.name} className="flex flex-col gap-1.5">
-            <FormFieldLabel
-              htmlFor={`${idPrefix}-${entry.name}`}
-              className="font-mono text-sm text-foreground"
-            >
-              {entry.name}
-            </FormFieldLabel>
-            <div className="flex items-center gap-1.5">
-              <Input
-                id={`${idPrefix}-${entry.name}`}
-                type={isShown ? "text" : "password"}
-                data-testid={`${testIdPrefix}-${entry.name}`}
-                value={values[entry.name] ?? ""}
-                disabled={disabled}
-                placeholder={placeholder}
-                onChange={(event) =>
-                  onChangeValue(entry.name, event.target.value)
-                }
-                className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-md"
-                disabled={disabled}
-                aria-label={
-                  isShown
-                    ? t("extensions.mcp.importDialog.secretHideValue")
-                    : t("extensions.mcp.importDialog.secretShowValue")
-                }
-                data-testid={`${testIdPrefix}-toggle-${entry.name}`}
-                onClick={() => toggleReveal(entry.name)}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-              >
-                {isShown ? <EyeOff /> : <Eye />}
-              </Button>
-            </div>
-          </div>
-        );
-      })}
+      {entries.map((entry) => (
+        <div key={entry.name} className="flex flex-col gap-1.5">
+          <FormFieldLabel
+            htmlFor={`${idPrefix}-${entry.name}`}
+            className="font-mono text-sm text-foreground"
+          >
+            {entry.name}
+          </FormFieldLabel>
+          <SecretField
+            compact
+            id={`${idPrefix}-${entry.name}`}
+            ariaLabel={entry.name}
+            draft={{
+              hasStoredSecret: false,
+              mode: "set",
+              inputValue: values[entry.name] ?? "",
+            }}
+            disabled={disabled}
+            placeholder={placeholder}
+            inputTestId={`${testIdPrefix}-${entry.name}`}
+            toggleRevealTestId={`${testIdPrefix}-toggle-${entry.name}`}
+            onChange={(nextDraft) =>
+              onChangeValue(entry.name, nextDraft.inputValue)
+            }
+          />
+        </div>
+      ))}
     </>
   );
 }
@@ -632,7 +603,7 @@ export function NativeMcpImportDialog({
         }
       }}
     >
-      <AppDialogContent className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+      <AppDialogContent className="flex max-h-[85dvh] max-w-xl flex-col gap-0 overflow-hidden p-0">
         {preview && (
           <NativeMcpImportDialogBody
             key={`${preview.provider}:${preview.sourceName}`}

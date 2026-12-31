@@ -7,6 +7,19 @@ export { cn } from "cn";
 /** Shared LRU upper bound for per-thread renderer caches (projections, scroll positions, send errors, submit guards). */
 export const MAX_CACHED_THREADS = 20;
 
+// Checks whether a thread can accept new user turns (not archived, provider intact, execution root present).
+export function isThreadWritable(thread: {
+  archivedAt: number | null;
+  instanceDeleted?: boolean;
+  executionRootAvailable: boolean;
+}): boolean {
+  return (
+    thread.archivedAt === null &&
+    !thread.instanceDeleted &&
+    thread.executionRootAvailable
+  );
+}
+
 /** Unified wide content axis (1152px) shared across formal thread timeline, banners, docks, and composer trays. */
 export const THREAD_CONTENT_AXIS_CLASS = "mx-auto w-full max-w-6xl";
 

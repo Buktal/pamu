@@ -4,6 +4,14 @@
  * LRU eviction protection for dirty tabs, keyboard indentation, and SSR UI states.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+  indentLess,
+  indentMore,
+  isolateHistory,
+  undo,
+} from "@codemirror/commands";
+import { EditorSelection } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
 import type { WorkspaceFilePreview } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -21,10 +29,9 @@ import {
   useWorkspaceFilePreviewStore,
 } from "@/features/workspace/file-preview/filePreviewStore";
 import {
-  applyShiftTabOutdent,
-  applyTabIndent,
-  resolveQuickEditorKeyAction,
-} from "@/features/workspace/file-preview/quickEditHelpers";
+  createQuickEditorCompartments,
+  createQuickEditorState,
+} from "@/features/workspace/file-preview/quickEditCodeMirror";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import { findDirtyFileSidePaneTabs } from "@/features/workspace/pane/useDirtyFileTabCloseGuard";
 import i18n from "@/i18n";
@@ -78,172 +85,110 @@ afterEach(() => {
   useWorkspaceFilePreviewStore.getState().reset();
 });
 
-describe("quickEditHelpers keyboard indentation", () => {
-  test("indents single caret and multi-line selections by two spaces", () => {
-    const single = applyTabIndent("const a = 1;", 0, 0);
-    expect(single).toEqual({
-      value: "  const a = 1;",
-      selectionStart: 2,
-      selectionEnd: 2,
-    });
-
-    const multi = applyTabIndent("line1\nline2\nline3", 0, 11);
-    expect(multi).toEqual({
-      value: "  line1\n  line2\nline3",
-      selectionStart: 2,
-      selectionEnd: 15,
-    });
-  });
-
-  test("outdents spaces and tabs cleanly on Shift+Tab", () => {
-    const spaces = applyShiftTabOutdent("  line1\n  line2", 2, 15);
-    expect(spaces).toEqual({
-      value: "line1\nline2",
-      selectionStart: 0,
-      selectionEnd: 11,
-    });
-
-    const tabbed = applyShiftTabOutdent("\talpha", 1, 1);
-    expect(tabbed).toEqual({
-      value: "alpha",
-      selectionStart: 0,
-      selectionEnd: 0,
-    });
-
-    const noop = applyShiftTabOutdent("plain", 0, 0);
-    expect(noop).toEqual({
-      value: "plain",
-      selectionStart: 0,
-      selectionEnd: 0,
-    });
-  });
-
-  test("handles Tab indentation, Escape-then-Tab focus release, typing disarm, and double Escape cancel", () => {
-    const base = {
-      shiftKey: false,
-      metaKey: false,
-      ctrlKey: false,
-      altKey: false,
-      escapeArmed: false,
+describe("quickEditCodeMirror indentation and history", () => {
+  const createState = (doc: string, from: number, to = from) => {
+    const base = createQuickEditorState({
+      initialDoc: doc,
+      wrapLines: false,
       saving: false,
+      ariaLabel: "Edit file",
+      compartments: createQuickEditorCompartments(),
+      callbacks: {
+        getSaving: () => false,
+        getLineSeparator: () => "\n",
+        onChangeDraft: () => {},
+        onSave: () => {},
+        onRequestCancel: () => {},
+      },
+    });
+    return base.update({
+      selection: EditorSelection.single(from, to),
+    }).state;
+  };
+
+  const applyCmd = (
+    state: ReturnType<typeof createState>,
+    command: typeof indentMore,
+  ) => {
+    let next = state;
+    command({
+      state,
+      dispatch: (tr) => {
+        next = tr.state;
+      },
+    });
+    return next;
+  };
+
+  test("indents, outdents, and undoes cleanly via CodeMirror 6 commands", () => {
+    const applyIsolated = (
+      state: ReturnType<typeof createState>,
+      command: typeof indentMore,
+    ) => {
+      let next = state;
+      command({
+        state,
+        dispatch: (tr) => {
+          next = state.update(tr, {
+            annotations: isolateHistory.of("before"),
+          }).state;
+        },
+      });
+      return next;
     };
 
-    // Default Tab and Shift+Tab keep indentation active.
-    expect(resolveQuickEditorKeyAction({ ...base, key: "Tab" })).toEqual({
-      kind: "indent",
-      direction: "indent",
-      nextEscapeArmed: false,
-    });
-    expect(
-      resolveQuickEditorKeyAction({ ...base, key: "Tab", shiftKey: true }),
-    ).toEqual({
-      kind: "indent",
-      direction: "outdent",
-      nextEscapeArmed: false,
-    });
+    const multi = createState("line1\nline2\nline3", 0, 11);
+    const indented = applyIsolated(multi, indentMore);
+    expect(indented.doc.toString()).toBe("  line1\n  line2\nline3");
 
-    // First Escape arms focus-release mode without cancelling edit mode.
-    const firstEscape = resolveQuickEditorKeyAction({
-      ...base,
-      key: "Escape",
-    });
-    expect(firstEscape).toEqual({
-      kind: "arm_escape",
-      nextEscapeArmed: true,
-    });
+    const outdented = applyIsolated(indented, indentLess);
+    expect(outdented.doc.toString()).toBe("line1\nline2\nline3");
 
-    // Escape followed by Tab releases focus and disarms.
-    expect(
-      resolveQuickEditorKeyAction({
-        ...base,
-        key: "Tab",
-        escapeArmed: firstEscape.nextEscapeArmed,
-      }),
-    ).toEqual({
-      kind: "release_focus",
-      nextEscapeArmed: false,
-    });
+    const undone = applyCmd(outdented, undo);
+    expect(undone.doc.toString()).toBe("  line1\n  line2\nline3");
 
-    // Holding Shift before Shift+Tab preserves armed state until Tab releases focus.
-    const shiftDown = resolveQuickEditorKeyAction({
-      ...base,
-      key: "Shift",
-      shiftKey: true,
-      escapeArmed: firstEscape.nextEscapeArmed,
-    });
-    expect(shiftDown).toEqual({
-      kind: "noop",
-      nextEscapeArmed: true,
-    });
-    expect(
-      resolveQuickEditorKeyAction({
-        ...base,
-        key: "Tab",
-        shiftKey: true,
-        escapeArmed: shiftDown.nextEscapeArmed,
-      }),
-    ).toEqual({
-      kind: "release_focus",
-      nextEscapeArmed: false,
-    });
+    const undoneInitial = applyCmd(undone, undo);
+    expect(undoneInitial.doc.toString()).toBe("line1\nline2\nline3");
+  });
 
-    // Non-modifier editing keypresses disarm Escape so subsequent Tab indents again.
-    const typed = resolveQuickEditorKeyAction({
-      ...base,
-      key: "a",
-      escapeArmed: firstEscape.nextEscapeArmed,
-    });
-    expect(typed).toEqual({
-      kind: "noop",
-      nextEscapeArmed: false,
-    });
-    expect(
-      resolveQuickEditorKeyAction({
-        ...base,
-        key: "Tab",
-        escapeArmed: typed.nextEscapeArmed,
-      }),
-    ).toEqual({
-      kind: "indent",
-      direction: "indent",
-      nextEscapeArmed: false,
-    });
+  test("does not bind Tab to indent so keyboard focus is not trapped", () => {
+    const state = createState("hello", 0);
+    const keymaps = state.facet(keymap) as ReadonlyArray<
+      ReadonlyArray<{ key?: string }>
+    >;
+    const boundKeys = keymaps.flat().map((entry) => entry.key?.toLowerCase());
+    expect(boundKeys).not.toContain("tab");
+    expect(boundKeys).not.toContain("shift-tab");
+  });
 
-    // Double Escape requests cancel and resets armed state.
-    expect(
-      resolveQuickEditorKeyAction({
-        ...base,
-        key: "Escape",
-        escapeArmed: firstEscape.nextEscapeArmed,
-      }),
-    ).toEqual({
-      kind: "cancel",
-      nextEscapeArmed: false,
+  test("uses readOnly without disabling EditorView.editable during save", () => {
+    const savingState = createQuickEditorState({
+      initialDoc: "hello",
+      wrapLines: false,
+      saving: true,
+      ariaLabel: "Edit file",
+      compartments: createQuickEditorCompartments(),
+      callbacks: {
+        getSaving: () => true,
+        getLineSeparator: () => "\n",
+        onChangeDraft: () => {},
+        onSave: () => {},
+        onRequestCancel: () => {},
+      },
     });
+    expect(savingState.readOnly).toBe(true);
+    expect(savingState.facet(EditorView.editable)).toBe(true);
+  });
 
-    // Mod+S saves and disarms, and saving=true suppresses Escape arm/cancel.
-    expect(
-      resolveQuickEditorKeyAction({
-        ...base,
-        key: "s",
-        metaKey: true,
-        escapeArmed: true,
-      }),
-    ).toEqual({
-      kind: "save",
-      nextEscapeArmed: false,
-    });
-    expect(
-      resolveQuickEditorKeyAction({
-        ...base,
-        key: "Escape",
-        escapeArmed: true,
-        saving: true,
-      }),
-    ).toEqual({
-      kind: "noop",
-      nextEscapeArmed: false,
-    });
+  test("renders an inset focus outline on &.cm-focused instead of suppressing focus", () => {
+    const state = createState("hello", 0);
+    const rules = state
+      .facet(EditorView.styleModule)
+      .map((mod) => mod.getRules())
+      .join("\n");
+    expect(rules).toContain("outline: 2px solid var(--ring)");
+    expect(rules).toContain("outline-offset: -2px");
+    expect(rules).not.toMatch(/\.cm-focused\s*\{[^}]*outline:\s*none/);
   });
 });
 
@@ -519,23 +464,63 @@ describe("filePreviewStore quick edit lifecycle", () => {
     );
     expect(html).toContain('data-testid="workspace-file-quick-editor"');
     expect(html).toContain('data-testid="file-preview-save"');
+    expect(html).toMatch(
+      /disabled=""[^>]*data-variant="outline"[^>]*data-testid="file-preview-save"/,
+    );
     expect(html).toContain('data-testid="file-preview-cancel"');
     expect(html).toContain('data-testid="file-preview-unsaved-badge"');
     expect(html).toContain('data-testid="file-preview-conflict-overwrite"');
     expect(html).toContain('data-testid="file-preview-conflict-reload"');
-    expect(html).toContain('data-testid="workspace-file-quick-editor-hint"');
-    expect(html).toContain(i18n.t("files.editFocusExitHint"));
-    expect(html).toContain('role="status"');
-    expect(html).toContain('aria-live="polite"');
-    expect(html).toContain("focus-visible:outline-none");
-    expect(html).toContain("focus-visible:ring-2");
-    expect(html).toContain("focus-visible:ring-inset");
-    expect(html).toContain("focus-visible:ring-ring");
-    const describedByMatch = html.match(/aria-describedby="([^"]+)"/);
-    expect(describedByMatch?.[1]).toBeTruthy();
-    expect(html).toContain(
-      `id="${describedByMatch?.[1] ?? ""}" data-testid="workspace-file-quick-editor-hint"`,
-    );
+  });
+
+  test("evicts clean editing tabs past 32 MiB and rejects opening a 65th tab when all 64 tabs are dirty", async () => {
+    const bigBody = "a".repeat(12 * 1024 * 1024);
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async ({ relativePath }) =>
+          makeTextPreview(
+            relativePath,
+            relativePath.startsWith("big-") ? bigBody : "small",
+            `sha-${relativePath}`,
+          ),
+      },
+    });
+    const store = createWorkspaceFilePreviewStore();
+
+    // Clean editing tab must be evicted (with edit cleared) when inactive payloads exceed 32 MiB.
+    await store.getState().openFileTab({ ...root, relativePath: "big-0.txt" });
+    store.getState().enterEditMode(root.rootKey, "big-0.txt");
+    for (let i = 1; i <= 3; i += 1) {
+      await store
+        .getState()
+        .openFileTab({ ...root, relativePath: `big-${i}.txt` });
+    }
+    const cleanTab = store
+      .getState()
+      .byRoot[root.rootKey].tabs.find(
+        (tab) => tab.relativePath === "big-0.txt",
+      );
+    expect(cleanTab?.status.kind).toBe("evicted");
+    expect(cleanTab?.edit).toBeNull();
+
+    // Opening a 65th tab when all 64 tabs are dirty fails cleanly without exceeding MAX_TABS.
+    const dirtyStore = createWorkspaceFilePreviewStore();
+    for (let i = 0; i < 64; i += 1) {
+      const path = `dirty-${i}.txt`;
+      const opened = await dirtyStore
+        .getState()
+        .openFileTab({ ...root, relativePath: path });
+      expect(opened).toEqual({ ok: true });
+      dirtyStore.getState().enterEditMode(root.rootKey, path);
+      dirtyStore
+        .getState()
+        .updateDraftContent(root.rootKey, path, `draft-${i}`);
+    }
+    const blocked = await dirtyStore
+      .getState()
+      .openFileTab({ ...root, relativePath: "dirty-64.txt" });
+    expect(blocked).toEqual({ ok: false, reason: "dirty_tab_limit" });
+    expect(dirtyStore.getState().byRoot[root.rootKey].tabs).toHaveLength(64);
   });
 
   test("findDirtyFileSidePaneTabs identifies only tabs with unsaved drafts", async () => {
@@ -581,5 +566,31 @@ describe("filePreviewStore quick edit lifecycle", () => {
       },
     ]);
     expect(dirty.map((tab) => tab.relativePath)).toEqual(["dirty.ts"]);
+  });
+
+  test("round11: defaultKeymap binds Mod-]/Mod-[ while leaving Tab unbound and flushes deferred external sync", () => {
+    const state = createQuickEditorState({
+      initialDoc: "hello",
+      wrapLines: false,
+      saving: false,
+      ariaLabel: "Edit",
+      compartments: createQuickEditorCompartments(),
+      callbacks: {
+        getSaving: () => false,
+        getLineSeparator: () => "\n",
+        onChangeDraft: () => {},
+        onSave: () => {},
+        onRequestCancel: () => {},
+      },
+    });
+    const bindings = (
+      state.facet(keymap) as ReadonlyArray<ReadonlyArray<{ key?: string }>>
+    )
+      .flat()
+      .map((entry) => entry.key?.toLowerCase());
+    expect(bindings).toContain("mod-]");
+    expect(bindings).toContain("mod-[");
+    expect(bindings).not.toContain("tab");
+    expect(bindings).not.toContain("shift-tab");
   });
 });

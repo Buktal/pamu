@@ -588,6 +588,7 @@ export function DesktopShell() {
         <ShellHorizontalCanvas
           showRightSidePane={stage.showRightSidePane}
           suppressSidePaneAnimation={stage.activeView !== "home"}
+          sidePaneReservedLeftSlot={reservedLeftSlot}
           sidePaneReservedRightSlot={reservedRightSlot}
           activeExecutionRoot={stage.activeExecutionRoot}
           activeThread={stage.projectedActiveThread ?? stage.activeThread}

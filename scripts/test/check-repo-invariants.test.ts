@@ -587,12 +587,15 @@ describe("check-repo-invariants.ts", () => {
       "alert-dialog",
       "badge",
       "button",
+      "checkbox",
       "collapsible",
       "empty",
       "field",
       "input-group",
       "kbd",
       "label",
+      "select",
+      "switch",
       "textarea",
       "toggle",
       "toggle-group",
@@ -659,5 +662,69 @@ describe("check-repo-invariants.ts", () => {
     expect(wrapperReverseImport.stderr).toContain(
       "lint/style/noRestrictedImports",
     );
+    const featureBaseUiBypass = lintFixture(
+      "apps/desktop/ui/features/workspace/bad-popover.tsx",
+      'import { Popover } from "@base-ui/react/popover";\nexport { Popover };\n',
+    );
+    expect(featureBaseUiBypass.exitCode).not.toBe(0);
+    expect(featureBaseUiBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const componentBaseUiBypass = lintFixture(
+      "apps/desktop/ui/components/bad-switch.tsx",
+      'import { Switch } from "@base-ui/react/switch";\nexport { Switch };\n',
+    );
+    expect(componentBaseUiBypass.exitCode).not.toBe(0);
+    expect(componentBaseUiBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const allowedToasterBaseUi = lintFixture(
+      "apps/desktop/ui/components/AppToaster.tsx",
+      'import { Toast } from "@base-ui/react/toast";\nexport { Toast };\n',
+    );
+    expect(allowedToasterBaseUi.exitCode).toBe(0);
+    const allowedToastStateBaseUi = lintFixture(
+      "apps/desktop/ui/state/toast.ts",
+      'import { Toast } from "@base-ui/react/toast";\nexport { Toast };\n',
+    );
+    expect(allowedToastStateBaseUi.exitCode).toBe(0);
+    const toasterPopoverBypass = lintFixture(
+      "apps/desktop/ui/components/AppToaster.tsx",
+      'import { Popover } from "@base-ui/react/popover";\nexport { Popover };\n',
+    );
+    expect(toasterPopoverBypass.exitCode).not.toBe(0);
+    expect(toasterPopoverBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const toastStatePopoverBypass = lintFixture(
+      "apps/desktop/ui/state/toast.ts",
+      'import { Popover } from "@base-ui/react/popover";\nexport { Popover };\n',
+    );
+    expect(toastStatePopoverBypass.exitCode).not.toBe(0);
+    expect(toastStatePopoverBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const toasterButtonBypass = lintFixture(
+      "apps/desktop/ui/components/AppToaster.tsx",
+      'import { Button } from "@/components/ui/button";\nexport { Button };\n',
+    );
+    expect(toasterButtonBypass.exitCode).not.toBe(0);
+    expect(toasterButtonBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const bridgeBaseUiBypass = lintFixture(
+      "apps/desktop/ui/agent/bridge.ts",
+      'import { Popover } from "@base-ui/react/popover";\nexport { Popover };\n',
+    );
+    expect(bridgeBaseUiBypass.exitCode).not.toBe(0);
+    expect(bridgeBaseUiBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const mainBaseUiBypass = lintFixture(
+      "apps/desktop/ui/main.tsx",
+      'import { Popover } from "@base-ui/react/popover";\nexport { Popover };\n',
+    );
+    expect(mainBaseUiBypass.exitCode).not.toBe(0);
+    expect(mainBaseUiBypass.stderr).toContain("lint/style/noRestrictedImports");
   }, 15_000);
 });

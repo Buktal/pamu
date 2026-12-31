@@ -168,7 +168,9 @@ export function ConfirmDialogBody({
 
       {children ? (
         withinAlertDialog ? (
-          <div className="min-h-0 overflow-y-auto">{children}</div>
+          <div className="-mx-3 -my-2 min-h-0 overflow-y-auto px-3 py-2">
+            {children}
+          </div>
         ) : (
           children
         )

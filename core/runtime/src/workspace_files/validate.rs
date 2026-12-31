@@ -216,7 +216,7 @@ pub(crate) fn local_path_error_to_issue(error: LocalPathError) -> WorkspaceRefer
 
 /// Parses and validates a clean workspace-relative path, rejecting absolute paths, drive prefixes,
 /// `..` traversal segments, NUL bytes, and `.git` metadata segments.
-pub(crate) fn parse_safe_relative_path(raw: &str) -> Option<PathBuf> {
+pub fn parse_safe_relative_path(raw: &str) -> Option<PathBuf> {
     parse_relative_path_inner(raw, false)
 }
 

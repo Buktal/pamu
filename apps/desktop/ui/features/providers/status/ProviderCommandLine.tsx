@@ -28,18 +28,34 @@ export function ProviderCommandLine({
   const [copied, copy] = useCopyFeedback();
 
   return (
-    <div className="inline-flex w-fit max-w-full min-w-0 items-center gap-1 rounded-md border border-border bg-surface py-0.5 pr-1 pl-2.5">
-      <code
-        data-testid={`${testIdPrefix}-command`}
-        title={command}
-        className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm text-foreground"
-      >
-        {command}
-      </code>
+    <div className="inline-flex w-fit max-w-full min-w-0 flex-wrap items-center gap-1.5">
+      <div className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md bg-surface-recessed py-0.5 pr-1 pl-2.5">
+        <code
+          data-testid={`${testIdPrefix}-command`}
+          title={command}
+          className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm text-foreground"
+        >
+          {command}
+        </code>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          data-testid={`${testIdPrefix}-copy`}
+          aria-label={
+            copied
+              ? t("provider.copied")
+              : (copyLabel ?? t("provider.copyManualCommand"))
+          }
+          onClick={() => void copy(command)}
+        >
+          {copied ? <Check className="text-success" /> : <Copy />}
+        </Button>
+      </div>
       {onRun && (
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="xs"
           data-testid={`${testIdPrefix}-run`}
           aria-label={runLabel ?? t("provider.runInTerminal")}
@@ -50,20 +66,6 @@ export function ProviderCommandLine({
           <span>{runLabel ?? t("provider.runInTerminal")}</span>
         </Button>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        data-testid={`${testIdPrefix}-copy`}
-        aria-label={
-          copied
-            ? t("provider.copied")
-            : (copyLabel ?? t("provider.copyManualCommand"))
-        }
-        onClick={() => void copy(command)}
-      >
-        {copied ? <Check className="text-success" /> : <Copy />}
-      </Button>
     </div>
   );
 }

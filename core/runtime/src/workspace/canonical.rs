@@ -66,6 +66,11 @@ pub(crate) fn canonicalize_local_workspace(
 }
 
 /// Derives a normalized deduplication key for an already-persisted workspace path.
+/// Computes a normalized identity key for a stored path string without performing filesystem I/O.
+pub(crate) fn normalize_stored_path_identity_key(raw_path: &str) -> String {
+    normalize_identity_key(trim_trailing_separators(raw_path))
+}
+
 pub(crate) fn identity_key_for_stored_path(raw_path: &str) -> (String, String, String) {
     let candidate = Path::new(raw_path);
     if let Ok(resolved) = canonicalize_local_workspace(candidate) {

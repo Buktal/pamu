@@ -8,10 +8,10 @@ import type {
   SDKUserMessageReplay,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { SubagentStatus, ToolCallStatus } from "@pamu/contracts";
-import type { LRUCache } from "lru-cache";
+import { LRUCache } from "lru-cache";
 import type { BridgeEvent } from "@/state";
 import {
-  type ClaudeMessageBlockDeduper,
+  ClaudeMessageBlockDeduper,
   countNonEmptySnapshotBlocks,
   ensureNonEmptyStreamKey,
 } from "@/turn/blockDeduper";
@@ -28,7 +28,62 @@ import {
   extractToolResultText,
   formatPayload,
 } from "@/util";
-import { emitSubagentItemDelta, type SubagentItemDeltaPatch } from "./protocol";
+import {
+  MAX_SUBAGENT_HYDRATED_KEYS,
+  MAX_SUBAGENT_PER_AGENT_BLOCKS,
+} from "./bounds";
+import {
+  emitSubagentItemDelta,
+  isTerminalSubagentStatus,
+  type SubagentItemDeltaPatch,
+} from "./protocol";
+
+// Constructs a fresh tracked subagent record with bounded per-agent trace caches.
+export function createTrackedSubagentEntry(params: {
+  nativeSubagentId: string;
+  taskId: string | null;
+  parentToolCallId: string | null;
+  name: string;
+  role: string | null;
+  taskTitle: string | null;
+  promptPreview: string | null;
+  isBackground?: boolean;
+  taskType?: string | null;
+  isRemote?: boolean;
+}): TrackedSubagent {
+  return {
+    nativeSubagentId: params.nativeSubagentId,
+    taskId: params.taskId,
+    parentToolCallId: params.parentToolCallId,
+    name: params.name,
+    role: params.role,
+    taskTitle: params.taskTitle,
+    promptPreview: params.promptPreview,
+    status: "running",
+    taskType: params.taskType ?? null,
+    isRemote: params.isRemote ?? false,
+    isBackground: params.isBackground ?? false,
+    seenInBackgroundSnapshot: false,
+    canCancel: true,
+    hasDetailedStream: false,
+    currentStepSummary: null,
+    error: null,
+    textBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+    reasoningBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+    toolMeta: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+    hydratedKeys: new LRUCache<string, true>({
+      max: MAX_SUBAGENT_HYDRATED_KEYS,
+    }),
+    receivedLiveContentStream: false,
+    emittedAssistantText: false,
+    lastHydratedAt: 0,
+    activeHydrations: 0,
+    finalResultText: null,
+    streamMessageId: undefined,
+    streamBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+    blockDeduper: new ClaudeMessageBlockDeduper(MAX_SUBAGENT_PER_AGENT_BLOCKS),
+  };
+}
 
 export interface TrackedSubagent {
   nativeSubagentId: string;
@@ -39,7 +94,10 @@ export interface TrackedSubagent {
   taskTitle: string | null;
   promptPreview: string | null;
   status: SubagentStatus;
+  taskType: string | null;
+  isRemote: boolean;
   isBackground: boolean;
+  seenInBackgroundSnapshot: boolean;
   canCancel: boolean;
   hasDetailedStream: boolean;
   currentStepSummary: string | null;
@@ -54,7 +112,7 @@ export interface TrackedSubagent {
   receivedLiveContentStream: boolean;
   emittedAssistantText: boolean;
   lastHydratedAt: number;
-  hydrating: boolean;
+  activeHydrations: number;
   finalResultText: string | null;
   streamMessageId: string | undefined;
   streamBlocks: LRUCache<
@@ -317,6 +375,7 @@ export function projectNestedToolProgress(
   const parentId = message.parent_tool_use_id;
   if (!parentId) return;
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
+  if (isTerminalSubagentStatus(subagent.status)) return;
   if (isSyntheticSubagentHeartbeat(parentId, message)) {
     // Heartbeats indicate active thinking/writing; poll transcript instead of fabricating fake tool rows.
     sink.scheduleLiveHydration?.(turn, subagent);

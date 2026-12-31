@@ -3,7 +3,7 @@
 //! and commit-targeted reverse rollback.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Component, Path},
     time::Duration,
@@ -22,7 +22,7 @@ use crate::{
 };
 
 use super::{
-    classify::{TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
+    classify::{PlannedRestoreEntry, TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
     git_capture::{TimedGitSpec, run_git_owned_timed, run_git_timed},
 };
 
@@ -291,6 +291,21 @@ pub(super) fn rollback_paths_to_commit(
     verify_restored_worktree(cli, repo_root, &groups, &to_delete, timeout)
 }
 
+/// Checks whether live Unix file permissions match the Git executable bit (`100755` vs `100644`).
+fn regular_file_mode_matches(meta: &fs::Metadata, expected_mode: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let is_exec = (meta.permissions().mode() & 0o111) != 0;
+        is_exec == (expected_mode == "100755")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, expected_mode);
+        true
+    }
+}
+
 /// Filters `to_restore` down to paths whose live worktree content differs from `TreeEntry`,
 /// avoiding unnecessary overwrites of already-matching (and potentially read-locked) files during rollback.
 fn filter_divergent_restore_paths(
@@ -308,6 +323,7 @@ fn filter_divergent_restore_paths(
         if let Ok(meta) = fs::symlink_metadata(&abs)
             && !is_symlink_or_name_surrogate(&abs, &meta).unwrap_or(true)
             && meta.is_file()
+            && regular_file_mode_matches(&meta, &expected.mode)
         {
             regular_paths.push(rel_path.clone());
         }
@@ -418,6 +434,58 @@ fn prune_empty_ancestor_dirs(start: Option<&Path>, repo_root: &Path, execution_r
     }
 }
 
+/// Returns true when `rel_path` matches a restored path under Unicode case-folding (Windows/macOS).
+#[cfg(any(windows, target_os = "macos"))]
+fn is_case_only_rename_target(
+    rel_path: &str,
+    restore_groups: &[(String, Vec<(String, TreeEntry)>)],
+) -> bool {
+    let lower = rel_path.to_lowercase();
+    restore_groups.iter().any(|(_, entries)| {
+        entries.iter().any(|(restored, _)| {
+            if restored == rel_path {
+                return false;
+            }
+            if restored.to_lowercase() == lower {
+                return true;
+            }
+            // Also permit case-only parent directory renames (e.g. `Src/a.rs` -> `src/a.rs`).
+            let restored_lower = restored.to_lowercase();
+            let prefix = format!("{lower}/");
+            restored_lower.starts_with(&prefix)
+        })
+    })
+}
+
+/// Walks every normal component under `repo_root` via `read_dir` checking exact filename casing.
+#[cfg(any(windows, target_os = "macos"))]
+fn exact_path_exists_under_root(repo_root: &Path, rel_path: &str) -> Result<bool, RuntimeError> {
+    let mut current = repo_root.to_path_buf();
+    for component in Path::new(rel_path).components() {
+        let std::path::Component::Normal(seg) = component else {
+            return Ok(false);
+        };
+        let read_dir = fs::read_dir(&current).map_err(|err| {
+            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(err.to_string()))
+        })?;
+        let mut matched = false;
+        for entry in read_dir {
+            let entry = entry.map_err(|err| {
+                RuntimeError::Checkpoint(CheckpointError::RestoreFailed(err.to_string()))
+            })?;
+            if entry.file_name() == seg {
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            return Ok(false);
+        }
+        current.push(seg);
+    }
+    Ok(true)
+}
+
 /// Post-write verification confirming every restored file matches its target Git blob hash
 /// and every newly added file selected for deletion is absent from disk.
 pub(super) fn verify_restored_worktree(
@@ -432,6 +500,12 @@ pub(super) fn verify_restored_worktree(
         match fs::symlink_metadata(&abs) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Ok(_) => {
+                #[cfg(any(windows, target_os = "macos"))]
+                if is_case_only_rename_target(rel_path, restore_groups)
+                    && !exact_path_exists_under_root(repo_root, rel_path)?
+                {
+                    continue;
+                }
                 return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                     format!("deleted path still present after restore: {rel_path}"),
                 )));
@@ -466,6 +540,11 @@ pub(super) fn verify_restored_worktree(
                         format!("restored path type mismatch: {rel_path}"),
                     )));
                 }
+                if !regular_file_mode_matches(&meta, &expected.mode) {
+                    return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                        format!("restored file mode mismatch: {rel_path}"),
+                    )));
+                }
                 regular_expected.push((rel_path.as_str(), expected.blob_oid.as_str()));
             }
         }
@@ -486,4 +565,104 @@ pub(super) fn verify_restored_worktree(
         }
     }
     Ok(())
+}
+
+/// Groups concrete restore and delete operations from validated preview entries by source commit.
+#[expect(
+    clippy::type_complexity,
+    reason = "internal tuple mirrors ConcreteRestoreOps fields cleanly"
+)]
+pub(super) fn group_restore_operations(
+    selected_entries: &[&PlannedRestoreEntry],
+) -> (
+    Vec<String>,
+    Vec<(String, Vec<(String, TreeEntry)>)>,
+    Vec<String>,
+) {
+    let mut commit_order: Vec<String> = Vec::new();
+    let mut restore_map: HashMap<String, Vec<(String, TreeEntry)>> = HashMap::new();
+    let mut delete_paths: Vec<String> = Vec::new();
+    let mut concrete_seen = HashSet::new();
+    let mut all_concrete_paths = Vec::new();
+
+    for entry in selected_entries {
+        if concrete_seen.insert(entry.path.clone()) {
+            all_concrete_paths.push(entry.path.clone());
+            if let Some(ref tree_entry) = entry.before_entry {
+                push_restore_entry(
+                    &mut commit_order,
+                    &mut restore_map,
+                    &entry.target_before_commit,
+                    entry.path.clone(),
+                    tree_entry.clone(),
+                );
+            } else {
+                delete_paths.push(entry.path.clone());
+            }
+        }
+        if let Some(ref old_p) = entry.old_path
+            && concrete_seen.insert(old_p.clone())
+        {
+            all_concrete_paths.push(old_p.clone());
+            if let Some(ref old_entry) = entry.old_path_before_entry {
+                let old_commit = entry
+                    .old_path_before_commit
+                    .as_deref()
+                    .unwrap_or(&entry.target_before_commit);
+                push_restore_entry(
+                    &mut commit_order,
+                    &mut restore_map,
+                    old_commit,
+                    old_p.clone(),
+                    old_entry.clone(),
+                );
+            }
+        }
+    }
+
+    let restore_by_commit = commit_order
+        .into_iter()
+        .filter_map(|commit| restore_map.remove(&commit).map(|items| (commit, items)))
+        .collect();
+    (all_concrete_paths, restore_by_commit, delete_paths)
+}
+
+/// Appends one `(path, TreeEntry)` restore item grouped by its source commit while preserving order.
+fn push_restore_entry(
+    order: &mut Vec<String>,
+    map: &mut HashMap<String, Vec<(String, TreeEntry)>>,
+    commit: &str,
+    path: String,
+    entry: TreeEntry,
+) {
+    let bucket = map.entry(commit.to_string()).or_insert_with(|| {
+        order.push(commit.to_string());
+        Vec::new()
+    });
+    bucket.push((path, entry));
+}
+
+/// Executes deletion, worktree restore, `post_apply`, and post-write verification synchronously.
+pub(super) fn execute_apply_and_verify<F>(
+    cli: &GitCli,
+    repo: &Path,
+    exec: &Path,
+    restore_by_commit: &[(String, Vec<(String, TreeEntry)>)],
+    delete_paths: &[String],
+    timeout: Duration,
+    post_apply: F,
+) -> Result<(), RuntimeError>
+where
+    F: FnOnce(&Path) -> Result<(), RuntimeError>,
+{
+    // Delete paths created after the checkpoint BEFORE restoring so file<->directory swaps never collide.
+    for rel_path in delete_paths {
+        safe_delete_worktree_file(repo, exec, rel_path)?;
+    }
+    for (before_commit, entries) in restore_by_commit {
+        let paths: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
+        run_git_restore_worktree(cli, repo, before_commit, &paths, timeout)?;
+    }
+    post_apply(repo)?;
+    verify_restored_worktree(cli, repo, restore_by_commit, delete_paths, timeout)
 }

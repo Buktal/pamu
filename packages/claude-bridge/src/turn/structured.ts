@@ -10,7 +10,10 @@ import type {
   SDKUserMessageReplay,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { BridgeEvent } from "@/state";
-import type { ClaudeSubagentTracker } from "@/subagents";
+import {
+  type ClaudeSubagentTracker,
+  isClaudeSubagentToolName,
+} from "@/subagents";
 import {
   asRecord,
   compactTitle,
@@ -497,7 +500,7 @@ export function handleToolUseSummary(
 // Extracts background agent launch metadata when an Agent/Task tool_result acknowledges async or remote launch.
 function extractAsyncAgentLaunch(
   toolUseResult: unknown,
-): { agentId?: string; description?: string } | null {
+): { agentId?: string; description?: string; isRemote: boolean } | null {
   const rec = asRecord(toolUseResult);
   if (!rec) return null;
   if (
@@ -507,15 +510,20 @@ function extractAsyncAgentLaunch(
   ) {
     return null;
   }
+  const candidateId =
+    typeof rec.agentId === "string"
+      ? rec.agentId
+      : typeof rec.taskId === "string"
+        ? rec.taskId
+        : typeof rec.id === "string"
+          ? rec.id
+          : undefined;
   return {
-    agentId:
-      typeof rec.agentId === "string"
-        ? rec.agentId
-        : typeof rec.taskId === "string"
-          ? rec.taskId
-          : undefined,
+    agentId: candidateId,
     description:
       typeof rec.description === "string" ? rec.description : undefined,
+    isRemote:
+      rec.status === "remote_launched" || rec.taskType === "remote_agent",
   };
 }
 
@@ -564,15 +572,31 @@ export function handleUserMessage(
       resultText: text,
       toolUseResult: singleToolUseResult ?? null,
     });
-    const asyncLaunch = !isError
-      ? extractAsyncAgentLaunch(singleToolUseResult)
-      : null;
+    const rawAsyncLaunch =
+      !isError &&
+      (isClaudeSubagentToolName(tracked.toolName) ||
+        tracked.toolName === "Workflow" ||
+        tracked.toolName === "Tool")
+        ? extractAsyncAgentLaunch(singleToolUseResult)
+        : null;
+    // Require explicit async/remote launch status when tool_use metadata was unavailable ("Tool").
+    const asyncLaunch =
+      tracked.toolName === "Tool" && rawAsyncLaunch
+        ? (() => {
+            const rec = asRecord(singleToolUseResult);
+            return rec?.status === "async_launched" ||
+              rec?.status === "remote_launched"
+              ? rawAsyncLaunch
+              : null;
+          })()
+        : rawAsyncLaunch;
     if (asyncLaunch) {
       ctx.subagents.markAgentBackgrounded(
         turn,
         callId,
         asyncLaunch.agentId,
         asyncLaunch.description,
+        asyncLaunch.isRemote,
       );
       continue;
     }

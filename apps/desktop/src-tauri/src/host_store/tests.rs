@@ -833,6 +833,21 @@ mod settings_tests {
             .unwrap_err();
         assert_eq!(err, SettingsError::InvalidSettings);
     }
+
+    #[test]
+    fn round13_settings_load_rejects_non_regular_settings_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings_path = dir.path().join("settings.json");
+        std::fs::create_dir_all(&settings_path).unwrap();
+        let err = SettingsStore::load(dir.path())
+            .err()
+            .expect("directory settings.json must fail");
+        assert_eq!(
+            err,
+            SettingsError::Io,
+            "expected SettingsError::Io for directory settings.json, got {err:?}"
+        );
+    }
 }
 
 mod secrets_tests {
@@ -2051,6 +2066,7 @@ mod external_mcp_store_tests {
                 ),
                 ..Default::default()
             },
+            None,
             None,
         )
         .unwrap();

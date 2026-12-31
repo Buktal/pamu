@@ -258,6 +258,8 @@ export const extensionsLocale = defineLocaleBundle({
           moveUp: "上移",
           moveDown: "下移",
           removeArg: "移除参数",
+          removeEnv: "移除环境变量",
+          removeHeader: "移除请求头",
           addEnv: "添加环境变量",
           envKeyLabel: "变量名",
           envValueLabel: "变量值",
@@ -289,6 +291,30 @@ export const extensionsLocale = defineLocaleBundle({
           validationJsonEmpty: "未在 JSON 中找到任何 MCP 服务条目。",
           validationJsonEntryInvalid:
             "服务「{{name}}」缺少有效的命令或 http(s) 地址。",
+          validationJsonDuplicateName:
+            "JSON 中存在重复的服务名称「{{name}}」。",
+          validationJsonDuplicateHeader:
+            "服务「{{name}}」中存在重复的请求头「{{header}}」（不区分大小写）。",
+          validationJsonDuplicateEnv:
+            "服务「{{name}}」中存在重复的环境变量「{{env}}」（不区分大小写）。",
+          validationJsonInvalidEnvName:
+            "服务「{{name}}」中的环境变量名「{{env}}」无效（须匹配 [A-Za-z_][A-Za-z0-9_]* 且不超过 128 字节）。",
+          validationJsonInvalidHeaderName:
+            "服务「{{name}}」中的请求头名「{{header}}」无效（须为合法 HTTP token 且不超过 128 字节）。",
+          validationJsonTooManyArgs:
+            "服务「{{name}}」的参数数量超过 {{max}} 个上限。",
+          validationJsonTooManyEnvVars:
+            "服务「{{name}}」的环境变量数量超过 {{max}} 个上限。",
+          validationJsonTooManyHeaders:
+            "服务「{{name}}」的请求头数量超过 {{max}} 个上限。",
+          validationJsonTooLarge:
+            "JSON 内容超过 {{maxSize}} 上限，请精简后再粘贴。",
+          validationJsonTooManyServers:
+            "单次最多导入 {{max}} 个 MCP 服务，请分批粘贴。",
+          batchPartialFailure:
+            "已创建 {{created}} 个服务，以下服务创建失败（已保留在输入框中便于重试）：{{failed}}",
+          batchCreateFailed: "创建失败：{{failed}}",
+          batchBusy: "另一项 MCP 服务器操作正在进行，请稍后重试。",
         },
         externalMcpUnsupportedTitle: "当前智能体暂不支持外部 MCP 服务",
         externalMcpUnsupportedDescription:
@@ -570,6 +596,8 @@ export const extensionsLocale = defineLocaleBundle({
           moveUp: "Move up",
           moveDown: "Move down",
           removeArg: "Remove argument",
+          removeEnv: "Remove variable",
+          removeHeader: "Remove header",
           addEnv: "Add variable",
           envKeyLabel: "Variable name",
           envValueLabel: "Variable value",
@@ -602,6 +630,31 @@ export const extensionsLocale = defineLocaleBundle({
           validationJsonEmpty: "No MCP server entries were found in the JSON.",
           validationJsonEntryInvalid:
             'Server "{{name}}" is missing a valid command or http(s) URL.',
+          validationJsonDuplicateName:
+            'Duplicate server name "{{name}}" found in JSON.',
+          validationJsonDuplicateHeader:
+            'Duplicate HTTP header "{{header}}" found in server "{{name}}" (case-insensitive).',
+          validationJsonDuplicateEnv:
+            'Duplicate environment variable "{{env}}" found in server "{{name}}" (case-insensitive).',
+          validationJsonInvalidEnvName:
+            'Invalid environment variable name "{{env}}" in server "{{name}}" (must match [A-Za-z_][A-Za-z0-9_]* and be at most 128 bytes).',
+          validationJsonInvalidHeaderName:
+            'Invalid HTTP header name "{{header}}" in server "{{name}}" (must be a valid HTTP token and at most 128 bytes).',
+          validationJsonTooManyArgs:
+            'Server "{{name}}" exceeds the maximum of {{max}} arguments.',
+          validationJsonTooManyEnvVars:
+            'Server "{{name}}" exceeds the maximum of {{max}} environment variables.',
+          validationJsonTooManyHeaders:
+            'Server "{{name}}" exceeds the maximum of {{max}} HTTP headers.',
+          validationJsonTooLarge:
+            "JSON snippet exceeds the {{maxSize}} limit. Paste a smaller snippet.",
+          validationJsonTooManyServers:
+            "At most {{max}} MCP servers can be pasted at once. Split into smaller batches.",
+          batchPartialFailure:
+            "Created {{created}} server(s). Failed to create (kept below for retry): {{failed}}",
+          batchCreateFailed: "Failed to create: {{failed}}",
+          batchBusy:
+            "Another MCP server operation is in progress. Please try again in a moment.",
         },
         externalMcpUnsupportedTitle:
           "This agent does not support external MCP servers",

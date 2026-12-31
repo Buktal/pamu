@@ -44,14 +44,23 @@ function TaskRow({ row }: { row: WorkRow }) {
 }
 
 // Consumes the complete host summary without reconstructing or defaulting required fields.
-export function TaskWorkSummary({ summary }: { summary: RuntimeExitSummary }) {
+export function TaskWorkSummary({
+  summary,
+  scrollable = true,
+}: {
+  summary: RuntimeExitSummary;
+  scrollable?: boolean;
+}) {
   const { t } = useTranslation();
   const sections = buildWorkSections(summary, t);
   if (sections.length === 0) return null;
   return (
     <div
       data-testid="task-work-summary"
-      className="flex max-h-64 flex-col gap-3 overflow-y-auto py-0.5"
+      className={cn(
+        "flex flex-col gap-3 py-0.5",
+        scrollable && "max-h-64 overflow-y-auto",
+      )}
     >
       {sections.map((section) => {
         const Icon = section.icon;

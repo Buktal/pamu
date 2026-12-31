@@ -25,6 +25,7 @@ import {
   getRestoreActionBadge,
   getRestoreFileReasonKey,
   isConflictClassification,
+  isSelectableRestoreFile,
 } from "./checkpointRestoreModel";
 
 export interface RestorePreviewFileRowProps {
@@ -189,9 +190,7 @@ export function RestorePreviewFileRow({
   onInlineDiffModeChange,
   onRetryInlineDiff,
 }: RestorePreviewFileRowProps) {
-  const nonSelectable =
-    file.classification === "unavailable" ||
-    file.classification === "already_at_baseline";
+  const nonSelectable = !isSelectableRestoreFile(file);
   const conflict = isConflictClassification(file.classification);
   const diffCacheKey = buildInlineDiffCacheKey(
     scope,
@@ -272,7 +271,7 @@ export function RestoreFileGroupSection({
         </div>
         {headerAction}
       </div>
-      <div className="divide-y divide-border-subtle overflow-hidden rounded-xl bg-surface-recessed">
+      <div className="divide-y divide-border-subtle overflow-hidden rounded-lg bg-surface-recessed">
         {files.map(renderRow)}
       </div>
     </section>

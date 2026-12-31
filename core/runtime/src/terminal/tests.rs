@@ -760,15 +760,27 @@ mod setup {
             manager::TerminalManager,
             model::{TerminalPolicy, TerminalStatus},
             setup::{
-                SETUP_TERMINAL_EXECUTION_ROOT_KEY, resolve_setup_home_dir, validate_setup_command,
+                SETUP_TERMINAL_EXECUTION_ROOT_KEY, SetupCommandSpec, SetupShellKind,
+                resolve_setup_home_dir, validate_setup_command,
             },
         },
         workspace::WorkspaceRoots,
     };
 
+    fn test_spec(command: &str) -> SetupCommandSpec {
+        SetupCommandSpec {
+            command: command.to_string(),
+            shell_kind: if cfg!(windows) {
+                SetupShellKind::PowerShell
+            } else {
+                SetupShellKind::PosixSh
+            },
+        }
+    }
+
     fn test_shell() -> String {
         if cfg!(windows) {
-            "cmd.exe".to_string()
+            "powershell.exe".to_string()
         } else {
             "/bin/sh".to_string()
         }
@@ -797,6 +809,17 @@ mod setup {
         }
     }
 
+    #[test]
+    fn round13_windows_wsl_bash_shim_rejects_system32_and_sysnative() {
+        use crate::terminal::setup::is_windows_wsl_bash_shim;
+
+        assert!(is_windows_wsl_bash_shim(r"C:\Windows\System32\bash.exe"));
+        assert!(is_windows_wsl_bash_shim(r"c:/windows/sysnative/bash.exe"));
+        assert!(!is_windows_wsl_bash_shim(
+            r"C:\Program Files\Git\bin\bash.exe"
+        ));
+    }
+
     #[tokio::test]
     async fn create_setup_session_runs_without_workspace_in_home_dir_and_exits() {
         let roots = WorkspaceRoots::in_memory(std::iter::empty::<(Uuid, std::path::PathBuf)>());
@@ -805,7 +828,7 @@ mod setup {
 
         let info = manager
             .create_setup_session(
-                "echo pamu-setup-ok",
+                &test_spec("echo pamu-setup-ok"),
                 Some("Setup Test".into()),
                 Some(80),
                 Some(24),
@@ -866,7 +889,13 @@ mod setup {
         let manager = TerminalManager::new(policy, roots);
 
         let err = manager
-            .create_setup_session("echo hi\nwhoami", None, None, None, Some(test_shell()))
+            .create_setup_session(
+                &test_spec("echo hi\nwhoami"),
+                None,
+                None,
+                None,
+                Some(test_shell()),
+            )
             .await
             .expect_err("control characters must be rejected");
         assert!(matches!(
@@ -880,12 +909,12 @@ mod setup {
             "sleep 30"
         };
         let first = manager
-            .create_setup_session(long_cmd, None, None, None, Some(test_shell()))
+            .create_setup_session(&test_spec(long_cmd), None, None, None, Some(test_shell()))
             .await
             .expect("first setup session must succeed within cap");
 
         let cap_err = manager
-            .create_setup_session(long_cmd, None, None, None, Some(test_shell()))
+            .create_setup_session(&test_spec(long_cmd), None, None, None, Some(test_shell()))
             .await
             .expect_err("second concurrent setup session must hit global active cap");
         assert!(matches!(
@@ -898,5 +927,76 @@ mod setup {
             .await
             .expect("close must succeed");
         manager.shutdown_all().await;
+    }
+
+    #[test]
+    fn resolve_setup_shell_filters_incompatible_overrides_and_prefers_compatible_env() {
+        use crate::terminal::setup::{SetupShellKind, resolve_setup_shell_with};
+
+        // Incompatible env overrides never block compatible configured or detected shells.
+        let ps_shell = resolve_setup_shell_with(
+            SetupShellKind::PowerShell,
+            Some("pwsh.exe"),
+            Some("cmd.exe"),
+            |candidate| (candidate == "pwsh.exe").then(|| "/usr/bin/pwsh.exe".to_string()),
+        );
+        assert_eq!(ps_shell.ok().as_deref(), Some("/usr/bin/pwsh.exe"));
+
+        // Missing compatible override falls back to an installed compatible shell.
+        let fallback_ps = resolve_setup_shell_with(
+            SetupShellKind::PowerShell,
+            Some("/missing/pwsh"),
+            Some("/missing/env-pwsh"),
+            |candidate| (candidate == "powershell.exe").then(|| "/win/powershell.exe".to_string()),
+        );
+        assert_eq!(fallback_ps.ok().as_deref(), Some("/win/powershell.exe"));
+
+        // Compatible env override takes precedence over compatible configured_shell.
+        let env_first = resolve_setup_shell_with(
+            SetupShellKind::PosixSh,
+            Some("/bin/bash"),
+            Some("/bin/sh"),
+            |candidate| Some(candidate.to_string()),
+        );
+        assert_eq!(env_first.ok().as_deref(), Some("/bin/sh"));
+
+        // Incompatible configured_shell is ignored instead of causing a dialect mismatch.
+        let incompatible = "cmd.exe";
+        let resolved = resolve_setup_shell_with(
+            SetupShellKind::PowerShell,
+            Some(incompatible),
+            None,
+            |candidate| {
+                (candidate == "pwsh" || candidate == incompatible)
+                    .then(|| format!("/resolved/{candidate}"))
+            },
+        );
+        assert_eq!(resolved.ok().as_deref(), Some("/resolved/pwsh"));
+    }
+
+    #[test]
+    fn executable_exists_rejects_relative_and_multi_segment_candidates() {
+        assert!(!crate::terminal::shell::executable_exists("./pwsh"));
+        assert!(!crate::terminal::shell::executable_exists("sub/bash"));
+        assert!(!crate::terminal::shell::executable_exists("../sh"));
+    }
+
+    #[test]
+    fn round9_setup_shell_rejects_windows_cmd_shim_resolution() {
+        use crate::terminal::setup::{SetupShellKind, resolve_setup_shell_with};
+        let resolved = resolve_setup_shell_with(
+            SetupShellKind::PowerShell,
+            Some("pwsh"),
+            None,
+            |candidate| match candidate {
+                "pwsh" => Some(r"C:\shims\pwsh.cmd".to_string()),
+                "powershell.exe" => Some(r"C:\Windows\System32\powershell.exe".to_string()),
+                _ => None,
+            },
+        );
+        assert_eq!(
+            resolved.ok().as_deref(),
+            Some(r"C:\Windows\System32\powershell.exe")
+        );
     }
 }

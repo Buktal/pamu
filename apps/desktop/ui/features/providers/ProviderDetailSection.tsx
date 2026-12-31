@@ -13,7 +13,7 @@ import type {
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { RotateCcw, Save } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
@@ -24,6 +24,10 @@ import {
 } from "@/state";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
 import { validateEditInstanceDraft } from "./config/providerFieldSchema";
+import {
+  formatApiCredentialErrorMessage,
+  validateApiCredentialsDraft,
+} from "./config/providerPresets";
 import { useProviderConnectionMode } from "./config/useProviderConnectionMode";
 import { useProviderInstanceForm } from "./config/useProviderInstanceForm";
 import { ProviderModelsCardView, useInstanceModelCatalog } from "./models";
@@ -39,7 +43,8 @@ import {
 export interface ProviderSaveBarProps {
   saving: boolean;
   canSave: boolean;
-  onSave: () => Promise<void>;
+  validationMessage?: string | null;
+  onSave: () => Promise<unknown>;
   onResetDraft: () => void;
 }
 
@@ -47,10 +52,12 @@ export interface ProviderSaveBarProps {
 export function ProviderSaveBar({
   saving,
   canSave,
+  validationMessage = null,
   onSave,
   onResetDraft,
 }: ProviderSaveBarProps) {
   const { t } = useTranslation();
+  const validationErrorId = useId();
 
   return (
     <section
@@ -59,9 +66,21 @@ export function ProviderSaveBar({
       className="shrink-0 border-t border-border bg-card px-4 py-3 lg:px-8"
     >
       <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2">
-        <StatusBadge tone="warning" data-testid="provider-unsaved-badge">
-          {t("provider.unsavedChanges")}
-        </StatusBadge>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <StatusBadge tone="warning" data-testid="provider-unsaved-badge">
+            {t("provider.unsavedChanges")}
+          </StatusBadge>
+          {validationMessage && (
+            <span
+              id={validationErrorId}
+              role="alert"
+              data-testid="provider-save-validation-error"
+              className="text-sm text-destructive-surface-foreground"
+            >
+              {validationMessage}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           <Button
             type="button"
@@ -80,6 +99,7 @@ export function ProviderSaveBar({
             size="default"
             data-testid="provider-save-button"
             disabled={saving || !canSave}
+            aria-describedby={validationMessage ? validationErrorId : undefined}
             onClick={() => void onSave()}
           >
             {saving ? (
@@ -131,6 +151,7 @@ export function ProviderDetailSection({
   onBrowseDirectory,
   onOpenDocs,
 }: ProviderDetailSectionProps) {
+  const { t } = useTranslation();
   const { instance, readiness } = active;
   const queriedRuntimeStatus = useProviderRuntimeQuota(instance.id);
   const effectiveRuntimeStatus =
@@ -177,18 +198,39 @@ export function ProviderDetailSection({
     error: agyAuth.error,
     isLoggingOut: agyAuth.isLoggingOut,
     refreshedModelCount: agyAuth.refreshedModelCount,
-    startLogin: () => void form.runWithSavedDraft(agyAuth.startLogin),
+    startLogin: () => void form.runWithSavedDraft(() => agyAuth.startLogin()),
     cancelLogin: () => void agyAuth.cancelLogin(),
     logout: () => void agyAuth.logout(),
   };
 
   const acpSource =
     instance.config.providerKind === "acp" ? instance.config.source : undefined;
-  const validationError = validateEditInstanceDraft(
+  const editValidationError = validateEditInstanceDraft(
     instance.providerKind,
     form.draft,
     { acpSource },
   );
+  const apiSaveValidationError =
+    connection.supportsApiKeySwitch && connection.connectionMode === "api-key"
+      ? validateApiCredentialsDraft(
+          instance.providerKind,
+          form.draft.environment,
+          {
+            customSelected: connection.customSelected,
+            pinnedPresetEnv: connection.pinnedPresetEnv,
+          },
+        )
+      : null;
+  const saveValidationMessage = editValidationError
+    ? t(editValidationError)
+    : formatApiCredentialErrorMessage(apiSaveValidationError, t);
+  const refreshApiErrorMessage = formatApiCredentialErrorMessage(
+    connection.apiRefreshError,
+    t,
+  );
+  const handleRefreshCatalog = async () => {
+    await connection.handleRefreshCatalog();
+  };
 
   return (
     <div
@@ -228,12 +270,19 @@ export function ProviderDetailSection({
               supportsApiKeySwitch: connection.supportsApiKeySwitch,
               mode: connection.connectionMode,
               persistedMode: connection.persistedConnectionMode,
+              customSelected: connection.customSelected,
+              onCustomSelectedChange: connection.setCustomSelected,
+              pinnedPresetEnv: connection.pinnedPresetEnv,
+              onPinnedPresetEnvChange: connection.setPinnedPresetEnv,
               onModeChange: connection.setConnectionMode,
             }}
             apiConnectionTest={{
               canTest: instance.enabled && readiness.cliAvailable,
               isTesting: connection.isTestingConnection || active.isProbing,
-              validationError: connection.apiValidationError,
+              validationError:
+                connection.apiValidationSource === "test"
+                  ? connection.apiValidationError
+                  : null,
               onTest: () => void connection.handleTestConnection(),
             }}
             form={{
@@ -259,9 +308,9 @@ export function ProviderDetailSection({
               readiness.cliAvailable &&
               active.capabilities.modelCatalog
             }
-            catalogError={modelCatalog.error}
+            catalogError={refreshApiErrorMessage ?? modelCatalog.error}
             saving={form.saving}
-            onRefreshCatalog={() => void connection.handleRefreshCatalog()}
+            onRefreshCatalog={() => void handleRefreshCatalog()}
             onUpdate={onUpdate}
           />
 
@@ -281,7 +330,8 @@ export function ProviderDetailSection({
       {connection.effectiveDirty && (
         <ProviderSaveBar
           saving={form.saving}
-          canSave={validationError === null}
+          canSave={saveValidationMessage === null}
+          validationMessage={saveValidationMessage}
           onSave={connection.handleSave}
           onResetDraft={connection.handleResetDraft}
         />

@@ -959,6 +959,47 @@ mod elicitation {
         assert!(interaction.accepts(&choice_reply));
     }
 
+    #[test]
+    fn maps_reject_always_separately_from_reject_once() {
+        use agent_client_protocol::v1::schema::{
+            self, PermissionOption, PermissionOptionId, PermissionOptionKind,
+            RequestPermissionRequest,
+        };
+        use pamu_provider_api::InteractionOptionKind;
+
+        let mut fields = schema::ToolCallUpdateFields::new();
+        fields.kind = Some(schema::ToolKind::Execute);
+        fields.title = Some("Run command".into());
+        let req = RequestPermissionRequest::new(
+            schema::SessionId::from("s1"),
+            schema::ToolCallUpdate::new(schema::ToolCallId::from("c2"), fields),
+            vec![
+                PermissionOption::new(
+                    PermissionOptionId::from("allow"),
+                    "Allow",
+                    PermissionOptionKind::AllowOnce,
+                ),
+                PermissionOption::new(
+                    PermissionOptionId::from("reject_always"),
+                    "Reject always",
+                    PermissionOptionKind::RejectAlways,
+                ),
+                PermissionOption::new(
+                    PermissionOptionId::from("reject_once"),
+                    "Reject once",
+                    PermissionOptionKind::RejectOnce,
+                ),
+            ],
+        );
+
+        let interaction = build_acp_interaction(&req);
+        let Interaction::Approval { options, .. } = interaction else {
+            panic!("expected Approval interaction");
+        };
+        assert_eq!(options[1].kind, Some(InteractionOptionKind::DenyAlways));
+        assert_eq!(options[2].kind, Some(InteractionOptionKind::DenyOnce));
+    }
+
     /// Verifies deterministic sequential ordering, mixed single/multi/text/boolean/number schema
     /// parsing, and typed `CreateElicitationResponse` serialization.
     #[test]

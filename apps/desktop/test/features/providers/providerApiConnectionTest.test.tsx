@@ -6,8 +6,13 @@
 
 import { describe, expect, test } from "bun:test";
 import type { ProviderInstanceConfig } from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { ProviderApiCredentialsPanel } from "@/features/providers/config/ProviderApiCredentialsPanel";
 import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSchema";
 import {
@@ -15,12 +20,14 @@ import {
   validateApiCredentialsDraft,
 } from "@/features/providers/config/providerPresets";
 import { ProviderModelsCardView } from "@/features/providers/models";
+import { ProviderSaveBar } from "@/features/providers/ProviderDetailSection";
 import { localizeProviderAuthDetail } from "@/features/providers/status/localizeProviderProbe";
 import i18n from "@/i18n";
 import {
   buildInstanceProviderSettings,
   computeInstanceEnvironmentFingerprint,
 } from "@/lib/providerDescriptors";
+import { refreshProviderCatalogForInstance } from "@/state";
 import { providerCatalogQueryKey } from "@/state/queries";
 
 function makeClaudeInstance(
@@ -250,6 +257,136 @@ describe("Bilingual API endpoint error localization and UI rendering", () => {
       expect(html).toContain("HTTP 401");
     } finally {
       await i18n.changeLanguage(prevLang);
+    }
+  });
+
+  test("refreshProviderCatalogForInstance writes to saved instance fingerprint key and ProviderSaveBar shows inline validation", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const savedInstance = makeClaudeInstance([
+      {
+        name: "ANTHROPIC_API_KEY",
+        sensitive: true,
+        value: null,
+        secretRef: "env:claude-default:ANTHROPIC_API_KEY",
+      },
+      {
+        name: "ANTHROPIC_BASE_URL",
+        sensitive: false,
+        value: "https://custom.example.com",
+        secretRef: null,
+      },
+    ]);
+    const officialInstance = makeClaudeInstance([]);
+    let calledForceRefresh = false;
+
+    installTestTransports({
+      agent: {
+        listProviderCatalog: async (req) => {
+          calledForceRefresh = Boolean(req.forceRefresh);
+          return {
+            models: [
+              {
+                id: "custom-model",
+                displayName: "Custom Model",
+                description: null,
+                supportsVision: false,
+                effortLevels: [],
+                defaultEffort: null,
+                contextWindow: 128_000,
+              },
+            ],
+            slashCommands: [],
+            fetchedAt: 1_700_000_000_000,
+            stale: false,
+            error: null,
+          };
+        },
+      },
+    });
+    try {
+      await refreshProviderCatalogForInstance(queryClient, {
+        instance: savedInstance,
+        workspacePath: null,
+      });
+      expect(calledForceRefresh).toBe(true);
+      const savedKey = providerCatalogQueryKey(
+        buildInstanceProviderSettings(savedInstance),
+        null,
+        computeInstanceEnvironmentFingerprint(savedInstance.environment),
+      );
+      const officialKey = providerCatalogQueryKey(
+        buildInstanceProviderSettings(officialInstance),
+        null,
+        computeInstanceEnvironmentFingerprint(officialInstance.environment),
+      );
+      expect(
+        queryClient.getQueryData<{ models: unknown[] }>(savedKey)?.models,
+      ).toHaveLength(1);
+      expect(queryClient.getQueryData(officialKey)).toBeUndefined();
+    } finally {
+      resetTestTransports();
+    }
+
+    const barHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ProviderSaveBar
+          saving={false}
+          canSave={false}
+          validationMessage="Enter an API key"
+          onSave={async () => null}
+          onResetDraft={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(barHtml).toContain('data-testid="provider-save-validation-error"');
+    expect(barHtml).toContain("Enter an API key");
+  });
+
+  test("releases pending force-refresh token even when cancelQueries rejects", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const savedInstance = makeClaudeInstance([]);
+    const originalCancel = queryClient.cancelQueries.bind(queryClient);
+    let failOnce = true;
+    queryClient.cancelQueries = (async (
+      ...args: Parameters<typeof originalCancel>
+    ) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error("cancel failed");
+      }
+      return originalCancel(...args);
+    }) as typeof queryClient.cancelQueries;
+
+    installTestTransports({
+      agent: {
+        listProviderCatalog: async (req) => ({
+          models: [],
+          slashCommands: [],
+          fetchedAt: req.forceRefresh ? 2 : 1,
+          stale: false,
+          error: null,
+        }),
+      },
+    });
+    try {
+      await expect(
+        refreshProviderCatalogForInstance(queryClient, {
+          instance: savedInstance,
+          workspacePath: null,
+        }),
+      ).rejects.toThrow("cancel failed");
+      // Follow-up refresh still works cleanly with no leaked ref-count token.
+      const res = await refreshProviderCatalogForInstance(queryClient, {
+        instance: savedInstance,
+        workspacePath: null,
+      });
+      expect(res.fetchedAt).toBe(2);
+    } finally {
+      resetTestTransports();
     }
   });
 });

@@ -11,12 +11,14 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import type { ShellView } from "./navigationStore";
 import {
   type BrowserSidePaneTab,
+  buildFileSidePaneTabId,
   buildSubagentDirectoryTabId,
   buildSubagentTabId,
   createDynamicSidePaneTabActions,
   type DiffSidePaneTab,
   type FileSidePaneTab,
   type FullViewSurface,
+  MAX_OPEN_FILE_TABS,
   NEW_TAB_SIDE_PANE_ID,
   type OpenBrowserTabInput,
   type OpenDiffTabInput,
@@ -32,10 +34,12 @@ export type BuiltinSidePaneTab = "files" | "changes";
 export type SidePaneTab = BuiltinSidePaneTab;
 export {
   type BrowserSidePaneTab,
+  buildFileSidePaneTabId,
   buildSubagentDirectoryTabId,
   buildSubagentTabId,
   type DiffSidePaneTab,
   type FileSidePaneTab,
+  MAX_OPEN_FILE_TABS,
   NEW_TAB_SIDE_PANE_ID,
   type OpenSideChatTabInput,
   type OpenSubagentTabInput,
@@ -101,6 +105,8 @@ export interface LayoutStoreState {
   activeSidePaneTabId: string;
   /** Unified open tab ordering across built-in and dynamic side-pane tabs. */
   sidePaneTabOrder: string[];
+  /** File tab IDs holding unsaved edits or active saves, exempt from LRU eviction. */
+  protectedFileTabIds: Record<string, true>;
   /** Dynamic closable top-level file preview tabs capped at `MAX_OPEN_FILE_TABS` (LRU eviction). */
   fileTabs: FileSidePaneTab[];
   /** Dynamic closable checkpoint diff review tabs capped at `MAX_OPEN_DIFF_TABS` (LRU eviction). */
@@ -141,8 +147,9 @@ export interface LayoutStoreState {
   setActiveSidePaneTabId: (tabId: string) => void;
   openNewTabLauncher: () => void;
   openSidePaneTab: (tab: SidePaneTab) => void;
-  openFileTab: (input: OpenFileTabInput) => string;
-  closeFileTab: (tabId: string) => void;
+  setProtectedFileTabIds: (tabIds: readonly string[]) => void;
+  openFileTab: (input: OpenFileTabInput) => string | null;
+  closeFileTab: (tabId: string, options?: { recordClosed?: boolean }) => void;
   openDiffTab: (input: OpenDiffTabInput) => string;
   closeDiffTab: (tabId: string) => void;
   openSubagentTab: (input: OpenSubagentTabInput) => string;
@@ -171,7 +178,9 @@ export interface LayoutStoreState {
   closeSidePaneTab: (tabId: string) => void;
   closeOtherSidePaneTabs: (tabId: string) => void;
   closeAllSidePaneTabs: () => void;
-  reopenClosedSidePaneTab: (closedId: string) => void;
+  reopenClosedSidePaneTab: (
+    closedId: string,
+  ) => "reopened" | "limit_reached" | "missing";
   closeTabsForThread: (threadId: string) => SideChatSidePaneTab[];
   pruneDynamicTabsForThread: (activeThreadId: string | null) => void;
   setSidePaneSize: (size: number) => void;
@@ -428,6 +437,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
       sidePaneOpen: false,
       activeSidePaneTabId: NEW_TAB_SIDE_PANE_ID,
       sidePaneTabOrder: [],
+      protectedFileTabIds: {},
       fileTabs: [],
       diffTabs: [],
       recentClosedTabs: [],
@@ -495,6 +505,22 @@ export const useLayoutStore = create<LayoutStoreState>()(
             viewportWidth,
           ),
         })),
+
+      // Tracks file tabs holding unsaved edits or active saves so LRU eviction never discards them.
+      setProtectedFileTabIds: (tabIds) =>
+        set((state) => {
+          const prev = state.protectedFileTabIds;
+          const prevKeys = Object.keys(prev);
+          if (
+            prevKeys.length === tabIds.length &&
+            tabIds.every((id) => prev[id])
+          ) {
+            return state;
+          }
+          const next: Record<string, true> = {};
+          for (const id of tabIds) next[id] = true;
+          return { protectedFileTabIds: next };
+        }),
 
       ...createSidePaneVisibilityActions(set),
       ...createDynamicSidePaneTabActions(set),

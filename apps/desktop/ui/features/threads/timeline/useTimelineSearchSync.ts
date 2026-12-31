@@ -18,6 +18,7 @@ import {
   clearMarkdownFindHighlights,
 } from "@/components/markdown";
 import type { TurnContentSegment } from "@/features/threads/turn/turnWorkModel";
+import { projectAssistantCodeComments } from "@/lib/code-comments";
 import {
   TIMELINE_ROW_KEY_ATTR,
   TIMELINE_SEARCH_TARGET_ATTR,
@@ -44,14 +45,15 @@ interface UseTimelineSearchSyncParams {
   jumpNonce: number;
 }
 
-// Finds the raw Markdown text of a matched assistant_text segment inside a turn's work fold or main segments.
+// Finds the visible Markdown text matching `timelineModel.ts` offset coordinates for an assistant_text segment.
 function findAssistantTextSegment(
   segments: readonly TurnContentSegment[],
   targetId: string,
 ): string | null {
   for (const segment of segments) {
     if (segment.kind === "assistant_text" && segment.id === targetId) {
-      return segment.text;
+      return projectAssistantCodeComments(segment.text, { streaming: false })
+        .visibleText;
     }
   }
   return null;
@@ -192,6 +194,7 @@ export function useTimelineSearchSync({
     frozenCount,
     searchQuery,
   });
+  const lastAppliedJumpNonceRef = useRef(0);
   latestRef.current = {
     rows,
     matches,
@@ -232,9 +235,27 @@ export function useTimelineSearchSync({
   // Clears document CSS highlights on unmount.
   useEffect(() => clearMarkdownFindHighlights, []);
 
+  // Resets applied jump nonce on controller swap or unmount (including React StrictMode remounts).
+  useEffect(() => {
+    void controller;
+    return () => {
+      lastAppliedJumpNonceRef.current = 0;
+    };
+  }, [controller]);
+
   // Delegates Mod+F jump choreography (disclosure expand, frozen/live-tail scroll, target centering) to the controller.
   useEffect(() => {
-    if (jumpNonce === 0) return;
+    if (searchQuery.trim().length === 0) {
+      lastAppliedJumpNonceRef.current = 0;
+      controller.jumpToSearchMatch({
+        match: undefined,
+        frozenCount: latestRef.current.frozenCount,
+      });
+      return;
+    }
+    if (jumpNonce === 0 || jumpNonce === lastAppliedJumpNonceRef.current)
+      return;
+    lastAppliedJumpNonceRef.current = jumpNonce;
     const latest = latestRef.current;
     const activeMatch =
       latest.activeMatchIndex >= 0
@@ -244,19 +265,26 @@ export function useTimelineSearchSync({
       match: activeMatch,
       frozenCount: latest.frozenCount,
     });
-  }, [controller, jumpNonce]);
+  }, [controller, jumpNonce, searchQuery]);
 
-  // Synchronously paints highlights whenever query, matches, rows, or virtual window change.
+  // Synchronously clears queued jumps when query empties and repaints CSS highlights.
   useLayoutEffect(() => {
     void activeMatchIndex;
     void liveTailCount;
     void matches;
     void rows;
-    void searchQuery;
     void virtualWindowKey;
+    if (searchQuery.trim().length === 0) {
+      lastAppliedJumpNonceRef.current = 0;
+      controller.jumpToSearchMatch({
+        match: undefined,
+        frozenCount: latestRef.current.frozenCount,
+      });
+    }
     syncHighlightsNow();
   }, [
     activeMatchIndex,
+    controller,
     liveTailCount,
     matches,
     rows,

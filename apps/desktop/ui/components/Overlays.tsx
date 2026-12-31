@@ -4,14 +4,12 @@
  * and typography contracts (`border-border bg-popover ring-0`) so feature overlays do not duplicate surface overrides.
  */
 
-import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { X } from "lucide-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { FloatingOverlayScope } from "@/components/floating-overlay";
+import { AlertDialogContent as UiAlertDialogContent } from "@/components/ui/alert-dialog";
 import {
   ContextMenuContent as UiContextMenuContent,
   ContextMenuItem as UiContextMenuItem,
@@ -19,6 +17,10 @@ import {
   ContextMenuSubTrigger as UiContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
 import {
+  DialogClose,
+  DialogOverlay,
+  DialogPopup,
+  DialogPortal,
   DialogDescription as UiDialogDescription,
   DialogFooter as UiDialogFooter,
   DialogTitle as UiDialogTitle,
@@ -35,14 +37,16 @@ import {
   HoverCardTrigger,
   HoverCardContent as UiHoverCardContent,
 } from "@/components/ui/hover-card";
+import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipProvider,
   TooltipTrigger,
   TooltipContent as UiTooltipContent,
 } from "@/components/ui/tooltip";
+import { mergeAriaDescribedBy } from "@/lib/formFieldContext";
 import { useModalScope } from "@/state";
-import { Button } from "./Button";
+import { Button, type ButtonProps } from "./Button";
 import { ShortcutKbd } from "./FormField";
 
 export {
@@ -60,7 +64,7 @@ function OverlayModalScope() {
   return null;
 }
 
-export type AppDialogContentProps = DialogPrimitive.Popup.Props & {
+export type AppDialogContentProps = React.ComponentProps<typeof DialogPopup> & {
   showCloseButton?: boolean;
   closeLabel?: string;
 };
@@ -70,8 +74,7 @@ function AppDialogCloseButton({ closeLabel }: { closeLabel?: string }) {
   const { t } = useTranslation();
   const label = closeLabel ?? t("common.close");
   return (
-    <DialogPrimitive.Close
-      data-slot="dialog-close"
+    <DialogClose
       render={
         <Button
           type="button"
@@ -83,11 +86,11 @@ function AppDialogCloseButton({ closeLabel }: { closeLabel?: string }) {
       }
     >
       <X />
-    </DialogPrimitive.Close>
+    </DialogClose>
   );
 }
 
-// Renders a modal DialogContent over Base UI Dialog without full-viewport backdrop blur.
+// Renders a modal DialogContent over `@/components/ui/dialog` without full-viewport backdrop blur.
 export function AppDialogContent({
   className,
   children,
@@ -96,24 +99,14 @@ export function AppDialogContent({
   ...props
 }: AppDialogContentProps) {
   return (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop
-        data-slot="dialog-overlay"
-        className="fixed inset-0 isolate z-50 bg-overlay-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
-      />
-      <DialogPrimitive.Popup
-        data-slot="dialog-content"
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className,
-        )}
-        {...props}
-      >
+    <DialogPortal>
+      <DialogOverlay />
+      <DialogPopup className={className} {...props}>
         <OverlayModalScope />
         {children}
         {showCloseButton && <AppDialogCloseButton closeLabel={closeLabel} />}
-      </DialogPrimitive.Popup>
-    </DialogPrimitive.Portal>
+      </DialogPopup>
+    </DialogPortal>
   );
 }
 
@@ -209,73 +202,34 @@ export function AppDialogFooter({
   );
 }
 
-// Renders an AlertDialogContent over Base UI AlertDialog without full-viewport backdrop blur.
+// Renders an AlertDialogContent over `@/components/ui/alert-dialog` without full-viewport backdrop blur.
 export function AppAlertDialogContent({
   className,
   children,
   ...props
-}: AlertDialogPrimitive.Popup.Props) {
+}: React.ComponentProps<typeof UiAlertDialogContent>) {
   return (
-    <AlertDialogPrimitive.Portal>
-      <AlertDialogPrimitive.Backdrop
-        data-slot="alert-dialog-overlay"
-        className="fixed inset-0 isolate z-50 bg-overlay-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
-      />
-      <AlertDialogPrimitive.Popup
-        data-slot="alert-dialog-content"
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className,
-        )}
-        {...props}
-      >
-        <OverlayModalScope />
-        {children}
-      </AlertDialogPrimitive.Popup>
-    </AlertDialogPrimitive.Portal>
+    <UiAlertDialogContent className={className} {...props}>
+      <OverlayModalScope />
+      {children}
+    </UiAlertDialogContent>
   );
 }
 
-export type AppPopoverContentProps = PopoverPrimitive.Popup.Props &
-  Pick<
-    PopoverPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "anchor" | "side" | "sideOffset"
-  >;
+export type AppPopoverContentProps = React.ComponentProps<
+  typeof UiPopoverContent
+>;
 
-// Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens, with optional external anchor support.
+// Renders a floating PopoverContent over `@/components/ui/popover` with modal/floating scope registration.
 export function AppPopoverContent({
-  className,
   children,
-  anchor,
-  align = "center",
-  alignOffset = 0,
-  side = "bottom",
-  sideOffset = 4,
   ...props
 }: AppPopoverContentProps) {
   return (
-    <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner
-        anchor={anchor}
-        align={align}
-        alignOffset={alignOffset}
-        side={side}
-        sideOffset={sideOffset}
-        className="isolate z-50"
-      >
-        <PopoverPrimitive.Popup
-          data-slot="popover-content"
-          className={cn(
-            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-xl border border-border bg-popover p-2.5 text-base text-popover-foreground shadow-md ring-0 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-            className,
-          )}
-          {...props}
-        >
-          <FloatingOverlayScope />
-          {children}
-        </PopoverPrimitive.Popup>
-      </PopoverPrimitive.Positioner>
-    </PopoverPrimitive.Portal>
+    <UiPopoverContent {...props}>
+      <FloatingOverlayScope />
+      {children}
+    </UiPopoverContent>
   );
 }
 
@@ -485,6 +439,55 @@ export function AppContextMenuSubTrigger({
       )}
       {...props}
     />
+  );
+}
+
+// Renders a Button wrapped in a focusable disabled Tooltip when disabledReason is provided.
+export function GuardedActionButton({
+  disabled = false,
+  disabledReason,
+  tooltipSide = "top",
+  children,
+  ...props
+}: ButtonProps & {
+  disabledReason?: string | null;
+  tooltipSide?: "top" | "bottom" | "left" | "right";
+}) {
+  const reasonId = React.useId();
+  if (!disabled || !disabledReason) {
+    return (
+      <Button disabled={disabled} {...props}>
+        {children}
+      </Button>
+    );
+  }
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              {...props}
+              aria-describedby={mergeAriaDescribedBy(
+                props["aria-describedby"],
+                reasonId,
+              )}
+              disabled
+              focusableWhenDisabled
+              onClick={undefined}
+            />
+          }
+        >
+          {children}
+        </TooltipTrigger>
+        <AppTooltipContent side={tooltipSide}>
+          <span className="text-sm">{disabledReason}</span>
+        </AppTooltipContent>
+      </Tooltip>
+      <span id={reasonId} className="sr-only">
+        {disabledReason}
+      </span>
+    </>
   );
 }
 

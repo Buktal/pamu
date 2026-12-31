@@ -56,9 +56,6 @@ export function ProviderConfigForm({
     acpSource,
   });
   const managedKeys = getManagedApiCredentialEnvKeys(providerKind);
-  const managedEnvRows = draft.environment.filter((row) =>
-    managedKeys.has(row.name.trim()),
-  );
   const customEnvRows = draft.environment.filter(
     (row) => !managedKeys.has(row.name.trim()),
   );
@@ -189,7 +186,12 @@ export function ProviderConfigForm({
             onChange={(nextCustomRows) =>
               onDraftChange((prev) => ({
                 ...prev,
-                environment: [...managedEnvRows, ...nextCustomRows],
+                environment: [
+                  ...prev.environment.filter((row) =>
+                    managedKeys.has(row.name.trim()),
+                  ),
+                  ...nextCustomRows,
+                ],
               }))
             }
           />

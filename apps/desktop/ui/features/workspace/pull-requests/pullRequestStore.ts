@@ -3,15 +3,15 @@
  * 60-second visibility cooldown throttling with explicit `forceRefresh`, pre-flight PR
  * preparation, duplicate-safe PR creation, reverse linked-thread lookups, and popover/dialog state.
  */
-import {
-  type BranchPullRequestStatus,
-  PR_CACHE_TTL_MS,
-  type PullRequestCheck,
-  type PullRequestCheckLogResult,
-  type PullRequestReviewThreadsResult,
-  type PullRequestSnapshot,
-  type ThreadPullRequestLink,
+import type {
+  BranchPullRequestStatus,
+  PullRequestCheck,
+  PullRequestCheckLogResult,
+  PullRequestReviewThreadsResult,
+  PullRequestSnapshot,
+  ThreadPullRequestLink,
 } from "@pamu/contracts";
+import { Semaphore } from "es-toolkit";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
@@ -28,6 +28,7 @@ import { createPullRequestDialogActions } from "./pullRequestDialogActions";
 import {
   buildLinkedThreadsKey,
   buildPullRequestCheckLogKey,
+  createPullRequestDispatchActions,
   EMPTY_CHECK_LOG_SLICE,
   EMPTY_DIALOG_STATE,
   EMPTY_REVIEW_THREADS_SLICE,
@@ -36,14 +37,17 @@ import {
   type ExecutionRootPullRequestSlice,
   getExecutionRootPullRequestSlice,
   INITIAL_PR_DATA_STATE,
+  isWithinRefreshCooldown,
   MAX_CACHED_PR_CHECK_LOGS,
   MAX_CACHED_PR_REVIEW_THREADS,
   MAX_CACHED_PR_ROOTS,
   MAX_CACHED_PR_THREADS,
+  MAX_CONCURRENT_CHECK_LOG_FETCHES,
   type PullRequestCheckLogSlice,
   type PullRequestReviewThreadsSlice,
   type PullRequestStoreOptions,
   type PullRequestStoreState,
+  pruneGenMap,
   type SyncExecutionRootParams,
   type ThreadPullRequestLinksSlice,
 } from "./pullRequestStoreState";
@@ -71,6 +75,7 @@ interface PullRequestRuntimeContext {
     dialogSession: number;
     prepare: number;
     pushCancel: number;
+    request: number;
   };
   statusGenByRoot: Map<string, number>;
   linkedThreadsGenByRoot: Map<string, number>;
@@ -82,32 +87,7 @@ interface PullRequestRuntimeContext {
     Promise<PullRequestReviewThreadsResult | null>
   >;
   checkLogInFlightByKey: Map<string, Promise<PullRequestCheckLogResult | null>>;
-}
-
-// Returns whether an execution-root PR slice is still within its refresh/backoff cooldown window.
-function isWithinRefreshCooldown(
-  slice: ExecutionRootPullRequestSlice,
-  branchName: string,
-  nowMs: number,
-): boolean {
-  if (slice.branchName !== branchName || slice.lastFetchedAt === null) {
-    return false;
-  }
-  const cooldownMs = Math.max(PR_CACHE_TTL_MS, slice.status?.retryAfterMs ?? 0);
-  return nowMs - slice.lastFetchedAt < cooldownMs;
-}
-
-// Prunes generation-counter entries evicted from a bounded LRU cache map while protecting `activeKey`.
-function pruneGenMap(
-  genMap: Map<string, number>,
-  retained: Readonly<Record<string, unknown>>,
-  activeKey: string | null,
-): void {
-  for (const key of genMap.keys()) {
-    if (key !== activeKey && retained[key] === undefined) {
-      genMap.delete(key);
-    }
-  }
+  checkLogSemaphore: Semaphore;
 }
 
 // Updates one per-thread linked-PR slice inside the bounded 64-thread LRU map.
@@ -189,6 +169,17 @@ function executeSyncExecutionRoot(
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;
+    if (
+      params.rootKey &&
+      current.byRoot[params.rootKey]?.branchName !== params.branchName
+    ) {
+      ctx.statusGenByRoot.delete(params.rootKey);
+      ctx.linkedThreadsGenByRoot.delete(params.rootKey);
+      patchRootSlice(ctx, params.rootKey, () => ({
+        ...EMPTY_ROOT_SLICE,
+        branchName: params.branchName,
+      }));
+    }
 
     ctx.set({
       activeRootKey: params.rootKey,
@@ -209,6 +200,8 @@ function executeSyncExecutionRoot(
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;
+    ctx.statusGenByRoot.delete(params.rootKey);
+    ctx.linkedThreadsGenByRoot.delete(params.rootKey);
     patchRootSlice(ctx, params.rootKey, () => ({
       ...EMPTY_ROOT_SLICE,
       branchName: params.branchName,
@@ -275,7 +268,7 @@ async function executeRefreshBranchStatus(
     return existingSlice.status;
   }
 
-  const nextGen = (ctx.statusGenByRoot.get(rootKey) ?? 0) + 1;
+  const nextGen = ++ctx.gens.request;
   ctx.statusGenByRoot.set(rootKey, nextGen);
   const expectedRootGen = ctx.gens.activeRoot;
   patchRootSlice(ctx, rootKey, (prev) => ({
@@ -332,6 +325,13 @@ async function executeRefreshBranchStatus(
     return result;
   } catch (error) {
     if (ctx.statusGenByRoot.get(rootKey) !== nextGen) return null;
+    const latest = ctx.get();
+    if (
+      latest.activeRootKey === rootKey &&
+      latest.activeBranch !== branchName
+    ) {
+      return null;
+    }
     const parts = formatCommandFailureParts(error);
     patchRootSlice(ctx, rootKey, (prev) => ({
       ...prev,
@@ -357,11 +357,12 @@ async function executeLoadLinkedThreads(
   if (!pr) return [];
 
   const prKey = buildLinkedThreadsKey(pr);
-  const nextGen = (ctx.linkedThreadsGenByRoot.get(rootKey) ?? 0) + 1;
+  const nextGen = ++ctx.gens.request;
   ctx.linkedThreadsGenByRoot.set(rootKey, nextGen);
 
   patchRootSlice(ctx, rootKey, (prev) => ({
     ...prev,
+    linkedThreads: prev.linkedThreadsKey === prKey ? prev.linkedThreads : [],
     linkedThreadsKey: prKey,
     linkedThreadsLoading: true,
     linkedThreadsError: null,
@@ -407,7 +408,7 @@ async function executeLoadThreadPullRequests(
 ): Promise<ThreadPullRequestLink[]> {
   const trimmed = threadId.trim();
   if (!trimmed) return [];
-  const nextGen = (ctx.threadLinksGenByThread.get(trimmed) ?? 0) + 1;
+  const nextGen = ++ctx.gens.request;
   ctx.threadLinksGenByThread.set(trimmed, nextGen);
 
   if (!options?.silent) {
@@ -464,7 +465,12 @@ function patchReviewThreadsSlice(
       prKey,
       MAX_CACHED_PR_REVIEW_THREADS,
     );
-    pruneGenMap(ctx.reviewThreadsGenByPr, updated.record, prKey);
+    pruneGenMap(
+      ctx.reviewThreadsGenByPr,
+      updated.record,
+      prKey,
+      ctx.reviewThreadsInFlightByPr,
+    );
     return {
       reviewThreadsByPr: updated.record,
       reviewThreadsOrder: updated.order,
@@ -490,7 +496,12 @@ function patchCheckLogSlice(
       logKey,
       MAX_CACHED_PR_CHECK_LOGS,
     );
-    pruneGenMap(ctx.checkLogGenByKey, updated.record, logKey);
+    pruneGenMap(
+      ctx.checkLogGenByKey,
+      updated.record,
+      logKey,
+      ctx.checkLogInFlightByKey,
+    );
     return {
       checkLogsByKey: updated.record,
       checkLogsOrder: updated.order,
@@ -511,6 +522,10 @@ function executeInvalidatePullRequestFeedback(
   for (const key of ctx.checkLogGenByKey.keys()) {
     if (key.startsWith(checkPrefix)) {
       ctx.checkLogGenByKey.delete(key);
+    }
+  }
+  for (const key of ctx.checkLogInFlightByKey.keys()) {
+    if (key.startsWith(checkPrefix)) {
       ctx.checkLogInFlightByKey.delete(key);
     }
   }
@@ -558,7 +573,7 @@ async function executeLoadReviewThreads(
     return inFlight;
   }
 
-  const nextGen = (ctx.reviewThreadsGenByPr.get(prKey) ?? 0) + 1;
+  const nextGen = ++ctx.gens.request;
   ctx.reviewThreadsGenByPr.set(prKey, nextGen);
   patchReviewThreadsSlice(ctx, prKey, (prev) => ({
     ...prev,
@@ -566,7 +581,8 @@ async function executeLoadReviewThreads(
     error: null,
   }));
 
-  const request = (async (): Promise<PullRequestReviewThreadsResult | null> => {
+  let request: Promise<PullRequestReviewThreadsResult | null> | undefined;
+  request = (async (): Promise<PullRequestReviewThreadsResult | null> => {
     try {
       const result = await listPullRequestReviewThreads({
         host: pr.host,
@@ -596,7 +612,7 @@ async function executeLoadReviewThreads(
       }));
       return null;
     } finally {
-      if (ctx.reviewThreadsGenByPr.get(prKey) === nextGen) {
+      if (ctx.reviewThreadsInFlightByPr.get(prKey) === request) {
         ctx.reviewThreadsInFlightByPr.delete(prKey);
       }
     }
@@ -622,7 +638,7 @@ async function executeLoadCheckLog(
     return inFlight;
   }
 
-  const nextGen = (ctx.checkLogGenByKey.get(logKey) ?? 0) + 1;
+  const nextGen = ++ctx.gens.request;
   ctx.checkLogGenByKey.set(logKey, nextGen);
   patchCheckLogSlice(ctx, logKey, (prev) => ({
     ...prev,
@@ -630,8 +646,13 @@ async function executeLoadCheckLog(
     error: null,
   }));
 
-  const request = (async (): Promise<PullRequestCheckLogResult | null> => {
+  let request: Promise<PullRequestCheckLogResult | null> | undefined;
+  request = (async (): Promise<PullRequestCheckLogResult | null> => {
+    await ctx.checkLogSemaphore.acquire();
     try {
+      if (ctx.checkLogGenByKey.get(logKey) !== nextGen) {
+        return null;
+      }
       const result = await getPullRequestCheckLog({
         host: pr.host,
         repositoryKey: pr.repositoryKey,
@@ -663,7 +684,8 @@ async function executeLoadCheckLog(
       }));
       return null;
     } finally {
-      if (ctx.checkLogGenByKey.get(logKey) === nextGen) {
+      ctx.checkLogSemaphore.release();
+      if (ctx.checkLogInFlightByKey.get(logKey) === request) {
         ctx.checkLogInFlightByKey.delete(logKey);
       }
     }
@@ -676,7 +698,13 @@ async function executeLoadCheckLog(
 export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
   const clock = options.now ?? (() => Date.now());
 
-  const gens = { activeRoot: 0, dialogSession: 0, prepare: 0, pushCancel: 0 };
+  const gens = {
+    activeRoot: 0,
+    dialogSession: 0,
+    prepare: 0,
+    pushCancel: 0,
+    request: 0,
+  };
   const statusGenByRoot = new Map<string, number>();
   const linkedThreadsGenByRoot = new Map<string, number>();
   const threadLinksGenByThread = new Map<string, number>();
@@ -690,6 +718,7 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
     string,
     Promise<PullRequestCheckLogResult | null>
   >();
+  const checkLogSemaphore = new Semaphore(MAX_CONCURRENT_CHECK_LOG_FETCHES);
 
   return createStore<PullRequestStoreState>((set, get) => {
     const ctx: PullRequestRuntimeContext = {
@@ -704,6 +733,7 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
       checkLogGenByKey,
       reviewThreadsInFlightByPr,
       checkLogInFlightByKey,
+      checkLogSemaphore,
     };
 
     const dialogActions = createPullRequestDialogActions({
@@ -718,6 +748,7 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
     return {
       ...INITIAL_PR_DATA_STATE,
       ...dialogActions,
+      ...createPullRequestDispatchActions(set, get),
 
       syncExecutionRoot: (params) => executeSyncExecutionRoot(ctx, params),
       refreshBranchStatus: (options) =>

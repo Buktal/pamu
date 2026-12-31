@@ -95,6 +95,11 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
 
+    /// Returns whether this adapter persists an instance-level disk catalog cache across workspaces.
+    fn persists_instance_catalog_cache(&self) -> bool {
+        false
+    }
+
     /// Lists external native sessions discoverable for this provider instance under optional workspace filtering.
     fn list_native_sessions(
         &self,

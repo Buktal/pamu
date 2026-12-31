@@ -6,10 +6,12 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  buildFileSidePaneTabId,
   clampSidebarWidth,
   DEFAULT_SIDE_PANE_SIZE,
   DEFAULT_SIDEBAR_WIDTH,
   evaluateNarrowViewportCollapse,
+  MAX_OPEN_FILE_TABS,
   MIN_SIDEBAR_WIDTH,
   resolveMaxSidebarWidth,
   resolvePlatformShellChrome,
@@ -173,5 +175,86 @@ describe("layoutStore shell geometry and responsive collapse", () => {
     expect(state.sidebarOpen).toBe(true);
     expect(state.sidePaneOpen).toBe(true);
     expect(state.sidebarWidth).toBe(340);
+  });
+
+  test("round8: protects dirty file tabs from LRU eviction and refuses 17th open/reopen when all slots are dirty", () => {
+    const store = useLayoutStore.getState();
+    useLayoutStore.setState({
+      fileTabs: [],
+      sidePaneTabOrder: [],
+      recentClosedTabs: [],
+      protectedFileTabIds: {},
+    });
+    const ids: string[] = [];
+    for (let i = 0; i < MAX_OPEN_FILE_TABS; i += 1) {
+      const opened = store.openFileTab({
+        rootKey: "ws-r8",
+        workspaceId: "ws-1",
+        worktreePath: null,
+        relativePath: `f${i}.ts`,
+      });
+      expect(opened).toBe(buildFileSidePaneTabId("ws-r8", `f${i}.ts`));
+      if (opened) ids.push(opened);
+    }
+    // Protecting the oldest tab forces LRU eviction to skip it and evict the oldest clean tab instead.
+    useLayoutStore.getState().setProtectedFileTabIds([ids[0] ?? ""]);
+    const nextOpened = useLayoutStore.getState().openFileTab({
+      rootKey: "ws-r8",
+      workspaceId: "ws-1",
+      worktreePath: null,
+      relativePath: "extra.ts",
+    });
+    expect(nextOpened).toBe(buildFileSidePaneTabId("ws-r8", "extra.ts"));
+    const afterSkip = useLayoutStore.getState().fileTabs.map((t) => t.tabId);
+    expect(afterSkip).toContain(ids[0]);
+    expect(afterSkip).not.toContain(ids[1]);
+
+    // Protecting all 16 open tabs refuses opening a 17th tab and refuses reopening without losing recentClosedTabs.
+    const allOpen = useLayoutStore.getState().fileTabs.map((t) => t.tabId);
+    useLayoutStore.getState().setProtectedFileTabIds(allOpen);
+    useLayoutStore.setState({
+      recentClosedTabs: [
+        {
+          closedId: "closed-r8",
+          tabId: ids[1] ?? "file:ws-r8:f1.ts",
+          kind: "file",
+          title: "f1.ts",
+          closedAt: 1,
+          payload: {
+            kind: "file",
+            input: {
+              rootKey: "ws-r8",
+              workspaceId: "ws-1",
+              worktreePath: null,
+              relativePath: "f1.ts",
+            },
+          },
+        },
+      ],
+    });
+    expect(
+      useLayoutStore.getState().openFileTab({
+        rootKey: "ws-r8",
+        workspaceId: "ws-1",
+        worktreePath: null,
+        relativePath: "blocked.ts",
+      }),
+    ).toBeNull();
+    expect(useLayoutStore.getState().reopenClosedSidePaneTab("closed-r8")).toBe(
+      "limit_reached",
+    );
+    expect(useLayoutStore.getState().fileTabs).toHaveLength(MAX_OPEN_FILE_TABS);
+    expect(
+      useLayoutStore
+        .getState()
+        .recentClosedTabs.some((item) => item.closedId === "closed-r8"),
+    ).toBe(true);
+
+    useLayoutStore.setState({
+      fileTabs: [],
+      sidePaneTabOrder: [],
+      recentClosedTabs: [],
+      protectedFileTabIds: {},
+    });
   });
 });

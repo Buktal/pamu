@@ -1096,6 +1096,67 @@ describe("ClaudeBridgeSession", () => {
     }
   });
 
+  test("does not stall turn completion when a local_bash task transitions to background via task_updated", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-bash-promoted",
+        input: makeTurnInput({ prompt: "run dev server" }),
+      });
+      handles[0]?.push({
+        type: "system",
+        subtype: "task_started",
+        task_id: "bash-promoted-1",
+        tool_use_id: "toolu-bash-p1",
+        task_type: "local_bash",
+        is_backgrounded: false,
+        description: "Dev server",
+        uuid: "u-bp1",
+        session_id: "sess-bash-p",
+      } as never);
+      handles[0]?.push({
+        type: "system",
+        subtype: "task_updated",
+        task_id: "bash-promoted-1",
+        patch: { is_backgrounded: true },
+        uuid: "u-bp2",
+        session_id: "sess-bash-p",
+      } as never);
+      handles[0]?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Server promoted to background.",
+        duration_ms: 120,
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "turnFinished" && ev.turnId === "t-bash-promoted",
+          ),
+        "turn finish after local_bash background promotion",
+      );
+      const finished = events.find(
+        (ev) => ev.type === "turnFinished" && ev.turnId === "t-bash-promoted",
+      );
+      expect(finished?.type === "turnFinished" && finished.status).toBe(
+        "completed",
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
   test("settles deferred background result as completed on normal stream EOF", async () => {
     const events: BridgeEvent[] = [];
     const { handles, queryFn } = createFakeQueryFactory();
@@ -1344,6 +1405,411 @@ describe("ClaudeBridgeSession", () => {
       );
     } finally {
       await session.close();
+    }
+  });
+
+  test("ignores non-subagent isAsync tool results so turns settle immediately", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-non-subagent-async",
+        input: makeTurnInput({ prompt: "run async bash" }),
+      });
+      const handle = handles[0];
+      handle?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-non-subagent",
+      } as never);
+      handle?.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        session_id: "sess-non-subagent",
+        uuid: "u-ns-1",
+        message: {
+          id: "msg-ns-1",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu-bash-async",
+              name: "Bash",
+              input: { command: "npm run dev" },
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "user",
+        parent_tool_use_id: null,
+        session_id: "sess-non-subagent",
+        tool_use_result: { isAsync: true, agentId: "bg-bash-1" },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-bash-async",
+              content: "Started in background",
+              is_error: false,
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Dev server started.",
+        duration_ms: 80,
+        usage: {},
+        modelUsage: {},
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "turnFinished" &&
+              ev.turnId === "t-non-subagent-async",
+          ),
+        "non-subagent async turn completion",
+      );
+      expect(events.some((ev) => ev.type === "subagentLifecycle")).toBe(false);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("unblocks session_state_changed idle settlement after terminal task_updated and empty background_tasks_changed", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-defer-updated",
+        input: makeTurnInput({ prompt: "spawn local agent" }),
+      });
+      const h1 = handles[0];
+      h1?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-du",
+      } as never);
+      h1?.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        session_id: "sess-du",
+        uuid: "u-du-1",
+        message: {
+          id: "msg-du-1",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu-du-1",
+              name: "Agent",
+              input: { description: "Audit", prompt: "Audit" },
+            },
+          ],
+        },
+      } as never);
+      h1?.push({
+        type: "user",
+        parent_tool_use_id: null,
+        session_id: "sess-du",
+        tool_use_result: {
+          status: "async_launched",
+          agentId: "local-du-1",
+          description: "Audit",
+        },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-du-1",
+              content: "Launched",
+              is_error: false,
+            },
+          ],
+        },
+      } as never);
+      h1?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Waiting on audit.",
+        duration_ms: 100,
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "textDelta" && ev.text === "Waiting on audit.",
+          ),
+        "deferred waiting text",
+      );
+      expect(events.some((ev) => ev.type === "turnFinished")).toBe(false);
+
+      h1?.push({
+        type: "system",
+        subtype: "task_updated",
+        task_id: "local-du-1",
+        patch: { status: "completed" },
+        uuid: "u-du-done",
+        session_id: "sess-du",
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "subagentLifecycle" &&
+              ev.update.nativeSubagentId === "local-du-1" &&
+              ev.update.status === "completed",
+          ),
+        "completed subagent lifecycle on task_updated",
+      );
+      // Turn stays open until follow-up result or explicit session idle.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(events.some((ev) => ev.type === "turnFinished")).toBe(false);
+
+      h1?.push({
+        type: "system",
+        subtype: "session_state_changed",
+        state: "idle",
+        uuid: "u-du-idle",
+        session_id: "sess-du",
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "turnFinished" && ev.turnId === "t-defer-updated",
+          ),
+        "settlement on idle after task_updated",
+      );
+
+      // Second turn verifies empty background_tasks_changed unblocks idle settlement for local agents.
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-defer-empty",
+        input: makeTurnInput({ prompt: "spawn second agent" }),
+      });
+      h1?.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        session_id: "sess-du",
+        uuid: "u-de-1",
+        message: {
+          id: "msg-de-1",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu-de-1",
+              name: "Agent",
+              input: { description: "Scan", prompt: "Scan" },
+            },
+          ],
+        },
+      } as never);
+      h1?.push({
+        type: "user",
+        parent_tool_use_id: null,
+        session_id: "sess-du",
+        tool_use_result: {
+          status: "async_launched",
+          agentId: "local-de-1",
+          description: "Scan",
+        },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-de-1",
+              content: "Launched",
+              is_error: false,
+            },
+          ],
+        },
+      } as never);
+      h1?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Waiting on scan.",
+        duration_ms: 100,
+        usage: {},
+        modelUsage: {},
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "textDelta" && ev.text === "Waiting on scan.",
+          ),
+        "second deferred waiting text",
+      );
+      expect(
+        events.some(
+          (ev) => ev.type === "turnFinished" && ev.turnId === "t-defer-empty",
+        ),
+      ).toBe(false);
+
+      h1?.push({
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [],
+        uuid: "u-de-empty",
+        session_id: "sess-du",
+      } as never);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(
+        events.some(
+          (ev) => ev.type === "turnFinished" && ev.turnId === "t-defer-empty",
+        ),
+      ).toBe(false);
+
+      h1?.push({
+        type: "system",
+        subtype: "session_state_changed",
+        state: "idle",
+        uuid: "u-de-idle",
+        session_id: "sess-du",
+      } as never);
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-defer-empty",
+          ),
+        "settlement on idle after background_tasks_changed",
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("defers turn completion when Workflow tool reports async_launched or remote_launched", async () => {
+    for (const status of ["async_launched", "remote_launched"] as const) {
+      const events: BridgeEvent[] = [];
+      const { handles, queryFn } = createFakeQueryFactory();
+      const session = new ClaudeBridgeSession({
+        executable: "/usr/local/bin/claude",
+        emit: (ev) => events.push(ev),
+        queryFn,
+      });
+      try {
+        await session.handleCommand({
+          type: "start",
+          turnId: `t-wf-${status}`,
+          input: makeTurnInput({ prompt: "run workflow" }),
+        });
+        const handle = handles[0];
+        handle?.push({
+          type: "assistant",
+          parent_tool_use_id: null,
+          session_id: `sess-wf-${status}`,
+          uuid: `u-a-${status}`,
+          message: {
+            id: `msg-${status}`,
+            content: [
+              {
+                type: "tool_use",
+                id: `toolu-wf-${status}`,
+                name: "Workflow",
+                input: { script: "workflow" },
+              },
+            ],
+          },
+        } as never);
+        handle?.push({
+          type: "user",
+          parent_tool_use_id: null,
+          session_id: `sess-wf-${status}`,
+          tool_use_result: {
+            status,
+            isAsync: true,
+            agentId: `wf-${status}`,
+            description: "Run workflow",
+          },
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: `toolu-wf-${status}`,
+                content: "Launched workflow.",
+                is_error: false,
+              },
+            ],
+          },
+        } as never);
+        handle?.push({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "Workflow started.",
+          duration_ms: 100,
+          usage: {},
+          modelUsage: {},
+        } as never);
+        await waitFor(
+          () =>
+            events.some(
+              (ev) =>
+                ev.type === "textDelta" && ev.text === "Workflow started.",
+            ),
+          `workflow initial text ${status}`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(
+          events.some(
+            (ev) =>
+              ev.type === "turnFinished" && ev.turnId === `t-wf-${status}`,
+          ),
+        ).toBe(false);
+
+        handle?.push({
+          type: "system",
+          subtype: "task_notification",
+          task_id: `wf-${status}`,
+          tool_use_id: `toolu-wf-${status}`,
+          status: "completed",
+          summary: "Workflow done",
+          uuid: `u-tn-${status}`,
+          session_id: `sess-wf-${status}`,
+        } as never);
+        handle?.push({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "Workflow summary.",
+          duration_ms: 200,
+          usage: {},
+          modelUsage: {},
+        } as never);
+        await waitFor(
+          () =>
+            events.some(
+              (ev) =>
+                ev.type === "turnFinished" && ev.turnId === `t-wf-${status}`,
+            ),
+          `workflow completion ${status}`,
+        );
+      } finally {
+        await session.close();
+      }
     }
   });
 });

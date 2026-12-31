@@ -178,66 +178,47 @@ describe("createDiagnosticBundleController", () => {
 });
 
 describe("DiagnosticBundleDialogBody bilingual rendering", () => {
-  test("renders pre-export included items, excluded items, redaction note, and cancelled/error feedback in zh-CN and en-US", async () => {
+  test("renders concise pre-export included/excluded summary and cancelled/error feedback in zh-CN and en-US", async () => {
     const zhIdleHtml = await renderBody(
       { exportPhase: { kind: "idle" } },
       "zh-CN",
     );
     for (const label of [
-      "包含内容",
-      "近期运行日志",
-      "运行环境摘要",
-      "应用与智能体配置",
-      "MCP 状态与归档清单",
+      "diagnostic-bundle-scope-summary",
+      "包含",
+      "近期运行日志、环境摘要、应用与 MCP 配置",
       "不包含",
-      "已保存凭据",
-      "对话记录",
-      "工作区源码",
-      "终端输出",
+      "已保存凭据、对话记录、工作区源码与终端输出",
     ]) {
       expect(zhIdleHtml).toContain(label);
     }
-    expect(zhIdleHtml).toContain(
-      '<code class="font-mono text-foreground">~</code>',
-    );
-    expect(zhIdleHtml).toContain(
-      '<code class="font-mono text-foreground">&lt;workspace-N&gt;</code>',
-    );
+    expect(zhIdleHtml).not.toContain("bg-surface-recessed");
     expect(zhIdleHtml).not.toContain("secrets.enc");
     expect(zhIdleHtml).not.toContain("agent.sqlite3*");
-    expect(zhIdleHtml).not.toContain("本地对话数据库");
     expect(zhIdleHtml).not.toMatch(/(?<![:\w-])text-subtle-foreground/);
-    expect(zhIdleHtml).not.toContain("10.0 MiB");
-    expect(zhIdleHtml).not.toContain("10 MB");
-    expect(zhIdleHtml).toContain("10 MiB");
 
     const enIdleHtml = await renderBody(
       { exportPhase: { kind: "idle" } },
       "en-US",
     );
     for (const label of [
-      "Included",
-      "Recent runtime logs",
-      "Environment summary",
-      "App &amp; agent config",
-      "MCP status &amp; manifest",
-      "Excluded",
-      "Saved credentials",
-      "Chat history",
-      "Workspace source",
-      "Terminal output",
+      "diagnostic-bundle-scope-summary",
+      "Includes",
+      "Recent logs, environment summary, app &amp; MCP config",
+      "Excludes",
+      "Saved credentials, chats, workspace source, and terminal output",
     ]) {
       expect(enIdleHtml).toContain(label);
     }
+    expect(enIdleHtml).not.toContain("bg-surface-recessed");
     expect(enIdleHtml).not.toMatch(/(?<![:\w-])text-subtle-foreground/);
-    expect(enIdleHtml).toContain("10 MiB");
 
     const enCancelledHtml = await renderBody(
       { exportPhase: { kind: "cancelled" } },
       "en-US",
     );
     expect(enCancelledHtml).not.toContain("diagnostic-bundle-export-cancelled");
-    expect(enCancelledHtml).toContain("Recent runtime logs");
+    expect(enCancelledHtml).toContain("Recent logs");
 
     const enErrorHtml = await renderBody(
       { exportPhase: { kind: "error", message: "Permission denied" } },
@@ -265,7 +246,9 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       false,
       "zh-CN",
     );
-    expect(zhSavedHtml).toContain("诊断包已保存并在文件管理器中定位。");
+    expect(zhSavedHtml).toContain("诊断包已保存");
+    expect(zhSavedHtml).not.toContain("纯本地处理，不上传数据");
+    expect(zhSavedHtml).not.toContain("诊断包已保存并在文件管理器中定位。");
     expect(zhSavedHtml).toContain("diagnostic-bundle-export-saved");
     expect(zhSavedHtml).toContain("diagnostic-bundle-saved-path");
     expect(zhSavedHtml).toContain("diagnostic-bundle-copy-path-button");
@@ -298,7 +281,9 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       false,
       "en-US",
     );
-    expect(enSavedHtml).toContain(
+    expect(enSavedHtml).toContain("Diagnostic bundle saved");
+    expect(enSavedHtml).not.toContain("Processed locally, never uploaded");
+    expect(enSavedHtml).not.toContain(
       "Bundle saved and revealed in your file manager.",
     );
     expect(enSavedHtml).toContain("diagnostic-bundle-copy-path-button");
@@ -319,8 +304,7 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     );
     for (const text of [
       "导出诊断包",
-      "排查异常时，导出脱敏日志与配置，便于定位问题。",
-      "纯本地处理，不上传数据",
+      "生成本地脱敏压缩包（≤ 10 MiB），自动隐藏密钥与路径，不会上传数据。",
       "关闭",
     ]) {
       expect(zhIdle).toContain(text);
@@ -342,8 +326,7 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     );
     for (const text of [
       "Export diagnostic bundle",
-      "Export redacted logs and config locally to troubleshoot an issue.",
-      "Processed locally, never uploaded",
+      "Creates a local redacted .zip (≤ 10 MiB). Secrets and paths are masked; nothing is uploaded.",
       "Close",
       "Export bundle",
     ]) {

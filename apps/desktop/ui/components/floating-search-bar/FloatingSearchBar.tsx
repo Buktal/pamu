@@ -16,8 +16,11 @@ import {
 import { Button } from "@/components/Button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
-import { isImeComposing } from "@/lib/shortcuts";
+import {
+  createImeCompositionGuard,
+  isSubmitEnterBlocked,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
 
 export interface FloatingSearchBarProps {
   query: string;
@@ -84,9 +87,8 @@ export function FloatingSearchBar({
 
   // Handles Enter/Shift+Enter stepping and Escape dismissal while yielding cleanly to CJK IME composition.
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
+    if (shouldSuppressImeKeyEvent(event, imeGuardRef.current)) return;
     if (event.key === "Escape") {
-      if (imeGuardRef.current.isComposingOrRecentlyEnded()) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -138,14 +140,17 @@ export function FloatingSearchBar({
           aria-label={ariaLabel}
           aria-invalid={inputInvalid}
           className={cn(
-            "h-7 border-0 bg-transparent text-sm text-foreground shadow-none placeholder:text-subtle-foreground focus-visible:ring-0 dark:bg-transparent",
+            "h-7 border-0 bg-transparent text-base text-foreground shadow-none placeholder:text-placeholder-foreground focus-visible:ring-0",
             inputClassName,
           )}
         />
 
         {children}
 
-        <Separator orientation="vertical" className="h-4 bg-border-subtle" />
+        <Separator
+          orientation="vertical"
+          className="h-4 self-center bg-border-subtle"
+        />
 
         <Button
           type="button"

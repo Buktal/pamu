@@ -93,7 +93,9 @@ export function MarketplaceManageView({
     >
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
         <SettingsPageHeader
-          title={t("marketplace.manageTitle")}
+          title={
+            viewSwitcher ? t("marketplace.title") : t("marketplace.manageTitle")
+          }
           actions={
             <>
               <Button

@@ -398,7 +398,8 @@ describe("Data and storage", () => {
       expect(usageImpactHtml).toContain(
         'data-testid="reset-usage-impact-summary"',
       );
-      expect(usageImpactHtml).toContain("bg-surface-recessed");
+      expect(usageImpactHtml).toContain("border-y border-border-subtle");
+      expect(usageImpactHtml).not.toContain("bg-surface-recessed");
       expect(usageImpactHtml).toContain(
         i18n.t("dataStorage.resetUsageImpactRemoved"),
       );

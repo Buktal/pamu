@@ -4,6 +4,15 @@
 
 use crate::ToolKind;
 
+/// Common JSON field names carrying a shell command payload across providers and MCP tools.
+pub const APPROVAL_COMMAND_JSON_KEYS: &[&str] = &[
+    "command",
+    "CommandLine",
+    "command_line",
+    "commandLine",
+    "cmd",
+];
+
 /// Classifies a single native tool name or protocol kind string into a stable `ToolKind`.
 pub fn classify_tool_kind(name_or_kind: &str) -> ToolKind {
     let trimmed = name_or_kind.trim();

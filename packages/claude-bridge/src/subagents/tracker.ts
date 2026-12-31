@@ -15,24 +15,34 @@ import type {
   SDKUserMessage,
   SDKUserMessageReplay,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { SubagentOrigin, SubagentStatus } from "@pamu/contracts";
+import type { SubagentOrigin } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
 import type { BridgeEvent } from "@/state";
-import { ClaudeMessageBlockDeduper } from "@/turn/blockDeduper";
 import type { Turn } from "@/turn/turns";
 import { asRecord, compactTitle } from "@/util";
 import {
   MAX_SUBAGENT_ALIASES,
-  MAX_SUBAGENT_HYDRATED_KEYS,
   MAX_SUBAGENT_INTERACTION_ORIGINS,
   MAX_SUBAGENT_PENDING_HYDRATIONS,
-  MAX_SUBAGENT_PER_AGENT_BLOCKS,
   MAX_SUBAGENT_TOOL_HINTS,
   MAX_TRACKED_SUBAGENTS,
 } from "./bounds";
-import { hydrateClaudeSubagentHistory } from "./history";
-import { buildPromptPreview, emitSubagentItemDelta } from "./protocol";
+import { runTrackedSubagentHydration } from "./history";
 import {
+  backfillTerminalSubagentFields,
+  buildPromptPreview,
+  emitSubagentFinalSummaryFallback,
+  emitSubagentLifecycle,
+  extractIgnoredTaskId,
+  isBackgroundSubagentTask,
+  isClaudeSubagentToolName,
+  isTaskSystemSubtype,
+  isTerminalSubagentStatus,
+  reconcileBackgroundTasksSnapshot,
+  resolveTaskNotificationOutcome,
+} from "./protocol";
+import {
+  createTrackedSubagentEntry,
   projectNestedAssistantMessage,
   projectNestedStreamEvent,
   projectNestedToolProgress,
@@ -56,39 +66,6 @@ interface AgentToolHint {
   runInBackground: boolean;
 }
 
-const BACKGROUND_SUBAGENT_TASK_TYPES = new Set([
-  "local_agent",
-  "remote_agent",
-  "in_process_teammate",
-  "local_workflow",
-]);
-
-// Returns true when a task type/metadata pair represents a subagent rather than a shell or monitor.
-function isBackgroundSubagentTask(
-  taskType: string | undefined,
-  subagentType: string | undefined,
-  hasAgentToolHint = false,
-): boolean {
-  const normalized = taskType?.trim();
-  if (normalized) return BACKGROUND_SUBAGENT_TASK_TYPES.has(normalized);
-  return Boolean(subagentType?.trim()) || hasAgentToolHint;
-}
-
-// Returns true when a subagent has reached a terminal lifecycle status.
-function isTerminalSubagentStatus(status: SubagentStatus): boolean {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted"
-  );
-}
-
-// Returns true when a top-level Claude tool invocation spawns or resumes a native subagent.
-export function isClaudeSubagentToolName(toolName: string): boolean {
-  return toolName === "Agent" || toolName === "Task";
-}
-
 const LIVE_HYDRATION_THROTTLE_MS = 2_000;
 
 /** Host dependencies injected into a `ClaudeSubagentTracker` instance. */
@@ -105,6 +82,25 @@ export interface SubagentTrackerHost {
 export class ClaudeSubagentTracker {
   private readonly subagents = new LRUCache<string, TrackedSubagent>({
     max: MAX_TRACKED_SUBAGENTS,
+    dispose: (value, _key, reason) => {
+      if (reason !== "evict") return;
+      this.liveBackgroundTasks.delete(value.nativeSubagentId);
+      if (value.taskId) {
+        this.liveBackgroundTasks.delete(value.taskId);
+        if (
+          this.aliasToCanonical.get(value.taskId) === value.nativeSubagentId
+        ) {
+          this.aliasToCanonical.delete(value.taskId);
+        }
+      }
+      if (
+        value.parentToolCallId &&
+        this.aliasToCanonical.get(value.parentToolCallId) ===
+          value.nativeSubagentId
+      ) {
+        this.aliasToCanonical.delete(value.parentToolCallId);
+      }
+    },
   });
   private readonly aliasToCanonical = new LRUCache<string, string>({
     max: MAX_SUBAGENT_ALIASES,
@@ -118,7 +114,7 @@ export class ClaudeSubagentTracker {
   private readonly liveBackgroundTasks = new LRUCache<string, true>({
     max: MAX_TRACKED_SUBAGENTS,
   });
-  private readonly seenBackgroundTasks = new LRUCache<string, true>({
+  private readonly ignoredNonSubagentTasks = new LRUCache<string, true>({
     max: MAX_TRACKED_SUBAGENTS,
   });
   private readonly pendingHydrations = new Set<Promise<void>>();
@@ -179,7 +175,7 @@ export class ClaudeSubagentTracker {
     this.toolHints.clear();
     this.activeInteractionOrigins.clear();
     this.liveBackgroundTasks.clear();
-    this.seenBackgroundTasks.clear();
+    this.ignoredNonSubagentTasks.clear();
     this.pendingHydrations.clear();
   }
 
@@ -233,26 +229,33 @@ export class ClaudeSubagentTracker {
     }
   }
 
-  // Marks an `Agent`/`Task` invocation as running in the background after an `async_launched` tool_result.
+  // Marks an `Agent`/`Task` invocation as running in the background after an `async_launched`/`remote_launched` tool_result.
   markAgentBackgrounded(
     turn: Turn,
     callId: string,
     agentId?: string,
     description?: string,
+    isRemote = false,
   ) {
     const trimmedAgentId = agentId?.trim() || "";
     const entry = this.ensureSubagent(turn, trimmedAgentId || callId, callId);
     if (trimmedAgentId) {
       entry.taskId = trimmedAgentId;
-      this.aliasToCanonical.set(trimmedAgentId, entry.nativeSubagentId);
+      this.setAlias(trimmedAgentId, entry.nativeSubagentId);
     }
     if (description?.trim()) {
       entry.taskTitle ??= compactTitle(description);
     }
     if (isTerminalSubagentStatus(entry.status)) return;
     entry.isBackground = true;
-    entry.status = "running";
+    if (entry.status === "pending" || entry.status === "idle") {
+      entry.status = "running";
+    }
     entry.canCancel = true;
+    if (isRemote || entry.taskType === "remote_agent") {
+      entry.isRemote = true;
+      entry.taskType ??= "remote_agent";
+    }
     if (entry.taskId) {
       this.liveBackgroundTasks.set(entry.taskId, true);
     }
@@ -267,60 +270,109 @@ export class ClaudeSubagentTracker {
     summaryText: string,
   ) {
     const entry = this.resolveByAnyId(callId);
-    if (!entry) return;
-    if (isTerminalSubagentStatus(entry.status)) {
-      return;
-    }
+    if (!entry || isTerminalSubagentStatus(entry.status)) return;
     // Background subagents return an immediate launch acknowledgement on their parent tool_result.
-    if (!isError && entry.isBackground) {
-      return;
-    }
+    if (!isError && entry.isBackground) return;
     const rawSummary = summaryText.trim();
     const compact = rawSummary ? compactTitle(rawSummary) : null;
-    entry.status = isError ? "failed" : "completed";
-    entry.isBackground = false;
-    entry.canCancel = false;
+    this.settleSubagent(turn, entry, isError ? "failed" : "completed", {
+      error: isError ? rawSummary || "子 Agent 执行失败" : null,
+      finalResultText: rawSummary && !isError ? rawSummary : null,
+      currentStepSummary: compact,
+    });
+  }
+
+  // Transitions one subagent to a terminal state, clears live-background tracking, and triggers final hydration.
+  private settleSubagent(
+    turn: Turn,
+    entry: TrackedSubagent,
+    status: "completed" | "failed" | "cancelled" | "interrupted",
+    opts: {
+      error: string | null;
+      finalResultText?: string | null;
+      currentStepSummary?: string | null;
+    },
+  ): void {
     if (entry.taskId) this.liveBackgroundTasks.delete(entry.taskId);
     this.liveBackgroundTasks.delete(entry.nativeSubagentId);
-    if (rawSummary && !isError) {
-      entry.finalResultText = rawSummary;
+    entry.isBackground = false;
+    entry.canCancel = false;
+    entry.isRemote = false;
+    if (isTerminalSubagentStatus(entry.status)) return;
+    entry.status = status;
+    entry.error = opts.error;
+    if (opts.finalResultText) {
+      entry.finalResultText = entry.finalResultText ?? opts.finalResultText;
     }
-    if (compact) entry.currentStepSummary = compact;
-    if (isError) entry.error = rawSummary || "子 Agent 执行失败";
+    if (opts.currentStepSummary) {
+      entry.currentStepSummary = opts.currentStepSummary;
+    }
     this.emitLifecycle(turn, entry);
-    this.scheduleHydration(turn, entry, true);
+    if (entry.taskType === null || this.isTrackableSubagent(entry)) {
+      this.scheduleHydration(turn, entry, true);
+    }
+  }
+
+  // Returns whether `entry` represents a trackable subagent (excluding shell/ambient tasks like `local_bash`).
+  private isTrackableSubagent(entry: TrackedSubagent): boolean {
+    return isBackgroundSubagentTask(
+      entry.taskType ?? undefined,
+      entry.role ?? undefined,
+      entry.parentToolCallId !== null &&
+        this.toolHints.has(entry.parentToolCallId),
+    );
+  }
+
+  // Returns true for non-subagent tasks (such as `local_bash`) that must not consume subagent LRU slots or emit lifecycle events.
+  private isIgnoredNonSubagentTask(
+    taskId: string,
+    toolUseId: string | null,
+    taskType?: string | null,
+    subagentType?: string | null,
+  ): boolean {
+    if (taskId && this.ignoredNonSubagentTasks.has(taskId)) return true;
+    const existing =
+      (toolUseId ? this.resolveByAnyId(toolUseId) : undefined) ??
+      (taskId ? this.resolveByAnyId(taskId) : undefined);
+    if (existing) return false;
+    if (toolUseId && this.toolHints.has(toolUseId)) return false;
+    const trimmedType = taskType?.trim();
+    if (
+      trimmedType &&
+      !isBackgroundSubagentTask(trimmedType, subagentType ?? undefined, false)
+    ) {
+      if (taskId) this.ignoredNonSubagentTasks.set(taskId, true);
+      return true;
+    }
+    return false;
   }
 
   // Consumes Claude SDK task lifecycle and background-task system frames.
-  consumeTaskSystemMessage(turn: Turn, message: unknown): boolean {
+  consumeTaskSystemMessage(
+    turn: Turn,
+    message: unknown,
+    hasDeferredResult = false,
+  ): boolean {
     const rec = asRecord(message);
-    if (rec?.type !== "system") return false;
-    const subtype = rec.subtype;
-    if (
-      subtype !== "task_started" &&
-      subtype !== "task_progress" &&
-      subtype !== "task_updated" &&
-      subtype !== "task_notification" &&
-      subtype !== "background_tasks_changed"
-    ) {
+    if (rec?.type !== "system" || !isTaskSystemSubtype(rec.subtype)) {
       return false;
     }
     const typed = message as ClaudeTaskSystemMessage;
-    if (
-      ("ambient" in typed && typed.ambient === true) ||
-      ("skip_transcript" in typed && typed.skip_transcript === true)
-    ) {
+    const ignoredTaskId = extractIgnoredTaskId(typed);
+    if (ignoredTaskId !== null) {
+      if (ignoredTaskId && !this.resolveByAnyId(ignoredTaskId)) {
+        this.ignoredNonSubagentTasks.set(ignoredTaskId, true);
+      }
       return true;
     }
     if (typed.subtype === "background_tasks_changed") {
-      this.onBackgroundTasksChanged(typed);
+      this.onBackgroundTasksChanged(typed, hasDeferredResult);
       return true;
     }
     if (typed.subtype === "task_updated") {
-      this.onTaskUpdated(typed);
+      this.onTaskUpdated(turn, typed);
       return true;
     }
-    this.host.markStarted(turn);
     if (typed.subtype === "task_started") {
       this.onTaskStarted(turn, typed);
     } else if (typed.subtype === "task_progress") {
@@ -401,6 +453,17 @@ export class ClaudeSubagentTracker {
     const toolUseId = msg.tool_use_id?.trim() || null;
     const taskId = msg.task_id.trim();
     if (!taskId) return;
+    if (
+      this.isIgnoredNonSubagentTask(
+        taskId,
+        toolUseId,
+        msg.task_type,
+        msg.subagent_type,
+      )
+    ) {
+      return;
+    }
+    this.host.markStarted(turn);
     const hint = toolUseId ? this.toolHints.get(toolUseId) : undefined;
 
     // Reuse an entry already created under `tool_use_id` if nested events arrived ahead of `task_started`.
@@ -426,16 +489,17 @@ export class ClaudeSubagentTracker {
         ),
     );
     if (!entry) {
-      entry = this.createEntry(
+      entry = createTrackedSubagentEntry({
+        nativeSubagentId: taskId,
         taskId,
-        taskId,
-        toolUseId,
+        parentToolCallId: toolUseId,
         name,
         role,
         taskTitle,
         promptPreview,
         isBackground,
-      );
+        taskType: msg.task_type?.trim() || null,
+      });
       this.subagents.set(entry.nativeSubagentId, entry);
     } else {
       entry.taskId = taskId;
@@ -444,30 +508,44 @@ export class ClaudeSubagentTracker {
       entry.role ??= role;
       entry.taskTitle = taskTitle ?? entry.taskTitle;
       entry.promptPreview = promptPreview ?? entry.promptPreview;
-      entry.status = "running";
+      entry.taskType ??= msg.task_type?.trim() || null;
+      this.setAlias(taskId, entry.nativeSubagentId);
+      this.setAlias(toolUseId, entry.nativeSubagentId);
+      if (isTerminalSubagentStatus(entry.status)) return;
+      if (entry.status === "pending" || entry.status === "idle") {
+        entry.status = "running";
+        entry.error = null;
+      }
       entry.isBackground ||= isBackground;
       entry.canCancel = true;
-      entry.error = null;
     }
     if (entry.isBackground) {
       this.liveBackgroundTasks.set(taskId, true);
+      if (msg.task_type === "remote_agent") {
+        entry.isRemote = true;
+      }
     }
-    this.aliasToCanonical.set(taskId, entry.nativeSubagentId);
-    if (toolUseId) {
-      this.aliasToCanonical.set(toolUseId, entry.nativeSubagentId);
-    }
+    this.setAlias(taskId, entry.nativeSubagentId);
+    this.setAlias(toolUseId, entry.nativeSubagentId);
     this.emitLifecycle(turn, entry);
   }
 
   // Handles SDK `task_updated` patches for backgrounding transitions and terminal status changes.
-  private onTaskUpdated(msg: SDKTaskUpdatedMessage) {
+  private onTaskUpdated(turn: Turn, msg: SDKTaskUpdatedMessage) {
     const taskId = msg.task_id.trim();
     if (!taskId) return;
+    if (this.ignoredNonSubagentTasks.has(taskId)) return;
     const entry = this.resolveByAnyId(taskId);
     if (msg.patch.is_backgrounded === true && entry) {
-      if (!isTerminalSubagentStatus(entry.status)) {
+      if (
+        (entry.taskType === null || this.isTrackableSubagent(entry)) &&
+        !isTerminalSubagentStatus(entry.status)
+      ) {
         entry.isBackground = true;
         this.liveBackgroundTasks.set(taskId, true);
+        if (entry.taskType === "remote_agent") {
+          entry.isRemote = true;
+        }
       }
     }
     if (
@@ -476,47 +554,52 @@ export class ClaudeSubagentTracker {
       msg.patch.status === "killed"
     ) {
       this.liveBackgroundTasks.delete(taskId);
-      if (entry) entry.isBackground = false;
+      if (entry) {
+        this.settleSubagent(
+          turn,
+          entry,
+          msg.patch.status === "completed"
+            ? "completed"
+            : msg.patch.status === "failed"
+              ? "failed"
+              : "cancelled",
+          {
+            error:
+              msg.patch.status === "failed"
+                ? msg.patch.error?.trim() || entry.error || "子 Agent 执行失败"
+                : null,
+          },
+        );
+      }
     }
   }
 
   // Reconciles the live background subagent set from SDK `background_tasks_changed` (REPLACE semantics).
-  private onBackgroundTasksChanged(msg: SDKBackgroundTasksChangedMessage) {
-    const liveIds = new Set<string>();
-    for (const task of msg.tasks ?? []) {
-      if (task.ambient === true) continue;
-      if (!isBackgroundSubagentTask(task.task_type, task.subagent_type)) {
-        continue;
-      }
-      const taskId = task.task_id?.trim();
-      if (!taskId) continue;
-      liveIds.add(taskId);
-      this.seenBackgroundTasks.set(taskId, true);
-      const entry = this.resolveByAnyId(taskId);
-      if (entry && !isTerminalSubagentStatus(entry.status)) {
-        entry.isBackground = true;
-      }
-    }
-    this.liveBackgroundTasks.clear();
-    for (const taskId of liveIds) {
-      this.liveBackgroundTasks.set(taskId, true);
-    }
-    for (const entry of this.subagents.values()) {
-      const id = entry.taskId ?? entry.nativeSubagentId;
-      if (
-        entry.isBackground &&
-        this.seenBackgroundTasks.has(id) &&
-        !liveIds.has(id)
-      ) {
-        entry.isBackground = false;
-      }
-    }
+  private onBackgroundTasksChanged(
+    msg: SDKBackgroundTasksChangedMessage,
+    hasDeferredResult = false,
+  ) {
+    reconcileBackgroundTasksSnapshot({
+      tasks: msg.tasks ?? [],
+      hasDeferredResult,
+      resolveByAnyId: (id) => this.resolveByAnyId(id),
+      hasToolHint: (id) => this.toolHints.has(id),
+      liveBackgroundTasks: this.liveBackgroundTasks,
+      subagents: this.subagents.values(),
+    });
   }
 
   // Handles SDK `task_progress` by updating the live single-line current step summary.
   private onTaskProgress(turn: Turn, msg: SDKTaskProgressMessage) {
     const toolUseId = msg.tool_use_id?.trim() || null;
     const taskId = msg.task_id.trim();
+    if (!taskId && !toolUseId) return;
+    if (
+      this.isIgnoredNonSubagentTask(taskId, toolUseId, null, msg.subagent_type)
+    ) {
+      return;
+    }
+    this.host.markStarted(turn);
     const entry = this.ensureSubagent(
       turn,
       taskId || toolUseId || "",
@@ -524,12 +607,13 @@ export class ClaudeSubagentTracker {
     );
     if (taskId) {
       entry.taskId = taskId;
-      this.aliasToCanonical.set(taskId, entry.nativeSubagentId);
+      this.setAlias(taskId, entry.nativeSubagentId);
     }
     if (toolUseId) {
       entry.parentToolCallId ??= toolUseId;
-      this.aliasToCanonical.set(toolUseId, entry.nativeSubagentId);
+      this.setAlias(toolUseId, entry.nativeSubagentId);
     }
+    if (isTerminalSubagentStatus(entry.status)) return;
     if (msg.subagent_type?.trim() && !entry.role) {
       entry.role = msg.subagent_type.trim();
     }
@@ -550,6 +634,27 @@ export class ClaudeSubagentTracker {
   private onTaskNotification(turn: Turn, msg: SDKTaskNotificationMessage) {
     const toolUseId = msg.tool_use_id?.trim() || null;
     const taskId = msg.task_id.trim();
+    if (!taskId && !toolUseId) return;
+    if (this.isIgnoredNonSubagentTask(taskId, toolUseId, msg.task_type)) {
+      return;
+    }
+    if (msg.reason === "unfinished_at_resume") {
+      const existing =
+        (taskId ? this.resolveByAnyId(taskId) : undefined) ??
+        (toolUseId ? this.resolveByAnyId(toolUseId) : undefined);
+      const hasHint = Boolean(
+        (toolUseId && this.toolHints.has(toolUseId)) ||
+          (taskId && this.toolHints.has(taskId)),
+      );
+      if (
+        !existing &&
+        !hasHint &&
+        !isBackgroundSubagentTask(msg.task_type, undefined, false)
+      ) {
+        return;
+      }
+    }
+    this.host.markStarted(turn);
     const entry = this.ensureSubagent(
       turn,
       taskId || toolUseId || "",
@@ -557,36 +662,40 @@ export class ClaudeSubagentTracker {
     );
     if (taskId) {
       entry.taskId = taskId;
-      this.aliasToCanonical.set(taskId, entry.nativeSubagentId);
+      this.setAlias(taskId, entry.nativeSubagentId);
     }
     if (toolUseId) {
       entry.parentToolCallId ??= toolUseId;
-      this.aliasToCanonical.set(toolUseId, entry.nativeSubagentId);
+      this.setAlias(toolUseId, entry.nativeSubagentId);
     }
     const summary = msg.summary?.trim() || "";
-    if (msg.status === "completed") {
-      entry.status = "completed";
-      entry.error = null;
-    } else if (msg.status === "failed") {
-      entry.status = "failed";
-      entry.error = summary || "子 Agent 执行失败";
-    } else {
-      entry.status =
-        msg.reason === "worker_restart" ? "interrupted" : "cancelled";
-      entry.error = null;
-    }
-    entry.isBackground = false;
-    entry.canCancel = false;
+    const compactSummary = summary ? compactTitle(summary) : null;
+    const finalResultText =
+      summary && msg.status === "completed" ? summary : null;
     if (taskId) this.liveBackgroundTasks.delete(taskId);
-    this.liveBackgroundTasks.delete(entry.nativeSubagentId);
-    if (summary && msg.status === "completed") {
-      entry.finalResultText = entry.finalResultText ?? summary;
+    const { nextStatus, nextError } = resolveTaskNotificationOutcome(
+      msg.status,
+      msg.reason,
+      summary,
+      entry.error,
+    );
+    if (isTerminalSubagentStatus(entry.status)) {
+      const changed = backfillTerminalSubagentFields(entry, nextStatus, {
+        error: nextStatus === "failed" ? nextError : null,
+        finalResultText: nextStatus === "completed" ? finalResultText : null,
+        currentStepSummary: compactSummary,
+      });
+      if (entry.activeHydrations === 0) {
+        emitSubagentFinalSummaryFallback(this.host.emit, turn.id, entry);
+      }
+      if (changed) this.emitLifecycle(turn, entry);
+      return;
     }
-    if (summary) {
-      entry.currentStepSummary = compactTitle(summary);
-    }
-    this.emitLifecycle(turn, entry);
-    this.scheduleHydration(turn, entry, true);
+    this.settleSubagent(turn, entry, nextStatus, {
+      error: nextError,
+      finalResultText,
+      currentStepSummary: compactSummary,
+    });
   }
 
   // Schedules throttled live hydration during active work or unconditional final hydration on settlement.
@@ -598,7 +707,8 @@ export class ClaudeSubagentTracker {
     if (this.pendingHydrations.size >= MAX_SUBAGENT_PENDING_HYDRATIONS) return;
     if (entry.receivedLiveContentStream) return;
     if (!isFinal) {
-      if (!entry.taskId || entry.hydrating) return;
+      if (isTerminalSubagentStatus(entry.status)) return;
+      if (!entry.taskId || entry.activeHydrations > 0) return;
       if (Date.now() - entry.lastHydratedAt < LIVE_HYDRATION_THROTTLE_MS) {
         return;
       }
@@ -606,83 +716,41 @@ export class ClaudeSubagentTracker {
     const agentId = entry.taskId ?? entry.nativeSubagentId;
     if (!agentId.trim()) return;
     const gen = this.turnGeneration;
-    entry.hydrating = true;
+    entry.activeHydrations += 1;
     entry.lastHydratedAt = Date.now();
-    const knownToolIds = new Set<string>(entry.toolMeta.keys());
-    const completedToolIds = new Set<string>();
-    for (const [toolId, meta] of entry.toolMeta.entries()) {
-      if (meta.completed) completedToolIds.add(toolId);
-    }
-    const task = hydrateClaudeSubagentHistory({
-      emit: this.host.emit,
+    const task = runTrackedSubagentHydration({
+      entry,
+      agentId,
+      turnId: turn.id,
+      isFinal,
       sessionId: this.host.getSessionId(),
       cwd: this.host.getCwd(),
       getSubagentMessagesFn: this.host.getSubagentMessagesFn,
-      turnId: turn.id,
-      nativeSubagentId: entry.nativeSubagentId,
-      agentId,
+      emit: this.host.emit,
       isTurnStillActive: () => this.turnGeneration === gen,
-      state: {
-        hydratedKeys: entry.hydratedKeys,
-        knownToolIds,
-        completedToolIds,
-        emittedAssistantText: entry.emittedAssistantText,
-      },
-      settleOpenTools: isFinal,
-    })
-      .then((result) => {
-        if (this.turnGeneration !== gen) return;
-        let dirty = false;
-        if (result.emittedCount > 0) {
-          entry.hasDetailedStream = true;
-          dirty = true;
-        }
-        if (result.emittedAssistantText) {
-          entry.emittedAssistantText = true;
-        }
-        if (result.latestSummary && !isFinal) {
-          entry.currentStepSummary = result.latestSummary;
-          dirty = true;
-        }
-        if (
-          isFinal &&
-          !entry.emittedAssistantText &&
-          entry.status === "completed" &&
-          entry.finalResultText &&
-          !entry.hydratedKeys.has("final-summary")
-        ) {
-          entry.hydratedKeys.set("final-summary", true);
-          emitSubagentItemDelta(
-            this.host.emit,
-            turn.id,
-            entry.nativeSubagentId,
-            {
-              itemId: "final-summary",
-              kind: "assistant_text",
-              textDelta: entry.finalResultText,
-              completed: true,
-            },
-          );
-          entry.emittedAssistantText = true;
-          entry.hasDetailedStream = true;
-          entry.currentStepSummary = compactTitle(entry.finalResultText);
-          dirty = true;
-        }
-        if (dirty) {
-          this.emitLifecycle(turn, entry);
-        }
-      })
-      .finally(() => {
-        entry.hydrating = false;
-        this.pendingHydrations.delete(task);
-      });
+      onDirty: () => this.emitLifecycle(turn, entry),
+    }).finally(() => {
+      entry.activeHydrations = Math.max(0, entry.activeHydrations - 1);
+      this.pendingHydrations.delete(task);
+    });
     this.pendingHydrations.add(task);
   }
 
-  // Resolves an existing subagent by either canonical ID, task_id, or parent tool_use_id.
+  // Records an alias while skipping redundant self-mappings.
+  private setAlias(alias: string | null | undefined, canonical: string) {
+    if (!alias || alias === canonical) return;
+    this.aliasToCanonical.set(alias, canonical);
+  }
+
+  // Resolves an existing subagent by canonical ID, alias, or bounded fallback scan.
   private resolveByAnyId(id: string): TrackedSubagent | undefined {
     const canonical = this.aliasToCanonical.get(id) ?? id;
-    return this.subagents.get(canonical);
+    const direct = this.subagents.get(canonical);
+    if (direct) return direct;
+    for (const entry of this.subagents.values()) {
+      if (entry.taskId === id || entry.parentToolCallId === id) return entry;
+    }
+    return undefined;
   }
 
   // Ensures a subagent entry exists for `primaryId`, inheriting any cached top-level Agent tool hint.
@@ -697,96 +765,34 @@ export class ClaudeSubagentTracker {
     if (existing) {
       if (parentToolCallId) {
         existing.parentToolCallId ??= parentToolCallId;
-        this.aliasToCanonical.set(parentToolCallId, existing.nativeSubagentId);
+        this.setAlias(parentToolCallId, existing.nativeSubagentId);
       }
-      this.aliasToCanonical.set(primaryId, existing.nativeSubagentId);
+      this.setAlias(primaryId, existing.nativeSubagentId);
       return existing;
     }
     const hint = parentToolCallId
       ? this.toolHints.get(parentToolCallId)
       : this.toolHints.get(primaryId);
-    const entry = this.createEntry(
-      primaryId,
-      null,
+    const entry = createTrackedSubagentEntry({
+      nativeSubagentId: primaryId,
+      taskId: null,
       parentToolCallId,
-      hint?.name ?? "Subagent",
-      hint?.role ?? null,
-      hint?.taskTitle ?? null,
-      hint?.promptPreview ?? null,
-      hint?.runInBackground ?? false,
-    );
+      name: hint?.name ?? "Subagent",
+      role: hint?.role ?? null,
+      taskTitle: hint?.taskTitle ?? null,
+      promptPreview: hint?.promptPreview ?? null,
+      isBackground: hint?.runInBackground ?? false,
+    });
     this.subagents.set(entry.nativeSubagentId, entry);
-    this.aliasToCanonical.set(primaryId, entry.nativeSubagentId);
-    if (parentToolCallId) {
-      this.aliasToCanonical.set(parentToolCallId, entry.nativeSubagentId);
-    }
+    this.setAlias(primaryId, entry.nativeSubagentId);
+    this.setAlias(parentToolCallId, entry.nativeSubagentId);
     this.emitLifecycle(turn, entry);
     return entry;
-  }
-
-  // Constructs a fresh tracked subagent record.
-  private createEntry(
-    nativeSubagentId: string,
-    taskId: string | null,
-    parentToolCallId: string | null,
-    name: string,
-    role: string | null,
-    taskTitle: string | null,
-    promptPreview: string | null,
-    isBackground = false,
-  ): TrackedSubagent {
-    return {
-      nativeSubagentId,
-      taskId,
-      parentToolCallId,
-      name,
-      role,
-      taskTitle,
-      promptPreview,
-      status: "running",
-      isBackground,
-      canCancel: true,
-      hasDetailedStream: false,
-      currentStepSummary: null,
-      error: null,
-      textBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
-      reasoningBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
-      toolMeta: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
-      hydratedKeys: new LRUCache<string, true>({
-        max: MAX_SUBAGENT_HYDRATED_KEYS,
-      }),
-      receivedLiveContentStream: false,
-      emittedAssistantText: false,
-      lastHydratedAt: 0,
-      hydrating: false,
-      finalResultText: null,
-      streamMessageId: undefined,
-      streamBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
-      blockDeduper: new ClaudeMessageBlockDeduper(
-        MAX_SUBAGENT_PER_AGENT_BLOCKS,
-      ),
-    };
   }
 
   // Emits a `subagentLifecycle` provider event from the current tracked subagent state.
   private emitLifecycle(turn: Turn, entry: TrackedSubagent) {
     this.host.markStarted(turn);
-    this.host.emit({
-      type: "subagentLifecycle",
-      turnId: turn.id,
-      update: {
-        nativeSubagentId: entry.nativeSubagentId,
-        parentToolCallId: entry.parentToolCallId,
-        name: entry.name,
-        role: entry.role,
-        taskTitle: entry.taskTitle,
-        promptPreview: entry.promptPreview,
-        status: entry.status,
-        canCancel: entry.canCancel,
-        hasDetailedStream: entry.hasDetailedStream,
-        currentStepSummary: entry.currentStepSummary,
-        error: entry.error,
-      },
-    });
+    emitSubagentLifecycle(this.host.emit, turn.id, entry);
   }
 }

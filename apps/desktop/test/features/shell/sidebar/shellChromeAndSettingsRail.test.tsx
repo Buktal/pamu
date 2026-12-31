@@ -230,8 +230,16 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
     expect(titleBarSource).toContain(
       'showCollapsedBrandControls && isWindows && "pl-1.5"',
     );
-    expect(titleBarSource).toContain("pl-34");
-    expect(titleBarSource).toContain("pl-18");
+    expect(titleBarSource).toContain("resolveLeftHeaderReserveClass");
+    const headerReserveSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/components/shell-chrome/headerReserve.ts",
+      ),
+      "utf8",
+    );
+    expect(headerReserveSource).toContain("pl-36");
+    expect(headerReserveSource).toContain("pl-18");
   });
 
   test("WorkspaceSidePaneView keeps full-width header, icon-md active close toggle, body-only width lock, and platform sheet radii", () => {
@@ -279,11 +287,30 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
     const macPaneHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={0}>
-          <WorkspaceSidePaneView {...commonProps} platform="macos" />
+          <WorkspaceSidePaneView
+            {...commonProps}
+            platform="macos"
+            reservedLeftSlot="toggle-and-new"
+          />
         </TooltipProvider>
       </I18nextProvider>,
     );
     expect(macPaneHtml).toContain("rounded-xl");
+    expect(macPaneHtml).toContain("pl-36");
+
+    const winFullViewPaneHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <WorkspaceSidePaneView
+            {...commonProps}
+            platform="windows"
+            sidePaneFullView
+            reservedLeftSlot="toggle-and-new"
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(winFullViewPaneHtml).toContain("pl-18");
 
     const closingPaneHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
