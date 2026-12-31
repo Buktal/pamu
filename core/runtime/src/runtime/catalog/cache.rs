@@ -5,13 +5,15 @@
 //! whenever refresh fails or returns an empty catalog.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     num::NonZeroUsize,
     path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use lru::LruCache;
+use tokio::sync::watch;
 
 use pamu_provider_api::{
     MAX_PROVIDER_INSTANCES, ModelInfo, ProviderAdapter, ProviderCatalog, ProviderCatalogSnapshot,
@@ -111,10 +113,12 @@ impl ProviderCatalogBucket {
 }
 
 /// Opaque generation snapshot captured when a live catalog probe begins so late background
-/// responses never overwrite newer `force_refresh` writes or post-invalidation state.
+/// responses never overwrite newer probes or post-invalidation state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::runtime) struct CatalogProbeToken {
     invalidation_gen: u64,
+    instance_invalidation_gen: u64,
+    workspace_invalidation_gen: u64,
     probe_gen: u64,
 }
 
@@ -122,11 +126,14 @@ pub(in crate::runtime) struct CatalogProbeToken {
 pub(in crate::runtime) struct ProviderCatalogCache {
     policy: CatalogCachePolicy,
     invalidation_generation: u64,
+    instance_invalidation_gen: LruCache<String, u64>,
+    workspace_invalidation_gen: LruCache<String, u64>,
     next_probe_generation: u64,
-    latest_force_probe_gen: LruCache<CatalogCacheKey, u64>,
+    latest_probe_gen: LruCache<CatalogCacheKey, u64>,
     pub(in crate::runtime) buckets: LruCache<String, ProviderCatalogBucket>,
     pub(in crate::runtime) hydrated_by_instance: LruCache<String, CachedCatalogEntry>,
     pub(in crate::runtime) disk_seeded_instances: LruCache<String, ()>,
+    pub(in crate::runtime) disk_seed_inflight: HashMap<String, Arc<watch::Sender<bool>>>,
 }
 
 impl ProviderCatalogCache {
@@ -146,41 +153,82 @@ impl ProviderCatalogCache {
         Self {
             policy,
             invalidation_generation: 0,
+            instance_invalidation_gen: LruCache::new(instance_cap),
+            workspace_invalidation_gen: LruCache::new(probe_gen_cap),
             next_probe_generation: 0,
-            latest_force_probe_gen: LruCache::new(probe_gen_cap),
+            latest_probe_gen: LruCache::new(probe_gen_cap),
             buckets: LruCache::new(bucket_cap),
             hydrated_by_instance: LruCache::new(instance_cap),
             disk_seeded_instances: LruCache::new(instance_cap),
+            disk_seed_inflight: HashMap::new(),
         }
     }
 
-    /// Captures a generation token for a live probe and advances the per-key force-refresh watermark.
+    /// Extracts the lowercased instance ID prefix before the first `|` delimiter.
+    fn instance_id_from_key(provider_instance_key: &str) -> String {
+        provider_instance_key
+            .split('|')
+            .next()
+            .unwrap_or(provider_instance_key)
+            .to_ascii_lowercase()
+    }
+
+    /// Returns the combined invalidation watermark for one provider instance key.
+    pub(in crate::runtime) fn instance_invalidation_token(
+        &self,
+        provider_instance_key: &str,
+    ) -> (u64, u64) {
+        let id = Self::instance_id_from_key(provider_instance_key);
+        let per_inst = self
+            .instance_invalidation_gen
+            .peek(&id)
+            .copied()
+            .unwrap_or(0);
+        (self.invalidation_generation, per_inst)
+    }
+
+    /// Captures a generation token for a live probe and advances the per-key probe watermark.
     pub(in crate::runtime) fn begin_probe(
         &mut self,
         key: &CatalogCacheKey,
-        force_refresh: bool,
+        _force_refresh: bool,
     ) -> CatalogProbeToken {
         self.next_probe_generation = self.next_probe_generation.wrapping_add(1);
         let probe_gen = self.next_probe_generation;
-        if force_refresh {
-            self.latest_force_probe_gen.put(key.clone(), probe_gen);
-        }
+        self.latest_probe_gen.put(key.clone(), probe_gen);
+        let (global_gen, inst_gen) = self.instance_invalidation_token(&key.provider_instance_key);
+        let ws_gen = self
+            .workspace_invalidation_gen
+            .peek(&key.workspace_identity_key)
+            .copied()
+            .unwrap_or(0);
         CatalogProbeToken {
-            invalidation_gen: self.invalidation_generation,
+            invalidation_gen: global_gen,
+            instance_invalidation_gen: inst_gen,
+            workspace_invalidation_gen: ws_gen,
             probe_gen,
         }
     }
 
-    /// Reports whether a probe started with `token` has been superseded by an invalidation or newer force-refresh.
+    /// Reports whether a probe started with `token` has been superseded by invalidation or a newer probe.
     pub(in crate::runtime) fn is_probe_stale(
         &self,
         key: &CatalogCacheKey,
         token: CatalogProbeToken,
     ) -> bool {
-        if self.invalidation_generation != token.invalidation_gen {
+        let (global_gen, inst_gen) = self.instance_invalidation_token(&key.provider_instance_key);
+        let ws_gen = self
+            .workspace_invalidation_gen
+            .peek(&key.workspace_identity_key)
+            .copied()
+            .unwrap_or(0);
+        if global_gen != token.invalidation_gen
+            || inst_gen != token.instance_invalidation_gen
+            || ws_gen != token.workspace_invalidation_gen
+        {
             return true;
         }
-        self.latest_force_probe_gen
+        self.latest_probe_gen
             .peek(key)
             .is_some_and(|&latest| token.probe_gen < latest)
     }
@@ -238,7 +286,9 @@ impl ProviderCatalogCache {
         Some(snapshot)
     }
 
-    /// Returns a fresh cached snapshot if present and unexpired (or disk-hydrated), updating LRU recency.
+    /// Returns a fresh cached snapshot if present and unexpired, updating LRU recency.
+    /// Never falls back to `hydrated_by_instance` when the workspace bucket already holds an
+    /// expired or errored entry, so TTL expiration and probe failures are never suppressed.
     pub(in crate::runtime) fn get_fresh(
         &mut self,
         key: &CatalogCacheKey,
@@ -246,17 +296,22 @@ impl ProviderCatalogCache {
         let now = Instant::now();
         let ttl = self.policy.ttl;
         if let Some(bucket) = self.buckets.get_mut(&key.provider_instance_key)
-            && bucket
+            && bucket.entries.contains(&key.workspace_identity_key)
+        {
+            if bucket
                 .entries
                 .peek(&key.workspace_identity_key)
                 .is_some_and(|entry| entry.is_fresh(now, ttl))
-        {
-            return bucket
-                .entries
-                .get(&key.workspace_identity_key)
-                .map(|entry| entry.to_snapshot(now, ttl));
+            {
+                return bucket
+                    .entries
+                    .get(&key.workspace_identity_key)
+                    .map(|entry| entry.to_snapshot(now, ttl));
+            }
+            return None;
         }
-        // Disk-hydrated instance catalogs remain valid across TTL windows until explicitly refreshed or invalidated.
+        // Disk-hydrated instance seeds stay valid across TTL windows until explicitly refreshed or
+        // invalidated so cold-start browsing never spawns external CLIs unexpectedly.
         self.hydrated_by_instance
             .get(&key.provider_instance_key)
             .filter(|entry| entry.has_data())
@@ -303,27 +358,20 @@ impl ProviderCatalogCache {
             .and_then(|entry| find_in_models(&entry.models))
     }
 
-    /// Reads cached or disk-hydrated native slash commands for `instance_id` without spawning CLIs.
+    /// Reads cached or disk-hydrated native slash commands for `instance_id` without spawning CLIs
+    /// or leaking workspace-scoped commands across unrelated workspaces.
     pub(in crate::runtime) fn lookup_slash_commands(
         &self,
         instance_id: &str,
         spec: Option<&ProviderLaunchSpec>,
-        workspace: Option<&Path>,
+        ws_key: Option<&str>,
     ) -> Vec<SlashCommandInfo> {
-        let ws_key = workspace.map(|path| identity_key_for_stored_path(&path.to_string_lossy()).1);
         let pick_from_bucket = |bucket: &ProviderCatalogBucket| -> Option<Vec<SlashCommandInfo>> {
-            if let Some(wk) = ws_key.as_deref()
-                && let Some(entry) = bucket
-                    .entries
-                    .peek(wk)
-                    .filter(|entry| !entry.slash_commands.is_empty())
-            {
-                return Some(entry.slash_commands.clone());
-            }
+            let wk = ws_key?;
             bucket
                 .entries
-                .iter()
-                .find_map(|(_, entry)| (!entry.slash_commands.is_empty()).then_some(entry))
+                .peek(wk)
+                .filter(|entry| !entry.slash_commands.is_empty())
                 .map(|entry| entry.slash_commands.clone())
         };
 
@@ -407,20 +455,21 @@ impl ProviderCatalogCache {
         entry.error = None;
 
         let snapshot = entry.to_snapshot(now, ttl);
-        let fallback_catalog = entry.has_data().then(|| ProviderCatalog {
-            models: entry.models.clone(),
-            slash_commands: entry.slash_commands.clone(),
-        });
+        // Mirror only instance-level models into `hydrated_by_instance` so workspace-scoped
+        // slash commands never leak across unrelated workspaces.
+        let fallback_models =
+            (persist_instance_fallback && !entry.models.is_empty()).then(|| entry.models.clone());
         bucket
             .entries
             .put(key.workspace_identity_key.clone(), entry);
-        if (persist_instance_fallback
-            || self
-                .hydrated_by_instance
-                .contains(&key.provider_instance_key))
-            && let Some(catalog) = fallback_catalog
-        {
-            let _ = self.hydrate_instance_catalog(key.provider_instance_key.clone(), catalog);
+        if let Some(models) = fallback_models {
+            let _ = self.hydrate_instance_catalog(
+                key.provider_instance_key.clone(),
+                ProviderCatalog {
+                    models,
+                    slash_commands: Vec::new(),
+                },
+            );
         }
         snapshot
     }
@@ -460,10 +509,33 @@ impl ProviderCatalogCache {
         if let Some(hydrated) = self.hydrated_by_instance.get(&key.provider_instance_key)
             && hydrated.has_data()
         {
+            let models = hydrated.models.clone();
+            let slash_commands = hydrated.slash_commands.clone();
+            let fetched_at_epoch_ms = hydrated.fetched_at_epoch_ms;
+            let max_entries = self.policy.max_workspaces_per_provider;
+            if !self.buckets.contains(&key.provider_instance_key) {
+                self.buckets.put(
+                    key.provider_instance_key.clone(),
+                    ProviderCatalogBucket::new(max_entries),
+                );
+            }
+            let entry = CachedCatalogEntry {
+                models: models.clone(),
+                slash_commands: slash_commands.clone(),
+                fetched_at_epoch_ms,
+                updated_at: Some(now),
+                stale: true,
+                error: Some(error_message.clone()),
+            };
+            self.buckets
+                .get_mut(&key.provider_instance_key)
+                .expect("provider catalog bucket inserted above")
+                .entries
+                .put(key.workspace_identity_key.clone(), entry);
             return ProviderCatalogSnapshot {
-                models: hydrated.models.clone(),
-                slash_commands: hydrated.slash_commands.clone(),
-                fetched_at: hydrated.fetched_at_epoch_ms,
+                models,
+                slash_commands,
+                fetched_at: fetched_at_epoch_ms,
                 stale: true,
                 error: Some(error_message),
             };
@@ -494,52 +566,73 @@ impl ProviderCatalogCache {
         let _ = self.upsert_workspace_entry(key, normalized_models, normalized_commands, false);
     }
 
-    /// Invalidates all per-workspace catalog entries matching `workspace_path` across every provider bucket.
-    pub(in crate::runtime) fn invalidate_workspace(&mut self, workspace_path: &Path) {
-        let (_, ws_key, _) = identity_key_for_stored_path(&workspace_path.to_string_lossy());
+    /// Advances a bounded scoped generation counter, bumping `global_gen` before LRU eviction to prevent ABA.
+    fn bump_scoped_gen(global_gen: &mut u64, cache: &mut LruCache<String, u64>, key: String) {
+        if !cache.contains(&key) && cache.len() >= cache.cap().get() {
+            *global_gen = global_gen.wrapping_add(1);
+        }
+        let next = cache.peek(&key).copied().unwrap_or(0).wrapping_add(1);
+        cache.put(key, next);
+    }
+
+    /// Invalidates all per-workspace catalog entries and advances the workspace probe watermark across providers.
+    pub(in crate::runtime) fn invalidate_workspace(&mut self, ws_key: &str) {
+        Self::bump_scoped_gen(
+            &mut self.invalidation_generation,
+            &mut self.workspace_invalidation_gen,
+            ws_key.to_string(),
+        );
         for (_, bucket) in self.buckets.iter_mut() {
-            bucket.entries.pop(&ws_key);
+            bucket.entries.pop(ws_key);
+        }
+    }
+
+    /// Removes every entry whose key starts with `prefix` from an `LruCache`.
+    fn remove_by_prefix<V>(cache: &mut LruCache<String, V>, prefix: &str) {
+        let keys: Vec<String> = cache
+            .iter()
+            .filter(|(key, _)| key.starts_with(prefix))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in keys {
+            cache.pop(&key);
         }
     }
 
     /// Invalidates cached catalogs for one instance ID (all config fingerprints) or the entire cache.
     pub(in crate::runtime) fn invalidate(&mut self, instance_id: Option<&str>) {
-        self.invalidation_generation = self.invalidation_generation.wrapping_add(1);
         match instance_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(target) => {
-                let prefix = format!("{}|", target.to_ascii_lowercase());
-                let keys_to_remove: Vec<String> = self
-                    .buckets
-                    .iter()
-                    .filter(|(key, _)| key.starts_with(&prefix))
-                    .map(|(key, _)| key.clone())
+                let id_key = target.to_ascii_lowercase();
+                Self::bump_scoped_gen(
+                    &mut self.invalidation_generation,
+                    &mut self.instance_invalidation_gen,
+                    id_key.clone(),
+                );
+                let prefix = format!("{id_key}|");
+                Self::remove_by_prefix(&mut self.buckets, &prefix);
+                Self::remove_by_prefix(&mut self.hydrated_by_instance, &prefix);
+                Self::remove_by_prefix(&mut self.disk_seeded_instances, &prefix);
+                let inflight_keys: Vec<String> = self
+                    .disk_seed_inflight
+                    .keys()
+                    .filter(|key| key.starts_with(&prefix))
+                    .cloned()
                     .collect();
-                for key in keys_to_remove {
-                    self.buckets.pop(&key);
-                }
-                let hydrated_to_remove: Vec<String> = self
-                    .hydrated_by_instance
-                    .iter()
-                    .filter(|(key, _)| key.starts_with(&prefix))
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                for key in hydrated_to_remove {
-                    self.hydrated_by_instance.pop(&key);
-                }
-                let seeded_to_remove: Vec<String> = self
-                    .disk_seeded_instances
-                    .iter()
-                    .filter(|(key, _)| key.starts_with(&prefix))
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                for key in seeded_to_remove {
-                    self.disk_seeded_instances.pop(&key);
+                for key in inflight_keys {
+                    if let Some(tx) = self.disk_seed_inflight.remove(&key) {
+                        let _ = tx.send(true);
+                    }
                 }
             }
             None => {
+                self.invalidation_generation = self.invalidation_generation.wrapping_add(1);
                 self.buckets.clear();
                 self.hydrated_by_instance.clear();
                 self.disk_seeded_instances.clear();
+                for (_, tx) in self.disk_seed_inflight.drain() {
+                    let _ = tx.send(true);
+                }
             }
         }
     }
@@ -630,7 +723,7 @@ fn trim_non_empty(value: Option<&str>) -> Option<String> {
 }
 
 /// Deduplicates and trims discovered model descriptors while preserving provider order.
-fn normalize_models(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+pub(in crate::runtime) fn normalize_models(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(models.len());
     for mut model in models {
@@ -662,7 +755,9 @@ fn normalize_models(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
 }
 
 /// Deduplicates and trims discovered native slash commands while stripping any leading `/`.
-fn normalize_slash_commands(commands: Vec<SlashCommandInfo>) -> Vec<SlashCommandInfo> {
+pub(in crate::runtime) fn normalize_slash_commands(
+    commands: Vec<SlashCommandInfo>,
+) -> Vec<SlashCommandInfo> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(commands.len());
     for mut command in commands {

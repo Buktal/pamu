@@ -1796,10 +1796,12 @@ mod pre_dispatch_guard {
                                                 interaction: Interaction::Approval {
                                                     title: "Approve".into(),
                                                     detail: "test".into(),
+                                                    command: None,
                                                     options: vec![InteractionOption {
                                                         id: "allow".into(),
                                                         label: "Allow".into(),
                                                         description: None,
+                                                        kind: None,
                                                     }],
                                                 },
                                                 subagent_origin: None,
@@ -2950,10 +2952,12 @@ mod global_thread_activity_tests {
                                                 interaction: Interaction::Approval {
                                                     title: "SECRET_PROMPT_TITLE".into(),
                                                     detail: "secret detail".into(),
+                                                    command: None,
                                                     options: vec![InteractionOption {
                                                         id: "allow".into(),
                                                         label: "Allow".into(),
                                                         description: None,
+                                                        kind: None,
                                                     }],
                                                 },
                                                 subagent_origin: None,
@@ -7127,21 +7131,25 @@ mod session_continuity_and_reconfig_tests {
                                                         "command": input.prompt
                                                     })
                                                     .to_string(),
+                                                    command: None,
                                                     options: vec![
                                                         InteractionOption {
                                                             id: "allow_once".into(),
                                                             label: "Allow once".into(),
                                                             description: None,
+                                                            kind: None,
                                                         },
                                                         InteractionOption {
                                                             id: "allow_always".into(),
                                                             label: "Allow always".into(),
                                                             description: None,
+                                                            kind: None,
                                                         },
                                                         InteractionOption {
                                                             id: "deny".into(),
                                                             label: "Deny".into(),
                                                             description: None,
+                                                            kind: None,
                                                         },
                                                     ],
                                                 },
@@ -7486,5 +7494,154 @@ mod session_continuity_and_reconfig_tests {
             completed_at
         );
         runtime.shutdown().await;
+    }
+
+    #[test]
+    fn round6_has_compaction_work_and_catalog_disk_seed_probe_error() {
+        use std::path::Path;
+
+        use pamu_provider_api::{ModelInfo, ProviderCatalog};
+
+        use crate::runtime::{
+            catalog::{CatalogCachePolicy, ProviderCatalogCache, cache::CatalogCacheKey},
+            work_status::ThreadWorkStatus,
+        };
+
+        let promoting = ThreadWorkStatus {
+            post_compaction_promoting: true,
+            ..ThreadWorkStatus::default()
+        };
+        assert!(promoting.has_compaction_work());
+        assert!(!ThreadWorkStatus::default().has_compaction_work());
+
+        let mut cache = ProviderCatalogCache::new(CatalogCachePolicy::default());
+        cache.hydrate_instance_catalog(
+            "claude".to_string(),
+            ProviderCatalog {
+                models: vec![ModelInfo {
+                    id: "claude-sonnet-4-6".to_string(),
+                    display_name: "Sonnet".to_string(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: Vec::new(),
+                    default_effort: None,
+                    context_window: None,
+                }],
+                slash_commands: Vec::new(),
+            },
+        );
+        let key = CatalogCacheKey {
+            provider_instance_key: "claude".to_string(),
+            workspace_identity_key: Path::new("/repo/a").to_string_lossy().into_owned(),
+        };
+        let err_snap = cache.record_probe_error(&key, "offline".to_string());
+        assert!(err_snap.stale);
+        assert_eq!(err_snap.error.as_deref(), Some("offline"));
+        assert!(
+            cache.get_fresh(&key).is_none(),
+            "probe error on disk-seeded workspace must not be suppressed by hydrated seed"
+        );
+    }
+
+    #[test]
+    fn round7_catalog_invalidate_wakes_inflight_disk_seed_waiters() {
+        use std::sync::Arc;
+
+        use tokio::sync::watch;
+
+        use crate::runtime::catalog::{CatalogCachePolicy, ProviderCatalogCache};
+
+        let mut cache = ProviderCatalogCache::new(CatalogCachePolicy::default());
+        let (tx, mut rx) = watch::channel(false);
+        cache
+            .disk_seed_inflight
+            .insert("claude|cfg1".to_string(), Arc::new(tx));
+        cache.invalidate(Some("claude"));
+        assert!(cache.disk_seed_inflight.is_empty());
+        let waker_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        waker_rt.block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                rx.wait_for(|&done| done),
+            )
+            .await
+            .expect("invalidate must wake waiting disk-seed callers")
+            .expect("watch channel should deliver completion signal");
+        });
+    }
+
+    #[test]
+    fn round9_catalog_invalidate_workspace_marks_inflight_probe_stale() {
+        use std::path::Path;
+
+        use crate::runtime::catalog::cache::CatalogCacheKey;
+        use crate::runtime::catalog::{CatalogCachePolicy, ProviderCatalogCache};
+
+        let mut cache = ProviderCatalogCache::new(CatalogCachePolicy::default());
+        let ws_a = Path::new("/repo/round9-a");
+        let key_a = CatalogCacheKey {
+            provider_instance_key: "claude|cfg1".to_string(),
+            workspace_identity_key: crate::workspace::identity_key_for_stored_path(
+                &ws_a.to_string_lossy(),
+            )
+            .1,
+        };
+        let key_b = CatalogCacheKey {
+            provider_instance_key: "claude|cfg1".to_string(),
+            workspace_identity_key: crate::workspace::identity_key_for_stored_path(
+                "/repo/round9-b",
+            )
+            .1,
+        };
+        let tok_a = cache.begin_probe(&key_a, false);
+        let tok_b = cache.begin_probe(&key_b, false);
+        cache.invalidate_workspace(&key_a.workspace_identity_key);
+        assert!(cache.is_probe_stale(&key_a, tok_a));
+        assert!(!cache.is_probe_stale(&key_b, tok_b));
+    }
+
+    #[test]
+    fn round13_lookup_slash_commands_does_not_leak_across_workspaces() {
+        use pamu_provider_api::{ProviderCatalog, SlashCommandInfo, SlashCommandSource};
+
+        use crate::runtime::catalog::cache::CatalogCacheKey;
+        use crate::runtime::catalog::{CatalogCachePolicy, ProviderCatalogCache};
+
+        let mut cache = ProviderCatalogCache::new(CatalogCachePolicy::default());
+        let key_a = CatalogCacheKey {
+            provider_instance_key: "claude|cfg1".to_string(),
+            workspace_identity_key: "ws-a".to_string(),
+        };
+        let _ = cache.begin_probe(&key_a, false);
+        cache.record_probe_success(
+            &key_a,
+            ProviderCatalog {
+                models: Vec::new(),
+                slash_commands: vec![SlashCommandInfo {
+                    name: "secret-a".to_string(),
+                    description: Some("Workspace A only".to_string()),
+                    argument_hint: None,
+                    source: SlashCommandSource::Native,
+                }],
+            },
+            false,
+        );
+        assert_eq!(
+            cache
+                .lookup_slash_commands("claude", None, Some("ws-a"))
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["secret-a"]
+        );
+        assert!(
+            cache
+                .lookup_slash_commands("claude", None, Some("ws-b"))
+                .is_empty()
+        );
+        assert!(cache.lookup_slash_commands("claude", None, None).is_empty());
     }
 }

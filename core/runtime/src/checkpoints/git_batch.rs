@@ -59,39 +59,72 @@ pub(super) fn batch_check_object_types(
     }
 
     for chunk in valid_specs.chunks(MAX_BATCH_CHECK_SPECS) {
-        let mut stdin = String::new();
-        for spec in chunk {
-            stdin.push_str(spec);
-            stdin.push('\n');
-        }
-        let out = run_git_timed(
-            cli,
-            &["cat-file", "--batch-check=%(objecttype)"],
-            TimedGitSpec {
-                cwd: repo_root,
-                stdin: Some(stdin.as_bytes()),
-                extra_env: &[],
-                timeout,
-                max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
-                cancel: None,
-            },
-        )?;
-        if !out.succeeded() {
-            continue;
-        }
-        let stdout = out.stdout_lossy();
-        let lines: Vec<&str> = stdout.lines().collect();
-        if lines.len() != chunk.len() {
-            continue;
-        }
-        for (spec, line) in chunk.iter().zip(lines) {
-            let trimmed = line.trim();
-            let obj_type =
-                matches!(trimmed, "blob" | "tree" | "commit" | "tag").then(|| trimmed.to_string());
-            results.insert((*spec).clone(), obj_type);
-        }
+        run_batch_check_chunk(cli, repo_root, chunk, timeout, &mut results)?;
     }
     Ok(results)
+}
+
+/// Runs one `cat-file --batch-check=%(objecttype)` chunk, halving on truncation and propagating errors.
+fn run_batch_check_chunk(
+    cli: &GitCli,
+    repo_root: &Path,
+    chunk: &[&String],
+    timeout: Duration,
+    results: &mut HashMap<String, Option<String>>,
+) -> Result<(), RuntimeError> {
+    if chunk.is_empty() {
+        return Ok(());
+    }
+    let mut stdin = String::new();
+    for spec in chunk {
+        stdin.push_str(spec);
+        stdin.push('\n');
+    }
+    let out = run_git_timed(
+        cli,
+        &["cat-file", "--batch-check=%(objecttype)"],
+        TimedGitSpec {
+            cwd: repo_root,
+            stdin: Some(stdin.as_bytes()),
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            cancel: None,
+        },
+    )?;
+    if out.truncated {
+        if chunk.len() == 1 {
+            return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "git cat-file --batch-check output exceeded buffer limit for single object".into(),
+            )));
+        }
+        let mid = chunk.len() / 2;
+        run_batch_check_chunk(cli, repo_root, &chunk[..mid], timeout, results)?;
+        return run_batch_check_chunk(cli, repo_root, &chunk[mid..], timeout, results);
+    }
+    if !out.succeeded() {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            out.stderr.trim().to_string(),
+        )));
+    }
+    let stdout = out.stdout_lossy();
+    let lines: Vec<&str> = stdout.lines().collect();
+    if lines.len() != chunk.len() {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            format!(
+                "git cat-file --batch-check returned {} lines for {} specs",
+                lines.len(),
+                chunk.len()
+            ),
+        )));
+    }
+    for (spec, line) in chunk.iter().zip(lines) {
+        let trimmed = line.trim();
+        let obj_type =
+            matches!(trimmed, "blob" | "tree" | "commit" | "tag").then(|| trimmed.to_string());
+        results.insert((*spec).clone(), obj_type);
+    }
+    Ok(())
 }
 
 /// Checks which `(commit_oid, rel_path)` pairs exist in Git using one batched `cat-file --batch-check` call.
@@ -426,19 +459,8 @@ pub(super) fn parse_raw_tree_entries(
             full_path,
             TreeEntry {
                 mode,
-                blob_oid: encode_hex_lower(&raw[oid_start..oid_end]),
+                blob_oid: hex::encode(&raw[oid_start..oid_end]),
             },
         );
     }
-}
-
-/// Encodes raw OID bytes as a lowercase hexadecimal string without extra dependencies.
-fn encode_hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
 }

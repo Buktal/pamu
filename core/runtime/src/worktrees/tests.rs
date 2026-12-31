@@ -1093,8 +1093,9 @@ fn detect_initialized_submodules_fast_and_strict_modes() {
     fs::create_dir_all(&outside_dir).unwrap();
     fs::write(outside_dir.join(".git"), "gitdir: /nowhere\n").unwrap();
 
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
     // 1. Neither admin_dir/modules nor .gitmodules exists.
-    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+    assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
 
     // 2. `.gitmodules` declares uninitialized submodules and a traversal path pointing outside.
     fs::write(
@@ -1104,19 +1105,19 @@ fn detect_initialized_submodules_fast_and_strict_modes() {
          [submodule \"vendor/with space\"]\n\tpath = \"vendor/with space\"\n\turl = https://example.com/b.git\n",
     )
     .unwrap();
-    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+    assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
 
     // 3. Initializing a quoted submodule checkout makes fast detection return true.
     let quoted_sub = wt_root.join("vendor/with space");
     fs::create_dir_all(&quoted_sub).unwrap();
     fs::write(quoted_sub.join(".git"), "gitdir: ../../.git/modules/b\n").unwrap();
-    assert!(detect_initialized_submodules(&wt_root, &admin_dir));
+    assert!(detect_initialized_submodules(&cli, &wt_root, &admin_dir));
 
     // 4. Removing `.gitmodules` returns false unless `<admin_dir>/modules` exists.
     fs::remove_file(wt_root.join(".gitmodules")).unwrap();
-    assert!(!detect_initialized_submodules(&wt_root, &admin_dir));
+    assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
     fs::create_dir_all(admin_dir.join("modules")).unwrap();
-    assert!(detect_initialized_submodules(&wt_root, &admin_dir));
+    assert!(detect_initialized_submodules(&cli, &wt_root, &admin_dir));
 
     // 5. Strict mode catches a bare `160000` gitlink in the Git index even without `.gitmodules`.
     let bare_repo = tmp.path().join("bare-gitlink-repo");
@@ -1162,11 +1163,74 @@ fn detect_initialized_submodules_fast_and_strict_modes() {
 
     let bare_admin = tmp.path().join("bare-admin");
     fs::create_dir_all(&bare_admin).unwrap();
-    assert!(!detect_initialized_submodules(&bare_repo, &bare_admin));
-    let cli = GitCli::new(GitBinaryPolicy::Auto);
-    assert!(detect_initialized_submodules_strict(
+    assert!(!detect_initialized_submodules(
         &cli,
         &bare_repo,
         &bare_admin
     ));
+    assert!(
+        detect_initialized_submodules_strict(&cli, &bare_repo, &bare_admin)
+            .expect("strict submodule detection should succeed on test repo")
+    );
+}
+
+/// Verifies `detect_initialized_submodules` fails closed when `.gitmodules` exists
+/// and invoking `git config` fails because Git execution is disabled.
+#[test]
+fn detect_initialized_submodules_fails_closed_when_git_config_fails() {
+    use crate::git::cli::{GitBinaryPolicy, GitCli};
+
+    use super::git_ops::detect_initialized_submodules;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let wt_root = tmp.path().join("wt");
+    let admin_dir = tmp.path().join("admin");
+    fs::create_dir_all(&wt_root).unwrap();
+    fs::create_dir_all(&admin_dir).unwrap();
+    fs::write(
+        wt_root.join(".gitmodules"),
+        "[submodule \"libs/alpha\"]\n\tpath = libs/alpha\n\turl = https://example.com/a.git\n",
+    )
+    .unwrap();
+
+    let disabled_cli = GitCli::new(GitBinaryPolicy::Disabled);
+    assert!(detect_initialized_submodules(
+        &disabled_cli,
+        &wt_root,
+        &admin_dir
+    ));
+}
+
+/// Verifies `detect_initialized_submodules` passes `--no-includes` so `.gitmodules`
+/// `[include]` directives cannot pull submodule paths from arbitrary local files.
+#[test]
+fn round7_detect_initialized_submodules_ignores_gitmodules_includes() {
+    use crate::git::cli::{GitBinaryPolicy, GitCli};
+
+    use super::git_ops::detect_initialized_submodules;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let wt_root = tmp.path().join("wt");
+    let admin_dir = tmp.path().join("admin");
+    let sub_dir = wt_root.join("vendor/included");
+    fs::create_dir_all(&sub_dir).unwrap();
+    fs::create_dir_all(&admin_dir).unwrap();
+    fs::write(sub_dir.join(".git"), "gitdir: ../.git/modules/included\n").unwrap();
+    let included = tmp.path().join("extra.gitconfig");
+    fs::write(
+        &included,
+        "[submodule \"vendor/included\"]\n\tpath = vendor/included\n\turl = https://example.com/x.git\n",
+    )
+    .unwrap();
+    fs::write(
+        wt_root.join(".gitmodules"),
+        format!(
+            "[include]\n\tpath = {}\n",
+            included.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
 }
