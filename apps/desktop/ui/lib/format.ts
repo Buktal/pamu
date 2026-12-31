@@ -378,18 +378,26 @@ export function encodeUtf8ToBase64(text: string): string {
   return encodeBytesToBase64(new TextEncoder().encode(text));
 }
 
-// Formats a structured JSON string with 2-space indentation when valid, falling back to raw text.
+/** Upper character bound for pretty-printing raw JSON payloads on the main thread. */
+const MAX_JSON_PRETTY_PRINT_CHARS = 256 * 1024;
+
+// Formats a structured JSON string with 2-space indentation when valid and bounded, falling back to raw text.
 export function formatStructuredJsonText(raw: string): string {
   const trimmed = raw.trim();
   if (
-    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    trimmed.length === 0 ||
+    trimmed.length > MAX_JSON_PRETTY_PRINT_CHARS ||
+    (!trimmed.startsWith("{") && !trimmed.startsWith("["))
   ) {
-    try {
-      return JSON.stringify(JSON.parse(trimmed), null, 2);
-    } catch {
-      return raw;
+    return raw;
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "object" && parsed !== null) {
+      return JSON.stringify(parsed, null, 2);
     }
+  } catch {
+    // Non-JSON payloads stay untouched so stack traces and log lines preserve exact formatting.
   }
   return raw;
 }
