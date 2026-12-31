@@ -385,6 +385,7 @@ describe("layoutStore right sibling side-pane state", () => {
       worktreePath: null,
       relativePath: "src/b.ts",
     });
+    if (!fileA || !fileB) throw new Error("expected file tabs to open");
     const diffA = store.openDiffTab({
       threadId: "t-1",
       turnId: "turn-1",
@@ -458,14 +459,13 @@ describe("layoutStore right sibling side-pane state", () => {
     // Opening 17 file tabs evicts the oldest non-active tab and stays capped at 16.
     const fileIds: string[] = [];
     for (let i = 1; i <= 17; i += 1) {
-      fileIds.push(
-        store.openFileTab({
-          rootKey: "ws-b",
-          workspaceId: "ws-b",
-          worktreePath: null,
-          relativePath: `src/f${i}.ts`,
-        }),
-      );
+      const opened = store.openFileTab({
+        rootKey: "ws-b",
+        workspaceId: "ws-b",
+        worktreePath: null,
+        relativePath: `src/f${i}.ts`,
+      });
+      if (opened) fileIds.push(opened);
     }
     expect(useLayoutStore.getState().fileTabs).toHaveLength(16);
     expect(

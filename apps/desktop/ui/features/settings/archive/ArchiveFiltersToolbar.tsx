@@ -15,11 +15,13 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import type { TranslationKey } from "@/i18n";
-import { isImeComposing } from "@/lib/shortcuts";
+import {
+  createImeCompositionGuard,
+  handleImeSafeSearchEscape,
+} from "@/lib/ime";
 import {
   ARCHIVE_WORKSPACE_FILTER_ALL,
   type ArchiveWorkspaceOption,
-  shouldClearSearchOnEscape,
 } from "./archiveUtils";
 
 const SORT_OPTIONS: readonly {
@@ -52,6 +54,7 @@ export function ArchiveFiltersToolbar({
 }: ArchiveFiltersToolbarProps) {
   const { t } = useTranslation();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const imeGuardRef = useRef(createImeCompositionGuard());
 
   const showWorkspaceFilter =
     workspaceOptions.length > 1 ||
@@ -76,12 +79,10 @@ export function ArchiveFiltersToolbar({
       },
       ...workspaceOptions.map((option) => ({
         value: option.id,
-        label: (
-          <span className="flex w-full min-w-0 items-center justify-between gap-3">
-            <span className="min-w-0 truncate">{option.name}</span>
-            <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
-              {option.count}
-            </span>
+        label: option.name,
+        trailing: (
+          <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
+            {option.count}
           </span>
         ),
         testId: `archive-workspace-option-${option.id}`,
@@ -94,26 +95,20 @@ export function ArchiveFiltersToolbar({
   const handleSearchKeyDown = (
     event: React.KeyboardEvent<HTMLInputElement>,
   ) => {
-    if (event.defaultPrevented) return;
-    if (isImeComposing(event.nativeEvent)) {
-      if (event.key === "Escape" || event.key === "Process") {
-        event.stopPropagation();
-      }
-      return;
-    }
-    if (shouldClearSearchOnEscape(event.nativeEvent, query)) {
-      event.preventDefault();
-      event.stopPropagation();
-      onQueryChange("");
-    }
+    handleImeSafeSearchEscape(
+      event,
+      query,
+      () => onQueryChange(""),
+      imeGuardRef.current,
+    );
   };
 
   return (
     <div
       data-testid="archive-filters"
-      className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap"
+      className="flex min-w-0 flex-wrap items-center gap-2 md:flex-nowrap"
     >
-      <AppInputGroup className="h-8 min-w-48 flex-1 rounded-lg">
+      <AppInputGroup className="h-8 min-w-36 flex-1 rounded-lg md:min-w-48">
         <InputGroupAddon align="inline-start">
           <Search className="size-4 text-subtle-foreground" />
         </InputGroupAddon>
@@ -126,6 +121,8 @@ export function ArchiveFiltersToolbar({
           data-testid="archive-search"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
+          onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+          onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
           onKeyDown={handleSearchKeyDown}
           placeholder={t("archive.searchPlaceholder")}
           aria-label={t("archive.searchPlaceholder")}
@@ -155,7 +152,7 @@ export function ArchiveFiltersToolbar({
             options={workspaceSelectOptions}
             ariaLabel={t("archive.workspaceFilterLabel")}
             testId="archive-workspace-filter"
-            triggerClassName="w-40 sm:w-44"
+            triggerClassName="w-40 md:w-44"
             popupClassName="min-w-52"
           />
         )}

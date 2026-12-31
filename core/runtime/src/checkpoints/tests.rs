@@ -3631,4 +3631,164 @@ mod service_tests {
             preview_elapsed, diff_elapsed, restore_elapsed
         );
     }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn verify_restored_worktree_allows_case_only_rename_on_case_insensitive_fs() {
+        use crate::checkpoints::{classify::TreeEntry, worktree_apply::verify_restored_worktree};
+
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let target = dir.path().join("Foo.rs");
+        fs::write(&target, "pub fn renamed() {}\n").unwrap();
+        let blob_oid = git(dir.path(), &["hash-object", "-w", "Foo.rs"]);
+        let restore_groups = vec![(
+            "HEAD".to_string(),
+            vec![(
+                "Foo.rs".to_string(),
+                TreeEntry {
+                    mode: "100644".to_string(),
+                    blob_oid,
+                },
+            )],
+        )];
+        let delete_paths = vec!["foo.rs".to_string()];
+        verify_restored_worktree(
+            &cli,
+            dir.path(),
+            &restore_groups,
+            &delete_paths,
+            Duration::from_secs(10),
+        )
+        .expect("case-only rename should pass verification");
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn verify_restored_worktree_allows_case_only_dir_and_unicode_rename_on_case_insensitive_fs() {
+        use crate::checkpoints::{classify::TreeEntry, worktree_apply::verify_restored_worktree};
+
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/a.rs"), "pub fn dir_rename() {}\n").unwrap();
+        let dir_blob = git(dir.path(), &["hash-object", "-w", "src/a.rs"]);
+
+        fs::write(dir.path().join("übung.rs"), "pub fn unicode_rename() {}\n").unwrap();
+        let unicode_blob = git(dir.path(), &["hash-object", "-w", "übung.rs"]);
+
+        let restore_groups = vec![(
+            "HEAD".to_string(),
+            vec![
+                (
+                    "src/a.rs".to_string(),
+                    TreeEntry {
+                        mode: "100644".to_string(),
+                        blob_oid: dir_blob,
+                    },
+                ),
+                (
+                    "übung.rs".to_string(),
+                    TreeEntry {
+                        mode: "100644".to_string(),
+                        blob_oid: unicode_blob,
+                    },
+                ),
+            ],
+        )];
+        let delete_paths = vec!["Src/a.rs".to_string(), "Übung.rs".to_string()];
+        verify_restored_worktree(
+            &cli,
+            dir.path(),
+            &restore_groups,
+            &delete_paths,
+            Duration::from_secs(10),
+        )
+        .expect("case-only directory and Unicode renames should pass verification");
+    }
+
+    #[test]
+    fn round8_failed_rollback_retains_pre_restore_safety_ref() {
+        use crate::checkpoints::restore::rollback_and_cleanup_pre_restore;
+
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let head = git(dir.path(), &["rev-parse", "HEAD"]);
+        let safety_ref = "refs/pamu/checkpoints/round8-safety-test";
+        git(dir.path(), &["update-ref", safety_ref, &head]);
+
+        let err = rollback_and_cleanup_pre_restore(
+            &cli,
+            dir.path(),
+            dir.path(),
+            "0000000000000000000000000000000000000000",
+            safety_ref,
+            &["base.txt".to_string()],
+            Duration::from_secs(10),
+            Uuid::new_v4(),
+        );
+        assert!(err.is_err(), "invalid commit OID must fail rollback");
+        let resolved = resolve_checkpoint_ref(&cli, dir.path(), safety_ref).unwrap();
+        assert_eq!(
+            resolved.as_deref(),
+            Some(head.as_str()),
+            "pre-restore safety ref must remain pinned when rollback fails"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn round11_verify_restored_worktree_checks_unix_exec_bit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::checkpoints::classify::TreeEntry;
+        use crate::checkpoints::worktree_apply::verify_restored_worktree;
+
+        let dir = tempfile::tempdir().unwrap();
+        init_repo(dir.path());
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let script_path = dir.path().join("run.sh");
+        fs::write(&script_path, "#!/bin/sh\necho ok\n").unwrap();
+        let mut perms = fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o644);
+        fs::set_permissions(&script_path, perms).unwrap();
+        let blob = git(dir.path(), &["hash-object", "-w", "run.sh"]);
+
+        let restore_groups = vec![(
+            "HEAD".to_string(),
+            vec![(
+                "run.sh".to_string(),
+                TreeEntry {
+                    mode: "100755".to_string(),
+                    blob_oid: blob,
+                },
+            )],
+        )];
+        assert!(
+            verify_restored_worktree(
+                &cli,
+                dir.path(),
+                &restore_groups,
+                &[],
+                Duration::from_secs(10),
+            )
+            .is_err(),
+            "mode 0644 must fail verification when expected mode is 100755"
+        );
+        let mut exec_perms = fs::metadata(&script_path).unwrap().permissions();
+        exec_perms.set_mode(0o755);
+        fs::set_permissions(&script_path, exec_perms).unwrap();
+        verify_restored_worktree(
+            &cli,
+            dir.path(),
+            &restore_groups,
+            &[],
+            Duration::from_secs(10),
+        )
+        .expect("mode 0755 should pass verification for expected mode 100755");
+    }
 }

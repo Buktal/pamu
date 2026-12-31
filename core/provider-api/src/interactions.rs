@@ -8,6 +8,17 @@ use uuid::Uuid;
 
 use crate::session_ops::SubagentOrigin;
 
+// Semantic classification of an `InteractionOption` so policy checks never scrape localized labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum InteractionOptionKind {
+    AllowOnce,
+    AllowAlways,
+    DenyOnce,
+    DenyAlways,
+    Other,
+}
+
 // Selectable option displayed inside an approval or multiple-choice question interaction.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +26,8 @@ pub struct InteractionOption {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<InteractionOptionKind>,
 }
 
 // Expected textual input format for a free-text `Question` field.
@@ -146,6 +159,8 @@ pub enum Interaction {
         title: String,
         detail: String,
         options: Vec<InteractionOption>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
     },
     Question {
         questions: Vec<Question>,

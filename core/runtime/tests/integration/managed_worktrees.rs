@@ -154,6 +154,7 @@ impl ProviderAdapter for GatedWorktreeAdapter {
                                             interaction: Interaction::Approval {
                                                 title: "Approve write".into(),
                                                 detail: "Write file in worktree".into(),
+                                                command: None,
                                                 options: Vec::new(),
                                             },
                                         },

@@ -23,6 +23,7 @@ import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { useNavigationStore } from "@/state";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
+import type { TurnFailureRecoveryActions } from "./failure";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
 import { useThreadRewindHandlers } from "./rewind";
@@ -52,7 +53,6 @@ import {
   collectThreadSubagents,
   SubagentsStatusCapsule,
 } from "./turn/SubagentsStatusCapsule";
-import type { TurnFailureRecoveryActions } from "./turn/TurnFailureCard";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
@@ -210,6 +210,7 @@ function ThreadStageContent({
                   loadingOlder={summary.loadingOlder}
                   onLoadOlderHistory={projectionActions.loadOlderHistory}
                   onQueryChange={search.handleSearchQueryChange}
+                  onCompositionChange={search.handleSearchCompositionChange}
                   onNext={() => search.stepSearch(1)}
                   onPrev={() => search.stepSearch(-1)}
                   onClose={search.closeSearch}
@@ -233,7 +234,7 @@ function ThreadStageContent({
             onRetryTurn={handleRetryTurn}
             latestTurnId={latestTurnId}
             latestTurnFailureRecovery={latestTurnFailureRecovery}
-            searchQuery={search.searchOpen ? search.searchQuery : ""}
+            searchQuery={search.searchOpen ? search.committedSearchQuery : ""}
             matches={search.matches}
             activeMatchIndex={search.effectiveActiveMatchIndex}
             jumpNonce={search.searchJumpNonce}

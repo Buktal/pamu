@@ -544,6 +544,27 @@ fn allows_skill_md_symlink_targeting_non_skill_md_filename() {
     assert_eq!(verified, Some(dunce::canonicalize(&target).unwrap()));
 }
 
+/// Creates a directory symlink pointing at an unreachable UNC path, returning `false` on
+/// Windows when the OS denies symlink creation privileges.
+fn create_unc_dir_link_or_skip(link_path: &Path) -> bool {
+    #[cfg(windows)]
+    let link_res =
+        std::os::windows::fs::symlink_dir(Path::new(r"\\nonexistent.invalid\share"), link_path);
+    #[cfg(unix)]
+    let link_res = std::os::unix::fs::symlink(Path::new("//nonexistent.invalid/share"), link_path);
+    match link_res {
+        Ok(()) => true,
+        #[cfg(windows)]
+        Err(err)
+            if err.kind() == std::io::ErrorKind::PermissionDenied
+                || err.raw_os_error() == Some(1314) =>
+        {
+            false
+        }
+        Err(err) => panic!("failed to create UNC symlink: {err}"),
+    }
+}
+
 /// Verifies cyclic directory links emit explicit unreadable cycle diagnostics and intermediate
 /// network/UNC symlink targets emit `symlink_escape` instead of failing silently.
 #[test]
@@ -582,31 +603,168 @@ fn intermediate_symlink_cycle_and_unc_target_emit_diagnostics() {
 
     let unc_ws = tmp.path().join("unc-workspace");
     fs::create_dir_all(unc_ws.join(".claude")).unwrap();
-    let unc_link = unc_ws.join(".claude/rules");
-    #[cfg(windows)]
-    let link_res =
-        std::os::windows::fs::symlink_dir(Path::new(r"\\nonexistent.invalid\share"), &unc_link);
-    #[cfg(unix)]
-    let link_res = std::os::unix::fs::symlink(Path::new("//nonexistent.invalid/share"), &unc_link);
-    match link_res {
-        Ok(()) => {
-            let unc_rules =
-                discover_project_rules(Some(Uuid::new_v4()), Some(&unc_ws), Some("claude"), None);
-            assert!(
-                unc_rules
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.code == "symlink_escape"),
-                "expected symlink_escape diagnostic for UNC rules symlink, got {:?}",
-                unc_rules.diagnostics
-            );
-        }
-        #[cfg(windows)]
-        Err(err)
-            if err.kind() == std::io::ErrorKind::PermissionDenied
-                || err.raw_os_error() == Some(1314) => {}
-        Err(err) => panic!("failed to create UNC symlink: {err}"),
+    if create_unc_dir_link_or_skip(&unc_ws.join(".claude/rules")) {
+        let unc_rules =
+            discover_project_rules(Some(Uuid::new_v4()), Some(&unc_ws), Some("claude"), None);
+        assert!(
+            unc_rules
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "symlink_escape"),
+            "expected symlink_escape diagnostic for UNC rules symlink, got {:?}",
+            unc_rules.diagnostics
+        );
     }
+}
+
+/// Verifies skill subfolder symlink cycles emit `skill_unreadable` cycle diagnostics, stray
+/// regular files in skill roots are skipped silently, and UNC subfolder symlinks emit
+/// `symlink_escape` before probing `SKILL.md`.
+#[test]
+fn skill_subfolder_cycle_unc_and_regular_file_handled_safely() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let skills_root = ws.join(".agents/skills");
+    let valid_dir = skills_root.join("valid-skill");
+    fs::create_dir_all(&valid_dir).unwrap();
+    fs::write(
+        valid_dir.join("SKILL.md"),
+        "---\nname: valid-skill\ndescription: valid local skill\n---\n",
+    )
+    .unwrap();
+    fs::write(skills_root.join("README.md"), "# Not a skill folder\n").unwrap();
+
+    let cycle_a = tmp.path().join("sub-cycle-a");
+    let cycle_b = tmp.path().join("sub-cycle-b");
+    create_dir_link(&cycle_a, &cycle_b);
+    create_dir_link(&cycle_b, &cycle_a);
+    create_dir_link(&skills_root.join("loop-skill"), &cycle_a);
+
+    let res = discover_skills(Some(Uuid::new_v4()), Some(&ws), None, &[], Some("codex"));
+    assert_eq!(res.skills.len(), 1);
+    assert_eq!(res.skills[0].name, "valid-skill");
+    assert!(
+        res.diagnostics.iter().any(|d| d.code == "skill_unreadable"
+            && d.message.contains("Cyclic symlink")
+            && d.path.as_deref() == Some(".agents/skills/loop-skill/SKILL.md")),
+        "expected cycle skill_unreadable diagnostic for loop-skill, got {:?}",
+        res.diagnostics
+    );
+    assert!(
+        !res.diagnostics
+            .iter()
+            .any(|d| d.path.as_deref().is_some_and(|p| p.contains("README.md"))),
+        "expected regular file README.md to be skipped silently, got {:?}",
+        res.diagnostics
+    );
+
+    let unc_ws = tmp.path().join("unc-skill-workspace");
+    let unc_skills_root = unc_ws.join(".agents/skills");
+    fs::create_dir_all(&unc_skills_root).unwrap();
+    if create_unc_dir_link_or_skip(&unc_skills_root.join("unc-skill")) {
+        let unc_res = discover_skills(
+            Some(Uuid::new_v4()),
+            Some(&unc_ws),
+            None,
+            &[],
+            Some("codex"),
+        );
+        assert!(
+            unc_res
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "symlink_escape"
+                    && d.path.as_deref() == Some(".agents/skills/unc-skill/SKILL.md")),
+            "expected symlink_escape diagnostic for UNC skill subfolder, got {:?}",
+            unc_res.diagnostics
+        );
+    }
+}
+
+/// Verifies user-global rules allow local symlinked config directories while emitting explicit
+/// diagnostics for cyclic and UNC config directory links without probing the network.
+#[test]
+fn user_global_rules_symlink_cycle_and_unc_respect_readonly_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    let outside_claude = tmp.path().join("outside-claude");
+    fs::create_dir_all(&outside_claude).unwrap();
+    fs::write(outside_claude.join("CLAUDE.md"), "Global linked rule\n").unwrap();
+    let home_ok = tmp.path().join("home-ok");
+    fs::create_dir_all(&home_ok).unwrap();
+    create_dir_link(&home_ok.join(".claude"), &outside_claude);
+
+    let ok_res = discover_project_rules(None, None, Some("claude"), Some(&home_ok));
+    assert_eq!(ok_res.rules.len(), 1);
+    assert_eq!(
+        ok_res.rules[0].preview.as_deref(),
+        Some("Global linked rule\n")
+    );
+    assert!(
+        ok_res.diagnostics.is_empty(),
+        "expected zero diagnostics for local symlinked user rule dir, got {:?}",
+        ok_res.diagnostics
+    );
+
+    let home_cycle = tmp.path().join("home-cycle");
+    fs::create_dir_all(&home_cycle).unwrap();
+    let cycle_a = tmp.path().join("user-cycle-a");
+    let cycle_b = tmp.path().join("user-cycle-b");
+    create_dir_link(&cycle_a, &cycle_b);
+    create_dir_link(&cycle_b, &cycle_a);
+    create_dir_link(&home_cycle.join(".claude"), &cycle_a);
+
+    let cycle_res = discover_project_rules(None, None, Some("claude"), Some(&home_cycle));
+    assert!(
+        cycle_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "rule_unreadable" && d.message.contains("Cyclic symlink")),
+        "expected cycle rule_unreadable diagnostic for cyclic user rule dir, got {:?}",
+        cycle_res.diagnostics
+    );
+
+    let home_unc = tmp.path().join("home-unc");
+    fs::create_dir_all(&home_unc).unwrap();
+    if create_unc_dir_link_or_skip(&home_unc.join(".claude")) {
+        let unc_res = discover_project_rules(None, None, Some("claude"), Some(&home_unc));
+        assert!(
+            unc_res
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "symlink_escape"),
+            "expected symlink_escape diagnostic for UNC user rule dir, got {:?}",
+            unc_res.diagnostics
+        );
+    }
+}
+
+/// Verifies a duplicate symlink/junction alias encountered after reaching `MAX_WORKSPACE_SKILLS`
+/// does not falsely mark skill discovery as truncated.
+#[test]
+fn aliased_skill_at_capacity_does_not_mark_truncated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let skills_root = ws.join(".agents/skills");
+    for idx in 0..128 {
+        let dir = skills_root.join(format!("skill-{idx:03}"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: skill-{idx:03}\ndescription: skill {idx}\n---\n"),
+        )
+        .unwrap();
+    }
+    create_dir_link(&skills_root.join("z-alias"), &skills_root.join("skill-000"));
+
+    let res = discover_skills(Some(Uuid::new_v4()), Some(&ws), None, &[], Some("codex"));
+    assert_eq!(res.skills.len(), 128);
+    assert!(!res.truncated);
+    assert!(
+        !res.diagnostics.iter().any(|d| d.code == "skills_truncated"),
+        "expected no skills_truncated diagnostic for duplicate alias, got {:?}",
+        res.diagnostics
+    );
 }
 
 /// Verifies unreadable rule targets (e.g. broken junction/EACCES) emit explicit `rule_unreadable`

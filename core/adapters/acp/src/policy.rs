@@ -212,10 +212,28 @@ pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Inter
     let options: Vec<InteractionOption> = request
         .options
         .iter()
-        .map(|option| InteractionOption {
-            id: option.option_id.to_string(),
-            label: option.name.clone(),
-            description: None,
+        .map(|option| {
+            let kind = match option.kind {
+                PermissionOptionKind::AllowOnce => {
+                    Some(pamu_provider_api::InteractionOptionKind::AllowOnce)
+                }
+                PermissionOptionKind::AllowAlways => {
+                    Some(pamu_provider_api::InteractionOptionKind::AllowAlways)
+                }
+                PermissionOptionKind::RejectOnce => {
+                    Some(pamu_provider_api::InteractionOptionKind::DenyOnce)
+                }
+                PermissionOptionKind::RejectAlways => {
+                    Some(pamu_provider_api::InteractionOptionKind::DenyAlways)
+                }
+                _ => Some(pamu_provider_api::InteractionOptionKind::Other),
+            };
+            InteractionOption {
+                id: option.option_id.to_string(),
+                label: option.name.clone(),
+                description: None,
+                kind,
+            }
         })
         .collect();
 
@@ -249,10 +267,19 @@ pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Inter
         .as_ref()
         .map(|input| serde_json::to_string_pretty(input).unwrap_or_default())
         .unwrap_or_default();
+    let command = if matches!(fields.kind, Some(schema::ToolKind::Execute)) {
+        fields
+            .raw_input
+            .as_ref()
+            .and_then(pamu_adapter_support::tools::extract_command_from_input)
+    } else {
+        None
+    };
     Interaction::Approval {
         title,
         detail,
         options,
+        command,
     }
 }
 

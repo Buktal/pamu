@@ -12,6 +12,8 @@ import type {
   CheckpointRestoreFileReason,
   CheckpointRestorePreview,
   CheckpointRestorePreviewFile,
+  CheckpointRestoreScope,
+  CheckpointStatus,
   CommandFailureCode,
   Turn,
 } from "@pamu/contracts";
@@ -67,6 +69,16 @@ export function isConflictClassification(
   classification: CheckpointRestoreFileClassification,
 ): boolean {
   return classification === "external_modified";
+}
+
+// Returns whether a preview file can be selected and expanded for inline diff inspection.
+export function isSelectableRestoreFile(
+  file: Pick<CheckpointRestorePreviewFile, "classification">,
+): boolean {
+  return (
+    file.classification !== "unavailable" &&
+    file.classification !== "already_at_baseline"
+  );
 }
 
 // Partitions preview files into `safe`, `conflicts`, `unchanged` (`already_at_baseline`), and `unavailable`.
@@ -174,6 +186,9 @@ export function canSubmitCheckpointRestore(params: {
   confirmOverwriteConflicts: boolean;
   submitting: boolean;
   loading: boolean;
+  scope?: CheckpointRestoreScope;
+  previewError?: ParsedCheckpointError | null;
+  ignoreRestoreInProgress?: boolean;
 }): boolean {
   const {
     preview,
@@ -181,9 +196,20 @@ export function canSubmitCheckpointRestore(params: {
     confirmOverwriteConflicts,
     submitting,
     loading,
+    scope,
+    previewError,
+    ignoreRestoreInProgress = false,
   } = params;
-  if (!preview || loading || submitting) return false;
-  if (!preview.canApply || preview.blockedReason !== null) return false;
+  if (!preview || loading || submitting || previewError != null) return false;
+  if (scope !== undefined && preview.scope !== scope) return false;
+  const blockedOnlyByRestore =
+    ignoreRestoreInProgress && preview.blockedReason === "restore_in_progress";
+  if (
+    !blockedOnlyByRestore &&
+    (!preview.canApply || preview.blockedReason !== null)
+  ) {
+    return false;
+  }
   if (selectedPaths.size === 0) return false;
   if (
     requiresConflictOverwriteConfirmation(preview.files, selectedPaths) &&
@@ -247,6 +273,17 @@ export function getRestoreBlockedReasonKey(
   return BLOCKED_REASON_KEYS[reason];
 }
 
+// Returns whether a checkpoint status represents a restorable snapshot (parity with Rust runtime).
+export function isRestorableCheckpointStatus(
+  status: CheckpointStatus,
+): boolean {
+  return (
+    status === "ready" ||
+    status === "restored" ||
+    status === "partially_restored"
+  );
+}
+
 // Returns whether a later restorable checkpoint exists in the same execution root so cumulative scope can be offered.
 export function hasLaterRestorableCheckpoint(
   turns: readonly Turn[],
@@ -258,12 +295,7 @@ export function hasLaterRestorableCheckpoint(
   const targetRootKey = normalizeExecutionRootPathKey(executionRoot);
   for (let i = targetIdx + 1; i < turns.length; i += 1) {
     const cp = turns[i]?.checkpoint;
-    if (!cp) continue;
-    if (
-      cp.status !== "ready" &&
-      cp.status !== "restored" &&
-      cp.status !== "partially_restored"
-    ) {
+    if (!cp || !isRestorableCheckpointStatus(cp.status)) {
       continue;
     }
     if (normalizeExecutionRootPathKey(cp.executionRoot) === targetRootKey) {

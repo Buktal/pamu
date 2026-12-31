@@ -364,6 +364,24 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
     );
     expect(focusedHintsZhHtml).toContain("按 Shift+Esc 退出终端焦点");
 
+    const disabledEscapeHintsHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(TerminalViewportHints, {
+          platform: "windows",
+          hoveringPathLink: false,
+          terminalFocused: true,
+          escapeHintId: "term-escape-hint-off",
+          showEscapeHint: false,
+        }),
+      ),
+    );
+    expect(disabledEscapeHintsHtml).not.toContain("term-escape-hint-off");
+    expect(disabledEscapeHintsHtml).not.toContain(
+      'data-testid="terminal-focus-escape-hint"',
+    );
+
     // Verify Shift+Escape blurs xterm, prevents default, and focuses the active tab (with collapse-button fallback).
     const keyHandlerBox: {
       current: ((event: KeyboardEvent) => boolean) | null;

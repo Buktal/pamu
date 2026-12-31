@@ -9,7 +9,7 @@
 | 常量                                                                      | 值                     |
 | ------------------------------------------------------------------------- | ---------------------- |
 | `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
-| `MAX_PROVIDER_INSTANCES`                                                  | `64`                   |
+| `MAX_PROVIDER_INSTANCES` / `MAX_ENV_VARS_PER_INSTANCE`                    | `64` / `64`            |
 | `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`       | `64` / `8`             |
 | `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                      | `256`                  |
 | `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `50` / `250` % |
@@ -148,6 +148,7 @@
 | 常量                                                                                           | 值                                              |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                         | `64` / `64`                                     |
+| `MAX_EXTERNAL_MCP_ENV_VARS` / `MAX_EXTERNAL_MCP_HEADERS`                                       | `64` / `64`                                     |
 | `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                               | `32` / `100 KiB`                                |
 | `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                     | `128` / `16` / `250` 字符                       |
 | `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                         | `4 KiB` / `4`                                   |

@@ -9,6 +9,7 @@ import {
   type MarkdownWorkspaceContextValue,
 } from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
+import type { HeaderReservedLeftSlot } from "@/components/shell-chrome";
 import { SubagentSidePaneTabIcon } from "@/features/threads/turn/SubagentSummaryRow";
 import { openWorkspaceFileTabInSidePane } from "@/features/workspace/file-preview";
 import type { useWorkspaceGitSync } from "@/features/workspace/git";
@@ -87,6 +88,7 @@ function SidePaneChunkFallback() {
 
 export interface SidePaneCanvasContentProps {
   showRightSidePane: boolean;
+  sidePaneReservedLeftSlot?: HeaderReservedLeftSlot;
   sidePaneReservedRightSlot: "none" | "toggle" | "window-controls" | "both";
   activeExecutionRoot: ExecutionRootContext | null;
   activeThread: Thread | null;
@@ -101,6 +103,7 @@ export interface SidePaneCanvasContentProps {
 // Renders the mounted right sibling side pane wired to lazy domain tab views.
 export function SidePaneCanvasContent({
   showRightSidePane,
+  sidePaneReservedLeftSlot = "none",
   sidePaneReservedRightSlot,
   activeExecutionRoot,
   activeThread,
@@ -133,6 +136,7 @@ export function SidePaneCanvasContent({
               executionRoot={activeExecutionRoot}
               showCloseButton={false}
               showWindowControls={false}
+              reservedLeftSlot={sidePaneReservedLeftSlot}
               reservedRightSlot={sidePaneReservedRightSlot}
               filesSlot={
                 <Suspense fallback={<SidePaneChunkFallback />}>
@@ -147,7 +151,7 @@ export function SidePaneCanvasContent({
                   <WorkspaceChangesPane
                     executionRoot={activeExecutionRoot}
                     submittingDiffReview={submittingDiffReview}
-                    onSubmitDiffReview={handleSubmitDiffReview}
+                    onSubmitDiffReview={() => handleSubmitDiffReview()}
                   />
                 </Suspense>
               }

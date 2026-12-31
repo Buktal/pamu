@@ -12,6 +12,7 @@ import type {
   ProviderLaunchSpec,
 } from "@pamu/contracts";
 import {
+  isCancelledError,
   keepPreviousData,
   type QueryClient,
   useQuery,
@@ -172,6 +173,161 @@ export async function prefetchProviderCatalog(
   return queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey) ?? null;
 }
 
+const pendingForceRefreshByClient = new WeakMap<
+  QueryClient,
+  Map<string, number>
+>();
+const inflightForceRefreshByClient = new WeakMap<
+  QueryClient,
+  Map<string, Promise<ProviderCatalogSnapshot>>
+>();
+
+function getOrCreateClientMap<V>(
+  store: WeakMap<QueryClient, Map<string, V>>,
+  queryClient: QueryClient,
+): Map<string, V> {
+  let map = store.get(queryClient);
+  if (!map) {
+    map = new Map<string, V>();
+    store.set(queryClient, map);
+  }
+  return map;
+}
+
+// Acquires a per-QueryClient ref-counted force-refresh token so overlapping refreshes stay isolated.
+function acquirePendingForceRefresh(
+  queryClient: QueryClient,
+  serializedKey: string,
+): () => void {
+  const counts = getOrCreateClientMap(pendingForceRefreshByClient, queryClient);
+  counts.set(serializedKey, (counts.get(serializedKey) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const remaining = (counts.get(serializedKey) ?? 0) - 1;
+    if (remaining <= 0) {
+      counts.delete(serializedKey);
+    } else {
+      counts.set(serializedKey, remaining);
+    }
+  };
+}
+
+// Returns true while at least one explicit force-refresh call is active for `(queryClient, serializedKey)`.
+function hasPendingForceRefresh(
+  queryClient: QueryClient,
+  serializedKey: string,
+): boolean {
+  return (
+    (pendingForceRefreshByClient.get(queryClient)?.get(serializedKey) ?? 0) > 0
+  );
+}
+
+// Fetches and merges one provider catalog snapshot with consistent error normalization.
+async function fetchCatalogSnapshot(params: {
+  queryClient: QueryClient;
+  queryKey: ReturnType<typeof providerCatalogQueryKey>;
+  instanceId: string;
+  targetWorkspace: string;
+  forceRefresh: boolean;
+  formatError?: (error: unknown) => string;
+}): Promise<ProviderCatalogSnapshot> {
+  const {
+    queryClient,
+    queryKey,
+    instanceId,
+    targetWorkspace,
+    forceRefresh,
+    formatError,
+  } = params;
+  const previous = queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey);
+  try {
+    const next = await listProviderCatalog({
+      instanceId,
+      workspacePath: targetWorkspace || null,
+      forceRefresh,
+    });
+    return mergeCatalogSnapshots(previous, next, forceRefresh);
+  } catch (error) {
+    const base = forceRefresh
+      ? EMPTY_CATALOG_SNAPSHOT
+      : (previous ?? EMPTY_CATALOG_SNAPSHOT);
+    const message = formatError
+      ? formatError(error)
+      : error instanceof Error && error.message
+        ? error.message
+        : "Catalog refresh failed";
+    return {
+      ...base,
+      stale: true,
+      error: message,
+    };
+  }
+}
+
+// Fetches a fresh catalog snapshot using an explicit saved instance's canonical query key,
+// coalescing overlapping forced refreshes per `(queryClient, key)` and absorbing external cancellation.
+export async function refreshProviderCatalogForInstance(
+  queryClient: QueryClient,
+  params: {
+    instance: ProviderInstanceConfig;
+    workspacePath: string | null;
+    formatError?: (error: unknown) => string;
+  },
+): Promise<ProviderCatalogSnapshot> {
+  const { instance, workspacePath, formatError } = params;
+  const targetWorkspace = workspacePath?.trim() ?? "";
+  const queryKey = buildProviderCatalogKeyForInstance(instance, workspacePath);
+  const serializedKey = JSON.stringify(queryKey);
+  const inflightMap = getOrCreateClientMap(
+    inflightForceRefreshByClient,
+    queryClient,
+  );
+  const existing = inflightMap.get(serializedKey);
+  if (existing) {
+    return existing;
+  }
+  const release = acquirePendingForceRefresh(queryClient, serializedKey);
+  let promiseRef: Promise<ProviderCatalogSnapshot> | undefined;
+  const promise = (async (): Promise<ProviderCatalogSnapshot> => {
+    try {
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      return await queryClient.fetchQuery<ProviderCatalogSnapshot>({
+        queryKey,
+        staleTime: 0,
+        gcTime: PROVIDER_CATALOG_GC_MS,
+        retry: false,
+        queryFn: () =>
+          fetchCatalogSnapshot({
+            queryClient,
+            queryKey,
+            instanceId: instance.id,
+            targetWorkspace,
+            forceRefresh: true,
+            formatError,
+          }),
+      });
+    } catch (error) {
+      if (isCancelledError(error)) {
+        return (
+          queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey) ??
+          EMPTY_CATALOG_SNAPSHOT
+        );
+      }
+      throw error;
+    } finally {
+      if (promiseRef && inflightMap.get(serializedKey) === promiseRef) {
+        inflightMap.delete(serializedKey);
+      }
+      release();
+    }
+  })();
+  promiseRef = promise;
+  inflightMap.set(serializedKey, promise);
+  return promise;
+}
+
 interface UseProviderCatalogQueryParams {
   settings: ProviderLaunchSpec;
   workspacePath: string | null;
@@ -223,34 +379,23 @@ export function useProviderCatalogQuery({
       refetchOnMount: false,
       placeholderData: keepPreviousData,
       queryFn: async () => {
-        const forceRefresh = forceRefreshRef.current;
+        const serializedKey = JSON.stringify(queryKey);
+        const pendingForced = hasPendingForceRefresh(
+          queryClient,
+          serializedKey,
+        );
+        const forceRefresh = forceRefreshRef.current || pendingForced;
         forceRefreshRef.current = false;
-        const previous =
-          queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey);
-        try {
-          const instanceId =
-            settings.instanceId?.trim() || settings.provider.trim();
-          const next = await listProviderCatalog({
-            instanceId,
-            workspacePath: targetWorkspace || null,
-            forceRefresh,
-          });
-          return mergeCatalogSnapshots(previous, next, forceRefresh);
-        } catch (error) {
-          const base = forceRefresh
-            ? EMPTY_CATALOG_SNAPSHOT
-            : (previous ?? EMPTY_CATALOG_SNAPSHOT);
-          const message = formatError
-            ? formatError(error)
-            : error instanceof Error && error.message
-              ? error.message
-              : "Catalog refresh failed";
-          return {
-            ...base,
-            stale: true,
-            error: message,
-          };
-        }
+        const instanceId =
+          settings.instanceId?.trim() || settings.provider.trim();
+        return fetchCatalogSnapshot({
+          queryClient,
+          queryKey,
+          instanceId,
+          targetWorkspace,
+          forceRefresh,
+          formatError,
+        });
       },
     },
     queryClient,

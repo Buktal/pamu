@@ -56,14 +56,11 @@ pub async fn agent_terminal_create_setup(
                 )
             })?;
     let services = host.require_services()?;
-    let configured_shell = resolve_setup_shell(
-        services.settings.current().terminal_shell,
-        resolved.requires_powershell,
-    );
+    let configured_shell = services.settings.current().terminal_shell;
     services
         .terminals
         .create_setup_session(
-            &resolved.command,
+            &resolved,
             input.label,
             input.cols,
             input.rows,
@@ -71,24 +68,6 @@ pub async fn agent_terminal_create_setup(
         )
         .await
         .map_err(HostCommandError::from)
-}
-
-/// Drops a `cmd.exe` override on Windows when an official installer requires PowerShell (`irm | iex`).
-fn resolve_setup_shell(
-    configured_shell: Option<String>,
-    requires_powershell: bool,
-) -> Option<String> {
-    if !requires_powershell || !cfg!(windows) {
-        return configured_shell;
-    }
-    configured_shell.filter(|shell| {
-        let lower = std::path::Path::new(shell)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(shell)
-            .to_ascii_lowercase();
-        lower != "cmd" && lower != "cmd.exe"
-    })
 }
 
 /// Lists all open terminal sessions (optionally filtered to a single workspace and/or worktree).

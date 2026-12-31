@@ -1964,13 +1964,16 @@ export type ImportNativeSessionsResult = {
 	failedCount: number,
 };
 
-export type Interaction = { kind: "approval"; title: string; detail: string; options: InteractionOption[] } | { kind: "question"; questions: Question[] };
+export type Interaction = { kind: "approval"; title: string; detail: string; options: InteractionOption[]; command?: string | null } | { kind: "question"; questions: Question[] };
 
 export type InteractionOption = {
 	id: string,
 	label: string,
 	description: string | null,
+	kind?: InteractionOptionKind | null,
 };
+
+export type InteractionOptionKind = "allowOnce" | "allowAlways" | "denyOnce" | "denyAlways" | "other";
 
 export type InteractionReply = { type: "choose"; optionId: string } | { type: "answer"; answers: { [key in string]: QuestionAnswer } } | { type: "dismiss" };
 
@@ -2764,7 +2767,7 @@ export type PullRequestCheckLogResult = {
 	jobId: number | null,
 	excerpt: string | null,
 	truncated: boolean,
-	totalLines: number,
+	totalLines: number | null,
 	fetchedAt: number,
 };
 

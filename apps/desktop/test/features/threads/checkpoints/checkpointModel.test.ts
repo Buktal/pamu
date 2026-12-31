@@ -380,9 +380,10 @@ describe("classifyCheckpointDiff and file helpers", () => {
       scope: "turn",
     });
 
-    store
+    const lockToken = store
       .getState()
-      .setRestoreInProgress(true, { threadId: "thread-1", turnId: "turn-1" });
+      .acquireRestoreLock({ threadId: "thread-1", turnId: "turn-1" });
+    expect(lockToken).not.toBeNull();
     expect(store.getState().restoreInProgress).toBe(true);
     expect(store.getState().activeRestoreThreadId).toBe("thread-1");
     expect(store.getState().activeRestoreTurnId).toBe("turn-1");
@@ -393,6 +394,10 @@ describe("classifyCheckpointDiff and file helpers", () => {
     // Closing dialog does not falsely clear an in-flight backend restore lock.
     expect(store.getState().restoreInProgress).toBe(true);
 
+    if (lockToken) {
+      store.getState().releaseRestoreLock(lockToken);
+    }
+    expect(store.getState().restoreInProgress).toBe(false);
     store.getState().reset();
     expect(store.getState().restoreInProgress).toBe(false);
     expect(store.getState().activeRestoreThreadId).toBeNull();

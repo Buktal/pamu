@@ -12,6 +12,7 @@ export const IME_POST_COMPOSITION_GRACE_MS = 50;
 export interface ImeCompositionGuard {
   onCompositionStart: () => void;
   onCompositionEnd: () => void;
+  isComposing: () => boolean;
   isComposingOrRecentlyEnded: () => boolean;
   reset: () => void;
 }
@@ -30,6 +31,9 @@ export function createImeCompositionGuard(
     onCompositionEnd() {
       composing = false;
       lastCompositionEndAt = now();
+    },
+    isComposing() {
+      return composing;
     },
     isComposingOrRecentlyEnded() {
       if (composing) return true;
@@ -54,7 +58,31 @@ export function isSubmitEnterBlocked(
   );
 }
 
-// Clears search input on non-composing unmodified Escape while suppressing Escape during active IME composition.
+// Returns true when an event occurs during active/recent IME composition, stopping Escape/Process propagation.
+export function shouldSuppressImeKeyEvent(
+  event: {
+    key: string;
+    keyCode?: number;
+    nativeEvent?: { isComposing?: boolean; keyCode?: number; key: string };
+    isComposing?: boolean;
+    stopPropagation: () => void;
+  },
+  imeGuard?: Pick<ImeCompositionGuard, "isComposingOrRecentlyEnded">,
+): boolean {
+  const composing =
+    isImeComposing({
+      key: event.nativeEvent?.key ?? event.key,
+      isComposing: event.nativeEvent?.isComposing ?? event.isComposing ?? false,
+      keyCode: event.nativeEvent?.keyCode ?? event.keyCode ?? 0,
+    }) || Boolean(imeGuard?.isComposingOrRecentlyEnded());
+  if (!composing) return false;
+  if (event.key === "Escape" || event.key === "Process") {
+    event.stopPropagation();
+  }
+  return true;
+}
+
+// Clears search input on non-composing unmodified Escape while suppressing Escape during active/recent IME composition.
 export function handleImeSafeSearchEscape(
   event: {
     key: string;
@@ -71,12 +99,14 @@ export function handleImeSafeSearchEscape(
   },
   query: string,
   onClear: () => void,
+  imeGuard?: Pick<ImeCompositionGuard, "isComposingOrRecentlyEnded">,
 ): void {
-  const composing = isImeComposing({
-    key: event.key,
-    isComposing: event.nativeEvent?.isComposing ?? event.isComposing ?? false,
-    keyCode: event.keyCode ?? 0,
-  });
+  const composing =
+    isImeComposing({
+      key: event.key,
+      isComposing: event.nativeEvent?.isComposing ?? event.isComposing ?? false,
+      keyCode: event.keyCode ?? 0,
+    }) || Boolean(imeGuard?.isComposingOrRecentlyEnded());
   if (composing) {
     if (event.key === "Escape" || event.key === "Process") {
       event.stopPropagation();

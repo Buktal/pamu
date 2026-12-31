@@ -552,6 +552,6 @@ pub struct PullRequestCheckLogResult {
     pub job_id: Option<u64>,
     pub excerpt: Option<String>,
     pub truncated: bool,
-    pub total_lines: u32,
+    pub total_lines: Option<u32>,
     pub fetched_at: i64,
 }

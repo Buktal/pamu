@@ -7,11 +7,7 @@ import type { PullRequestReviewThread } from "@pamu/contracts";
 import { AlertCircle, RefreshCw, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import {
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { GuardedActionButton } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -41,34 +37,22 @@ function SendThreadButton({
   onSendThreadToAgent: (thread: PullRequestReviewThread) => void;
 }) {
   const { t } = useTranslation();
-  const button = (
-    <Button
+  return (
+    <GuardedActionButton
       type="button"
       variant="outline"
       size="xs"
       data-testid={`pr-review-thread-send-${thread.id}`}
       disabled={agentAvailability.disabled}
+      disabledReason={
+        agentAvailability.reasonKey ? t(agentAvailability.reasonKey) : null
+      }
       onClick={() => onSendThreadToAgent(thread)}
       className="shrink-0 gap-1"
     >
       <Sparkles className="size-3" />
       <span>{t("pullRequests.sendToAgentAction")}</span>
-    </Button>
-  );
-
-  if (!agentAvailability.disabled || !agentAvailability.reasonKey) {
-    return button;
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        {button}
-      </TooltipTrigger>
-      <AppTooltipContent side="top">
-        <span className="text-sm">{t(agentAvailability.reasonKey)}</span>
-      </AppTooltipContent>
-    </Tooltip>
+    </GuardedActionButton>
   );
 }
 
@@ -88,7 +72,7 @@ function PullRequestReviewThreadCard({
   return (
     <li
       data-testid={`pr-review-thread-${thread.id}`}
-      className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface-recessed p-2"
+      className="flex flex-col gap-1.5 py-2 first:pt-0.5 last:pb-0.5"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
@@ -182,7 +166,7 @@ export function PullRequestReviewThreads({
 
   return (
     <div data-testid="pr-review-threads-list" className="flex flex-col gap-1.5">
-      <ul className="m-0 flex max-h-48 list-none flex-col gap-1.5 overflow-y-auto p-0">
+      <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle p-0">
         {threads.map((thread) => (
           <PullRequestReviewThreadCard
             key={thread.id}

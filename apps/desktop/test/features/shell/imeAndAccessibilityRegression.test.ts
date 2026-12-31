@@ -199,7 +199,8 @@ describe("CJK IME composition protection across WebView2, WKWebView, and WebKitG
         const hasGuard =
           snippet.includes("isImeComposing") ||
           snippet.includes("isModEnterSubmit") ||
-          snippet.includes("editor.isComposing");
+          snippet.includes("editor.isComposing") ||
+          snippet.includes("shouldSuppressImeKeyEvent");
         if (!hasGuard) {
           missingGuard.push(
             `${relative(UI_ROOT, file).split("\\").join("/")}:${lineIndex + 1}`,
@@ -289,6 +290,58 @@ describe("CJK IME composition protection across WebView2, WKWebView, and WebKitG
     expect(responses).toBe(0);
     approvalKeyDown(makeSyntheticKeyEvent({ key: "Escape" }));
     expect(responses).toBe(1);
+
+    // Round 11: direct 1-9 shortcut ignores Shift and events from non-option utility controls.
+    let digitResponses = 0;
+    const digitCard = createElement(ApprovalInteractionCard, {
+      request: {
+        id: "req-digit",
+        turnId: "00000000-0000-0000-0000-000000000003",
+        kind: "approval",
+        title: "Run shell command",
+        detail: "echo ok",
+        options: [
+          { id: "allow", label: "Allow once", description: null },
+          { id: "deny", label: "Deny", description: null },
+        ],
+        subagentOrigin: null,
+      },
+      submitting: false,
+      queueCount: 1,
+      errorMessage: null,
+      onRespond: () => {
+        digitResponses += 1;
+      },
+    });
+    const digitSection = findRenderedElement(
+      digitCard,
+      (el) => el.type === "section" && typeof el.props.onKeyDown === "function",
+    );
+    const digitKeyDown = digitSection?.props.onKeyDown as (e: unknown) => void;
+    const utilityTarget = {
+      tagName: "BUTTON",
+      isContentEditable: false,
+      closest: () => null,
+    };
+    digitKeyDown({
+      ...makeSyntheticKeyEvent({ key: "1", shiftKey: true }),
+      target: utilityTarget,
+    });
+    digitKeyDown({
+      ...makeSyntheticKeyEvent({ key: "1" }),
+      target: utilityTarget,
+    });
+    expect(digitResponses).toBe(0);
+    digitKeyDown({
+      ...makeSyntheticKeyEvent({ key: "1" }),
+      target: {
+        tagName: "BUTTON",
+        isContentEditable: false,
+        closest: (selector: string) =>
+          selector.includes("data-approval-options") ? {} : null,
+      },
+    });
+    expect(digitResponses).toBe(1);
   });
 });
 

@@ -25,7 +25,11 @@ export const diffCommentsLocale = defineLocaleBundle({
       outdatedCountSuffix: " · {{count}} 条已过时",
       reviewTurnHeader: "请根据以下差异行内评审意见进行修改或回复：",
       queuedToHomeNotice: "已将 {{count}} 条评审意见加入首页输入框",
+      truncatedHomeNotice:
+        "已将 {{queued}} 条评审意见加入首页输入框，另有 {{omitted}} 条超出上限并保留待发",
       sentReviewNotice: "已发送 {{count}} 条评审意见",
+      truncatedReviewNotice:
+        "已提交 {{sent}} 条评审意见，另有 {{omitted}} 条超出单次上限并保留待发",
       errorEmptyComment: "评审意见不能为空",
       errorCommentTooLong: "单条评审意见超出长度上限（{{max}} 字符）",
       errorCountLimit: "单次最多保留 {{max}} 条待发送评审意见",
@@ -58,7 +62,11 @@ export const diffCommentsLocale = defineLocaleBundle({
         "Please address the following inline diff review comments:",
       queuedToHomeNotice:
         "Queued {{count}} review comments in the Home composer",
+      truncatedHomeNotice:
+        "Queued {{queued}} review comments in the Home composer; {{omitted}} exceeded the limit and remain pending",
       sentReviewNotice: "Sent {{count}} review comments",
+      truncatedReviewNotice:
+        "Sent {{sent}} review comments; {{omitted}} exceeded the per-turn limit and remain pending",
       errorEmptyComment: "Review comment cannot be empty",
       errorCommentTooLong: "Comment exceeds the maximum length ({{max}} chars)",
       errorCountLimit:

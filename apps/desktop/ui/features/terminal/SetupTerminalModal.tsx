@@ -9,7 +9,8 @@ import type {
   TerminalSessionInfo,
 } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { Loader2, RotateCcw, Square, Terminal } from "lucide-react";
+import { AlertCircle, RotateCcw, Square, Terminal } from "lucide-react";
+import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -20,6 +21,9 @@ import {
   AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
+import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Dialog } from "@/components/ui/dialog";
 import type { TranslationKey } from "@/i18n";
 import {
@@ -42,28 +46,43 @@ const ACTION_TITLE_KEYS: Record<SetupTerminalAction, TranslationKey> = {
   login: "terminal.setupModalTitleLogin",
 };
 
-function resolveStatusLabel(
+function resolveStatusMeta(
   session: TerminalSessionInfo | null,
   spawning: boolean,
   spawnError: string | null,
   t: TFunction,
-): string {
-  if (spawning) return t("terminal.statusStarting");
-  if (spawnError) return t("terminal.statusError");
-  if (!session) return t("terminal.statusStarting");
-  if (session.status === "running" || session.status === "starting") {
-    return t("terminal.statusRunning");
+): { label: string; tone: StatusBadgeTone } {
+  if (spawning) {
+    return { label: t("terminal.statusStarting"), tone: "neutral" };
+  }
+  if (spawnError) {
+    return { label: t("terminal.statusError"), tone: "destructive" };
+  }
+  if (!session) {
+    return { label: t("terminal.statusStarting"), tone: "neutral" };
+  }
+  if (session.status === "starting") {
+    return { label: t("terminal.statusStarting"), tone: "neutral" };
+  }
+  if (session.status === "running") {
+    return { label: t("terminal.statusRunning"), tone: "info" };
   }
   if (session.status === "exited") {
     if (session.exitCode !== null) {
-      return t("terminal.statusExitedCode", { code: session.exitCode });
+      return {
+        label: t("terminal.statusExitedCode", { code: session.exitCode }),
+        tone: session.exitCode === 0 ? "neutral" : "destructive",
+      };
     }
     if (session.exitSignal) {
-      return t("terminal.statusExitedSignal", { signal: session.exitSignal });
+      return {
+        label: t("terminal.statusExitedSignal", { signal: session.exitSignal }),
+        tone: "destructive",
+      };
     }
-    return t("terminal.statusExited");
+    return { label: t("terminal.statusExited"), tone: "neutral" };
   }
-  return t("terminal.statusError");
+  return { label: t("terminal.statusError"), tone: "destructive" };
 }
 
 // Renders the embedded setup terminal dialog for a provider install, upgrade, or login action.
@@ -73,10 +92,12 @@ export function SetupTerminalModal({
   onClose,
 }: SetupTerminalModalProps) {
   const { t } = useTranslation();
+  const footerRef = useRef<HTMLDivElement | null>(null);
   const {
     session,
     spawning,
     spawnError,
+    stopError,
     stopping,
     rechecking,
     handleSessionChange,
@@ -86,13 +107,20 @@ export function SetupTerminalModal({
     handleRetry,
   } = useSetupTerminalSession(request);
 
+  const handleEscapeTerminalFocus = useCallback(() => {
+    const firstEnabled = footerRef.current?.querySelector<HTMLButtonElement>(
+      "button:not([disabled])",
+    );
+    firstEnabled?.focus();
+  }, []);
+
   if (!request) return null;
 
   const isRunning =
     session !== null &&
     (session.status === "running" || session.status === "starting");
   const canRetry = !spawning && !isRunning;
-  const statusLabel = resolveStatusLabel(session, spawning, spawnError, t);
+  const statusMeta = resolveStatusMeta(session, spawning, spawnError, t);
 
   return (
     <Dialog
@@ -103,10 +131,10 @@ export function SetupTerminalModal({
     >
       <AppDialogContent
         data-testid="setup-terminal-modal"
-        className="w-[min(92vw,48rem)] max-w-none"
+        className="flex max-h-[85dvh] w-[min(92vw,48rem)] max-w-none flex-col gap-0 overflow-hidden p-0"
       >
-        <AppDialogHeader>
-          <div className="flex items-center justify-between gap-3 pr-8">
+        <AppDialogHeader flush>
+          <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
               <Terminal
                 className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -118,20 +146,21 @@ export function SetupTerminalModal({
                 })}
               </AppDialogTitle>
             </div>
-            <span
+            <StatusBadge
+              tone={statusMeta.tone}
               data-testid="setup-terminal-status"
-              className="shrink-0 rounded-full border border-border bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+              className="shrink-0"
             >
-              {statusLabel}
-            </span>
+              {statusMeta.label}
+            </StatusBadge>
           </div>
           <AppDialogDescription>
             {t("terminal.setupModalDescription")}
           </AppDialogDescription>
         </AppDialogHeader>
 
-        <AppDialogBody className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+        <AppDialogBody className="flex flex-col gap-3 px-5 py-4 [scrollbar-gutter:auto]">
+          <div className="flex items-center gap-2 rounded-lg bg-surface-recessed px-3 py-2 text-xs">
             <span className="shrink-0 text-muted-foreground">
               {t("terminal.setupModalCommandLabel")}
             </span>
@@ -143,7 +172,7 @@ export function SetupTerminalModal({
             </code>
           </div>
 
-          <div className="relative flex h-[22rem] min-h-[18rem] w-full flex-col overflow-hidden rounded-lg border border-border bg-terminal-background p-2">
+          <div className="relative flex h-[min(22rem,48dvh)] min-h-48 w-full flex-col overflow-hidden rounded-lg bg-terminal-background">
             {session ? (
               <TerminalViewport
                 key={session.terminalId}
@@ -151,6 +180,8 @@ export function SetupTerminalModal({
                 session={session}
                 platform={platform}
                 autoFocus
+                allowEscapeFocusInModal
+                onEscapeFocus={handleEscapeTerminalFocus}
                 showClear={false}
                 showQuoteSelection={false}
                 onSessionChange={handleSessionChange}
@@ -164,7 +195,7 @@ export function SetupTerminalModal({
                 data-testid="setup-terminal-loading"
                 className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
               >
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <AppSpinner className="size-4" />
                 <span>{t("terminal.creatingSession")}</span>
               </div>
             ) : (
@@ -172,7 +203,7 @@ export function SetupTerminalModal({
                 data-testid="setup-terminal-error"
                 className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
               >
-                <p className="text-sm font-medium text-destructive">
+                <p className="text-sm font-medium text-destructive-surface-foreground">
                   {t("terminal.startFailedTitle")}
                 </p>
                 {spawnError && (
@@ -183,6 +214,16 @@ export function SetupTerminalModal({
               </div>
             )}
           </div>
+
+          {stopError && session !== null && (
+            <StatusAlert
+              tone="destructive"
+              icon={<AlertCircle />}
+              title={t("terminal.stopFailedTitle")}
+              description={stopError}
+              data-testid="setup-terminal-stop-error"
+            />
+          )}
 
           {rechecking && (
             <p
@@ -195,43 +236,48 @@ export function SetupTerminalModal({
           )}
         </AppDialogBody>
 
-        <AppDialogFooter className="justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {isRunning && (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                data-testid="setup-terminal-stop"
-                disabled={stopping}
-                onClick={() => void handleStop()}
-              >
-                <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t("terminal.stop")}</span>
-              </Button>
-            )}
-            {canRetry && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                data-testid="setup-terminal-retry"
-                onClick={handleRetry}
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t("terminal.setupModalRetry")}</span>
-              </Button>
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="setup-terminal-close"
-            onClick={onClose}
+        <AppDialogFooter flush={false} className="justify-between gap-2">
+          <div
+            ref={footerRef}
+            className="flex w-full items-center justify-between gap-2"
           >
-            {t("terminal.close")}
-          </Button>
+            <div className="flex items-center gap-2">
+              {isRunning && (
+                <Button
+                  type="button"
+                  variant="destructive-outline"
+                  size="sm"
+                  data-testid="setup-terminal-stop"
+                  disabled={stopping}
+                  onClick={() => void handleStop()}
+                >
+                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("terminal.stop")}</span>
+                </Button>
+              )}
+              {canRetry && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="setup-terminal-retry"
+                  onClick={handleRetry}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t("terminal.setupModalRetry")}</span>
+                </Button>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="setup-terminal-close"
+              onClick={onClose}
+            >
+              {t("terminal.close")}
+            </Button>
+          </div>
         </AppDialogFooter>
       </AppDialogContent>
     </Dialog>

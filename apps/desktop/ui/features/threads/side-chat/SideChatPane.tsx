@@ -154,6 +154,7 @@ export function SideChatPane({
 
       {hasPendingInteraction && tab.childThreadId && (
         <InteractionDock
+          key={tab.childThreadId}
           threadId={tab.childThreadId}
           requests={session.pendingRequests}
           snapshotHydrated={session.snapshot !== null}

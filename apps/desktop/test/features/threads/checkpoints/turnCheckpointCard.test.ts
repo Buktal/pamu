@@ -382,24 +382,31 @@ describe("TurnCheckpointCard", () => {
     }
 
     // Store-level in-flight restore lock disables Restore automatically without extra props.
-    checkpointRestoreDialogStore
+    const lockToken = checkpointRestoreDialogStore
       .getState()
-      .setRestoreInProgress(true, { threadId: "thread-1", turnId: "turn-1" });
-    const restoringHtml = await renderInLocale(
-      "zh-CN",
-      createElement(TurnCheckpointCard, {
-        threadId: "thread-1",
-        turnId: "turn-1",
-        turnStatus: "completed",
-        checkpoint: makeCheckpoint(),
-      }),
-    );
-    expect(restoringHtml).toContain(
-      'data-disabled-reason="restore_in_progress"',
-    );
-    expect(
-      extractButtonTag(restoringHtml, "turn-checkpoint-restore-button"),
-    ).toContain('disabled=""');
+      .acquireRestoreLock({ threadId: "thread-1", turnId: "turn-1" });
+    expect(lockToken).not.toBeNull();
+    try {
+      const restoringHtml = await renderInLocale(
+        "zh-CN",
+        createElement(TurnCheckpointCard, {
+          threadId: "thread-1",
+          turnId: "turn-1",
+          turnStatus: "completed",
+          checkpoint: makeCheckpoint(),
+        }),
+      );
+      expect(restoringHtml).toContain(
+        'data-disabled-reason="restore_in_progress"',
+      );
+      expect(
+        extractButtonTag(restoringHtml, "turn-checkpoint-restore-button"),
+      ).toContain('disabled=""');
+    } finally {
+      if (lockToken) {
+        checkpointRestoreDialogStore.getState().releaseRestoreLock(lockToken);
+      }
+    }
   });
 
   test("does not render noise cards for empty, non_git, capturing, or active streaming turns inside AssistantMessageRow", async () => {

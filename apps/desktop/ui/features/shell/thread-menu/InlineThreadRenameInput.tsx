@@ -24,6 +24,7 @@ export function InlineThreadRenameInput({
   onChangeTitle,
   onCompositionStart,
   onCompositionEnd,
+  onFocus,
   onKeyDown,
   onBlur,
   className,
@@ -43,6 +44,7 @@ export function InlineThreadRenameInput({
       onChange={(event) => onChangeTitle(event.target.value)}
       onCompositionStart={onCompositionStart}
       onCompositionEnd={onCompositionEnd}
+      onFocus={onFocus}
       onKeyDown={onKeyDown}
       onBlur={onBlur}
       className={cn(

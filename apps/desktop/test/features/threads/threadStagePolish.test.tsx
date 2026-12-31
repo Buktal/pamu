@@ -734,4 +734,33 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
       text: "Second line",
     });
   });
+
+  test("round11: TurnNavigatorRail strips pamu-quote JSON fences from preview and aria-label", () => {
+    const quotedPrompt = [
+      "Summarize this snippet",
+      "```pamu-quote",
+      JSON.stringify([
+        {
+          sourceKind: "assistant",
+          text: "quoted text",
+        },
+      ]),
+      "```",
+    ].join("\n");
+    const items = buildTurnNavigatorItems([
+      makeTimelineRow("t-q", quotedPrompt),
+      makeTimelineRow("t-2", "Follow-up question"),
+    ]);
+    expect(items[0]?.preview).toBe("Summarize this snippet");
+    expect(items[0]?.preview).not.toContain("pamu-quote");
+
+    const html = renderHtml(
+      <TurnNavigatorRail
+        items={items}
+        activeIndex={0}
+        onSelectTurn={() => {}}
+      />,
+    );
+    expect(html).not.toContain("pamu-quote");
+  });
 });

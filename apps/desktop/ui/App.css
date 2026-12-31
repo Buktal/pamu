@@ -94,7 +94,7 @@
   --success: #166b32;
   --success-surface: #eaf7ee;
   --success-surface-foreground: #166b32;
-  --warning: #e07b00;
+  --warning: #b86000;
   --warning-surface: rgb(224 123 0 / 12%);
   --warning-surface-foreground: #914e00;
   --destructive: #e03131;
@@ -214,6 +214,7 @@
   --drop-overlay: rgb(255 255 255 / 80%);
   --table-edge-shadow-left: inset 12px 0 12px -12px rgb(0 0 0 / 16%);
   --table-edge-shadow-right: inset -12px 0 12px -12px rgb(0 0 0 / 16%);
+  --brand-icon-plate: var(--surface);
 }
 
 .dark {
@@ -392,6 +393,7 @@
   --drop-overlay: rgb(32 32 32 / 82%);
   --table-edge-shadow-left: inset 12px 0 12px -12px rgb(0 0 0 / 48%);
   --table-edge-shadow-right: inset -12px 0 12px -12px rgb(0 0 0 / 48%);
+  --brand-icon-plate: #e5e5e5;
 }
 
 @theme inline {
@@ -419,6 +421,7 @@
   --color-surface-hover: var(--surface-hover);
   --color-hover: var(--hover);
   --color-selected: var(--selected);
+  --color-brand-icon-plate: var(--brand-icon-plate);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);

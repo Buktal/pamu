@@ -12,7 +12,7 @@ import {
 import {
   isLatestFailedTurn,
   resolveTurnFailure,
-} from "@/features/threads/turn/turnFailureModel";
+} from "@/features/threads/failure";
 import {
   buildTurnWorkPresentation,
   deriveToolDisplaySummary,
@@ -23,6 +23,7 @@ import {
   toolDisclosureKey,
 } from "@/features/threads/turn/turnWorkModel";
 import { projectAssistantCodeComments } from "@/lib/code-comments";
+import { parsePromptSelectionQuotes } from "@/lib/selection-quotes";
 
 export interface TimelineRow {
   key: string;
@@ -282,7 +283,7 @@ function extractRowSearchableFields(row: TimelineRow): SearchableField[] {
   if (row.showUserRow) {
     appendSearchableField(
       fields,
-      row.turn.prompt,
+      parsePromptSelectionQuotes(row.turn.prompt).visiblePrompt,
       "user_prompt",
       userPromptTargetId(row.turnId),
       [],

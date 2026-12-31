@@ -1,7 +1,7 @@
 //! Provider connection creation, hot-switch / restart decisions, tracked abortable spawning,
 //! and idle connection reclamation shared by normal turns, compactions, and maintenance tasks.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_provider_api::{
     PermissionMode, ProviderAdapter, ProviderCommand, ResolvedProviderLaunch,
@@ -23,6 +23,27 @@ use super::{
     session::{ConnectionTask, run_connection, teardown_provider_connection},
     subagents::settle_drained_connection_subagents,
 };
+
+/// Computes the canonical repository root key off the async executor, logging on join errors
+/// and falling back to normalized identity key so workspace command rules never silently disable.
+pub(in crate::runtime) async fn resolve_repo_root_key_off_lock(workspace: PathBuf) -> String {
+    let fallback =
+        crate::workspace::normalize_stored_path_identity_key(&workspace.to_string_lossy());
+    match tokio::task::spawn_blocking(move || {
+        crate::workspace::resolve_canonical_repo_root_key(&workspace)
+    })
+    .await
+    {
+        Ok(key) => key,
+        Err(err) => {
+            log::warn!(
+                target: "pamu::runtime",
+                "resolve_canonical_repo_root_key join failed; using normalized path fallback: {err}"
+            );
+            fallback
+        }
+    }
+}
 
 /// Detached provider connection handle and drained non-terminal subagents settled outside `Mutex<State>`.
 pub(in crate::runtime) struct DetachedConnection {
@@ -94,6 +115,7 @@ pub(in crate::runtime) struct ConnectionExecution {
     pub model_id: Option<String>,
     pub reasoning_effort: Option<String>,
     pub allow_hot_switch: bool,
+    pub repo_root_key: String,
 }
 
 impl State {
@@ -114,6 +136,7 @@ impl State {
             permission_mode,
             model_id,
             reasoning_effort,
+            repo_root_key,
             ..
         } = execution;
         let mut inserted_new = false;
@@ -135,7 +158,6 @@ impl State {
                 active_secret_values.extend(server.secret_values.iter().cloned());
             }
             let workspace = record.execution_root().to_path_buf();
-            let repo_root_key = crate::workspace::resolve_canonical_repo_root_key(&workspace);
             let context = SessionContext {
                 launch: runtime_launch,
                 workspace: workspace.clone(),

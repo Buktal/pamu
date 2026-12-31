@@ -350,19 +350,26 @@ fn parse_disabled_user_skills(
         return;
     };
     let mut kept = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut dropped_any = false;
     for item in arr {
         if kept.len() >= MAX_DISABLED_USER_SKILLS {
             dropped_any = true;
             break;
         }
-        if let Some(s) = item.as_str() {
+        if let Some(s) = item.as_str()
+            && super::settings::is_valid_trimmed_token(s, super::settings::MAX_SETTINGS_KEY_BYTES)
+        {
             let trimmed = s.trim();
-            if !trimmed.is_empty() && trimmed.len() <= 256 && !trimmed.chars().any(char::is_control)
-            {
-                kept.push(s.to_string());
-                continue;
+            if trimmed.len() != s.len() {
+                dropped_any = true;
             }
+            if seen.insert(trimmed.to_string()) {
+                kept.push(trimmed.to_string());
+            } else {
+                dropped_any = true;
+            }
+            continue;
         }
         dropped_any = true;
     }
@@ -391,19 +398,23 @@ fn parse_workspace_reasoning_efforts(
             tracker.drop_entry(format!("workspaceReasoningEfforts.{k}"));
             continue;
         }
-        let kt = k.trim();
-        if let Some(vs) = v.as_str() {
-            let vt = vs.trim();
-            if !kt.is_empty()
-                && kt.len() <= 256
-                && !kt.chars().any(char::is_control)
-                && !vt.is_empty()
-                && vt.len() <= 64
-                && !vt.chars().any(char::is_control)
-            {
-                kept.insert(k.clone(), vs.to_string());
-                continue;
+        if let Some(vs) = v.as_str()
+            && super::settings::is_valid_trimmed_token(k, super::settings::MAX_SETTINGS_KEY_BYTES)
+            && super::settings::is_valid_trimmed_token(
+                vs,
+                super::settings::MAX_REASONING_EFFORT_BYTES,
+            )
+        {
+            let trimmed_key = k.trim();
+            let trimmed_val = vs.trim();
+            let modified = trimmed_key.len() != k.len() || trimmed_val.len() != vs.len();
+            let overwritten = kept
+                .insert(trimmed_key.to_string(), trimmed_val.to_string())
+                .is_some();
+            if modified || overwritten {
+                tracker.drop_entry(format!("workspaceReasoningEfforts.{k}"));
             }
+            continue;
         }
         tracker.drop_entry(format!("workspaceReasoningEfforts.{k}"));
     }
@@ -447,10 +458,13 @@ fn parse_workspace_command_rules(
                 dropped_any = true;
                 continue;
             };
-            if super::settings::is_valid_workspace_command_rule(&rule)
-                && seen_ids.insert(rule.id.clone())
+            if let Some(normalized) = super::settings::normalize_valid_command_rule(rule)
+                && seen_ids.insert(normalized.id.clone())
+                && !kept_rules.iter().any(|existing: &WorkspaceCommandRule| {
+                    existing.effect == normalized.effect && existing.pattern == normalized.pattern
+                })
             {
-                kept_rules.push(rule);
+                kept_rules.push(normalized);
             } else {
                 dropped_any = true;
             }
@@ -492,9 +506,10 @@ fn parse_provider_instances(
             tracker.drop_entry(format!("providerInstances.{key}"));
             continue;
         }
-        // Silently clamp persisted global `full_access` seed to `ask` (workspace memory is separate).
+        // Clamp persisted global `full_access` seed to `ask` and record an explicit recovery notice.
         if instance.last_permission_mode == Some(pamu_provider_api::PermissionMode::FullAccess) {
             instance.last_permission_mode = Some(pamu_provider_api::PermissionMode::Ask);
+            tracker.drop_entry(format!("providerInstances.{key}.lastPermissionMode"));
         }
         let refs = instance.owned_secret_refs();
         let mut entry_refs = HashSet::with_capacity(refs.len());

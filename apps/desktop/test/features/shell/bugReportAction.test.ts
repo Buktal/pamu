@@ -38,7 +38,7 @@ import {
 } from "@/features/shell/diagnostics/DiagnosticBundleDialog";
 import { AboutDialog } from "@/features/shell/titlebar/AboutDialog";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
-import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
+import { TurnFailureCard } from "@/features/threads/failure";
 import i18n from "@/i18n";
 import { PAMU_BUG_REPORT_BASE_URL } from "@/lib/feedbackLinks";
 import {

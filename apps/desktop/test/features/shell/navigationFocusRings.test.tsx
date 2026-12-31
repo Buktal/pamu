@@ -47,12 +47,13 @@ function makePaletteKeyEvent(
 }
 
 describe("Navigation surface focus rings (WCAG 2.2 SC 2.4.7)", () => {
-  test("base Input preserves focus-visible:ring-2 focus-visible:ring-ring/40", () => {
+  test("base Input uses unified focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50", () => {
     const html = renderToStaticMarkup(
       createElement(Input, { "aria-label": "Standard input" }),
     );
-    expect(html).toContain("focus-visible:ring-2");
-    expect(html).toContain("focus-visible:ring-ring/40");
+    expect(html).toContain("focus-visible:border-ring");
+    expect(html).toContain("focus-visible:ring-3");
+    expect(html).toContain("focus-visible:ring-ring/50");
   });
 
   test("SidePaneTabOverview search wrapper applies inset focus-within ring without clipping", () => {

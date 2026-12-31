@@ -31,7 +31,11 @@ import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { handleImeSafeSearchEscape } from "@/lib/ime";
+import {
+  createImeCompositionGuard,
+  handleImeSafeSearchEscape,
+  type ImeCompositionGuard,
+} from "@/lib/ime";
 
 // Highlights up to 8 literal or regex occurrences of `query` inside a matched grep line.
 function highlightGrepLine(
@@ -215,6 +219,7 @@ export function WorkspaceGrepPanel({
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<WorkspaceGrepResponse | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
 
   useEffect(() => {
     if (composing) {
@@ -290,15 +295,22 @@ export function WorkspaceGrepPanel({
             data-testid="workspace-grep-input"
             value={query}
             onCompositionStart={() => {
+              imeGuardRef.current.onCompositionStart();
               setComposing(true);
             }}
             onCompositionEnd={(event) => {
+              imeGuardRef.current.onCompositionEnd();
               setQuery(event.currentTarget.value);
               setComposing(false);
             }}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) =>
-              handleImeSafeSearchEscape(event, query, () => setQuery(""))
+              handleImeSafeSearchEscape(
+                event,
+                query,
+                () => setQuery(""),
+                imeGuardRef.current,
+              )
             }
             placeholder={t("files.grepPlaceholder")}
             aria-label={t("files.grepToggleLabel")}

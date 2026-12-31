@@ -28,6 +28,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
   ContextMenu,
   ContextMenuSeparator,
@@ -168,16 +169,22 @@ function GitChangeRow({
         </div>
 
         {commentCount > 0 && (
-          <span
+          <StatusBadge
+            tone="neutral"
             data-testid={`git-change-comment-count-${entry.path}`}
-            title={t("diffComments.fileCommentCountAria", {
-              count: commentCount,
-            })}
-            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-surface-subtle px-1.5 py-0.5 font-mono text-2xs font-medium tabular-nums text-foreground"
+            className="shrink-0 gap-1 px-1.5 font-mono tabular-nums text-foreground"
           >
-            <MessageSquare className="size-2.5 text-primary-surface-foreground" />
-            <span>{commentCount}</span>
-          </span>
+            <span className="sr-only">
+              {t("diffComments.fileCommentCountAria", {
+                count: commentCount,
+              })}
+            </span>
+            <MessageSquare
+              aria-hidden="true"
+              className="size-3 text-primary-surface-foreground"
+            />
+            <span aria-hidden="true">{commentCount}</span>
+          </StatusBadge>
         )}
 
         <div

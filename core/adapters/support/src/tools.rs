@@ -1,6 +1,6 @@
 //! Cross-provider tool argument presentation helpers shared across Rust adapters.
 
-use pamu_provider_api::ToolKind;
+use pamu_provider_api::{APPROVAL_COMMAND_JSON_KEYS, ToolKind};
 use serde_json::{Map, Value};
 
 /// Maximum characters preserved for a single-line tool title derived from arguments.
@@ -45,26 +45,17 @@ fn first_non_empty_str<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option
     })
 }
 
-/// Common JSON field names carrying a shell command string across providers.
-const COMMAND_INPUT_KEYS: &[&str] = &[
-    "command",
-    "CommandLine",
-    "command_line",
-    "commandLine",
-    "cmd",
-];
-
 /// Extracts a shell command line from common JSON argument field names across providers.
 pub fn extract_command_from_input(input: &Value) -> Option<String> {
     let obj = input.as_object()?;
-    first_non_empty_str(obj, COMMAND_INPUT_KEYS).map(ToOwned::to_owned)
+    first_non_empty_str(obj, APPROVAL_COMMAND_JSON_KEYS).map(ToOwned::to_owned)
 }
 
 /// Derives a concise display title for a tool invocation from its name, classified kind, and input.
 pub fn extract_tool_title(tool_name: &str, kind: ToolKind, input: Option<&Value>) -> String {
     let obj = input.and_then(Value::as_object);
     let candidate = obj.and_then(|map| match kind {
-        ToolKind::Command => first_non_empty_str(map, COMMAND_INPUT_KEYS)
+        ToolKind::Command => first_non_empty_str(map, APPROVAL_COMMAND_JSON_KEYS)
             .or_else(|| first_non_empty_str(map, &["description"])),
         ToolKind::FileRead | ToolKind::FileChange => first_non_empty_str(
             map,

@@ -218,16 +218,23 @@ function useProviderProbeSync(
   );
 
   const recheckInstance = useCallback(
-    async (instanceId: string) => {
-      const index = orderedConfigs.findIndex((item) => item.id === instanceId);
-      if (index >= 0 && probeQueries[index]) {
-        await probeQueries[index].refetch();
-        void queryClient.invalidateQueries({
-          queryKey: usageQueryKey({ kind: "runtime-status" }),
-        });
-      }
+    async (instanceId: string, updatedInstance?: ProviderInstanceConfig) => {
+      const latestConfig =
+        updatedInstance ??
+        useSettingsStore.getState().settings?.providerInstances?.[instanceId] ??
+        orderedConfigs.find((item) => item.id === instanceId);
+      if (!latestConfig) return;
+      const fingerprint = computeInstanceProbeFingerprint(latestConfig);
+      await queryClient.fetchQuery({
+        queryKey: providerProbeQueryKey(instanceId, fingerprint),
+        queryFn: () => probeProviderInstance(instanceId),
+        staleTime: 0,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: usageQueryKey({ kind: "runtime-status" }),
+      });
     },
-    [orderedConfigs, probeQueries, queryClient],
+    [orderedConfigs, queryClient],
   );
 
   const recheckAll = useCallback(async () => {
