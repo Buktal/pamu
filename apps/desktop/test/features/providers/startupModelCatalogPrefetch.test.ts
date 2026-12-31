@@ -33,6 +33,7 @@ import {
   buildProviderCatalogKeyForInstance,
   prefetchProviderCatalog,
   readCachedProviderModels,
+  refreshProviderCatalogForInstance,
   resolveWorkspaceExecutionPreset,
 } from "@/state";
 import { DEFAULT_DESKTOP_SETTINGS } from "@/state/settings/desktopSettingsModel";
@@ -367,6 +368,63 @@ describe("Startup concurrent prefetching, deduplication, and silent degradation"
       )?.map((m) => m.id),
     ).toEqual(["gpt-5"]);
   });
+
+  test("does not mark unstarted queued entries as attempted when aborted mid-flight", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const controller = new AbortController();
+    const requestedIds: string[] = [];
+    let releaseFirst = () => {};
+
+    installTestTransports({
+      agent: {
+        listProviderCatalog: async ({ instanceId }) => {
+          requestedIds.push(instanceId);
+          if (instanceId === "inst-a") {
+            await new Promise<void>((resolve) => {
+              releaseFirst = resolve;
+            });
+          }
+          return {
+            models: [makeModel(`${instanceId}-model`, instanceId)],
+            slashCommands: [],
+            fetchedAt: Date.now(),
+            stale: false,
+            error: null,
+          };
+        },
+      },
+    });
+
+    const candidates = [makeCandidate("inst-a"), makeCandidate("inst-b")];
+    const attemptedKeys = new LRUCache<string, true>({ max: 64 });
+    const firstRun = prefetchEligibleProviderCatalogs({
+      queryClient,
+      instances: candidates,
+      workspacePath: "/repo/abort",
+      maxConcurrency: 1,
+      attemptedKeys,
+      signal: controller.signal,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    releaseFirst();
+    const startedFirst = await firstRun;
+    expect(startedFirst).toBe(1);
+    expect(requestedIds).toEqual(["inst-a"]);
+
+    const startedSecond = await prefetchEligibleProviderCatalogs({
+      queryClient,
+      instances: candidates,
+      workspacePath: "/repo/abort",
+      maxConcurrency: 1,
+      attemptedKeys,
+    });
+    expect(startedSecond).toBe(1);
+    expect(requestedIds).toEqual(["inst-a", "inst-b"]);
+  });
 });
 
 describe("API Key vs Official Login isolation and preset reconciliation", () => {
@@ -477,5 +535,61 @@ describe("API Key vs Official Login isolation and preset reconciliation", () => 
     });
     expect(preset.modelId).toBeNull();
     expect(preset.reasoningEffort).toBeNull();
+  });
+
+  test("round10: overlapping refreshProviderCatalogForInstance calls coalesce cleanly without CancelledError", async () => {
+    const queryClientA = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const queryClientB = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const instance = makeInstance("claude");
+    let resolveFetch!: (snapshot: ProviderCatalogSnapshot) => void;
+    let markStarted!: () => void;
+    const fetchStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let calls = 0;
+
+    installTestTransports({
+      agent: {
+        listProviderCatalog: async () => {
+          calls += 1;
+          markStarted();
+          return new Promise<ProviderCatalogSnapshot>((resolve) => {
+            resolveFetch = resolve;
+          });
+        },
+      },
+    });
+
+    const p1 = refreshProviderCatalogForInstance(queryClientA, {
+      instance,
+      workspacePath: "/repo/app",
+    });
+    const p2 = refreshProviderCatalogForInstance(queryClientA, {
+      instance,
+      workspacePath: "/repo/app",
+    });
+
+    await fetchStarted;
+    expect(calls).toBe(1);
+
+    // Separate QueryClient instance stays isolated and has no cached snapshot leaked.
+    expect(
+      readCachedProviderModels(queryClientB, instance, "/repo/app"),
+    ).toBeUndefined();
+
+    resolveFetch({
+      models: [makeModel("claude-sonnet-4-6", "Claude Sonnet 4.6")],
+      slashCommands: [],
+      fetchedAt: 1_000,
+      stale: false,
+      error: null,
+    });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.models.map((m) => m.id)).toEqual(["claude-sonnet-4-6"]);
+    expect(r2.models.map((m) => m.id)).toEqual(["claude-sonnet-4-6"]);
   });
 });

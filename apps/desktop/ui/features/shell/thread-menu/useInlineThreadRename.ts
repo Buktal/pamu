@@ -5,7 +5,7 @@
  */
 
 import { MAX_THREAD_TITLE_CHARS, type Thread } from "@pamu/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { validateThreadTitleInput } from "@/features/workspace/workspaceUtils";
 import { createImeCompositionGuard, type ImeCompositionGuard } from "@/lib/ime";
@@ -27,6 +27,7 @@ export interface InlineThreadRenameInputBindings {
   onChangeTitle: (value: string) => void;
   onCompositionStart: () => void;
   onCompositionEnd: () => void;
+  onFocus: () => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
   onBlur: () => void;
 }
@@ -39,7 +40,10 @@ export interface UseInlineThreadRenameResult {
   inputRef: React.RefObject<HTMLInputElement | null>;
   beginRename: () => void;
   cancelRename: () => void;
-  commitRename: (allowEmptyCancel: boolean) => Promise<void>;
+  commitRename: (
+    allowEmptyCancel: boolean,
+    options?: { fromBlur?: boolean },
+  ) => Promise<void>;
   inputProps: InlineThreadRenameInputBindings;
 }
 
@@ -78,6 +82,9 @@ function handleInlineRenameKeyDown(
     isImeComposing(event.nativeEvent) ||
     imeGuard.isComposingOrRecentlyEnded()
   ) {
+    if (event.key === "Escape" || event.key === "Process") {
+      event.stopPropagation();
+    }
     return;
   }
   if (event.key === "Enter") {
@@ -109,6 +116,216 @@ function useInlineRenameFocusEffect(
   }, [editing, inputRef, imeGuardRef]);
 }
 
+// Restores focus after a failed save flips `savingRename` back to false and re-enables the input.
+function useInlineRenameEffects(params: {
+  editing: boolean;
+  savingRename: boolean;
+  pendingFocusRecovery: boolean;
+  threadId: string | undefined;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  imeGuardRef: React.RefObject<ImeCompositionGuard>;
+  editingThreadRef: React.RefObject<Thread | null>;
+  onClearPendingFocus: () => void;
+  onThreadSwitched: () => void;
+}): void {
+  const {
+    editing,
+    savingRename,
+    pendingFocusRecovery,
+    threadId,
+    inputRef,
+    imeGuardRef,
+    editingThreadRef,
+    onClearPendingFocus,
+    onThreadSwitched,
+  } = params;
+
+  useInlineRenameFocusEffect(editing, inputRef, imeGuardRef);
+
+  useEffect(() => {
+    if (!pendingFocusRecovery || savingRename || !editing) return;
+    onClearPendingFocus();
+    inputRef.current?.focus();
+  }, [
+    pendingFocusRecovery,
+    savingRename,
+    editing,
+    inputRef,
+    onClearPendingFocus,
+  ]);
+
+  useEffect(() => {
+    if (editing && threadId !== editingThreadRef.current?.id) {
+      onThreadSwitched();
+    }
+  }, [editing, threadId, editingThreadRef, onThreadSwitched]);
+}
+
+// Validates and persists one inline rename draft with stale-token isolation and focus recovery.
+async function executeInlineRenameCommit(params: {
+  allowEmptyCancel: boolean;
+  fromBlur: boolean;
+  thread: Thread | null;
+  onRename?: (thread: Thread, title: string) => Promise<boolean>;
+  draftTitle: string;
+  savingRename: boolean;
+  editingThreadRef: { current: Thread | null };
+  renameSettledRef: { current: boolean };
+  sessionTokenRef: { current: number };
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  cancelRename: () => void;
+  setHasError: (next: boolean) => void;
+  setSavingRename: (next: boolean) => void;
+  setEditing: (next: boolean) => void;
+  setPendingFocusRecovery: (next: boolean) => void;
+  emptyErrorMessage: string;
+  tooLongErrorMessage: string;
+}): Promise<void> {
+  const {
+    allowEmptyCancel,
+    fromBlur,
+    thread,
+    onRename,
+    draftTitle,
+    savingRename,
+    editingThreadRef,
+    renameSettledRef,
+    sessionTokenRef,
+    inputRef,
+    cancelRename,
+    setHasError,
+    setSavingRename,
+    setEditing,
+    setPendingFocusRecovery,
+    emptyErrorMessage,
+    tooLongErrorMessage,
+  } = params;
+  const targetThread = editingThreadRef.current;
+  if (
+    !thread ||
+    !onRename ||
+    !targetThread ||
+    savingRename ||
+    renameSettledRef.current
+  ) {
+    return;
+  }
+  if (thread.id !== targetThread.id) {
+    cancelRename();
+    return;
+  }
+  // Prefer the live DOM value on blur/compositionend so recent IME commits are never overwritten by stale React state.
+  const effectiveDraft = fromBlur
+    ? (inputRef.current?.value ?? draftTitle)
+    : draftTitle;
+  const action = evaluateInlineRenameDraft(
+    effectiveDraft,
+    targetThread,
+    allowEmptyCancel,
+  );
+  if (action.kind === "cancel") {
+    cancelRename();
+    return;
+  }
+  if (action.kind === "invalid") {
+    setHasError(true);
+    appToast.error(
+      action.reason === "empty" ? emptyErrorMessage : tooLongErrorMessage,
+    );
+    if (!fromBlur) inputRef.current?.focus();
+    return;
+  }
+  const activeToken = sessionTokenRef.current;
+  renameSettledRef.current = true;
+  setSavingRename(true);
+  setHasError(false);
+  const saved = await onRename(targetThread, action.title);
+  if (sessionTokenRef.current !== activeToken) return;
+  setSavingRename(false);
+  if (saved) {
+    editingThreadRef.current = null;
+    setEditing(false);
+  } else {
+    renameSettledRef.current = false;
+    setHasError(true);
+    setPendingFocusRecovery(true);
+  }
+}
+
+// Creates IME-safe blur and composition-end commit handlers so CJK commits never strand editing mode.
+function createImeBlurBindings(params: {
+  imeGuardRef: React.RefObject<ImeCompositionGuard>;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  pendingBlurCommitRef: React.RefObject<boolean>;
+  blurGraceTimerRef: React.RefObject<ReturnType<typeof setTimeout> | null>;
+  clearPendingBlur: () => void;
+  onBlurCommit: () => void;
+}) {
+  const {
+    imeGuardRef,
+    inputRef,
+    pendingBlurCommitRef,
+    blurGraceTimerRef,
+    clearPendingBlur,
+    onBlurCommit,
+  } = params;
+  const flushIfUnfocused = () => {
+    if (imeGuardRef.current.isComposing()) return;
+    if (
+      pendingBlurCommitRef.current &&
+      document.activeElement !== inputRef.current
+    ) {
+      clearPendingBlur();
+      onBlurCommit();
+    }
+  };
+  return {
+    onCompositionEnd: () => {
+      imeGuardRef.current.onCompositionEnd();
+      flushIfUnfocused();
+    },
+    onBlur: () => {
+      if (imeGuardRef.current.isComposingOrRecentlyEnded()) {
+        clearPendingBlur();
+        pendingBlurCommitRef.current = true;
+        blurGraceTimerRef.current = globalThis.setTimeout(flushIfUnfocused, 80);
+        return;
+      }
+      clearPendingBlur();
+      onBlurCommit();
+    },
+  };
+}
+
+// Owns the delayed blur-commit grace timer so CJK IME commits flush cleanly without stranding edit mode.
+function useInlineBlurGrace(params: {
+  imeGuardRef: React.RefObject<ImeCompositionGuard>;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onBlurCommit: () => void;
+}) {
+  const onBlurCommitRef = useRef(params.onBlurCommit);
+  onBlurCommitRef.current = params.onBlurCommit;
+  const pendingBlurCommitRef = useRef(false);
+  const blurGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearPendingBlur = useCallback(() => {
+    pendingBlurCommitRef.current = false;
+    if (blurGraceTimerRef.current !== null) {
+      globalThis.clearTimeout(blurGraceTimerRef.current);
+      blurGraceTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => clearPendingBlur(), [clearPendingBlur]);
+  const imeBlur = createImeBlurBindings({
+    imeGuardRef: params.imeGuardRef,
+    inputRef: params.inputRef,
+    pendingBlurCommitRef,
+    blurGraceTimerRef,
+    clearPendingBlur,
+    onBlurCommit: () => onBlurCommitRef.current(),
+  });
+  return { clearPendingBlur, imeBlur };
+}
+
 // Manages inline thread renaming across shell surfaces with IME protection and thread-switch cancellation.
 export function useInlineThreadRename({
   thread,
@@ -121,94 +338,82 @@ export function useInlineThreadRename({
   const [draftTitle, setDraftTitle] = useState("");
   const [hasError, setHasError] = useState(false);
   const [savingRename, setSavingRename] = useState(false);
+  const [pendingFocusRecovery, setPendingFocusRecovery] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
-  // Prevents blur from re-submitting or fighting an explicit Enter/Escape resolution.
   const renameSettledRef = useRef(false);
   const editingThreadRef = useRef<Thread | null>(null);
+  const sessionTokenRef = useRef(0);
 
   const renameAllowed = Boolean(canRename && thread && onRename);
 
-  useInlineRenameFocusEffect(editing, inputRef, imeGuardRef);
+  const commitRename = (
+    allowEmptyCancel: boolean,
+    options?: { fromBlur?: boolean },
+  ) =>
+    executeInlineRenameCommit({
+      allowEmptyCancel,
+      fromBlur: Boolean(options?.fromBlur),
+      thread,
+      onRename,
+      draftTitle,
+      savingRename,
+      editingThreadRef,
+      renameSettledRef,
+      sessionTokenRef,
+      inputRef,
+      cancelRename,
+      setHasError,
+      setSavingRename,
+      setEditing,
+      setPendingFocusRecovery,
+      emptyErrorMessage: t("sidebar.renameEmptyError"),
+      tooLongErrorMessage: t("sidebar.renameTooLongError", {
+        max: MAX_THREAD_TITLE_CHARS,
+      }),
+    });
 
-  // Cancels inline editing whenever the active thread switches away from the edited thread.
-  useEffect(() => {
-    if (editing && thread?.id !== editingThreadRef.current?.id) {
-      renameSettledRef.current = true;
-      editingThreadRef.current = null;
-      setEditing(false);
-      setHasError(false);
-    }
-  }, [editing, thread?.id]);
+  const { clearPendingBlur, imeBlur } = useInlineBlurGrace({
+    imeGuardRef,
+    inputRef,
+    onBlurCommit: () => void commitRename(true, { fromBlur: true }),
+  });
 
-  // Enters inline rename mode pre-populated with the persisted thread title.
-  const beginRename = () => {
-    if (!renameAllowed || !thread) return;
-    renameSettledRef.current = false;
-    editingThreadRef.current = thread;
-    onBeginRename?.();
-    setDraftTitle(thread.title ?? "");
-    setHasError(false);
-    setEditing(true);
-  };
-
-  // Cancels inline editing without mutating the thread title.
   const cancelRename = () => {
+    clearPendingBlur();
+    sessionTokenRef.current += 1;
     renameSettledRef.current = true;
     editingThreadRef.current = null;
+    setPendingFocusRecovery(false);
+    setSavingRename(false);
     setEditing(false);
     setHasError(false);
   };
 
-  // Validates and persists the draft title, keeping focus on validation or save failure.
-  const commitRename = async (allowEmptyCancel: boolean) => {
-    const targetThread = editingThreadRef.current;
-    if (
-      !thread ||
-      !onRename ||
-      !targetThread ||
-      savingRename ||
-      renameSettledRef.current
-    ) {
-      return;
-    }
-    if (thread.id !== targetThread.id) {
-      cancelRename();
-      return;
-    }
-    const action = evaluateInlineRenameDraft(
-      draftTitle,
-      targetThread,
-      allowEmptyCancel,
-    );
-    if (action.kind === "cancel") {
-      cancelRename();
-      return;
-    }
-    if (action.kind === "invalid") {
-      setHasError(true);
-      appToast.error(
-        action.reason === "empty"
-          ? t("sidebar.renameEmptyError")
-          : t("sidebar.renameTooLongError", { max: MAX_THREAD_TITLE_CHARS }),
-      );
-      inputRef.current?.focus();
-      return;
-    }
-    renameSettledRef.current = true;
-    setSavingRename(true);
-    setHasError(false);
-    const saved = await onRename(targetThread, action.title);
+  useInlineRenameEffects({
+    editing,
+    savingRename,
+    pendingFocusRecovery,
+    threadId: thread?.id,
+    inputRef,
+    imeGuardRef,
+    editingThreadRef,
+    onClearPendingFocus: () => setPendingFocusRecovery(false),
+    onThreadSwitched: cancelRename,
+  });
+
+  const beginRename = () => {
+    if (!renameAllowed || !thread) return;
+    clearPendingBlur();
+    sessionTokenRef.current += 1;
+    renameSettledRef.current = false;
+    editingThreadRef.current = thread;
+    onBeginRename?.();
+    setDraftTitle(thread.title ?? "");
+    setPendingFocusRecovery(false);
     setSavingRename(false);
-    if (editingThreadRef.current?.id !== targetThread.id) return;
-    if (saved) {
-      editingThreadRef.current = null;
-      setEditing(false);
-    } else {
-      renameSettledRef.current = false;
-      setHasError(true);
-      inputRef.current?.focus();
-    }
+    setHasError(false);
+    setEditing(true);
   };
 
   return {
@@ -230,7 +435,7 @@ export function useInlineThreadRename({
         if (hasError) setHasError(false);
       },
       onCompositionStart: () => imeGuardRef.current.onCompositionStart(),
-      onCompositionEnd: () => imeGuardRef.current.onCompositionEnd(),
+      onFocus: clearPendingBlur,
       onKeyDown: (event) =>
         handleInlineRenameKeyDown(
           event,
@@ -238,7 +443,7 @@ export function useInlineThreadRename({
           () => void commitRename(false),
           cancelRename,
         ),
-      onBlur: () => void commitRename(true),
+      ...imeBlur,
     },
   };
 }

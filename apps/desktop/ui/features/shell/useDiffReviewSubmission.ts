@@ -4,7 +4,11 @@
  * to the active thread (clearing comments only on confirmed send) or queues them into the workspace
  * Home composer quote scope when no thread is open.
  */
-import type { Thread } from "@pamu/contracts";
+import {
+  MAX_SELECTION_QUOTES_PER_TURN,
+  MAX_SELECTION_QUOTES_TOTAL_CHARS,
+  type Thread,
+} from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,82 +35,97 @@ export type DiffReviewSubmissionOutcome =
 
 export interface SubmitDiffReviewCommentsParams {
   executionRoot: ExecutionRootContext | null;
+  commentScopeKey?: string | null;
   activeThread: Thread | null;
   t: TFunction;
   onSubmittingChange?: (submitting: boolean) => void;
   submitTurn?: typeof submitComposerTurn;
 }
 
-// Checks whether an active thread can accept a new user turn.
-function isThreadReadOnlyForReview(thread: Thread): boolean {
-  return (
-    thread.archivedAt !== null ||
-    thread.instanceDeleted ||
-    !thread.executionRootAvailable
-  );
-}
+import { isThreadWritable } from "@/lib/utils";
 
-// Queues pending diff comments into the workspace-scoped Home composer when no thread is active.
+// Queues pending diff comments into the workspace-scoped Home composer atomically after checking capacity.
 function queueDiffCommentsToHomeComposer(params: {
   rootKey: string;
   workspaceId: string;
   commentIds: readonly string[];
   quotes: ReturnType<typeof buildDiffReviewSubmissionPayload>["quotes"];
+  truncatedCount: number;
   t: TFunction;
 }): DiffReviewSubmissionOutcome {
-  const { rootKey, workspaceId, commentIds, quotes, t } = params;
+  const { rootKey, workspaceId, commentIds, quotes, truncatedCount, t } =
+    params;
   const scopeId = homeQuoteScope(workspaceId);
   const quoteStore = useSelectionQuoteStore.getState();
   const commentStore = useDiffCommentStore.getState();
-  let queuedCount = 0;
-  let failureReason: "count_limit" | "total_limit" | null = null;
+  const existing = quoteStore.quotesByScope[scopeId] ?? [];
 
+  if (existing.length + quotes.length > MAX_SELECTION_QUOTES_PER_TURN) {
+    const message = t("diffComments.errorCountLimit", {
+      max: MAX_SELECTION_QUOTES_PER_TURN,
+    });
+    appToast.error(message);
+    return { status: "failed", message };
+  }
+
+  const existingChars = existing.reduce((sum, q) => sum + q.text.length, 0);
+  const addedChars = quotes.reduce((sum, q) => sum + q.text.length, 0);
+  if (existingChars + addedChars > MAX_SELECTION_QUOTES_TOTAL_CHARS) {
+    const message = t("diffComments.errorTotalLimit");
+    appToast.error(message);
+    return { status: "failed", message };
+  }
+
+  const queuedIds: string[] = [];
   for (let index = 0; index < quotes.length; index += 1) {
     const quote = quotes[index];
     const commentId = commentIds[index];
     if (!quote) continue;
     const result = quoteStore.appendQuote(scopeId, quote);
-    if (result.ok) {
-      queuedCount += 1;
-      if (commentId) {
-        commentStore.deleteComment(rootKey, commentId);
+    if (!result.ok) {
+      for (const addedQuote of quotes.slice(0, index)) {
+        quoteStore.removeQuote(scopeId, addedQuote.id);
       }
-      continue;
+      const message =
+        result.reason === "count_limit"
+          ? t("diffComments.errorCountLimit", {
+              max: MAX_SELECTION_QUOTES_PER_TURN,
+            })
+          : t("diffComments.errorTotalLimit");
+      appToast.error(message);
+      return { status: "failed", message };
     }
-    failureReason =
-      result.reason === "count_limit" ? "count_limit" : "total_limit";
-    break;
+    if (commentId) {
+      queuedIds.push(commentId);
+    }
   }
 
-  if (queuedCount > 0) {
-    useNavigationStore.getState().startNewThread(workspaceId);
-  }
-
-  if (failureReason) {
-    const message =
-      failureReason === "count_limit"
-        ? t("diffComments.errorCountLimit", { max: quotes.length })
-        : t("diffComments.errorTotalLimit");
-    appToast.error(message);
-    return { status: "failed", message };
-  }
-
-  commentStore.clearRootComments(rootKey);
-  appToast.info(t("diffComments.queuedToHomeNotice", { count: queuedCount }));
-  return { status: "queued", count: queuedCount };
+  commentStore.deleteComments(rootKey, queuedIds);
+  useNavigationStore.getState().startNewThread(workspaceId);
+  appToast.info(
+    truncatedCount > 0
+      ? t("diffComments.truncatedHomeNotice", {
+          queued: queuedIds.length,
+          omitted: truncatedCount,
+        })
+      : t("diffComments.queuedToHomeNotice", { count: queuedIds.length }),
+  );
+  return { status: "queued", count: queuedIds.length };
 }
 
 // Headless batch submission entrypoint for pending inline diff comments under `executionRoot`.
 export async function submitDiffReviewComments({
   executionRoot,
+  commentScopeKey,
   activeThread,
   t,
   onSubmittingChange,
   submitTurn = submitComposerTurn,
 }: SubmitDiffReviewCommentsParams): Promise<DiffReviewSubmissionOutcome> {
   if (!executionRoot) return { status: "empty" };
-  const rootKey = executionRoot.rootKey;
-  const comments = useDiffCommentStore.getState().commentsByRoot[rootKey] ?? [];
+  const bucketKey = commentScopeKey ?? executionRoot.rootKey;
+  const comments =
+    useDiffCommentStore.getState().commentsByRoot[bucketKey] ?? [];
   if (comments.length === 0) return { status: "empty" };
 
   const payload = buildDiffReviewSubmissionPayload(
@@ -117,15 +136,16 @@ export async function submitDiffReviewComments({
 
   if (!activeThread) {
     return queueDiffCommentsToHomeComposer({
-      rootKey,
+      rootKey: bucketKey,
       workspaceId: executionRoot.workspaceId,
-      commentIds: comments.map((item) => item.id),
+      commentIds: payload.includedCommentIds,
       quotes: payload.quotes,
+      truncatedCount: payload.truncatedCount,
       t,
     });
   }
 
-  if (isThreadReadOnlyForReview(activeThread)) {
+  if (!isThreadWritable(activeThread)) {
     appToast.error(t("diffComments.errorThreadReadOnly"));
     return { status: "blocked" };
   }
@@ -162,9 +182,16 @@ export async function submitDiffReviewComments({
   });
 
   if (result.status === "sent") {
-    useDiffCommentStore.getState().clearRootComments(rootKey);
+    useDiffCommentStore
+      .getState()
+      .deleteComments(bucketKey, payload.includedCommentIds);
     appToast.info(
-      t("diffComments.sentReviewNotice", { count: payload.quotes.length }),
+      payload.truncatedCount > 0
+        ? t("diffComments.truncatedReviewNotice", {
+            sent: payload.quotes.length,
+            omitted: payload.truncatedCount,
+          })
+        : t("diffComments.sentReviewNotice", { count: payload.quotes.length }),
     );
     return { status: "sent", count: payload.quotes.length };
   }
@@ -188,19 +215,23 @@ export function useDiffReviewSubmission(params: {
   const [submittingDiffReview, setSubmittingDiffReview] = useState(false);
   const submittingRef = useRef(false);
 
-  const handleSubmitDiffReview = useCallback(() => {
-    if (submittingRef.current) return;
-    submittingRef.current = true;
-    void submitDiffReviewComments({
-      executionRoot: activeExecutionRoot,
-      activeThread,
-      t,
-      onSubmittingChange: setSubmittingDiffReview,
-    }).finally(() => {
-      submittingRef.current = false;
-      setSubmittingDiffReview(false);
-    });
-  }, [activeExecutionRoot, activeThread, t]);
+  const handleSubmitDiffReview = useCallback(
+    (commentScopeKey?: string) => {
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      void submitDiffReviewComments({
+        executionRoot: activeExecutionRoot,
+        commentScopeKey,
+        activeThread,
+        t,
+        onSubmittingChange: setSubmittingDiffReview,
+      }).finally(() => {
+        submittingRef.current = false;
+        setSubmittingDiffReview(false);
+      });
+    },
+    [activeExecutionRoot, activeThread, t],
+  );
 
   return {
     submittingDiffReview,

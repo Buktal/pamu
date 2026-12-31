@@ -564,6 +564,7 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     const listHeader = listHtml.match(/<header[\s\S]*?<\/header>/)?.[0] ?? "";
     expect(listHeader).toContain("<h1");
     expect(listHeader).not.toContain("<button");
+    expect(listHtml).toContain("任务列表");
     const listCreateTag =
       listHtml.match(/<button[^>]*schedules-create-button[^>]*>/)?.[0] ?? "";
     expect(listCreateTag).toContain('data-variant="outline"');
@@ -644,7 +645,9 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     ]);
     expect(zhHistory.h1).toBe("运行记录");
     expect(zhHistory.html).not.toContain("编辑定时任务");
-    expect(zhHistory.html).toContain("w-0 min-w-full");
+    expect(zhHistory.html).toContain("overflow-x-auto");
+    expect(zhHistory.html).toContain("max-w-72");
+    expect(zhHistory.html).toContain("decoration-dotted");
     expect(zhHistory.html).toContain("max-w-full");
     expect(zhHistory.html).not.toContain("max-w-sm");
 
