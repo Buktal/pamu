@@ -1,6 +1,8 @@
 //! On-demand GitHub review-thread GraphQL parsing and GitHub Actions failure log extraction
 //! with explicit byte/line tail truncation and clean degradation for external or expired logs.
 
+use std::collections::VecDeque;
+
 use serde::Deserialize;
 
 use crate::{PullRequestError, RuntimeError};
@@ -11,42 +13,11 @@ use super::types::{
     PullRequestReviewThread, PullRequestReviewThreadsResult,
 };
 
-/// GraphQL query fetching up to 50 pull-request review threads and up to 20 comments per thread.
-pub const GH_REVIEW_THREADS_GRAPHQL_QUERY: &str = r#"
-query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      reviewThreads(first: 50) {
-        pageInfo {
-          hasNextPage
-        }
-        nodes {
-          id
-          path
-          line
-          originalLine
-          isResolved
-          isOutdated
-          comments(first: 20) {
-            nodes {
-              id
-              body
-              createdAt
-              url
-              author {
-                login
-                ... on User {
-                  name
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-"#;
+/// GraphQL query fetching one page of up to 50 pull-request review threads and up to 20 comments per thread.
+pub const GH_REVIEW_THREADS_GRAPHQL_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 50, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id path line originalLine isResolved isOutdated comments(first: 20) { pageInfo { hasNextPage } nodes { id body createdAt url author { login ... on User { name } } } } } } } } }";
+
+/// Upper bound on GraphQL cursor pages scanned when collecting unresolved review threads.
+pub const MAX_REVIEW_THREAD_PAGES: usize = 5;
 
 /// Parsed GitHub Actions run/job target extracted from a check's `details_url`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,40 +26,149 @@ pub struct GitHubActionsTarget {
     pub job_id: Option<u64>,
 }
 
-/// Splits a canonical `owner/repo` key into `(owner, name)` segments.
+/// Splits a normalized `host` or `host:port` string into its hostname and optional port slice.
+fn split_host_and_port(normalized: &str) -> (&str, Option<&str>) {
+    match normalized.split_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (normalized, None),
+    }
+}
+
+/// Validates a GitHub hostname (`github.com` or GHE host with optional `:port`), rejecting flag injection.
+pub fn validate_github_host(host: &str) -> Result<String, RuntimeError> {
+    let normalized = host.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return Ok(String::new());
+    }
+    if normalized.starts_with('-')
+        || normalized
+            .chars()
+            .any(|c| !matches!(c, 'a'..='z' | '0'..='9' | '.' | '-' | ':'))
+    {
+        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+            format!("Invalid GitHub host '{host}'"),
+        )));
+    }
+    let (hostname, port_opt) = split_host_and_port(&normalized);
+    if hostname.is_empty()
+        || hostname.starts_with('.')
+        || hostname.ends_with('.')
+        || hostname.contains("..")
+        || hostname
+            .split('.')
+            .any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-'))
+    {
+        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+            format!("Invalid GitHub host '{host}'"),
+        )));
+    }
+    if let Some(port) = port_opt
+        && (port.is_empty() || matches!(port.parse::<u16>(), Ok(0) | Err(_)))
+    {
+        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+            format!("Invalid GitHub host port in '{host}'"),
+        )));
+    }
+    Ok(normalized)
+}
+
+/// Resolves a validated GitHub host into the bare `--hostname` value accepted by `gh` CLI
+/// (`None` for `github.com` or empty hosts, stripping `:443`, rejecting custom non-443 ports).
+pub fn resolve_gh_cli_hostname(host: &str) -> Result<Option<String>, RuntimeError> {
+    let normalized = validate_github_host(host)?;
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    let (hostname, port_opt) = split_host_and_port(&normalized);
+    if let Some(port) = port_opt
+        && port != "443"
+    {
+        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+            format!("gh CLI does not support custom port in GitHub host '{host}'"),
+        )));
+    }
+    if hostname == "github.com" {
+        Ok(None)
+    } else {
+        Ok(Some(hostname.to_string()))
+    }
+}
+
+/// Returns whether a GitHub owner or repository slug contains only safe identifier characters.
+fn is_valid_repo_slug(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment.starts_with('-')
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Splits and validates a canonical `owner/repo` key, rejecting flag injection and path traversal.
 pub fn split_repository_owner_and_name(repository_key: &str) -> Result<(&str, &str), RuntimeError> {
     let trimmed = repository_key.trim().trim_matches('/');
     let mut parts = trimmed.split('/');
     let owner = parts.next().map(str::trim).filter(|s| !s.is_empty());
     let name = parts.next().map(str::trim).filter(|s| !s.is_empty());
     match (owner, name, parts.next()) {
-        (Some(owner), Some(name), None) => Ok((owner, name)),
+        (Some(owner), Some(name), None)
+            if is_valid_repo_slug(owner) && is_valid_repo_slug(name) =>
+        {
+            Ok((owner, name))
+        }
         _ => Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
             format!("Invalid repository key '{repository_key}'"),
         ))),
     }
 }
 
-/// Extracts GitHub Actions `(run_id, Option<job_id>)` from a check's `details_url` when hosted on `host`.
-pub fn parse_github_actions_target(host: &str, details_url: &str) -> Option<GitHubActionsTarget> {
+/// Extracts GitHub Actions `(run_id, Option<job_id>)` from a check's `details_url` when hosted on
+/// the validated non-empty `host` and matching `repository_key` (`<owner>/<repo>`).
+pub fn parse_github_actions_target(
+    host: &str,
+    repository_key: &str,
+    details_url: &str,
+) -> Option<GitHubActionsTarget> {
+    let expected = validate_github_host(host).ok()?;
+    if expected.is_empty() {
+        return None;
+    }
+    let (owner, repo) = split_repository_owner_and_name(repository_key).ok()?;
     let parsed = url::Url::parse(details_url.trim()).ok()?;
     if !matches!(parsed.scheme(), "https" | "http") {
         return None;
     }
     let url_host = parsed.host_str()?.to_ascii_lowercase();
-    let expected_host = host.trim().to_ascii_lowercase();
-    if !expected_host.is_empty() && url_host != expected_host {
+    let (expected_hostname, expected_port_raw) = split_host_and_port(&expected);
+    let expected_port = expected_port_raw.and_then(|p| p.parse::<u16>().ok());
+    let url_effective_port = parsed.port_or_known_default();
+    let port_matches = match expected_port {
+        Some(port) => url_effective_port == Some(port),
+        None => {
+            parsed.port().is_none()
+                || url_effective_port == Some(if parsed.scheme() == "https" { 443 } else { 80 })
+        }
+    };
+    if url_host != expected_hostname || !port_matches {
         return None;
     }
 
     let segments: Vec<&str> = parsed.path_segments()?.collect();
-    let actions_idx = segments.windows(2).position(|w| w == ["actions", "runs"])?;
-    let run_id = segments.get(actions_idx + 2)?.parse::<u64>().ok()?;
+    if segments.len() < 5
+        || !segments[0].eq_ignore_ascii_case(owner)
+        || !segments[1].eq_ignore_ascii_case(repo)
+        || segments[2] != "actions"
+        || segments[3] != "runs"
+    {
+        return None;
+    }
+    let run_id = segments.get(4)?.parse::<u64>().ok()?;
     if run_id == 0 {
         return None;
     }
 
-    let job_id = match (segments.get(actions_idx + 3), segments.get(actions_idx + 4)) {
+    let job_id = match (segments.get(5), segments.get(6)) {
         (Some(&"job" | &"jobs"), Some(raw_job)) => raw_job.parse::<u64>().ok().filter(|id| *id > 0),
         _ => None,
     };
@@ -96,24 +176,34 @@ pub fn parse_github_actions_target(host: &str, details_url: &str) -> Option<GitH
     Some(GitHubActionsTarget { run_id, job_id })
 }
 
-/// Truncates raw CI log text to its bounded tail (`<= max_lines` and `<= max_bytes`, UTF-8 safe).
+/// Truncates raw CI log text to its bounded tail (`<= max_lines` and `<= max_bytes`, UTF-8 safe)
+/// using a bounded ring buffer so large newline-dense logs never allocate all line slices.
 pub fn truncate_log_tail(raw: &str, max_bytes: usize, max_lines: usize) -> (String, bool, u32) {
-    let normalized = raw.replace("\r\n", "\n");
-    let lines: Vec<&str> = normalized.lines().collect();
-    let total_lines = u32::try_from(lines.len()).unwrap_or(u32::MAX);
-    if lines.is_empty() {
-        return (String::new(), false, 0);
+    let mut ring: VecDeque<&str> = VecDeque::with_capacity(max_lines.min(1024));
+    let mut total_count: usize = 0;
+    for line in raw.lines() {
+        total_count = total_count.saturating_add(1);
+        if max_lines == 0 {
+            continue;
+        }
+        if ring.len() == max_lines {
+            ring.pop_front();
+        }
+        ring.push_back(line);
+    }
+    let total_lines = u32::try_from(total_count).unwrap_or(u32::MAX);
+    if ring.is_empty() {
+        return (String::new(), total_count > 0, total_lines);
     }
 
-    let mut truncated = false;
-    let slice = if lines.len() > max_lines {
-        truncated = true;
-        &lines[lines.len() - max_lines..]
-    } else {
-        &lines[..]
-    };
-
-    let mut joined = slice.join("\n");
+    let mut truncated = total_count > ring.len();
+    let mut joined = String::new();
+    for (idx, line) in ring.iter().enumerate() {
+        if idx > 0 {
+            joined.push('\n');
+        }
+        joined.push_str(line);
+    }
     if joined.len() > max_bytes {
         truncated = true;
         let mut start = joined.len() - max_bytes;
@@ -137,9 +227,10 @@ pub fn truncate_log_tail(raw: &str, max_bytes: usize, max_lines: usize) -> (Stri
 pub fn build_check_log_excerpt_result(
     target: &GitHubActionsTarget,
     raw_log: &str,
+    stream_truncated: bool,
     fetched_at: i64,
 ) -> PullRequestCheckLogResult {
-    let (excerpt, truncated, total_lines) =
+    let (excerpt, tail_truncated, counted_lines) =
         truncate_log_tail(raw_log, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES);
     if excerpt.trim().is_empty() {
         return unavailable_check_log(
@@ -157,8 +248,8 @@ pub fn build_check_log_excerpt_result(
         run_id: Some(target.run_id),
         job_id: target.job_id,
         excerpt: Some(excerpt),
-        truncated,
-        total_lines,
+        truncated: tail_truncated || stream_truncated,
+        total_lines: (!stream_truncated).then_some(counted_lines),
         fetched_at,
     }
 }
@@ -179,7 +270,7 @@ pub fn unavailable_check_log(
         job_id,
         excerpt: None,
         truncated: false,
-        total_lines: 0,
+        total_lines: Some(0),
         fetched_at,
     }
 }
@@ -246,6 +337,8 @@ struct GraphQlReviewThreadsConnection {
 struct GraphQlPageInfo {
     #[serde(default)]
     has_next_page: bool,
+    #[serde(default)]
+    end_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -267,7 +360,10 @@ struct GraphQlReviewThreadNode {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GraphQlCommentsConnection {
+    #[serde(default)]
+    page_info: Option<GraphQlPageInfo>,
     #[serde(default)]
     nodes: Vec<Option<GraphQlCommentNode>>,
 }
@@ -294,67 +390,100 @@ struct GraphQlAuthor {
     name: Option<String>,
 }
 
-/// Parses `gh api graphql` review-thread output into unresolved `PullRequestReviewThreadsResult`.
-pub fn parse_gh_review_threads_json(
+/// Parsed single page of GitHub review threads including pagination cursor metadata.
+pub struct ParsedReviewThreadsPage {
+    pub threads: Vec<PullRequestReviewThread>,
+    pub has_next_page: bool,
+    pub end_cursor: Option<String>,
+    pub comments_truncated: bool,
+}
+
+/// Formats non-empty GitHub GraphQL error entries into a `PullRequestError::CommandFailed`.
+fn format_graphql_errors(errors: Vec<GraphQlError>) -> RuntimeError {
+    let message = errors
+        .into_iter()
+        .filter_map(|err| err.message)
+        .collect::<Vec<_>>()
+        .join("; ");
+    RuntimeError::PullRequest(PullRequestError::CommandFailed(if message.is_empty() {
+        "GitHub GraphQL query returned an error".to_string()
+    } else {
+        message
+    }))
+}
+
+/// Parses one `gh api graphql` review-thread page with unresolved filtering and cursor metadata.
+pub fn parse_gh_review_threads_page_json(
     json: &str,
-    fetched_at: i64,
-) -> Result<PullRequestReviewThreadsResult, RuntimeError> {
+) -> Result<ParsedReviewThreadsPage, RuntimeError> {
     let parsed: GraphQlResponse = serde_json::from_str(json.trim()).map_err(|error| {
         RuntimeError::PullRequest(PullRequestError::CommandFailed(format!(
             "Failed to parse gh review threads JSON: {error}"
         )))
     })?;
 
-    if !parsed.errors.is_empty() && parsed.data.is_none() {
-        let message = parsed
-            .errors
-            .into_iter()
-            .filter_map(|err| err.message)
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
-            if message.is_empty() {
-                "GitHub GraphQL query returned an error".to_string()
-            } else {
-                message
-            },
-        )));
+    if !parsed.errors.is_empty() {
+        return Err(format_graphql_errors(parsed.errors));
     }
 
-    let connection = parsed
+    let Some(connection) = parsed
         .data
         .and_then(|d| d.repository)
         .and_then(|r| r.pull_request)
-        .and_then(|pr| pr.review_threads);
-
-    let Some(connection) = connection else {
-        return Ok(PullRequestReviewThreadsResult {
+        .and_then(|pr| pr.review_threads)
+    else {
+        return Ok(ParsedReviewThreadsPage {
             threads: Vec::new(),
-            total_unresolved_count: 0,
-            truncated: false,
-            fetched_at,
+            has_next_page: false,
+            end_cursor: None,
+            comments_truncated: false,
         });
     };
 
-    let has_next_page = connection
-        .page_info
-        .as_ref()
-        .is_some_and(|info| info.has_next_page);
-    let mut unresolved: Vec<PullRequestReviewThread> = connection
-        .nodes
-        .into_iter()
-        .flatten()
-        .filter(|node| !node.is_resolved)
-        .filter_map(convert_review_thread_node)
-        .collect();
+    let (has_next_page, end_cursor) = match connection.page_info {
+        Some(info) => (info.has_next_page, info.end_cursor),
+        None => (false, None),
+    };
+    let mut comments_truncated = false;
+    let mut unresolved = Vec::new();
+    for node in connection.nodes.into_iter().flatten() {
+        if node.is_resolved {
+            continue;
+        }
+        if node
+            .comments
+            .as_ref()
+            .and_then(|c| c.page_info.as_ref())
+            .is_some_and(|info| info.has_next_page)
+        {
+            comments_truncated = true;
+        }
+        if let Some(thread) = convert_review_thread_node(node) {
+            unresolved.push(thread);
+        }
+    }
 
+    Ok(ParsedReviewThreadsPage {
+        threads: unresolved,
+        has_next_page,
+        end_cursor,
+        comments_truncated,
+    })
+}
+
+/// Parses `gh api graphql` review-thread output into unresolved `PullRequestReviewThreadsResult`.
+pub fn parse_gh_review_threads_json(
+    json: &str,
+    fetched_at: i64,
+) -> Result<PullRequestReviewThreadsResult, RuntimeError> {
+    let page = parse_gh_review_threads_page_json(json)?;
+    let mut unresolved = page.threads;
     let total_unresolved_count = u32::try_from(unresolved.len()).unwrap_or(u32::MAX);
-    let mut truncated = has_next_page;
+    let mut truncated = page.has_next_page || page.comments_truncated;
     if unresolved.len() > PR_REVIEW_THREADS_MAX_ITEMS {
         unresolved.truncate(PR_REVIEW_THREADS_MAX_ITEMS);
         truncated = true;
     }
-
     Ok(PullRequestReviewThreadsResult {
         threads: unresolved,
         total_unresolved_count,

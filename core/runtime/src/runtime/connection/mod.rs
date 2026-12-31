@@ -8,7 +8,7 @@ mod subagents;
 /// Maximum UTF-8 byte length retained on diagnostic notice detail strings broadcast to logs and UI.
 pub(in crate::runtime) const MAX_PROVIDER_NOTICE_DETAIL_BYTES: usize = 512;
 
-pub(in crate::runtime) use self::lifecycle::ConnectionExecution;
+pub(in crate::runtime) use self::lifecycle::{ConnectionExecution, resolve_repo_root_key_off_lock};
 pub use self::session::INTERRUPT_DEADLINE;
 pub(in crate::runtime) use self::session::{
     stop_watchdog, stop_watchdog_after, teardown_provider_connection,

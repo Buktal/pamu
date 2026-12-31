@@ -1906,6 +1906,7 @@ github.com
         assert_eq!(
             parse_github_actions_target(
                 "github.com",
+                "Buktal/pamu",
                 "https://github.com/Buktal/pamu/actions/runs/123456789/job/987654321?pr=42"
             ),
             Some(GitHubActionsTarget {
@@ -1916,6 +1917,7 @@ github.com
         assert_eq!(
             parse_github_actions_target(
                 "ghe.corp.example",
+                "org/repo",
                 "https://ghe.corp.example/org/repo/actions/runs/555"
             ),
             Some(GitHubActionsTarget {
@@ -1926,6 +1928,7 @@ github.com
         assert_eq!(
             parse_github_actions_target(
                 "github.com",
+                "Buktal/pamu",
                 "https://vercel.com/team/project/deployments/abc123"
             ),
             None
@@ -1933,7 +1936,32 @@ github.com
         assert_eq!(
             parse_github_actions_target(
                 "github.com",
+                "org/repo",
                 "https://ghe.corp.example/org/repo/actions/runs/555/job/999"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_github_actions_target(
+                "",
+                "org/repo",
+                "https://github.com/org/repo/actions/runs/555"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_github_actions_target(
+                "github.com",
+                "org/repo",
+                "https://github.com/other/repo/actions/runs/555"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_github_actions_target(
+                "github.com",
+                "org/repo",
+                "https://github.com/prefix/org/repo/actions/runs/555"
             ),
             None
         );
@@ -1989,5 +2017,326 @@ github.com
             Some(PullRequestCheckLogUnavailableReason::NonGithubActions)
         );
         assert!(result.excerpt.is_none());
+    }
+
+    /// Verifies GitHub host and repository slug validators reject flag injection, traversal, and malformed input.
+    #[test]
+    fn validates_github_host_and_repository_slugs() {
+        use super::super::github_feedback::{
+            split_repository_owner_and_name, validate_github_host,
+        };
+
+        assert_eq!(validate_github_host("GitHub.COM").unwrap(), "github.com");
+        assert_eq!(
+            validate_github_host("ghe.corp.example:8443").unwrap(),
+            "ghe.corp.example:8443"
+        );
+        assert_eq!(
+            super::super::github_feedback::resolve_gh_cli_hostname("github.com:443").unwrap(),
+            None
+        );
+        assert_eq!(
+            super::super::github_feedback::resolve_gh_cli_hostname("ghe.corp.example:443")
+                .unwrap()
+                .as_deref(),
+            Some("ghe.corp.example")
+        );
+        assert!(
+            super::super::github_feedback::resolve_gh_cli_hostname("ghe.corp.example:8443")
+                .is_err()
+        );
+        for bad_host in [
+            "-bad.example.com",
+            "github.com/evil",
+            "user@github.com",
+            "github..com",
+            "github.com:0",
+            "github.com:99999",
+            "github.com evil",
+        ] {
+            assert!(
+                validate_github_host(bad_host).is_err(),
+                "expected invalid host rejection for {bad_host:?}"
+            );
+        }
+
+        assert_eq!(
+            split_repository_owner_and_name("Buktal/pamu").unwrap(),
+            ("Buktal", "pamu")
+        );
+        for bad_repo in [
+            "../evil",
+            "Buktal/../evil",
+            "-owner/repo",
+            "owner/-repo",
+            "owner/repo/extra",
+            "owner only",
+            "owner/re$po",
+        ] {
+            assert!(
+                split_repository_owner_and_name(bad_repo).is_err(),
+                "expected invalid repo rejection for {bad_repo:?}"
+            );
+        }
+    }
+
+    /// Verifies `GhCliRunner::run_tail` retains the trailing bytes when stdout exceeds the 4 MiB cap.
+    #[tokio::test]
+    async fn gh_cli_runner_run_tail_keeps_trailing_bytes() {
+        use super::super::github_cli::{GhBinaryPolicy, GhCliRunner};
+
+        let Some(node) = pamu_platform::process::find_executable_in_path("node") else {
+            return;
+        };
+        let runner = GhCliRunner::new(GhBinaryPolicy::Custom(node));
+        let script = "process.stdout.write('HEAD_MARKER\\n' + 'x'.repeat(4 * 1024 * 1024 + 512) + '\\nTAIL_MARKER')";
+        let out = runner.run_tail(None, &["-e", script]).await.unwrap();
+        assert!(out.succeeded());
+        assert!(!out.stdout.contains("HEAD_MARKER"));
+        assert!(out.stdout.ends_with("TAIL_MARKER"));
+    }
+
+    /// Verifies `list_review_threads` passes `query=`, paginates past resolved-only pages, and flags comment truncation.
+    #[tokio::test]
+    async fn github_provider_list_review_threads_passes_query_prefix_and_paginates() {
+        use super::super::github_cli::{GhBinaryPolicy, GhCliRunner};
+        use super::super::github_provider::GitHubCliProvider;
+        use super::super::provider::PullRequestProvider;
+
+        let temp = tempfile::tempdir().unwrap();
+        let argv_log = temp.path().join("argv.log");
+        let page1_path = temp.path().join("page1.json");
+        let page2_path = temp.path().join("page2.json");
+
+        std::fs::write(
+            &page1_path,
+            r#"{
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {
+                                "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
+                                "nodes": [
+                                    {
+                                        "id": "PRRT_resolved_p1",
+                                        "path": "README.md",
+                                        "line": 1,
+                                        "originalLine": 1,
+                                        "isResolved": true,
+                                        "isOutdated": false,
+                                        "comments": { "nodes": [{ "id": "C0", "body": "Resolved" }] }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &page2_path,
+            r#"{
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {
+                                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                                "nodes": [
+                                    {
+                                        "id": "PRRT_unresolved_p2",
+                                        "path": "src/lib.rs",
+                                        "line": 42,
+                                        "originalLine": 40,
+                                        "isResolved": false,
+                                        "isOutdated": false,
+                                        "comments": {
+                                            "pageInfo": { "hasNextPage": true },
+                                            "nodes": [{ "id": "C1", "body": "Fix race.", "author": { "login": "alice" } }]
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+
+        #[cfg(windows)]
+        let stub_path = {
+            let bin = temp.path().join("gh.cmd");
+            let script = format!(
+                "@echo off\r\n\
+echo %*>>\"{}\"\r\n\
+echo %* | findstr /C:\"cursor=c1\" >NUL\r\n\
+if errorlevel 1 (\r\n\
+  type \"{}\"\r\n\
+) else (\r\n\
+  type \"{}\"\r\n\
+)\r\n\
+exit /b 0\r\n",
+                argv_log.display(),
+                page1_path.display(),
+                page2_path.display()
+            );
+            std::fs::write(&bin, script).unwrap();
+            bin
+        };
+        #[cfg(unix)]
+        let stub_path = {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = temp.path().join("gh");
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in\n  *cursor=c1*) cat '{}' ;;\n  *) cat '{}' ;;\nesac\n",
+                argv_log.display(),
+                page2_path.display(),
+                page1_path.display()
+            );
+            std::fs::write(&bin, script).unwrap();
+            let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin, perms).unwrap();
+            bin
+        };
+
+        let provider = GitHubCliProvider::from_runner(std::sync::Arc::new(GhCliRunner::new(
+            GhBinaryPolicy::Custom(stub_path),
+        )));
+        let result = provider
+            .list_review_threads("github.com", "Buktal/pamu", 42)
+            .await
+            .unwrap();
+        assert_eq!(result.threads.len(), 1);
+        assert_eq!(result.threads[0].id, "PRRT_unresolved_p2");
+        assert!(result.truncated);
+
+        let recorded = std::fs::read_to_string(&argv_log).unwrap();
+        // Windows cmd.exe wrappers preserve double quotes around flag values containing spaces/metacharacters.
+        let has_arg = |flag: &str, prefix: &str| {
+            recorded.contains(&format!("{flag} {prefix}"))
+                || recorded.contains(&format!("{flag} \"{prefix}"))
+        };
+        assert!(has_arg("-f", "query="), "recorded argv: {recorded}");
+        assert!(has_arg("-f", "owner=Buktal"), "recorded argv: {recorded}");
+        assert!(has_arg("-f", "name=pamu"), "recorded argv: {recorded}");
+        assert!(has_arg("-F", "number=42"), "recorded argv: {recorded}");
+        assert!(has_arg("-f", "cursor=c1"), "recorded argv: {recorded}");
+    }
+
+    /// Verifies `list_review_threads` stops cleanly with `truncated = true` on repeated `endCursor`.
+    #[tokio::test]
+    async fn github_provider_list_review_threads_breaks_on_repeated_cursor() {
+        use super::super::github_cli::{GhBinaryPolicy, GhCliRunner};
+        use super::super::github_provider::GitHubCliProvider;
+        use super::super::provider::PullRequestProvider;
+
+        let temp = tempfile::tempdir().unwrap();
+        let page_path = temp.path().join("loop.json");
+        let calls_log = temp.path().join("calls.log");
+        std::fs::write(
+            &page_path,
+            r#"{
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {
+                                "pageInfo": { "hasNextPage": true, "endCursor": "stuck" },
+                                "nodes": [
+                                    {
+                                        "id": "PRRT_loop",
+                                        "path": "src/lib.rs",
+                                        "line": 1,
+                                        "originalLine": 1,
+                                        "isResolved": false,
+                                        "isOutdated": false,
+                                        "comments": { "nodes": [{ "id": "C1", "body": "Looping" }] }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let stub_path = {
+            let bin = temp.path().join("gh.cmd");
+            std::fs::write(
+                &bin,
+                format!(
+                    "@echo off\r\necho x>>\"{}\"\r\ntype \"{}\"\r\nexit /b 0\r\n",
+                    calls_log.display(),
+                    page_path.display()
+                ),
+            )
+            .unwrap();
+            bin
+        };
+        #[cfg(unix)]
+        let stub_path = {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = temp.path().join("gh");
+            std::fs::write(
+                &bin,
+                format!(
+                    "#!/bin/sh\necho x >> '{}'\ncat '{}'\n",
+                    calls_log.display(),
+                    page_path.display()
+                ),
+            )
+            .unwrap();
+            let mut perms = std::fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&bin, perms).unwrap();
+            bin
+        };
+        let provider = GitHubCliProvider::from_runner(std::sync::Arc::new(GhCliRunner::new(
+            GhBinaryPolicy::Custom(stub_path),
+        )));
+        let result = provider
+            .list_review_threads("github.com", "Buktal/pamu", 7)
+            .await
+            .unwrap();
+        assert!(result.truncated);
+        assert_eq!(result.threads.len(), 1);
+        assert_eq!(result.total_unresolved_count, 1);
+        let calls = std::fs::read_to_string(&calls_log).unwrap();
+        assert_eq!(calls.lines().count(), 2);
+    }
+
+    /// Verifies `build_check_log_excerpt_result` omits `total_lines` when stream-truncated.
+    #[test]
+    fn build_check_log_excerpt_result_omits_total_lines_when_stream_truncated() {
+        use super::super::github_feedback::{GitHubActionsTarget, build_check_log_excerpt_result};
+
+        let target = GitHubActionsTarget {
+            run_id: 1,
+            job_id: Some(2),
+        };
+        let res = build_check_log_excerpt_result(&target, "a\nb\nc", true, 123);
+        assert!(res.truncated);
+        assert_eq!(res.total_lines, None);
+    }
+
+    #[test]
+    fn round12_parse_gh_review_threads_page_rejects_errors_even_with_non_null_data() {
+        use super::super::github_feedback::parse_gh_review_threads_page_json;
+
+        let err = parse_gh_review_threads_page_json(
+            r#"{
+                "data": { "repository": null },
+                "errors": [{ "message": "Could not resolve to a Repository" }]
+            }"#,
+        )
+        .err()
+        .expect("GraphQL errors with non-null data must return Err");
+        assert!(
+            err.to_string()
+                .contains("Could not resolve to a Repository"),
+            "unexpected error message: {err}"
+        );
     }
 }

@@ -325,6 +325,9 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
     .await;
     let (prepared_mcps, workspace_trust) = prepare_session_mcps(&inner, &record).await;
     let db_pending_handoff = load_pending_handoff_off_lock(&inner, thread_id).await;
+    let workspace_for_key = record.execution_root().to_path_buf();
+    let repo_root_key =
+        crate::runtime::connection::resolve_repo_root_key_off_lock(workspace_for_key).await;
 
     let action = {
         let mut state = inner.state.lock().await;
@@ -360,6 +363,7 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
                 provider,
                 input,
                 workspace_trust,
+                repo_root_key,
                 db_pending_handoff,
             });
             for notice in prepared_mcps.notices {

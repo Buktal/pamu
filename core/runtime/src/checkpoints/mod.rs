@@ -19,6 +19,7 @@ mod worktree_apply;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::restore::StagedCurrentRootRestore;
 pub use self::service::{CheckpointPolicy, CheckpointService};
 pub use self::types::{
     ActiveCheckpointRestoreSummary, CHECKPOINT_AUTHOR_EMAIL, CHECKPOINT_AUTHOR_NAME,
