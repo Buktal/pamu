@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { undo } from "@codemirror/commands";
+import { Transaction } from "@codemirror/state";
 import type { WorkspaceFilePreview } from "@pamu/contracts";
 import {
+  createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
@@ -9,6 +12,13 @@ import {
   PreviewReadQueue,
 } from "@/features/workspace/file-preview/filePreviewRequests";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
+import {
+  createQuickEditorCompartments,
+  createQuickEditorState,
+  detectLineSeparator,
+  externalSyncAnnotation,
+  serializeQuickEditorDoc,
+} from "@/features/workspace/file-preview/quickEditCodeMirror";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 afterEach(() => {
@@ -468,4 +478,258 @@ test("openFileTab switches Markdown tabs to source view for file-level reviewCom
   expect(reopened?.viewMode).toBe("source");
   expect(reopened?.targetLine).toBeUndefined();
   expect(reopened?.reviewComment?.id).toBe("comment-file-level-2");
+});
+
+test("saveFileTab skips IPC write when clean or conflicted without forceOverwrite", async () => {
+  let writeCalls = 0;
+  let shouldConflict = true;
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "hello"),
+      writeWorkspaceFile: async (params) => {
+        writeCalls += 1;
+        if (shouldConflict && !params.request.forceOverwrite) {
+          throw createCommandFailure("workspace_file_conflict", "conflict");
+        }
+        return textPreview(params.request.relativePath, params.request.content);
+      },
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "a.txt" });
+  store.getState().enterEditMode(mainRoot.rootKey, "a.txt");
+
+  // Clean buffer short-circuits with zero IPC writes.
+  expect(await store.getState().saveFileTab(mainRoot.rootKey, "a.txt")).toEqual(
+    { ok: false },
+  );
+  expect(writeCalls).toBe(0);
+
+  // Dirty save hits conflict once, then subsequent non-forced saves short-circuit without IPC writes.
+  store.getState().updateDraftContent(mainRoot.rootKey, "a.txt", "changed");
+  expect(await store.getState().saveFileTab(mainRoot.rootKey, "a.txt")).toEqual(
+    { ok: false, conflict: true },
+  );
+  expect(writeCalls).toBe(1);
+  expect(await store.getState().saveFileTab(mainRoot.rootKey, "a.txt")).toEqual(
+    { ok: false, conflict: true },
+  );
+  expect(writeCalls).toBe(1);
+
+  // Explicit forceOverwrite proceeds with the write.
+  shouldConflict = false;
+  expect(
+    await store
+      .getState()
+      .saveFileTab(mainRoot.rootKey, "a.txt", { forceOverwrite: true }),
+  ).toEqual({ ok: true });
+  expect(writeCalls).toBe(2);
+});
+
+test("quickEditCodeMirror preserves CRLF/CR/LF line endings and keeps history clean on external sync", () => {
+  expect(detectLineSeparator("a\r\nb\r\n")).toBe("\r\n");
+  expect(detectLineSeparator("a\rb\r")).toBe("\r");
+  expect(detectLineSeparator("a\nb\n")).toBe("\n");
+  // Dominant line-ending wins on mixed files; ties default to LF.
+  expect(detectLineSeparator("a\r\nb\nc\nd\n")).toBe("\n");
+  expect(detectLineSeparator("a\r\nb\r\nc\n")).toBe("\r\n");
+  expect(detectLineSeparator("a\r\nb\n")).toBe("\n");
+  expect(detectLineSeparator("")).toBe("\n");
+
+  const echoed: string[] = [];
+  let lineSeparator = detectLineSeparator("line1\r\nline2");
+  const compartments = createQuickEditorCompartments();
+  let state = createQuickEditorState({
+    initialDoc: "line1\r\nline2",
+    wrapLines: false,
+    saving: false,
+    ariaLabel: "editor",
+    compartments,
+    callbacks: {
+      getSaving: () => false,
+      getLineSeparator: () => lineSeparator,
+      onChangeDraft: (content) => echoed.push(content),
+      onSave: () => {},
+      onRequestCancel: () => {},
+    },
+  });
+
+  expect(serializeQuickEditorDoc(state.doc, "\r\n")).toBe("line1\r\nline2");
+  expect(serializeQuickEditorDoc(state.doc, "\r")).toBe("line1\rline2");
+  expect(serializeQuickEditorDoc(state.doc, "\n")).toBe("line1\nline2");
+
+  // External sync replaces using `toText` and `state.doc.length` with `addToHistory: false` without RangeError.
+  const nextRaw = "reloaded\r\nfile";
+  lineSeparator = detectLineSeparator(nextRaw);
+  const nextDoc = state.toText(nextRaw);
+  const synced = state.update({
+    changes: { from: 0, to: state.doc.length, insert: nextDoc },
+    annotations: [
+      externalSyncAnnotation.of(true),
+      Transaction.addToHistory.of(false),
+    ],
+  });
+  state = synced.state;
+  expect(serializeQuickEditorDoc(state.doc, lineSeparator)).toBe(
+    "reloaded\r\nfile",
+  );
+  expect(echoed).toEqual([]);
+
+  let undone = false;
+  undo({
+    state,
+    dispatch: () => {
+      undone = true;
+    },
+  });
+  expect(undone).toBe(false);
+});
+
+test("quickEditHelpers skips tabs currently saving during eviction", async () => {
+  const {
+    evictExcessPreviewPayloads,
+    findOldestEvictableTab,
+    hasAvailableFileTabSlot,
+  } = await import("@/features/workspace/file-preview/quickEditHelpers");
+  const savingTab = {
+    relativePath: "saving.txt",
+    lastUsed: 1,
+    status: { kind: "ready", payloadBytes: 100 },
+    edit: {
+      draftContent: "same",
+      baseContent: "same",
+      baseSha256: null,
+      baseModifiedUnixMs: null,
+      editEpoch: 1,
+      saving: true,
+      saveError: null,
+      conflict: false,
+    },
+  };
+  const byRoot = {
+    rootA: {
+      tabs: [savingTab],
+      activeTabPath: null,
+    },
+  };
+  expect(hasAvailableFileTabSlot(byRoot, "rootB", "new.txt", 1)).toBe(false);
+  expect(findOldestEvictableTab(byRoot)).toBeUndefined();
+  const afterEvict = evictExcessPreviewPayloads(byRoot, null, 10);
+  expect(afterEvict.rootA.tabs[0]?.status.kind).toBe("ready");
+});
+
+test("round9: stale checkExternalModification started before saveFileTab cannot revert saved edits or raise conflict", async () => {
+  let resolveStaleRead!: (value: WorkspaceFilePreview) => void;
+  let readCall = 0;
+  const sha1: WorkspaceFilePreview = {
+    kind: "text",
+    relativePath: "note.txt",
+    content: "v1",
+    byteLength: 2,
+    lineCount: 1,
+    truncated: false,
+    limitBytes: 8_388_608,
+    extension: "txt",
+    contentSha256: "sha-v1",
+    modifiedUnixMs: 1,
+  };
+  const sha2: WorkspaceFilePreview = {
+    kind: "text",
+    relativePath: "note.txt",
+    content: "v2",
+    byteLength: 2,
+    lineCount: 1,
+    truncated: false,
+    limitBytes: 8_388_608,
+    extension: "txt",
+    contentSha256: "sha-v2",
+    modifiedUnixMs: 2,
+  };
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async () => {
+        readCall += 1;
+        if (readCall === 1) return sha1;
+        return new Promise<WorkspaceFilePreview>((resolve) => {
+          resolveStaleRead = resolve;
+        });
+      },
+      writeWorkspaceFile: async () => sha2,
+    },
+  });
+  const root = createExecutionRootTarget({
+    workspaceId: "ws-r9",
+    workspacePath: "/repo",
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store.getState().openFileTab({
+    ...root,
+    relativePath: "note.txt",
+  });
+  store.getState().enterEditMode(root.rootKey, "note.txt");
+  store.getState().updateDraftContent(root.rootKey, "note.txt", "v2");
+
+  const staleRefresh = store
+    .getState()
+    .refreshExecutionRoot(root.rootKey, ["note.txt"]);
+  await store.getState().saveFileTab(root.rootKey, "note.txt");
+  resolveStaleRead(sha1);
+  await staleRefresh;
+
+  const tab = store.getState().byRoot[root.rootKey]?.tabs[0];
+  expect(tab?.edit?.baseSha256).toBe("sha-v2");
+  expect(tab?.edit?.draftContent).toBe("v2");
+  expect(tab?.edit?.conflict).toBe(false);
+});
+
+test("round11: stale saveFileTab completion and error cannot overwrite a newer edit session", async () => {
+  let rejectStaleWrite!: (err: Error) => void;
+  let resolveStaleWrite!: (value: WorkspaceFilePreview) => void;
+  let attempt = 0;
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async () => textPreview("race.txt", "v1"),
+      writeWorkspaceFile: async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return new Promise<WorkspaceFilePreview>((resolve) => {
+            resolveStaleWrite = resolve;
+          });
+        }
+        return new Promise<WorkspaceFilePreview>((_, reject) => {
+          rejectStaleWrite = reject;
+        });
+      },
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "race.txt" });
+  store.getState().enterEditMode(mainRoot.rootKey, "race.txt");
+  store.getState().updateDraftContent(mainRoot.rootKey, "race.txt", "old-save");
+  const firstSave = store.getState().saveFileTab(mainRoot.rootKey, "race.txt");
+
+  store.getState().cancelEditMode(mainRoot.rootKey, "race.txt");
+  store.getState().enterEditMode(mainRoot.rootKey, "race.txt");
+  store
+    .getState()
+    .updateDraftContent(mainRoot.rootKey, "race.txt", "fresh-draft");
+
+  resolveStaleWrite(textPreview("race.txt", "old-save"));
+  await firstSave;
+  let tab = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(tab?.edit?.draftContent).toBe("fresh-draft");
+  expect(tab?.edit?.baseContent).toBe("v1");
+
+  const secondSave = store.getState().saveFileTab(mainRoot.rootKey, "race.txt");
+  store.getState().cancelEditMode(mainRoot.rootKey, "race.txt");
+  store.getState().enterEditMode(mainRoot.rootKey, "race.txt");
+  store
+    .getState()
+    .updateDraftContent(mainRoot.rootKey, "race.txt", "newest-draft");
+  rejectStaleWrite(new Error("stale disk failure"));
+  await secondSave;
+  tab = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(tab?.edit?.draftContent).toBe("newest-draft");
+  expect(tab?.edit?.saveError).toBeNull();
 });

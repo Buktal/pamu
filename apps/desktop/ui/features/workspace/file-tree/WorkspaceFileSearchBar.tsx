@@ -3,7 +3,6 @@
  * keyboard Up/Down/Enter/Escape navigation, and instant tree reveal + preview opening.
  */
 
-import { Popover } from "@base-ui/react/popover";
 import type { WorkspaceFileEntry } from "@pamu/contracts";
 import { cn } from "cn";
 import { debounce } from "es-toolkit";
@@ -28,10 +27,13 @@ import {
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
+import { Popover } from "@/components/ui/popover";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { createImeCompositionGuard } from "@/lib/ime";
-import { isImeComposing } from "@/lib/shortcuts";
+import {
+  createImeCompositionGuard,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
 
 const SEARCH_DEBOUNCE_MS = 140;
 const SEARCH_RESULT_LIMIT = 50;
@@ -243,10 +245,7 @@ export function WorkspaceFileSearchBar({
 
   // Handles Up/Down/Enter/Escape keyboard navigation while yielding to active CJK IME composition.
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (
-      isImeComposing(event.nativeEvent) ||
-      imeGuardRef.current.isComposingOrRecentlyEnded()
-    ) {
+    if (shouldSuppressImeKeyEvent(event, imeGuardRef.current)) {
       return;
     }
 
@@ -276,7 +275,7 @@ export function WorkspaceFileSearchBar({
   };
 
   return (
-    <Popover.Root
+    <Popover
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
         if (
@@ -370,6 +369,6 @@ export function WorkspaceFileSearchBar({
           />
         </AppPopoverContent>
       </div>
-    </Popover.Root>
+    </Popover>
   );
 }
