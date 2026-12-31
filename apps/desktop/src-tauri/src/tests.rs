@@ -721,7 +721,7 @@ mod desktop_host_container_invariants_tests {
     }
 
     /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
-    /// under `src/commands/`, has exact count 195, uses strictly `shell_*` or `agent_*` prefixes,
+    /// under `src/commands/`, has exact count 200, uses strictly `shell_*` or `agent_*` prefixes,
     /// requires the `MainWindow` extractor, and never reintroduces retired command names.
     #[test]
     fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
@@ -788,8 +788,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            195,
-            "expected exact 195 production #[tauri::command] handlers under src/commands/"
+            200,
+            "expected exact 200 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [
