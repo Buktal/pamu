@@ -5,9 +5,14 @@
 import { MessageSquareCode, SendHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { ShortcutKbd } from "@/components/FormField";
+import {
+  AppTooltipContent,
+  ShortcutTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
-import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
+import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 
 export interface DiffReviewBarProps {
@@ -33,7 +38,7 @@ export function DiffReviewBar({
 
   if (totalCount <= 0) return null;
 
-  const shortcutKeys = formatShortcutKeys(
+  const shortcutLabel = formatShortcutLabel(
     getShortcutSpec("submit-diff-review"),
     platform,
   );
@@ -67,31 +72,39 @@ export function DiffReviewBar({
         >
           {t("diffComments.clearAll")}
         </Button>
-        <Button
-          type="button"
-          variant="default"
-          size="sm"
-          data-testid="diff-review-submit"
-          disabled={submitting}
-          onClick={onSubmit}
-          className="gap-1.5"
-        >
-          {submitting ? (
-            <AppSpinner className="size-3.5" />
-          ) : (
-            <SendHorizontal className="size-3.5" />
-          )}
-          <span>
-            {submitting
-              ? t("diffComments.sendingComments")
-              : t("diffComments.sendComments", { count: totalCount })}
-          </span>
-          {!submitting && (
-            <ShortcutKbd className="border-primary-foreground/25 bg-primary-foreground/15 text-primary-foreground shadow-none">
-              {shortcutKeys.join("")}
-            </ShortcutKbd>
-          )}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="diff-review-submit"
+                disabled={submitting}
+                onClick={onSubmit}
+                className="gap-1.5"
+              />
+            }
+          >
+            {submitting ? (
+              <AppSpinner className="size-3.5" />
+            ) : (
+              <SendHorizontal className="size-3.5" />
+            )}
+            <span>
+              {submitting
+                ? t("diffComments.sendingComments")
+                : t("diffComments.sendComments", { count: totalCount })}
+            </span>
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <ShortcutTooltipContent
+              label={t("diffComments.sendComments", { count: totalCount })}
+              shortcut={shortcutLabel}
+              isMac={platform === "macos"}
+            />
+          </AppTooltipContent>
+        </Tooltip>
       </div>
     </div>
   );

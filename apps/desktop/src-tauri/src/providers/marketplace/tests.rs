@@ -649,7 +649,7 @@ fn validate_terminal_auth_argv_blocks_windows_shell_metacharacters_and_controls(
 /// match official guidance, reject Antigravity CLI login, and flag PowerShell scripts on Windows.
 #[test]
 fn resolve_builtin_setup_command_matches_official_guidance_and_login_rules() {
-    use pamu_agent_runtime::terminal::SetupTerminalAction;
+    use pamu_agent_runtime::terminal::{SetupShellKind, SetupTerminalAction};
 
     use super::guidance::resolve_builtin_setup_command;
 
@@ -744,7 +744,7 @@ fn resolve_builtin_setup_command_matches_official_guidance_and_login_rules() {
         TargetPlatform::Windows,
     )
     .unwrap();
-    assert!(win_claude_install.requires_powershell);
+    assert_eq!(win_claude_install.shell_kind, SetupShellKind::PowerShell);
 
     let linux_claude_install = resolve_builtin_setup_command(
         BuiltinProvider::Claude,
@@ -752,5 +752,5 @@ fn resolve_builtin_setup_command_matches_official_guidance_and_login_rules() {
         TargetPlatform::Linux,
     )
     .unwrap();
-    assert!(!linux_claude_install.requires_powershell);
+    assert_eq!(linux_claude_install.shell_kind, SetupShellKind::PosixSh);
 }

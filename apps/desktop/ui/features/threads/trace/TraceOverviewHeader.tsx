@@ -41,12 +41,14 @@ interface TraceOverviewHeaderProps {
   waterfall: TraceWaterfallLayout;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
+  onSearchCompositionChange?: (composing: boolean, value: string) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onlyAnomalies: boolean;
   onToggleAnomalies: () => void;
   selectedStepId: string | null;
   onSelectStep: (stepId: string) => void;
   nativeSession: string | null;
+  loading?: boolean;
   refreshing: boolean;
   onRefresh: () => void;
 }
@@ -186,12 +188,14 @@ export function TraceOverviewHeader({
   waterfall,
   searchQuery,
   onSearchQueryChange,
+  onSearchCompositionChange,
   searchInputRef,
   onlyAnomalies,
   onToggleAnomalies,
   selectedStepId,
   onSelectStep,
   nativeSession,
+  loading = false,
   refreshing,
   onRefresh,
 }: TraceOverviewHeaderProps) {
@@ -226,16 +230,22 @@ export function TraceOverviewHeader({
               aria-label={t("trace.searchLabel")}
               placeholder={t("trace.searchPlaceholder")}
               onChange={(event) => onSearchQueryChange(event.target.value)}
-              onCompositionStart={() =>
-                imeGuardRef.current.onCompositionStart()
-              }
-              onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
-              onKeyDown={(event) => {
-                if (imeGuardRef.current.isComposingOrRecentlyEnded()) return;
-                handleImeSafeSearchEscape(event, searchQuery, () =>
-                  onSearchQueryChange(""),
-                );
+              onCompositionStart={(event) => {
+                imeGuardRef.current.onCompositionStart();
+                onSearchCompositionChange?.(true, event.currentTarget.value);
               }}
+              onCompositionEnd={(event) => {
+                imeGuardRef.current.onCompositionEnd();
+                onSearchCompositionChange?.(false, event.currentTarget.value);
+              }}
+              onKeyDown={(event) =>
+                handleImeSafeSearchEscape(
+                  event,
+                  searchQuery,
+                  () => onSearchQueryChange(""),
+                  imeGuardRef.current,
+                )
+              }
               className="text-sm"
             />
             {searchQuery.length > 0 && (
@@ -244,6 +254,7 @@ export function TraceOverviewHeader({
                   size="icon-xs"
                   aria-label={t("trace.clearSearch")}
                   onClick={() => {
+                    onSearchCompositionChange?.(false, "");
                     onSearchQueryChange("");
                     searchInputRef.current?.focus();
                   }}
@@ -257,18 +268,12 @@ export function TraceOverviewHeader({
 
           <Button
             type="button"
-            variant={
-              onlyAnomalies
-                ? "secondary"
-                : metrics.anomalyCount === 0
-                  ? "ghost"
-                  : "outline"
-            }
-            size="sm"
+            variant={onlyAnomalies ? "secondary" : "outline"}
+            size="default"
             data-testid="trace-anomalies-toggle"
             aria-pressed={onlyAnomalies}
             onClick={onToggleAnomalies}
-            className="h-7 gap-1.5 px-2.5 text-sm"
+            className="gap-1.5 px-2.5"
           >
             <AlertTriangle
               className={cn(
@@ -293,11 +298,11 @@ export function TraceOverviewHeader({
                   <Button
                     type="button"
                     variant="outline"
-                    size="icon-sm"
+                    size="icon-md"
                     data-testid="trace-copy-native-session"
                     aria-label={t("trace.copyExternalSession")}
                     onClick={handleCopyNativeSession}
-                    className="size-7 text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground"
                   />
                 }
               >
@@ -317,12 +322,12 @@ export function TraceOverviewHeader({
                 <Button
                   type="button"
                   variant="outline"
-                  size="icon-sm"
+                  size="icon-md"
                   data-testid="trace-refresh"
                   aria-label={t("trace.refresh")}
-                  disabled={refreshing}
+                  disabled={loading || refreshing}
                   onClick={onRefresh}
-                  className="size-7 text-muted-foreground hover:text-foreground"
+                  className="text-muted-foreground hover:text-foreground"
                 />
               }
             >

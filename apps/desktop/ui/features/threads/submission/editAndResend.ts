@@ -10,6 +10,7 @@ import type {
   TurnAttachmentMeta,
   WorkspaceReference,
 } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import {
   type RefObject,
   useCallback,
@@ -22,6 +23,7 @@ import type { ComposerAttachmentItem } from "@/features/threads/composer-attachm
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import type { SelectionQuotePayload } from "@/lib/selection-quotes";
+import { MAX_CACHED_THREADS } from "@/lib/utils";
 import { appToast, useDraftStore, useSelectionQuoteStore } from "@/state";
 import { finishQueuedFollowupEditInComposer } from "./followupQueueOperations";
 import { useFollowupQueueStore } from "./followupQueueStore";
@@ -55,11 +57,21 @@ export interface ApplyEditAndResendParams {
   isStillActive?: () => boolean;
 }
 
-const validationSeqByThread = new Map<string, number>();
-const pendingChildHydrationByThread = new Map<
+const validationSeqByThread = new LRUCache<string, number>({
+  max: MAX_CACHED_THREADS,
+});
+const pendingChildHydrationByThread = new LRUCache<
   string,
   PendingChildComposerHydration
->();
+>({
+  max: MAX_CACHED_THREADS,
+});
+
+// Clears per-thread edit-and-resend validation counters and pending child hydration payloads.
+export function clearThreadEditAndResendState(threadId: string): void {
+  validationSeqByThread.delete(threadId);
+  pendingChildHydrationByThread.delete(threadId);
+}
 
 // Schedules a one-shot composer hydration for a newly created child thread (e.g. after unified rewind).
 export function scheduleChildThreadComposerHydration(
@@ -183,12 +195,15 @@ export async function applyEditAndResendToComposer(
   // Cancel any active queued follow-up edit session first so its isolated edit scope is torn down
   // and the historical turn replaces the parked thread draft cleanly instead of the edit buffer.
   if (useFollowupQueueStore.getState().editingByThread[threadId]) {
-    await finishQueuedFollowupEditInComposer({
+    const cancelled = await finishQueuedFollowupEditInComposer({
       threadId,
       mode: "cancel",
       editorHandle,
     });
+    if (!cancelled) return;
   }
+  if (validationSeqByThread.get(threadId) !== requestSeq) return;
+  if (isStillActive && !isStillActive()) return;
 
   if (stagedAttachments && stagedAttachments.length > 0) {
     useComposerAttachmentStore

@@ -657,16 +657,21 @@ describe("components/ composition layer", () => {
       return self + countOverlayScopes(el.props?.children);
     };
     expect(countOverlayScopes(alertEl)).toBe(1);
-    const alertPopup = Array.isArray(alertEl.props.children)
-      ? alertEl.props.children[1]
+    const uiAlertEl = (
+      alertEl.type as (props: unknown) => {
+        props?: { children?: unknown };
+      }
+    )(alertEl.props);
+    const alertPopup = Array.isArray(uiAlertEl.props?.children)
+      ? uiAlertEl.props.children[1]
       : null;
     const alertPopupClass =
       (alertPopup as { props?: { className?: string } } | null)?.props
         ?.className ?? "";
     expect(alertPopupClass).toContain("flex-col");
     expect(alertPopupClass).not.toContain("grid ");
-    const alertBackdrop = Array.isArray(alertEl.props.children)
-      ? alertEl.props.children[0]
+    const alertBackdrop = Array.isArray(uiAlertEl.props?.children)
+      ? uiAlertEl.props.children[0]
       : null;
     expect(
       (alertBackdrop as { props?: { className?: string } } | null)?.props
@@ -727,7 +732,8 @@ describe("components/ composition layer", () => {
     expect(compactToggleHtml).toContain("data-unchecked:bg-switch-track-off");
     expect(compactToggleHtml).toContain("data-checked:bg-switch-track-on");
     expect(compactToggleHtml).toContain("bg-switch-thumb");
-    expect(compactToggleHtml).toContain("dark:ring-1 dark:ring-background/25");
+    expect(compactToggleHtml).toContain("motion-reduce:transition-none");
+    expect(compactToggleHtml).not.toContain("dark:");
     expect(compactToggleHtml).toContain("data-checked:hover:bg-primary-hover");
     expect(compactToggleHtml).not.toContain("data-unchecked:bg-primary/30");
     expect(compactToggleHtml).not.toContain(

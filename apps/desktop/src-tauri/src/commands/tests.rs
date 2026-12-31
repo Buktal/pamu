@@ -640,7 +640,7 @@ mod shell_tests {
         // Set trimmed/unquoted path.
         let set_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"terminalShell":"  \"C:\\Tools\\pwsh.exe\"  "}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, set_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, set_patch, None, None).unwrap();
         assert_eq!(
             settings.terminal_shell.as_deref(),
             Some(r"C:\Tools\pwsh.exe")
@@ -648,7 +648,7 @@ mod shell_tests {
 
         // Omitting `terminalShell` preserves saved value.
         let omit_patch: DesktopSettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, omit_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, omit_patch, None, None).unwrap();
         assert_eq!(
             settings.terminal_shell.as_deref(),
             Some(r"C:\Tools\pwsh.exe")
@@ -657,13 +657,13 @@ mod shell_tests {
         // Explicit JSON `null` clears back to auto-detect (`None`).
         let clear_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"terminalShell":null}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, clear_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, clear_patch, None, None).unwrap();
         assert_eq!(settings.terminal_shell, None);
 
         // Newline or NUL characters are rejected cleanly.
         let bad_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"terminalShell":"pwsh\n--bad"}"#).unwrap();
-        assert!(apply_desktop_settings_patch(&mut settings, bad_patch, None).is_err());
+        assert!(apply_desktop_settings_patch(&mut settings, bad_patch, None, None).is_err());
     }
 
     /// Verifies `autoCheckUpdates` JSON patch toggles cleanly and stays untouched when omitted.
@@ -674,40 +674,40 @@ mod shell_tests {
 
         let disable_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoCheckUpdates":false}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, disable_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, disable_patch, None, None).unwrap();
         assert!(!settings.auto_check_updates);
 
         let omit_patch: DesktopSettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, omit_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, omit_patch, None, None).unwrap();
         assert!(!settings.auto_check_updates);
 
         let enable_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoCheckUpdates":true}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, enable_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, enable_patch, None, None).unwrap();
         assert!(settings.auto_check_updates);
         assert!(!settings.auto_download_updates);
 
         let enable_download_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoDownloadUpdates":true}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, enable_download_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, enable_download_patch, None, None).unwrap();
         assert!(settings.auto_download_updates);
 
         let omit_download_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, omit_download_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, omit_download_patch, None, None).unwrap();
         assert!(settings.auto_download_updates);
         assert!(!settings.auto_archive_enabled);
         assert_eq!(settings.auto_archive_after_days, 30);
 
         let auto_archive_days_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoArchiveAfterDays":7}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, auto_archive_days_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, auto_archive_days_patch, None, None).unwrap();
         assert!(!settings.auto_archive_enabled);
         assert_eq!(settings.auto_archive_after_days, 7);
 
         let auto_archive_enable_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoArchiveEnabled":true}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, auto_archive_enable_patch, None).unwrap();
+        apply_desktop_settings_patch(&mut settings, auto_archive_enable_patch, None, None).unwrap();
         assert!(settings.auto_archive_enabled);
         assert_eq!(settings.auto_archive_after_days, 7);
     }

@@ -395,9 +395,8 @@ export class TerminalViewportController {
         return;
       }
       case "stateChanged": {
-        if (event.seq > this.lastSeq) {
-          this.lastSeq = event.seq;
-        }
+        if (event.seq <= this.lastSeq) return;
+        this.lastSeq = event.seq;
         this.currentSession = event.session;
         this.onSessionChange?.(event.session);
         return;
@@ -459,6 +458,12 @@ export class TerminalViewportController {
     })
       .then((updated) => {
         if (!this.disposed && generation === this.attachGeneration) {
+          if (
+            this.currentSession?.status === "exited" &&
+            updated.status !== "exited"
+          ) {
+            return;
+          }
           this.currentSession = updated;
           this.onSessionChange?.(updated);
         }

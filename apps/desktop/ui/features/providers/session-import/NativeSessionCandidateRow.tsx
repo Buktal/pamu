@@ -7,8 +7,9 @@
 import type { NativeSessionImportCandidate } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertTriangle, ArrowUpRight, CopyPlus } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
 import { AppCheckbox } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
 import { truncatePathMiddle } from "@/lib/executionRoot";
@@ -34,12 +35,14 @@ export interface NativeSessionCandidateRowProps {
 
 // Renders a borderless left-accented inline warning strip with copy-import CTA for externally locked sessions.
 function CandidateExternalLockStrip({
+  id,
   candidate,
   lockPid,
   importing,
   importingCopy,
   onImportAsCopy,
 }: {
+  id: string;
   candidate: NativeSessionImportCandidate;
   lockPid: number | null;
   importing: boolean;
@@ -50,7 +53,8 @@ function CandidateExternalLockStrip({
 
   return (
     <div
-      role="alert"
+      id={id}
+      role="note"
       data-testid={`native-session-lock-warning-${candidate.nativeSessionId}`}
       className="ml-7 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border-l-2 border-warning bg-warning-surface/50 px-3 py-1.5 text-xs text-warning-surface-foreground"
     >
@@ -161,6 +165,8 @@ export function NativeSessionCandidateRow({
   onImportAsCopy,
 }: NativeSessionCandidateRowProps) {
   const { t } = useTranslation();
+  const checkboxId = useId();
+  const lockNoteId = useId();
   const title = resolveCandidateDisplayTitle(
     candidate,
     t("sessionImport.untitledSession"),
@@ -215,9 +221,13 @@ export function NativeSessionCandidateRow({
       <div className="flex items-start gap-3">
         <div className="pt-0.5">
           <AppCheckbox
+            id={checkboxId}
             checked={selected}
             disabled={!selectable || importing}
             aria-label={t("sessionImport.checkboxAria", { label: title })}
+            aria-describedby={
+              externallyLocked && !alreadyImported ? lockNoteId : undefined
+            }
             data-testid={`native-session-checkbox-${candidate.nativeSessionId}`}
             onCheckedChange={() => onToggleSelect(candidate.nativeSessionId)}
           />
@@ -226,14 +236,12 @@ export function NativeSessionCandidateRow({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-center justify-between gap-3">
             {selectable && !importing ? (
-              <Pressable
-                type="button"
-                aria-label={t("sessionImport.checkboxAria", { label: title })}
-                onClick={() => onToggleSelect(candidate.nativeSessionId)}
-                className="min-w-0 flex-1 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              <label
+                htmlFor={checkboxId}
+                className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-medium text-foreground"
               >
                 {title}
-              </Pressable>
+              </label>
             ) : (
               <span
                 className={cn(
@@ -253,6 +261,7 @@ export function NativeSessionCandidateRow({
 
       {externallyLocked && !alreadyImported && (
         <CandidateExternalLockStrip
+          id={lockNoteId}
           candidate={candidate}
           lockPid={lockPid}
           importing={importing}

@@ -15,7 +15,8 @@ use pamu_adapter_support::{
     session,
 };
 use pamu_provider_api::{
-    Interaction, InteractionOption, InteractionReply, PermissionMode, Question, QuestionAnswer,
+    Interaction, InteractionOption, InteractionOptionKind, InteractionReply, PermissionMode,
+    Question, QuestionAnswer,
 };
 
 /// Pending native OpenCode 2.x permission or form request awaiting a user reply.
@@ -42,19 +43,51 @@ pub(crate) fn decode_permission(
     let action = data["action"].as_str().unwrap_or("Tool call");
     let resources = extract_resources(data);
     let detail = resources.join("\n");
-    let mut options = vec![session::option("once", "Allow once", None)];
+    let mut options = vec![session::option_with_kind(
+        "once",
+        "Allow once",
+        None,
+        InteractionOptionKind::AllowOnce,
+    )];
     if data["save"]
         .as_array()
         .is_some_and(|items| !items.is_empty())
     {
-        options.push(session::option("always", "Allow for session", None));
+        options.push(session::option_with_kind(
+            "always",
+            "Allow for session",
+            None,
+            InteractionOptionKind::AllowAlways,
+        ));
     }
-    options.push(session::option("reject", "Reject", None));
+    options.push(session::option_with_kind(
+        "reject",
+        "Reject",
+        None,
+        InteractionOptionKind::DenyOnce,
+    ));
 
+    let command =
+        if pamu_provider_api::classify_tool_kind(action) == pamu_provider_api::ToolKind::Command {
+            pamu_adapter_support::tools::extract_command_from_input(data).or_else(|| {
+                let mut non_empty = resources
+                    .iter()
+                    .map(|item| item.trim())
+                    .filter(|item| !item.is_empty());
+                let first = non_empty.next()?;
+                if non_empty.next().is_some() || first.contains('\n') || first.contains('\r') {
+                    return None;
+                }
+                Some(first.to_string())
+            })
+        } else {
+            None
+        };
     let interaction = Interaction::Approval {
         title: action.into(),
         detail,
         options,
+        command,
     };
     Some((
         interaction,

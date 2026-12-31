@@ -22,6 +22,7 @@ const MAX_MORE_MENU_LABEL_CHARS: usize = 128;
 struct MoreMenuState {
     seq: u64,
     listener_attached: bool,
+    shutting_down: bool,
     active_menu: Option<(u64, String)>,
 }
 
@@ -29,6 +30,7 @@ struct MoreMenuState {
 #[derive(Clone, Default)]
 pub(super) struct BrowserMoreMenuController {
     state: Arc<Mutex<MoreMenuState>>,
+    attach_lock: Arc<Mutex<()>>,
 }
 
 /// Formats a unique native menu item ID encoding both the monotonic sequence and action variant.
@@ -79,41 +81,79 @@ impl BrowserMoreMenuController {
     ) -> Result<(), &'static str> {
         let _ = tab_id_to_webview_label(&tab_id)?;
         validate_more_menu_request(x, y, &items)?;
-        let (seq, should_attach_listener) = self.reserve_menu_slot(tab_id);
-        if should_attach_listener {
-            let controller = self.clone();
-            let event_app = app_handle.clone();
-            window.on_menu_event(move |_win, event| {
-                if let Some((tab_id, action)) = controller.consume_menu_event(event.id().as_ref()) {
-                    emit_browser_event(
-                        &event_app,
-                        BrowserPreviewEventPayload::MoreMenuAction { tab_id, action },
-                    );
-                }
-            });
-        }
-        tokio::task::spawn_blocking(move || {
+        self.ensure_listener_attached(&window, &app_handle);
+        let seq = self.reserve_menu_slot(tab_id)?;
+        let res = tokio::task::spawn_blocking(move || {
             show_native_menu(&window, &app_handle, seq, x, y, &items)
         })
         .await
-        .map_err(|_| "Browser popup menu task failed")?
+        .map_err(|_| "Browser popup menu task failed")
+        .and_then(|inner| inner);
+        if res.is_err() {
+            self.clear_active_if_seq(seq);
+        }
+        res
     }
 
-    /// Clears any pending active popup menu slot during shutdown.
-    pub(super) fn clear_active(&self) {
+    /// Ensures `window.on_menu_event` is fully registered before any popup can be shown.
+    fn ensure_listener_attached(&self, window: &Window, app_handle: &AppHandle) {
+        let _attach_guard = self
+            .attach_lock
+            .lock()
+            .expect("browser menu attach lock poisoned");
+        let already_attached = self
+            .state
+            .lock()
+            .expect("browser more menu lock poisoned")
+            .listener_attached;
+        if already_attached {
+            return;
+        }
+        let controller = self.clone();
+        let event_app = app_handle.clone();
+        window.on_menu_event(move |_win, event| {
+            if let Some((tab_id, action)) = controller.consume_menu_event(event.id().as_ref()) {
+                emit_browser_event(
+                    &event_app,
+                    BrowserPreviewEventPayload::MoreMenuAction { tab_id, action },
+                );
+            }
+        });
+        self.state
+            .lock()
+            .expect("browser more menu lock poisoned")
+            .listener_attached = true;
+    }
+
+    /// Marks the controller shutting down and clears any pending active popup menu slot.
+    pub(super) fn shutdown(&self) {
         let mut guard = self.state.lock().expect("browser more menu lock poisoned");
+        guard.shutting_down = true;
         guard.active_menu = None;
     }
 
-    /// Allocates a new sequence number and records the active tab for one popup invocation.
-    pub(super) fn reserve_menu_slot(&self, tab_id: String) -> (u64, bool) {
+    /// Clears `active_menu` only if it still corresponds to sequence `seq`.
+    pub(super) fn clear_active_if_seq(&self, seq: u64) {
         let mut guard = self.state.lock().expect("browser more menu lock poisoned");
+        if guard
+            .active_menu
+            .as_ref()
+            .is_some_and(|(active_seq, _)| *active_seq == seq)
+        {
+            guard.active_menu = None;
+        }
+    }
+
+    /// Allocates a monotonic sequence number and replaces the active menu slot (latest wins).
+    pub(super) fn reserve_menu_slot(&self, tab_id: String) -> Result<u64, &'static str> {
+        let mut guard = self.state.lock().expect("browser more menu lock poisoned");
+        if guard.shutting_down {
+            return Err("Browser preview is shutting down");
+        }
         guard.seq = guard.seq.wrapping_add(1).max(1);
         let seq = guard.seq;
         guard.active_menu = Some((seq, tab_id));
-        let should_attach = !guard.listener_attached;
-        guard.listener_attached = true;
-        (seq, should_attach)
+        Ok(seq)
     }
 
     /// Consumes a matching menu event ID once, rejecting stale sequences or foreign menu IDs.

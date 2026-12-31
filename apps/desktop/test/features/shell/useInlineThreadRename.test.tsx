@@ -90,6 +90,7 @@ function createHookContainer(): HTMLElement {
 }
 
 interface FakeInputElement {
+  value: string;
   focusCount: number;
   selectCount: number;
   focus: () => void;
@@ -99,6 +100,7 @@ interface FakeInputElement {
 // Creates a mock HTMLInputElement tracking focus and select calls.
 function createFakeInput(): FakeInputElement {
   const fake: FakeInputElement = {
+    value: "",
     focusCount: 0,
     selectCount: 0,
     focus() {
@@ -154,6 +156,7 @@ interface HookHarness {
 interface RenameHookProbeProps {
   options: UseInlineThreadRenameOptions;
   fakeInput: FakeInputElement;
+  syncedDraftRef: { current: string | null };
   onResult: (result: UseInlineThreadRenameResult) => void;
 }
 
@@ -161,10 +164,15 @@ interface RenameHookProbeProps {
 function RenameHookProbe({
   options,
   fakeInput,
+  syncedDraftRef,
   onResult,
 }: RenameHookProbeProps) {
   const result = useInlineThreadRename(options);
   result.inputRef.current = fakeInput as unknown as HTMLInputElement;
+  if (syncedDraftRef.current !== result.draftTitle) {
+    syncedDraftRef.current = result.draftTitle;
+    fakeInput.value = result.draftTitle;
+  }
   onResult(result);
   return null;
 }
@@ -177,6 +185,7 @@ function mountRenameHook(
   const container = createHookContainer();
   const root: Root = createRoot(container);
   let latest: UseInlineThreadRenameResult | null = null;
+  const syncedDraftRef: { current: string | null } = { current: null };
 
   const renderWith = (options: UseInlineThreadRenameOptions) => {
     act(() => {
@@ -187,6 +196,7 @@ function mountRenameHook(
           createElement(RenameHookProbe, {
             options,
             fakeInput,
+            syncedDraftRef,
             onResult: (result) => {
               latest = result;
             },
@@ -662,6 +672,114 @@ describe("useInlineThreadRename", () => {
       harness.unmount();
     }
   });
+
+  test("isolates stale save settlement across cancel+restart on the same thread and ignores blur during IME", async () => {
+    const fakeInput = createFakeInput();
+    const resolvers: Array<(ok: boolean) => void> = [];
+    const harness = mountRenameHook(
+      {
+        thread: makeThread({ title: "Original" }),
+        onRename: () =>
+          new Promise<boolean>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      },
+      fakeInput,
+    );
+
+    try {
+      act(() => {
+        harness.current().beginRename();
+      });
+      act(() => {
+        harness.current().inputProps.onChangeTitle("First attempt");
+      });
+      let firstSave!: Promise<void>;
+      act(() => {
+        firstSave = harness.current().commitRename(false);
+      });
+      expect(harness.current().savingRename).toBe(true);
+
+      // Cancel and re-open rename on the same thread while the first RPC is still pending.
+      act(() => {
+        harness.current().cancelRename();
+        harness.current().beginRename();
+      });
+      act(() => {
+        harness.current().inputProps.onChangeTitle("Fresh edit");
+      });
+      await act(async () => {
+        resolvers[0]?.(false);
+        await firstSave;
+      });
+      // Stale settlement must not flip error state or steal focus from the new session.
+      expect(harness.current().editing).toBe(true);
+      expect(harness.current().hasError).toBe(false);
+      expect(harness.current().draftTitle).toBe("Fresh edit");
+
+      // Blur during active IME composition must not commit.
+      act(() => {
+        harness.current().inputProps.onCompositionStart();
+        harness.current().inputProps.onBlur();
+      });
+      expect(resolvers).toHaveLength(1);
+    } finally {
+      harness.unmount();
+    }
+  });
+
+  test("IME blur grace timer commits the live DOM draft value after composition ends", async () => {
+    const fakeInput = createFakeInput();
+    const submittedTitles: string[] = [];
+    const harness = mountRenameHook(
+      {
+        thread: makeThread({ title: "Old title" }),
+        onRename: async (_thread, title) => {
+          submittedTitles.push(title);
+          return true;
+        },
+        canRename: true,
+      },
+      fakeInput,
+    );
+
+    const previousDocDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document",
+    );
+    Object.defineProperty(globalThis, "document", {
+      value: { activeElement: null },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      act(() => {
+        harness.current().beginRename();
+      });
+      act(() => {
+        harness.current().inputProps.onCompositionStart();
+        harness.current().inputProps.onCompositionEnd();
+        // Simulate browser updating the input value right before blur grace fires.
+        fakeInput.value = "中文标题";
+        harness.current().inputProps.onBlur();
+      });
+      expect(submittedTitles).toEqual([]);
+
+      await act(async () => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, IME_POST_COMPOSITION_GRACE_MS + 40),
+        );
+      });
+      expect(submittedTitles).toEqual(["中文标题"]);
+    } finally {
+      if (previousDocDescriptor) {
+        Object.defineProperty(globalThis, "document", previousDocDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).document;
+      }
+      harness.unmount();
+    }
+  });
 });
 
 describe("InlineThreadRenameInput", () => {
@@ -673,6 +791,7 @@ describe("InlineThreadRenameInput", () => {
       onChangeTitle: () => {},
       onCompositionStart: () => {},
       onCompositionEnd: () => {},
+      onFocus: () => {},
       onKeyDown: () => {},
       onBlur: () => {},
     };
@@ -708,5 +827,58 @@ describe("InlineThreadRenameInput", () => {
     expect(errorHtml).toContain("disabled");
     expect(errorHtml).toContain("border-destructive");
     expect(errorHtml).toContain("h-8");
+  });
+
+  test("round13: blur grace timer does not commit raw CJK pre-edit text while composition stays active past 80ms", async () => {
+    const fakeInput = createFakeInput();
+    const renameCalls: string[] = [];
+    const harness = mountRenameHook(
+      {
+        thread: makeThread({ title: "Original" }),
+        onRename: async (_thread, title) => {
+          renameCalls.push(title);
+          return true;
+        },
+      },
+      fakeInput,
+    );
+    const previousDocDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document",
+    );
+    Object.defineProperty(globalThis, "document", {
+      value: { activeElement: null },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      act(() => {
+        harness.current().beginRename();
+      });
+      act(() => {
+        harness.current().inputProps.onCompositionStart();
+        fakeInput.value = "nihao";
+        harness.current().inputProps.onChangeTitle("nihao");
+        harness.current().inputProps.onBlur();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      expect(renameCalls).toEqual([]);
+      expect(harness.current().editing).toBe(true);
+
+      await act(async () => {
+        fakeInput.value = "你好";
+        harness.current().inputProps.onChangeTitle("你好");
+        harness.current().inputProps.onCompositionEnd();
+      });
+      expect(renameCalls).toEqual(["你好"]);
+      expect(harness.current().editing).toBe(false);
+    } finally {
+      if (previousDocDescriptor) {
+        Object.defineProperty(globalThis, "document", previousDocDescriptor);
+      } else {
+        delete (globalThis as Record<string, unknown>).document;
+      }
+      harness.unmount();
+    }
   });
 });

@@ -5,6 +5,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsStr,
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -23,6 +24,14 @@ use crate::extensions::{
     SkillEntry, SkillScope, diagnostics::local_path_error_diagnostic,
 };
 
+use super::{
+    parse_skill_frontmatter,
+    roots::{
+        SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_root_for_spec,
+        join_relative_dir,
+    },
+};
+
 /// Builds a typed skill discovery diagnostic entry.
 fn skill_diagnostic(
     code: &str,
@@ -39,8 +48,6 @@ fn skill_diagnostic(
     }
 }
 
-use super::parse_skill_frontmatter;
-
 /// Maximum bytes read from a single `SKILL.md` file when parsing metadata (64 KiB).
 const MAX_SKILL_META_READ_BYTES: usize = 64 * 1024;
 
@@ -52,106 +59,10 @@ pub struct DiscoveredSkills {
     pub diagnostics: Vec<ExtensionDiscoveryDiagnostic>,
 }
 
-/// Descriptor for one standard skill root directory.
-pub(super) struct SkillRootSpec {
-    pub(super) relative_dir: &'static str,
-    pub(super) source_label: &'static str,
-    pub(super) recognized_by: &'static [&'static str],
-}
-
 /// Built-in session/control slash commands excluded from provider-native skill entries.
 const NON_SKILL_BUILTIN_COMMANDS: &[&str] = &[
     "compact", "clear", "reset", "new", "logout", "login", "help", "model", "mode", "rename",
     "status", "cost", "doctor", "exit", "quit",
-];
-
-// Provider-specific roots precede shared fallback roots so per-provider overrides win within a scope.
-pub(super) const WORKSPACE_SKILL_ROOTS: &[SkillRootSpec] = &[
-    SkillRootSpec {
-        relative_dir: ".codex/skills",
-        source_label: ".codex/skills",
-        recognized_by: &["codex"],
-    },
-    SkillRootSpec {
-        relative_dir: ".opencode/skills",
-        source_label: ".opencode/skills",
-        recognized_by: &["opencode"],
-    },
-    SkillRootSpec {
-        relative_dir: ".pi/skills",
-        source_label: ".pi/skills",
-        recognized_by: &["pi"],
-    },
-    SkillRootSpec {
-        relative_dir: ".gemini/antigravity/skills",
-        source_label: ".gemini/antigravity/skills",
-        recognized_by: &["antigravity"],
-    },
-    SkillRootSpec {
-        relative_dir: ".gemini/skills",
-        source_label: ".gemini/skills",
-        recognized_by: &["antigravity", "acp"],
-    },
-    SkillRootSpec {
-        relative_dir: ".claude/skills",
-        source_label: ".claude/skills",
-        recognized_by: &["claude", "opencode"],
-    },
-    SkillRootSpec {
-        relative_dir: ".agents/skills",
-        source_label: ".agents/skills",
-        recognized_by: &["claude", "codex", "opencode", "pi", "antigravity", "acp"],
-    },
-];
-
-// Provider-specific roots precede shared fallback roots so per-provider overrides win within user scope.
-pub(super) const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
-    SkillRootSpec {
-        relative_dir: ".codex/skills",
-        source_label: "~/.codex/skills",
-        recognized_by: &["codex"],
-    },
-    SkillRootSpec {
-        relative_dir: ".config/opencode/skills",
-        source_label: "~/.config/opencode/skills",
-        recognized_by: &["opencode"],
-    },
-    SkillRootSpec {
-        relative_dir: ".pi/agent/skills",
-        source_label: "~/.pi/agent/skills",
-        recognized_by: &["pi"],
-    },
-    SkillRootSpec {
-        relative_dir: ".gemini/antigravity/skills",
-        source_label: "~/.gemini/antigravity/skills",
-        recognized_by: &["antigravity"],
-    },
-    SkillRootSpec {
-        relative_dir: ".gemini/skills",
-        source_label: "~/.gemini/skills",
-        recognized_by: &["antigravity", "acp"],
-    },
-    SkillRootSpec {
-        relative_dir: ".claude/skills",
-        source_label: "~/.claude/skills",
-        recognized_by: &["claude", "opencode"],
-    },
-    SkillRootSpec {
-        relative_dir: ".agents/skills",
-        source_label: "~/.agents/skills",
-        recognized_by: &["claude", "codex", "opencode", "pi", "antigravity", "acp"],
-    },
-];
-
-/// Canonical home-relative directories of allowlisted user-global skill roots.
-pub const USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS: &[&str] = &[
-    ".codex/skills",
-    ".config/opencode/skills",
-    ".pi/agent/skills",
-    ".gemini/antigravity/skills",
-    ".gemini/skills",
-    ".claude/skills",
-    ".agents/skills",
 ];
 
 /// Incremental within-scope skill collector preventing cross-provider merges while enforcing a hard cap.
@@ -206,40 +117,6 @@ struct SkillRootScanContext<'a> {
     scope: SkillScope,
     spec: &'a SkillRootSpec,
     display_source_label: String,
-}
-
-/// Joins a slash-delimited relative directory onto `base`.
-pub(super) fn join_relative_dir(base: &Path, relative_dir: &str) -> PathBuf {
-    let mut joined = base.to_path_buf();
-    for seg in relative_dir.split('/') {
-        joined.push(seg);
-    }
-    joined
-}
-
-/// Resolves the effective user-global skill directory for `spec` from `roots` and optional canonical home.
-pub(super) fn effective_user_root_for_spec(
-    roots: &crate::extensions::ProviderConfigRoots,
-    canonical_home: Option<&Path>,
-    spec: &SkillRootSpec,
-) -> Option<PathBuf> {
-    match spec.relative_dir {
-        ".claude/skills" => roots.effective_claude_dir().map(|d| d.join("skills")),
-        ".codex/skills" => roots.effective_codex_dir().map(|d| d.join("skills")),
-        ".config/opencode/skills" => roots.effective_opencode_dir().map(|d| d.join("skills")),
-        ".pi/agent/skills" => roots.effective_pi_agent_dir().map(|d| d.join("skills")),
-        ".gemini/antigravity/skills" => roots
-            .antigravity_profile_dir
-            .as_ref()
-            .map(|d| d.join("skills"))
-            .or_else(|| canonical_home.map(|home| join_relative_dir(home, rel_fallback(spec)))),
-        rel => canonical_home.map(|home| join_relative_dir(home, rel)),
-    }
-}
-
-/// Returns the home-relative fallback path for `spec`.
-fn rel_fallback(spec: &SkillRootSpec) -> &str {
-    spec.relative_dir
 }
 
 /// Records the single `skills_truncated` warning diagnostic on `out` when truncation first occurs.
@@ -608,10 +485,10 @@ fn scan_skill_root(
         }
     };
 
-    let mut subdirs = Vec::new();
+    let mut entry_names = Vec::new();
     for entry in entries {
         match entry {
-            Ok(dir_entry) => subdirs.push(dir_entry.path()),
+            Ok(dir_entry) => entry_names.push(dir_entry.file_name()),
             Err(err) => {
                 diagnostics.push(skill_diagnostic(
                     "skill_root_unreadable",
@@ -622,39 +499,64 @@ fn scan_skill_root(
             }
         }
     }
-    subdirs.sort();
+    entry_names.sort();
 
-    for folder in subdirs {
+    for entry_name in entry_names {
         if acc.is_at_capacity() {
             if matches!(
-                resolve_local_canonical_path_from_base(&folder, Path::new("SKILL.md")),
-                Ok((target, _)) if target.is_file()
+                resolve_skill_md_file(&canonical_root, &entry_name),
+                Ok(Some(path)) if !seen_files.contains(&path)
             ) {
                 acc.truncated = true;
                 return;
             }
             continue;
         }
-        if let Some(entry) = load_skill_folder_entry(&folder, ctx, seen_files, diagnostics) {
+        if let Some(entry) =
+            load_skill_folder_entry(&canonical_root, &entry_name, ctx, seen_files, diagnostics)
+        {
             acc.push(entry);
         }
     }
 }
 
-/// Resolves `<folder>/SKILL.md` allowing local non-network symlinks/junctions while blocking
-/// UNC/network targets and deduplicating canonical file paths.
+/// Resolves `<canonical_root>/<entry_name>/SKILL.md` by canonicalizing the entry relative to
+/// `canonical_root` first so UNC/network or cyclic folder links fail fast before probing `SKILL.md`.
+/// Returns `Ok(None)` when the entry is missing, not a directory, or lacks a `SKILL.md` file.
+fn resolve_skill_md_file(
+    canonical_root: &Path,
+    entry_name: &OsStr,
+) -> Result<Option<PathBuf>, LocalPathError> {
+    let (canonical_folder, _) =
+        match resolve_local_canonical_path_from_base(canonical_root, Path::new(entry_name)) {
+            Ok(resolved) => resolved,
+            Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+    if !canonical_folder.is_dir() {
+        return Ok(None);
+    }
+    match resolve_local_canonical_path_from_base(&canonical_folder, Path::new("SKILL.md")) {
+        Ok((path, _)) => Ok(path.is_file().then_some(path)),
+        Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// Resolves `<canonical_root>/<entry_name>/SKILL.md` allowing local non-network symlinks/junctions
+/// while blocking UNC/network targets and deduplicating canonical file paths.
 fn resolve_contained_skill_file(
-    folder: &Path,
+    canonical_root: &Path,
+    entry_name: &OsStr,
     display_rel: &str,
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<PathBuf> {
-    let canonical_file = match resolve_local_canonical_path_from_base(folder, Path::new("SKILL.md"))
-    {
-        Ok((path, _)) => path,
-        Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => {
-            return None;
-        }
+    let canonical_file = match resolve_skill_md_file(canonical_root, entry_name) {
+        Ok(Some(path)) => path,
+        Ok(None) => return None,
         Err(err) => {
             diagnostics.push(local_path_error_diagnostic(
                 ExtensionDiagnosticDomain::Skill,
@@ -667,25 +569,29 @@ fn resolve_contained_skill_file(
             return None;
         }
     };
-    (canonical_file.is_file() && seen_files.insert(canonical_file.clone()))
+    seen_files
+        .insert(canonical_file.clone())
         .then_some(canonical_file)
 }
 
-/// Validates and parses `<folder>/SKILL.md`, enforcing local non-network resolution and deduplication.
+/// Validates and parses `<canonical_root>/<entry_name>/SKILL.md`, enforcing local non-network
+/// resolution and deduplication.
 fn load_skill_folder_entry(
-    folder: &Path,
+    canonical_root: &Path,
+    entry_name: &OsStr,
     ctx: &SkillRootScanContext<'_>,
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<SkillEntry> {
-    let folder_name = folder
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("skill")
-        .to_string();
+    let folder_name = entry_name.to_string_lossy().into_owned();
     let display_rel = format!("{}/{}/SKILL.md", ctx.display_source_label, folder_name);
-    let canonical_file =
-        resolve_contained_skill_file(folder, &display_rel, seen_files, diagnostics)?;
+    let canonical_file = resolve_contained_skill_file(
+        canonical_root,
+        entry_name,
+        &display_rel,
+        seen_files,
+        diagnostics,
+    )?;
 
     let content = match read_skill_file(&canonical_file) {
         Ok(text) => text,

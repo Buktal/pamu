@@ -108,10 +108,12 @@ impl ProviderAdapter for OrgFixtureAdapter {
                                             interaction: Interaction::Approval {
                                                 title: "Delete temp files".into(),
                                                 detail: "rm -rf /tmp/demo".into(),
+                                                command: None,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),
                                                     description: None,
+                                                    kind: None,
                                                 }],
                                             },
                                         },

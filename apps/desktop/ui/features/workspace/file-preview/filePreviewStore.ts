@@ -6,18 +6,13 @@ import type {
   WorkspaceFilePreview,
   WorkspaceFileWriteRequest,
 } from "@pamu/contracts";
-import { minBy } from "es-toolkit";
 import { create } from "zustand";
 import { readWorkspaceFilePreview, writeWorkspaceFile } from "@/agent/client";
 import { CommandFailure } from "@/agent/errors";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
-import {
-  type ExecutionRootContext,
-  type ExecutionRootTarget,
-  extractPathBasename,
-} from "@/lib/executionRoot";
-import { useLayoutStore } from "@/state";
+import type { ExecutionRootTarget } from "@/lib/executionRoot";
+import { buildFileSidePaneTabId, useLayoutStore } from "@/state";
 import {
   type PreviewViewMode,
   sanitizePreviewErrorMessage,
@@ -29,18 +24,20 @@ import {
 import {
   applySavedPreviewToTab,
   createEditStateFromPreview,
+  evictExcessPreviewPayloads,
+  findOldestEvictableTab,
   isPreviewEditable,
   isTabDirty,
+  isTabEvictable,
+  MAX_FILE_PREVIEW_TABS,
+  type OpenFileTabResult,
   previewPayloadBytes,
   type SaveFileTabResult,
   type WorkspaceFileEditState,
 } from "./quickEditHelpers";
 
-export type { SaveFileTabResult, WorkspaceFileEditState };
-export { isPreviewEditable, isTabDirty };
-
-const MAX_TABS = 64;
-const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
+export type { OpenFileTabResult, SaveFileTabResult, WorkspaceFileEditState };
+export { isPreviewEditable, isTabDirty, MAX_FILE_PREVIEW_TABS };
 
 export interface WorkspaceFilePreviewTab {
   relativePath: string;
@@ -76,7 +73,7 @@ export interface WorkspaceFilePreviewStoreState {
       targetEndLine?: number;
       reviewComment?: CodeReviewCommentTarget | null;
     },
-  ) => Promise<void>;
+  ) => Promise<OpenFileTabResult>;
   clearTabReviewComment: (rootKey: string, relativePath: string) => void;
   selectFileTab: (rootKey: string, relativePath: string) => Promise<void>;
   closeFileTab: (rootKey: string, relativePath: string) => void;
@@ -172,38 +169,11 @@ function removeTab(
   return next;
 }
 
-// Evicts least-recently selected inactive content until the global payload limit is satisfied.
+// Evicts least-recently selected inactive clean content until the global payload limit is satisfied.
 function trimPreviewPayloads(
   state: Pick<WorkspaceFilePreviewStoreState, "byRoot" | "activeRootKey">,
 ): WorkspaceFilePreviewStoreState["byRoot"] {
-  const ready = Object.entries(state.byRoot).flatMap(([rootKey, root]) =>
-    root.tabs
-      .filter((tab) => tab.status.kind === "ready")
-      .map((tab) => ({ rootKey, tab })),
-  );
-  let bytes = ready.reduce(
-    (total, { tab }) =>
-      total + (tab.status.kind === "ready" ? tab.status.payloadBytes : 0),
-    0,
-  );
-  let byRoot = state.byRoot;
-  const inactive = ready
-    .filter(
-      ({ rootKey, tab }) =>
-        tab.edit === null &&
-        (rootKey !== state.activeRootKey ||
-          tab.relativePath !== byRoot[rootKey].activeTabPath),
-    )
-    .sort((left, right) => left.tab.lastUsed - right.tab.lastUsed);
-  for (const { rootKey, tab } of inactive) {
-    if (bytes <= MAX_PAYLOAD_BYTES) break;
-    if (tab.status.kind === "ready") bytes -= tab.status.payloadBytes;
-    byRoot = updateTab(byRoot, rootKey, tab.relativePath, (current) => ({
-      ...current,
-      status: { kind: "evicted" },
-    }));
-  }
-  return byRoot;
+  return evictExcessPreviewPayloads(state.byRoot, state.activeRootKey);
 }
 
 /**
@@ -212,6 +182,7 @@ function trimPreviewPayloads(
 class FilePreviewActions {
   private clock = 0;
   private token = 0;
+  private readonly externalCheckTokens = new Map<string, number>();
   private readonly reads: PreviewReadQueue;
 
   constructor(
@@ -274,7 +245,7 @@ class FilePreviewActions {
       targetEndLine?: number;
       reviewComment?: CodeReviewCommentTarget | null;
     },
-  ): Promise<void> => {
+  ): Promise<OpenFileTabResult> => {
     const requestedLine =
       target.targetLine !== undefined &&
       Number.isInteger(target.targetLine) &&
@@ -322,19 +293,19 @@ class FilePreviewActions {
         );
         this.store.set({ byRoot });
       }
-      return this.selectFileTab(target.rootKey, target.relativePath);
+      await this.selectFileTab(target.rootKey, target.relativePath);
+      return { ok: true };
     }
     let byRoot = this.store.get().byRoot;
-    const allTabs = Object.entries(byRoot).flatMap(([rootKey, root]) =>
-      root.tabs.map((tab) => ({ rootKey, tab })),
+    const totalTabs = Object.values(byRoot).reduce(
+      (sum, root) => sum + root.tabs.length,
+      0,
     );
-    if (allTabs.length >= MAX_TABS) {
-      const evictable = allTabs.filter((entry) => !isTabDirty(entry.tab));
-      const oldest = minBy(evictable, (entry) => entry.tab.lastUsed);
-      if (oldest) {
-        this.reads.cancel(oldest.rootKey, oldest.tab.relativePath);
-        byRoot = removeTab(byRoot, oldest.rootKey, oldest.tab.relativePath);
-      }
+    if (totalTabs >= MAX_FILE_PREVIEW_TABS) {
+      const oldest = findOldestEvictableTab(byRoot);
+      if (!oldest) return { ok: false, reason: "dirty_tab_limit" };
+      this.reads.cancel(oldest.rootKey, oldest.tab.relativePath);
+      byRoot = removeTab(byRoot, oldest.rootKey, oldest.tab.relativePath);
     }
     const root = byRoot[target.rootKey] ?? {
       target,
@@ -375,6 +346,7 @@ class FilePreviewActions {
       },
     });
     await this.load(target.rootKey, target.relativePath);
+    return { ok: true };
   };
 
   // Selects a retained tab, restoring its payload only when it has been evicted.
@@ -409,6 +381,7 @@ class FilePreviewActions {
   // Closes one tab, cancels its queued read, and restores the adjacent selected tab if needed.
   closeFileTab = (rootKey: string, relativePath: string): void => {
     this.reads.cancel(rootKey, relativePath);
+    this.externalCheckTokens.delete(`${rootKey}\0${relativePath}`);
     const byRoot = removeTab(this.store.get().byRoot, rootKey, relativePath);
     this.store.set({ byRoot });
     const root = byRoot[rootKey];
@@ -426,6 +399,10 @@ class FilePreviewActions {
   // Releases every tab and queued read owned by an execution root.
   closeExecutionRootTabs = (rootKey: string): void => {
     this.reads.cancel(rootKey);
+    const prefix = `${rootKey}\0`;
+    for (const key of this.externalCheckTokens.keys()) {
+      if (key.startsWith(prefix)) this.externalCheckTokens.delete(key);
+    }
     const byRoot = { ...this.store.get().byRoot };
     delete byRoot[rootKey];
     this.store.set({ byRoot });
@@ -442,6 +419,7 @@ class FilePreviewActions {
   // Cancels queued preview reads, invalidates in-flight tokens, and clears all tab slices.
   reset = (): void => {
     this.reads.cancelAll();
+    this.externalCheckTokens.clear();
     this.token += 1;
     this.clock = 0;
     this.store.set({
@@ -532,6 +510,11 @@ class FilePreviewActions {
     const root = state.byRoot[rootKey];
     const tab = root?.tabs.find((item) => item.relativePath === relativePath);
     if (!root || !tab?.edit || tab.edit.saving) return { ok: false };
+    if (!options?.forceOverwrite) {
+      if (tab.edit.conflict) return { ok: false, conflict: true };
+      if (!isTabDirty(tab)) return { ok: false };
+    }
+    const capturedEpoch = tab.edit.editEpoch;
     const sentContent = tab.edit.draftContent;
     const expectedSha256 = tab.edit.baseSha256;
     this.store.set({
@@ -562,7 +545,14 @@ class FilePreviewActions {
         rootKey,
         relativePath,
         (current) =>
-          applySavedPreviewToTab(current, updated, sentContent, payloadBytes),
+          !current.edit || current.edit.editEpoch !== capturedEpoch
+            ? current
+            : applySavedPreviewToTab(
+                current,
+                updated,
+                sentContent,
+                payloadBytes,
+              ),
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...nextState, byRoot }) });
       return { ok: true };
@@ -579,8 +569,9 @@ class FilePreviewActions {
       const nextState = this.store.get();
       this.store.set({
         byRoot: updateTab(nextState.byRoot, rootKey, relativePath, (current) =>
-          current.edit
-            ? {
+          !current.edit || current.edit.editEpoch !== capturedEpoch
+            ? current
+            : {
                 ...current,
                 edit: {
                   ...current.edit,
@@ -588,8 +579,7 @@ class FilePreviewActions {
                   conflict: isConflict ? true : current.edit.conflict,
                   saveError: message,
                 },
-              }
-            : current,
+              },
         ),
       });
       return isConflict
@@ -607,13 +597,28 @@ class FilePreviewActions {
     await this.load(rootKey, relativePath, true);
   };
 
-  // Non-destructively checks whether an open editing tab changed on disk without clobbering drafts.
+  // Non-destructively checks whether an open editing tab changed on disk without clobbering drafts or saved edits.
   private async checkExternalModification(
     rootKey: string,
     relativePath: string,
   ): Promise<void> {
-    const root = this.store.get().byRoot[rootKey];
-    if (!root) return;
+    const initial = this.store.get();
+    const root = initial.byRoot[rootKey];
+    const startTab = root?.tabs.find(
+      (item) => item.relativePath === relativePath,
+    );
+    if (!root || !startTab?.edit || startTab.edit.saving) return;
+    const capturedEpoch = startTab.edit.editEpoch;
+    const capturedBaseSha = startTab.edit.baseSha256;
+    const checkKey = `${rootKey}\0${relativePath}`;
+    const readToken = ++this.token;
+    this.externalCheckTokens.set(checkKey, readToken);
+    const isStale = (tab: WorkspaceFilePreviewTab | undefined) =>
+      !tab?.edit ||
+      tab.edit.saving ||
+      tab.edit.editEpoch !== capturedEpoch ||
+      tab.edit.baseSha256 !== capturedBaseSha ||
+      this.externalCheckTokens.get(checkKey) !== readToken;
     try {
       const latest = await this.read({
         workspaceId: root.target.workspaceId,
@@ -624,14 +629,14 @@ class FilePreviewActions {
       const tab = state.byRoot[rootKey]?.tabs.find(
         (item) => item.relativePath === relativePath,
       );
-      if (!tab?.edit || tab.edit.saving) return;
+      if (isStale(tab)) return;
       const unchanged =
         latest.kind === "text" &&
         !latest.truncated &&
         latest.contentSha256 !== null &&
-        latest.contentSha256 === tab.edit.baseSha256;
+        latest.contentSha256 === capturedBaseSha;
       if (unchanged) return;
-      if (isTabDirty(tab)) {
+      if (tab && isTabDirty(tab)) {
         this.store.set({
           byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
             current.edit
@@ -663,8 +668,8 @@ class FilePreviewActions {
       const tab = state.byRoot[rootKey]?.tabs.find(
         (item) => item.relativePath === relativePath,
       );
-      if (!tab?.edit) return;
-      if (isTabDirty(tab)) {
+      if (isStale(tab)) return;
+      if (tab && isTabDirty(tab)) {
         this.store.set({
           byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
             current.edit
@@ -765,34 +770,15 @@ export function createWorkspaceFilePreviewStore() {
 
 export const useWorkspaceFilePreviewStore = createWorkspaceFilePreviewStore();
 
-// Opens a workspace file in both the top-level right-pane tab strip and the read-only preview store.
-export function openWorkspaceFileTabInSidePane(
-  executionRoot: ExecutionRootContext,
-  relativePath: string,
-  options?: {
-    targetLine?: number;
-    targetEndLine?: number;
-    reviewComment?: CodeReviewCommentTarget | null;
-  },
-): void {
-  useLayoutStore.getState().openFileTab({
-    rootKey: executionRoot.rootKey,
-    workspaceId: executionRoot.workspaceId,
-    worktreePath: executionRoot.worktreePath,
-    relativePath,
-    title: extractPathBasename(relativePath),
-  });
-  void useWorkspaceFilePreviewStore.getState().openFileTab({
-    ...executionRoot,
-    relativePath,
-    ...(options?.targetLine !== undefined
-      ? { targetLine: options.targetLine }
-      : {}),
-    ...(options?.targetEndLine !== undefined
-      ? { targetEndLine: options.targetEndLine }
-      : {}),
-    ...(options?.reviewComment !== undefined
-      ? { reviewComment: options.reviewComment }
-      : {}),
-  });
-}
+// Keeps layoutStore's LRU eviction guard synchronized with dirty or actively saving preview tabs.
+useWorkspaceFilePreviewStore.subscribe((state) => {
+  const protectedIds: string[] = [];
+  for (const [rootKey, root] of Object.entries(state.byRoot)) {
+    for (const tab of root.tabs) {
+      if (!isTabEvictable(tab)) {
+        protectedIds.push(buildFileSidePaneTabId(rootKey, tab.relativePath));
+      }
+    }
+  }
+  useLayoutStore.getState().setProtectedFileTabIds(protectedIds);
+});

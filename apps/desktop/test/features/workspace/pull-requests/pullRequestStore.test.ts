@@ -11,6 +11,7 @@ import {
   PR_CACHE_TTL_MS,
   type PreparePullRequestResult,
   type PullRequestLinkedThread,
+  type PullRequestReviewThreadsResult,
   type PullRequestSnapshot,
   type ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -22,6 +23,7 @@ import {
 import { CommandFailure } from "@/agent/errors";
 import type { AgentTransport } from "@/agent/transport";
 import {
+  buildPullRequestCheckLogKey,
   createPullRequestStore,
   getExecutionRootPullRequestSlice,
   getPullRequestCheckLogSlice,
@@ -30,6 +32,7 @@ import {
   MAX_CACHED_PR_THREADS,
   selectActiveBranchPullRequest,
 } from "@/features/workspace/pull-requests";
+import { MAX_CACHED_PR_REVIEW_THREADS } from "@/features/workspace/pull-requests/pullRequestStoreState";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 
 // Builds a deferred promise for deterministic in-flight concurrency and stale-response tests.
@@ -1232,5 +1235,522 @@ describe("createPullRequestStore", () => {
     ).toBe(false);
     expect(reviewThreadCalls).toBe(2);
     expect(checkLogCalls).toBe(2);
+  });
+
+  test("monotonic generation counter prevents pre-invalidation in-flight fetches from overwriting newer responses", async () => {
+    const pr = makePr({ number: 188 });
+    const failingCheck = {
+      name: "test-suite",
+      workflowName: "CI",
+      status: "failure" as const,
+      group: "attention" as const,
+      description: "Failed",
+      detailsUrl: "https://github.com/Buktal/pamu/actions/runs/999",
+      isRequired: true,
+      startedAt: null,
+      completedAt: null,
+    };
+    const staleThreads = createDeferred<{
+      threads: [];
+      truncated: boolean;
+    }>();
+    const freshThreads = createDeferred<{
+      threads: Array<{
+        id: string;
+        path: string;
+        line: number;
+        originalLine: number;
+        isResolved: boolean;
+        isOutdated: boolean;
+        comments: Array<{
+          id: string;
+          authorLogin: string;
+          authorName: string | null;
+          body: string;
+          url: string;
+          createdAt: string;
+        }>;
+      }>;
+      truncated: boolean;
+    }>();
+    const staleLog = createDeferred<{
+      available: boolean;
+      unavailableReason: null;
+      message: null;
+      excerpt: string;
+      truncated: boolean;
+      totalLines: number;
+      runId: number;
+      jobId: number;
+      fetchedAt: number;
+    }>();
+    const freshLog = createDeferred<{
+      available: boolean;
+      unavailableReason: null;
+      message: null;
+      excerpt: string;
+      truncated: boolean;
+      totalLines: number;
+      runId: number;
+      jobId: number;
+      fetchedAt: number;
+    }>();
+
+    let threadAttempt = 0;
+    let logAttempt = 0;
+    const store = createPullRequestStore();
+    installPrTransport({
+      listPullRequestReviewThreads: async () => {
+        threadAttempt += 1;
+        const result =
+          threadAttempt === 1
+            ? await staleThreads.promise
+            : await freshThreads.promise;
+        return {
+          ...result,
+          totalUnresolvedCount: result.threads.length,
+          fetchedAt: 1,
+        };
+      },
+      getPullRequestCheckLog: async () => {
+        logAttempt += 1;
+        return logAttempt === 1 ? staleLog.promise : freshLog.promise;
+      },
+    });
+
+    const p1Threads = store.getState().loadReviewThreads(pr);
+    const p1Log = store.getState().loadCheckLog(pr, failingCheck);
+    // Allow p1Log to acquire its semaphore permit and enter transport before invalidation.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(logAttempt).toBe(1);
+
+    // Invalidating deletes map entries while attempt #1 is still in flight.
+    store.getState().invalidatePullRequestFeedback(pr);
+
+    const p2Threads = store.getState().loadReviewThreads(pr);
+    const p2Log = store.getState().loadCheckLog(pr, failingCheck);
+
+    freshThreads.resolve({
+      threads: [
+        {
+          id: "PRRT_fresh",
+          path: "src/fresh.ts",
+          line: 10,
+          originalLine: 10,
+          isResolved: false,
+          isOutdated: false,
+          comments: [
+            {
+              id: "PRRC_fresh",
+              authorLogin: "reviewer",
+              authorName: "Reviewer",
+              body: "Fresh comment",
+              url: "https://github.com/Buktal/pamu/pull/188#r1",
+              createdAt: "2026-12-04T00:00:00Z",
+            },
+          ],
+        },
+      ],
+      truncated: false,
+    });
+    freshLog.resolve({
+      available: true,
+      unavailableReason: null,
+      message: null,
+      excerpt: "fresh log",
+      truncated: false,
+      totalLines: 1,
+      runId: 2,
+      jobId: 2,
+      fetchedAt: 2,
+    });
+    await Promise.all([p2Threads, p2Log]);
+
+    // Stale attempt #1 settles AFTER attempt #2 and must be ignored.
+    staleThreads.resolve({ threads: [], truncated: false });
+    staleLog.resolve({
+      available: true,
+      unavailableReason: null,
+      message: null,
+      excerpt: "stale log",
+      truncated: false,
+      totalLines: 1,
+      runId: 1,
+      jobId: 1,
+      fetchedAt: 1,
+    });
+    await Promise.all([p1Threads, p1Log]);
+
+    expect(
+      getPullRequestReviewThreadsSlice(store.getState().reviewThreadsByPr, pr)
+        .result?.threads[0]?.comments[0]?.body,
+    ).toBe("Fresh comment");
+    expect(
+      getPullRequestCheckLogSlice(
+        store.getState().checkLogsByKey,
+        pr,
+        failingCheck,
+      ).result?.excerpt,
+    ).toBe("fresh log");
+  });
+
+  test("branchChanged clears statusGenByRoot and linkedThreadsGenByRoot so stale responses are ignored", async () => {
+    const staleStatus = createDeferred<BranchPullRequestStatus>();
+    const staleLinked = createDeferred<PullRequestLinkedThread[]>();
+    const store = createPullRequestStore();
+    installPrTransport({
+      getBranchPullRequestStatus: () => staleStatus.promise,
+      listPullRequestLinkedThreads: () => staleLinked.promise,
+    });
+
+    const rootKey = buildExecutionRootKey("ws-1", null);
+    store.getState().syncExecutionRoot({
+      rootKey,
+      workspaceId: "ws-1",
+      worktreePath: null,
+      branchName: "main",
+      threadId: "t-1",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    const pStatus = store
+      .getState()
+      .refreshBranchStatus({ forceRefresh: true });
+    const pLinked = store.getState().loadLinkedThreads(makePr({ number: 7 }));
+
+    // Switching branch resets the slice and clears in-flight generation entries.
+    store.getState().syncExecutionRoot({
+      rootKey,
+      workspaceId: "ws-1",
+      worktreePath: null,
+      branchName: "feat/new",
+      threadId: "t-1",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    staleStatus.resolve({
+      available: true,
+      unavailableReason: null,
+      message: null,
+      forgeKind: "github",
+      host: "github.com",
+      repositoryKey: "Buktal/pamu",
+      currentBranch: "main",
+      pullRequest: makePr({ number: 7, headBranch: "main" }),
+      compareUrl: null,
+      fromCache: false,
+      retryAfterMs: null,
+    });
+    staleLinked.resolve([
+      {
+        threadId: "old-thread",
+        workspaceId: "ws-1",
+        threadTitle: "Old main thread",
+        archived: false,
+        worktreePath: null,
+        worktreeBranch: null,
+        source: "created",
+        linkedAt: 1,
+        updatedAt: 1,
+      },
+    ]);
+    await Promise.all([pStatus, pLinked]);
+
+    const slice = getExecutionRootPullRequestSlice(
+      store.getState().byRoot,
+      rootKey,
+    );
+    expect(slice.branchName).toBe("feat/new");
+    expect(slice.status).toBeNull();
+    expect(slice.linkedThreads).toEqual([]);
+  });
+
+  test("evicts paired in-flight review-thread entry on LRU eviction and guards finally by promise identity", async () => {
+    const deferreds = new Map<
+      string,
+      ReturnType<typeof createDeferred<PullRequestReviewThreadsResult>>
+    >();
+    const store = createPullRequestStore();
+    let callIdx = 0;
+    installPrTransport({
+      listPullRequestReviewThreads: (req) => {
+        callIdx += 1;
+        const key = `${req.prNumber}:${callIdx}`;
+        const d = createDeferred<PullRequestReviewThreadsResult>();
+        deferreds.set(key, d);
+        return d.promise;
+      },
+    });
+
+    const pr1 = makePr({ number: 1, headBranch: "feat/1" });
+    const firstP = store.getState().loadReviewThreads(pr1);
+    // Evict pr1 while its first request is still in flight.
+    const evictCount = MAX_CACHED_PR_REVIEW_THREADS + 2;
+    for (let n = 2; n <= evictCount; n += 1) {
+      const prN = makePr({ number: n, headBranch: `feat/${n}` });
+      const p = store.getState().loadReviewThreads(prN);
+      deferreds.get(`${n}:${callIdx}`)?.resolve({
+        threads: [],
+        truncated: false,
+        totalUnresolvedCount: 0,
+        fetchedAt: n,
+      });
+      await p;
+    }
+
+    // Re-requesting evicted pr1 must start a fresh request rather than reusing the evicted in-flight promise.
+    const secondP = store.getState().loadReviewThreads(pr1);
+    expect(callIdx).toBe(evictCount + 1);
+
+    // Resolving the evicted first request must not delete or clobber the newer in-flight entry for pr1.
+    deferreds.get("1:1")?.resolve({
+      threads: [],
+      truncated: false,
+      totalUnresolvedCount: 0,
+      fetchedAt: 1,
+    });
+    await firstP;
+    deferreds.get(`1:${evictCount + 1}`)?.resolve({
+      threads: [
+        {
+          id: "rt-fresh",
+          path: "src/a.ts",
+          line: 1,
+          originalLine: 1,
+          isResolved: false,
+          isOutdated: false,
+          comments: [],
+        },
+      ],
+      truncated: false,
+      totalUnresolvedCount: 1,
+      fetchedAt: 21,
+    });
+    const freshResult = await secondP;
+    expect(freshResult?.threads[0]?.id).toBe("rt-fresh");
+  });
+
+  test("round6: stale branch rejection cannot overwrite new branch after root switch round-trip", async () => {
+    const staleBranch = createDeferred<BranchPullRequestStatus>();
+    const newBranch = createDeferred<BranchPullRequestStatus>();
+    let callCount = 0;
+    installPrTransport({
+      getBranchPullRequestStatus: () => {
+        callCount += 1;
+        return callCount === 1 ? staleBranch.promise : newBranch.promise;
+      },
+    });
+    const store = createPullRequestStore();
+    const rootA = buildExecutionRootKey("ws-a", null);
+    const rootB = buildExecutionRootKey("ws-b", null);
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-a",
+      worktreePath: null,
+      rootKey: rootA,
+      branchName: "feat/old",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    const pOld = store.getState().refreshBranchStatus({ forceRefresh: true });
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-b",
+      worktreePath: null,
+      rootKey: rootB,
+      branchName: "main",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-a",
+      worktreePath: null,
+      rootKey: rootA,
+      branchName: "feat/new",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    staleBranch.reject(new Error("stale branch boom"));
+    await pOld;
+    const slice = getExecutionRootPullRequestSlice(
+      store.getState().byRoot,
+      rootA,
+    );
+    expect(slice.branchName).toBe("feat/new");
+    expect(slice.error).toBeNull();
+  });
+
+  test("round9: selectLinkedThreadsForPullRequest drops stale cross-PR threads and read-only threads disable dispatch", async () => {
+    const { selectLinkedThreadsForPullRequest } = await import(
+      "@/features/workspace/pull-requests/pullRequestStoreState"
+    );
+    const { resolveAgentDispatchAvailability } = await import(
+      "@/features/workspace/pull-requests/pullRequestAgentActions"
+    );
+    const prA = makePr({ number: 10 });
+    const prB = makePr({ number: 11 });
+    const slice = {
+      branchName: "feat/a",
+      status: null,
+      loading: false,
+      refreshing: false,
+      error: null,
+      lastFetchedAt: null,
+      linkedThreads: [
+        {
+          threadId: "t-a",
+          threadTitle: "Chat A",
+          workspaceId: "ws-1",
+          worktreePath: null,
+          worktreeBranch: null,
+          source: "created" as const,
+          linkedAt: 1,
+          updatedAt: 1,
+          archived: false,
+        },
+      ],
+      linkedThreadsKey: `${prA.host}|${prA.repositoryKey}|${prA.number}`,
+      linkedThreadsLoading: false,
+      linkedThreadsError: null,
+    };
+    expect(selectLinkedThreadsForPullRequest(slice, prA)).toHaveLength(1);
+    expect(selectLinkedThreadsForPullRequest(slice, prB)).toEqual([]);
+    expect(
+      resolveAgentDispatchAvailability({
+        activeThreadId: "t-ro",
+        activeThreadBusy: false,
+        threadWritable: false,
+      }),
+    ).toEqual({
+      disabled: true,
+      reasonKey: "pullRequests.sendToAgentDisabledReadOnly",
+    });
+  });
+
+  test("round11: switching PR on same root clears stale linkedThreads during loading and on fetch failure", async () => {
+    const prA = makePr({ number: 101 });
+    const prB = makePr({ number: 102 });
+    const rootKey = buildExecutionRootKey("ws-1", null);
+    let rejectPrB!: (error: Error) => void;
+    installTestTransports({
+      agent: {
+        listPullRequestLinkedThreads: async (req) => {
+          if (req.prNumber === 101) {
+            return [
+              {
+                threadId: "t-101",
+                threadTitle: "Thread for 101",
+                workspaceId: "ws-1",
+                worktreePath: null,
+                worktreeBranch: null,
+                source: "created",
+                linkedAt: 1,
+                updatedAt: 1,
+                archived: false,
+              },
+            ];
+          }
+          return new Promise((_, reject) => {
+            rejectPrB = reject;
+          });
+        },
+      },
+    });
+    const store = createPullRequestStore();
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey,
+      branchName: "feat/switch",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    await store.getState().loadLinkedThreads(prA);
+    expect(
+      getExecutionRootPullRequestSlice(store.getState().byRoot, rootKey)
+        .linkedThreads,
+    ).toHaveLength(1);
+
+    const pendingB = store.getState().loadLinkedThreads(prB);
+    expect(
+      getExecutionRootPullRequestSlice(store.getState().byRoot, rootKey)
+        .linkedThreads,
+    ).toEqual([]);
+    rejectPrB(new Error("network down"));
+    await pendingB;
+    expect(
+      getExecutionRootPullRequestSlice(store.getState().byRoot, rootKey)
+        .linkedThreads,
+    ).toEqual([]);
+  });
+
+  test("round13: marks queued check logs as loading synchronously and enforces shared Semaphore(3)", async () => {
+    const resolvers: Array<() => void> = [];
+    let inFlight = 0;
+    let peak = 0;
+    installTestTransports({
+      agent: {
+        getPullRequestCheckLog: async () => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          await new Promise<void>((resolve) => {
+            resolvers.push(resolve);
+          });
+          inFlight -= 1;
+          return {
+            available: true,
+            unavailableReason: null,
+            message: null,
+            excerpt: "ok",
+            truncated: false,
+            totalLines: 1,
+            runId: 1,
+            jobId: 1,
+            fetchedAt: 1,
+          };
+        },
+      },
+    });
+    const store = createPullRequestStore();
+    const pr = makePr({ number: 55 });
+    const checks = Array.from({ length: 5 }, (_, idx) => ({
+      name: `ci-${idx}`,
+      workflowName: "CI",
+      status: "failure" as const,
+      group: "attention" as const,
+      description: null,
+      detailsUrl: null,
+      isRequired: false,
+      startedAt: null,
+      completedAt: null,
+    }));
+
+    const pending = checks.map((check) =>
+      store.getState().loadCheckLog(pr, check, { forceRefresh: true }),
+    );
+    // All 5 slices (including queued 4th and 5th) must immediately report loading: true.
+    for (const check of checks) {
+      const logKey = buildPullRequestCheckLogKey(pr, check);
+      expect(store.getState().checkLogsByKey[logKey]?.loading).toBe(true);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(peak).toBe(3);
+    while (resolvers.length > 0) {
+      resolvers.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await Promise.all(pending);
+    expect(peak).toBeLessThanOrEqual(3);
   });
 });

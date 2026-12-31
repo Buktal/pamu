@@ -323,6 +323,7 @@ struct CompactionFinalization {
     runtime_launch: pamu_provider_api::ResolvedProviderLaunch,
     provider: Arc<dyn pamu_provider_api::ProviderAdapter>,
     workspace_trust: pamu_provider_api::SessionMcpPolicy,
+    repo_root_key: String,
     notices: Vec<pamu_provider_api::ProviderNotice>,
 }
 
@@ -483,6 +484,7 @@ impl AgentRuntime {
             runtime_launch,
             provider,
             workspace_trust,
+            repo_root_key,
             notices,
         } = input;
         let mut state = self.inner.state.lock().await;
@@ -542,6 +544,7 @@ impl AgentRuntime {
                     runtime_launch,
                     provider,
                     workspace_trust,
+                    repo_root_key,
                     trigger,
                     custom_instructions,
                     timeout: self.inner.options.compaction.timeout,
@@ -619,6 +622,9 @@ impl AgentRuntime {
         if cancel.is_cancelled() {
             return Ok(cancelled_compaction_result(thread_id));
         }
+        let workspace_for_key = fresh.record.execution_root().to_path_buf();
+        let repo_root_key =
+            crate::runtime::connection::resolve_repo_root_key_off_lock(workspace_for_key).await;
         if fresh.record.instance_id != record.instance_id
             || fresh.record.worktree_path != record.worktree_path
         {
@@ -646,6 +652,7 @@ impl AgentRuntime {
                 runtime_launch,
                 provider,
                 workspace_trust,
+                repo_root_key,
                 notices: prepared_mcps.notices,
             },
             &mut starting_guard,

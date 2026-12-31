@@ -1144,4 +1144,41 @@ describe("TimelineViewportController", () => {
     controller.dispose();
     fake.flushAnimationFrames();
   });
+
+  test("round7: handleWheel and scrollToBottom cancel queued searchJumpFrame", () => {
+    const fake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 4000,
+      scrollTop: 3500,
+    });
+    const memory = new ThreadViewMemory();
+    const controller = new TimelineViewportController({
+      port: fake.port,
+      memory,
+      heightCache: new TimelineRowHeightCache(),
+      initialThreadId: "thread-search-cancel",
+    });
+    const rows = buildTimelineRows([
+      makeTurn("t-1", "Inspect foo", "Answer with foo", "completed"),
+    ]);
+    const match = findTimelineMatches(rows, "foo")[0];
+    if (!match) throw new Error("expected search match");
+    const expandedMatch = { ...match, expandKeys: ["disc-1"] };
+
+    controller.jumpToSearchMatch({ match: expandedMatch, frozenCount: 1 });
+    controller.handleWheel(-40);
+    fake.flushAnimationFrames();
+    fake.flushAnimationFrames();
+    expect(fake.searchTargetCalls).toHaveLength(0);
+
+    controller.jumpToSearchMatch({
+      match: { ...expandedMatch, expandKeys: ["disc-2"] },
+      frozenCount: 1,
+    });
+    controller.scrollToBottom();
+    fake.flushAnimationFrames();
+    fake.flushAnimationFrames();
+    expect(fake.searchTargetCalls).toHaveLength(0);
+    controller.dispose();
+  });
 });

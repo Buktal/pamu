@@ -19,6 +19,7 @@ import type { MarkdownWorkspaceContextValue } from "@/components/markdown";
 import { useAnimatedResizablePanel } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import { notifySelectionQuoteLimit } from "@/components/selection-bar";
+import type { HeaderReservedLeftSlot } from "@/components/shell-chrome";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -51,6 +52,7 @@ import {
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
 import { SidePaneCanvasContent } from "./ShellSidePaneContent";
+import { useFullViewFocusRestore } from "./useFullViewFocusRestore";
 import { useSidePaneFileRequests } from "./useSidePaneFileRequests";
 
 const RESIZABLE_HANDLE_BASE_CLASS =
@@ -377,6 +379,7 @@ export function ShellWorkspaceBody({
 export interface ShellHorizontalCanvasProps {
   showRightSidePane: boolean;
   suppressSidePaneAnimation?: boolean;
+  sidePaneReservedLeftSlot?: HeaderReservedLeftSlot;
   sidePaneReservedRightSlot?: "none" | "toggle" | "window-controls" | "both";
   activeExecutionRoot: ExecutionRootContext | null;
   activeThread?: Thread | null;
@@ -442,6 +445,7 @@ export function resolveSidePaneCanvasState({
 export function ShellHorizontalCanvas({
   showRightSidePane,
   suppressSidePaneAnimation = false,
+  sidePaneReservedLeftSlot = "none",
   sidePaneReservedRightSlot = "none",
   activeExecutionRoot,
   activeThread = null,
@@ -465,6 +469,8 @@ export function ShellHorizontalCanvas({
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
   const prevSidePaneFullViewRef = useRef(sidePaneFullView);
+  const mainSheetWrapRef = useRef<HTMLDivElement | null>(null);
+  const sidePaneWrapRef = useRef<HTMLDivElement | null>(null);
 
   useSidePaneFileRequests(activeExecutionRoot);
   useBrowserTabsLifecycle({
@@ -538,6 +544,14 @@ export function ShellHorizontalCanvas({
     prevSidePaneFullViewRef.current = sidePaneFullView;
   }, [sidePaneFullView]);
 
+  useFullViewFocusRestore({
+    showFullViewOverlay,
+    showFullViewConversation,
+    showRightSidePane,
+    mainSheetWrapRef,
+    sidePaneWrapRef,
+  });
+
   const sidePaneAnimated = useAnimatedResizablePanel({
     open: keepSidePaneSlotExpanded,
     expandedSize: `${sidePaneSize}%`,
@@ -598,7 +612,14 @@ export function ShellHorizontalCanvas({
           minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minMainWidth}
           className="flex min-h-0 min-w-0"
         >
-          {mainSheet}
+          <div
+            ref={mainSheetWrapRef}
+            aria-hidden={showFullViewOverlay || undefined}
+            inert={showFullViewOverlay || undefined}
+            className="flex min-h-0 min-w-0 flex-1"
+          >
+            {mainSheet}
+          </div>
         </ResizablePanel>
 
         {keepSidePaneSlotExpanded && (
@@ -633,6 +654,7 @@ export function ShellHorizontalCanvas({
         >
           {sidePaneMounted && (
             <div
+              ref={sidePaneWrapRef}
               data-testid={
                 showFullViewOverlay ? "side-pane-full-view-overlay" : undefined
               }
@@ -646,6 +668,9 @@ export function ShellHorizontalCanvas({
             >
               <SidePaneCanvasContent
                 showRightSidePane={showSidePaneVisible}
+                sidePaneReservedLeftSlot={
+                  showFullViewOverlay ? sidePaneReservedLeftSlot : "none"
+                }
                 sidePaneReservedRightSlot={sidePaneReservedRightSlot}
                 activeExecutionRoot={activeExecutionRoot}
                 activeThread={activeThread}

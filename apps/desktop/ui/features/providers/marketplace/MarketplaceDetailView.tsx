@@ -130,17 +130,12 @@ function MarketplaceDetailHeaderCard({
                 {entry.name}
               </h1>
               {showBadge && (
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
-                    badge.toneClass,
-                  )}
-                >
+                <StatusBadge tone={badge.tone} className="gap-1.5">
                   <span
                     className={cn("size-1.5 rounded-full", badge.dotClass)}
                   />
                   <span>{t(badge.labelKey)}</span>
-                </span>
+                </StatusBadge>
               )}
             </div>
             <p className="text-sm text-muted-foreground">

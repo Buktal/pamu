@@ -9,10 +9,10 @@ import { cn } from "cn";
 import { memo, type RefObject, useMemo } from "react";
 import { useLiveTailTurns } from "@/agent/projection";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
+import type { TurnFailureRecoveryActions } from "@/features/threads/failure";
 import type { ThreadForkContext } from "@/features/threads/fork";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
-import type { TurnFailureRecoveryActions } from "@/features/threads/turn/TurnFailureCard";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { EMPTY_TIMELINE_MATCHES, TimelineTurnRow } from "./TimelineTurnRow";
 import {

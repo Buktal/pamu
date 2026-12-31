@@ -165,10 +165,8 @@ describe("Markdown workspace links, inline-code chips, alerts, and fence titles"
       line: 12,
       endLine: 20,
     });
-    expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().activeSidePaneTabId).toBe(
-      `file:${routeCtx.rootKey}:apps/desktop/ui/App.tsx`,
-    );
+    // File links delegate through workbench sync so the shell's 64-dirty-tab slot guard runs before opening.
+    expect(useLayoutStore.getState().fileTabs).toHaveLength(0);
     expect(useWorkbenchSyncStore.getState().pendingFileOpen).toMatchObject({
       rootKey: routeCtx.rootKey,
       relativePath: "apps/desktop/ui/App.tsx",

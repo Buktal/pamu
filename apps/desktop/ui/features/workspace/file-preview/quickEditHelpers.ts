@@ -3,8 +3,15 @@
  * and read-only eligibility reason resolution.
  */
 import type { WorkspaceFilePreview } from "@pamu/contracts";
+import { minBy } from "es-toolkit";
 import { utf8ByteLength } from "@/lib/utils";
 import type { ClassifiedFilePreview } from "./filePreviewModel";
+
+export const MAX_FILE_PREVIEW_TABS = 64;
+export const MAX_FILE_PREVIEW_PAYLOAD_BYTES = 32 * 1024 * 1024;
+
+export type OpenFileTabResult =
+  { ok: true } | { ok: false; reason: "dirty_tab_limit" };
 
 // Counts retained display content rather than the original disk size of truncated previews.
 export function previewPayloadBytes(preview: WorkspaceFilePreview): number {
@@ -20,9 +27,18 @@ export interface WorkspaceFileEditState {
   baseContent: string;
   baseSha256: string | null;
   baseModifiedUnixMs: number | null;
+  editEpoch: number;
   saving: boolean;
   saveError: string | null;
   conflict: boolean;
+}
+
+let nextEditEpoch = 0;
+
+// Allocates a monotonic edit-session epoch so stale external-modification reads cannot revert saved edits.
+export function allocEditEpoch(): number {
+  nextEditEpoch += 1;
+  return nextEditEpoch;
 }
 
 export interface SaveFileTabResult {
@@ -38,82 +54,18 @@ export function isTabDirty(tab: {
   return tab.edit !== null && tab.edit.draftContent !== tab.edit.baseContent;
 }
 
+// Returns whether a tab is safe to evict (neither dirty nor actively writing to disk).
+export function isTabEvictable(tab: {
+  edit: WorkspaceFileEditState | null;
+}): boolean {
+  return !isTabDirty(tab) && !tab.edit?.saving;
+}
+
 // Returns whether a loaded preview payload is eligible for inline UTF-8 editing.
 export function isPreviewEditable(
   preview: WorkspaceFilePreview | null,
 ): preview is Extract<WorkspaceFilePreview, { kind: "text" }> {
   return preview !== null && preview.kind === "text" && !preview.truncated;
-}
-
-const INDENT_UNIT = "  ";
-
-export interface TextEditRangeResult {
-  value: string;
-  selectionStart: number;
-  selectionEnd: number;
-}
-
-// Inserts two spaces at the caret or prefixes every selected line on Tab.
-export function applyTabIndent(
-  value: string,
-  selectionStart: number,
-  selectionEnd: number,
-): TextEditRangeResult {
-  if (selectionStart === selectionEnd) {
-    return {
-      value:
-        value.slice(0, selectionStart) +
-        INDENT_UNIT +
-        value.slice(selectionEnd),
-      selectionStart: selectionStart + INDENT_UNIT.length,
-      selectionEnd: selectionEnd + INDENT_UNIT.length,
-    };
-  }
-  const lineStart = value.lastIndexOf("\n", selectionStart - 1) + 1;
-  const blockEnd =
-    selectionEnd > lineStart && value[selectionEnd - 1] === "\n"
-      ? selectionEnd - 1
-      : selectionEnd;
-  const lines = value.slice(lineStart, blockEnd).split("\n");
-  const indented = lines.map((line) => `${INDENT_UNIT}${line}`).join("\n");
-  return {
-    value: value.slice(0, lineStart) + indented + value.slice(blockEnd),
-    selectionStart: selectionStart + INDENT_UNIT.length,
-    selectionEnd: selectionEnd + lines.length * INDENT_UNIT.length,
-  };
-}
-
-// Removes up to two leading spaces (or one leading tab) from the current or selected lines on Shift+Tab.
-export function applyShiftTabOutdent(
-  value: string,
-  selectionStart: number,
-  selectionEnd: number,
-): TextEditRangeResult {
-  const lineStart = value.lastIndexOf("\n", selectionStart - 1) + 1;
-  const blockEnd =
-    selectionEnd > lineStart && value[selectionEnd - 1] === "\n"
-      ? selectionEnd - 1
-      : selectionEnd;
-  const lines = value.slice(lineStart, blockEnd).split("\n");
-  let firstRemoved = 0;
-  let totalRemoved = 0;
-  const outdented = lines.map((line, index) => {
-    let removed = 0;
-    if (line.startsWith(INDENT_UNIT)) removed = INDENT_UNIT.length;
-    else if (line.startsWith("\t") || line.startsWith(" ")) removed = 1;
-    if (index === 0) firstRemoved = removed;
-    totalRemoved += removed;
-    return line.slice(removed);
-  });
-  if (totalRemoved === 0) {
-    return { value, selectionStart, selectionEnd };
-  }
-  return {
-    value:
-      value.slice(0, lineStart) + outdented.join("\n") + value.slice(blockEnd),
-    selectionStart: Math.max(lineStart, selectionStart - firstRemoved),
-    selectionEnd: Math.max(lineStart, selectionEnd - totalRemoved),
-  };
 }
 
 // Builds a clean initial edit state snapshot from an editable text preview payload.
@@ -125,6 +77,7 @@ export function createEditStateFromPreview(
     baseContent: preview.content,
     baseSha256: preview.contentSha256,
     baseModifiedUnixMs: preview.modifiedUnixMs,
+    editEpoch: allocEditEpoch(),
     saving: false,
     saveError: null,
     conflict: false,
@@ -154,6 +107,7 @@ export function applySavedPreviewToTab<
             baseContent: updated.content,
             baseSha256: updated.contentSha256,
             baseModifiedUnixMs: updated.modifiedUnixMs,
+            editEpoch: allocEditEpoch(),
             saving: false,
             saveError: null,
             conflict: false,
@@ -185,4 +139,90 @@ export function resolvePreviewEditDisabledReason(
   }
   if (classified.truncated) return "files.editDisabledTruncated";
   return null;
+}
+
+type EvictablePreviewTab = {
+  relativePath: string;
+  lastUsed: number;
+  edit: WorkspaceFileEditState | null;
+  status: { kind: string; payloadBytes?: number };
+};
+
+type EvictablePreviewRoot<TTab extends EvictablePreviewTab> = {
+  tabs: TTab[];
+  activeTabPath: string | null;
+};
+
+// Returns whether opening `relativePath` under `rootKey` fits within the global tab cap without evicting dirty drafts.
+export function hasAvailableFileTabSlot<TTab extends EvictablePreviewTab>(
+  byRoot: Record<string, EvictablePreviewRoot<TTab>>,
+  rootKey: string,
+  relativePath: string,
+  maxTabs = MAX_FILE_PREVIEW_TABS,
+): boolean {
+  if (byRoot[rootKey]?.tabs.some((tab) => tab.relativePath === relativePath)) {
+    return true;
+  }
+  const allTabs = Object.values(byRoot).flatMap((root) => root.tabs);
+  if (allTabs.length < maxTabs) return true;
+  return allTabs.some((tab) => isTabEvictable(tab));
+}
+
+// Evicts least-recently selected inactive clean preview payloads (clearing clean edit buffers) past the byte cap.
+export function evictExcessPreviewPayloads<
+  TTab extends EvictablePreviewTab,
+  TRoot extends EvictablePreviewRoot<TTab>,
+>(
+  byRoot: Record<string, TRoot>,
+  activeRootKey: string | null,
+  maxPayloadBytes = MAX_FILE_PREVIEW_PAYLOAD_BYTES,
+): Record<string, TRoot> {
+  const ready = Object.entries(byRoot).flatMap(([rootKey, root]) =>
+    root.tabs
+      .filter((tab) => tab.status.kind === "ready")
+      .map((tab) => ({ rootKey, tab })),
+  );
+  let bytes = ready.reduce(
+    (total, { tab }) => total + (tab.status.payloadBytes ?? 0),
+    0,
+  );
+  if (bytes <= maxPayloadBytes) return byRoot;
+  const inactive = ready
+    .filter(
+      ({ rootKey, tab }) =>
+        isTabEvictable(tab) &&
+        (rootKey !== activeRootKey ||
+          tab.relativePath !== byRoot[rootKey].activeTabPath),
+    )
+    .sort((left, right) => left.tab.lastUsed - right.tab.lastUsed);
+  let nextByRoot = byRoot;
+  for (const { rootKey, tab } of inactive) {
+    if (bytes <= maxPayloadBytes) break;
+    bytes -= tab.status.payloadBytes ?? 0;
+    const root = nextByRoot[rootKey];
+    nextByRoot = {
+      ...nextByRoot,
+      [rootKey]: {
+        ...root,
+        tabs: root.tabs.map((current) =>
+          current.relativePath === tab.relativePath
+            ? { ...current, edit: null, status: { kind: "evicted" } }
+            : current,
+        ),
+      },
+    };
+  }
+  return nextByRoot;
+}
+
+// Selects the least-recently used clean tab eligible for eviction when the global tab cap is reached.
+export function findOldestEvictableTab<TTab extends EvictablePreviewTab>(
+  byRoot: Record<string, EvictablePreviewRoot<TTab>>,
+): { rootKey: string; tab: TTab } | undefined {
+  const evictable = Object.entries(byRoot).flatMap(([rootKey, root]) =>
+    root.tabs
+      .filter((tab) => isTabEvictable(tab))
+      .map((tab) => ({ rootKey, tab })),
+  );
+  return minBy(evictable, (entry) => entry.tab.lastUsed);
 }

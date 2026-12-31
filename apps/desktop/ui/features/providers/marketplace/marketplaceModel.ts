@@ -14,6 +14,7 @@ import {
 } from "@pamu/contracts";
 import { partition } from "es-toolkit";
 import type { TFunction } from "i18next";
+import type { StatusBadgeTone } from "@/components/StatusBadge";
 import {
   createDefaultProviderConfig,
   PROVIDER_UI_CATALOG,
@@ -29,6 +30,7 @@ export type MarketplaceCardPrimaryAction =
 
 export interface MarketplaceVersionBadgeSpec {
   labelKey: TranslationKey;
+  tone: StatusBadgeTone;
   toneClass: string;
   dotClass: string;
 }
@@ -134,30 +136,35 @@ export function versionBadgeSpec(
     case "up_to_date":
       return {
         labelKey: "marketplace.versionUpToDate",
+        tone: "success",
         toneClass: "bg-success-surface text-success-surface-foreground",
         dotClass: "bg-success",
       };
     case "update_available":
       return {
         labelKey: "marketplace.versionUpdateAvailable",
+        tone: "info",
         toneClass: "bg-info-surface text-info-surface-foreground",
         dotClass: "bg-info",
       };
     case "installed_unknown_version":
       return {
         labelKey: "marketplace.versionUnknown",
+        tone: "neutral",
         toneClass: "bg-surface text-muted-foreground",
         dotClass: "bg-muted-foreground",
       };
     case "installed_but_broken":
       return {
         labelKey: "marketplace.versionBroken",
+        tone: "destructive",
         toneClass: "bg-destructive-surface text-destructive-surface-foreground",
         dotClass: "bg-destructive",
       };
     case "not_installed":
       return {
         labelKey: "marketplace.versionNotInstalled",
+        tone: "neutral",
         toneClass: "bg-surface text-subtle-foreground",
         dotClass: "bg-subtle-foreground",
       };

@@ -7,13 +7,18 @@
 
 import type {
   CheckpointRestorePreview,
+  CheckpointRestoreScope,
+  ForkThreadTarget,
   ProviderCapabilities,
   Thread,
   Turn,
   TurnCheckpointSummary,
   Workspace,
 } from "@pamu/contracts";
-import { canSubmitCheckpointRestore } from "@/features/threads/checkpoints/checkpointRestoreModel";
+import {
+  canSubmitCheckpointRestore,
+  isRestorableCheckpointStatus,
+} from "@/features/threads/checkpoints/checkpointRestoreModel";
 import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
 
 export type RewindMode =
@@ -91,8 +96,7 @@ function isRestorableCheckpointForRoot(
   checkpoint: TurnCheckpointSummary | null | undefined,
   normalizedRootKey: string,
 ): checkpoint is TurnCheckpointSummary {
-  if (!checkpoint) return false;
-  if (checkpoint.status !== "ready" && checkpoint.status !== "restored") {
+  if (!checkpoint || !isRestorableCheckpointStatus(checkpoint.status)) {
     return false;
   }
   if (checkpoint.fileCount <= 0) return false;
@@ -186,8 +190,8 @@ function evaluateFilesAvailability(params: {
   if (!params.isGitRepo) return "not_git_repo";
   if (params.hasActiveWork) return "active_turn";
   if (params.hasPendingInteraction) return "pending_interaction";
-  if (params.restoreInProgress) return "restore_in_progress";
   if (!params.restorableCheckpoint) return "no_restorable_checkpoint";
+  if (params.restoreInProgress) return "restore_in_progress";
   return null;
 }
 
@@ -226,7 +230,11 @@ export function evaluateRewindAvailability(
 
   const conversationAllowed = conversationUnavailableReason === null;
   const filesAllowed = filesUnavailableReason === null;
-  const conversationAndFilesAllowed = conversationAllowed && filesAllowed;
+  const filesBlockedOnlyByRestore =
+    restorableCheckpoint !== null &&
+    filesUnavailableReason === "restore_in_progress";
+  const conversationAndFilesAllowed =
+    conversationAllowed && (filesAllowed || filesBlockedOnlyByRestore);
 
   let defaultMode: RewindMode;
   if (conversationAndFilesAllowed) {
@@ -258,26 +266,49 @@ export function evaluateRewindAvailability(
 // Reports whether the unified rewind dialog primary CTA can be submitted in the current mode.
 export function canSubmitRewind(params: {
   mode: RewindMode;
+  target?: ForkThreadTarget;
   availability: RewindAvailability;
   preview: CheckpointRestorePreview | null;
   selectedPaths: ReadonlySet<string>;
   confirmOverwriteConflicts: boolean;
   submitting: boolean;
   previewLoading: boolean;
+  scope?: CheckpointRestoreScope;
+  previewError?: unknown;
 }): boolean {
   if (params.submitting) return false;
   if (params.mode === "conversation_only") {
     return params.availability.conversationAllowed;
   }
+  const ignoreRestoreInProgress =
+    params.mode === "conversation_and_files" &&
+    params.target === "new_worktree" &&
+    params.availability.filesUnavailableReason === "restore_in_progress";
   const restoreReady = canSubmitCheckpointRestore({
     preview: params.preview,
     selectedPaths: params.selectedPaths,
     confirmOverwriteConflicts: params.confirmOverwriteConflicts,
     submitting: params.submitting,
     loading: params.previewLoading,
+    scope: params.scope,
+    previewError: params.previewError
+      ? (params.previewError as Parameters<
+          typeof canSubmitCheckpointRestore
+        >[0]["previewError"])
+      : null,
+    ignoreRestoreInProgress,
   });
   if (params.mode === "files_only") {
     return params.availability.filesAllowed && restoreReady;
+  }
+  if (params.availability.filesUnavailableReason === "restore_in_progress") {
+    return (
+      params.availability.conversationAndFilesAllowed &&
+      params.availability.restorableCheckpoint !== null &&
+      params.availability.isGitRepo &&
+      params.target === "new_worktree" &&
+      restoreReady
+    );
   }
   return params.availability.conversationAndFilesAllowed && restoreReady;
 }

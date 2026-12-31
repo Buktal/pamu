@@ -142,6 +142,14 @@ async fn local_preview_server_serves_assets_and_blocks_traversal_and_oversized_f
     assert!(ok_html.contains("Cache-Control: no-store"));
     assert!(ok_html.ends_with("<h1>ok</h1>"));
 
+    let head_html = send_raw_http(
+        addr,
+        &format!("HEAD {html_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(head_html.starts_with("HTTP/1.1 200 OK"));
+    assert!(head_html.contains("Content-Length: 11"));
+
     let ok_js = send_raw_http(
         addr,
         &format!("GET /{token}/app.js HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
@@ -426,11 +434,16 @@ fn more_menu_item_ids_and_validation_enforce_bounds_and_one_shot_consumption() {
     );
 
     let controller = BrowserMoreMenuController::default();
-    let (seq1, attach1) = controller.reserve_menu_slot("browser:tab-1".into());
-    assert!(attach1);
-    let (seq2, attach2) = controller.reserve_menu_slot("browser:tab-2".into());
-    assert!(!attach2);
+    let seq1 = controller
+        .reserve_menu_slot("browser:tab-1".into())
+        .expect("reserve slot 1");
+    let seq2 = controller
+        .reserve_menu_slot("browser:tab-2".into())
+        .expect("reserve slot 2");
     assert_ne!(seq1, seq2);
+
+    // Clearing a superseded sequence must not drop the active menu slot.
+    controller.clear_active_if_seq(seq1);
 
     // Stale sequence from the superseded menu is ignored.
     assert_eq!(
@@ -450,4 +463,72 @@ fn more_menu_item_ids_and_validation_enforce_bounds_and_one_shot_consumption() {
         ))
     );
     assert_eq!(controller.consume_menu_event(&active_id), None);
+
+    // Clearing the matching active sequence drops it before event delivery.
+    let seq3 = controller
+        .reserve_menu_slot("browser:tab-3".into())
+        .expect("reserve slot 3");
+    controller.clear_active_if_seq(seq3);
+    assert_eq!(
+        controller.consume_menu_event(&format_more_menu_item_id(
+            seq3,
+            BrowserMoreMenuAction::OpenExternal,
+        )),
+        None
+    );
+
+    // Shutdown permanently rejects new menu reservations and clears any active slot.
+    let seq4 = controller
+        .reserve_menu_slot("browser:tab-4".into())
+        .expect("reserve slot 4");
+    controller.shutdown();
+    assert!(
+        controller
+            .reserve_menu_slot("browser:tab-5".into())
+            .is_err()
+    );
+    assert_eq!(
+        controller.consume_menu_event(&format_more_menu_item_id(
+            seq4,
+            BrowserMoreMenuAction::OpenExternal,
+        )),
+        None
+    );
+}
+
+#[test]
+fn round8_plan_effective_bounds_ops_hides_visible_webview_when_force_reapply_and_hidden() {
+    use super::bounds::{AppliedWebviewState, PhysicalBoundsRect, plan_effective_bounds_ops};
+
+    let bounds = BrowserViewportBounds {
+        x: 10.0,
+        y: 20.0,
+        width: 400.0,
+        height: 300.0,
+        visible: true,
+    };
+    let applied = AppliedWebviewState {
+        rect: Some(PhysicalBoundsRect {
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 300,
+        }),
+        visible: true,
+    };
+
+    let ops = plan_effective_bounds_ops(&bounds, 1.0, true, applied, true);
+    assert!(ops.hide, "force_reapply must not suppress webview.hide()");
+    assert!(!ops.show);
+    assert_eq!(ops.set_bounds, None);
+    assert!(!ops.next_state.visible);
+
+    let visible_ops = plan_effective_bounds_ops(&bounds, 1.0, false, applied, true);
+    assert!(visible_ops.show);
+    assert!(!visible_ops.hide);
+    assert!(visible_ops.set_bounds.is_some());
+
+    // Round 9: planning against visible applied state still produces a hide transition when hidden.
+    let hide_after_failed_show = plan_effective_bounds_ops(&bounds, 1.0, true, applied, false);
+    assert!(hide_after_failed_show.hide);
 }

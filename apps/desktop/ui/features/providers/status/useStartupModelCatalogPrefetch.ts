@@ -4,6 +4,7 @@
  */
 
 import type { QueryClient } from "@tanstack/react-query";
+import { Semaphore } from "es-toolkit";
 import { LRUCache } from "lru-cache";
 import { useEffect, useRef } from "react";
 import { useSafeQueryClient } from "@/lib/queryClient";
@@ -54,7 +55,10 @@ export async function prefetchEligibleProviderCatalogs(params: {
     signal,
   } = params;
   const seenInBatch = new Set<string>();
-  const queue: StartupPrefetchCandidate[] = [];
+  const queue: Array<{
+    entry: StartupPrefetchCandidate;
+    serializedKey: string;
+  }> = [];
 
   for (const entry of instances) {
     if (!isInstanceEligibleForStartupCatalogPrefetch(entry)) continue;
@@ -65,35 +69,34 @@ export async function prefetchEligibleProviderCatalogs(params: {
       continue;
     }
     seenInBatch.add(serializedKey);
-    attemptedKeys?.set(serializedKey, true);
-    queue.push(entry);
+    queue.push({ entry, serializedKey });
   }
 
   if (queue.length === 0) return 0;
 
-  let cursor = 0;
   let startedCount = 0;
-  const workerCount = Math.max(1, Math.min(maxConcurrency, queue.length));
+  const semaphore = new Semaphore(
+    Math.max(1, Math.min(maxConcurrency, queue.length)),
+  );
 
-  const runWorker = async () => {
-    while (!signal?.aborted) {
-      const index = cursor;
-      cursor += 1;
-      const entry = queue[index];
-      if (!entry) return;
-      startedCount += 1;
+  await Promise.all(
+    queue.map(async ({ entry, serializedKey }) => {
+      await semaphore.acquire();
       try {
+        if (signal?.aborted || attemptedKeys?.has(serializedKey)) return;
+        attemptedKeys?.set(serializedKey, true);
+        startedCount += 1;
         await prefetchProviderCatalog(queryClient, {
           instance: entry.instance,
           workspacePath,
         });
       } catch {
         // Startup background prefetch degrades silently without interrupting the user.
+      } finally {
+        semaphore.release();
       }
-    }
-  };
-
-  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    }),
+  );
   return startedCount;
 }
 

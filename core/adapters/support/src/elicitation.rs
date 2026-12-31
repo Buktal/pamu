@@ -331,11 +331,13 @@ fn build_boolean_question(
                     id: "true".into(),
                     label: "Yes".into(),
                     description: None,
+                    kind: None,
                 },
                 InteractionOption {
                     id: "false".into(),
                     label: "No".into(),
                     description: None,
+                    kind: None,
                 },
             ],
             multiple: false,
@@ -455,6 +457,7 @@ fn parse_choice_options(schema: &Map<String, Value>) -> Option<Vec<InteractionOp
                     id,
                     label,
                     description,
+                    kind: None,
                 })
             })
             .collect();
@@ -478,6 +481,7 @@ fn parse_choice_options(schema: &Map<String, Value>) -> Option<Vec<InteractionOp
                 id,
                 label,
                 description: None,
+                kind: None,
             })
         })
         .collect();

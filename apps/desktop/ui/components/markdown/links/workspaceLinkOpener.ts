@@ -254,13 +254,6 @@ export async function openWorkspaceLinkTarget(
     return;
   }
 
-  useLayoutStore.getState().openFileTab({
-    rootKey: ctx.rootKey,
-    workspaceId: ctx.workspaceId,
-    worktreePath: ctx.worktreePath,
-    relativePath,
-    title: extractPathBasename(relativePath),
-  });
   useWorkbenchSyncStore.getState().requestOpenWorkspaceFile({
     workspaceId: ctx.workspaceId,
     worktreePath: ctx.worktreePath,

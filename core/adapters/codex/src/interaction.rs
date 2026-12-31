@@ -12,7 +12,9 @@ use pamu_adapter_support::{
     },
     session,
 };
-use pamu_provider_api::{Interaction, InteractionReply, Question, QuestionAnswer};
+use pamu_provider_api::{
+    Interaction, InteractionOptionKind, InteractionReply, Question, QuestionAnswer,
+};
 
 pub(super) struct PendingRequest {
     pub native_id: Value,
@@ -35,10 +37,10 @@ pub(super) fn decode(
 ) -> Option<(Interaction, PendingRequest)> {
     let (interaction, kind) = match method {
         "item/commandExecution/requestApproval" => {
-            approval("Command", params["command"].as_str(), params)?
+            approval("Command", params["command"].as_str(), params, true)?
         }
         "item/fileChange/requestApproval" => {
-            approval("File change", params["grantRoot"].as_str(), params)?
+            approval("File change", params["grantRoot"].as_str(), params, false)?
         }
         "item/permissions/requestApproval" => permissions_approval(params)?,
         "item/tool/requestUserInput" => question(params)?,
@@ -53,6 +55,7 @@ fn approval(
     title: &str,
     action: Option<&str>,
     params: &Value,
+    is_command: bool,
 ) -> Option<(Interaction, PendingKind)> {
     let decisions = params["availableDecisions"]
         .as_array()
@@ -61,14 +64,14 @@ fn approval(
     let options: Vec<_> = decisions
         .iter()
         .filter_map(|id| {
-            let label = match *id {
-                "accept" => "Allow once",
-                "acceptForSession" => "Allow for session",
-                "decline" => "Decline",
-                "cancel" => "Cancel",
+            let (label, kind) = match *id {
+                "accept" => ("Allow once", InteractionOptionKind::AllowOnce),
+                "acceptForSession" => ("Allow for session", InteractionOptionKind::AllowAlways),
+                "decline" => ("Decline", InteractionOptionKind::DenyOnce),
+                "cancel" => ("Cancel", InteractionOptionKind::DenyOnce),
                 _ => return None,
             };
-            Some(session::option(id, label, None))
+            Some(session::option_with_kind(id, label, None, kind))
         })
         .collect();
     if options.is_empty() {
@@ -79,6 +82,14 @@ fn approval(
         .flatten()
         .collect::<Vec<_>>()
         .join("\n");
+    let command = is_command
+        .then(|| {
+            action
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .flatten();
     let dismiss = ["decline", "cancel"]
         .into_iter()
         .find(|id| decisions.contains(id))
@@ -88,6 +99,7 @@ fn approval(
             title: title.into(),
             detail,
             options,
+            command,
         },
         PendingKind::Approval { dismiss },
     ))
@@ -106,15 +118,21 @@ fn permissions_approval(params: &Value) -> Option<(Interaction, PendingKind)> {
     .collect::<Vec<_>>()
     .join("\n");
     let options = vec![
-        session::option("turn", "Allow once", None),
-        session::option("session", "Allow for session", None),
-        session::option("decline", "Decline", None),
+        session::option_with_kind("turn", "Allow once", None, InteractionOptionKind::AllowOnce),
+        session::option_with_kind(
+            "session",
+            "Allow for session",
+            None,
+            InteractionOptionKind::AllowAlways,
+        ),
+        session::option_with_kind("decline", "Decline", None, InteractionOptionKind::DenyOnce),
     ];
     Some((
         Interaction::Approval {
             title: "Permissions request".into(),
             detail,
             options,
+            command: None,
         },
         PendingKind::PermissionsApproval { requested },
     ))
@@ -133,14 +151,15 @@ fn mcp_elicitation(params: &Value) -> Option<(Interaction, PendingKind)> {
             format!("{message}\n{valid_url}")
         };
         let options = vec![
-            session::option("accept", "Allow", None),
-            session::option("decline", "Decline", None),
+            session::option_with_kind("accept", "Allow", None, InteractionOptionKind::AllowOnce),
+            session::option_with_kind("decline", "Decline", None, InteractionOptionKind::DenyOnce),
         ];
         return Some((
             Interaction::Approval {
                 title: "MCP confirmation".into(),
                 detail,
                 options,
+                command: None,
             },
             PendingKind::ElicitationUrl,
         ));
