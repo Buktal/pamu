@@ -16,9 +16,10 @@ import { type BridgeEvent, MAX_PENDING_INTERACTION_REQUESTS } from "@/state";
 import type { ClaudeSubagentTracker } from "@/subagents";
 import type { Turn } from "./turns";
 
-// Approval option IDs shared between outgoing requests and reply validation.
+// Approval option IDs and built-in shell tool names shared between outgoing requests and reply validation.
 const ALLOW_OPTION_ID = "allow";
 const ALLOW_SESSION_OPTION_ID = "allow_session";
+const CLAUDE_SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
 /** Instance-scoped runtime surface required by the SDK `canUseTool` hook. */
 export interface InteractionHostContext {
@@ -135,6 +136,45 @@ function mapQuestionReply(
   return { behavior: "allow", updatedInput: { ...input, answers } };
 }
 
+// Builds typed approval options and optional shell command metadata for one `canUseTool` request.
+function buildApprovalPayload(
+  tool: string,
+  input: Record<string, unknown>,
+  canAllowSession: boolean,
+) {
+  const options = [
+    {
+      id: ALLOW_OPTION_ID,
+      label: "允许一次",
+      description: null,
+      kind: "allowOnce" as const,
+    },
+    ...(canAllowSession
+      ? [
+          {
+            id: ALLOW_SESSION_OPTION_ID,
+            label: "本会话允许",
+            description: null,
+            kind: "allowAlways" as const,
+          },
+        ]
+      : []),
+    {
+      id: "deny",
+      label: "拒绝",
+      description: null,
+      kind: "denyOnce" as const,
+    },
+  ];
+  const command =
+    CLAUDE_SHELL_TOOLS.has(tool) &&
+    typeof input.command === "string" &&
+    input.command.trim().length > 0
+      ? input.command.trim()
+      : null;
+  return { options, command };
+}
+
 // Builds an instance-scoped SDK `canUseTool` permission hook enforcing read-only mode and request caps.
 export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
   return async (
@@ -205,19 +245,11 @@ export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
       suggestions.length > 0 &&
       !suppressAlwaysAllowRule &&
       !autoModeUnchecked;
-    const options = [
-      { id: ALLOW_OPTION_ID, label: "允许一次", description: null },
-      ...(canAllowSession
-        ? [
-            {
-              id: ALLOW_SESSION_OPTION_ID,
-              label: "本会话允许",
-              description: null,
-            },
-          ]
-        : []),
-      { id: "deny", label: "拒绝", description: null },
-    ];
+    const { options, command } = buildApprovalPayload(
+      tool,
+      input,
+      canAllowSession,
+    );
 
     let reply: InteractionReply;
     try {
@@ -229,6 +261,7 @@ export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
           kind: "approval",
           title: tool,
           detail: JSON.stringify(input, null, 2),
+          ...(command ? { command } : {}),
           options,
           ...(subagentOrigin ? { subagentOrigin } : {}),
         },

@@ -616,6 +616,14 @@ describe("Claude bridge restricted settings and permissions", () => {
       allowed.opened[0]?.kind === "approval" &&
         allowed.opened[0].options.some((o) => o.id === "allow_session"),
     ).toBe(true);
+    expect(
+      allowed.opened[0]?.kind === "approval" ? allowed.opened[0].command : null,
+    ).toBe("echo ok");
+    expect(
+      allowed.opened[0]?.kind === "approval"
+        ? allowed.opened[0].options.map((o) => o.kind)
+        : [],
+    ).toEqual(["allowOnce", "allowAlways", "denyOnce"]);
     expect(resAllowed?.behavior).toBe("allow");
     if (resAllowed?.behavior === "allow") {
       expect(resAllowed.updatedPermissions).toEqual(suggestion);
@@ -913,5 +921,48 @@ describe("Claude bridge restricted settings and permissions", () => {
       else process.env.PAMU_CLAUDE_DISABLE_BYPASS = prevDisable;
       rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  test("round8: forwards typed command metadata for built-in PowerShell approvals", async () => {
+    const opened: InteractionRequest[] = [];
+    const emit = () => {};
+    const markStarted = (turn: ReturnType<typeof createTurn>) => {
+      turn.started = true;
+    };
+    const ctx: InteractionHostContext = {
+      active: createTurn("turn-ps-approval"),
+      activePermissionMode: "ask",
+      closing: false,
+      subagents: new ClaudeSubagentTracker({
+        emit,
+        markStarted,
+        getSessionId: () => undefined,
+        getCwd: () => process.cwd(),
+      }),
+      requests: new Map(),
+      emit: (ev) => {
+        if (ev.type === "interactionOpened") {
+          opened.push(ev.request);
+          ctx.requests.get(ev.request.id)?.({
+            type: "choose",
+            optionId: "deny",
+          });
+        }
+      },
+      markStarted,
+    };
+    await createCanUseTool(ctx)(
+      "PowerShell",
+      { command: "Get-ChildItem" },
+      {
+        requestId: "req-ps",
+        signal: new AbortController().signal,
+        toolUseID: "tu-ps",
+      },
+    );
+    expect(opened[0]?.kind).toBe("approval");
+    expect(opened[0]?.kind === "approval" ? opened[0].command : null).toBe(
+      "Get-ChildItem",
+    );
   });
 });
