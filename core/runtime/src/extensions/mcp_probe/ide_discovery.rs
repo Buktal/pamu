@@ -3,9 +3,8 @@
 //!
 //! Strictly read-only: NEVER writes, patches, or deletes any user-owned IDE config file.
 
-use std::{fs, path::Path};
+use std::path::Path;
 
-use pamu_platform::fs_atomic::{BoundedFileReadError, read_bounded_regular_file};
 use serde_json::Value;
 
 use crate::extensions::{
@@ -105,66 +104,23 @@ fn scan_ide_json_mcp_maps(
     }
 }
 
-/// Reads and parses a bounded IDE JSON config file, emitting isolated warnings on failure.
+/// Reads and parses a bounded local non-network IDE JSON config file, emitting isolated warnings.
 fn read_ide_mcp_json(
     path: &Path,
     source_label: &str,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<Value> {
-    if let Err(err) = fs::symlink_metadata(path) {
-        if err.kind() != std::io::ErrorKind::NotFound {
-            push_ide_mcp_warning(
-                diagnostics,
-                "native_mcp_unreadable",
-                path,
-                format!("Unable to inspect {source_label}: {err}"),
-            );
-        }
-        return None;
-    }
-    let bytes = match read_bounded_regular_file(path, MAX_NATIVE_CONFIG_BYTES) {
-        Ok(bytes) => bytes,
-        Err(BoundedFileReadError::NotRegularFile) => return None,
-        Err(BoundedFileReadError::TooLarge) => {
-            push_ide_mcp_warning(
-                diagnostics,
-                "native_mcp_too_large",
-                path,
-                format!("Skipped {source_label} because it exceeds the 1 MiB size bound"),
-            );
-            return None;
-        }
-        Err(BoundedFileReadError::Io(err)) => {
-            push_ide_mcp_warning(
-                diagnostics,
-                "native_mcp_unreadable",
-                path,
-                format!("Unable to read {source_label}: {err}"),
-            );
-            return None;
-        }
-    };
-    let Ok(raw) = String::from_utf8(bytes) else {
-        push_ide_mcp_warning(
-            diagnostics,
-            "native_mcp_unreadable",
-            path,
-            format!("Unable to decode {source_label} as UTF-8"),
-        );
-        return None;
-    };
-    match serde_json::from_str::<Value>(&raw) {
-        Ok(val) => Some(val),
-        Err(err) => {
-            push_ide_mcp_warning(
-                diagnostics,
-                "native_mcp_parse_failed",
-                path,
-                format!("Failed to parse {source_label}: {err}"),
-            );
-            None
-        }
-    }
+    crate::extensions::diagnostics::read_bounded_local_json(
+        path,
+        crate::extensions::diagnostics::BoundedLocalReadSpec {
+            domain: ExtensionDiagnosticDomain::Mcp,
+            code_prefix: "native_mcp",
+            display_path: Some(path.display().to_string()),
+            source_label,
+            max_bytes: MAX_NATIVE_CONFIG_BYTES,
+        },
+        Some(diagnostics),
+    )
 }
 
 /// Appends one isolated warning diagnostic for a malformed or unreadable IDE MCP config file.

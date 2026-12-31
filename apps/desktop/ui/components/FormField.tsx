@@ -1,22 +1,26 @@
 /**
  * DESIGN.md-aligned form field, select, checkbox, search input group, and keyboard-shortcut keycap wrappers
- * over CLI-owned `@/components/ui/field`, `@/components/ui/input-group`, `@/components/ui/kbd`, and Base UI primitives.
+ * over CLI-owned `@/components/ui/*` primitives.
  */
 
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
-import { Select as SelectPrimitive } from "@base-ui/react/select";
-import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import { Check, ChevronDown } from "lucide-react";
+import { Check } from "lucide-react";
 import {
+  type AriaAttributes,
   Children,
   type ComponentProps,
   isValidElement,
   type ReactNode,
+  useCallback,
+  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
+  useReducer,
+  useRef,
 } from "react";
 import { FloatingOverlayScope } from "@/components/floating-overlay";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
   FieldContent,
@@ -25,14 +29,33 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectItemIndicator,
+  SelectItemText,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import {
   FormFieldContext,
+  FormFieldRegistryContext,
   useFormFieldA11y,
   useFormFieldContext,
+  useFormFieldRegistry,
 } from "@/lib/formFieldContext";
-import { Button, type ButtonProps } from "./Button";
+import { SegmentedControl } from "./SegmentedControl";
+import { ToggleSwitch } from "./ToggleSwitch";
 
 // Renders a FieldGroup with consistent vertical spacing for forms and settings sections.
 export function FormFieldGroup({
@@ -51,14 +74,36 @@ function hasRenderableFieldError(props: {
   return Boolean(props.errors?.some((error) => Boolean(error?.message)));
 }
 
-// Collects active description and error IDs inside a FormField without crossing nested FormField boundaries.
-function collectFormFieldDescribedBy(
+// Checks whether a React element type directly binds `useFormFieldA11y` for SSR detection.
+function isKnownFormFieldControlType(type: unknown): boolean {
+  return (
+    type === Input ||
+    type === AppInputGroupInput ||
+    type === AppTextarea ||
+    type === AppCheckbox ||
+    type === AppSelect ||
+    type === ToggleSwitch ||
+    type === "input" ||
+    type === "textarea" ||
+    type === "select"
+  );
+}
+
+// Inspects FormField children for active descriptions, errors, and known bound controls during SSR.
+function collectFormFieldMetadata(
   nodes: ReactNode,
   descriptionId: string,
   errorId: string,
-): { describedByIds: string[]; hasError: boolean } {
+): {
+  describedByIds: string[];
+  hasError: boolean;
+  staticControlCount: number;
+  staticExplicitId: string | undefined;
+} {
   const descriptionIds: string[] = [];
   const errorIds: string[] = [];
+  let staticControlCount = 0;
+  let staticExplicitId: string | undefined;
 
   const visit = (node: ReactNode): void => {
     Children.forEach(node, (child) => {
@@ -71,7 +116,13 @@ function collectFormFieldDescribedBy(
       ) {
         return;
       }
-      if (child.type === FormField) return;
+      if (child.type === FormField || child.type === SegmentedControl) return;
+      if (isKnownFormFieldControlType(child.type)) {
+        staticControlCount += 1;
+        if (staticControlCount === 1) {
+          staticExplicitId = child.props.id;
+        }
+      }
       if (child.type === FormFieldDescription) {
         if (child.props.children) {
           descriptionIds.push(child.props.id ?? descriptionId);
@@ -94,7 +145,72 @@ function collectFormFieldDescribedBy(
   return {
     describedByIds: [...descriptionIds, ...errorIds],
     hasError: errorIds.length > 0,
+    staticControlCount,
+    staticExplicitId,
   };
+}
+
+interface TokenRegistryEntry {
+  token: symbol;
+  value: string | undefined;
+}
+
+interface FormFieldRegistryState {
+  controls: ReadonlyArray<TokenRegistryEntry>;
+  descriptions: ReadonlyArray<TokenRegistryEntry>;
+  errors: ReadonlyArray<TokenRegistryEntry>;
+}
+
+type FormFieldRegistrySlice = keyof FormFieldRegistryState;
+
+type FormFieldRegistryAction =
+  | {
+      type: "upsert";
+      slice: FormFieldRegistrySlice;
+      token: symbol;
+      value: string | undefined;
+    }
+  | { type: "remove"; slice: FormFieldRegistrySlice; token: symbol };
+
+const INITIAL_FORM_FIELD_REGISTRY: FormFieldRegistryState = {
+  controls: [],
+  descriptions: [],
+  errors: [],
+};
+
+// Upserts a token-keyed entry in mount order, returning the prior array when unchanged.
+function upsertTokenEntry(
+  prev: ReadonlyArray<TokenRegistryEntry>,
+  token: symbol,
+  value: string | undefined,
+): ReadonlyArray<TokenRegistryEntry> {
+  const existing = prev.find((item) => item.token === token);
+  if (!existing) return [...prev, { token, value }];
+  if (existing.value === value) return prev;
+  return prev.map((item) => (item.token === token ? { token, value } : item));
+}
+
+// Removes a token-keyed entry, returning the prior array when absent.
+function removeTokenEntry(
+  prev: ReadonlyArray<TokenRegistryEntry>,
+  token: symbol,
+): ReadonlyArray<TokenRegistryEntry> {
+  const next = prev.filter((item) => item.token !== token);
+  return next.length === prev.length ? prev : next;
+}
+
+// Reduces control, description, and error token registrations without redundant re-renders.
+function formFieldRegistryReducer(
+  state: FormFieldRegistryState,
+  action: FormFieldRegistryAction,
+): FormFieldRegistryState {
+  const current = state[action.slice];
+  const updated =
+    action.type === "upsert"
+      ? upsertTokenEntry(current, action.token, action.value)
+      : removeTokenEntry(current, action.token);
+  if (updated === current) return state;
+  return { ...state, [action.slice]: updated };
 }
 
 // Renders a Field container with shared React context for automatic label, description, and error ARIA wiring.
@@ -110,35 +226,98 @@ export function FormField({
   const dataInvalid = (props as Record<string, unknown>)["data-invalid"];
   const explicitInvalid = dataInvalid === true || dataInvalid === "true";
 
-  const { describedByIds, hasError } = collectFormFieldDescribedBy(
-    children,
-    descriptionId,
-    errorId,
+  // Tracks committed control, description, and error tokens in mount order inside one reducer.
+  const [registry, dispatch] = useReducer(
+    formFieldRegistryReducer,
+    INITIAL_FORM_FIELD_REGISTRY,
   );
-  const invalid = explicitInvalid || hasError;
-  const describedByKey = describedByIds.join(" ");
+
+  const registerControl = useCallback((token: symbol, explicitId?: string) => {
+    dispatch({ type: "upsert", slice: "controls", token, value: explicitId });
+    return () => dispatch({ type: "remove", slice: "controls", token });
+  }, []);
+
+  const registerDescription = useCallback((token: symbol, id: string) => {
+    dispatch({ type: "upsert", slice: "descriptions", token, value: id });
+    return () => dispatch({ type: "remove", slice: "descriptions", token });
+  }, []);
+
+  const registerError = useCallback((token: symbol, id: string) => {
+    dispatch({ type: "upsert", slice: "errors", token, value: id });
+    return () => dispatch({ type: "remove", slice: "errors", token });
+  }, []);
+
+  const { describedByIds, hasError, staticControlCount, staticExplicitId } =
+    collectFormFieldMetadata(children, descriptionId, errorId);
+  const mergedDescribedBy = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const id of [
+      ...describedByIds,
+      ...registry.descriptions.map((item) => item.value ?? ""),
+      ...registry.errors.map((item) => item.value ?? ""),
+    ]) {
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        list.push(id);
+      }
+    }
+    return list;
+  }, [describedByIds, registry.descriptions, registry.errors]);
+
+  const invalid = explicitInvalid || hasError || registry.errors.length > 0;
+  const hasBoundControl =
+    staticControlCount > 0 || registry.controls.length > 0;
+  const primaryControlToken = registry.controls[0]?.token ?? null;
+  const boundControlId =
+    registry.controls[0]?.value ??
+    (staticControlCount === 1 ? staticExplicitId : undefined) ??
+    controlId;
+  const singleStaticControl = staticControlCount === 1;
+  const describedByKey = mergedDescribedBy.join(" ");
+
+  const registryValue = useMemo(
+    () => ({ registerControl, registerDescription, registerError }),
+    [registerControl, registerDescription, registerError],
+  );
 
   const contextValue = useMemo(
     () => ({
       controlId,
+      boundControlId,
       descriptionId,
       errorId,
       describedByIds: describedByKey ? describedByKey.split(" ") : [],
       invalid,
+      hasBoundControl,
+      primaryControlToken,
+      singleStaticControl,
     }),
-    [controlId, descriptionId, errorId, describedByKey, invalid],
+    [
+      controlId,
+      boundControlId,
+      descriptionId,
+      errorId,
+      describedByKey,
+      invalid,
+      hasBoundControl,
+      primaryControlToken,
+      singleStaticControl,
+    ],
   );
 
   return (
-    <FormFieldContext.Provider value={contextValue}>
-      <Field className={cn("gap-1.5", className)} {...props}>
-        {children}
-      </Field>
-    </FormFieldContext.Provider>
+    <FormFieldRegistryContext.Provider value={registryValue}>
+      <FormFieldContext.Provider value={contextValue}>
+        <Field className={cn("gap-1.5", className)} {...props}>
+          {children}
+        </Field>
+      </FormFieldContext.Provider>
+    </FormFieldRegistryContext.Provider>
   );
 }
 
-// Renders a FieldLabel sized with DESIGN.md control typography and wired to FormFieldContext.
+// Renders a FieldLabel sized with DESIGN.md control typography and wired only when a control is bound.
 export function FormFieldLabel({
   className,
   htmlFor,
@@ -147,120 +326,114 @@ export function FormFieldLabel({
   const ctx = useFormFieldContext();
   return (
     <FieldLabel
-      htmlFor={htmlFor ?? ctx?.controlId}
+      htmlFor={
+        htmlFor ?? (ctx?.hasBoundControl ? ctx.boundControlId : undefined)
+      }
       className={cn("text-base font-medium text-foreground", className)}
       {...props}
     />
   );
 }
 
-// Renders a FieldDescription sized with DESIGN.md secondary metadata typography and wired to FormFieldContext.
+// Renders a FieldDescription sized with DESIGN.md secondary metadata typography and registered in FormFieldContext.
 export function FormFieldDescription({
   className,
   id,
+  children,
   ...props
 }: React.ComponentProps<typeof FieldDescription>) {
   const ctx = useFormFieldContext();
+  const registry = useFormFieldRegistry();
+  const resolvedId = id ?? ctx?.descriptionId;
+  const hasContent = Boolean(children);
+  const tokenRef = useRef<symbol | null>(null);
+  if (tokenRef.current === null) {
+    tokenRef.current = Symbol("form-field-description");
+  }
+  const token = tokenRef.current;
+  const useSyncEffect =
+    typeof window === "undefined" ? useEffect : useLayoutEffect;
+  useSyncEffect(() => {
+    if (!registry || !resolvedId || !hasContent) return;
+    return registry.registerDescription(token, resolvedId);
+  }, [registry, token, resolvedId, hasContent]);
   return (
     <FieldDescription
-      id={id ?? ctx?.descriptionId}
+      id={resolvedId}
       className={cn("text-sm text-subtle-foreground", className)}
       {...props}
-    />
+    >
+      {children}
+    </FieldDescription>
   );
 }
 
-// Renders an accessible FieldError wired to FormFieldContext, omitting role="alert" when already describedBy-linked.
+// Renders an accessible FieldError wired to FormFieldContext, using a polite live region when bound so focus stays undisturbed while errors announce.
 export function FormFieldError({
   className,
   id,
   role,
+  "aria-live": ariaLive,
+  "aria-atomic": ariaAtomic,
+  children,
+  errors,
   ...props
 }: React.ComponentProps<typeof FieldError>) {
   const ctx = useFormFieldContext();
-  const resolvedRole = role ?? (ctx ? undefined : "alert");
+  const registry = useFormFieldRegistry();
+  const resolvedId = id ?? ctx?.errorId;
+  const renderable = hasRenderableFieldError({ children, errors });
+  const tokenRef = useRef<symbol | null>(null);
+  if (tokenRef.current === null) {
+    tokenRef.current = Symbol("form-field-error");
+  }
+  const token = tokenRef.current;
+  const useSyncEffect =
+    typeof window === "undefined" ? useEffect : useLayoutEffect;
+  useSyncEffect(() => {
+    if (!registry || !resolvedId || !renderable) return;
+    return registry.registerError(token, resolvedId);
+  }, [registry, token, resolvedId, renderable]);
+  const resolvedRole = role ?? (ctx?.hasBoundControl ? undefined : "alert");
   return (
     <FieldError
-      id={id ?? ctx?.errorId}
+      id={resolvedId}
       role={resolvedRole}
+      aria-live={
+        ariaLive ?? (resolvedRole === undefined ? "polite" : undefined)
+      }
+      aria-atomic={
+        ariaAtomic ?? (resolvedRole === undefined ? true : undefined)
+      }
+      errors={errors}
       className={cn("text-sm text-destructive-surface-foreground", className)}
       {...props}
-    />
+    >
+      {children}
+    </FieldError>
   );
 }
 
-// Renders a DESIGN.md InputGroup surface for search fields and inputs without conflicting dark:* overrides.
+// Renders a DESIGN.md InputGroup surface composed over CLI-owned `@/components/ui/input-group`.
 export function AppInputGroup({
   className,
   ...props
-}: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="input-group"
-      className={cn(
-        "group/input-group relative flex h-8 w-full min-w-0 items-center rounded-lg border border-input-border bg-input text-base text-foreground transition-colors outline-none hover:border-border-hover focus-within:border-border-hover in-data-[slot=combobox-content]:focus-within:border-inherit in-data-[slot=combobox-content]:focus-within:ring-0 has-disabled:bg-input/50 has-disabled:opacity-50 has-[[data-slot=input-group-control]:focus-visible]:border-ring has-[[data-slot=input-group-control]:focus-visible]:ring-3 has-[[data-slot=input-group-control]:focus-visible]:ring-ring/50 has-[[data-slot][aria-invalid=true]]:border-destructive has-[[data-slot][aria-invalid=true]]:ring-3 has-[[data-slot][aria-invalid=true]]:ring-destructive/20 has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>textarea]:h-auto has-[>[data-align=block-end]]:[&>input]:pt-3 has-[>[data-align=block-start]]:[&>input]:pb-3 has-[>[data-align=inline-end]]:[&>input]:pr-1.5 has-[>[data-align=inline-start]]:[&>input]:pl-1.5",
-        className,
-      )}
-      {...props}
-    />
-  );
+}: ComponentProps<typeof InputGroup>) {
+  return <InputGroup className={className} {...props} />;
 }
 
-// Renders an InputGroupInput aligned to DESIGN.md control text and placeholder tokens.
+// Renders an InputGroupInput aligned to DESIGN.md control text, placeholder tokens, and FormField ARIA wiring.
 export function AppInputGroupInput({
   className,
   ...props
 }: React.ComponentProps<typeof InputGroupInput>) {
+  // InputGroupInput -> Input already registers with FormFieldContext once; avoid double registration.
   return (
     <InputGroupInput
       className={cn(
         "text-base text-foreground placeholder:text-placeholder-foreground",
         className,
       )}
-      {...props}
-    />
-  );
-}
-
-const inputGroupButtonVariants = cva(
-  "flex items-center gap-2 rounded-md text-sm shadow-none",
-  {
-    variants: {
-      size: {
-        xs: "min-h-6 gap-1 px-1.5 py-0.5 [&>svg:not([class*='size-'])]:size-3.5",
-        sm: "px-2 py-0.5",
-        "icon-xs": "size-6 p-0 has-[>svg]:p-0",
-        "icon-sm": "size-8 p-0 has-[>svg]:p-0",
-      },
-    },
-    defaultVariants: {
-      size: "xs",
-    },
-  },
-);
-
-export type InputGroupButtonProps = Omit<ButtonProps, "size" | "type"> &
-  VariantProps<typeof inputGroupButtonVariants> & {
-    type?: "button" | "submit" | "reset";
-  };
-
-// Renders an InputGroupButton over Pamu's Button primitive with explicit rounded-md corners and fixed geometry.
-export function InputGroupButton({
-  className,
-  type = "button",
-  variant = "ghost",
-  size = "xs",
-  ...props
-}: InputGroupButtonProps) {
-  const buttonSize =
-    size === "icon-xs" ? "icon-sm" : size === "icon-sm" ? "icon-lg" : "sm";
-  return (
-    <Button
-      type={type}
-      data-size={size}
-      variant={variant}
-      size={buttonSize}
-      className={cn(inputGroupButtonVariants({ size }), className)}
       {...props}
     />
   );
@@ -282,48 +455,38 @@ export function ShortcutKbd({
   );
 }
 
-// Renders a DESIGN.md checkbox over Base UI Checkbox with >= 3:1 control borders and no dark:* overrides.
+// Renders a DESIGN.md checkbox composed over the CLI-owned Checkbox primitive with FormField ARIA wiring.
 export function AppCheckbox({
-  className,
+  id,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
   ...props
-}: CheckboxPrimitive.Root.Props) {
-  return (
-    <CheckboxPrimitive.Root
-      data-slot="checkbox"
-      className={cn(
-        "peer relative flex size-4 shrink-0 items-center justify-center rounded-sm border border-control-border bg-input transition-colors outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground",
-        className,
-      )}
-      {...props}
-    >
-      <CheckboxPrimitive.Indicator
-        data-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-none [&>svg]:size-3.5"
-      >
-        <Check />
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
-  );
+}: ComponentProps<typeof Checkbox>) {
+  const fieldA11y = useFormFieldA11y({
+    id,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+  });
+  return <Checkbox {...props} {...fieldA11y} />;
 }
 
-// Renders a DESIGN.md textarea with semantic surface/border tokens and automatic FormField ARIA wiring.
+// Renders a DESIGN.md textarea over CLI-owned `@/components/ui/textarea` with automatic FormField ARIA wiring.
 export function AppTextarea({
   className,
   id,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   ...props
-}: React.ComponentProps<"textarea">) {
+}: React.ComponentProps<typeof Textarea>) {
   const fieldA11y = useFormFieldA11y({
     id,
     "aria-describedby": ariaDescribedBy,
     "aria-invalid": ariaInvalid,
   });
   return (
-    <textarea
-      data-slot="textarea"
+    <Textarea
       className={cn(
-        "flex field-sizing-content min-h-16 w-full rounded-lg border border-input-border bg-input px-2.5 py-2 text-base text-foreground transition-colors outline-none placeholder:text-placeholder-foreground hover:border-input-border-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20",
+        "border-input-border bg-input placeholder:text-placeholder-foreground hover:border-input-border-hover md:text-base",
         className,
       )}
       {...props}
@@ -335,6 +498,7 @@ export function AppTextarea({
 export interface AppSelectOption<T extends string> {
   value: T;
   label: React.ReactNode;
+  trailing?: React.ReactNode;
   icon?: React.ReactNode;
   disabled?: boolean;
   mono?: boolean;
@@ -347,6 +511,8 @@ export interface AppSelectProps<T extends string> {
   onValueChange: (value: T) => void;
   options: readonly AppSelectOption<T>[];
   ariaLabel: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: AriaAttributes["aria-invalid"];
   placeholder?: React.ReactNode;
   disabled?: boolean;
   align?: "start" | "center" | "end";
@@ -355,13 +521,15 @@ export interface AppSelectProps<T extends string> {
   testId?: string;
 }
 
-// Renders a single-select dropdown built on Base UI Select styled to DESIGN.md input and menu tokens.
+// Renders a single-select dropdown composed over CLI-owned `@/components/ui/select` primitives.
 export function AppSelect<T extends string>({
   id,
   value,
   onValueChange,
   options,
   ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
   placeholder,
   disabled = false,
   align = "end",
@@ -369,11 +537,16 @@ export function AppSelect<T extends string>({
   popupClassName,
   testId,
 }: AppSelectProps<T>) {
+  const fieldA11y = useFormFieldA11y({
+    id,
+    "aria-describedby": ariaDescribedBy,
+    "aria-invalid": ariaInvalid,
+  });
   const selected = options.find((opt) => opt.value === value);
   const items = options.map((opt) => ({ value: opt.value, label: opt.label }));
 
   return (
-    <SelectPrimitive.Root
+    <Select
       value={value}
       items={items}
       disabled={disabled}
@@ -383,16 +556,16 @@ export function AppSelect<T extends string>({
         }
       }}
     >
-      <SelectPrimitive.Trigger
-        id={id}
+      <SelectTrigger
         aria-label={ariaLabel}
         data-testid={testId}
         className={cn(
-          "flex h-8 w-48 min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-input-border bg-input px-3 text-base font-normal whitespace-nowrap text-foreground transition-colors outline-none hover:border-input-border-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
+          "w-48 max-w-full min-w-0 cursor-pointer font-normal",
           triggerClassName,
         )}
+        {...fieldA11y}
       >
-        <SelectPrimitive.Value className="flex min-w-0 items-center gap-2 truncate">
+        <SelectValue className="flex min-w-0 items-center gap-2 truncate">
           {selected ? (
             <>
               {selected.icon && (
@@ -409,56 +582,42 @@ export function AppSelect<T extends string>({
               {placeholder}
             </span>
           )}
-        </SelectPrimitive.Value>
-        <SelectPrimitive.Icon className="inline-flex shrink-0 text-subtle-foreground">
-          <ChevronDown className="size-3.5" />
-        </SelectPrimitive.Icon>
-      </SelectPrimitive.Trigger>
-      <SelectPrimitive.Portal>
-        <SelectPrimitive.Positioner
-          side="bottom"
-          align={align}
-          sideOffset={6}
-          alignItemWithTrigger={false}
-          className="z-50"
-        >
-          <SelectPrimitive.Popup
-            className={cn(
-              "max-h-72 min-w-(--anchor-width) overflow-y-auto rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground shadow-md outline-none",
-              popupClassName,
-            )}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent
+        side="bottom"
+        align={align}
+        sideOffset={6}
+        alignItemWithTrigger={false}
+        className={popupClassName}
+      >
+        <FloatingOverlayScope prefix="overlay-select" />
+        {options.map((opt) => (
+          <SelectItem
+            key={opt.value}
+            value={opt.value}
+            disabled={opt.disabled}
+            data-testid={opt.testId}
           >
-            <FloatingOverlayScope prefix="overlay-select" />
-            <SelectPrimitive.List className="flex flex-col gap-0.5">
-              {options.map((opt) => (
-                <SelectPrimitive.Item
-                  key={opt.value}
-                  value={opt.value}
-                  disabled={opt.disabled}
-                  data-testid={opt.testId}
-                  className="flex min-h-7 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 whitespace-nowrap text-popover-foreground transition-colors outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-menu-hover data-highlighted:text-foreground"
-                >
-                  <SelectPrimitive.ItemText className="flex min-w-0 items-center gap-2 truncate">
-                    {opt.icon && (
-                      <span className="inline-flex shrink-0 items-center text-muted-foreground [&_svg]:size-3.5">
-                        {opt.icon}
-                      </span>
-                    )}
-                    <span className={cn("truncate", opt.mono && "font-mono")}>
-                      {opt.label}
-                    </span>
-                  </SelectPrimitive.ItemText>
-                  <SelectPrimitive.ItemIndicator className="inline-flex shrink-0 text-foreground">
-                    <Check className="size-3.5" />
-                  </SelectPrimitive.ItemIndicator>
-                </SelectPrimitive.Item>
-              ))}
-            </SelectPrimitive.List>
-          </SelectPrimitive.Popup>
-        </SelectPrimitive.Positioner>
-      </SelectPrimitive.Portal>
-    </SelectPrimitive.Root>
+            <SelectItemText className="flex min-w-0 items-center gap-2 truncate">
+              {opt.icon && (
+                <span className="inline-flex shrink-0 items-center text-muted-foreground [&_svg]:size-3.5">
+                  {opt.icon}
+                </span>
+              )}
+              <span className={cn("truncate", opt.mono && "font-mono")}>
+                {opt.label}
+              </span>
+            </SelectItemText>
+            {opt.trailing}
+            <SelectItemIndicator className="inline-flex shrink-0 text-foreground">
+              <Check className="size-3.5" />
+            </SelectItemIndicator>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
-export { FieldContent, InputGroupAddon, useFormFieldA11y };
+export { FieldContent, InputGroupAddon, InputGroupButton, useFormFieldA11y };

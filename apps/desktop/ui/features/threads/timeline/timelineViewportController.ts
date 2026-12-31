@@ -277,6 +277,7 @@ export class TimelineViewportController {
   public handleWheel(deltaY: number): void {
     this.needsInitialBottomSettle = false;
     this.clearAnchorSettleFrame();
+    this.clearSearchJumpFrame();
     this.completeManualNavigationScroll();
     if (deltaY < 0) {
       this.unpinImmediately();
@@ -294,6 +295,7 @@ export class TimelineViewportController {
     if (UPWARD_SCROLL_KEYS.has(key)) {
       this.needsInitialBottomSettle = false;
       this.clearAnchorSettleFrame();
+      this.clearSearchJumpFrame();
       this.completeManualNavigationScroll();
       this.unpinImmediately();
     }
@@ -337,6 +339,7 @@ export class TimelineViewportController {
     }
     this.completeManualNavigationScroll();
     this.clearAutoloadFrame();
+    this.clearSearchJumpFrame();
     this.pendingRestoreTop = null;
     this.needsInitialBottomSettle = false;
     this.unpinImmediately();
@@ -355,6 +358,7 @@ export class TimelineViewportController {
   public scrollToBottom(): void {
     if (this.disposed) return;
     this.clearAnchorSettleFrame();
+    this.clearSearchJumpFrame();
     this.completeManualNavigationScroll();
     this.pendingRestoreTop = null;
     this.runProgrammaticScroll((metrics) => {
@@ -441,6 +445,7 @@ export class TimelineViewportController {
     this.pendingRestoreTop = null;
     this.needsInitialBottomSettle = false;
     this.clearAnchorSettleFrame();
+    this.clearSearchJumpFrame();
     this.suppressAutoload = true;
 
     const rowKey = params.rows[targetRowIndex]?.key;
@@ -479,10 +484,10 @@ export class TimelineViewportController {
 
   // Expands collapsed match disclosures, navigates frozen or live-tail rows, and centers the exact target after mount.
   public jumpToSearchMatch(params: JumpToSearchMatchParams): void {
+    this.clearSearchJumpFrame();
     if (this.disposed || !params.match) return;
     const activeMatch = params.match;
 
-    this.clearSearchJumpFrame();
     this.clearAnchorSettleFrame();
     this.pendingRestoreTop = null;
     this.needsInitialBottomSettle = false;

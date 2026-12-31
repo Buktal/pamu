@@ -24,6 +24,7 @@ export const sessionImportLocale = defineLocaleBundle({
       timeRange30d: "30 天内",
       searchPlaceholder: "按标题、对话 ID 或目录路径筛选…",
       searchAriaLabel: "筛选发现的外部对话",
+      clearSearch: "清空搜索",
       refreshAria: "重新扫描外部对话",
       loadingSessions: "正在扫描外部对话…",
       loadErrorTitle: "扫描外部对话失败",
@@ -36,8 +37,11 @@ export const sessionImportLocale = defineLocaleBundle({
       truncatedBannerDescription:
         "已返回目前发现的 {{count}} 条外部对话（单次最多返回 500 条）。可切换至「当前工作区」或按时间、关键词缩小范围。",
       selectAllVisible: "全选当前可导入项（{{count}}）",
+      deselectVisible: "取消全选当前项",
       clearSelection: "清空选择",
       selectedCountSummary: "已选 {{selected}} 项（可导入 {{selectable}} 项）",
+      selectedCountWithHidden:
+        "已选 {{selected}} 项（{{hidden}} 项被当前筛选隐藏）",
       loadMoreAction: "加载更多",
       loadingMoreAction: "正在加载更多…",
       importSelectedAction: "导入已选对话（{{count}}）",
@@ -94,6 +98,7 @@ export const sessionImportLocale = defineLocaleBundle({
       timeRange30d: "Last 30 days",
       searchPlaceholder: "Filter by title, chat ID, or folder path…",
       searchAriaLabel: "Filter discovered external chats",
+      clearSearch: "Clear search",
       refreshAria: "Rescan external chats",
       loadingSessions: "Scanning external chats…",
       loadErrorTitle: "Failed to scan external chats",
@@ -107,8 +112,11 @@ export const sessionImportLocale = defineLocaleBundle({
       truncatedBannerDescription:
         "Showing the {{count}} external chats discovered so far (up to 500 per scan). Narrow down to Current workspace or filter by time/keyword.",
       selectAllVisible: "Select all importable ({{count}})",
+      deselectVisible: "Deselect visible",
       clearSelection: "Clear selection",
       selectedCountSummary: "{{selected}} selected ({{selectable}} importable)",
+      selectedCountWithHidden:
+        "{{selected}} selected ({{hidden}} hidden by filter)",
       loadMoreAction: "Load more",
       loadingMoreAction: "Loading more…",
       importSelectedAction: "Import selected chats ({{count}})",

@@ -7,13 +7,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
 };
 
-use pamu_platform::{
-    fs_atomic::{BoundedFileReadError, read_bounded_regular_file},
-    paths::{LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base},
+use pamu_platform::paths::{
+    LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base,
 };
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportKind, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
@@ -59,21 +57,9 @@ fn resolve_local_workspace_mcp_file(
     rel_path: &str,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<PathBuf> {
-    let mcp_path = canonical_root.join(rel_path);
-    if let Err(err) = fs::symlink_metadata(&mcp_path) {
-        if err.kind() != std::io::ErrorKind::NotFound {
-            diagnostics.push(mcp_diagnostic(
-                "workspace_mcp_unreadable",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(rel_path.into()),
-                format!("Unable to inspect {rel_path}: {err}"),
-            ));
-        }
-        return None;
-    }
-
     match resolve_local_canonical_path_from_base(canonical_root, Path::new(rel_path)) {
         Ok((target, _)) => Some(target),
+        Err(LocalPathError::Io(ref err)) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => {
             diagnostics.push(local_path_error_diagnostic(
                 ExtensionDiagnosticDomain::Mcp,
@@ -135,54 +121,17 @@ fn read_validated_workspace_mcp_json(
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<Value> {
     let resolved_path = resolve_local_workspace_mcp_file(canonical_root, rel_path, diagnostics)?;
-
-    let bytes = match read_bounded_regular_file(&resolved_path, MAX_WORKSPACE_MCP_FILE_BYTES) {
-        Ok(bytes) => bytes,
-        Err(BoundedFileReadError::NotRegularFile) => return None,
-        Err(BoundedFileReadError::TooLarge) => {
-            diagnostics.push(mcp_diagnostic(
-                "workspace_mcp_too_large",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(rel_path.into()),
-                format!("Skipped {rel_path} because it exceeds the 1 MiB size bound"),
-            ));
-            return None;
-        }
-        Err(BoundedFileReadError::Io(err)) => {
-            diagnostics.push(mcp_diagnostic(
-                "workspace_mcp_unreadable",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(rel_path.into()),
-                format!("Unable to read {rel_path}: {err}"),
-            ));
-            return None;
-        }
-    };
-    let raw = match String::from_utf8(bytes) {
-        Ok(content) => content,
-        Err(err) => {
-            diagnostics.push(mcp_diagnostic(
-                "workspace_mcp_unreadable",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(rel_path.into()),
-                format!("Unable to decode {rel_path} as UTF-8: {err}"),
-            ));
-            return None;
-        }
-    };
-
-    match serde_json::from_str(&raw) {
-        Ok(value) => Some(value),
-        Err(err) => {
-            diagnostics.push(mcp_diagnostic(
-                "workspace_mcp_parse_failed",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(rel_path.into()),
-                format!("Failed to parse {rel_path}: {err}"),
-            ));
-            None
-        }
-    }
+    crate::extensions::diagnostics::read_canonical_local_json(
+        &resolved_path,
+        crate::extensions::diagnostics::BoundedLocalReadSpec {
+            domain: ExtensionDiagnosticDomain::Mcp,
+            code_prefix: "workspace_mcp",
+            display_path: Some(rel_path.into()),
+            source_label: rel_path,
+            max_bytes: MAX_WORKSPACE_MCP_FILE_BYTES,
+        },
+        Some(diagnostics),
+    )
 }
 
 /// Scans `<execution_root>/.mcp.json`, `.cursor/mcp.json`, and `.vscode/mcp.json` under the

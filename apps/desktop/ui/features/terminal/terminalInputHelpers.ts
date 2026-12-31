@@ -30,8 +30,15 @@ export function evaluateTerminalKeyEvent(params: {
   platform: HostPlatform;
   hasSelection: boolean;
   modalOpen?: boolean;
+  allowEscapeFocusInModal?: boolean;
 }): TerminalKeyDecision {
-  const { event, platform, hasSelection, modalOpen = false } = params;
+  const {
+    event,
+    platform,
+    hasSelection,
+    modalOpen = false,
+    allowEscapeFocusInModal = false,
+  } = params;
   if (isImeComposing(event)) {
     return { allowXterm: true, preventDefault: false, action: "none" };
   }
@@ -40,9 +47,9 @@ export function evaluateTerminalKeyEvent(params: {
   const isKeyDown = event.type === "keydown";
   const key = event.key.toLowerCase();
 
-  // Shift+Escape: release keyboard focus from xterm.js unless a blocking modal owns focus.
+  // Shift+Escape: release keyboard focus from xterm.js unless an unowned blocking modal holds focus.
   if (
-    !modalOpen &&
+    (!modalOpen || allowEscapeFocusInModal) &&
     event.shiftKey &&
     !event.ctrlKey &&
     !event.metaKey &&

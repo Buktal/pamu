@@ -18,7 +18,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { createToastCapture } from "#test/support/toastCapture";
-import { compileSecretFieldPatch } from "@/components/secret-field";
+import {
+  compileSecretFieldPatch,
+  SecretKeyValueRowsEditor,
+} from "@/components/secret-field";
 import { Dialog } from "@/components/ui/dialog";
 import {
   buildCreateExternalMcpInput,
@@ -41,6 +44,12 @@ import {
   suggestUniqueNativeImportName,
   validateExternalMcpDraft,
 } from "@/features/extensions";
+import { formatBatchCreateOutcomeError } from "@/features/extensions/mcp/ExternalMcpJsonPasteFields";
+import {
+  MAX_MCP_JSON_PASTE_BYTES,
+  MAX_MCP_JSON_PASTE_SERVERS,
+  pruneCreatedMcpJsonEntries,
+} from "@/features/extensions/mcp/mcpJsonPaste";
 import i18n from "@/i18n";
 import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
@@ -1623,5 +1632,476 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(nativeDiagHtml).toContain(
       'data-testid="extensions-diagnostics-banner"',
     );
+  });
+
+  test("rejects non-object mcpServers wrappers, oversized JSON pastes, and prunes created batch entries", () => {
+    expect(parseMcpJsonSnippet('{"mcpServers": null}')).toEqual({
+      ok: false,
+      errorCode: "validationJsonInvalid",
+    });
+    expect(parseMcpJsonSnippet('{"mcpServers": []}')).toEqual({
+      ok: false,
+      errorCode: "validationJsonInvalid",
+    });
+    expect(parseMcpJsonSnippet('{"servers": "oops"}')).toEqual({
+      ok: false,
+      errorCode: "validationJsonInvalid",
+    });
+
+    const oversized = `{"mcpServers":{"a":{"command":"echo","args":["${"x".repeat(MAX_MCP_JSON_PASTE_BYTES)}"]}}}`;
+    expect(parseMcpJsonSnippet(oversized)).toEqual({
+      ok: false,
+      errorCode: "validationJsonTooLarge",
+    });
+
+    const tooManyEntries = Object.fromEntries(
+      Array.from({ length: MAX_MCP_JSON_PASTE_SERVERS + 1 }, (_, idx) => [
+        `srv-${idx}`,
+        { command: "npx", args: [`pkg-${idx}`] },
+      ]),
+    );
+    expect(
+      parseMcpJsonSnippet(JSON.stringify({ mcpServers: tooManyEntries })),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonTooManyServers",
+    });
+
+    const pruned = pruneCreatedMcpJsonEntries(
+      JSON.stringify({
+        mcpServers: {
+          first: { command: "npx", args: ["a"] },
+          second: { command: "npx", args: ["b"] },
+        },
+      }),
+      ["first"],
+    );
+    const parsedPruned = JSON.parse(pruned) as {
+      mcpServers: Record<string, unknown>;
+    };
+    expect(Object.keys(parsedPruned.mcpServers)).toEqual(["second"]);
+
+    // Round 8: compact JSON whose pretty-printed form exceeds 256 KiB falls back to compact output,
+    // and server name "__proto__" is retained as an own property.
+    const bigArgs = Array.from({ length: 120 }, () => "x".repeat(30));
+    const compactServers: Record<string, unknown> = {
+      done: { command: "npx", args: ["ok"] },
+    };
+    for (let i = 0; i < 60; i += 1) {
+      compactServers[`s${i}`] = { command: "npx", args: bigArgs };
+    }
+    const compactRaw = JSON.stringify({ mcpServers: compactServers });
+    expect(compactRaw.length).toBeLessThan(256 * 1024);
+    const prunedCompact = pruneCreatedMcpJsonEntries(compactRaw, ["done"]);
+    expect(
+      new TextEncoder().encode(prunedCompact).byteLength,
+    ).toBeLessThanOrEqual(256 * 1024);
+    expect(parseMcpJsonSnippet(prunedCompact).ok).toBe(true);
+
+    const protoRaw =
+      '{"mcpServers":{"done":{"command":"npx"},"__proto__":{"command":"node"}}}';
+    const prunedProto = pruneCreatedMcpJsonEntries(protoRaw, ["done"]);
+    const parsedProto = JSON.parse(prunedProto) as {
+      mcpServers: Record<string, unknown>;
+    };
+    expect(Object.hasOwn(parsedProto.mcpServers, "__proto__")).toBe(true);
+
+    // Verify borderless json preview and linked label on footer enabled switch.
+    const jsonPreviewHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: createEmptyExternalMcpDraft(),
+          initialInputMode: "json",
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(jsonPreviewHtml).toMatch(
+      /<label[^>]*for="[^"]+"[^>]*>.*启用.*<\/label>/,
+    );
+  });
+
+  test("classifies allowlisted token/author/public-key env vars accurately, rejects duplicate names and multi-byte oversized JSON, deduplicates Authorization headers, and enforces maxRows", async () => {
+    // Allowlisted non-sensitive names vs true secret keys.
+    const classified = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          demo: {
+            command: "npx",
+            args: ["srv"],
+            env: {
+              MAX_TOKENS: "4096",
+              AUTHOR: "dev",
+              PUBLIC_KEY: "ssh-ed25519 AAA",
+              ACCESS_TOKENS: "tok-1",
+              API_KEY: "key-2",
+            },
+          },
+        },
+      }),
+    );
+    expect(classified.ok).toBe(true);
+    if (classified.ok) {
+      expect(classified.servers[0]?.sensitiveFieldCount).toBe(2);
+    }
+
+    // Duplicate trimmed names fail with validationJsonDuplicateName.
+    expect(
+      parseMcpJsonSnippet(
+        JSON.stringify({
+          mcpServers: {
+            " demo ": { command: "echo", args: [] },
+            demo: { command: "echo", args: [] },
+          },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonDuplicateName",
+      serverName: "demo",
+    });
+
+    // Multi-byte UTF-8 CJK payload below JS char length limit still triggers UTF-8 byte cap.
+    const cjkPayload = `{"mcpServers":{"cjk":{"command":"echo","args":["${"中".repeat(90_000)}"]}}}`;
+    expect(cjkPayload.length).toBeLessThan(MAX_MCP_JSON_PASTE_BYTES);
+    expect(parseMcpJsonSnippet(cjkPayload)).toEqual({
+      ok: false,
+      errorCode: "validationJsonTooLarge",
+    });
+
+    // Case-insensitive duplicate Authorization or custom headers are rejected explicitly.
+    expect(
+      parseMcpJsonSnippet(
+        JSON.stringify({
+          mcpServers: {
+            remote: {
+              url: "https://example.com/mcp",
+              headers: {
+                Authorization: "Bearer first-token",
+                authorization: "Bearer second-token",
+                "X-Trace": "1",
+              },
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonDuplicateHeader",
+      serverName: "remote",
+      headerName: "authorization",
+    });
+
+    expect(
+      parseMcpJsonSnippet(
+        JSON.stringify({
+          mcpServers: {
+            remote: {
+              url: "https://example.com/mcp",
+              headers: {
+                "X-Trace": "1",
+                "x-trace": "2",
+              },
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonDuplicateHeader",
+      serverName: "remote",
+      headerName: "x-trace",
+    });
+
+    // SecretKeyValueRowsEditor enforces maxRows and emits #1 fallback ARIA label for empty key.
+    await i18n.changeLanguage("en-US");
+    const editorHtml = renderHtml(
+      createElement(SecretKeyValueRowsEditor, {
+        rows: [
+          {
+            rowId: "r-1",
+            name: "",
+            sensitive: false,
+            value: "plain-draft",
+            hasStoredSecret: false,
+            secretMode: "set",
+          },
+        ],
+        maxRows: 1,
+        label: "Environment",
+        addLabel: "Add row",
+        keyLabel: "Variable name",
+        valueLabel: "Variable value",
+        keyPlaceholder: "KEY",
+        valuePlaceholder: "VALUE",
+        secretPlaceholder: "SECRET",
+        sensitiveLabel: "Secret",
+        removeLabel: "Remove",
+        addButtonTestId: "kv-add-btn",
+        onChange: NOOP,
+      }),
+    );
+    expect(editorHtml).toContain("1/1");
+    expect(editorHtml).toContain('aria-label="Variable name #1"');
+    expect(editorHtml).toMatch(
+      /<button(?=[^>]*data-testid="kv-add-btn")(?=[^>]*disabled="")[^>]*>/,
+    );
+  });
+
+  test("round9: MCP JSON paste detects embedded secrets, 3-segment JWTs, punctuated keys, env duplicates, and bounds", () => {
+    const embedded = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          srv: {
+            command: "node",
+            args: ["index.js"],
+            env: {
+              SERVICE_CONFIG: "token=sk-ant-1234567890abcdef",
+              TWO_SEG_NON_JWT: "eyJabcdefghij.eyJklmnopqrst",
+              THREE_SEG_JWT: "eyJabcdefghij.eyJklmnopqrst.sig1234567890abcdef",
+              PROMPT_TOKENS: "42",
+            },
+          },
+        },
+      }),
+    );
+    expect(embedded.ok).toBe(true);
+    if (embedded.ok) {
+      const env = embedded.servers[0]?.input.transport;
+      if (env?.type === "stdio") {
+        const entries = env.env ?? [];
+        expect(
+          entries.find((e) => e.name === "SERVICE_CONFIG")?.sensitive,
+        ).toBe(true);
+        expect(
+          entries.find((e) => e.name === "TWO_SEG_NON_JWT")?.sensitive,
+        ).toBe(false);
+        expect(entries.find((e) => e.name === "THREE_SEG_JWT")?.sensitive).toBe(
+          true,
+        );
+        expect(entries.find((e) => e.name === "PROMPT_TOKENS")?.sensitive).toBe(
+          false,
+        );
+      }
+    }
+
+    // Invalid env var name with punctuation is rejected pre-submit.
+    expect(
+      parseMcpJsonSnippet(
+        JSON.stringify({
+          mcpServers: {
+            srv: {
+              command: "node",
+              env: { "PROMPT.TOKENS": "42" },
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonInvalidEnvName",
+      serverName: "srv",
+      envName: "PROMPT.TOKENS",
+    });
+
+    // Case-insensitive duplicate env var names are rejected pre-submit.
+    expect(
+      parseMcpJsonSnippet(
+        JSON.stringify({
+          mcpServers: {
+            srv: {
+              command: "node",
+              env: { API_FLAG: "1", api_flag: "2" },
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonDuplicateEnv",
+      serverName: "srv",
+      envName: "api_flag",
+    });
+
+    // Args cap (128) is rejected pre-submit.
+    expect(
+      parseMcpJsonSnippet(
+        JSON.stringify({
+          mcpServers: {
+            srv: {
+              command: "node",
+              args: Array.from({ length: 129 }, (_, idx) => `arg-${idx}`),
+            },
+          },
+        }),
+      ),
+    ).toEqual({
+      ok: false,
+      errorCode: "validationJsonTooManyArgs",
+      serverName: "srv",
+      maxCount: 128,
+    });
+  });
+
+  test("round10: classifies URL userinfo, query secrets, non-leading auth schemes, delimited prefixes, and trailing-dot tokens as sensitive", () => {
+    const envRef = (name: string) => `${String.fromCharCode(36)}{env:${name}}`;
+    const parsed = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          srv: {
+            command: "node",
+            env: {
+              PROXY_URL: "https://admin:secret@proxy.internal:8080",
+              DATABASE_LINK: "postgres://user:pass@db.internal:5432/app",
+              HOOK_ENDPOINT: "https://hooks.internal/notify?api_key=abc123456",
+              ALT_ENDPOINT: "https://hooks.internal/notify?key=xyz123456",
+              TEMPLATE_URL: `https://${envRef("USER")}:${envRef("PASS")}@proxy.internal:8080?token=${envRef("TOK")}`,
+              EMBEDDED_SCHEME: "prefix, Bearer real-token-value-12345",
+              SAFE_HEADER_TEMPLATE: `prefix, Bearer ${envRef("API_TOKEN")}`,
+              DELIMITED_KEY: "prefix_sk-ant-1234567890abcdef",
+              TRAILING_DOT_AKIA: "See AKIA1234567890ABCDEF.",
+              TRAILING_DOT_JWT:
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature12345.",
+            },
+          },
+        },
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const transport = parsed.servers[0]?.input.transport;
+    expect(transport?.type).toBe("stdio");
+    if (transport?.type !== "stdio") return;
+    const envRows = transport.env ?? [];
+    const isSensitive = (name: string) =>
+      envRows.find((row) => row.name === name)?.sensitive;
+    expect(isSensitive("PROXY_URL")).toBe(true);
+    expect(isSensitive("DATABASE_LINK")).toBe(true);
+    expect(isSensitive("HOOK_ENDPOINT")).toBe(true);
+    expect(isSensitive("ALT_ENDPOINT")).toBe(true);
+    expect(isSensitive("TEMPLATE_URL")).toBe(false);
+    expect(isSensitive("EMBEDDED_SCHEME")).toBe(true);
+    expect(isSensitive("SAFE_HEADER_TEMPLATE")).toBe(false);
+    expect(isSensitive("DELIMITED_KEY")).toBe(true);
+    expect(isSensitive("TRAILING_DOT_AKIA")).toBe(true);
+    expect(isSensitive("TRAILING_DOT_JWT")).toBe(true);
+  });
+
+  test("round11: mixed literal and env-ref credentials stay sensitive and non-string env/header/arg entries fail validation", () => {
+    const envRef = (name: string) => `${String.fromCharCode(36)}{env:${name}}`;
+    const mixed = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          srv: {
+            command: "node",
+            env: {
+              MIXED_QUERY: `https://hooks.internal/x?api_key=sk_live_abc${envRef("SUFFIX")}`,
+              MIXED_SCHEME: `Bearer real_secret_${envRef("SUFFIX")}`,
+              PURE_SCHEME: `Bearer ${envRef("API_KEY")}`,
+            },
+          },
+        },
+      }),
+    );
+    expect(mixed.ok).toBe(true);
+    if (mixed.ok) {
+      const transport = mixed.servers[0]?.input.transport;
+      if (transport?.type === "stdio") {
+        const rows = transport.env ?? [];
+        expect(rows.find((r) => r.name === "MIXED_QUERY")?.sensitive).toBe(
+          true,
+        );
+        expect(rows.find((r) => r.name === "MIXED_SCHEME")?.sensitive).toBe(
+          true,
+        );
+        expect(rows.find((r) => r.name === "PURE_SCHEME")?.sensitive).toBe(
+          false,
+        );
+      }
+    }
+
+    for (const badConfig of [
+      { command: "node", env: { PORT: 8080 } },
+      { command: "node", env: "not-an-object" },
+      { command: "node", args: ["--port", 8080] },
+      { command: "node", args: "--port 8080" },
+      { url: "https://example.com/mcp", headers: { "X-Num": 42 } },
+      { url: "https://example.com/mcp", headers: ["X-Bad"] },
+    ]) {
+      expect(
+        parseMcpJsonSnippet(JSON.stringify({ mcpServers: { bad: badConfig } })),
+      ).toEqual({
+        ok: false,
+        errorCode: "validationJsonEntryInvalid",
+        serverName: "bad",
+      });
+    }
+  });
+
+  test("round12: classifies opaque key-value credentials as sensitive and formats busy batch outcome", () => {
+    const envRef = (name: string) => `${String.fromCharCode(36)}{env:${name}}`;
+    const parsed = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          srv: {
+            command: "node",
+            env: {
+              OPAQUE_PAIR: "password=hunter2;api_key=mycustomopaquevalue",
+              FLAG_CRED: "--api-key=mycustom123",
+              TEMPLATE_PAIR: `api_key=${envRef("MY_KEY")}`,
+            },
+          },
+        },
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      const transport = parsed.servers[0]?.input.transport;
+      if (transport?.type === "stdio") {
+        const rows = transport.env ?? [];
+        expect(rows.find((r) => r.name === "OPAQUE_PAIR")?.sensitive).toBe(
+          true,
+        );
+        expect(rows.find((r) => r.name === "FLAG_CRED")?.sensitive).toBe(true);
+        expect(rows.find((r) => r.name === "TEMPLATE_PAIR")?.sensitive).toBe(
+          false,
+        );
+      }
+    }
+
+    const busyMsg = formatBatchCreateOutcomeError({ status: "busy" }, i18n.t);
+    expect(busyMsg).toBe(i18n.t("extensions.mcp.form.batchBusy"));
+    expect(busyMsg).not.toBe("extensions.mcp.form.batchBusy");
+  });
+
+  test("round13: detects JSON-quoted and escaped credential keys inside env values while keeping env refs plaintext", () => {
+    const envRef = (name: string) => `${String.fromCharCode(36)}{env:${name}}`;
+    const parsed = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          srv: {
+            command: "node",
+            env: {
+              RAW_JSON: JSON.stringify({ api_key: "mycustomopaquevalue" }),
+              ESCAPED_JSON: String.raw`{\"x-api-key\":\"hunter2secret\"}`,
+              TOKEN_JSON: JSON.stringify({ token: "abc123opaque" }),
+              TEMPLATE_JSON: JSON.stringify({ api_key: envRef("MY_KEY") }),
+            },
+          },
+        },
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const transport = parsed.servers[0]?.input.transport;
+    if (transport?.type !== "stdio") throw new Error("expected stdio");
+    const rows = transport.env ?? [];
+    expect(rows.find((r) => r.name === "RAW_JSON")?.sensitive).toBe(true);
+    expect(rows.find((r) => r.name === "ESCAPED_JSON")?.sensitive).toBe(true);
+    expect(rows.find((r) => r.name === "TOKEN_JSON")?.sensitive).toBe(true);
+    expect(rows.find((r) => r.name === "TEMPLATE_JSON")?.sensitive).toBe(false);
   });
 });

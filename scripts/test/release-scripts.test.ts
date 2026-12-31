@@ -48,9 +48,11 @@ interface ParsedWorkflow {
 const makeTempDir = useTempDirFactory("pamu-release-checks-");
 
 interface FakeCheckRun {
+  id?: number;
   name: string;
   status: string;
   conclusion: string | null;
+  app?: { slug: string };
 }
 
 // Runs `scripts/release/verify-release-checks.sh` against a stub `gh` binary in an isolated PATH.
@@ -58,13 +60,24 @@ function runVerifyReleaseChecks(options: {
   env?: Record<string, string>;
   tagExists?: boolean;
   checkRuns?: FakeCheckRun[];
+  pages?: FakeCheckRun[][];
 }): { exitCode: number | null; stdout: string; stderr: string } {
   const binDir = makeTempDir();
-  const payloadPath = join(binDir, "check-runs.json");
-  writeFileSync(
-    payloadPath,
-    JSON.stringify({ check_runs: options.checkRuns ?? [] }),
+  const payloadPath = join(binDir, "check-runs.jsonl");
+  const rawPages = options.pages ?? [options.checkRuns ?? []];
+  let nextId = 1;
+  const serializedPages = rawPages.map((page) =>
+    JSON.stringify({
+      check_runs: page.map((run) => ({
+        id: run.id ?? nextId++,
+        name: run.name,
+        status: run.status,
+        conclusion: run.conclusion,
+        app: run.app ?? { slug: "github-actions" },
+      })),
+    }),
   );
+  writeFileSync(payloadPath, `${serializedPages.join("\n")}\n`);
   const ghPath = join(binDir, "gh");
   const tagExitCode = options.tagExists ? 0 : 1;
   writeFileSync(
@@ -76,15 +89,31 @@ if [[ "\${1:-}" == "release" && "\${2:-}" == "view" ]]; then
 fi
 if [[ "\${1:-}" == "api" ]]; then
   jq_expr=""
+  slurp="false"
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == "--jq" ]]; then
       jq_expr="$2"
       shift 2
       continue
     fi
+    if [[ "$1" == "--slurp" ]]; then
+      slurp="true"
+      shift
+      continue
+    fi
     shift
   done
-  exec jq -r "$jq_expr" "${payloadPath}"
+  if [[ "$slurp" == "true" && -n "$jq_expr" ]]; then
+    echo "the \`--slurp\` option is not supported with \`--jq\` or \`--template\`" >&2
+    exit 1
+  fi
+  if [[ "$slurp" == "true" ]]; then
+    exec jq -s '.' "${payloadPath}"
+  fi
+  if [[ -n "$jq_expr" ]]; then
+    exec jq -r "$jq_expr" "${payloadPath}"
+  fi
+  exec cat "${payloadPath}"
 fi
 echo "Unexpected gh invocation: $*" >&2
 exit 2
@@ -490,6 +519,111 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(res.exitCode).toBe(1);
       expect(res.stderr).toContain("already exists");
+    });
+
+    test("uses the latest rerun per check name and rejects non-github-actions checks", () => {
+      const failedRerun = runVerifyReleaseChecks({
+        checkRuns: [
+          { ...passingCheck("CI Gate"), id: 1 },
+          {
+            id: 2,
+            name: "CI Gate",
+            status: "completed",
+            conclusion: "failure",
+          },
+          ...PACKAGING_JOBS.map((name, idx) => ({
+            ...passingCheck(name),
+            id: 10 + idx,
+          })),
+        ],
+      });
+      expect(failedRerun.exitCode).toBe(1);
+      expect(failedRerun.stderr).toContain("CI Gate");
+
+      const passedRerun = runVerifyReleaseChecks({
+        checkRuns: [
+          {
+            id: 1,
+            name: "CI Gate",
+            status: "completed",
+            conclusion: "failure",
+          },
+          { ...passingCheck("CI Gate"), id: 2 },
+          ...PACKAGING_JOBS.map((name, idx) => ({
+            ...passingCheck(name),
+            id: 10 + idx,
+          })),
+        ],
+      });
+      expect(passedRerun.exitCode).toBe(0);
+
+      const spoofedApp = runVerifyReleaseChecks({
+        checkRuns: [
+          { ...passingCheck("CI Gate"), app: { slug: "third-party-app" } },
+          ...PACKAGING_JOBS.map((name) => passingCheck(name)),
+        ],
+      });
+      expect(spoofedApp.exitCode).toBe(1);
+      expect(spoofedApp.stderr).toContain("CI Gate");
+    });
+
+    test("aggregates passing check runs across paginated gh api responses", () => {
+      const res = runVerifyReleaseChecks({
+        pages: [
+          [passingCheck("CI Gate"), passingCheck(PACKAGING_JOBS[0])],
+          [
+            passingCheck(PACKAGING_JOBS[1]),
+            passingCheck(PACKAGING_JOBS[2]),
+            passingCheck(PACKAGING_JOBS[3]),
+          ],
+        ],
+      });
+      expect(res.exitCode).toBe(0);
+    });
+
+    test("round9: groups reusable and standalone packaging check names together so newer failure wins", () => {
+      const staleReusablePass = runVerifyReleaseChecks({
+        checkRuns: [
+          { ...passingCheck("CI Gate"), id: 1 },
+          {
+            ...passingCheck("Desktop packages / Package windows-x64"),
+            id: 2,
+          },
+          {
+            id: 3,
+            name: "Package windows-x64",
+            status: "completed",
+            conclusion: "failure",
+          },
+          ...PACKAGING_JOBS.slice(1).map((name, idx) => ({
+            ...passingCheck(name),
+            id: 10 + idx,
+          })),
+        ],
+      });
+      expect(staleReusablePass.exitCode).toBe(1);
+      expect(staleReusablePass.stderr).toContain("Package windows-x64");
+
+      const newerReusablePass = runVerifyReleaseChecks({
+        checkRuns: [
+          { ...passingCheck("CI Gate"), id: 1 },
+          {
+            id: 2,
+            name: "Package windows-x64",
+            status: "completed",
+            conclusion: "failure",
+          },
+          {
+            ...passingCheck("Desktop packages / Package windows-x64"),
+            id: 3,
+          },
+          ...PACKAGING_JOBS.slice(1).map((name, idx) => ({
+            ...passingCheck(name),
+            id: 10 + idx,
+          })),
+        ],
+      });
+      expect(newerReusablePass.exitCode).toBe(0);
     });
   },
 );

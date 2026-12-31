@@ -40,6 +40,7 @@ export {
 } from "./imageComposerTargetStore";
 export {
   type BrowserSidePaneTab,
+  buildFileSidePaneTabId,
   buildSubagentDirectoryTabId,
   buildSubagentTabId,
   clampSidebarWidth,
@@ -51,6 +52,7 @@ export {
   evaluateNarrowViewportCollapse,
   type FileSidePaneTab,
   isSettingsViewportCompact,
+  MAX_OPEN_FILE_TABS,
   MAX_SIDE_PANE_SIZE,
   MIN_SIDE_PANE_SIZE,
   MIN_SIDEBAR_WIDTH,
@@ -169,6 +171,7 @@ export {
   buildProviderCatalogKeyForInstance,
   prefetchProviderCatalog,
   readCachedProviderModels,
+  refreshProviderCatalogForInstance,
   type UseProviderCatalogQueryResult,
   useProviderCatalogQuery,
 } from "./useProviderCatalogQuery";

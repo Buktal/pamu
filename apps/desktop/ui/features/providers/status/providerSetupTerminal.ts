@@ -5,6 +5,7 @@
 import type {
   BuiltinProvider,
   CliCommandGuidance,
+  ProviderKind,
   SetupTerminalAction,
 } from "@pamu/contracts";
 import { isBuiltinProviderId } from "@/lib/providerDescriptors";
@@ -20,13 +21,44 @@ function toSetupGuidanceAction(
   return null;
 }
 
+// Builds a workspace-free setup terminal request for any built-in provider install/upgrade command.
+export function buildBuiltinSetupTerminalRequest(params: {
+  providerKind: ProviderKind;
+  providerName: string;
+  action: CliCommandGuidance["action"];
+  command: string | null | undefined;
+  hostActionsAvailable: boolean;
+  onExitRecheck: () => unknown;
+}): SetupTerminalRequest | null {
+  const {
+    providerKind,
+    providerName,
+    action,
+    command,
+    hostActionsAvailable,
+    onExitRecheck,
+  } = params;
+  if (!hostActionsAvailable || !command) return null;
+  if (!isBuiltinProviderId(providerKind)) return null;
+  const setupAction = toSetupGuidanceAction(action);
+  if (!setupAction) return null;
+  return {
+    provider: providerKind as BuiltinProvider,
+    action: setupAction,
+    providerName,
+    command,
+    label: `${providerName} (${setupAction})`,
+    onExitRecheck,
+  };
+}
+
 // Builds a setup terminal request for a built-in provider's official install or upgrade command.
 export function buildGuidanceSetupRequest(params: {
   active: ProviderInstanceState;
   guidance: CliCommandGuidance | null;
   providerName: string;
   hostActionsAvailable: boolean;
-  onExitRecheck: () => void;
+  onExitRecheck: () => unknown;
 }): SetupTerminalRequest | null {
   const {
     active,
@@ -35,18 +67,15 @@ export function buildGuidanceSetupRequest(params: {
     hostActionsAvailable,
     onExitRecheck,
   } = params;
-  if (!hostActionsAvailable || !guidance?.command) return null;
-  if (!isBuiltinProviderId(active.instance.providerKind)) return null;
-  const action = toSetupGuidanceAction(guidance.action);
-  if (!action) return null;
-  return {
-    provider: active.instance.providerKind as BuiltinProvider,
-    action,
+  if (!guidance) return null;
+  return buildBuiltinSetupTerminalRequest({
+    providerKind: active.instance.providerKind,
     providerName,
+    action: guidance.action,
     command: guidance.command,
-    label: `${providerName} (${action})`,
+    hostActionsAvailable,
     onExitRecheck,
-  };
+  });
 }
 
 // Builds a setup terminal request for a built-in CLI login command (excluding Antigravity inline OAuth).
@@ -54,7 +83,7 @@ export function buildLoginSetupRequest(params: {
   active: ProviderInstanceState;
   providerName: string;
   hostActionsAvailable: boolean;
-  onExitRecheck: () => void;
+  onExitRecheck: () => unknown;
 }): SetupTerminalRequest | null {
   const { active, providerName, hostActionsAvailable, onExitRecheck } = params;
   if (!hostActionsAvailable) return null;

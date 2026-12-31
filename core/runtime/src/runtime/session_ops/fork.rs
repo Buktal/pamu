@@ -233,6 +233,84 @@ fn select_fork_turn_slice(
     }
 }
 
+/// Shared parameters for building a derived child `Thread` record (fork or clean rewind).
+pub(super) struct ChildThreadSpec<'a> {
+    pub(super) source_thread: &'a Thread,
+    pub(super) target_instance: &'a ResolvedProviderInstance,
+    pub(super) requested_title: Option<String>,
+    pub(super) adapter_title: Option<&'a str>,
+    pub(super) worktree_dest: Option<&'a ForkWorktreeDestination>,
+    pub(super) native_session_id: Option<String>,
+    pub(super) source_turn_id: Option<Uuid>,
+    pub(super) source_turn_ordinal: Option<u32>,
+    pub(super) now_ms: i64,
+}
+
+/// Constructs a derived child `Thread` record shared between native fork and clean turn-1 rewind.
+pub(super) fn build_child_thread_record(spec: ChildThreadSpec<'_>) -> Thread {
+    let (child_workspace, child_worktree_path, child_worktree_branch) = match spec.worktree_dest {
+        Some(dest) => (
+            dest.execution_path.clone(),
+            Some(dest.worktree_toplevel.clone()),
+            dest.branch.clone(),
+        ),
+        None => (
+            spec.source_thread.workspace.clone(),
+            spec.source_thread.worktree_path.clone(),
+            spec.source_thread.worktree_branch.clone(),
+        ),
+    };
+    let (child_title, is_title_locked) = match spec.requested_title {
+        Some(explicit) => (Some(explicit), true),
+        None => (
+            Some(derive_forked_title(
+                spec.source_thread.title.as_deref(),
+                spec.adapter_title,
+            )),
+            false,
+        ),
+    };
+    let mut sanitized_provider: ProviderLaunchSpec = spec.target_instance.sanitized_spec.clone();
+    sanitized_provider.instance_id = Some(spec.target_instance.instance_id.clone());
+    let same_instance = spec.target_instance.instance_id == spec.source_thread.instance_id;
+    Thread {
+        id: Uuid::new_v4(),
+        workspace_id: spec.source_thread.workspace_id,
+        workspace: child_workspace,
+        worktree_path: child_worktree_path,
+        worktree_branch: child_worktree_branch,
+        execution_root_available: true,
+        provider: sanitized_provider,
+        instance_id: spec.target_instance.instance_id.clone(),
+        instance_display_name: Some(spec.target_instance.display_name.clone()),
+        instance_accent_color: spec.target_instance.accent_color,
+        instance_deleted: false,
+        title: child_title,
+        is_title_locked,
+        native_session_id: spec.native_session_id,
+        forked_from_thread_id: Some(spec.source_thread.id),
+        forked_from_turn_id: spec.source_turn_id,
+        forked_from_turn_ordinal: spec.source_turn_ordinal,
+        side_chat_parent_thread_id: None,
+        import_source_provider_id: None,
+        is_import_history_truncated: false,
+        imported_at: None,
+        context_usage: None,
+        is_context_usage_pending: false,
+        permission_mode: spec.source_thread.permission_mode,
+        model_id: same_instance
+            .then(|| spec.source_thread.model_id.clone())
+            .flatten(),
+        reasoning_effort: same_instance
+            .then(|| spec.source_thread.reasoning_effort.clone())
+            .flatten(),
+        pinned_at: None,
+        archived_at: None,
+        created_at: spec.now_ms,
+        updated_at: spec.now_ms,
+    }
+}
+
 /// Constructs the child `Thread` record and trailing `TurnItem::ForkNotice` for a completed native fork.
 fn build_forked_child_records(
     plan: &PreparedForkPlan,
@@ -241,67 +319,17 @@ fn build_forked_child_records(
     native_title: Option<&str>,
     now_ms: i64,
 ) -> (Thread, TurnItem) {
-    let (child_workspace, child_worktree_path, child_worktree_branch) = match worktree_dest {
-        Some(dest) => (
-            dest.execution_path.clone(),
-            Some(dest.worktree_toplevel.clone()),
-            dest.branch.clone(),
-        ),
-        None => (
-            plan.source_thread.workspace.clone(),
-            plan.source_thread.worktree_path.clone(),
-            plan.source_thread.worktree_branch.clone(),
-        ),
-    };
-    let (child_title, is_title_locked) = match plan.requested_title.clone() {
-        Some(explicit) => (Some(explicit), true),
-        None => (
-            Some(derive_forked_title(
-                plan.source_thread.title.as_deref(),
-                native_title,
-            )),
-            false,
-        ),
-    };
-    let mut sanitized_provider: ProviderLaunchSpec = plan.target_instance.sanitized_spec.clone();
-    sanitized_provider.instance_id = Some(plan.target_instance.instance_id.clone());
-    let same_instance = plan.target_instance.instance_id == plan.source_thread.instance_id;
-    let child_thread = Thread {
-        id: Uuid::new_v4(),
-        workspace_id: plan.source_thread.workspace_id,
-        workspace: child_workspace,
-        worktree_path: child_worktree_path,
-        worktree_branch: child_worktree_branch,
-        execution_root_available: true,
-        provider: sanitized_provider,
-        instance_id: plan.target_instance.instance_id.clone(),
-        instance_display_name: Some(plan.target_instance.display_name.clone()),
-        instance_accent_color: plan.target_instance.accent_color,
-        instance_deleted: false,
-        title: child_title,
-        is_title_locked,
+    let child_thread = build_child_thread_record(ChildThreadSpec {
+        source_thread: &plan.source_thread,
+        target_instance: &plan.target_instance,
+        requested_title: plan.requested_title.clone(),
+        adapter_title: native_title,
+        worktree_dest,
         native_session_id: Some(new_native_session),
-        forked_from_thread_id: Some(plan.source_thread.id),
-        forked_from_turn_id: plan.source_turn_id,
-        forked_from_turn_ordinal: plan.source_turn_ordinal,
-        side_chat_parent_thread_id: None,
-        import_source_provider_id: None,
-        is_import_history_truncated: false,
-        imported_at: None,
-        context_usage: None,
-        is_context_usage_pending: false,
-        permission_mode: plan.source_thread.permission_mode,
-        model_id: same_instance
-            .then(|| plan.source_thread.model_id.clone())
-            .flatten(),
-        reasoning_effort: same_instance
-            .then(|| plan.source_thread.reasoning_effort.clone())
-            .flatten(),
-        pinned_at: None,
-        archived_at: None,
-        created_at: now_ms,
-        updated_at: now_ms,
-    };
+        source_turn_id: plan.source_turn_id,
+        source_turn_ordinal: plan.source_turn_ordinal,
+        now_ms,
+    });
     let fork_notice = TurnItem::ForkNotice {
         id: format!("fork-notice-{}", Uuid::new_v4()),
         source_thread_id: plan.source_thread.id,
@@ -322,11 +350,7 @@ async fn check_fork_turn_state(
     let state = runtime.inner.state.lock().await;
     state.ensure_thread_mutable(request.source_thread_id)?;
     let work_status = state.thread_work_status(request.source_thread_id);
-    let has_compaction_work = work_status.compaction_active
-        || work_status.compaction_starting
-        || work_status.compaction_queued
-        || work_status.compaction_promoting
-        || work_status.post_compaction_queued;
+    let has_compaction_work = work_status.has_compaction_work();
     let live_work = work_status.has_any_blocking_work();
     // Whole-thread forks require idle state; historical turn forks may run alongside a
     // later standard turn as long as no compaction or pending interaction is active.

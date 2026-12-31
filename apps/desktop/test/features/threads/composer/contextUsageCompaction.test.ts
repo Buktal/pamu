@@ -654,4 +654,39 @@ describe("dynamic /compact slash command gating and parsing", () => {
     expect(composerHtml).toContain('data-testid="context-compaction-reminder"');
     expect(composerHtml).toContain("86%");
   });
+
+  test("round9: executeCompactionCancellation dispatches during compactionStarting using sentinel key", async () => {
+    const { executeCompactionCancellation } = await import(
+      "@/features/threads/submission/useThreadSubmissionHandlers"
+    );
+    const { LRUCache } = await import("lru-cache");
+    const latchesRef = {
+      current: new LRUCache<
+        string,
+        {
+          inFlight: boolean;
+          compactionKey: string | null;
+          startingPhase: boolean;
+        }
+      >({ max: 8 }),
+    };
+    const cancelled: string[] = [];
+    const ok = await executeCompactionCancellation({
+      threadId: "t-comp-start",
+      projectedThreadId: "t-comp-start",
+      compactionKey: "starting",
+      exitSettling: false,
+      isCompactionStopping: false,
+      latchesRef,
+      onCancellingChange: () => {},
+      setThreadSendError: () => {},
+      cancelCompaction: async (id) => {
+        cancelled.push(id);
+      },
+      syncThreadSnapshot: async () => {},
+      fallbackError: "failed",
+    });
+    expect(ok).toBe(true);
+    expect(cancelled).toEqual(["t-comp-start"]);
+  });
 });

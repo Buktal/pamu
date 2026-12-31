@@ -4,7 +4,12 @@
  */
 
 export { BrandBadge } from "./BrandMark";
-export { resolveRightHeaderReserveClass } from "./headerReserve";
+export {
+  type HeaderReservedLeftSlot,
+  type HeaderReservedRightSlot,
+  resolveLeftHeaderReserveClass,
+  resolveRightHeaderReserveClass,
+} from "./headerReserve";
 export { ShellSidebarFooter } from "./ShellSidebarFooter";
 export { ShellSidebarHeader } from "./ShellSidebarHeader";
 export { WindowControls } from "./WindowControls";

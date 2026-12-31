@@ -151,11 +151,11 @@ impl TerminalManager {
             .await
     }
 
-    /// Spawns a workspace-free setup PTY in the user's home directory running a host-resolved command.
-    /// Counts toward the global active PTY cap and reclaims its process tree via `ManagedProcessGuard`.
+    /// Spawns a workspace-free setup PTY in the user's home directory running a host-resolved command
+    /// under a shell verified to match `spec.shell_kind` (bypassing incompatible shell/env overrides).
     pub async fn create_setup_session(
         &self,
-        command: &str,
+        spec: &super::setup::SetupCommandSpec,
         label: Option<String>,
         cols: Option<u16>,
         rows: Option<u16>,
@@ -164,9 +164,11 @@ impl TerminalManager {
         self.ensure_not_shutting_down()?;
         let cols = validate_cols(cols.unwrap_or(TERMINAL_DEFAULT_COLS))?;
         let rows = validate_rows(rows.unwrap_or(TERMINAL_DEFAULT_ROWS))?;
-        let effective_shell = resolve_terminal_shell(configured_shell.as_deref()).effective_shell;
+        let effective_shell =
+            super::setup::resolve_setup_shell(spec.shell_kind, configured_shell.as_deref())?;
         let (canonical_cwd, launch) =
-            super::setup::prepare_setup_session_launch(command, effective_shell.clone()).await?;
+            super::setup::prepare_setup_session_launch(&spec.command, effective_shell.clone())
+                .await?;
         let terminal_id = Uuid::new_v4();
         let workspace_id = Uuid::nil();
         let execution_root_key = super::setup::SETUP_TERMINAL_EXECUTION_ROOT_KEY.to_string();

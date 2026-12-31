@@ -1,7 +1,7 @@
 //! Production `PullRequestProvider` backed by the host GitHub CLI (`gh`) reusing user-native
 //! authentication without storing tokens, writing PR bodies via RAII temp files.
 
-use std::{io::Write, path::Path, sync::Arc};
+use std::{collections::HashSet, io::Write, path::Path, sync::Arc};
 
 use crate::{PullRequestError, RuntimeError, support::now_epoch_millis};
 
@@ -13,7 +13,7 @@ use super::{
     },
     github_feedback::{
         GH_REVIEW_THREADS_GRAPHQL_QUERY, build_check_log_excerpt_result,
-        classify_unavailable_log_reason, parse_gh_review_threads_json, parse_github_actions_target,
+        classify_unavailable_log_reason, parse_github_actions_target,
         split_repository_owner_and_name, unavailable_check_log,
     },
     provider::{
@@ -89,9 +89,12 @@ impl GitHubCliProvider {
         branch: PullRequestBranchRef<'_>,
         state: &str,
     ) -> Result<Vec<PullRequestSnapshot>, RuntimeError> {
-        let repo_arg = format_gh_repo_arg(branch.host, branch.repository_key);
+        let repo_arg = format_gh_repo_arg(branch.host, branch.repository_key)?;
         let head_arg =
             format_gh_head_arg(branch.repository_key, branch.head_branch, branch.head_owner);
+        validate_branch_arg("head", &head_arg)?;
+        let repo_flag = format!("--repo={repo_arg}");
+        let head_flag = format!("--head={head_arg}");
         let output = self
             .runner
             .run(
@@ -99,10 +102,8 @@ impl GitHubCliProvider {
                 &[
                     "pr",
                     "list",
-                    "--repo",
-                    &repo_arg,
-                    "--head",
-                    &head_arg,
+                    &repo_flag,
+                    &head_flag,
                     "--state",
                     state,
                     "--limit",
@@ -209,8 +210,9 @@ impl PullRequestProvider for GitHubCliProvider {
         pr_number: u64,
     ) -> PullRequestProviderFuture<'a, Result<PullRequestSnapshot, RuntimeError>> {
         Box::pin(async move {
-            let repo_arg = format_gh_repo_arg(host, repository_key);
+            let repo_arg = format_gh_repo_arg(host, repository_key)?;
             let number_str = pr_number.to_string();
+            let repo_flag = format!("--repo={repo_arg}");
             let output = self
                 .runner
                 .run(
@@ -219,8 +221,7 @@ impl PullRequestProvider for GitHubCliProvider {
                         "pr",
                         "view",
                         &number_str,
-                        "--repo",
-                        &repo_arg,
+                        &repo_flag,
                         "--json",
                         GH_PR_VIEW_FIELDS,
                     ],
@@ -243,24 +244,26 @@ impl PullRequestProvider for GitHubCliProvider {
         Box::pin(async move {
             let body_file = TempBodyFile::create(&params.body)?;
             let body_path = body_file.path().to_string_lossy().into_owned();
-            let repo_arg = format_gh_repo_arg(&params.host, &params.repository_key);
+            let repo_arg = format_gh_repo_arg(&params.host, &params.repository_key)?;
             let head_arg = format_gh_head_arg(
                 &params.repository_key,
                 &params.head_branch,
                 params.head_owner.as_deref(),
             );
+            validate_branch_arg("base", &params.base_branch)?;
+            validate_branch_arg("head", &head_arg)?;
+            let repo_flag = format!("--repo={repo_arg}");
+            let base_flag = format!("--base={}", params.base_branch);
+            let head_flag = format!("--head={head_arg}");
+            let title_flag = format!("--title={}", params.title);
 
             let mut args: Vec<&str> = vec![
                 "pr",
                 "create",
-                "--repo",
-                &repo_arg,
-                "--base",
-                &params.base_branch,
-                "--head",
-                &head_arg,
-                "--title",
-                &params.title,
+                &repo_flag,
+                &base_flag,
+                &head_flag,
+                &title_flag,
                 "--body-file",
                 &body_path,
             ];
@@ -299,7 +302,7 @@ impl PullRequestProvider for GitHubCliProvider {
         })
     }
 
-    /// Queries unresolved inline review threads via `gh api graphql` through `GhCliRunner`.
+    /// Queries unresolved inline review threads via paginated `gh api graphql` through `GhCliRunner`.
     fn list_review_threads<'a>(
         &'a self,
         host: &'a str,
@@ -308,32 +311,84 @@ impl PullRequestProvider for GitHubCliProvider {
     ) -> PullRequestProviderFuture<'a, Result<PullRequestReviewThreadsResult, RuntimeError>> {
         Box::pin(async move {
             let (owner, name) = split_repository_owner_and_name(repository_key)?;
+            let normalized_host = super::github_feedback::validate_github_host(host)?;
+            let query_arg = format!("query={GH_REVIEW_THREADS_GRAPHQL_QUERY}");
             let owner_arg = format!("owner={owner}");
             let name_arg = format!("name={name}");
             let number_arg = format!("number={pr_number}");
-            let normalized_host = host.trim().to_ascii_lowercase();
-            let mut args: Vec<&str> = vec!["api", "graphql"];
-            if !normalized_host.is_empty() && normalized_host != "github.com" {
-                args.push("--hostname");
-                args.push(&normalized_host);
+
+            let mut collected = Vec::new();
+            let mut seen_thread_ids: HashSet<String> = HashSet::new();
+            let mut total_unresolved_seen: usize = 0;
+            let mut cursor: Option<String> = None;
+            let mut seen_cursors: HashSet<String> = HashSet::new();
+            let mut truncated = false;
+            let gh_host = super::github_feedback::resolve_gh_cli_hostname(&normalized_host)?;
+            for _page in 0..super::github_feedback::MAX_REVIEW_THREAD_PAGES {
+                let mut args: Vec<&str> = vec!["api", "graphql"];
+                if let Some(ref hostname) = gh_host {
+                    args.push("--hostname");
+                    args.push(hostname);
+                }
+                let cursor_arg = cursor.as_deref().map(|c| format!("cursor={c}"));
+                args.extend_from_slice(&[
+                    "-f",
+                    &query_arg,
+                    "-f",
+                    &owner_arg,
+                    "-f",
+                    &name_arg,
+                    "-F",
+                    &number_arg,
+                ]);
+                if let Some(ref c_arg) = cursor_arg {
+                    args.extend_from_slice(&["-f", c_arg]);
+                }
+                let output = self.runner.run(None, &args).await?;
+                if !output.succeeded() {
+                    return Err(RuntimeError::PullRequest(classify_gh_cli_failure(
+                        &output.stderr,
+                    )));
+                }
+                let page =
+                    super::github_feedback::parse_gh_review_threads_page_json(&output.stdout)?;
+                truncated |= page.comments_truncated;
+                let fresh_threads: Vec<_> = page
+                    .threads
+                    .into_iter()
+                    .filter(|thread| seen_thread_ids.insert(thread.id.clone()))
+                    .collect();
+                total_unresolved_seen = total_unresolved_seen.saturating_add(fresh_threads.len());
+                collected.extend(fresh_threads);
+                if collected.len() >= super::types::PR_REVIEW_THREADS_MAX_ITEMS {
+                    truncated |= page.has_next_page
+                        || collected.len() > super::types::PR_REVIEW_THREADS_MAX_ITEMS;
+                    collected.truncate(super::types::PR_REVIEW_THREADS_MAX_ITEMS);
+                    break;
+                }
+                if !page.has_next_page {
+                    break;
+                }
+                let Some(next_cursor) = page.end_cursor.filter(|c| !c.is_empty()) else {
+                    truncated = true;
+                    break;
+                };
+                if !seen_cursors.insert(next_cursor.clone()) {
+                    truncated = true;
+                    break;
+                }
+                cursor = Some(next_cursor);
+                if _page + 1 == super::github_feedback::MAX_REVIEW_THREAD_PAGES {
+                    truncated = true;
+                }
             }
-            args.extend_from_slice(&[
-                "-f",
-                GH_REVIEW_THREADS_GRAPHQL_QUERY,
-                "-F",
-                &owner_arg,
-                "-F",
-                &name_arg,
-                "-F",
-                &number_arg,
-            ]);
-            let output = self.runner.run(None, &args).await?;
-            if !output.succeeded() {
-                return Err(RuntimeError::PullRequest(classify_gh_cli_failure(
-                    &output.stderr,
-                )));
-            }
-            parse_gh_review_threads_json(&output.stdout, now_epoch_millis())
+            let total_unresolved_count = u32::try_from(total_unresolved_seen).unwrap_or(u32::MAX);
+            Ok(PullRequestReviewThreadsResult {
+                threads: collected,
+                total_unresolved_count,
+                truncated,
+                fetched_at: now_epoch_millis(),
+            })
         })
     }
 
@@ -358,7 +413,9 @@ impl PullRequestProvider for GitHubCliProvider {
                     fetched_at,
                 ));
             };
-            let Some(target) = parse_github_actions_target(&request.host, details_url) else {
+            let Some(target) =
+                parse_github_actions_target(&request.host, &request.repository_key, details_url)
+            else {
                 return Ok(unavailable_check_log(
                     None,
                     None,
@@ -389,33 +446,34 @@ impl GitHubCliProvider {
         fetched_at: i64,
     ) -> Result<PullRequestCheckLogResult, RuntimeError> {
         let (owner, name) = split_repository_owner_and_name(repository_key)?;
-        let normalized_host = host.trim().to_ascii_lowercase();
+        let gh_host = super::github_feedback::resolve_gh_cli_hostname(host)?;
         let mut last_stderr = String::new();
 
         if let Some(job_id) = target.job_id {
             let endpoint = format!("repos/{owner}/{name}/actions/jobs/{job_id}/logs");
             let mut args: Vec<&str> = vec!["api"];
-            if !normalized_host.is_empty() && normalized_host != "github.com" {
+            if let Some(ref hostname) = gh_host {
                 args.push("--hostname");
-                args.push(&normalized_host);
+                args.push(hostname);
             }
             args.push(&endpoint);
-            let output = self.runner.run(None, &args).await?;
+            let output = self.runner.run_tail(None, &args).await?;
             if output.succeeded() && !output.stdout.trim().is_empty() {
                 return Ok(build_check_log_excerpt_result(
                     target,
                     &output.stdout,
+                    output.stdout_truncated,
                     fetched_at,
                 ));
             }
             last_stderr = output.stderr;
         }
 
-        let repo_arg = format_gh_repo_arg(host, repository_key);
+        let repo_arg = format_gh_repo_arg(host, &format!("{owner}/{name}"))?;
         let run_id_str = target.run_id.to_string();
         let output = self
             .runner
-            .run(
+            .run_tail(
                 None,
                 &[
                     "run",
@@ -431,6 +489,7 @@ impl GitHubCliProvider {
             return Ok(build_check_log_excerpt_result(
                 target,
                 &output.stdout,
+                output.stdout_truncated,
                 fetched_at,
             ));
         }
@@ -465,14 +524,24 @@ impl GitHubCliProvider {
     }
 }
 
-/// Formats `--repo` as `owner/repo` on `github.com` and `host/owner/repo` on GitHub Enterprise hosts.
-pub(crate) fn format_gh_repo_arg(host: &str, repository_key: &str) -> String {
-    let normalized_host = host.trim().to_ascii_lowercase();
-    let repo = repository_key.trim().trim_matches('/');
-    if normalized_host.is_empty() || normalized_host == "github.com" {
-        repo.to_string()
-    } else {
-        format!("{normalized_host}/{repo}")
+/// Rejects NUL or control characters in branch names before passing to `gh`.
+fn validate_branch_arg(label: &str, value: &str) -> Result<(), RuntimeError> {
+    if value.is_empty() || value.chars().any(char::is_control) {
+        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+            format!("Invalid pull-request {label} branch '{value}'"),
+        )));
+    }
+    Ok(())
+}
+
+/// Validates host and `owner/repo` slug before formatting `--repo` (`owner/repo` or `host/owner/repo`).
+pub(crate) fn format_gh_repo_arg(host: &str, repository_key: &str) -> Result<String, RuntimeError> {
+    let gh_host = super::github_feedback::resolve_gh_cli_hostname(host)?;
+    let (owner, name) = split_repository_owner_and_name(repository_key)?;
+    let repo = format!("{owner}/{name}");
+    match gh_host {
+        None => Ok(repo),
+        Some(hostname) => Ok(format!("{hostname}/{repo}")),
     }
 }
 

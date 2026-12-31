@@ -100,7 +100,7 @@ export function ProviderModelsHeader({
             type="button"
             variant="outline"
             size="icon-lg"
-            disabled={isLoadingCatalog || isRefreshingCatalog}
+            disabled={saving || isLoadingCatalog || isRefreshingCatalog}
             data-testid="provider-models-refresh"
             aria-label={t("provider.modelsRefreshAria")}
             onClick={onRefreshCatalog}

@@ -1,17 +1,18 @@
 /**
  * Shared state types, store options, and initial snapshots for `pullRequestStore`.
  */
-import type {
-  BranchPullRequestStatus,
-  CommandFailureCode,
-  CreatePullRequestResult,
-  PreparePullRequestResult,
-  PullRequestCheck,
-  PullRequestCheckLogResult,
-  PullRequestLinkedThread,
-  PullRequestReviewThreadsResult,
-  PullRequestSnapshot,
-  ThreadPullRequestLink,
+import {
+  type BranchPullRequestStatus,
+  type CommandFailureCode,
+  type CreatePullRequestResult,
+  PR_CACHE_TTL_MS,
+  type PreparePullRequestResult,
+  type PullRequestCheck,
+  type PullRequestCheckLogResult,
+  type PullRequestLinkedThread,
+  type PullRequestReviewThreadsResult,
+  type PullRequestSnapshot,
+  type ThreadPullRequestLink,
 } from "@pamu/contracts";
 
 /** Maximum cached execution-root PR slices kept in memory (LRU eviction). */
@@ -25,6 +26,9 @@ export const MAX_CACHED_PR_REVIEW_THREADS = 32;
 
 /** Maximum cached per-check failure log excerpts kept in memory (LRU eviction). */
 export const MAX_CACHED_PR_CHECK_LOGS = 64;
+
+/** Maximum concurrent PR check-log fetches across manual refreshes, retries, and Auto-fix. */
+export const MAX_CONCURRENT_CHECK_LOG_FETCHES = 3;
 
 export interface PullRequestStoreOptions {
   now?: () => number;
@@ -92,6 +96,7 @@ export interface PullRequestStoreState {
   reviewThreadsOrder: string[];
   checkLogsByKey: Record<string, PullRequestCheckLogSlice>;
   checkLogsOrder: string[];
+  dispatchingByThreadId: Record<string, "autofix" | "single">;
 
   dialogOpen: boolean;
   statusPopoverOpen: boolean;
@@ -150,6 +155,11 @@ export interface PullRequestStoreState {
   submitCreatePullRequest: () => Promise<boolean>;
   pushAndCreatePullRequest: () => Promise<boolean>;
   cancelPushBeforeCreate: () => Promise<void>;
+  tryBeginAgentDispatch: (
+    threadId: string,
+    kind: "autofix" | "single",
+  ) => boolean;
+  endAgentDispatch: (threadId: string) => void;
 }
 
 export const EMPTY_ROOT_SLICE: ExecutionRootPullRequestSlice = {
@@ -226,6 +236,7 @@ export const INITIAL_PR_DATA_STATE = {
   reviewThreadsOrder: [] as string[],
   checkLogsByKey: {} as Record<string, PullRequestCheckLogSlice>,
   checkLogsOrder: [] as string[],
+  dispatchingByThreadId: {} as Record<string, "autofix" | "single">,
   statusPopoverOpen: false,
   ...EMPTY_DIALOG_STATE,
 };
@@ -270,6 +281,17 @@ export function buildLinkedThreadsKey(pr: PullRequestSnapshot): string {
   return `${pr.host}|${pr.repositoryKey}|${pr.number}`;
 }
 
+// Returns linked threads only when `slice.linkedThreadsKey` matches `pr`, preventing stale cross-PR display.
+export function selectLinkedThreadsForPullRequest(
+  slice: ExecutionRootPullRequestSlice,
+  pr: PullRequestSnapshot | null | undefined,
+): PullRequestLinkedThread[] {
+  if (!pr) return [];
+  return slice.linkedThreadsKey === buildLinkedThreadsKey(pr)
+    ? slice.linkedThreads
+    : [];
+}
+
 // Builds a stable identity key for one CI check log cache entry scoped to a pull request.
 export function buildPullRequestCheckLogKey(
   pr: Pick<PullRequestSnapshot, "host" | "repositoryKey" | "number">,
@@ -301,6 +323,44 @@ export function getPullRequestCheckLogSlice(
   );
 }
 
+// Creates per-thread single-flight dispatch lock actions shared across PR surfaces.
+export function createPullRequestDispatchActions(
+  set: (
+    partial: (
+      state: PullRequestStoreState,
+    ) => Partial<PullRequestStoreState> | PullRequestStoreState,
+  ) => void,
+  get: () => PullRequestStoreState,
+) {
+  return {
+    tryBeginAgentDispatch: (
+      threadId: string,
+      kind: "autofix" | "single",
+    ): boolean => {
+      if (get().dispatchingByThreadId[threadId] !== undefined) {
+        return false;
+      }
+      set((state) => ({
+        dispatchingByThreadId: {
+          ...state.dispatchingByThreadId,
+          [threadId]: kind,
+        },
+      }));
+      return true;
+    },
+    endAgentDispatch: (threadId: string): void => {
+      set((state) => {
+        if (state.dispatchingByThreadId[threadId] === undefined) {
+          return state;
+        }
+        const next = { ...state.dispatchingByThreadId };
+        delete next[threadId];
+        return { dispatchingByThreadId: next };
+      });
+    },
+  };
+}
+
 // Builds a fresh `BranchPullRequestStatus` wrapper when a PR is discovered or created locally.
 export function buildStatusFromSnapshot(
   existing: BranchPullRequestStatus | null,
@@ -319,4 +379,32 @@ export function buildStatusFromSnapshot(
     fromCache: false,
     retryAfterMs: null,
   };
+}
+
+// Returns whether an execution-root PR slice is still within its refresh/backoff cooldown window.
+export function isWithinRefreshCooldown(
+  slice: ExecutionRootPullRequestSlice,
+  branchName: string,
+  nowMs: number,
+): boolean {
+  if (slice.branchName !== branchName || slice.lastFetchedAt === null) {
+    return false;
+  }
+  const cooldownMs = Math.max(PR_CACHE_TTL_MS, slice.status?.retryAfterMs ?? 0);
+  return nowMs - slice.lastFetchedAt < cooldownMs;
+}
+
+// Prunes generation-counter and optional paired in-flight entries evicted from a bounded LRU cache map.
+export function pruneGenMap(
+  genMap: Map<string, number>,
+  retained: Readonly<Record<string, unknown>>,
+  activeKey: string | null,
+  inFlightMap?: Map<string, unknown>,
+): void {
+  for (const key of genMap.keys()) {
+    if (key !== activeKey && retained[key] === undefined) {
+      genMap.delete(key);
+      inFlightMap?.delete(key);
+    }
+  }
 }

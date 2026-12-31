@@ -17,6 +17,7 @@ pub struct ProviderConfigRoots {
     pub pi_agent_dir: Option<PathBuf>,
     pub antigravity_profile_dir: Option<PathBuf>,
     pub xdg_config_home: Option<PathBuf>,
+    pub app_data_dir: Option<PathBuf>,
 }
 
 impl ProviderConfigRoots {
@@ -28,14 +29,29 @@ impl ProviderConfigRoots {
                 .map(PathBuf::from)
                 .and_then(|p| validate_local_dir(&p))
         };
+        let resolved_home = home_dir.and_then(validate_local_dir);
+        // Only consult `%APPDATA%` for the real host home dir so tempdir-scoped tests stay isolated.
+        #[cfg(target_os = "windows")]
+        let app_data_dir = {
+            let real_home =
+                pamu_platform::paths::user_home_dir().and_then(|p| validate_local_dir(&p));
+            if resolved_home.is_some() && resolved_home == real_home {
+                env_dir("APPDATA")
+            } else {
+                None
+            }
+        };
+        #[cfg(not(target_os = "windows"))]
+        let app_data_dir = None;
         Self {
-            home_dir: home_dir.and_then(validate_local_dir),
+            home_dir: resolved_home,
             claude_config_dir: env_dir("CLAUDE_CONFIG_DIR"),
             codex_home: env_dir("CODEX_HOME"),
             opencode_config_dir: env_dir("OPENCODE_CONFIG_DIR"),
             pi_agent_dir: env_dir("PI_CODING_AGENT_DIR"),
             antigravity_profile_dir: None,
             xdg_config_home: env_dir("XDG_CONFIG_HOME"),
+            app_data_dir,
         }
     }
 
@@ -147,9 +163,14 @@ impl ProviderConfigRoots {
         }
         #[cfg(target_os = "windows")]
         {
-            self.home_dir
-                .as_ref()
-                .map(|h| h.join("AppData").join("Roaming").join("Code").join("User"))
+            self.app_data_dir
+                .clone()
+                .or_else(|| {
+                    self.home_dir
+                        .as_ref()
+                        .map(|h| h.join("AppData").join("Roaming"))
+                })
+                .map(|base| base.join("Code").join("User"))
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {

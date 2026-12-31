@@ -58,10 +58,8 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreOtherActiveTitle: "当前目录另有 {{count}} 个进行中的任务",
       restoreOtherActiveDescription:
         "恢复不会中断其他任务；若对方正在编辑相同文件，磁盘改动可能会相互覆盖。",
-      diffDialogTitle: "变更审查",
-      diffDialogDescription:
-        "对比本次修改前（before）与修改后（after）的快照差异。",
       diffDialogAriaLabel: "文件 {{path}} 的检查点差异",
+      diffStyleAriaLabel: "差异显示模式",
       diffStyleUnified: "统一",
       diffStyleSplit: "分栏",
       diffWrapLines: "自动换行",
@@ -69,11 +67,10 @@ export const checkpointsLocale = defineLocaleBundle({
       diffLoading: "正在加载文件差异…",
       diffErrorTitle: "无法加载检查点差异",
       diffRetry: "重试",
-      diffClose: "关闭",
       diffBinaryTitle: "二进制文件变更",
       diffBinaryDescription:
         "检测到二进制文件「{{name}}」变更，不支持文本差异对比。",
-      diffTruncatedTitle: "差异内容超出 8 MB 预览上限，已截断显示",
+      diffTruncatedTitle: "差异内容超出 8 MiB 预览上限，已截断显示",
       diffTruncatedDescription:
         "完整差异大小 {{size}}（上限 {{limit}}），以下展示安全截断后的纯文本内容。",
       diffEmptyTitle: "无文本差异内容",
@@ -206,10 +203,8 @@ export const checkpointsLocale = defineLocaleBundle({
         "{{count}} other task(s) are active in this folder",
       restoreOtherActiveDescription:
         "Restoring will not stop them; if they are editing the same files, changes on disk may overlap.",
-      diffDialogTitle: "Checkpoint diff",
-      diffDialogDescription:
-        "Comparing this reply's before and after workspace checkpoint snapshots.",
       diffDialogAriaLabel: "Checkpoint diff for {{path}}",
+      diffStyleAriaLabel: "Diff layout",
       diffStyleUnified: "Unified",
       diffStyleSplit: "Split",
       diffWrapLines: "Wrap lines",
@@ -217,12 +212,11 @@ export const checkpointsLocale = defineLocaleBundle({
       diffLoading: "Loading checkpoint diff…",
       diffErrorTitle: "Unable to load checkpoint diff",
       diffRetry: "Retry",
-      diffClose: "Close",
       diffBinaryTitle: "Binary file change",
       diffBinaryDescription:
         '"{{name}}" is a binary file; textual diff review is unavailable.',
       diffTruncatedTitle:
-        "Diff exceeds the 8 MB preview limit and was truncated",
+        "Diff exceeds the 8 MiB preview limit and was truncated",
       diffTruncatedDescription:
         "Full diff size is {{size}} (limit {{limit}}). Showing the truncated plain-text output below.",
       diffEmptyTitle: "No textual diff",

@@ -266,14 +266,18 @@ impl AgentRuntime {
             self.run_workspace_removed_hooks(surviving_workspace_id)
                 .await;
         }
+        let old_path_str = old_path.to_string_lossy().into_owned();
+        let old_key =
+            tokio::task::spawn_blocking(move || identity_key_for_stored_path(&old_path_str).1)
+                .await
+                .unwrap_or_else(|_| identity_key_for_stored_path(&old_path.to_string_lossy()).1);
         self.inner
             .catalog_cache
             .lock()
             .expect("lock poisoned")
-            .invalidate_workspace(old_path);
+            .invalidate_workspace(&old_key);
         self.inner.extensions.invalidate_discovery_cache();
 
-        let (_, old_key, _) = identity_key_for_stored_path(&old_path.to_string_lossy());
         let stale_connections = {
             let mut state = self.inner.state.lock().await;
             if surviving_workspace_id != source_workspace_id {
@@ -456,11 +460,18 @@ impl AgentRuntime {
         };
         let _ = persist.finish(&self.inner).await;
 
+        let removed_path_str = removed.workspace_path.to_string_lossy().into_owned();
+        let removed_key =
+            tokio::task::spawn_blocking(move || identity_key_for_stored_path(&removed_path_str).1)
+                .await
+                .unwrap_or_else(|_| {
+                    identity_key_for_stored_path(&removed.workspace_path.to_string_lossy()).1
+                });
         self.inner
             .catalog_cache
             .lock()
             .expect("lock poisoned")
-            .invalidate_workspace(&removed.workspace_path);
+            .invalidate_workspace(&removed_key);
         self.inner.extensions.invalidate_discovery_cache();
 
         if let Some(hook) = self.checkpoint_lifecycle_hook() {

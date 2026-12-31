@@ -48,6 +48,7 @@ import {
   openNativeSessionImportDialog,
   useSessionImportDialogStore,
 } from "@/features/providers/session-import";
+import { ImportListSelectionBar } from "@/features/providers/session-import/NativeSessionImportSections";
 import { Sidebar } from "@/features/shell/sidebar/Sidebar";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import i18n from "@/i18n";
@@ -820,6 +821,8 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(htmlZh).toContain(
       'data-testid="native-session-lock-warning-claude-locked-88888888"',
     );
+    expect(htmlZh).toContain('role="note"');
+    expect(htmlZh).not.toContain('role="alert"');
     expect(htmlZh).toContain("PID 7742");
     expect(htmlZh).toContain("克隆副本导入");
     expect(htmlZh).toContain("已达到单次扫描上限或扫描超时");
@@ -933,9 +936,167 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(html).toContain("已还原 200 条只读回复");
     expect(html).toContain('data-testid="import-outcome-open-sess-ok-1"');
     expect(html).toContain('data-testid="import-outcome-open-sess-dup-2"');
+    expect(html).toContain("lucide-link-2");
     expect(html).toContain("跳转到已有对话");
     expect(html).toContain(
       "该外部对话正在被其他命令行工具占用，请先关闭后再导入。",
     );
+  });
+
+  test("preserves hidden selected candidates across filter changes and surfaces hidden count", async () => {
+    const sessA = makeCandidate({
+      nativeSessionId: "sess-a",
+      title: "Alpha task",
+    });
+    const sessB = makeCandidate({
+      nativeSessionId: "sess-b",
+      title: "Beta task",
+    });
+    const sessC = makeCandidate({
+      nativeSessionId: "sess-c",
+      title: "Beta follow-up",
+    });
+
+    installTestTransports({
+      agent: {
+        listNativeSessions: async () => ({
+          instanceId: "claude",
+          sessions: [sessA, sessB, sessC],
+          nextCursor: null,
+          truncated: false,
+        }),
+        importNativeSessions: async () => ({
+          outcomes: [],
+          importedCount: 0,
+          skippedCount: 0,
+          failedCount: 0,
+        }),
+      },
+    });
+
+    const store = createSessionImportDialogStore();
+    store.getState().openDialog({
+      workspaceId: "ws-1",
+      workspacePath: "/repos/pamu",
+    });
+    await store.getState().selectInstance("claude");
+    store.getState().toggleSelectCandidate("sess-a");
+    store.getState().selectAllCandidates(["sess-b", "sess-c"]);
+    expect(store.getState().selectedIds).toEqual([
+      "sess-a",
+      "sess-b",
+      "sess-c",
+    ]);
+
+    store.getState().deselectCandidates(["sess-b", "sess-c"]);
+    expect(store.getState().selectedIds).toEqual(["sess-a"]);
+
+    const claude = makeInstanceState({
+      id: "claude",
+      providerKind: "claude",
+      displayName: "Claude Code",
+    });
+    const html = renderMarkup(
+      createElement(NativeSessionImportDialogBody, {
+        eligibleInstances: [claude],
+        selectedInstanceId: "claude",
+        scopedWorkspaceName: "pamu",
+        hasWorkspaceScope: true,
+        scope: "current",
+        timeRange: "all",
+        keyword: "Beta",
+        sessions: [sessA, sessB, sessC],
+        nextCursor: null,
+        truncated: false,
+        loading: false,
+        loadingMore: false,
+        loadError: null,
+        selectedIds: ["sess-a"],
+        importing: false,
+        importingCount: 0,
+        importingCopySessionId: null,
+        importError: null,
+        report: null,
+        locale: "zh-CN",
+        nowMs: NOW_MS,
+        onSelectInstance: () => {},
+        onChangeScope: () => {},
+        onChangeTimeRange: () => {},
+        onChangeKeyword: () => {},
+        onReload: () => {},
+        onLoadMore: () => {},
+        onToggleSelect: () => {},
+        onSelectAllVisible: () => {},
+        onClearSelection: () => {},
+        onImportSelected: () => {},
+        onImportAsCopy: () => {},
+        onJumpToThread: () => {},
+        onBackToList: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain("已选 1 项（1 项被当前筛选隐藏）");
+    expect(html).toContain("导入已选对话（1）");
+
+    await i18n.changeLanguage("en-US");
+    const barHtml = renderMarkup(
+      createElement(ImportListSelectionBar, {
+        visibleCount: 2,
+        visibleSelectableIds: ["sess-b", "sess-c"],
+        visibleSelectedCount: 2,
+        hiddenSelectedCount: 1,
+        loading: false,
+        loadError: null,
+        importing: false,
+        onSelectAllVisible: () => {},
+        onDeselectVisible: () => {},
+        onClearSelection: () => {},
+      }),
+    );
+    expect(barHtml).toContain("Deselect visible");
+    expect(barHtml).toContain('<label for="');
+  });
+
+  test("round12: failed loadMore preserves sessions and selectedIds and sets loadMoreError", async () => {
+    let listCalls = 0;
+    const sessA = makeCandidate({ nativeSessionId: "sess-a", title: "Page 1" });
+    installTestTransports({
+      agent: {
+        listNativeSessions: async () => {
+          listCalls += 1;
+          if (listCalls === 1) {
+            return {
+              instanceId: "claude",
+              sessions: [sessA],
+              nextCursor: "cursor-2",
+              truncated: false,
+            };
+          }
+          throw new Error("append timeout");
+        },
+        importNativeSessions: async () => ({
+          outcomes: [],
+          importedCount: 0,
+          skippedCount: 0,
+          failedCount: 0,
+        }),
+      },
+    });
+
+    const store = createSessionImportDialogStore();
+    store.getState().openDialog({
+      workspaceId: "ws-1",
+      workspacePath: "/repos/pamu",
+    });
+    await store.getState().selectInstance("claude");
+    store.getState().toggleSelectCandidate("sess-a");
+    await store.getState().loadMore();
+
+    expect(store.getState().sessions.map((s) => s.nativeSessionId)).toEqual([
+      "sess-a",
+    ]);
+    expect(store.getState().selectedIds).toEqual(["sess-a"]);
+    expect(store.getState().loadError).toBeNull();
+    expect(store.getState().loadMoreError).toContain("append timeout");
   });
 });

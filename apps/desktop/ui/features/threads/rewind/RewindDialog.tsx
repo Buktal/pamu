@@ -13,20 +13,23 @@ import type {
   CheckpointRestoreScope,
   ForkThreadTarget,
 } from "@pamu/contracts";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import {
   RestoreDialogAlerts,
   RestoreDialogPreviewContent,
 } from "@/features/threads/checkpoints/CheckpointRestoreDialog";
 import { RestorePreviewFileRow } from "@/features/threads/checkpoints/CheckpointRestoreFileList";
+import { useCheckpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import {
   hasLaterRestorableCheckpoint,
   type ParsedCheckpointError,
@@ -37,7 +40,11 @@ import {
   RewindModeSelector,
 } from "./RewindDialogSections";
 import { rewindDialogStore, useRewindDialogStore } from "./rewindDialogStore";
-import type { RewindAvailability, RewindMode } from "./rewindModel";
+import {
+  evaluateRewindAvailability,
+  type RewindAvailability,
+  type RewindMode,
+} from "./rewindModel";
 
 export interface RewindDialogBodyProps {
   mode: RewindMode;
@@ -81,7 +88,6 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
   const showFilesOnlyScopeToggle =
     props.mode === "files_only" &&
     (props.cumulativeAvailable ||
-      props.scope === "cumulative" ||
       (props.preview?.includedTurnIds.length ?? 0) > 1);
   const renderRow = (file: CheckpointRestorePreviewFile) => (
     <RestorePreviewFileRow
@@ -105,18 +111,16 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
   return (
     <div
       data-testid="rewind-dialog-body"
-      className="flex max-h-[85vh] min-h-0 flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <DialogHeader className="shrink-0 gap-1 border-b border-border-subtle px-5 py-4 pr-12">
-        <AppDialogTitle className="text-lg font-semibold">
-          {t("thread.rewindDialogTitle")}
-        </AppDialogTitle>
+      <AppDialogHeader flush className="shrink-0 gap-1">
+        <AppDialogTitle>{t("thread.rewindDialogTitle")}</AppDialogTitle>
         <AppDialogDescription>
           {t("thread.rewindDialogDescription")}
         </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 py-4 [scrollbar-gutter:auto]">
         <RewindModeSelector
           mode={props.mode}
           availability={props.availability}
@@ -129,6 +133,10 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
           target={props.target}
           isGitRepo={props.availability.isGitRepo}
           isFirstTurn={props.availability.isFirstTurn}
+          currentRootBlockedByRestore={
+            props.mode === "conversation_and_files" &&
+            props.availability.filesUnavailableReason === "restore_in_progress"
+          }
           submitting={props.submitting}
           onTargetChange={props.onTargetChange}
         />
@@ -164,6 +172,11 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
           toctouRefreshed={props.toctouRefreshed}
           preview={involvesFiles ? props.preview : null}
           submitError={props.submitError}
+          ignoreRestoreInProgress={
+            props.mode === "conversation_and_files" &&
+            props.target === "new_worktree" &&
+            props.availability.filesUnavailableReason === "restore_in_progress"
+          }
         />
 
         {involvesFiles && (
@@ -178,13 +191,16 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
             renderRow={renderRow}
           />
         )}
-      </div>
+      </AppDialogBody>
 
       <RewindDialogFooter
         mode={props.mode}
+        target={props.target}
+        scope={props.scope}
         availability={props.availability}
         preview={props.preview}
         previewLoading={props.previewLoading}
+        previewError={props.previewError}
         selectedPaths={props.selectedPaths}
         confirmOverwriteConflicts={props.confirmOverwriteConflicts}
         submitting={props.submitting}
@@ -201,8 +217,21 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
 // Host-mounted dialog bound to `rewindDialogStore`.
 export function RewindDialog() {
   const state = useRewindDialogStore((store) => store);
+  const globalRestoreInProgress = useCheckpointRestoreDialogStore(
+    (store) => store.restoreInProgress,
+  );
   const request = state.request;
-  const availability = state.availability;
+  const restoreBlocksRequestRoot = globalRestoreInProgress && !state.submitting;
+  const availability = useMemo(
+    () =>
+      request
+        ? evaluateRewindAvailability({
+            ...request,
+            restoreInProgress: restoreBlocksRequestRoot,
+          })
+        : state.availability,
+    [request, restoreBlocksRequestRoot, state.availability],
+  );
   const cpTurnId = availability?.restorableCheckpoint?.turnId ?? null;
   const shouldLoadPreview =
     state.open &&
@@ -211,11 +240,24 @@ export function RewindDialog() {
     state.preview === null &&
     !state.previewLoading &&
     state.previewError === null;
+  const shouldForceNewWorktree = Boolean(
+    state.open &&
+      !state.submitting &&
+      availability?.isGitRepo &&
+      availability.filesUnavailableReason === "restore_in_progress" &&
+      state.mode === "conversation_and_files" &&
+      state.target === "current_root",
+  );
 
   useEffect(() => {
     if (!shouldLoadPreview) return;
     void rewindDialogStore.getState().loadPreview();
   }, [shouldLoadPreview]);
+
+  useEffect(() => {
+    if (!shouldForceNewWorktree) return;
+    rewindDialogStore.getState().setTarget("new_worktree");
+  }, [shouldForceNewWorktree]);
 
   if (!state.open || !request || !availability) {
     return null;
@@ -244,7 +286,7 @@ export function RewindDialog() {
       >
         <RewindDialogBody
           mode={state.mode}
-          target={state.target}
+          target={shouldForceNewWorktree ? "new_worktree" : state.target}
           scope={state.scope}
           availability={availability}
           cumulativeAvailable={cumulativeAvailable}

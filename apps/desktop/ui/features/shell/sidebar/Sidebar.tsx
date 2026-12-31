@@ -3,6 +3,23 @@
  * Pairs a clean brand header, flat primary actions, expandable search, workspace/thread tree, delete modal, and compact footer.
  */
 
+import {
+  closestCenter,
+  DndContext,
+  type DragEndEvent,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import type {
   DeleteThreadOptions,
   ForkThreadTarget,
@@ -19,7 +36,6 @@ import {
   Suspense,
   useCallback,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -79,8 +95,19 @@ import {
   SidebarLoadingSkeleton,
   SidebarQueryErrorAlert,
 } from "./SidebarQueryStates";
-import { useWorkspaceDragReorder } from "./useWorkspaceDragReorder";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
+
+// Module-level sensor configs keep DndContext sensor options referentially stable across renders.
+const WORKSPACE_MOUSE_SENSOR_OPTIONS = {
+  activationConstraint: { distance: 6 },
+};
+const WORKSPACE_TOUCH_SENSOR_OPTIONS = {
+  activationConstraint: { delay: 250, tolerance: 5 },
+};
+const WORKSPACE_KEYBOARD_SENSOR_OPTIONS = {
+  coordinateGetter: sortableKeyboardCoordinates,
+};
+const WORKSPACE_DRAG_MODIFIERS = [restrictToVerticalAxis];
 
 const ThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
@@ -250,82 +277,96 @@ function SidebarWorkspaceList({
   onExportThread: (thread: Thread, format: ThreadExportFormat) => void;
   onRequestDeleteThread: (thread: Thread) => void;
 }) {
-  const listRef = useRef<HTMLDivElement | null>(null);
   const workspaceIds = useMemo(
     () => groups.map(({ workspace }) => workspace.id),
     [groups],
   );
-  const { draggingWorkspaceId, dropIndicator } = useWorkspaceDragReorder({
-    containerRef: listRef,
-    workspaceIds,
-    onReorder: onReorderWorkspaces,
-  });
+  const sensors = useSensors(
+    useSensor(MouseSensor, WORKSPACE_MOUSE_SENSOR_OPTIONS),
+    useSensor(TouchSensor, WORKSPACE_TOUCH_SENSOR_OPTIONS),
+    useSensor(KeyboardSensor, WORKSPACE_KEYBOARD_SENSOR_OPTIONS),
+  );
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const oldIndex = workspaceIds.indexOf(String(active.id));
+    const newIndex = workspaceIds.indexOf(String(over.id));
+    if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+    onReorderWorkspaces(arrayMove([...workspaceIds], oldIndex, newIndex));
+  };
 
   return (
-    <div ref={listRef} className="flex flex-col gap-3 pb-2">
-      {groups.map(({ workspace, threads: ownedThreads }, index) => (
-        <WorkspaceSidebarGroup
-          key={workspace.id}
-          workspace={workspace}
-          threads={ownedThreads}
-          activeThreadId={activeThreadId}
-          isSelectedWorkspace={
-            activeWorkspaceId === workspace.id && activeThreadId === null
-          }
-          isCollapsed={Boolean(collapsedIds[workspace.id])}
-          locale={locale}
-          nowMs={nowMs}
-          platform={platform}
-          logFilePath={logFilePath}
-          hostActionsAvailable={hostActionsAvailable}
-          canMoveUp={index > 0}
-          canMoveDown={index < groups.length - 1}
-          onMoveUp={() => {
-            const nextIds = moveWorkspaceByOffset(
-              workspaceIds,
-              workspace.id,
-              -1,
-            );
-            if (nextIds) onReorderWorkspaces(nextIds);
-          }}
-          onMoveDown={() => {
-            const nextIds = moveWorkspaceByOffset(
-              workspaceIds,
-              workspace.id,
-              1,
-            );
-            if (nextIds) onReorderWorkspaces(nextIds);
-          }}
-          isDragging={draggingWorkspaceId === workspace.id}
-          dropPosition={
-            dropIndicator?.targetId === workspace.id
-              ? dropIndicator.position
-              : null
-          }
-          onToggleCollapse={() => onToggleCollapse(workspace.id)}
-          onSelectThread={(thread) => onSelectThread(thread.id, workspace.id)}
-          onQuickNewThread={() => onQuickNewThread(workspace)}
-          onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
-          onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
-          onRequestRemove={() => onRequestRemoveWorkspace(workspace)}
-          onRenameThread={onRenameThread}
-          onForkThread={onForkThread}
-          resolveForkAvailability={(thread) =>
-            evaluateSidebarThreadForkAvailability({
-              thread,
-              workspace,
-              availableInstanceIds,
-            })
-          }
-          forkingThreadId={forkingThreadId}
-          exportingThreadId={exportingThreadId}
-          onTogglePinThread={onTogglePinThread}
-          onArchiveThread={onArchiveThread}
-          onExportThread={onExportThread}
-          onRequestDeleteThread={onRequestDeleteThread}
-        />
-      ))}
-    </div>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={WORKSPACE_DRAG_MODIFIERS}
+      onDragEnd={handleDragEnd}
+    >
+      <SortableContext
+        items={workspaceIds}
+        strategy={verticalListSortingStrategy}
+      >
+        <div className="flex flex-col gap-3 pb-2">
+          {groups.map(({ workspace, threads: ownedThreads }, index) => (
+            <WorkspaceSidebarGroup
+              key={workspace.id}
+              workspace={workspace}
+              threads={ownedThreads}
+              activeThreadId={activeThreadId}
+              isSelectedWorkspace={
+                activeWorkspaceId === workspace.id && activeThreadId === null
+              }
+              isCollapsed={Boolean(collapsedIds[workspace.id])}
+              locale={locale}
+              nowMs={nowMs}
+              platform={platform}
+              logFilePath={logFilePath}
+              hostActionsAvailable={hostActionsAvailable}
+              canMoveUp={index > 0}
+              canMoveDown={index < groups.length - 1}
+              onMoveUp={() => {
+                const nextIds = moveWorkspaceByOffset(
+                  workspaceIds,
+                  workspace.id,
+                  -1,
+                );
+                if (nextIds) onReorderWorkspaces(nextIds);
+              }}
+              onMoveDown={() => {
+                const nextIds = moveWorkspaceByOffset(
+                  workspaceIds,
+                  workspace.id,
+                  1,
+                );
+                if (nextIds) onReorderWorkspaces(nextIds);
+              }}
+              onToggleCollapse={() => onToggleCollapse(workspace.id)}
+              onSelectThread={(thread) =>
+                onSelectThread(thread.id, workspace.id)
+              }
+              onQuickNewThread={() => onQuickNewThread(workspace)}
+              onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
+              onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
+              onRequestRemove={() => onRequestRemoveWorkspace(workspace)}
+              onRenameThread={onRenameThread}
+              onForkThread={onForkThread}
+              resolveForkAvailability={(thread) =>
+                evaluateSidebarThreadForkAvailability({
+                  thread,
+                  workspace,
+                  availableInstanceIds,
+                })
+              }
+              forkingThreadId={forkingThreadId}
+              exportingThreadId={exportingThreadId}
+              onTogglePinThread={onTogglePinThread}
+              onArchiveThread={onArchiveThread}
+              onExportThread={onExportThread}
+              onRequestDeleteThread={onRequestDeleteThread}
+            />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
   );
 }
 

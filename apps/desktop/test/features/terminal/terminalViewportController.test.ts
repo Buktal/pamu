@@ -777,4 +777,64 @@ describe("TerminalViewportController", () => {
     await flushAsyncWork();
     controller.dispose();
   });
+
+  test("round9: ignores out-of-order stateChanged and stale resizeTerminal reverting exited session to running", async () => {
+    const timers = createManualTimers();
+    const fakeTerm = createFakeXterm();
+    const sessionChanges: string[] = [];
+    const pendingResize = createDeferred<TerminalSessionInfo>();
+    let emitEvent!: (
+      event:
+        | { type: "snapshot"; snapshot: TerminalSnapshot }
+        | { type: "stateChanged"; seq: number; session: TerminalSessionInfo },
+    ) => void;
+
+    installTestTransports({
+      agent: {
+        async attachTerminal(terminalId, onEvent) {
+          emitEvent = onEvent;
+          const snapshot: TerminalSnapshot = {
+            session: makeSession({ terminalId, status: "running" }),
+            seq: 5,
+            scrollback: "",
+            truncated: false,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: `sub-${terminalId}`,
+            snapshot,
+            async detach() {},
+          };
+        },
+        resizeTerminal: () => pendingResize.promise,
+      },
+    });
+
+    const controller = new TerminalViewportController({
+      term: fakeTerm.term,
+      timers: timers.driver,
+      onSessionChange: (session) => sessionChanges.push(session.status),
+    });
+
+    await controller.attach("term-r9");
+    controller.flushResize({ cols: 100, rows: 32 });
+    emitEvent({
+      type: "stateChanged",
+      seq: 6,
+      session: makeSession({ terminalId: "term-r9", status: "exited" }),
+    });
+    // Out-of-order seq <= 6 must be dropped.
+    emitEvent({
+      type: "stateChanged",
+      seq: 5,
+      session: makeSession({ terminalId: "term-r9", status: "running" }),
+    });
+    // Late resize response reporting running must not revert exited session.
+    pendingResize.resolve(
+      makeSession({ terminalId: "term-r9", status: "running" }),
+    );
+    await flushAsyncWork();
+    expect(sessionChanges).toEqual(["running", "exited"]);
+    controller.dispose();
+  });
 });

@@ -4,6 +4,10 @@
 
 export { SecretField } from "./SecretField";
 export {
+  type SecretKeyValueRow,
+  SecretKeyValueRowsEditor,
+} from "./SecretKeyValueRowsEditor";
+export {
   beginReplaceSecret,
   cancelSecretEdit,
   compileSecretFieldPatch,

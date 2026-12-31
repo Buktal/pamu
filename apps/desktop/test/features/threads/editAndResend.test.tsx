@@ -515,4 +515,66 @@ describe("Edit & resend draft safety, references, and attachments", () => {
     await third;
     expect(editor.validationCalls).toHaveLength(0);
   });
+
+  test("round8: aborts composer overwrite when thread becomes inactive during followup cancel await", async () => {
+    let markStarted!: () => void;
+    const editingStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let resolveEditing!: (value: {
+      seq: number;
+      items: [];
+      pauseReason: null;
+      pendingImmediateItemId: null;
+    }) => void;
+    installTestTransports({
+      agent: {
+        setThreadFollowupEditing: () => {
+          markStarted();
+          return new Promise((resolve) => {
+            resolveEditing = resolve;
+          });
+        },
+      },
+    });
+    useDraftStore.getState().setThreadDraft(THREAD_ID, "Keep my draft");
+    useFollowupQueueStore.getState().startEditing(THREAD_ID, {
+      id: "fq-r8",
+      prompt: "Queued item",
+      richPromptJson: null,
+      references: [],
+      skills: [],
+      attachments: [],
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const editor = createMockEditorHandle({ text: "Queued item" });
+    let active = true;
+    const pending = applyEditAndResendToComposer({
+      threadId: THREAD_ID,
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      source: {
+        prompt: "Stale historical prompt",
+        references: [],
+        attachments: [],
+      },
+      editorHandle: editor.handle,
+      attachmentsNoticeMessage: "Notice",
+      isStillActive: () => active,
+    });
+    await editingStarted;
+    active = false;
+    resolveEditing({
+      seq: 0,
+      items: [],
+      pauseReason: null,
+      pendingImmediateItemId: null,
+    });
+    await pending;
+    expect(useDraftStore.getState().threadDrafts[THREAD_ID]).toBe(
+      "Keep my draft",
+    );
+    expect(editor.handle.getSnapshot().text).toBe("Keep my draft");
+  });
 });

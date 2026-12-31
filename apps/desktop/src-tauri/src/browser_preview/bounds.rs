@@ -85,6 +85,24 @@ pub(super) fn compute_physical_bounds(
     })
 }
 
+/// Computes minimal native ops, gating `force_reapply` on visible targets so a rapid
+/// hide-restore-hide sequence never skips `webview.hide()` without mutating recorded native state.
+pub(super) fn plan_effective_bounds_ops(
+    bounds: &BrowserViewportBounds,
+    scale: f64,
+    window_hidden: bool,
+    applied_state: AppliedWebviewState,
+    force_reapply: bool,
+) -> WebviewBoundsOps {
+    let desired = effective_physical_bounds(bounds, scale, window_hidden);
+    let effective_applied = if force_reapply && desired.is_some() {
+        AppliedWebviewState::default()
+    } else {
+        applied_state
+    };
+    plan_webview_bounds_ops(effective_applied, desired)
+}
+
 /// Computes the minimal hide, set_bounds, and show operations required without redundant native calls.
 pub(super) fn plan_webview_bounds_ops(
     applied: AppliedWebviewState,
