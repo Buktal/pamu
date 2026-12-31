@@ -17,10 +17,10 @@ import {
   RefreshCw,
   Terminal,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
-import { openExternalUrl } from "@/agent/shell";
+import { isDesktopHost, openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   AppDialogBody,
@@ -37,6 +37,10 @@ import {
   getCliGuidanceChannelKey,
   getCliGuidanceTemplateKey,
 } from "@/features/providers/cliGuidanceFormat";
+import {
+  buildBuiltinSetupTerminalRequest,
+  launchSetupTerminal,
+} from "@/features/providers/status/providerSetupTerminal";
 import { extractErrorMessage } from "@/i18n";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { classifyExternalUrl } from "@/lib/externalUrl";
@@ -90,6 +94,94 @@ function resolveCommandDialogTitle(
   });
 }
 
+// Shared footer rendering official docs, refresh, and run-in-terminal actions once.
+function MarketplaceCommandFooter({
+  docsUrl,
+  command,
+  canRunInTerminal,
+  refreshing,
+  className,
+  onOpenExternalUrl,
+  onRefresh,
+  onRunInTerminal,
+}: {
+  docsUrl: string | null;
+  command: string | null;
+  canRunInTerminal: boolean;
+  refreshing: boolean;
+  className?: string;
+  onOpenExternalUrl: (url: string) => Promise<void>;
+  onRefresh: () => void;
+  onRunInTerminal: (command: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <AppDialogFooter className={className}>
+      <div className="flex flex-wrap items-center gap-2">
+        {docsUrl && (
+          <Button
+            type="button"
+            variant="outline"
+            size="default"
+            data-testid="marketplace-command-open-docs"
+            onClick={() => {
+              void onOpenExternalUrl(docsUrl).catch((error) => {
+                appToast.errorFromUnknown(
+                  error,
+                  "errors.openExternalUrlFailed",
+                );
+              });
+            }}
+          >
+            <ExternalLink data-icon="inline-start" />
+            {t("marketplace.detailActionDialogOpenWebsite")}
+          </Button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="default"
+          disabled={refreshing}
+          data-testid="marketplace-command-refresh"
+          onClick={onRefresh}
+        >
+          {refreshing ? (
+            <AppSpinner data-icon="inline-start" />
+          ) : (
+            <RefreshCw data-icon="inline-start" />
+          )}
+          {t("marketplace.detailRefreshAction")}
+        </Button>
+        {command && (
+          <Button
+            type="button"
+            variant={canRunInTerminal ? "default" : "outline"}
+            size="default"
+            disabled={!canRunInTerminal}
+            title={
+              !canRunInTerminal
+                ? t("provider.noWorkspaceForTerminal")
+                : undefined
+            }
+            data-testid="marketplace-command-run-terminal"
+            onClick={() => {
+              if (canRunInTerminal) {
+                onRunInTerminal(command);
+              }
+            }}
+          >
+            <Terminal data-icon="inline-start" />
+            {t("provider.runInTerminal")}
+          </Button>
+        )}
+      </div>
+    </AppDialogFooter>
+  );
+}
+
 // Pure inner body for rendering and testing official-channel command guidance without portal overhead.
 export function MarketplaceCommandDialogBody({
   entry,
@@ -98,6 +190,7 @@ export function MarketplaceCommandDialogBody({
   guidance,
   error,
   terminalRoot,
+  canRunInTerminal,
   launchedInTerminal,
   refreshing = false,
   refreshedNotice = false,
@@ -112,6 +205,7 @@ export function MarketplaceCommandDialogBody({
   guidance: CliCommandGuidance | null;
   error: string | null;
   terminalRoot: TerminalExecutionRootRef | null;
+  canRunInTerminal?: boolean;
   launchedInTerminal: boolean;
   refreshing?: boolean;
   refreshedNotice?: boolean;
@@ -122,6 +216,7 @@ export function MarketplaceCommandDialogBody({
 }) {
   const { t } = useTranslation();
   const [copied, copyCommand] = useCopyFeedback();
+  const terminalAvailable = canRunInTerminal ?? Boolean(terminalRoot);
 
   const docsUrl = resolveSafeHttpsUrl(
     guidance?.docsUrl ?? entry.website ?? entry.repository,
@@ -171,7 +266,7 @@ export function MarketplaceCommandDialogBody({
                 </span>
                 <Button
                   type="button"
-                  variant={terminalRoot ? "ghost" : "default"}
+                  variant={terminalAvailable ? "ghost" : "default"}
                   size="sm"
                   data-testid="marketplace-command-copy"
                   onClick={() => {
@@ -205,7 +300,7 @@ export function MarketplaceCommandDialogBody({
               : t(getCliGuidanceTemplateKey(guidance.templateKind))}
           </p>
 
-          {guidance.command && !terminalRoot && (
+          {guidance.command && !terminalAvailable && (
             <p
               data-testid="marketplace-command-no-workspace"
               className="text-xs text-muted-foreground"
@@ -219,76 +314,23 @@ export function MarketplaceCommandDialogBody({
               tone="info"
               density="compact"
               data-testid="marketplace-command-refreshed-notice"
-              description={t("marketplace.detailRefreshAction")}
+              description={t("marketplace.detailRefreshedNotice")}
             />
           )}
         </div>
       )}
 
       {!omitHeader && (
-        <AppDialogFooter className="sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            {docsUrl && (
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                data-testid="marketplace-command-open-docs"
-                onClick={() => {
-                  void onOpenExternalUrl(docsUrl).catch((error) => {
-                    appToast.errorFromUnknown(
-                      error,
-                      "errors.openExternalUrlFailed",
-                    );
-                  });
-                }}
-              >
-                <ExternalLink data-icon="inline-start" />
-                {t("marketplace.detailActionDialogOpenWebsite")}
-              </Button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              disabled={refreshing}
-              data-testid="marketplace-command-refresh"
-              onClick={onRefresh}
-            >
-              {refreshing ? (
-                <AppSpinner data-icon="inline-start" />
-              ) : (
-                <RefreshCw data-icon="inline-start" />
-              )}
-              {t("marketplace.detailRefreshAction")}
-            </Button>
-            {guidance?.command && (
-              <Button
-                type="button"
-                variant={terminalRoot ? "default" : "outline"}
-                size="default"
-                disabled={!terminalRoot}
-                title={
-                  !terminalRoot
-                    ? t("provider.noWorkspaceForTerminal")
-                    : undefined
-                }
-                data-testid="marketplace-command-run-terminal"
-                onClick={() => {
-                  if (guidance.command && terminalRoot) {
-                    onRunInTerminal(guidance.command);
-                  }
-                }}
-              >
-                <Terminal data-icon="inline-start" />
-                {t("provider.runInTerminal")}
-              </Button>
-            )}
-          </div>
-        </AppDialogFooter>
+        <MarketplaceCommandFooter
+          docsUrl={docsUrl}
+          command={guidance?.command ?? null}
+          canRunInTerminal={terminalAvailable}
+          refreshing={refreshing}
+          className="sm:justify-between"
+          onOpenExternalUrl={onOpenExternalUrl}
+          onRefresh={onRefresh}
+          onRunInTerminal={onRunInTerminal}
+        />
       )}
     </div>
   );
@@ -312,15 +354,18 @@ export function MarketplaceCommandDialog({
   const [launchedInTerminal, setLaunchedInTerminal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshedNotice, setRefreshedNotice] = useState(false);
+  const refreshGenRef = useRef(0);
 
   useEffect(() => {
+    refreshGenRef.current += 1;
+    setRefreshing(false);
+    setRefreshedNotice(false);
     if (!open || !entry) return;
     let cancelled = false;
     setLoading(true);
     setGuidance(null);
     setError(null);
     setLaunchedInTerminal(false);
-    setRefreshedNotice(false);
 
     void onLoadGuidance({ agentId: entry.id, action })
       .then((next) => {
@@ -343,14 +388,29 @@ export function MarketplaceCommandDialog({
 
     return () => {
       cancelled = true;
+      refreshGenRef.current += 1;
     };
   }, [action, entry, onLoadGuidance, open, t]);
 
   if (!entry) return null;
 
   const title = resolveCommandDialogTitle(entry, action, guidance, t);
+  const setupTerminalRequest = buildBuiltinSetupTerminalRequest({
+    providerKind: entry.providerKind,
+    providerName: entry.name,
+    action,
+    command: guidance?.command,
+    hostActionsAvailable: isDesktopHost(),
+    onExitRecheck: () => onRefreshAgent(entry.id),
+  });
+  const canRunInTerminal = Boolean(setupTerminalRequest || terminalRoot);
 
   const handleRunInTerminal = (command: string) => {
+    if (setupTerminalRequest) {
+      launchSetupTerminal(setupTerminalRequest);
+      onClose();
+      return;
+    }
     if (!terminalRoot) return;
     useWorkbenchSyncStore.getState().requestRunInTerminal({
       root: terminalRoot,
@@ -363,20 +423,27 @@ export function MarketplaceCommandDialog({
   const handleRefresh = () => {
     if (!entry || refreshing) return;
     setRefreshedNotice(false);
+    const myGen = ++refreshGenRef.current;
     const result = onRefreshAgent(entry.id);
     if (result && typeof (result as Promise<unknown>).then === "function") {
       setRefreshing(true);
       void Promise.resolve(result)
         .then(() => {
-          setRefreshedNotice(true);
+          if (refreshGenRef.current === myGen) {
+            setRefreshedNotice(true);
+          }
         })
         .catch((err) => {
-          appToast.error(
-            extractErrorMessage(err) ?? t("marketplace.loadFailed"),
-          );
+          if (refreshGenRef.current === myGen) {
+            appToast.error(
+              extractErrorMessage(err) ?? t("marketplace.loadFailed"),
+            );
+          }
         })
         .finally(() => {
-          setRefreshing(false);
+          if (refreshGenRef.current === myGen) {
+            setRefreshing(false);
+          }
         });
       return;
     }
@@ -390,7 +457,7 @@ export function MarketplaceCommandDialog({
         if (!nextOpen) onClose();
       }}
     >
-      <AppDialogContent className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-lg">
+      <AppDialogContent className="flex max-h-[85dvh] max-w-lg flex-col gap-4 overflow-hidden">
         <AppDialogHeader>
           <AppDialogTitle>{title}</AppDialogTitle>
           {guidance && (
@@ -399,7 +466,7 @@ export function MarketplaceCommandDialog({
             </AppDialogDescription>
           )}
         </AppDialogHeader>
-        <AppDialogBody className="flex flex-col gap-4">
+        <AppDialogBody className="-mx-3 -my-2 flex flex-col gap-4 px-3 py-2 [scrollbar-gutter:auto]">
           <MarketplaceCommandDialogBody
             entry={entry}
             action={action}
@@ -407,6 +474,7 @@ export function MarketplaceCommandDialog({
             guidance={guidance}
             error={error}
             terminalRoot={terminalRoot}
+            canRunInTerminal={canRunInTerminal}
             launchedInTerminal={launchedInTerminal}
             refreshing={refreshing}
             refreshedNotice={refreshedNotice}
@@ -417,75 +485,18 @@ export function MarketplaceCommandDialog({
           />
         </AppDialogBody>
 
-        <AppDialogFooter className="shrink-0 sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            {resolveSafeHttpsUrl(
-              guidance?.docsUrl ?? entry.website ?? entry.repository,
-            ) && (
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                data-testid="marketplace-command-open-docs"
-                onClick={() => {
-                  const docsUrl = resolveSafeHttpsUrl(
-                    guidance?.docsUrl ?? entry.website ?? entry.repository,
-                  );
-                  if (!docsUrl) return;
-                  void onOpenExternalUrl(docsUrl).catch((err) => {
-                    appToast.errorFromUnknown(
-                      err,
-                      "errors.openExternalUrlFailed",
-                    );
-                  });
-                }}
-              >
-                <ExternalLink data-icon="inline-start" />
-                {t("marketplace.detailActionDialogOpenWebsite")}
-              </Button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              disabled={refreshing}
-              data-testid="marketplace-command-refresh"
-              onClick={handleRefresh}
-            >
-              {refreshing ? (
-                <AppSpinner data-icon="inline-start" />
-              ) : (
-                <RefreshCw data-icon="inline-start" />
-              )}
-              {t("marketplace.detailRefreshAction")}
-            </Button>
-            {guidance?.command && (
-              <Button
-                type="button"
-                variant={terminalRoot ? "default" : "outline"}
-                size="default"
-                disabled={!terminalRoot}
-                title={
-                  !terminalRoot
-                    ? t("provider.noWorkspaceForTerminal")
-                    : undefined
-                }
-                data-testid="marketplace-command-run-terminal"
-                onClick={() => {
-                  if (guidance.command && terminalRoot) {
-                    handleRunInTerminal(guidance.command);
-                  }
-                }}
-              >
-                <Terminal data-icon="inline-start" />
-                {t("provider.runInTerminal")}
-              </Button>
-            )}
-          </div>
-        </AppDialogFooter>
+        <MarketplaceCommandFooter
+          docsUrl={resolveSafeHttpsUrl(
+            guidance?.docsUrl ?? entry.website ?? entry.repository,
+          )}
+          command={guidance?.command ?? null}
+          canRunInTerminal={canRunInTerminal}
+          refreshing={refreshing}
+          className="shrink-0 sm:justify-between"
+          onOpenExternalUrl={onOpenExternalUrl}
+          onRefresh={handleRefresh}
+          onRunInTerminal={handleRunInTerminal}
+        />
       </AppDialogContent>
     </Dialog>
   );

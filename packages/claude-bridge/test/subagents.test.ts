@@ -529,8 +529,8 @@ describe("ClaudeSubagentTracker", () => {
       uuid: "u-alias-0",
       session_id: "sess-1",
     });
-    // `task-alias-host` + `a-0`..`a-254` fills exact 256 alias slots; `a-255` overflows and evicts oldest.
-    for (let i = 1; i < MAX_SUBAGENT_ALIASES; i += 1) {
+    // `a-0`..`a-255` fills all 256 non-self alias slots; `a-256` evicts `a-0` and `a-257` evicts `a-1`.
+    for (let i = 1; i <= MAX_SUBAGENT_ALIASES + 1; i += 1) {
       aliasTracker.consumeTaskSystemMessage(aliasTurn, {
         type: "system",
         subtype: "task_progress",
@@ -541,9 +541,11 @@ describe("ClaudeSubagentTracker", () => {
         session_id: "sess-1",
       });
     }
+    // `a-0` still resolves via live `parentToolCallId` fallback scan; evicted `a-1` falls back raw; `a-2` remains aliased.
     await aliasTracker.cancelSubagent("a-0");
     await aliasTracker.cancelSubagent("a-1");
-    expect(stopped).toEqual(["a-0", "task-alias-host"]);
+    await aliasTracker.cancelSubagent("a-2");
+    expect(stopped).toEqual(["task-alias-host", "a-1", "task-alias-host"]);
 
     const { tracker: originTracker, events: originEvents } =
       createTestTracker();
@@ -1123,5 +1125,954 @@ describe("ClaudeSubagentTracker", () => {
       session_id: "sess-fg",
     });
     expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+  });
+
+  test("emits terminal lifecycle on task_updated and preserves remote agents across background_tasks_changed", () => {
+    const { tracker, events } = createTestTracker();
+    const turn = createTurn("turn-bg-remote-reconcile");
+    tracker.markAgentBackgrounded(
+      turn,
+      "tool-local-1",
+      "local-task-1",
+      "Local exploration",
+      false,
+    );
+    tracker.markAgentBackgrounded(
+      turn,
+      "tool-remote-1",
+      "remote-task-1",
+      "Remote workflow",
+      true,
+    );
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // Empty background_tasks_changed with deferred result clears local background entries while keeping remote ones alive.
+    tracker.consumeTaskSystemMessage(
+      turn,
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [],
+        uuid: "u-reconcile-empty",
+        session_id: "sess-rem",
+      },
+      true,
+    );
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "remote-task-1",
+      patch: { status: "failed" },
+      uuid: "u-remote-failed",
+      session_id: "sess-rem",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+    const remoteLifecycles = events.flatMap((ev) =>
+      ev.type === "subagentLifecycle" &&
+      ev.update.nativeSubagentId === "remote-task-1"
+        ? [ev.update]
+        : [],
+    );
+    expect(remoteLifecycles.at(-1)?.status).toBe("failed");
+    expect(remoteLifecycles.at(-1)?.canCancel).toBe(false);
+  });
+
+  test("propagates patch.error on terminal task_updated and preserves task-ID-less local background agents", () => {
+    const { tracker, events } = createTestTracker();
+    const turn = createTurn("turn-bg-taskidless");
+    tracker.markAgentBackgrounded(
+      turn,
+      "tool-no-id",
+      undefined,
+      "Local async agent without agentId",
+      false,
+    );
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // An unrelated empty background_tasks_changed must not clear entries with no taskId.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [],
+      uuid: "u-no-id-empty",
+      session_id: "sess-no-id",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    tracker.markAgentBackgrounded(
+      turn,
+      "tool-err-id",
+      "err-task-1",
+      "Failing local agent",
+      false,
+    );
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "err-task-1",
+      patch: { status: "failed", error: "boom details" },
+      uuid: "u-err-failed",
+      session_id: "sess-no-id",
+    });
+    const failedLifecycles = events.flatMap((ev) =>
+      ev.type === "subagentLifecycle" &&
+      ev.update.nativeSubagentId === "err-task-1"
+        ? [ev.update]
+        : [],
+    );
+    expect(failedLifecycles.at(-1)?.status).toBe("failed");
+    expect(failedLifecycles.at(-1)?.error).toBe("boom details");
+  });
+
+  test("preserves isRemote when remote_agent promotes to background via task_updated", () => {
+    const { tracker } = createTestTracker();
+    const turn = createTurn("turn-remote-promote");
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "remote-fg-1",
+      tool_use_id: "tool-remote-fg-1",
+      task_type: "remote_agent",
+      is_backgrounded: false,
+      description: "Remote task initially foreground",
+      uuid: "u-rfg-1",
+      session_id: "sess-rfg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "remote-fg-1",
+      patch: { is_backgrounded: true },
+      uuid: "u-rfg-2",
+      session_id: "sess-rfg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // Local background reconciliation must not drop promoted remote_agent entries.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [],
+      uuid: "u-rfg-3",
+      session_id: "sess-rfg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "remote-fg-1",
+      patch: { status: "completed" },
+      uuid: "u-rfg-4",
+      session_id: "sess-rfg",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+  });
+
+  test("round6: out-of-order background_tasks_changed, remote_agent persistence, and local_bash hydration skip", async () => {
+    let hydratedCalls = 0;
+    const { tracker } = createTestTracker({
+      sessionId: "sess-r6",
+      getSubagentMessagesFn: async () => {
+        hydratedCalls += 1;
+        return [] as never;
+      },
+    });
+    const turn = createTurn("turn-r6");
+
+    // 1. Newly launched unseen local agent survives an out-of-order non-empty snapshot.
+    tracker.markAgentBackgrounded(turn, "tool-new", "new-local", "New", false);
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        {
+          task_id: "other-local",
+          task_type: "local_agent",
+          description: "Other",
+          status: "running",
+        },
+      ],
+      uuid: "u-r6-1",
+      session_id: "sess-r6",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // 2. remote_agent stays remote across background_tasks_changed and survives an empty snapshot.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "remote-stay",
+      tool_use_id: "tool-rem-stay",
+      task_type: "remote_agent",
+      is_backgrounded: true,
+      description: "Remote",
+      uuid: "u-r6-2",
+      session_id: "sess-r6",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        {
+          task_id: "remote-stay",
+          task_type: "remote_agent",
+          description: "Remote",
+          status: "running",
+        },
+      ],
+      uuid: "u-r6-3",
+      session_id: "sess-r6",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [],
+      uuid: "u-r6-4",
+      session_id: "sess-r6",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // 3. Terminal task_updated for local_bash must not invoke subagent history hydration.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "bash-1",
+      task_type: "local_bash",
+      description: "Run ls",
+      uuid: "u-r6-5",
+      session_id: "sess-r6",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "bash-1",
+      patch: { status: "completed" },
+      uuid: "u-r6-6",
+      session_id: "sess-r6",
+    });
+    await tracker.settlePendingHydrations(50);
+    expect(hydratedCalls).toBe(0);
+  });
+
+  test("round7: null taskType hydrates on task_updated and mid-turn empty snapshot keeps unseen local subagent", async () => {
+    let hydratedCalls = 0;
+    const { tracker } = createTestTracker({
+      sessionId: "sess-r7",
+      getSubagentMessagesFn: async () => {
+        hydratedCalls += 1;
+        return [];
+      },
+    });
+    const turn = createTurn("turn-r7");
+    tracker.markAgentBackgrounded(
+      turn,
+      "tool-r7-1",
+      "local-r7-1",
+      undefined,
+      false,
+    );
+    // Mid-turn empty snapshot (hasDeferredResult = false) must not drop unseen local subagent.
+    tracker.consumeTaskSystemMessage(
+      turn,
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [],
+        uuid: "u-r7-empty",
+        session_id: "sess-r7",
+      },
+      false,
+    );
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+
+    // Terminal task_updated with taskType === null triggers hydration and clears active background tracking.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "local-r7-1",
+      patch: { status: "completed" },
+      uuid: "u-r7-done",
+      session_id: "sess-r7",
+    });
+    await tracker.settlePendingHydrations(50);
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+    expect(hydratedCalls).toBe(1);
+  });
+
+  test("round8: out-of-order task_started keeps terminal subagent settled and local_bash emits zero lifecycle events", () => {
+    const { tracker, events } = createTestTracker({
+      sessionId: "sess-r8",
+    });
+    const lifecycleCount = () =>
+      events.filter((event) => event.type === "subagentLifecycle").length;
+    const turn = createTurn("turn-r8");
+
+    // 1. Out-of-order task_started after task_notification must not resurrect terminal subagent.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-ooo-1",
+      tool_use_id: "tool-ooo-1",
+      status: "completed",
+      summary: "done early",
+      output_file: "",
+      uuid: "u-r8-1",
+      session_id: "sess-r8",
+    });
+    const afterNotifyCount = lifecycleCount();
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-ooo-1",
+      tool_use_id: "tool-ooo-1",
+      task_type: "local_agent",
+      is_backgrounded: true,
+      description: "late started frame",
+      uuid: "u-r8-2",
+      session_id: "sess-r8",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+    expect(lifecycleCount()).toBe(afterNotifyCount);
+
+    // 2. Non-subagent local_bash frames must emit zero subagentLifecycle events.
+    const beforeBashCount = lifecycleCount();
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "bash-r8-1",
+      task_type: "local_bash",
+      description: "run checks",
+      uuid: "u-r8-3",
+      session_id: "sess-r8",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "bash-r8-1",
+      description: "still running",
+      usage: { total_tokens: 0, tool_uses: 0, duration_ms: 1 },
+      uuid: "u-r8-4",
+      session_id: "sess-r8",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "bash-r8-1",
+      patch: { status: "completed" },
+      uuid: "u-r8-5",
+      session_id: "sess-r8",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "bash-r8-1",
+      status: "completed",
+      summary: "ok",
+      output_file: "",
+      uuid: "u-r8-6",
+      session_id: "sess-r8",
+    });
+    expect(lifecycleCount()).toBe(beforeBashCount);
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+  });
+
+  test("round9: guards late task_progress, blank IDs, stale background snapshots, and overlapping hydration", async () => {
+    let releaseLiveHydration!: () => void;
+    const liveHydrationGate = new Promise<void>((resolve) => {
+      releaseLiveHydration = resolve;
+    });
+    let callIdx = 0;
+    const { tracker, events } = createTestTracker({
+      sessionId: "sess-r9",
+      getSubagentMessagesFn: async () => {
+        callIdx += 1;
+        if (callIdx === 1) {
+          await liveHydrationGate;
+          return [
+            {
+              type: "assistant",
+              message: { content: [{ type: "text", text: "stale step" }] },
+            },
+          ] as never;
+        }
+        return [] as never;
+      },
+    });
+    const turn = createTurn("turn-r9");
+    const lifecycles = () =>
+      events.filter((ev) => ev.type === "subagentLifecycle");
+
+    // Blank task_id and tool_use_id are ignored.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "   ",
+      description: "blank",
+      usage: { total_tokens: 0, tool_uses: 0, duration_ms: 0 },
+      uuid: "u-r9-blank-1",
+      session_id: "sess-r9",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "   ",
+      status: "completed",
+      summary: "blank",
+      output_file: "",
+      uuid: "u-r9-blank-2",
+      session_id: "sess-r9",
+    });
+    expect(lifecycles()).toHaveLength(0);
+
+    // Start live hydration, then settle subagent before live hydration resolves.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r9-1",
+      tool_use_id: "tool-r9-1",
+      task_type: "local_agent",
+      is_backgrounded: true,
+      description: "working",
+      uuid: "u-r9-1",
+      session_id: "sess-r9",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "sub-r9-1",
+      tool_use_id: "tool-r9-1",
+      summary: "reading",
+      usage: { total_tokens: 0, tool_uses: 0, duration_ms: 1 },
+      uuid: "u-r9-2",
+      session_id: "sess-r9",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-r9-1",
+      tool_use_id: "tool-r9-1",
+      status: "completed",
+      summary: "final done",
+      output_file: "",
+      uuid: "u-r9-3",
+      session_id: "sess-r9",
+    });
+    const afterSettle = lifecycles().length;
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "sub-r9-1",
+      tool_use_id: "tool-r9-1",
+      summary: "late step",
+      usage: { total_tokens: 0, tool_uses: 0, duration_ms: 2 },
+      uuid: "u-r9-4",
+      session_id: "sess-r9",
+    });
+    expect(lifecycles()).toHaveLength(afterSettle);
+
+    // Stale background_tasks_changed must not reactivate settled task IDs.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [{ task_id: "sub-r9-1", task_type: "local_agent" }],
+      uuid: "u-r9-5",
+      session_id: "sess-r9",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(false);
+
+    releaseLiveHydration();
+    await tracker.settlePendingHydrations(200);
+    const last = lifecycles().at(-1);
+    expect(last?.type === "subagentLifecycle" && last.update.canCancel).toBe(
+      false,
+    );
+    expect(
+      last?.type === "subagentLifecycle" && last.update.currentStepSummary,
+    ).toBe("final done");
+  });
+
+  test("round10: background_tasks_changed retains tracked subagent missing task_type/subagent_type", () => {
+    const { tracker } = createTestTracker();
+    const turn = createTurn("turn-r10");
+    tracker.registerAgentToolCall(turn, "tool-r10", "Agent", {
+      subagent_type: "Explore",
+      description: "Scan files",
+      prompt: "Scan",
+      run_in_background: true,
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r10-1",
+      tool_use_id: "tool-r10",
+      task_type: "local_agent",
+      is_backgrounded: true,
+      description: "scanning",
+      uuid: "u-r10-1",
+      session_id: "sess-r10",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [
+        { task_id: "sub-r10-1" },
+        { task_id: "sub-r10-ambient", ambient: true },
+        { task_id: "shell-r10-1", task_type: "local_bash" },
+      ],
+      uuid: "u-r10-2",
+      session_id: "sess-r10",
+    });
+    expect(tracker.hasActiveBackgroundSubagents()).toBe(true);
+  });
+
+  test("round11: caches ambient/skip_transcript IDs, keeps terminal status on late notify, and keeps waiting on late started", async () => {
+    let hydrated = 0;
+    const { tracker, events } = createTestTracker({
+      sessionId: "sess-r11",
+      getSubagentMessagesFn: async () => {
+        hydrated += 1;
+        return [] as never;
+      },
+    });
+    const turn = createTurn("turn-r11");
+    const lifecycles = () =>
+      events.filter((ev) => ev.type === "subagentLifecycle");
+
+    // 1. Ambient task_started followed by task_progress must emit zero lifecycle events.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "ambient-r11",
+      ambient: true,
+      description: "ambient task",
+      uuid: "u-r11-amb-1",
+      session_id: "sess-r11",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_progress",
+      task_id: "ambient-r11",
+      summary: "still ambient",
+      usage: { total_tokens: 0, tool_uses: 0, duration_ms: 1 },
+      uuid: "u-r11-amb-2",
+      session_id: "sess-r11",
+    });
+    expect(lifecycles()).toHaveLength(0);
+
+    // 2. Late task_notification after failure must preserve failed status, error, and not re-hydrate.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r11-fail",
+      tool_use_id: "tool-r11-fail",
+      task_type: "local_agent",
+      description: "failing task",
+      uuid: "u-r11-fail-1",
+      session_id: "sess-r11",
+    });
+    tracker.completeAgentToolCall(turn, "tool-r11-fail", true, "boom");
+    await tracker.settlePendingHydrations(50);
+    const hydratedBeforeLate = hydrated;
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-r11-fail",
+      tool_use_id: "tool-r11-fail",
+      status: "stopped",
+      summary: "stopped late",
+      output_file: "",
+      uuid: "u-r11-fail-2",
+      session_id: "sess-r11",
+    });
+    await tracker.settlePendingHydrations(50);
+    expect(hydrated).toBe(hydratedBeforeLate);
+    const settled = lifecycles()
+      .filter(
+        (ev) =>
+          ev.type === "subagentLifecycle" &&
+          ev.update.nativeSubagentId === "sub-r11-fail",
+      )
+      .at(-1);
+    expect(settled?.type === "subagentLifecycle" && settled.update.status).toBe(
+      "failed",
+    );
+    expect(settled?.type === "subagentLifecycle" && settled.update.error).toBe(
+      "boom",
+    );
+
+    // 3. Out-of-order task_started while waiting must keep status === "waiting".
+    tracker.beginInteraction(turn, "req-r11", "sub-r11-wait");
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r11-wait",
+      task_type: "local_agent",
+      description: "late start",
+      uuid: "u-r11-wait-1",
+      session_id: "sess-r11",
+    });
+    const waitEvent = lifecycles()
+      .filter(
+        (ev) =>
+          ev.type === "subagentLifecycle" &&
+          ev.update.nativeSubagentId === "sub-r11-wait",
+      )
+      .at(-1);
+    expect(
+      waitEvent?.type === "subagentLifecycle" && waitEvent.update.status,
+    ).toBe("waiting");
+  });
+
+  test("round12: overlapping hydration skips settled tool start, LRU eviction cleans liveBackgroundTasks, and non-subagent notifications are ignored", async () => {
+    // 1. Overlapping live/final hydration never regresses a settled tool to running, and stale runs drop.
+    let releaseStaleHydration!: () => void;
+    const staleGate = new Promise<void>((resolve) => {
+      releaseStaleHydration = resolve;
+    });
+    const hydEvents: BridgeEvent[] = [];
+    const hydratedKeys = new LRUCache<string, true>({
+      max: MAX_SUBAGENT_HYDRATED_KEYS,
+    });
+    const hydState = {
+      hydratedKeys,
+      knownToolIds: new Set<string>(),
+      emittedAssistantText: false,
+    };
+    const liveRun = hydrateClaudeSubagentHistory({
+      emit: (ev) => hydEvents.push(ev),
+      sessionId: "sess-r12-hyd",
+      cwd: process.cwd(),
+      turnId: "turn-r12-hyd",
+      nativeSubagentId: "sub-r12-hyd",
+      agentId: "sub-r12-hyd",
+      settleOpenTools: false,
+      isTurnStillActive: () => false,
+      state: hydState,
+      getSubagentMessagesFn: async () => {
+        await staleGate;
+        return [
+          {
+            type: "assistant",
+            message: {
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-stale-1",
+                  name: "Read",
+                  input: { file_path: "stale.ts" },
+                },
+              ],
+            },
+          },
+        ] as never;
+      },
+    });
+    const directFinal = await hydrateClaudeSubagentHistory({
+      emit: (ev) => hydEvents.push(ev),
+      sessionId: "sess-r12-hyd",
+      cwd: process.cwd(),
+      turnId: "turn-r12-hyd",
+      nativeSubagentId: "sub-r12-hyd",
+      agentId: "sub-r12-hyd",
+      settleOpenTools: true,
+      isTurnStillActive: () => true,
+      state: hydState,
+      getSubagentMessagesFn: async () =>
+        [
+          {
+            type: "assistant",
+            message: {
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-settled-1",
+                  name: "Read",
+                  input: { file_path: "a.ts" },
+                },
+              ],
+            },
+          },
+          {
+            type: "user",
+            message: {
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "tool-settled-1",
+                  content: "contents",
+                  is_error: false,
+                },
+              ],
+            },
+          },
+        ] as never,
+    });
+    expect(directFinal.emittedCount).toBe(1);
+    const lateLive = await hydrateClaudeSubagentHistory({
+      emit: (ev) => hydEvents.push(ev),
+      sessionId: "sess-r12-hyd",
+      cwd: process.cwd(),
+      turnId: "turn-r12-hyd",
+      nativeSubagentId: "sub-r12-hyd",
+      agentId: "sub-r12-hyd",
+      settleOpenTools: false,
+      isTurnStillActive: () => true,
+      state: hydState,
+      getSubagentMessagesFn: async () =>
+        [
+          {
+            type: "assistant",
+            message: {
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-settled-1",
+                  name: "Read",
+                  input: { file_path: "a.ts" },
+                },
+              ],
+            },
+          },
+        ] as never,
+    });
+    expect(lateLive.emittedCount).toBe(0);
+    releaseStaleHydration();
+    expect((await liveRun).emittedCount).toBe(0);
+    const toolDeltas = hydEvents.filter(
+      (ev) => ev.type === "subagentItemDelta" && ev.delta.kind === "tool_call",
+    );
+    expect(
+      toolDeltas.some(
+        (ev) =>
+          ev.type === "subagentItemDelta" &&
+          ev.delta.itemId === "tool:tool-stale-1",
+      ),
+    ).toBe(false);
+    const settledToolStatuses = toolDeltas
+      .filter(
+        (ev) =>
+          ev.type === "subagentItemDelta" &&
+          ev.delta.itemId === "tool:tool-settled-1",
+      )
+      .map((ev) => (ev.type === "subagentItemDelta" ? ev.delta.status : null));
+    expect(settledToolStatuses).toEqual(["completed"]);
+
+    // 2. Evicting an active background subagent removes it from liveBackgroundTasks.
+    const { tracker: evictTracker } = createTestTracker();
+    const evictTurn = createTurn("turn-r12-evict");
+    evictTracker.consumeTaskSystemMessage(evictTurn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "bg-0",
+      task_type: "local_agent",
+      is_backgrounded: true,
+      description: "old active",
+      uuid: "u-ev-0",
+      session_id: "sess-r12-ev",
+    });
+    for (let i = 1; i <= MAX_TRACKED_SUBAGENTS; i += 1) {
+      evictTracker.consumeTaskSystemMessage(evictTurn, {
+        type: "system",
+        subtype: "task_started",
+        task_id: `bg-${i}`,
+        task_type: "local_agent",
+        is_backgrounded: true,
+        description: `bg ${i}`,
+        uuid: `u-ev-s-${i}`,
+        session_id: "sess-r12-ev",
+      });
+      evictTracker.consumeTaskSystemMessage(evictTurn, {
+        type: "system",
+        subtype: "task_notification",
+        task_id: `bg-${i}`,
+        status: "completed",
+        summary: "done",
+        output_file: "",
+        uuid: `u-ev-n-${i}`,
+        session_id: "sess-r12-ev",
+      });
+    }
+    expect(evictTracker.hasActiveBackgroundSubagents()).toBe(false);
+
+    // 3. onTaskNotification ignores local_bash and unfinished_at_resume without subagent task_type.
+    const { tracker: notifyTracker, events: notifyEvents } =
+      createTestTracker();
+    const notifyTurn = createTurn("turn-r12-notify");
+    notifyTracker.consumeTaskSystemMessage(notifyTurn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "bash-r12",
+      task_type: "local_bash",
+      status: "completed",
+      summary: "shell done",
+      output_file: "",
+      uuid: "u-r12-n1",
+      session_id: "sess-r12-n",
+    } as never);
+    notifyTracker.consumeTaskSystemMessage(notifyTurn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "resume-r12",
+      reason: "unfinished_at_resume",
+      status: "stopped",
+      summary: "abandoned",
+      output_file: "",
+      uuid: "u-r12-n2",
+      session_id: "sess-r12-n",
+    } as never);
+    expect(
+      notifyEvents.filter((ev) => ev.type === "subagentLifecycle"),
+    ).toHaveLength(0);
+  });
+
+  test("round13: gates terminal backfill by status, keeps waiting in markAgentBackgrounded, and ignores late tool_progress", async () => {
+    let hydrated = 0;
+    const { tracker, events } = createTestTracker({
+      sessionId: "sess-r13",
+      getSubagentMessagesFn: async () => {
+        hydrated += 1;
+        return [] as never;
+      },
+    });
+    const turn = createTurn("turn-r13");
+    const lifecycles = () =>
+      events.filter((ev) => ev.type === "subagentLifecycle");
+
+    // 1. Completed subagent ignores error backfill from a late failed notification.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r13-done",
+      tool_use_id: "tool-r13-done",
+      task_type: "local_agent",
+      description: "Done task",
+      uuid: "u-r13-1",
+      session_id: "sess-r13",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-r13-done",
+      tool_use_id: "tool-r13-done",
+      status: "completed",
+      summary: "",
+      output_file: "",
+      uuid: "u-r13-2",
+      session_id: "sess-r13",
+    });
+    await tracker.settlePendingHydrations(50);
+    const afterDone = lifecycles().length;
+    const hydBeforeLate = hydrated;
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-r13-done",
+      tool_use_id: "tool-r13-done",
+      status: "failed",
+      summary: "late failure",
+      output_file: "",
+      uuid: "u-r13-3",
+      session_id: "sess-r13",
+    });
+    tracker.consumeNestedToolProgress(turn, {
+      type: "tool_progress",
+      parent_tool_use_id: "tool-r13-done",
+      tool_use_id: "late-read-1",
+      tool_name: "Read",
+      elapsed_time_seconds: 1,
+      uuid: "u-r13-4",
+      session_id: "sess-r13",
+    } as never);
+    await tracker.settlePendingHydrations(50);
+    expect(lifecycles()).toHaveLength(afterDone);
+    expect(hydrated).toBe(hydBeforeLate);
+
+    // 2. Failed subagent ignores final summary backfill from a late completed notification.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r13-fail",
+      tool_use_id: "tool-r13-fail",
+      task_type: "local_agent",
+      description: "Fail task",
+      uuid: "u-r13-5",
+      session_id: "sess-r13",
+    });
+    tracker.completeAgentToolCall(turn, "tool-r13-fail", true, "boom");
+    await tracker.settlePendingHydrations(50);
+    const afterFail = lifecycles().length;
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-r13-fail",
+      tool_use_id: "tool-r13-fail",
+      status: "completed",
+      summary: "contradictory success",
+      output_file: "",
+      uuid: "u-r13-6",
+      session_id: "sess-r13",
+    });
+    expect(lifecycles()).toHaveLength(afterFail);
+
+    // 3. markAgentBackgrounded keeps waiting status intact.
+    tracker.beginInteraction(turn, "req-r13-wait", "sub-r13-wait");
+    tracker.markAgentBackgrounded(turn, "tool-r13-wait", "sub-r13-wait");
+    const lastWait = lifecycles()
+      .filter(
+        (ev) =>
+          ev.type === "subagentLifecycle" &&
+          ev.update.nativeSubagentId === "sub-r13-wait",
+      )
+      .at(-1);
+    expect(
+      lastWait?.type === "subagentLifecycle" && lastWait.update.status,
+    ).toBe("waiting");
+
+    // 4. Late completed task_notification backfills and emits final-summary text when prior hydration was empty.
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_started",
+      task_id: "sub-r14-late-summary",
+      tool_use_id: "tool-r14-late-summary",
+      task_type: "local_agent",
+      description: "Late summary task",
+      uuid: "u-r14-1",
+      session_id: "sess-r13",
+    });
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_updated",
+      task_id: "sub-r14-late-summary",
+      patch: { status: "completed" },
+      uuid: "u-r14-2",
+      session_id: "sess-r13",
+    });
+    await tracker.settlePendingHydrations(50);
+    tracker.consumeTaskSystemMessage(turn, {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "sub-r14-late-summary",
+      tool_use_id: "tool-r14-late-summary",
+      status: "completed",
+      summary: "Backfilled final answer",
+      output_file: "",
+      uuid: "u-r14-3",
+      session_id: "sess-r13",
+    });
+    const finalSummaryDelta = events.find(
+      (ev) =>
+        ev.type === "subagentItemDelta" &&
+        ev.delta.nativeSubagentId === "sub-r14-late-summary" &&
+        ev.delta.itemId === "final-summary",
+    );
+    expect(
+      finalSummaryDelta?.type === "subagentItemDelta" &&
+        finalSummaryDelta.delta.textDelta,
+    ).toBe("Backfilled final answer");
   });
 });

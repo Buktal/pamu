@@ -1,7 +1,8 @@
 /**
  * Pure interaction models for approvals, multi-question forms, duplicate-click guards,
  * stale-request classification, and Escape-to-stop gating.
- * Runtime error summary constants are imported from `@/agent/client` (mirrored from `core/src/error.rs`).
+ * Runtime error codes mirror `core/runtime/src/host_contracts/errors.rs` and command-rule
+ * extraction/option selection mirror `core/runtime/src/runtime/command_rules/mod.rs`.
  */
 
 import type {
@@ -13,6 +14,8 @@ import type {
 import { LRUCache } from "lru-cache";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
+
+export { hasUnsafeShellSyntaxForAllowRule } from "./commandRuleSafety";
 
 /** Upper bound on in-memory multi-question form drafts retained across thread switches. */
 export const MAX_CACHED_INTERACTION_DRAFTS = MAX_CACHED_THREADS;
@@ -82,7 +85,16 @@ function tryParseJsonRecord(detail: string): Record<string, unknown> | null {
   return null;
 }
 
-// Classifies an approval tool title into a semantic impact category without shadowing network or read tools.
+// Mirrors `APPROVAL_COMMAND_JSON_KEYS` in `core/provider-api/src/tools.rs`.
+const APPROVAL_COMMAND_JSON_KEYS = [
+  "command",
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "cmd",
+] as const;
+
+// Classifies an approval request title and parsed JSON payload into a semantic impact kind.
 function classifyImpactKind(
   title: string,
   parsed: Record<string, unknown> | null,
@@ -94,7 +106,8 @@ function classifyImpactKind(
     lower === "execute" ||
     lower.includes("command") ||
     lower.includes("命令") ||
-    (parsed !== null && typeof parsed.command === "string")
+    (parsed !== null &&
+      APPROVAL_COMMAND_JSON_KEYS.some((key) => typeof parsed[key] === "string"))
   ) {
     return "command";
   }
@@ -149,7 +162,7 @@ export function summarizeApprovalRequest(
   if (parsed) {
     const targetRaw =
       pickStringField(parsed, [
-        "command",
+        ...APPROVAL_COMMAND_JSON_KEYS,
         "file_path",
         "filePath",
         "path",
@@ -239,27 +252,42 @@ export function classifyApprovalOptionTone(
   return "neutral";
 }
 
-// Extracts a single-line command pattern suitable for saving as a workspace allow/deny rule.
+// Matches Rust `is_command_approval` in `core/runtime/src/runtime/command_rules/mod.rs`.
+function isCommandApprovalTitle(title: string): boolean {
+  const lower = title.trim().toLowerCase();
+  return (
+    lower === "bash" ||
+    lower === "shell" ||
+    lower === "execute" ||
+    lower === "command" ||
+    lower === "command execution" ||
+    lower === "run command" ||
+    lower.includes("执行命令") ||
+    lower.includes("运行命令")
+  );
+}
+
+// Extracts a single-line command pattern matching Rust `extract_approval_command`.
 export function extractCommandRulePattern(
   title: string,
   detail: string,
+  explicitCommand?: string | null,
 ): string | null {
-  const summary = summarizeApprovalRequest(title, detail);
-  if (summary.impactKind !== "command") return null;
-  const parsed = tryParseJsonRecord(summary.rawDetail);
-  let candidate: string | null = null;
-  if (parsed && typeof parsed.command === "string") {
-    candidate = parsed.command.trim();
-  } else if (summary.rawDetail.length > 0) {
-    const lines = summary.rawDetail
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    candidate = (lines.length >= 2 ? lines[1] : lines[0]) ?? null;
+  const explicit = explicitCommand?.trim();
+  if (explicit) {
+    return /[\r\n]/.test(explicit) ? null : explicit;
   }
-  if (!candidate) return null;
-  // Multi-line scripts cannot be saved as a single-line command rule pattern.
-  if (/[\r\n]/.test(candidate)) return null;
+  const rawDetail = detail.trim();
+  const parsed = tryParseJsonRecord(rawDetail);
+  let candidate: string | null = null;
+  if (parsed) {
+    candidate = pickStringField(parsed, APPROVAL_COMMAND_JSON_KEYS);
+  } else if (isCommandApprovalTitle(title) && rawDetail.length > 0) {
+    // Reject multi-line plain-text details instead of slicing prose.
+    if (/[\r\n]/.test(rawDetail)) return null;
+    candidate = rawDetail;
+  }
+  if (!candidate || /[\r\n]/.test(candidate)) return null;
   return candidate;
 }
 
@@ -285,10 +313,96 @@ const EXACT_DENY_OPTION_IDS = [
   "no",
 ] as const;
 
-// Selects the provider's safe allow-once option ID (never session/always) for one-click rule approval.
+const FORBIDDEN_PERSISTENT_SCOPE_WORDS = new Set([
+  "session",
+  "always",
+  "forever",
+  "permanent",
+  "workspace",
+  "project",
+  "thread",
+  "global",
+  "all",
+  "remember",
+  "persist",
+  "persistent",
+  "trust",
+  "auto",
+  "prefix",
+  "save",
+]);
+
+const FORBIDDEN_ALLOW_ONLY_DENY_WORDS = new Set([
+  "deny",
+  "reject",
+  "decline",
+  "cancel",
+]);
+
+const FORBIDDEN_PERSISTENT_SCOPE_CJK = [
+  "始终",
+  "永久",
+  "记住",
+  "信任",
+  "工作区",
+  "项目",
+  "全局",
+  "本会话",
+  "此项目",
+  "全部",
+] as const;
+
+// Returns whether an untyped option's identifier or label names a persistent approval scope.
+function hasPersistentScopeTerm(
+  words: readonly string[],
+  raw: string,
+): boolean {
+  return (
+    words.some((w) => FORBIDDEN_PERSISTENT_SCOPE_WORDS.has(w)) ||
+    FORBIDDEN_PERSISTENT_SCOPE_CJK.some((term) => raw.includes(term))
+  );
+}
+
+// Splits an identifier and label into lowercase ASCII word tokens honoring camelCase/acronyms, matching Rust `word_tokens`.
+function optionWordTokens(id: string, label: string): string[] {
+  const combined = `${id} ${label}`;
+  const tokens: string[] = [];
+  let current = "";
+  for (let i = 0; i < combined.length; i += 1) {
+    const ch = combined[i] ?? "";
+    if (!/[A-Za-z0-9]/.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    const prev = i > 0 ? (combined[i - 1] ?? "") : "";
+    const next = i + 1 < combined.length ? (combined[i + 1] ?? "") : "";
+    const isUpper = ch >= "A" && ch <= "Z";
+    const splitBefore =
+      current.length > 0 &&
+      isUpper &&
+      ((prev >= "a" && prev <= "z") ||
+        (prev >= "0" && prev <= "9") ||
+        (prev >= "A" && prev <= "Z" && next >= "a" && next <= "z"));
+    if (splitBefore) {
+      tokens.push(current);
+      current = "";
+    }
+    current += ch.toLowerCase();
+  }
+  if (current.length > 0) tokens.push(current);
+  return tokens;
+}
+
+// Selects the provider's safe allow-once option ID (never session/always/workspace) for one-click rule approval.
 export function selectAllowOnceOptionId(
   options: readonly InteractionOption[],
 ): string | null {
+  const typed = options.find((option) => option.kind === "allowOnce");
+  if (typed) return typed.id;
+  if (options.some((option) => option.kind != null)) return null;
   for (const candidate of EXACT_ALLOW_ONCE_OPTION_IDS) {
     const match = options.find(
       (option) => option.id.trim().toLowerCase() === candidate,
@@ -296,35 +410,31 @@ export function selectAllowOnceOptionId(
     if (match) return match.id;
   }
   const fallback = options.find((option) => {
-    const token = `${option.id} ${option.label}`.toLowerCase();
+    const words = optionWordTokens(option.id, option.label);
+    const raw = `${option.id} ${option.label}`.toLowerCase();
     const isPositive =
-      token.includes("allow") ||
-      token.includes("accept") ||
-      token.includes("approve") ||
-      token.includes("once") ||
-      token.includes("允许") ||
-      token.includes("同意");
-    const isPersistentOrNegative =
-      token.includes("session") ||
-      token.includes("always") ||
-      token.includes("forever") ||
-      token.includes("permanent") ||
-      token.includes("deny") ||
-      token.includes("reject") ||
-      token.includes("decline") ||
-      token.includes("cancel") ||
-      token.includes("始终") ||
-      token.includes("永久") ||
-      token.includes("拒绝");
-    return isPositive && !isPersistentOrNegative;
+      words.some(
+        (w) =>
+          w === "allow" || w === "accept" || w === "approve" || w === "once",
+      ) ||
+      raw.includes("允许") ||
+      raw.includes("同意");
+    const isForbidden =
+      hasPersistentScopeTerm(words, raw) ||
+      words.some((w) => FORBIDDEN_ALLOW_ONLY_DENY_WORDS.has(w)) ||
+      raw.includes("拒绝");
+    return isPositive && !isForbidden;
   });
   return fallback?.id ?? null;
 }
 
-// Selects the provider's deny/reject option ID for one-click rule denial, or null for Dismiss fallback.
+// Selects the provider's deny-once option ID for one-click rule denial, or null for Dismiss fallback.
 export function selectDenyOptionId(
   options: readonly InteractionOption[],
 ): string | null {
+  const typed = options.find((option) => option.kind === "denyOnce");
+  if (typed) return typed.id;
+  if (options.some((option) => option.kind != null)) return null;
   for (const candidate of EXACT_DENY_OPTION_IDS) {
     const match = options.find(
       (option) => option.id.trim().toLowerCase() === candidate,
@@ -332,19 +442,19 @@ export function selectDenyOptionId(
     if (match) return match.id;
   }
   const fallback = options.find((option) => {
-    const token = `${option.id} ${option.label}`.toLowerCase();
+    const words = optionWordTokens(option.id, option.label);
+    const raw = `${option.id} ${option.label}`.toLowerCase();
     const isNegative =
-      token.includes("deny") ||
-      token.includes("reject") ||
-      token.includes("decline") ||
-      token.includes("cancel") ||
-      token.includes("拒绝") ||
-      token.includes("取消");
-    const isPositive =
-      token.includes("allow") ||
-      token.includes("accept") ||
-      token.includes("approve");
-    return isNegative && !isPositive;
+      words.some(
+        (w) =>
+          w === "deny" || w === "reject" || w === "decline" || w === "cancel",
+      ) ||
+      raw.includes("拒绝") ||
+      raw.includes("取消");
+    const isPositive = words.some(
+      (w) => w === "allow" || w === "accept" || w === "approve",
+    );
+    return isNegative && !isPositive && !hasPersistentScopeTerm(words, raw);
   });
   return fallback?.id ?? null;
 }
@@ -598,32 +708,46 @@ export function isStaleInteractionError(error: unknown): boolean {
  * Bounded per-request submission lock preventing duplicate agent_respond IPC calls from rapid clicks.
  */
 export class InteractionResponseGuard {
-  private readonly inFlight: LRUCache<string, true>;
+  private readonly entries: LRUCache<string, "pending" | "settled">;
 
-  // Initializes the bounded in-flight guard with an explicit upper entry limit.
+  // Initializes the bounded submission guard with an explicit upper entry limit.
   constructor(maxEntries: number = MAX_CACHED_INTERACTION_DRAFTS) {
-    this.inFlight = new LRUCache({ max: Math.max(1, maxEntries) });
+    this.entries = new LRUCache({ max: Math.max(1, maxEntries) });
   }
 
-  // Acquires the in-flight lock for requestId; returns false if a response is already pending.
+  // Acquires the in-flight lock for requestId; returns false if pending or already settled.
   begin(requestId: string): boolean {
-    if (this.inFlight.has(requestId)) return false;
-    this.inFlight.set(requestId, true);
+    if (this.entries.has(requestId)) return false;
+    this.entries.set(requestId, "pending");
     return true;
   }
 
-  // Releases the in-flight lock after the IPC promise settles.
+  // Marks requestId as settled so duplicate clicks are ignored until the snapshot removes it.
+  markSettled(requestId: string): void {
+    this.entries.set(requestId, "settled");
+  }
+
+  // Releases the in-flight lock after a retryable failure so the user can retry.
   finish(requestId: string): void {
-    this.inFlight.delete(requestId);
+    this.entries.delete(requestId);
   }
 
-  // Checks whether a reply for requestId is currently in flight.
+  // Removes locks for requests that are no longer present in the live snapshot.
+  pruneClosed(openRequestIds: ReadonlySet<string>): void {
+    for (const key of [...this.entries.keys()]) {
+      if (!openRequestIds.has(key)) {
+        this.entries.delete(key);
+      }
+    }
+  }
+
+  // Checks whether a reply for requestId is currently pending or settled.
   isPending(requestId: string): boolean {
-    return this.inFlight.has(requestId);
+    return this.entries.has(requestId);
   }
 
-  // Returns the current number of tracked in-flight locks (for boundary tests).
+  // Returns the current number of tracked locks (for boundary tests).
   size(): number {
-    return this.inFlight.size;
+    return this.entries.size;
   }
 }

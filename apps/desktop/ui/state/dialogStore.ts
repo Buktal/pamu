@@ -155,7 +155,7 @@ export interface SetupTerminalRequest {
   providerName: string;
   command: string;
   label?: string;
-  onExitRecheck?: () => Promise<void> | void;
+  onExitRecheck?: () => unknown;
 }
 
 interface SetupTerminalStoreState {

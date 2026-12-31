@@ -34,6 +34,7 @@ impl State {
             runtime_launch,
             provider,
             workspace_trust,
+            repo_root_key,
             trigger,
             custom_instructions,
             timeout: timeout_duration,
@@ -44,6 +45,7 @@ impl State {
             model_id: record.model_id.clone(),
             reasoning_effort: record.reasoning_effort.clone(),
             allow_hot_switch: false,
+            repo_root_key,
         };
         let connection = self.ensure_ready_provider_connection(
             thread_id,

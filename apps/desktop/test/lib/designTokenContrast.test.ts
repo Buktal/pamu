@@ -247,7 +247,7 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     expect(lightTokens["--input-border"]).toBe("rgb(13 13 13 / 12%)");
     expect(lightTokens["--input-border-hover"]).toBe("rgb(13 13 13 / 18%)");
     expect(lightTokens["--input-border-focused"]).toBe("rgb(13 13 13 / 24%)");
-    expect(lightTokens["--warning"]).toBe("#e07b00");
+    expect(lightTokens["--warning"]).toBe("#b86000");
     expect(darkTokens["--border"]).toBe("rgb(255 255 255 / 10%)");
     expect(darkTokens["--border-subtle"]).toBe("rgb(255 255 255 / 6%)");
     expect(darkTokens["--input-border"]).toBe("rgb(255 255 255 / 10%)");
@@ -273,5 +273,56 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     expect(themeTokens["--color-destructive-solid-foreground"]).toBe(
       "var(--destructive-solid-foreground)",
     );
+  });
+
+  test("Status indicator and switch-track tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1) across key surfaces", () => {
+    const indicatorSurfaces = ["--sidebar", "--background", "--card"] as const;
+    const indicatorTokens = [
+      "--info",
+      "--success",
+      "--warning",
+      "--destructive",
+      "--switch-track-off",
+    ] as const;
+
+    for (const theme of [
+      { name: "Light", tokens: lightTokens },
+      { name: "Dark", tokens: darkTokens },
+    ]) {
+      for (const token of indicatorTokens) {
+        const fg = requireToken(theme.tokens, token);
+        for (const surface of indicatorSurfaces) {
+          const bg = requireToken(theme.tokens, surface);
+          const ratio = contrastRatio(fg, bg);
+          expect(
+            ratio,
+            `${theme.name} ${token} (${fg}) on ${surface} (${bg}) = ${ratio.toFixed(2)}:1`,
+          ).toBeGreaterThanOrEqual(MIN_NON_TEXT_CONTRAST);
+        }
+      }
+    }
+  });
+
+  test("Destructive menu item hover text meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) in Light and Dark themes", () => {
+    for (const theme of [
+      { name: "Light", tokens: lightTokens },
+      { name: "Dark", tokens: darkTokens },
+    ]) {
+      const menuBg = parseColor(requireToken(theme.tokens, "--menu"));
+      const hoverFill = compositeOver(
+        parseColor(requireToken(theme.tokens, "--destructive-surface")),
+        menuBg,
+      );
+      const fg = parseColor(
+        requireToken(theme.tokens, "--destructive-surface-foreground"),
+      );
+      const l1 = relativeLuminance(compositeOver(fg, hoverFill));
+      const l2 = relativeLuminance(hoverFill);
+      const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      expect(
+        ratio,
+        `${theme.name} destructive menu hover = ${ratio.toFixed(2)}:1`,
+      ).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
   });
 });

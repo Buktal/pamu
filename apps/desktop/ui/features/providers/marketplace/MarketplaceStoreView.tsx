@@ -29,6 +29,7 @@ import {
 } from "@/components/FormField";
 import {
   SettingsCard,
+  SettingsDashedEmptyState,
   SettingsPageHeader,
   SettingsResourceGroupHeader,
 } from "@/components/SettingsLayout";
@@ -136,7 +137,7 @@ function MarketplaceFilterBar({
       >
         <TabsList
           variant="line"
-          aria-label={t("marketplace.title")}
+          aria-label={t("marketplace.filterTabsAria")}
           className="h-auto flex-wrap gap-4 border-b border-border-subtle bg-transparent p-0"
         >
           {FILTER_PILLS.map((pill) => {
@@ -166,6 +167,9 @@ function MarketplaceFilterBar({
         </InputGroupAddon>
         <AppInputGroupInput
           type="text"
+          role="searchbox"
+          spellCheck={false}
+          autoComplete="off"
           data-testid="marketplace-search-input"
           value={searchQuery}
           onChange={(event) => onSearchChange(event.target.value)}
@@ -436,33 +440,27 @@ export function MarketplaceStoreView({
           </Button>
         </SettingsCard>
       ) : filteredEntries.length === 0 ? (
-        <SettingsCard
-          divided={false}
+        <SettingsDashedEmptyState
           testId="marketplace-empty"
-          className="items-center justify-center gap-2 px-6 py-14 text-center"
-        >
-          <h2 className="text-base font-medium text-foreground">
-            {t("marketplace.emptyResultsTitle")}
-          </h2>
-          <p className="max-w-md text-sm text-muted-foreground">
-            {t("marketplace.emptyResultsDescription")}
-          </p>
-          {(activeFilter !== "all" || searchQuery.trim().length > 0) && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="marketplace-clear-filters"
-              onClick={() => {
-                onFilterChange("all");
-                onSearchChange("");
-              }}
-              className="mt-2"
-            >
-              {t("archive.clearFiltersAction")}
-            </Button>
-          )}
-        </SettingsCard>
+          title={t("marketplace.emptyResultsTitle")}
+          description={t("marketplace.emptyResultsDescription")}
+          action={
+            (activeFilter !== "all" || searchQuery.trim().length > 0) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="marketplace-clear-filters"
+                onClick={() => {
+                  onFilterChange("all");
+                  onSearchChange("");
+                }}
+              >
+                {t("archive.clearFiltersAction")}
+              </Button>
+            )
+          }
+        />
       ) : (
         <div className="@container flex flex-col gap-6">
           {grouped.builtin.length > 0 && (

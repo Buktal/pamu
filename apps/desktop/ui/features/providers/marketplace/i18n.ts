@@ -30,6 +30,7 @@ export const marketplaceLocale = defineLocaleBundle({
       filterExternal: "扩展生态",
       searchPlaceholder: "搜索智能体名称或简介…",
       searchLabel: "搜索智能体",
+      filterTabsAria: "智能体筛选标签",
       clearSearch: "清除搜索",
       dismissBanner: "关闭提示",
       sectionBuiltinTitle: "内置智能体",
@@ -69,6 +70,7 @@ export const marketplaceLocale = defineLocaleBundle({
       detailNotFoundDescription:
         "该条目可能已移除或尚未加载完成，请返回市场重试。",
       detailRefreshAction: "刷新检测",
+      detailRefreshedNotice: "已完成检测并刷新状态。",
       detailWebsiteLink: "官方网站",
       detailRepositoryLink: "代码仓库",
       detailMoreActionsLabel: "更多操作",
@@ -124,6 +126,7 @@ export const marketplaceLocale = defineLocaleBundle({
       filterExternal: "Ecosystem",
       searchPlaceholder: "Search agents by name or summary…",
       searchLabel: "Search agents",
+      filterTabsAria: "Agent filter tabs",
       clearSearch: "Clear search",
       dismissBanner: "Dismiss notice",
       sectionBuiltinTitle: "Built-in Agents",
@@ -163,6 +166,7 @@ export const marketplaceLocale = defineLocaleBundle({
       detailNotFoundDescription:
         "This entry may have been removed or hasn't finished loading yet.",
       detailRefreshAction: "Refresh",
+      detailRefreshedNotice: "Detection refreshed.",
       detailWebsiteLink: "Website",
       detailRepositoryLink: "Repository",
       detailMoreActionsLabel: "More actions",

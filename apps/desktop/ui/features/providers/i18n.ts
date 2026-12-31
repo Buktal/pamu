@@ -184,7 +184,7 @@ export const providersLocale = defineLocaleBundle({
       testConnectionAction: "测试连接",
       testingConnection: "正在测试…",
       testConnectionHint: "保存并验证当前 API 密钥与接口地址是否可用。",
-      apiValidationMissingKey: "请先填写 API 密钥再测试连接。",
+      apiValidationMissingKey: "请先填写 API 密钥。",
       apiValidationInvalidBaseUrl:
         "API 地址无效，请填写以 http:// 或 https:// 开头的完整地址。",
       authLabelGoogleAccount: "Google 账号",
@@ -315,6 +315,11 @@ export const providersLocale = defineLocaleBundle({
       secretClear: "清空",
       secretKeep: "保留原值",
       secretWillClear: "保存后将清空已保存的值",
+      secretSensitiveOffWillClear: "关闭敏感标记后，保存时将清空已保存的值",
+      secretUnsavedCleared: "已清除未保存的敏感草稿",
+      secretRowLimitReached: "已达上限（{{max}} 项）",
+      secretKeyTooLong: "名称不能超过 {{max}} 字节",
+      secretValueTooLarge: "值不能超过 {{max}} 字节",
       secretEnterNewPlaceholder: "输入新值",
       secretShowValue: "显示输入内容",
       secretHideValue: "隐藏输入内容",
@@ -538,8 +543,7 @@ export const providersLocale = defineLocaleBundle({
       testingConnection: "Testing…",
       testConnectionHint:
         "Save and verify the current API key and endpoint address.",
-      apiValidationMissingKey:
-        "Enter an API key before testing the connection.",
+      apiValidationMissingKey: "Enter an API key.",
       apiValidationInvalidBaseUrl:
         "Invalid API address. Enter a full URL starting with http:// or https://.",
       authLabelGoogleAccount: "Google account",
@@ -677,6 +681,12 @@ export const providersLocale = defineLocaleBundle({
       secretClear: "Clear",
       secretKeep: "Keep",
       secretWillClear: "The saved value will be cleared on save",
+      secretSensitiveOffWillClear:
+        "Disabling Sensitive will clear the saved value on save",
+      secretUnsavedCleared: "Cleared unsaved sensitive draft",
+      secretRowLimitReached: "Limit reached ({{max}} items)",
+      secretKeyTooLong: "Key cannot exceed {{max}} bytes",
+      secretValueTooLarge: "Value cannot exceed {{max}} bytes",
       secretEnterNewPlaceholder: "Enter new value",
       secretShowValue: "Show input",
       secretHideValue: "Hide input",

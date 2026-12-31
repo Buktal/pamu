@@ -142,7 +142,7 @@ function ScheduleCadenceCard({
               onChange={(event) =>
                 onChangeDraft({ ...draft, onceDate: event.target.value })
               }
-              className="h-8 w-48 rounded-lg px-3 tabular-nums"
+              className="h-8 w-48 rounded-lg border-input-border bg-input px-3 text-foreground tabular-nums"
             />
           }
         />
@@ -156,6 +156,7 @@ function ScheduleCadenceCard({
             <MultiSelectToggleGroup
               values={draft.weekdays.map(String)}
               ariaLabel={t("schedules.weekdaysLabel")}
+              disabled={disabled}
               testId="schedule-weekdays-toggle"
               options={weekdayOptions}
               onValuesChange={(nextDays) =>
@@ -190,7 +191,7 @@ function ScheduleCadenceCard({
                     : { ...draft, timeOfDay: event.target.value },
                 )
               }
-              className="h-8 w-48 rounded-lg px-3 tabular-nums"
+              className="h-8 w-48 rounded-lg border-input-border bg-input px-3 text-foreground tabular-nums"
             />
           }
         />
@@ -337,6 +338,7 @@ export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
             <Input
               id="schedule-title-input"
               data-testid="schedule-title-input"
+              disabled={props.saving}
               value={draft.title}
               maxLength={MAX_SCHEDULED_TASK_TITLE_CHARS}
               placeholder={t("schedules.titlePlaceholder")}
@@ -380,6 +382,7 @@ export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
               control={
                 <AppSelect<ScheduledTaskDestinationMode>
                   value={draft.destinationMode}
+                  disabled={props.saving}
                   ariaLabel={t("schedules.destinationLabel")}
                   triggerClassName="w-64"
                   onValueChange={(destinationMode) =>
@@ -409,6 +412,7 @@ export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
               control={
                 <Input
                   value={draft.gateCommand}
+                  disabled={props.saving}
                   maxLength={MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS}
                   placeholder={t("schedules.gatePlaceholder")}
                   aria-label={t("schedules.gateLabel")}
@@ -437,6 +441,7 @@ export function ScheduleEditorSection(props: ScheduleEditorSectionProps) {
               type="button"
               variant="outline"
               size="lg"
+              disabled={props.saving}
               onClick={props.onBack}
             >
               {t("schedules.cancelButton")}

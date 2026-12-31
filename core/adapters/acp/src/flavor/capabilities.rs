@@ -81,6 +81,11 @@ pub trait AcpFlavor: Send + Sync {
         None
     }
 
+    /// Returns whether this flavor persists an instance-level disk catalog cache across workspaces.
+    fn persists_instance_catalog_cache(&self) -> bool {
+        false
+    }
+
     /// Reconciles live-session observed models or slash commands against any flavor-owned cache
     /// and custom models, returning the canonical catalog to emit to the runtime.
     fn reconcile_observed_catalog(

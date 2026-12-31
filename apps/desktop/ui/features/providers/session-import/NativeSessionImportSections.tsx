@@ -7,6 +7,7 @@
 import type { NativeSessionImportCandidate } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle, Download, RefreshCw, Search, X } from "lucide-react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
@@ -45,7 +46,7 @@ export function ProviderInstanceRail({
 }: {
   instances: readonly ProviderInstanceState[];
   selectedInstanceId: string | null;
-  sessionCounts?: Readonly<Record<string, number>>;
+  sessionCounts?: Readonly<Record<string, number | string>>;
   disabled: boolean;
   onSelectInstance: (instanceId: string) => void;
 }) {
@@ -125,21 +126,17 @@ export function ImportFilterToolbar({
 }) {
   const { t, i18n } = useTranslation();
   const isZh = i18n.language.startsWith("zh");
-  const truncatedWsName =
-    scopedWorkspaceName && scopedWorkspaceName.length > 14
-      ? `${scopedWorkspaceName.slice(0, 13)}…`
-      : scopedWorkspaceName;
 
   const scopeOptions: SegmentedControlOption<SessionImportScope>[] = [
     {
       value: "current",
-      label: truncatedWsName ? (
+      label: scopedWorkspaceName ? (
         <span className="inline-flex max-w-52 min-w-0 items-center gap-0.5">
           <span className="shrink-0">
             {t("sessionImport.scopeCurrentWorkspace")}
           </span>
-          <span className="truncate" title={scopedWorkspaceName ?? undefined}>
-            {isZh ? `（${truncatedWsName}）` : ` (${truncatedWsName})`}
+          <span className="max-w-32 truncate" title={scopedWorkspaceName}>
+            {isZh ? `（${scopedWorkspaceName}）` : ` (${scopedWorkspaceName})`}
           </span>
         </span>
       ) : (
@@ -187,6 +184,7 @@ export function ImportFilterToolbar({
         </InputGroupAddon>
         <AppInputGroupInput
           type="text"
+          role="searchbox"
           value={keyword}
           disabled={importing}
           spellCheck={false}
@@ -203,7 +201,7 @@ export function ImportFilterToolbar({
           <InputGroupAddon align="inline-end">
             <InputGroupButton
               size="icon-xs"
-              aria-label={t("marketplace.clearSearch")}
+              aria-label={t("sessionImport.clearSearch")}
               onClick={() => onChangeKeyword("")}
             >
               <X className="size-3" />
@@ -262,33 +260,56 @@ export function ImportListSelectionBar({
   visibleCount,
   visibleSelectableIds,
   visibleSelectedCount,
+  hiddenSelectedCount = 0,
   loading,
   loadError,
   importing,
   onSelectAllVisible,
+  onDeselectVisible,
   onClearSelection,
 }: {
   visibleCount: number;
   visibleSelectableIds: readonly string[];
   visibleSelectedCount: number;
+  hiddenSelectedCount?: number;
   loading: boolean;
   loadError: string | null;
   importing: boolean;
   onSelectAllVisible: (nativeSessions: readonly string[]) => void;
+  onDeselectVisible?: (nativeSessions: readonly string[]) => void;
   onClearSelection: () => void;
 }) {
   const { t } = useTranslation();
+  const selectAllId = useId();
 
   if (loading || loadError || visibleCount === 0) {
     return null;
   }
 
   const hasSelectable = visibleSelectableIds.length > 0;
+  if (!hasSelectable) {
+    return null;
+  }
+
   const allVisibleSelected =
-    hasSelectable && visibleSelectedCount === visibleSelectableIds.length;
+    visibleSelectedCount === visibleSelectableIds.length;
+  const isIndeterminate = visibleSelectedCount > 0 && !allVisibleSelected;
+  const deselectLabel =
+    hiddenSelectedCount > 0 && onDeselectVisible
+      ? t("sessionImport.deselectVisible")
+      : t("sessionImport.clearSelection");
+  const actionLabel = allVisibleSelected
+    ? deselectLabel
+    : t("sessionImport.selectAllVisible", {
+        count: visibleSelectableIds.length,
+      });
   const toggleAll = () => {
     if (allVisibleSelected) {
-      onClearSelection();
+      if (onDeselectVisible) {
+        onDeselectVisible(visibleSelectableIds);
+      } else {
+        onClearSelection();
+      }
     } else {
       onSelectAllVisible(visibleSelectableIds);
     }
@@ -297,39 +318,24 @@ export function ImportListSelectionBar({
   return (
     <div className="flex items-center gap-3 border-b border-border-subtle/70 px-4 py-2 text-xs text-muted-foreground">
       <AppCheckbox
+        id={selectAllId}
         checked={allVisibleSelected}
-        disabled={!hasSelectable || importing}
-        aria-label={
-          allVisibleSelected
-            ? t("sessionImport.clearSelection")
-            : t("sessionImport.selectAllVisible", {
-                count: visibleSelectableIds.length,
-              })
-        }
+        indeterminate={isIndeterminate}
+        disabled={importing}
+        aria-label={actionLabel}
         onCheckedChange={toggleAll}
       />
-      {hasSelectable ? (
-        <Pressable
-          type="button"
-          disabled={importing}
-          data-testid="import-select-all-button"
-          onClick={toggleAll}
-          className="cursor-pointer rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {allVisibleSelected
-            ? t("sessionImport.clearSelection")
-            : t("sessionImport.selectAllVisible", {
-                count: visibleSelectableIds.length,
-              })}
-        </Pressable>
-      ) : (
-        <span className="text-xs text-subtle-foreground">
-          {t("sessionImport.selectedCountSummary", {
-            selected: 0,
-            selectable: 0,
-          })}
-        </span>
-      )}
+      <label
+        htmlFor={selectAllId}
+        data-testid="import-select-all-button"
+        className={cn(
+          "cursor-pointer select-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground",
+          importing &&
+            "cursor-not-allowed opacity-50 hover:text-muted-foreground",
+        )}
+      >
+        {actionLabel}
+      </label>
     </div>
   );
 }
@@ -342,6 +348,7 @@ export function ImportCandidatesList({
   loading,
   loadingMore,
   loadError,
+  loadMoreError,
   importing,
   importingCopySessionId,
   locale,
@@ -357,6 +364,7 @@ export function ImportCandidatesList({
   loading: boolean;
   loadingMore: boolean;
   loadError: string | null;
+  loadMoreError?: string | null;
   importing: boolean;
   importingCopySessionId: string | null;
   locale: string;
@@ -431,6 +439,30 @@ export function ImportCandidatesList({
         ))}
       </div>
 
+      {loadMoreError && (
+        <div className="border-t border-border-subtle/70 px-4 py-2.5">
+          <StatusAlert
+            tone="destructive"
+            density="compact"
+            data-testid="import-load-more-error"
+            icon={<AlertCircle />}
+            title={t("sessionImport.loadErrorTitle")}
+            description={loadMoreError}
+            action={
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={loadingMore || importing}
+                onClick={onLoadMore}
+              >
+                {t("sessionImport.retryLoadAction")}
+              </Button>
+            }
+          />
+        </div>
+      )}
+
       {nextCursor !== null && (
         <div className="flex justify-center border-t border-border-subtle/70 py-3">
           <Button
@@ -474,14 +506,23 @@ export function ImportSelectionFooter({
 }) {
   const { t } = useTranslation();
   const canImport = !importing && totalSelectedCount > 0;
+  const hiddenSelectedCount = Math.max(
+    0,
+    totalSelectedCount - visibleSelectedCount,
+  );
 
   return (
     <AppDialogFooter flush={false} className="shrink-0 sm:justify-between">
       <span className="text-sm text-muted-foreground tabular-nums">
-        {t("sessionImport.selectedCountSummary", {
-          selected: visibleSelectedCount,
-          selectable: visibleSelectableIds.length,
-        })}
+        {hiddenSelectedCount > 0
+          ? t("sessionImport.selectedCountWithHidden", {
+              selected: totalSelectedCount,
+              hidden: hiddenSelectedCount,
+            })
+          : t("sessionImport.selectedCountSummary", {
+              selected: visibleSelectedCount,
+              selectable: visibleSelectableIds.length,
+            })}
       </span>
 
       <div className="flex items-center gap-2">

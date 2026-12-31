@@ -1,142 +1,48 @@
 /**
  * Pure data model for the Call Trace workbench.
  * Merges persisted `ThreadTraceSnapshot` turns with live streaming `ThreadSnapshot` turns,
- * projects every turn into inspectable steps with timing and anomaly flags, and formats metrics.
+ * caches immutable terminal turn projections via `WeakMap<Turn, ...>`, and formats metrics.
  */
 
 import {
   type CostConfidence,
   MAX_THREAD_TRACE_TURNS,
-  type SubagentTraceEntry,
   type ThreadSnapshot,
   type ThreadTraceSnapshot,
   type ThreadUsageSummary,
   type Turn,
-  type TurnItem,
+  type TurnItemDetail,
   type TurnTraceUsage,
 } from "@pamu/contracts";
+import type { TurnItemDetailEntry } from "@/agent/projection";
 import {
-  deriveToolDisplaySummary,
-  firstNonEmptyLine,
+  resolveReasoningDetailOverlay,
+  resolveToolCallDetailOverlay,
 } from "@/features/threads/turn/turnWorkModel";
-import { normalizeReportableErrorId } from "@/lib/feedbackLinks";
 import { formatUsageUsd } from "@/lib/format";
 import { parsePromptSelectionQuotes } from "@/lib/selection-quotes";
+import {
+  buildItemStep,
+  buildPromptStep,
+  getItemStartedAt,
+  isTurnTerminal,
+  resolveTerminalTurnEnd,
+} from "./traceStepBuilders";
+import type {
+  BuiltTraceModel,
+  TraceStepEntry,
+  TraceTurnGroup,
+} from "./traceTypes";
 
-// Formats a turn prompt into a single clean preview line without leaking raw `pamu-quote` JSON fences.
-export function formatTracePromptPreview(rawPrompt: string): string {
-  const parsed = parsePromptSelectionQuotes(rawPrompt);
-  const visible = firstNonEmptyLine(parsed.visiblePrompt);
-  if (visible) return visible;
-  const firstQuote = parsed.quotes[0];
-  if (!firstQuote) return "";
-  if (firstQuote.sourceKind === "pptx" && firstQuote.pptxElement?.comment) {
-    return firstNonEmptyLine(firstQuote.pptxElement.comment) ?? "";
-  }
-  if (firstQuote.sourceKind === "web" && firstQuote.webElement) {
-    return `<${firstQuote.webElement.tagName}> ${firstQuote.webElement.selector}`;
-  }
-  return firstNonEmptyLine(firstQuote.text) ?? "";
-}
-
-// Returns true for synthetic restart/exit interruption records that are not reportable failures.
-function isSyntheticInterruption(
-  turn: Turn,
-  detail: { code?: string | null; errorId?: string | null } | null,
-): boolean {
-  return (
-    turn.status === "interrupted" &&
-    detail !== null &&
-    (detail.code === "interrupted" ||
-      normalizeReportableErrorId(detail.errorId) === null)
-  );
-}
-
-export type TraceStepKind =
-  | "user_turn"
-  | "reasoning"
-  | "tool_call"
-  | "subagent_summary"
-  | "assistant_text"
-  | "plan_update"
-  | "compaction"
-  | "handoff"
-  | "fork_notice"
-  | "permission_rule_audit"
-  | "failure";
-
-export type TraceStepStatus =
-  "running" | "completed" | "failed" | "interrupted";
-
-export interface TraceStepEntry {
-  id: string;
-  turnId: string;
-  turnOrdinal: number;
-  kind: TraceStepKind;
-  item: TurnItem | null;
-  turn: Turn;
-  status: TraceStepStatus;
-  isAnomaly: boolean;
-  startedAt: number;
-  completedAt: number | null;
-  durationMs: number;
-  title: string;
-  preview: string;
-  searchText: string;
-  usage: TurnTraceUsage | null;
-}
-
-export interface TraceTurnGroup {
-  turn: Turn;
-  ordinal: number;
-  startedAt: number;
-  completedAt: number | null;
-  durationMs: number;
-  usage: TurnTraceUsage | null;
-  anomalyCount: number;
-  steps: TraceStepEntry[];
-}
-
-export interface TraceOverviewMetrics {
-  activeDurationMs: number;
-  isLive: boolean;
-  turnCount: number;
-  toolCallCount: number;
-  subagentCount: number;
-  anomalyCount: number;
-  totalTokens: number;
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  reasoningTokens: number;
-  cacheHitRate: number | null;
-  costConfidence: CostConfidence;
-  costNanodollars: number | null;
-  latestModelId: string | null;
-  hasUsage: boolean;
-}
-
-export interface BuiltTraceModel {
-  groups: TraceTurnGroup[];
-  steps: TraceStepEntry[];
-  metrics: TraceOverviewMetrics;
-}
-
-// Summarizes one nested `SubagentTraceEntry` into a single concise monospace line.
-export function formatSubagentTraceEntryLine(
-  entry: SubagentTraceEntry,
-): string {
-  const headline =
-    firstNonEmptyLine(entry.title) ??
-    firstNonEmptyLine(entry.toolName) ??
-    firstNonEmptyLine(entry.text) ??
-    firstNonEmptyLine(entry.inputPreview) ??
-    firstNonEmptyLine(entry.output) ??
-    firstNonEmptyLine(entry.error) ??
-    entry.kind;
-  return headline;
-}
+export {
+  type BuiltTraceModel,
+  formatSubagentTraceEntryLine,
+  formatTracePromptPreview,
+  type TraceOverviewMetrics,
+  type TraceStepEntry,
+  type TraceTurnGroup,
+  userTurnStepId,
+} from "./traceTypes";
 
 // Formats a millisecond span into crisp monospace units (`18ms`, `1.42s`, `2m 14s`).
 export function formatTraceDuration(ms: number): string {
@@ -170,437 +76,6 @@ export function formatTraceSpend(
   return confidence === "estimated" ? `~${formatted}` : formatted;
 }
 
-// Builds the stable synthetic step identifier representing a turn's user input and context row.
-export function userTurnStepId(turnId: string): string {
-  return `turn:${turnId}:prompt`;
-}
-
-// Maps a raw `TurnStatus` into the simplified four-state trace step indicator.
-function mapTurnStatus(status: Turn["status"]): TraceStepStatus {
-  if (status === "failed") return "failed";
-  if (status === "interrupted") return "interrupted";
-  if (status === "completed") return "completed";
-  return "running";
-}
-
-// Returns true when a turn has reached one of its terminal execution states.
-function isTurnTerminal(status: Turn["status"]): boolean {
-  return (
-    status === "completed" || status === "failed" || status === "interrupted"
-  );
-}
-
-// Builds a `TraceStepEntry` from a `tool_call` item.
-function buildToolStep(
-  id: string,
-  turn: Turn,
-  ordinal: number,
-  item: Extract<TurnItem, { kind: "tool_call" }>,
-  nowMs: number,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  const failed =
-    item.status === "failed" ||
-    (typeof item.exitCode === "number" && item.exitCode !== 0) ||
-    Boolean(item.error);
-  const status: TraceStepStatus = failed
-    ? "failed"
-    : item.status === "running"
-      ? "running"
-      : "completed";
-  const end =
-    item.completedAt ?? (isTurnTerminal(turn.status) ? turn.completedAt : null);
-  return {
-    id,
-    turnId: turn.id,
-    turnOrdinal: ordinal,
-    kind: "tool_call",
-    item,
-    turn,
-    status,
-    isAnomaly: failed,
-    startedAt: item.startedAt,
-    completedAt: end,
-    durationMs: Math.max(0, (end ?? nowMs) - item.startedAt),
-    title: item.title.trim() || item.toolName,
-    preview: deriveToolDisplaySummary(item),
-    searchText: [
-      item.toolName,
-      item.title,
-      item.command,
-      item.input,
-      item.output,
-      item.result,
-      item.error,
-    ]
-      .filter(Boolean)
-      .join("\n")
-      .toLowerCase(),
-    usage,
-  };
-}
-
-// Builds a `TraceStepEntry` from a `subagent_summary` item.
-function buildSubagentStep(
-  id: string,
-  turn: Turn,
-  ordinal: number,
-  item: Extract<TurnItem, { kind: "subagent_summary" }>,
-  nowMs: number,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  const active =
-    item.status === "pending" ||
-    item.status === "running" ||
-    item.status === "waiting";
-  const failed = item.status === "failed" || Boolean(item.error);
-  const status: TraceStepStatus = failed
-    ? "failed"
-    : item.status === "cancelled" || item.status === "interrupted"
-      ? "interrupted"
-      : active
-        ? "running"
-        : "completed";
-  const end =
-    item.endedAt ?? (isTurnTerminal(turn.status) ? turn.completedAt : null);
-  const label = item.taskTitle?.trim() || item.role?.trim() || item.name;
-  return {
-    id,
-    turnId: turn.id,
-    turnOrdinal: ordinal,
-    kind: "subagent_summary",
-    item,
-    turn,
-    status,
-    isAnomaly: failed,
-    startedAt: item.startedAt,
-    completedAt: end,
-    durationMs: Math.max(0, (end ?? nowMs) - item.startedAt),
-    title: item.name,
-    preview: firstNonEmptyLine(item.summary) ?? label,
-    searchText: [
-      item.name,
-      item.role,
-      item.taskTitle,
-      item.promptPreview,
-      item.summary,
-      item.error,
-      ...item.traceItems.map(formatSubagentTraceEntryLine),
-    ]
-      .filter(Boolean)
-      .join("\n")
-      .toLowerCase(),
-    usage,
-  };
-}
-
-// Returns the start epoch timestamp of a `TurnItem` across all variants.
-function getItemStartedAt(item: TurnItem): number {
-  return item.kind === "tool_call" || item.kind === "subagent_summary"
-    ? item.startedAt
-    : item.createdAt;
-}
-
-// Builds a `TraceStepEntry` from reasoning, assistant text, or failure items.
-function buildContentOrFailureStep(
-  id: string,
-  turn: Turn,
-  ordinal: number,
-  item: Extract<TurnItem, { kind: "reasoning" | "assistant_text" | "failure" }>,
-  nextItemStartedAt: number | null,
-  nowMs: number,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  const turnDone = isTurnTerminal(turn.status);
-  if (item.kind === "reasoning") {
-    const end = item.completedAt ?? (turnDone ? turn.completedAt : null);
-    return {
-      id,
-      turnId: turn.id,
-      turnOrdinal: ordinal,
-      kind: "reasoning",
-      item,
-      turn,
-      status: !turnDone && item.completedAt === null ? "running" : "completed",
-      isAnomaly: false,
-      startedAt: item.createdAt,
-      completedAt: end,
-      durationMs: Math.max(0, (end ?? nowMs) - item.createdAt),
-      title: "reasoning",
-      preview: firstNonEmptyLine(item.text) ?? "",
-      searchText: item.text.toLowerCase(),
-      usage,
-    };
-  }
-  if (item.kind === "failure") {
-    const syntheticInterrupt = isSyntheticInterruption(turn, item.detail);
-    return {
-      id,
-      turnId: turn.id,
-      turnOrdinal: ordinal,
-      kind: "failure",
-      item,
-      turn,
-      status: syntheticInterrupt ? "interrupted" : "failed",
-      isAnomaly: !syntheticInterrupt,
-      startedAt: item.createdAt,
-      completedAt: item.createdAt,
-      durationMs: 0,
-      title: item.detail.code ?? item.detail.category,
-      preview: firstNonEmptyLine(item.detail.summary) ?? "",
-      searchText: [
-        item.detail.category,
-        item.detail.code,
-        item.detail.summary,
-        normalizeReportableErrorId(item.detail.errorId),
-        item.detail.rawDetail,
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .toLowerCase(),
-      usage,
-    };
-  }
-  const isStreaming = !turnDone && nextItemStartedAt === null;
-  const end =
-    nextItemStartedAt ??
-    (turnDone ? (turn.completedAt ?? item.createdAt) : null);
-  return {
-    id,
-    turnId: turn.id,
-    turnOrdinal: ordinal,
-    kind: "assistant_text",
-    item,
-    turn,
-    status: isStreaming ? "running" : "completed",
-    isAnomaly: false,
-    startedAt: item.createdAt,
-    completedAt: end,
-    durationMs: Math.max(0, (end ?? nowMs) - item.createdAt),
-    title: "assistant_text",
-    preview: firstNonEmptyLine(item.text) ?? "",
-    searchText: item.text.toLowerCase(),
-    usage,
-  };
-}
-
-// Builds a `TraceStepEntry` from a `permission_rule_audit` item.
-function buildPermissionRuleAuditStep(
-  id: string,
-  turn: Turn,
-  ordinal: number,
-  item: Extract<TurnItem, { kind: "permission_rule_audit" }>,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  return {
-    id,
-    turnId: turn.id,
-    turnOrdinal: ordinal,
-    kind: "permission_rule_audit",
-    item,
-    turn,
-    status: "completed",
-    isAnomaly: item.effect === "deny",
-    startedAt: item.createdAt,
-    completedAt: item.createdAt,
-    durationMs: 0,
-    title: "permission_rule_audit",
-    preview: `${item.effect}: ${item.command} (${item.pattern})`,
-    searchText: [item.effect, item.pattern, item.command]
-      .join("\n")
-      .toLowerCase(),
-    usage,
-  };
-}
-
-// Builds a `TraceStepEntry` from compaction, plan update, handoff, or fork notice items.
-function buildLifecycleItemStep(
-  id: string,
-  turn: Turn,
-  ordinal: number,
-  item: Extract<
-    TurnItem,
-    { kind: "compaction" | "plan_update" | "handoff" | "fork_notice" }
-  >,
-  nowMs: number,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  if (item.kind === "compaction") {
-    const failed = item.status === "failed" || Boolean(item.error);
-    const active = item.status === "running" || item.status === "queued";
-    const end = item.completedAt ?? (active ? null : item.createdAt);
-    return {
-      id,
-      turnId: turn.id,
-      turnOrdinal: ordinal,
-      kind: "compaction",
-      item,
-      turn,
-      status: failed ? "failed" : active ? "running" : "completed",
-      isAnomaly: failed,
-      startedAt: item.createdAt,
-      completedAt: end,
-      durationMs: Math.max(0, (end ?? nowMs) - item.createdAt),
-      title: "compaction",
-      preview: firstNonEmptyLine(item.summary ?? item.error) ?? "",
-      searchText: [item.summary, item.error, item.customInstructions]
-        .filter(Boolean)
-        .join("\n")
-        .toLowerCase(),
-      usage,
-    };
-  }
-  if (item.kind === "plan_update") {
-    return {
-      id,
-      turnId: turn.id,
-      turnOrdinal: ordinal,
-      kind: "plan_update",
-      item,
-      turn,
-      status: "completed",
-      isAnomaly: false,
-      startedAt: item.createdAt,
-      completedAt: item.createdAt,
-      durationMs: 0,
-      title: "plan_update",
-      preview:
-        firstNonEmptyLine(item.explanation) ??
-        item.steps.map((s) => s.content)[0] ??
-        "",
-      searchText: [item.explanation, ...item.steps.map((s) => s.content)]
-        .filter(Boolean)
-        .join("\n")
-        .toLowerCase(),
-      usage,
-    };
-  }
-  if (item.kind === "handoff") {
-    return {
-      id,
-      turnId: turn.id,
-      turnOrdinal: ordinal,
-      kind: "handoff",
-      item,
-      turn,
-      status: "completed",
-      isAnomaly: false,
-      startedAt: item.createdAt,
-      completedAt: item.createdAt,
-      durationMs: 0,
-      title: "handoff",
-      preview: `${item.fromProviderId} → ${item.toProviderId}`,
-      searchText: [
-        item.fromProviderId,
-        item.toProviderId,
-        item.fromInstanceId,
-        item.toInstanceId,
-      ]
-        .join("\n")
-        .toLowerCase(),
-      usage,
-    };
-  }
-  const forkTitle = item.sourceThreadTitle ?? item.sourceThreadId;
-  return {
-    id,
-    turnId: turn.id,
-    turnOrdinal: ordinal,
-    kind: "fork_notice",
-    item,
-    turn,
-    status: "completed",
-    isAnomaly: false,
-    startedAt: item.createdAt,
-    completedAt: item.createdAt,
-    durationMs: 0,
-    title: "fork_notice",
-    preview: forkTitle,
-    searchText: forkTitle.toLowerCase(),
-    usage,
-  };
-}
-
-// Dispatches a single `TurnItem` into its normalized `TraceStepEntry`.
-function buildItemStep(
-  turn: Turn,
-  ordinal: number,
-  item: TurnItem,
-  nextItemStartedAt: number | null,
-  nowMs: number,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  const id = `turn:${turn.id}:item:${item.id}`;
-  if (item.kind === "tool_call") {
-    return buildToolStep(id, turn, ordinal, item, nowMs, usage);
-  }
-  if (item.kind === "subagent_summary") {
-    return buildSubagentStep(id, turn, ordinal, item, nowMs, usage);
-  }
-  if (
-    item.kind === "reasoning" ||
-    item.kind === "assistant_text" ||
-    item.kind === "failure"
-  ) {
-    return buildContentOrFailureStep(
-      id,
-      turn,
-      ordinal,
-      item,
-      nextItemStartedAt,
-      nowMs,
-      usage,
-    );
-  }
-  if (item.kind === "permission_rule_audit") {
-    return buildPermissionRuleAuditStep(id, turn, ordinal, item, usage);
-  }
-  return buildLifecycleItemStep(id, turn, ordinal, item, nowMs, usage);
-}
-
-// Builds the synthetic lead prompt step for one turn group.
-function buildPromptStep(
-  turn: Turn,
-  ordinal: number,
-  elapsed: number,
-  usage: TurnTraceUsage | null,
-): TraceStepEntry {
-  const turnHasFailure =
-    turn.status === "failed" ||
-    (turn.failure !== null && !isSyntheticInterruption(turn, turn.failure));
-  const hasFailureItem = turn.items.some((item) => item.kind === "failure");
-  const promptPreview = formatTracePromptPreview(turn.prompt);
-  const parsedPrompt = parsePromptSelectionQuotes(turn.prompt);
-  return {
-    id: userTurnStepId(turn.id),
-    turnId: turn.id,
-    turnOrdinal: ordinal,
-    kind: "user_turn",
-    item: null,
-    turn,
-    status: mapTurnStatus(turn.status),
-    isAnomaly: turnHasFailure && !hasFailureItem,
-    startedAt: turn.startedAt,
-    completedAt: turn.completedAt,
-    durationMs: elapsed,
-    title: `turn-${ordinal}`,
-    preview: promptPreview,
-    searchText: [
-      parsedPrompt.visiblePrompt,
-      ...parsedPrompt.quotes.map((quote) => quote.text),
-      turn.modelId,
-      turn.provider,
-      normalizeReportableErrorId(turn.failure?.errorId),
-      turn.failure?.summary,
-      ...turn.references.map((ref) => ref.relativePath),
-    ]
-      .filter(Boolean)
-      .join("\n")
-      .toLowerCase(),
-    usage,
-  };
-}
-
 // Overlays live `ThreadSnapshot` turns onto persisted turns and caps the result to `MAX_THREAD_TRACE_TURNS`.
 export function mergeTraceTurnsBounded(
   trace: ThreadTraceSnapshot | null,
@@ -610,7 +85,7 @@ export function mergeTraceTurnsBounded(
   for (const turn of trace?.turns ?? []) {
     byId.set(turn.id, turn);
   }
-  if (liveSnapshot) {
+  if (liveSnapshot && (trace === null || liveSnapshot.seq > trace.seq)) {
     for (const liveTurn of liveSnapshot.turns) {
       const existing = byId.get(liveTurn.id);
       if (!existing) {
@@ -621,7 +96,15 @@ export function mergeTraceTurnsBounded(
         continue;
       }
       if (
-        !isTurnTerminal(existing.status) ||
+        !isTurnTerminal(existing.status) &&
+        (isTurnTerminal(liveTurn.status) ||
+          liveTurn.items.length > existing.items.length ||
+          (liveTurn.items.length === existing.items.length &&
+            liveTurn.response.length >= existing.response.length))
+      ) {
+        byId.set(liveTurn.id, liveTurn);
+      } else if (
+        isTurnTerminal(existing.status) &&
         liveTurn.items.length > existing.items.length
       ) {
         byId.set(liveTurn.id, liveTurn);
@@ -646,6 +129,74 @@ export function mergeTraceTurns(
   return mergeTraceTurnsBounded(trace, liveSnapshot).turns;
 }
 
+interface CachedTerminalTurnTrace {
+  ordinal: number;
+  usage: TurnTraceUsage | null;
+  group: TraceTurnGroup;
+  toolCallCount: number;
+  subagentCount: number;
+  anomalyCount: number;
+}
+
+// Reuses projected steps and lowercased searchText for immutable terminal turns across live ticks.
+const TERMINAL_TURN_TRACE_CACHE = new WeakMap<Turn, CachedTerminalTurnTrace>();
+
+// Builds one turn group's normalized trace steps and summary counters.
+function buildSingleTurnTrace(
+  turn: Turn,
+  ordinal: number,
+  usage: TurnTraceUsage | null,
+  nowMs: number,
+): CachedTerminalTurnTrace {
+  const terminal = isTurnTerminal(turn.status);
+  const turnEnd = terminal ? resolveTerminalTurnEnd(turn) : nowMs;
+  const elapsed =
+    usage?.durationMs !== null && usage?.durationMs !== undefined
+      ? Math.max(0, usage.durationMs)
+      : Math.max(0, turnEnd - turn.startedAt);
+
+  const steps: TraceStepEntry[] = [
+    buildPromptStep(turn, ordinal, elapsed, usage),
+  ];
+  let toolCallCount = 0;
+  let subagentCount = 0;
+  for (let itemIdx = 0; itemIdx < turn.items.length; itemIdx += 1) {
+    const item = turn.items[itemIdx];
+    if (!item) continue;
+    const nextItem = turn.items[itemIdx + 1];
+    const nextItemStartedAt = nextItem ? getItemStartedAt(nextItem) : null;
+    const step = buildItemStep(
+      turn,
+      ordinal,
+      item,
+      nextItemStartedAt,
+      nowMs,
+      usage,
+    );
+    if (step.kind === "tool_call") toolCallCount += 1;
+    if (step.kind === "subagent_summary") subagentCount += 1;
+    steps.push(step);
+  }
+  const anomalyCount = steps.filter((step) => step.isAnomaly).length;
+  return {
+    ordinal,
+    usage,
+    toolCallCount,
+    subagentCount,
+    anomalyCount,
+    group: {
+      turn,
+      ordinal,
+      startedAt: turn.startedAt,
+      completedAt: turn.completedAt,
+      durationMs: elapsed,
+      usage,
+      anomalyCount,
+      steps,
+    },
+  };
+}
+
 // Projects merged turns and usage rows into grouped steps plus overview KPI aggregates.
 export function buildTraceModel(params: {
   turns: readonly Turn[];
@@ -668,46 +219,34 @@ export function buildTraceModel(params: {
   params.turns.forEach((turn, idx) => {
     const ordinal = turn.ordinal > 0 ? turn.ordinal : idx + 1;
     const usage = usageByTurn.get(turn.id) ?? null;
-    if (!isTurnTerminal(turn.status)) isLive = true;
-    const elapsed =
-      usage?.durationMs !== null && usage?.durationMs !== undefined
-        ? Math.max(0, usage.durationMs)
-        : Math.max(0, (turn.completedAt ?? params.nowMs) - turn.startedAt);
-    activeDurationMs += elapsed;
+    const terminal = isTurnTerminal(turn.status);
+    if (!terminal) isLive = true;
 
-    const steps: TraceStepEntry[] = [
-      buildPromptStep(turn, ordinal, elapsed, usage),
-    ];
-    for (let itemIdx = 0; itemIdx < turn.items.length; itemIdx += 1) {
-      const item = turn.items[itemIdx];
-      if (!item) continue;
-      const nextItem = turn.items[itemIdx + 1];
-      const nextItemStartedAt = nextItem ? getItemStartedAt(nextItem) : null;
-      const step = buildItemStep(
-        turn,
-        ordinal,
-        item,
-        nextItemStartedAt,
-        params.nowMs,
-        usage,
-      );
-      if (step.kind === "tool_call") toolCallCount += 1;
-      if (step.kind === "subagent_summary") subagentCount += 1;
-      steps.push(step);
+    let projected: CachedTerminalTurnTrace | undefined;
+    if (terminal) {
+      const cached = TERMINAL_TURN_TRACE_CACHE.get(turn);
+      if (cached && cached.ordinal === ordinal && cached.usage === usage) {
+        projected = cached;
+      }
     }
-    const groupAnomalies = steps.filter((step) => step.isAnomaly).length;
-    anomalyCount += groupAnomalies;
-    allSteps.push(...steps);
-    groups.push({
-      turn,
-      ordinal,
-      startedAt: turn.startedAt,
-      completedAt: turn.completedAt,
-      durationMs: elapsed,
-      usage,
-      anomalyCount: groupAnomalies,
-      steps,
-    });
+    if (!projected) {
+      projected = buildSingleTurnTrace(turn, ordinal, usage, params.nowMs);
+      const cacheable =
+        terminal &&
+        projected.group.steps.every(
+          (step) => step.status !== "running" && step.completedAt !== null,
+        );
+      if (cacheable) {
+        TERMINAL_TURN_TRACE_CACHE.set(turn, projected);
+      }
+    }
+
+    activeDurationMs += projected.group.durationMs;
+    toolCallCount += projected.toolCallCount;
+    subagentCount += projected.subagentCount;
+    anomalyCount += projected.anomalyCount;
+    allSteps.push(...projected.group.steps);
+    groups.push(projected.group);
   });
 
   const summary = params.usageSummary;
@@ -764,4 +303,76 @@ export function filterTraceTurnGroups(
   }
 
   return { groups: filteredGroups, visibleSteps };
+}
+
+// Extracts a plain-text copyable representation of the currently inspected trace step.
+export function extractCopyableTracePayload(
+  step: TraceStepEntry,
+  detail: TurnItemDetail | null | undefined,
+): string {
+  if (step.kind === "user_turn") {
+    const parsed = parsePromptSelectionQuotes(step.turn.prompt);
+    return [
+      ...parsed.quotes.map((quote) => `> ${quote.text}`),
+      parsed.visiblePrompt.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  const item = step.item;
+  if (!item) return step.preview;
+  const detailEntry: TurnItemDetailEntry | null = detail
+    ? {
+        status: "loaded",
+        detail,
+        error: null,
+      }
+    : null;
+  if (item.kind === "permission_rule_audit") {
+    return [`$ ${item.command}`, `${item.effect}: ${item.pattern}`].join("\n");
+  }
+  if (item.kind === "tool_call") {
+    const resolved = resolveToolCallDetailOverlay(item, detailEntry);
+    return [
+      item.command ? `$ ${item.command}` : null,
+      resolved.input,
+      resolved.output,
+      resolved.result,
+      resolved.error,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (item.kind === "reasoning") {
+    return resolveReasoningDetailOverlay(item, detailEntry).text;
+  }
+  if (item.kind === "assistant_text") return item.text;
+  if (item.kind === "subagent_summary") {
+    return [item.promptPreview, item.summary, item.error]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (item.kind === "compaction") {
+    return (
+      [item.summary, item.error].filter(Boolean).join("\n\n") || step.preview
+    );
+  }
+  if (item.kind === "plan_update") {
+    return (
+      [
+        item.explanation,
+        ...item.steps.map(
+          (planStep) => `[${planStep.status}] ${planStep.content}`,
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n") || step.preview
+    );
+  }
+  if (item.kind === "failure") {
+    return [item.detail.summary, item.detail.errorId, item.detail.rawDetail]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  return step.preview;
 }

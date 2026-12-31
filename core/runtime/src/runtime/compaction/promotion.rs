@@ -119,6 +119,15 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     let (prepared_mcps, workspace_trust) =
         resolve_promoted_compaction_mcps(&inner, record.as_ref(), resolved.as_ref()).await;
     let queued_turn_id = queued.turn_id;
+    let repo_root_key = match record.as_ref() {
+        Some(rec) => Some(
+            crate::runtime::connection::resolve_repo_root_key_off_lock(
+                rec.execution_root().to_path_buf(),
+            )
+            .await,
+        ),
+        None => None,
+    };
     let store_state = inner
         .store
         .read(move |store| {
@@ -163,6 +172,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
                     store_state,
                     notices: prepared_mcps.notices,
                     workspace_trust,
+                    repo_root_key,
                 },
             );
             state.take_persist_batch()
@@ -180,6 +190,7 @@ struct PromotedCompactionInputs {
     store_state: Option<PromotedCompactionStoreState>,
     notices: Vec<pamu_provider_api::ProviderNotice>,
     workspace_trust: pamu_provider_api::SessionMcpPolicy,
+    repo_root_key: Option<String>,
 }
 
 /// Validates pre-loaded compaction inputs and dispatches under `State` lock with zero blocking I/O.
@@ -196,11 +207,15 @@ fn dispatch_promoted_compaction_locked(
         store_state,
         notices,
         workspace_trust,
+        repo_root_key,
     } = inputs;
     let Some(record) = record else {
         state.settle_queued_compaction_cancelled(thread_id, queued, None);
         state.advance_thread_queues(thread_id, None);
         return;
+    };
+    let Some(repo_root_key) = repo_root_key else {
+        unreachable!("repo_root_key is always resolved when record is Some");
     };
     let runtime_launch = match resolved {
         Some(Ok(launch)) => launch,
@@ -272,6 +287,7 @@ fn dispatch_promoted_compaction_locked(
             runtime_launch,
             provider,
             workspace_trust,
+            repo_root_key,
             trigger: queued.trigger,
             custom_instructions: queued.custom_instructions,
             timeout: inner.options.compaction.timeout,

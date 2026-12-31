@@ -1646,8 +1646,9 @@ mod auth_endpoint {
     async fn spawn_mock_http_server(
         status_line: &'static str,
         content_type: &'static str,
-        body: &'static str,
+        body: impl Into<String>,
     ) -> (String, tokio::task::JoinHandle<String>) {
+        let body = body.into();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(async move {
@@ -1764,6 +1765,66 @@ mod auth_endpoint {
         .unwrap();
         assert_eq!(pi.protocol, ApiProtocol::OpenAi);
         assert_eq!(pi.model_prefix, Some("openai"));
+
+        // OPENAI_BASE_URL must not leak to OpenRouter or DeepSeek endpoints.
+        let openrouter = resolve_multi_provider_api_endpoint(
+            &[
+                (
+                    "OPENROUTER_API_KEY".into(),
+                    "test-openrouter-fixture".into(),
+                ),
+                (
+                    "OPENAI_BASE_URL".into(),
+                    "https://custom-openai-proxy.example.com/v1".into(),
+                ),
+            ],
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(openrouter.model_prefix, Some("openrouter"));
+        assert_eq!(
+            openrouter.models_url.as_str(),
+            "https://openrouter.ai/api/v1/models"
+        );
+
+        let deepseek = resolve_multi_provider_api_endpoint(
+            &[
+                ("DEEPSEEK_API_KEY".into(), "test-deepseek-fixture".into()),
+                (
+                    "OPENAI_BASE_URL".into(),
+                    "https://custom-openai-proxy.example.com/v1".into(),
+                ),
+            ],
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(deepseek.model_prefix, Some("deepseek"));
+        assert_eq!(
+            deepseek.models_url.as_str(),
+            "https://api.deepseek.com/v1/models"
+        );
+
+        // ANTHROPIC_BASE_URL without an Anthropic credential must not shadow OPENAI_API_KEY.
+        let unshadowed = resolve_multi_provider_api_endpoint(
+            &[
+                (
+                    "ANTHROPIC_BASE_URL".into(),
+                    "https://anthropic-proxy.example.com".into(),
+                ),
+                ("OPENAI_API_KEY".into(), "test-openai-fixture".into()),
+            ],
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(unshadowed.protocol, ApiProtocol::OpenAi);
+        assert_eq!(unshadowed.model_prefix, Some("openai"));
+        assert_eq!(
+            unshadowed.models_url.as_str(),
+            "https://api.openai.com/v1/models"
+        );
     }
 
     #[tokio::test]
@@ -1883,5 +1944,100 @@ mod auth_endpoint {
             probe_api_endpoint_models(&dead_ep, &[]).await.unwrap_err(),
             ApiEndpointError::ConnectFailed
         );
+    }
+
+    #[test]
+    fn api_base_url_blocks_metadata_and_unspecified_ips_while_allowing_loopback_and_lan() {
+        for blocked in [
+            "http://0.0.0.0:8080/v1",
+            "http://[::]:8080/v1",
+            "http://169.254.169.254/latest/meta-data",
+            "http://[fe80::1]/v1",
+            "http://[::ffff:169.254.169.254]/v1",
+            "http://[fd00:ec2::254]/latest/meta-data",
+            "http://[::169.254.169.254]/v1",
+            "http://[64:ff9b::169.254.169.254]/v1",
+            "http://[64:ff9b:1::1]/v1",
+            "http://[2002:a9fe:a9fe::1]/v1",
+            "http://[2001:0000:4136:e378:8000:63bf:5601:5601]/v1",
+            "http://metadata.google.internal/computeMetadata/v1",
+            "http://metadata.azure.internal/metadata/instance",
+        ] {
+            assert!(
+                validate_api_base_url(blocked).is_err(),
+                "expected blocked base URL: {blocked}"
+            );
+        }
+        let alibaba_metadata_url = format!(
+            "http://{}/latest/meta-data",
+            std::net::Ipv4Addr::new(100, 100, 100, 200)
+        );
+        assert!(
+            validate_api_base_url(&alibaba_metadata_url).is_err(),
+            "expected blocked base URL: {alibaba_metadata_url}"
+        );
+        for allowed in [
+            "http://127.0.0.1:11434/v1",
+            "http://192.168.1.10:8080/v1",
+            "https://api.openai.com/v1",
+        ] {
+            assert!(
+                validate_api_base_url(allowed).is_ok(),
+                "expected allowed base URL: {allowed}"
+            );
+        }
+        // Round 9: RFC 2765 IPv4-translated IPv6 addresses targeting IMDS must be blocked.
+        let translated_imds = format!(
+            "http://[::ffff:0:{}]/v1",
+            std::net::Ipv4Addr::new(100, 100, 100, 200)
+        );
+        for blocked in [
+            "http://[::ffff:0:169.254.169.254]/v1",
+            translated_imds.as_str(),
+        ] {
+            assert!(
+                validate_api_base_url(blocked).is_err(),
+                "expected blocked RFC 2765 IPv4-translated URL: {blocked}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_api_endpoint_models_caps_discovered_models() {
+        let items: Vec<String> = (0..2_050)
+            .map(|idx| format!(r#"{{"id":"model-{idx}"}}"#))
+            .collect();
+        let body = format!(r#"{{"data":[{}]}}"#, items.join(","));
+        let (url, _req) = spawn_mock_http_server("200 OK", "application/json", body).await;
+        let endpoint = resolve_codex_api_endpoint(&[
+            ("OPENAI_API_KEY".into(), "test-key-fixture".into()),
+            ("OPENAI_BASE_URL".into(), url),
+        ])
+        .unwrap()
+        .unwrap();
+        let models = probe_api_endpoint_models(&endpoint, &[]).await.unwrap();
+        assert_eq!(models.len(), 2_000);
+        assert_eq!(models.first().map(|m| m.id.as_str()), Some("model-0"));
+        assert_eq!(models.last().map(|m| m.id.as_str()), Some("model-1999"));
+    }
+
+    #[test]
+    fn round10_validate_api_base_url_blocks_zero_net_and_azure_wireserver() {
+        let zero_one = std::net::Ipv4Addr::new(0, 0, 0, 1);
+        let zero_max = std::net::Ipv4Addr::new(0, 255, 255, 255);
+        let azure_ws = std::net::Ipv4Addr::new(168, 63, 129, 16);
+        let blocked_urls = [
+            format!("http://{zero_one}/v1"),
+            format!("http://{zero_max}/v1"),
+            format!("http://{azure_ws}/v1"),
+            format!("http://[::ffff:{zero_one}]/v1"),
+            format!("http://[::ffff:{azure_ws}]/v1"),
+        ];
+        for blocked in blocked_urls {
+            assert!(
+                validate_api_base_url(&blocked).is_err(),
+                "expected blocked base URL: {blocked}"
+            );
+        }
     }
 }

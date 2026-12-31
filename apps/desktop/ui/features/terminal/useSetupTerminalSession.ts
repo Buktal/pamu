@@ -52,18 +52,25 @@ function formatSetupError(error: unknown): string {
 }
 
 // Awaits the caller's sync or async readiness recheck and delivers completion or error in finally.
-async function runExitRecheck(
-  onExitRecheck: () => Promise<void> | void,
+function runExitRecheck(
+  onExitRecheck: () => unknown,
   onSettled: (error: string | null) => void,
-): Promise<void> {
-  let recheckError: string | null = null;
+): void {
+  let pending: unknown;
   try {
-    await Promise.resolve(onExitRecheck());
+    pending = onExitRecheck();
   } catch (error) {
-    recheckError = formatSetupError(error);
-  } finally {
-    onSettled(recheckError);
+    onSettled(formatSetupError(error));
+    return;
   }
+  let recheckError: string | null = null;
+  void Promise.resolve(pending)
+    .catch((error: unknown) => {
+      recheckError = formatSetupError(error);
+    })
+    .finally(() => {
+      onSettled(recheckError);
+    });
 }
 
 const INITIAL_SNAPSHOT: SetupTerminalSessionSnapshot = {
@@ -75,6 +82,26 @@ const INITIAL_SNAPSHOT: SetupTerminalSessionSnapshot = {
   connectionState: "connecting",
   rechecking: false,
 };
+
+// Applies a terminal close event, exiting live sessions so Retry and recheck unblock cleanly.
+function applySetupTerminalClosed(
+  state: SetupTerminalSessionSnapshot,
+  terminalId: string,
+  emit: (patch: Partial<SetupTerminalSessionSnapshot>) => void,
+  triggerExitRecheck: (id: string) => void,
+): void {
+  if (state.session?.terminalId !== terminalId) return;
+  if (state.session.status !== "exited") {
+    emit({
+      session: { ...state.session, status: "exited", pid: null },
+      stopping: false,
+      actionError: null,
+    });
+    triggerExitRecheck(terminalId);
+  } else if (state.stopping) {
+    emit({ stopping: false });
+  }
+}
 
 // Pure async driver owning setup PTY spawn, exit-triggered readiness recheck, stop, retry, and cleanup.
 export function createSetupTerminalSessionDriver(
@@ -107,7 +134,7 @@ export function createSetupTerminalSessionDriver(
     if (!onExitRecheck) return;
     const myGen = generation;
     emit({ rechecking: true });
-    void runExitRecheck(onExitRecheck, (recheckError) => {
+    runExitRecheck(onExitRecheck, (recheckError) => {
       if (disposed || myGen !== generation) return;
       emit(
         recheckError !== null
@@ -155,11 +182,14 @@ export function createSetupTerminalSessionDriver(
   return {
     start,
     handleSessionChange: (updated) => {
-      if (disposed) return;
-      emit({ session: updated });
-      if (updated.status === "exited") {
-        triggerExitRecheck(updated.terminalId);
-      }
+      if (disposed || updated.terminalId !== activeTerminalId) return;
+      if (state.session?.status === "exited" && updated.status !== "exited")
+        return;
+      emit({
+        session: updated,
+        ...(updated.status === "exited" ? { actionError: null } : undefined),
+      });
+      if (updated.status === "exited") triggerExitRecheck(updated.terminalId);
     },
     handleConnectionStateChange: (connectionState) => {
       if (disposed) return;
@@ -169,6 +199,7 @@ export function createSetupTerminalSessionDriver(
       if (activeTerminalId === terminalId) {
         activeTerminalId = null;
       }
+      applySetupTerminalClosed(state, terminalId, emit, triggerExitRecheck);
     },
     stop: async () => {
       const id = activeTerminalId;
@@ -177,13 +208,25 @@ export function createSetupTerminalSessionDriver(
       emit({ stopping: true, actionError: null });
       try {
         const updated = await stopTerminal(id);
-        if (!disposed && myGen === generation) {
-          emit({ session: updated, stopping: false });
+        if (disposed || myGen !== generation) return;
+        const apply =
+          activeTerminalId === id && state.session?.status !== "exited";
+        emit({
+          ...(apply ? { session: updated } : undefined),
+          stopping: false,
+          actionError: null,
+        });
+        if (apply && updated.status === "exited") {
+          triggerExitRecheck(updated.terminalId);
         }
       } catch (error) {
-        if (!disposed && myGen === generation) {
-          emit({ actionError: formatSetupError(error), stopping: false });
-        }
+        if (disposed || myGen !== generation) return;
+        emit({
+          ...(activeTerminalId === id && state.session?.status !== "exited"
+            ? { actionError: formatSetupError(error) }
+            : undefined),
+          stopping: false,
+        });
       }
     },
     retry: () => start(),

@@ -3,10 +3,9 @@
  * displaying live two-eyed AgentAvatar swatches with a sliding selection halo ordered warm to cool.
  */
 
-import { Radio } from "@base-ui/react/radio";
-import { RadioGroup } from "@base-ui/react/radio-group";
 import type { ProviderAccentColor } from "@pamu/contracts";
 import { cn } from "cn";
+import { RadioGroup, RadioGroupRawItem } from "@/components/ui/radio-group";
 import { AgentAvatar } from "./AgentAvatar";
 
 /** Warm-to-cool ordering of the 10 selectable agent avatar color presets. */
@@ -70,12 +69,12 @@ export function AgentAvatarColorPicker({
         />
       )}
       {AGENT_AVATAR_PICKER_ORDER.map((color) => (
-        <Radio.Root
+        <RadioGroupRawItem
           key={color}
           value={color}
           aria-label={colorLabels?.[color] ?? color}
           data-testid={testIdPrefix ? `${testIdPrefix}-${color}` : undefined}
-          className="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-lg transition-colors outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring data-disabled:cursor-default"
+          className="relative z-10 flex size-7 cursor-pointer items-center justify-center rounded-lg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring data-disabled:cursor-default"
         >
           <AgentAvatar
             color={color}
@@ -83,7 +82,7 @@ export function AgentAvatarColorPicker({
             motionPaused={disabled || color !== value}
             className="size-5"
           />
-        </Radio.Root>
+        </RadioGroupRawItem>
       ))}
     </RadioGroup>
   );

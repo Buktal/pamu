@@ -533,14 +533,7 @@ pub(super) fn parse_json_mcp_entry(
     })
 }
 
-/// Reads a bounded regular native provider config file without TOCTOU metadata races.
-fn read_bounded_native_config(path: &Path) -> Option<String> {
-    let bytes =
-        pamu_platform::fs_atomic::read_bounded_regular_file(path, MAX_NATIVE_CONFIG_BYTES).ok()?;
-    String::from_utf8(bytes).ok()
-}
-
-/// Reads a JSON provider config file and extracts entries under `root_key` (`mcpServers` or `mcp`).
+/// Reads a JSON provider config file via the shared local-only bounded JSON helper.
 fn scan_json_mcp_map(
     path: &Path,
     root_key: &str,
@@ -548,10 +541,17 @@ fn scan_json_mcp_map(
     source_label: &str,
     out: &mut Vec<ProviderNativeMcpEntry>,
 ) {
-    let Some(raw) = read_bounded_native_config(path) else {
-        return;
-    };
-    let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+    let Some(parsed) = crate::extensions::diagnostics::read_bounded_local_json(
+        path,
+        crate::extensions::diagnostics::BoundedLocalReadSpec {
+            domain: crate::extensions::ExtensionDiagnosticDomain::Mcp,
+            code_prefix: "native_mcp",
+            display_path: Some(path.display().to_string()),
+            source_label,
+            max_bytes: MAX_NATIVE_CONFIG_BYTES,
+        },
+        None,
+    ) else {
         return;
     };
     let Some(map) = parsed.get(root_key).and_then(Value::as_object) else {
@@ -708,7 +708,17 @@ fn parse_codex_toml_mcp_entry(
 
 /// Fault-tolerant read-only parser for `[mcp_servers.<name>]` sections in `~/.codex/config.toml`.
 fn scan_codex_toml_mcps(path: &Path, source_label: &str, out: &mut Vec<ProviderNativeMcpEntry>) {
-    let Some(raw) = read_bounded_native_config(path) else {
+    let Some(raw) = crate::extensions::diagnostics::read_bounded_local_text(
+        path,
+        crate::extensions::diagnostics::BoundedLocalReadSpec {
+            domain: crate::extensions::ExtensionDiagnosticDomain::Mcp,
+            code_prefix: "native_mcp",
+            display_path: Some(path.display().to_string()),
+            source_label,
+            max_bytes: MAX_NATIVE_CONFIG_BYTES,
+        },
+        None,
+    ) else {
         return;
     };
     let Ok(parsed) = toml::from_str::<toml::Value>(&raw) else {

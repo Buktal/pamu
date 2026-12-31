@@ -16,6 +16,10 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   buildAutoFixAllPrompt,
@@ -32,6 +36,8 @@ import {
   ThreadPullRequestsPanelBody,
   type ThreadPullRequestsPanelBodyProps,
 } from "@/features/workspace/pull-requests";
+import { runPullRequestAutoFixAll } from "@/features/workspace/pull-requests/pullRequestAgentActions";
+import { createPullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
 import i18n from "@/i18n";
 import { useNavigationStore } from "@/state";
 
@@ -186,6 +192,7 @@ async function renderPopover(
 }
 
 afterEach(async () => {
+  resetTestTransports();
   useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   await i18n.changeLanguage("zh-CN");
 });
@@ -399,6 +406,28 @@ describe("PullRequestStatusPopoverBody", () => {
       i18n.t("pullRequests.checkLogUnavailableExternal"),
     );
     expect(degradedHtml).toContain("disabled");
+
+    // Idle unloaded slice must render retry affordance instead of an infinite spinner.
+    const idleHtml = await renderPopover(
+      "en-US",
+      makeProps({
+        pullRequest: pr,
+        expandedCheckKeys: new Set([expandedKey]),
+        getCheckLogSlice: () => ({
+          loaded: false,
+          loading: false,
+          error: null,
+          result: null,
+        }),
+        onToggleCheckLog: NOOP,
+        onRetryCheckLog: NOOP,
+      }),
+    );
+    expect(idleHtml).toContain('data-testid="pr-check-log-idle-clippy-lint"');
+    expect(idleHtml).toContain('data-testid="pr-check-log-retry-clippy-lint"');
+    expect(idleHtml).not.toContain(
+      'data-testid="pr-check-log-loading-clippy-lint"',
+    );
   });
 
   test("assembles bounded structured prompts for review threads, check failures, and Auto-fix all", () => {
@@ -490,6 +519,204 @@ describe("PullRequestStatusPopoverBody", () => {
       disabled: true,
       reasonKey: "pullRequests.sendToAgentDisabledBusy",
     });
+  });
+
+  test("preserves unresolved review threads with omission notices under large failing check matrices", () => {
+    const failingChecks: PullRequestCheck[] = Array.from(
+      { length: 8 },
+      (_, idx) => ({
+        name: `check-${idx}`,
+        workflowName: "CI",
+        status: "failure",
+        group: "attention",
+        description: `Failure ${idx}`,
+        detailsUrl: `https://github.com/Buktal/pamu/actions/runs/${idx}`,
+        isRequired: false,
+        startedAt: null,
+        completedAt: null,
+      }),
+    );
+    const pr = makePr({ checks: failingChecks });
+    const checkLogsByKey: PullRequestStatusPopoverBodyProps["getCheckLogSlice"] extends
+      | ((check: PullRequestCheck) => infer T)
+      | undefined
+      ? Record<string, T>
+      : never = {};
+    for (const check of failingChecks) {
+      checkLogsByKey[buildPullRequestCheckLogKey(pr, check)] = {
+        loaded: true,
+        loading: false,
+        error: null,
+        result: {
+          available: true,
+          unavailableReason: null,
+          message: null,
+          excerpt: "E".repeat(4_000),
+          truncated: false,
+          totalLines: 100,
+          runId: 1,
+          jobId: 1,
+          fetchedAt: 1,
+        },
+      };
+    }
+    const reviewThreads: PullRequestReviewThread[] = Array.from(
+      { length: 30 },
+      (_, idx) => ({
+        id: `PRRT_${idx}`,
+        path: `src/file-${idx}.ts`,
+        line: idx + 1,
+        originalLine: idx + 1,
+        isResolved: false,
+        isOutdated: false,
+        comments: [
+          {
+            id: `PRRC_${idx}`,
+            authorLogin: "alice",
+            authorName: "Alice",
+            body: `Review note ${idx} ${"x".repeat(400)}`,
+            url: `https://github.com/Buktal/pamu/pull/114#r${idx}`,
+            createdAt: "2026-12-03T10:00:00Z",
+          },
+        ],
+      }),
+    );
+
+    const prompt = buildAutoFixAllPrompt({
+      pr,
+      reviewThreads,
+      failingChecks,
+      checkLogsByKey,
+    });
+    expect(prompt.length).toBeLessThanOrEqual(PR_AGENT_PROMPT_MAX_CHARS);
+    expect(prompt).toContain("Unresolved review comments (30)");
+    expect(prompt).toContain("Review note 0");
+    expect(prompt).toContain("additional unresolved review comment(s) omitted");
+  });
+
+  test("runPullRequestAutoFixAll caps concurrent check-log fetches to 3", async () => {
+    const failingChecks: PullRequestCheck[] = Array.from(
+      { length: 7 },
+      (_, idx) => ({
+        name: `job-${idx}`,
+        workflowName: "CI",
+        status: "failure",
+        group: "attention",
+        description: null,
+        detailsUrl: null,
+        isRequired: false,
+        startedAt: null,
+        completedAt: null,
+      }),
+    );
+    const pr = makePr({ checks: failingChecks });
+    let inFlight = 0;
+    let peak = 0;
+    const sentPrompts: string[] = [];
+
+    const store = createPullRequestStore();
+    installTestTransports({
+      agent: {
+        fetchThreadSnapshot: async () =>
+          ({
+            thread: {
+              id: "th-1",
+              archivedAt: null,
+              instanceDeleted: false,
+              executionRootAvailable: true,
+              permissionMode: "auto_edit",
+              modelId: "gpt-5",
+              reasoningEffort: "medium",
+            },
+          }) as never,
+        sendTurn: async (req) => {
+          sentPrompts.push(req.input.prompt);
+          return {} as never;
+        },
+        getPullRequestCheckLog: async () => {
+          inFlight += 1;
+          peak = Math.max(peak, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          inFlight -= 1;
+          return {
+            available: true,
+            unavailableReason: null,
+            message: null,
+            excerpt: "failure trace",
+            truncated: false,
+            totalLines: 1,
+            runId: 1,
+            jobId: 1,
+            fetchedAt: 1,
+          };
+        },
+      },
+    });
+
+    await runPullRequestAutoFixAll({
+      pr,
+      activeThreadId: "th-1",
+      loadReviewThreads: async () => ({ threads: [] }),
+      loadCheckLog: (targetPr, check) =>
+        store.getState().loadCheckLog(targetPr, check),
+      getCheckLogsByKey: () => store.getState().checkLogsByKey,
+    });
+
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(peak).toBeGreaterThan(0);
+    expect(sentPrompts).toHaveLength(1);
+  });
+
+  test("runPullRequestAutoFixAll aborts without sending when canDispatch becomes false after async fetch", async () => {
+    const failingCheck: PullRequestCheck = {
+      name: "job-abort",
+      workflowName: "CI",
+      status: "failure",
+      group: "attention",
+      description: null,
+      detailsUrl: null,
+      isRequired: false,
+      startedAt: null,
+      completedAt: null,
+    };
+    const pr = makePr({ checks: [failingCheck] });
+    let sendCalls = 0;
+    let allowed = true;
+
+    installTestTransports({
+      agent: {
+        fetchThreadSnapshot: async () =>
+          ({
+            thread: {
+              id: "th-1",
+              archivedAt: null,
+              instanceDeleted: false,
+              permissionMode: "auto_edit",
+              modelId: "gpt-5",
+              reasoningEffort: "medium",
+            },
+          }) as never,
+        sendTurn: async () => {
+          sendCalls += 1;
+          return {} as never;
+        },
+      },
+    });
+
+    const dispatched = await runPullRequestAutoFixAll({
+      pr,
+      activeThreadId: "th-1",
+      canDispatch: () => allowed,
+      loadReviewThreads: async () => {
+        allowed = false;
+        return { threads: [] };
+      },
+      loadCheckLog: async () => null,
+      getCheckLogsByKey: () => ({}),
+    });
+
+    expect(dispatched).toBe(false);
+    expect(sendCalls).toBe(0);
   });
 });
 

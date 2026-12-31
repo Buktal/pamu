@@ -13,9 +13,15 @@ import {
   type ThreadTraceSnapshot,
   type Turn,
 } from "@pamu/contracts";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/Overlays";
 import {
   buildTraceModel,
@@ -29,11 +35,27 @@ import { TraceOverviewHeader } from "@/features/threads/trace/TraceOverviewHeade
 import { TraceStepInspector } from "@/features/threads/trace/TraceStepInspector";
 import { TraceStepTree } from "@/features/threads/trace/TraceStepTree";
 import {
+  extractCopyableTracePayload,
   formatTracePromptPreview,
   mergeTraceTurnsBounded,
 } from "@/features/threads/trace/traceModel";
+import { resolveTerminalTurnEnd } from "@/features/threads/trace/traceStepBuilders";
+import { extractBoundedLiveTerminalTurnIdsKey } from "@/features/threads/trace/useThreadTraceState";
+import { useTraceItemDetail } from "@/features/threads/trace/useTraceItemDetail";
 import i18n from "@/i18n";
 import { normalizeReportableErrorId } from "@/lib/feedbackLinks";
+
+// Module-level harness exposing `useTraceItemDetail` state inside hook tests.
+function DetailHarness({
+  onCapture,
+}: {
+  onCapture: (state: ReturnType<typeof useTraceItemDetail>) => void;
+}) {
+  onCapture(
+    useTraceItemDetail("trace-r12", "turn-live", "live-item-1", true, false),
+  );
+  return null;
+}
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return {
@@ -341,6 +363,28 @@ describe("traceModel and traceTimelineModel", () => {
     };
     const merged = mergeTraceTurns(trace, laggingLiveSnapshot);
     expect(merged[0]?.status).toBe("completed");
+
+    // Stale live snapshot must not downgrade a richer non-terminal persisted turn.
+    const richerPersisted: Turn = {
+      ...firstTurn,
+      id: "turn-active",
+      ordinal: 3,
+      status: "running",
+      completedAt: null,
+      response: "Longer streamed response",
+      items: firstTurn.items.slice(0, 2),
+    };
+    const staleLive: Turn = {
+      ...richerPersisted,
+      response: "Short",
+      items: firstTurn.items.slice(0, 1),
+    };
+    const activeMerged = mergeTraceTurns(
+      { ...trace, turns: [richerPersisted] },
+      { ...laggingLiveSnapshot, turns: [staleLive] },
+    );
+    expect(activeMerged[0]?.items).toHaveLength(2);
+    expect(activeMerged[0]?.response).toBe("Longer streamed response");
 
     const model = buildTraceModel({
       turns: merged,
@@ -669,5 +713,642 @@ describe("Call Trace components SSR", () => {
 
     expect(toolHtml).toContain('data-testid="trace-section-copy"');
     expect(toolHtml).toContain('aria-expanded="true"');
+    expect(toolHtml).not.toContain('aria-label="Toggle section"');
+    expect(toolHtml).not.toContain('aria-label="折叠或展开区块"');
+  });
+
+  test("uses valid tree/treeitem ARIA hierarchy, renders denied rule audit cleanly, and reuses terminal turn cache", async () => {
+    await i18n.changeLanguage("en-US");
+    const trace = makeRichTraceSnapshot();
+    const baseTurn = trace.turns[0];
+    if (!baseTurn) throw new Error("expected base turn");
+    const auditTurn: Turn = {
+      ...baseTurn,
+      id: "turn-audit",
+      ordinal: 3,
+      status: "completed",
+      items: [
+        {
+          kind: "permission_rule_audit",
+          id: "audit-1",
+          effect: "deny",
+          command: "rm -rf /tmp/bad",
+          pattern: "rm -rf",
+          createdAt: 1_700_000_020_000,
+        },
+      ],
+    };
+    const model = buildTraceModel({
+      turns: [auditTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 1_700_000_030_000,
+    });
+    const rebuilt = buildTraceModel({
+      turns: [auditTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 1_700_000_099_000,
+    });
+    // Terminal turn reuses cached group reference across live-tick `nowMs` updates.
+    expect(rebuilt.groups[0]).toBe(model.groups[0]);
+
+    const auditStep = model.steps.find(
+      (step) => step.kind === "permission_rule_audit",
+    );
+    if (!auditStep) throw new Error("expected permission_rule_audit step");
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepTree
+            groups={model.groups}
+            selectedStepId={auditStep.id}
+            onSelectStep={() => {}}
+            onKeyDown={() => {}}
+          />
+          <TraceStepInspector
+            thread={trace.thread}
+            step={auditStep}
+            totalActiveMs={1_000}
+            totalTurnCount={3}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+
+    expect(html).toContain('role="tree"');
+    expect(html).toContain('role="treeitem"');
+    expect(html).not.toContain('role="listbox"');
+    expect(html).not.toContain('aria-label="Toggle reply steps"');
+    expect(html).toContain("Auto-denied");
+    expect(html).toContain("rm -rf /tmp/bad");
+    expect(html).toContain("Matched rule");
+  });
+
+  test("keeps collapsed turn header focusable and computes deterministic terminal turn end without completedAt", () => {
+    const trace = makeRichTraceSnapshot();
+    const baseTurn = trace.turns[0];
+    if (!baseTurn) throw new Error("expected base turn");
+    const noCompletedAtTurn: Turn = {
+      ...baseTurn,
+      id: "turn-no-end",
+      status: "completed",
+      completedAt: null,
+    };
+    const expectedEnd = resolveTerminalTurnEnd(noCompletedAtTurn);
+    expect(expectedEnd).toBeGreaterThanOrEqual(noCompletedAtTurn.startedAt);
+
+    const modelA = buildTraceModel({
+      turns: [noCompletedAtTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 1_700_000_050_000,
+    });
+    const modelB = buildTraceModel({
+      turns: [noCompletedAtTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 1_700_000_999_000,
+    });
+    // Deterministic output across live-tick `nowMs` updates even when `completedAt === null`.
+    expect(modelB.groups[0]).toEqual(modelA.groups[0]);
+
+    const firstStep = modelA.groups[0]?.steps[0];
+    if (!firstStep) throw new Error("expected prompt step");
+    const collapsedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepTree
+            groups={modelA.groups}
+            selectedStepId={firstStep.id}
+            collapsedTurns={new Set([noCompletedAtTurn.id])}
+            onSelectStep={() => {}}
+            onKeyDown={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(collapsedHtml).toContain(
+      `data-trace-tree-node="turn:${noCompletedAtTurn.id}"`,
+    );
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain('aria-selected="true"');
+    expect(collapsedHtml).toContain('tabindex="0"');
+    expect(collapsedHtml.match(/tabindex="0"/g)).toHaveLength(1);
+    expect(collapsedHtml.match(/aria-selected="true"/g)).toHaveLength(1);
+
+    const expandedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepTree
+            groups={modelA.groups}
+            selectedStepId={firstStep.id}
+            onSelectStep={() => {}}
+            onKeyDown={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(expandedHtml.match(/tabindex="0"/g)).toHaveLength(1);
+    expect(expandedHtml.match(/aria-selected="true"/g)).toHaveLength(1);
+
+    // Terminal compaction turn uses deterministic resolveTerminalTurnEnd instead of live nowMs.
+    const compactionTurn: Turn = {
+      ...noCompletedAtTurn,
+      id: "turn-compaction-terminal",
+      kind: "compaction",
+      status: "completed",
+      completedAt: null,
+      startedAt: 20_000,
+      items: [
+        {
+          kind: "compaction",
+          id: "cmp-1",
+          trigger: "manual",
+          status: "running",
+          summary: null,
+          tokensBefore: null,
+          tokensAfter: null,
+          customInstructions: null,
+          error: null,
+          createdAt: 20_500,
+          completedAt: null,
+        },
+      ],
+    };
+    const compactionA = buildTraceModel({
+      turns: [compactionTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 30_000,
+    });
+    const compactionB = buildTraceModel({
+      turns: [compactionTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 900_000,
+    });
+    expect(compactionB.groups[0]).toEqual(compactionA.groups[0]);
+    expect(
+      compactionA.groups[0]?.steps.find((step) => step.kind === "compaction")
+        ?.status,
+    ).toBe("interrupted");
+    // Prompt step on a terminal turn without completedAt still caches and gets a deterministic completedAt.
+    const promptA = compactionA.groups[0]?.steps[0];
+    expect(promptA?.completedAt).not.toBeNull();
+    const compactionRebuilt = buildTraceModel({
+      turns: [compactionTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 999_000,
+    });
+    expect(compactionRebuilt.groups[0]).toBe(compactionA.groups[0]);
+
+    // Running tool_call and subagent_summary on a terminal turn normalize to "interrupted".
+    const mixedTerminalTurn: Turn = {
+      ...noCompletedAtTurn,
+      id: "turn-mixed-terminal",
+      status: "interrupted",
+      completedAt: null,
+      startedAt: 40_000,
+      items: [
+        {
+          kind: "tool_call",
+          id: "tool-int",
+          callId: "c-int",
+          toolKind: "command",
+          toolName: "bash",
+          title: "Interrupted command",
+          status: "running",
+          command: "sleep 10",
+          input: null,
+          inputTruncated: false,
+          output: null,
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: null,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 40_100,
+          completedAt: null,
+        },
+        {
+          kind: "subagent_summary",
+          id: "sub-int",
+          subagentId: "s-int",
+          nativeSubagentId: "ns-int",
+          name: "Worker",
+          role: null,
+          taskTitle: null,
+          promptPreview: null,
+          status: "running",
+          canCancel: false,
+          hasDetailedStream: false,
+          summary: null,
+          error: null,
+          traceItems: [],
+          traceOmittedCount: 0,
+          startedAt: 40_200,
+          endedAt: null,
+        },
+      ],
+    };
+    const mixedModel = buildTraceModel({
+      turns: [mixedTerminalTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 90_000,
+    });
+    expect(
+      mixedModel.groups[0]?.steps.find((s) => s.kind === "tool_call")?.status,
+    ).toBe("interrupted");
+    expect(
+      mixedModel.groups[0]?.steps.find((s) => s.kind === "subagent_summary")
+        ?.status,
+    ).toBe("interrupted");
+    // Omitted notice renders outside role="tree".
+    const treeWithNotice = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepTree
+            groups={mixedModel.groups}
+            selectedStepId={mixedModel.groups[0]?.steps[0]?.id ?? null}
+            omittedOlderTurnCount={3}
+            onSelectStep={() => {}}
+            onKeyDown={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    const noticeIdx = treeWithNotice.indexOf(
+      'data-testid="trace-omitted-notice"',
+    );
+    const treeIdx = treeWithNotice.indexOf('role="tree"');
+    expect(noticeIdx).toBeGreaterThanOrEqual(0);
+    expect(treeIdx).toBeGreaterThan(noticeIdx);
+
+    // extractCopyableTracePayload strips internal quote fences, guards itemId, and copies full summaries.
+    const quoteTurn: Turn = {
+      ...baseTurn,
+      id: "turn-quote-copy",
+      prompt:
+        'Follow up\n\n```pamu-quote\n[{"text":"quoted snippet","sourceKind":"assistant"}]\n```',
+      items: [
+        {
+          kind: "compaction",
+          id: "cmp-copy",
+          trigger: "manual",
+          status: "completed",
+          summary: "Full compaction summary line 1\nline 2",
+          tokensBefore: 1000,
+          tokensAfter: 200,
+          customInstructions: null,
+          error: null,
+          createdAt: 100,
+          completedAt: 200,
+        },
+        {
+          kind: "plan_update",
+          id: "plan-copy",
+          explanation: "Execution plan",
+          steps: [
+            { id: "s1", content: "Inspect files", status: "completed" },
+            { id: "s2", content: "Apply patch", status: "in_progress" },
+          ],
+          createdAt: 300,
+        },
+      ],
+    };
+    const copyModel = buildTraceModel({
+      turns: [quoteTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 1_000,
+    });
+    const promptStep = copyModel.steps.find((s) => s.kind === "user_turn");
+    const cmpStep = copyModel.steps.find((s) => s.kind === "compaction");
+    const planStep = copyModel.steps.find((s) => s.kind === "plan_update");
+    if (!promptStep || !cmpStep || !planStep) {
+      throw new Error("expected copy test steps");
+    }
+    expect(extractCopyableTracePayload(promptStep, null)).toBe(
+      "> quoted snippet\n\nFollow up",
+    );
+    expect(extractCopyableTracePayload(cmpStep, null)).toContain(
+      "Full compaction summary line 1\nline 2",
+    );
+    expect(extractCopyableTracePayload(planStep, null)).toBe(
+      "Execution plan\n[completed] Inspect files\n[in_progress] Apply patch",
+    );
+    const reasoningStep = modelA.steps.find((s) => s.kind === "reasoning");
+    if (!reasoningStep) throw new Error("expected reasoning step");
+    expect(
+      extractCopyableTracePayload(reasoningStep, {
+        kind: "reasoning",
+        itemId: "wrong-item-id",
+        text: "WRONG DETAIL",
+        truncated: false,
+      }),
+    ).not.toContain("WRONG DETAIL");
+  });
+
+  test("round10: mergeTraceTurnsBounded ignores stale liveSnapshot seq even with equal lengths", () => {
+    const trace = makeRichTraceSnapshot();
+    const baseTurn = trace.turns[0];
+    if (!baseTurn) throw new Error("expected base turn");
+    const fresherTurn: Turn = {
+      ...baseTurn,
+      id: "turn-seq-check",
+      ordinal: 5,
+      status: "running",
+      completedAt: null,
+      response: "same length text",
+      items: [
+        {
+          kind: "tool_call",
+          id: "tc-1",
+          callId: "c-1",
+          toolKind: "command",
+          toolName: "bash",
+          title: "Run",
+          status: "completed",
+          command: "echo ok",
+          input: null,
+          inputTruncated: false,
+          output: "done output",
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: 0,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 100,
+          completedAt: 200,
+        },
+      ],
+    };
+    const laggingTurn: Turn = {
+      ...fresherTurn,
+      items: [
+        {
+          ...(fresherTurn.items[0] as Extract<
+            Turn["items"][number],
+            { kind: "tool_call" }
+          >),
+          status: "running",
+          output: "",
+          completedAt: null,
+        },
+      ],
+    };
+    const laggingSnapshot: ThreadSnapshot = {
+      thread: trace.thread,
+      seq: 41,
+      turns: [laggingTurn],
+      requests: [],
+      plan: null,
+      capabilities: null,
+      notices: [],
+      olderCursor: null,
+      hasMoreHistory: false,
+      totalTurnCount: 1,
+      compactionStarting: false,
+      queuedFollowups: [],
+      followupPauseReason: null,
+      pendingImmediateFollowupId: null,
+    };
+    const equalSeqMerged = mergeTraceTurnsBounded(
+      { ...trace, seq: 42, turns: [fresherTurn] },
+      { ...laggingSnapshot, seq: 42 },
+    );
+    const olderSeqMerged = mergeTraceTurnsBounded(
+      { ...trace, seq: 42, turns: [fresherTurn] },
+      laggingSnapshot,
+    );
+    expect(equalSeqMerged.turns[0]?.items[0]).toMatchObject({
+      status: "completed",
+      output: "done output",
+    });
+    expect(olderSeqMerged.turns[0]?.items[0]).toMatchObject({
+      status: "completed",
+      output: "done output",
+    });
+  });
+
+  test("round12: caps live terminal watermark keys at MAX_THREAD_TRACE_TURNS and retries live item detail bypassing in-flight entry", async () => {
+    const baseTurn = makeRichTraceSnapshot().turns[0];
+    if (!baseTurn) throw new Error("expected base turn");
+    const manyTurns: Turn[] = Array.from(
+      { length: MAX_THREAD_TRACE_TURNS + 5 },
+      (_, idx) => ({
+        ...baseTurn,
+        id: `t-${idx}`,
+        ordinal: idx + 1,
+        status: "completed" as const,
+      }),
+    );
+    const key = extractBoundedLiveTerminalTurnIdsKey(manyTurns);
+    const ids = key.split("\0");
+    expect(ids).toHaveLength(MAX_THREAD_TRACE_TURNS);
+    expect(ids[0]).toBe("t-5");
+    expect(ids.at(-1)).toBe(`t-${MAX_THREAD_TRACE_TURNS + 4}`);
+
+    const originalDocument = globalThis.document;
+    const originalWindow = globalThis.window;
+    const originalActFlag = (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT;
+    let detailCalls = 0;
+    let resolveFirst!: (val: {
+      kind: "reasoning";
+      itemId: string;
+      text: string;
+      truncated: boolean;
+    }) => void;
+    installTestTransports({
+      agent: {
+        getTurnItemDetail: () => {
+          detailCalls += 1;
+          if (detailCalls === 1) {
+            return new Promise((resolve) => {
+              resolveFirst = resolve;
+            });
+          }
+          return Promise.resolve({
+            kind: "reasoning",
+            itemId: "live-item-1",
+            text: "fresh-live-detail",
+            truncated: false,
+          });
+        },
+      },
+    });
+    const latest: { current: ReturnType<typeof useTraceItemDetail> | null } = {
+      current: null,
+    };
+    let root: Root | null = null;
+    try {
+      Object.defineProperty(globalThis, "window", {
+        value: { event: undefined, HTMLIFrameElement: class {} },
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: {
+          body: {},
+          activeElement: null,
+          addEventListener() {},
+          removeEventListener() {},
+        },
+        configurable: true,
+        writable: true,
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = true;
+      const container = {
+        nodeType: 1,
+        tagName: "DIV",
+        nodeName: "DIV",
+        ownerDocument: {
+          nodeType: 9,
+          defaultView: null,
+          addEventListener() {},
+          removeEventListener() {},
+        },
+        childNodes: [],
+        firstChild: null,
+        lastChild: null,
+        textContent: "",
+        appendChild() {},
+        removeChild() {},
+        insertBefore() {},
+        addEventListener() {},
+        removeEventListener() {},
+      } as unknown as HTMLElement;
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          createElement(DetailHarness, {
+            onCapture: (state) => {
+              latest.current = state;
+            },
+          }),
+        );
+      });
+      expect(detailCalls).toBe(1);
+      await act(async () => {
+        latest.current?.retry();
+      });
+      expect(detailCalls).toBe(2);
+      resolveFirst({
+        kind: "reasoning",
+        itemId: "live-item-1",
+        text: "stale-live-detail",
+        truncated: false,
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(latest.current?.entry?.status).toBe("loaded");
+      expect(latest.current?.entry?.detail).toMatchObject({
+        text: "fresh-live-detail",
+      });
+    } finally {
+      try {
+        if (root) {
+          await act(async () => {
+            root?.unmount();
+          });
+        }
+      } finally {
+        resetTestTransports();
+        if (originalDocument === undefined) {
+          Reflect.deleteProperty(globalThis, "document");
+        } else {
+          Object.defineProperty(globalThis, "document", {
+            value: originalDocument,
+            configurable: true,
+            writable: true,
+          });
+        }
+        if (originalWindow === undefined) {
+          Reflect.deleteProperty(globalThis, "window");
+        } else {
+          Object.defineProperty(globalThis, "window", {
+            value: originalWindow,
+            configurable: true,
+            writable: true,
+          });
+        }
+        (
+          globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+        ).IS_REACT_ACT_ENVIRONMENT = originalActFlag;
+      }
+    }
+  });
+
+  test("round13: TraceStepTree renders Running status on active child step while suppressing it on user_turn", () => {
+    const baseTurn = makeRichTraceSnapshot().turns[0];
+    if (!baseTurn) throw new Error("expected base turn");
+    const runningTurn: Turn = {
+      ...baseTurn,
+      id: "turn-r13-running",
+      status: "running",
+      completedAt: null,
+      items: [
+        {
+          kind: "tool_call",
+          id: "tc-r13-run",
+          callId: "c-r13",
+          toolKind: "command",
+          toolName: "bash",
+          title: "Running build",
+          status: "running",
+          command: "cargo check",
+          input: null,
+          inputTruncated: false,
+          output: "",
+          outputSpans: [],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: null,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1000,
+          completedAt: null,
+        },
+      ],
+    };
+    const model = buildTraceModel({
+      turns: [runningTurn],
+      turnUsage: [],
+      usageSummary: null,
+      nowMs: 2000,
+    });
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceStepTree
+            groups={model.groups}
+            collapsedTurns={new Set()}
+            selectedStepId={null}
+            focusedNodeKey={null}
+            onToggleTurn={() => {}}
+            onSelectStep={() => {}}
+            onFocusNode={() => {}}
+            onKeyDown={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    const runningLabel = i18n.t("trace.statusRunning");
+    const matches = html.split(runningLabel).length - 1;
+    expect(matches).toBe(1);
   });
 });

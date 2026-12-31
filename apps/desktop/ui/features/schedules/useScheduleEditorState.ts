@@ -235,6 +235,69 @@ export async function saveScheduleDraft(params: {
   return { ok: true, saved };
 }
 
+// Executes one validated schedule save guarded by re-entry ref and generation checks.
+async function executeValidatedScheduleSave(params: {
+  editorDraft: ScheduleEditorDraft | null;
+  mutations: ReturnType<typeof useScheduledTaskMutations>;
+  queryClient: ReturnType<typeof useQueryClient>;
+  validateComposerBeforeSave?: UseSchedulesControllerParams["validateComposerBeforeSave"];
+  t: TFunction;
+  validatingSaveRef: React.RefObject<boolean>;
+  editorGenRef: React.RefObject<number>;
+  mountedRef: React.RefObject<boolean>;
+  setIsValidatingSave: (next: boolean) => void;
+  setFormError: (next: string | null) => void;
+  setEditorDraft: (next: ScheduleEditorDraft) => void;
+  setInitialSnapshot: (next: string) => void;
+  setEditorNonce: React.Dispatch<React.SetStateAction<number>>;
+}): Promise<void> {
+  const {
+    editorDraft,
+    mutations,
+    validatingSaveRef,
+    editorGenRef,
+    mountedRef,
+  } = params;
+  if (
+    !editorDraft ||
+    validatingSaveRef.current ||
+    mutations.createMutation.isPending ||
+    mutations.updateMutation.isPending
+  ) {
+    return;
+  }
+  const myGen = editorGenRef.current;
+  validatingSaveRef.current = true;
+  params.setIsValidatingSave(true);
+  params.setFormError(null);
+  try {
+    const result = await saveScheduleDraft({
+      editorDraft,
+      mutations,
+      queryClient: params.queryClient,
+      validateComposerBeforeSave: params.validateComposerBeforeSave,
+      t: params.t,
+    });
+    if (!mountedRef.current || editorGenRef.current !== myGen) return;
+    if (!result.ok) {
+      params.setFormError(result.error);
+      return;
+    }
+    const nextDraft = taskToEditorDraft(result.saved);
+    params.setEditorDraft(nextDraft);
+    params.setInitialSnapshot(JSON.stringify(nextDraft));
+    params.setEditorNonce((n) => n + 1);
+  } catch (error) {
+    if (!mountedRef.current || editorGenRef.current !== myGen) return;
+    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+  } finally {
+    if (editorGenRef.current === myGen) {
+      validatingSaveRef.current = false;
+      if (mountedRef.current) params.setIsValidatingSave(false);
+    }
+  }
+}
+
 // Manages create/edit draft state, dirty comparison, and validated save persistence.
 function useScheduleEditorState(
   params: UseSchedulesControllerParams,
@@ -249,6 +312,16 @@ function useScheduleEditorState(
   const [editorNonce, setEditorNonce] = useState(0);
   const [detailTab, setDetailTab] = useState<ScheduleDetailTab>("config");
   const [formError, setFormError] = useState<string | null>(null);
+  const [isValidatingSave, setIsValidatingSave] = useState(false);
+  const validatingSaveRef = useRef(false);
+  const editorGenRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isDirty = useMemo(
     () =>
@@ -258,6 +331,9 @@ function useScheduleEditorState(
 
   const openCreate = useCallback(
     (template?: ScheduleTemplateSpec) => {
+      editorGenRef.current += 1;
+      validatingSaveRef.current = false;
+      setIsValidatingSave(false);
       const draft = buildInitialScheduleDraft(params, template, t);
       setEditorDraft(draft);
       setInitialSnapshot(template ? "" : JSON.stringify(draft));
@@ -270,6 +346,9 @@ function useScheduleEditorState(
 
   const openEdit = useCallback(
     (task: ScheduledTask, tab: ScheduleDetailTab = "config") => {
+      editorGenRef.current += 1;
+      validatingSaveRef.current = false;
+      setIsValidatingSave(false);
       const draft = taskToEditorDraft(task);
       setEditorDraft(draft);
       setInitialSnapshot(JSON.stringify(draft));
@@ -281,39 +360,32 @@ function useScheduleEditorState(
   );
 
   const closeEditor = useCallback(() => {
+    editorGenRef.current += 1;
+    validatingSaveRef.current = false;
+    setIsValidatingSave(false);
     setEditorDraft(null);
     setFormError(null);
   }, []);
 
-  const handleSave = useCallback(async () => {
-    if (!editorDraft) return;
-    setFormError(null);
-    try {
-      const result = await saveScheduleDraft({
+  const handleSave = useCallback(
+    () =>
+      executeValidatedScheduleSave({
         editorDraft,
         mutations,
         queryClient,
         validateComposerBeforeSave: params.validateComposerBeforeSave,
         t,
-      });
-      if (!result.ok) {
-        setFormError(result.error);
-        return;
-      }
-      const nextDraft = taskToEditorDraft(result.saved);
-      setEditorDraft(nextDraft);
-      setInitialSnapshot(JSON.stringify(nextDraft));
-      setEditorNonce((n) => n + 1);
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-    }
-  }, [
-    editorDraft,
-    mutations,
-    params.validateComposerBeforeSave,
-    queryClient,
-    t,
-  ]);
+        validatingSaveRef,
+        editorGenRef,
+        mountedRef,
+        setIsValidatingSave,
+        setFormError,
+        setEditorDraft,
+        setInitialSnapshot,
+        setEditorNonce,
+      }),
+    [editorDraft, mutations, params.validateComposerBeforeSave, queryClient, t],
+  );
 
   return {
     editorDraft,
@@ -325,7 +397,9 @@ function useScheduleEditorState(
     setFormError,
     isDirty,
     saving:
-      mutations.createMutation.isPending || mutations.updateMutation.isPending,
+      isValidatingSave ||
+      mutations.createMutation.isPending ||
+      mutations.updateMutation.isPending,
     openCreate,
     openEdit,
     closeEditor,

@@ -174,7 +174,9 @@ export function resolveToolCallDetailOverlay(
   detailEntry: TurnItemDetailEntry | null | undefined,
 ): ResolvedToolCallFields {
   const loaded =
-    detailEntry?.status === "loaded" && detailEntry.detail?.kind === "tool_call"
+    detailEntry?.status === "loaded" &&
+    detailEntry.detail?.kind === "tool_call" &&
+    detailEntry.detail.itemId === item.id
       ? detailEntry.detail
       : null;
   return {
@@ -195,7 +197,9 @@ export function resolveReasoningDetailOverlay(
   detailEntry: TurnItemDetailEntry | null | undefined,
 ): ResolvedReasoningFields {
   const loaded =
-    detailEntry?.status === "loaded" && detailEntry.detail?.kind === "reasoning"
+    detailEntry?.status === "loaded" &&
+    detailEntry.detail?.kind === "reasoning" &&
+    detailEntry.detail.itemId === item.id
       ? detailEntry.detail
       : null;
   return {

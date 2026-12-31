@@ -16,8 +16,12 @@ import {
   MAX_HYDRATED_SUBAGENT_MESSAGES,
   MAX_SUBAGENT_HYDRATED_KEYS,
 } from "./bounds";
-import { emitSubagentItemDelta } from "./protocol";
-import { deriveSubagentToolTitle } from "./streamItems";
+import {
+  emitSubagentFinalSummaryFallback,
+  emitSubagentItemDelta,
+  isTerminalSubagentStatus,
+} from "./protocol";
+import { deriveSubagentToolTitle, type TrackedSubagent } from "./streamItems";
 
 export interface SubagentHydrationState {
   hydratedKeys: LRUCache<string, true>;
@@ -141,6 +145,9 @@ function emitHydratedAssistantBlocks(params: {
       const key = isDone
         ? `hydrated-tool-done:${block.id}`
         : `hydrated-tool-start:${block.id}`;
+      if (!isDone && state.hydratedKeys.has(`hydrated-tool-done:${block.id}`)) {
+        continue;
+      }
       if (state.hydratedKeys.has(key)) continue;
       if (!result && state.knownToolIds.has(block.id) && !settleOpenTools) {
         continue;
@@ -204,7 +211,7 @@ export async function hydrateClaudeSubagentHistory(
     state,
     settleOpenTools = false,
   } = options;
-  if (!sessionId || !agentId.trim()) return empty;
+  if (!sessionId || !agentId.trim() || !isTurnStillActive()) return empty;
   const hydrationState: SubagentHydrationState = state ?? {
     hydratedKeys: new LRUCache<string, true>({
       max: MAX_SUBAGENT_HYDRATED_KEYS,
@@ -250,5 +257,86 @@ export async function hydrateClaudeSubagentHistory(
     };
   } catch {
     return empty;
+  }
+}
+
+export interface RunTrackedSubagentHydrationOptions {
+  entry: TrackedSubagent;
+  agentId: string;
+  turnId: string;
+  isFinal: boolean;
+  sessionId: string | undefined;
+  cwd: string;
+  getSubagentMessagesFn?: typeof getSubagentMessages;
+  emit: (event: BridgeEvent) => void;
+  isTurnStillActive: () => boolean;
+  onDirty: () => void;
+}
+
+// Runs bounded history hydration for a tracked subagent, mutating its projection state and emitting final fallback text.
+export async function runTrackedSubagentHydration(
+  options: RunTrackedSubagentHydrationOptions,
+): Promise<void> {
+  const {
+    entry,
+    agentId,
+    turnId,
+    isFinal,
+    sessionId,
+    cwd,
+    getSubagentMessagesFn,
+    emit,
+    isTurnStillActive,
+    onDirty,
+  } = options;
+  const knownToolIds = new Set<string>(entry.toolMeta.keys());
+  const completedToolIds = new Set<string>();
+  for (const [toolId, meta] of entry.toolMeta.entries()) {
+    if (meta.completed) completedToolIds.add(toolId);
+  }
+  const isHydrationValid = () =>
+    isTurnStillActive() && (isFinal || !isTerminalSubagentStatus(entry.status));
+  const result = await hydrateClaudeSubagentHistory({
+    emit,
+    sessionId,
+    cwd,
+    getSubagentMessagesFn,
+    turnId,
+    nativeSubagentId: entry.nativeSubagentId,
+    agentId,
+    isTurnStillActive: isHydrationValid,
+    state: {
+      hydratedKeys: entry.hydratedKeys,
+      knownToolIds,
+      completedToolIds,
+      emittedAssistantText: entry.emittedAssistantText,
+    },
+    settleOpenTools: isFinal,
+  });
+  if (!isHydrationValid()) return;
+  let dirty = false;
+  if (result.emittedCount > 0) {
+    entry.hasDetailedStream = true;
+    dirty = true;
+  }
+  if (result.emittedAssistantText) {
+    entry.emittedAssistantText = true;
+  }
+  if (
+    result.latestSummary &&
+    !isFinal &&
+    !isTerminalSubagentStatus(entry.status)
+  ) {
+    entry.currentStepSummary = result.latestSummary;
+    dirty = true;
+  }
+  if (isFinal && emitSubagentFinalSummaryFallback(emit, turnId, entry)) {
+    if (entry.finalResultText) {
+      entry.currentStepSummary = compactTitle(entry.finalResultText);
+    }
+    dirty = true;
+  }
+  if (dirty && isHydrationValid()) {
+    onDirty();
   }
 }

@@ -2,12 +2,12 @@
  * Unit tests for workspace grouping, filtering, relative timestamps, and middle path truncation.
  */
 import { describe, expect, test } from "bun:test";
+import { arrayMove } from "@dnd-kit/sortable";
 import type { Thread, Workspace } from "@pamu/contracts";
 import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   groupThreadsByWorkspace,
   moveWorkspaceByOffset,
-  reorderWorkspacesByDrop,
   selectNextActiveThreadAfterRemoval,
   sliceVisibleWorkspaceThreads,
   sortWorkspaceThreads,
@@ -354,21 +354,10 @@ describe("thread organization helpers", () => {
     ]);
   });
 
-  test("computes next workspace order for drag-and-drop and up/down offset moves", () => {
+  test("computes next workspace order for sortable moves and up/down offset moves", () => {
     const ids = ["ws-a", "ws-b", "ws-c"];
-    expect(reorderWorkspacesByDrop(ids, "ws-c", "ws-a", "before")).toEqual([
-      "ws-c",
-      "ws-a",
-      "ws-b",
-    ]);
-    expect(reorderWorkspacesByDrop(ids, "ws-a", "ws-b", "after")).toEqual([
-      "ws-b",
-      "ws-a",
-      "ws-c",
-    ]);
-    // No-op drops return null so callers skip redundant IPC writes.
-    expect(reorderWorkspacesByDrop(ids, "ws-a", "ws-b", "before")).toBeNull();
-    expect(reorderWorkspacesByDrop(ids, "ws-b", "ws-b", "after")).toBeNull();
+    expect(arrayMove([...ids], 2, 0)).toEqual(["ws-c", "ws-a", "ws-b"]);
+    expect(arrayMove([...ids], 0, 1)).toEqual(["ws-b", "ws-a", "ws-c"]);
 
     expect(moveWorkspaceByOffset(ids, "ws-b", -1)).toEqual([
       "ws-b",

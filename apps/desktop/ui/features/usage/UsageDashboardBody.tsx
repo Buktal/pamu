@@ -14,7 +14,13 @@ import { cn } from "cn";
 import { RefreshCw } from "lucide-react";
 import { Fragment, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsDashedEmptyState } from "@/components/SettingsLayout";
 import {
@@ -176,36 +182,60 @@ function UsageSummaryStrip({
   ];
 
   return (
-    <section
-      data-testid="usage-summary-strip"
-      className="flex flex-col divide-y divide-border/50 overflow-hidden rounded-xl bg-surface sm:flex-row sm:items-center sm:divide-y-0"
-    >
-      {items.map((item, idx) => (
-        <Fragment key={item.key}>
-          {idx > 0 && (
-            <div
-              aria-hidden="true"
-              className="hidden h-7 w-px shrink-0 bg-border sm:block"
-            />
-          )}
-          <div
-            className="min-w-0 flex-1 px-4 py-3.5 text-center"
-            title={item.title}
-          >
-            <div
-              data-testid={item.valueTestId}
-              data-confidence={item.confidence}
-              className="truncate text-lg font-medium text-foreground tabular-nums"
-            >
-              {item.value}
-            </div>
-            <div className="mt-1 truncate text-sm text-muted-foreground">
-              {item.label}
-            </div>
-          </div>
-        </Fragment>
-      ))}
-    </section>
+    <TooltipProvider delay={300}>
+      <section
+        data-testid="usage-summary-strip"
+        className="flex flex-col divide-y divide-border/50 overflow-hidden rounded-xl bg-surface sm:flex-row sm:items-center sm:divide-y-0"
+      >
+        {items.map((item, idx) => {
+          const content = (
+            <>
+              <div
+                data-testid={item.valueTestId}
+                data-confidence={item.confidence}
+                className="truncate text-lg font-medium text-foreground tabular-nums"
+              >
+                {item.value}
+              </div>
+              <div className="mt-1 truncate text-sm text-muted-foreground">
+                {item.label}
+              </div>
+            </>
+          );
+          return (
+            <Fragment key={item.key}>
+              {idx > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="hidden h-7 w-px shrink-0 bg-border sm:block"
+                />
+              )}
+              {item.title ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Pressable
+                        type="button"
+                        className="min-w-0 flex-1 cursor-default px-4 py-3.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                  >
+                    {content}
+                  </TooltipTrigger>
+                  <AppTooltipContent side="bottom">
+                    {item.title}
+                  </AppTooltipContent>
+                </Tooltip>
+              ) : (
+                <div className="min-w-0 flex-1 px-4 py-3.5 text-center">
+                  {content}
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+      </section>
+    </TooltipProvider>
   );
 }
 
@@ -249,7 +279,9 @@ export function UsageDashboardBody({
             >
               <RefreshCw
                 data-icon="inline-start"
-                className={cn(refreshing && "animate-spin")}
+                className={cn(
+                  refreshing && "animate-spin motion-reduce:animate-none",
+                )}
               />
               {refreshing ? t("usage.refreshing") : t("usage.refresh")}
             </Button>
@@ -327,7 +359,9 @@ export function UsageDashboardBody({
           >
             <RefreshCw
               data-icon="inline-start"
-              className={cn(refreshing && "animate-spin")}
+              className={cn(
+                refreshing && "animate-spin motion-reduce:animate-none",
+              )}
             />
             {refreshing ? t("usage.refreshing") : t("usage.refresh")}
           </Button>

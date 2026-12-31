@@ -103,8 +103,37 @@ pub fn sanitize_configured_path(raw: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Resolves an executable command name or explicit path on the local host (`PATH` / `PATHEXT` via `which`).
+/// Searches `PATH` directly using `which`.
 pub fn find_executable_in_path(candidate: impl AsRef<OsStr>) -> Option<PathBuf> {
     which::which(candidate).ok()
+}
+
+/// Resolves a bare executable name (single `Component::Normal` segment) strictly against
+/// absolute directories in `PATH`, never probing relative paths or the host CWD.
+pub fn find_bare_executable_in_abs_path(candidate: &str) -> Option<PathBuf> {
+    find_bare_executable_in_abs_path_with(candidate, |path| Some(path.to_path_buf()))
+}
+
+/// Resolves a bare executable name strictly against absolute `PATH` entries matching `entry_point`.
+pub fn find_bare_executable_in_abs_path_with(
+    candidate: &str,
+    entry_point: impl Fn(&Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mut components = Path::new(candidate).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => {}
+        _ => return None,
+    }
+    let path_env = env::var_os("PATH")?;
+    let abs_dirs: Vec<PathBuf> = env::split_paths(&path_env)
+        .filter(|dir| dir.is_absolute() && !is_windows_apps_dir(dir))
+        .collect();
+    if abs_dirs.is_empty() {
+        return None;
+    }
+    let joined = env::join_paths(&abs_dirs).ok()?;
+    let candidates = which::which_in_global(candidate, Some(joined)).ok()?;
+    candidates.filter_map(|path| entry_point(&path)).next()
 }
 
 /// Searches `path_env` followed by `extra_dirs` (filtering out Windows `Microsoft\WindowsApps`
@@ -490,6 +519,93 @@ pub async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
         }
     }
     Ok(buf)
+}
+
+/// Reads up to the last `limit` bytes from `reader`, returning `(tail_bytes, truncated)`.
+pub async fn read_bounded_stream_tail<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    limit: u64,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    const CHUNK_SIZE: usize = 8 * 1024;
+    let cap = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut ring: Vec<u8> = Vec::with_capacity(cap.min(CHUNK_SIZE));
+    let mut write_pos = 0usize;
+    let mut filled = false;
+    let mut chunk = [0u8; CHUNK_SIZE];
+    let mut truncated = false;
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(n) => {
+                if cap == 0 {
+                    truncated = true;
+                    continue;
+                }
+                if n >= cap {
+                    if n > cap || !ring.is_empty() {
+                        truncated = true;
+                    }
+                    ring.clear();
+                    ring.extend_from_slice(&chunk[n - cap..n]);
+                    write_pos = 0;
+                    filled = true;
+                } else if !filled && ring.len().saturating_add(n) <= cap {
+                    ring.extend_from_slice(&chunk[..n]);
+                    if ring.len() == cap {
+                        filled = true;
+                        write_pos = 0;
+                    }
+                } else {
+                    truncated = true;
+                    if !filled {
+                        // Transition into fixed-capacity circular buffer on the first overflow chunk.
+                        let overflow = ring.len().saturating_add(n) - cap;
+                        ring.drain(..overflow);
+                        ring.extend_from_slice(&chunk[..n]);
+                        filled = true;
+                        write_pos = 0;
+                    } else {
+                        let first = (cap - write_pos).min(n);
+                        ring[write_pos..write_pos + first].copy_from_slice(&chunk[..first]);
+                        let rem = n - first;
+                        if rem > 0 {
+                            ring[..rem].copy_from_slice(&chunk[first..n]);
+                        }
+                        write_pos = (write_pos + n) % cap;
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    if filled && write_pos > 0 {
+        ring.rotate_left(write_pos);
+    }
+    Ok((ring, truncated))
+}
+
+/// Reads the last `limit` bytes from an optional async pipe into a UTF-8 string, trimming any
+/// partial leading UTF-8 code unit when truncated.
+pub async fn read_bounded_tail_utf8_lossy<R: tokio::io::AsyncRead + Unpin>(
+    mut pipe: Option<R>,
+    limit: usize,
+) -> std::io::Result<(String, bool)> {
+    let Some(ref mut reader) = pipe else {
+        return Ok((String::new(), false));
+    };
+    let (mut bytes, truncated) = read_bounded_stream_tail(reader, limit as u64).await?;
+    if truncated {
+        let mut start = 0usize;
+        // Skip UTF-8 continuation bytes (10xxxxxx) at the head of a byte-truncated tail.
+        while start < bytes.len() && (bytes[start] & 0b1100_0000) == 0b1000_0000 {
+            start += 1;
+        }
+        if start > 0 {
+            bytes.drain(..start);
+        }
+    }
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
 }
 
 /// Reads up to `limit` bytes from an optional async pipe into a lossy UTF-8 string, draining excess bytes.

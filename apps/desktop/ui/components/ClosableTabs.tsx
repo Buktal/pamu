@@ -4,12 +4,16 @@
  * DESIGN.md `bg-selected` / `bg-surface-hover` tab-chip styling across terminal and file tab bars.
  */
 
-import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Tabs,
+  TabsList,
+  TabsRawTrigger,
+  TabsTrigger,
+} from "@/components/ui/tabs";
 import { Button } from "./Button";
 
 // Detects whether a tab label element overflows horizontally beyond 1px subpixel rounding.
@@ -88,7 +92,7 @@ export interface StaticTabItemProps {
   className?: string;
 }
 
-// Renders a permanent non-closable tab trigger directly over Base UI Tab with clean semantic highlight tokens.
+// Renders a permanent non-closable tab trigger composed over `@/components/ui/tabs`.
 export function StaticTabItem({
   value,
   selected,
@@ -98,10 +102,9 @@ export function StaticTabItem({
   className,
 }: StaticTabItemProps) {
   return (
-    <TabsPrimitive.Tab
+    <TabsRawTrigger
       value={value}
       title={title}
-      data-slot="tabs-trigger"
       data-testid={tabTestId}
       className={cn(
         "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border-0 px-2.5 text-base font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
@@ -112,7 +115,7 @@ export function StaticTabItem({
       )}
     >
       {children}
-    </TabsPrimitive.Tab>
+    </TabsRawTrigger>
   );
 }
 

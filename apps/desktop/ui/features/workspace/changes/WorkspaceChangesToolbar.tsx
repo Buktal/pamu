@@ -25,6 +25,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
   AppTooltipContent,
+  GuardedActionButton,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
@@ -146,13 +147,14 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
   return (
     <>
       {showPush && (
-        <Button
+        <GuardedActionButton
           type="button"
           variant="outline"
           size="sm"
           data-testid="git-changes-push-trigger"
           disabled={guards.pushDisabled}
-          title={guards.pushDisabled ? t(guards.pushTooltipKey) : undefined}
+          disabledReason={guards.pushDisabled ? t(guards.pushTooltipKey) : null}
+          tooltipSide="bottom"
           onClick={props.onOpenPushDialog}
           className="gap-1"
         >
@@ -168,7 +170,7 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
               {t("git.composerPillAheadBadge", { count: props.aheadCount })}
             </span>
           )}
-        </Button>
+        </GuardedActionButton>
       )}
 
       {props.branchPullRequest && (
@@ -360,45 +362,21 @@ function ChangesStageAndCommitButtons({
         </Tooltip>
       )}
 
-      {commitDisabled ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="git-changes-commit-trigger"
-                  disabled
-                  onClick={onOpenCommitDialog}
-                >
-                  <GitCommitHorizontal />
-                  <span className="@max-[360px]/changes-toolbar:hidden">
-                    {t("git.commitActionShort")}
-                  </span>
-                </Button>
-              </span>
-            }
-          />
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{commitTooltip}</span>
-          </AppTooltipContent>
-        </Tooltip>
-      ) : (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="git-changes-commit-trigger"
-          onClick={onOpenCommitDialog}
-        >
-          <GitCommitHorizontal />
-          <span className="@max-[360px]/changes-toolbar:hidden">
-            {t("git.commitActionShort")}
-          </span>
-        </Button>
-      )}
+      <GuardedActionButton
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid="git-changes-commit-trigger"
+        disabled={commitDisabled}
+        disabledReason={commitDisabled ? commitTooltip : null}
+        tooltipSide="bottom"
+        onClick={onOpenCommitDialog}
+      >
+        <GitCommitHorizontal />
+        <span className="@max-[360px]/changes-toolbar:hidden">
+          {t("git.commitActionShort")}
+        </span>
+      </GuardedActionButton>
     </>
   );
 }

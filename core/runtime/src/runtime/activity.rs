@@ -46,6 +46,7 @@ impl super::state::State {
             title,
             detail,
             options,
+            command: explicit_command,
         } = &request.interaction
         else {
             return None;
@@ -58,8 +59,14 @@ impl super::state::State {
         let rules = inner
             .workspace_command_rules_provider
             .command_rules_for_repo(&repo_root_key);
-        let decision =
-            evaluate_approval_command_rules(title, detail, options, permission_mode, &rules);
+        let decision = evaluate_approval_command_rules(
+            title,
+            detail,
+            explicit_command.as_deref(),
+            options,
+            permission_mode,
+            &rules,
+        );
         let (effect, matched_pattern, command, reply) = match decision {
             CommandRuleDecision::Ask => return None,
             CommandRuleDecision::Allow {

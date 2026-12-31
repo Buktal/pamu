@@ -1,10 +1,7 @@
 //! Workspace-free setup terminal helpers: home-directory resolution, control-character command
 //! validation, and ephemeral `0600` temp-script construction shared with worktree setup runners.
 
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{io::Write, path::PathBuf};
 
 use crate::{RuntimeError, error::TerminalError};
 
@@ -19,10 +16,119 @@ const POWERSHELL_EXIT_TRAILER: &str = "\nif ($null -ne $LASTEXITCODE -and $LASTE
 /// Function pointer building shell-specific script launch arguments from a temp script path.
 type ScriptArgsBuilder = fn(&str) -> Vec<String>;
 
+/// Shell dialect required to execute a host-resolved setup command safely.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupShellKind {
+    PowerShell,
+    PosixSh,
+}
+
+/// Typed host-resolved setup command pairing validated script text with its required shell dialect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupCommandSpec {
+    pub command: String,
+    pub shell_kind: SetupShellKind,
+}
+
 /// Validates that a host-resolved setup command is non-empty and contains no control characters.
 pub fn validate_setup_command(command: &str) -> bool {
     let trimmed = command.trim();
     !trimmed.is_empty() && !trimmed.chars().any(char::is_control)
+}
+
+/// Resolves a shell guaranteed to match `shell_kind`, ignoring incompatible user or env overrides.
+pub(super) fn resolve_setup_shell(
+    shell_kind: SetupShellKind,
+    configured_shell: Option<&str>,
+) -> Result<String, RuntimeError> {
+    let env_shell = std::env::var(super::model::TERMINAL_SHELL_ENV_VAR).ok();
+    resolve_setup_shell_with(shell_kind, configured_shell, env_shell.as_deref(), |cand| {
+        let resolved = super::shell::resolve_executable_path_with(cand, |path| {
+            // On Windows, skip WSL's System32/Sysnative bash.exe shims during PATH traversal.
+            !(cfg!(windows)
+                && shell_kind == SetupShellKind::PosixSh
+                && is_windows_wsl_bash_shim(&path.to_string_lossy()))
+        })?;
+        Some(resolved.to_string_lossy().into_owned())
+    })
+}
+
+/// Returns whether a Windows executable path points to WSL's `System32`/`Sysnative` `bash.exe` launcher.
+pub(super) fn is_windows_wsl_bash_shim(path: &str) -> bool {
+    let normalized = path.replace('/', "\\").to_ascii_lowercase();
+    normalized.ends_with("\\system32\\bash.exe") || normalized.ends_with("\\sysnative\\bash.exe")
+}
+
+/// Pure shell dialect resolver enforcing `env > settings > auto-detect` among installed compatible shells.
+pub(super) fn resolve_setup_shell_with<FResolve>(
+    shell_kind: SetupShellKind,
+    configured_shell: Option<&str>,
+    env_shell: Option<&str>,
+    resolve_executable: FResolve,
+) -> Result<String, RuntimeError>
+where
+    FResolve: Fn(&str) -> Option<String>,
+{
+    let base_matches = |shell: &str| {
+        let stem = normalized_shell_basename(shell);
+        match shell_kind {
+            SetupShellKind::PowerShell => matches!(stem.as_str(), "pwsh" | "powershell"),
+            SetupShellKind::PosixSh => {
+                matches!(stem.as_str(), "sh" | "bash" | "zsh" | "dash" | "ksh")
+            }
+        }
+    };
+    if let Some(env_candidate) = env_shell.and_then(|raw| {
+        super::shell::normalize_terminal_shell_input(Some(raw))
+            .ok()
+            .flatten()
+    }) && base_matches(&env_candidate)
+        && let Some(resolved) = resolve_executable(&env_candidate)
+        && base_matches(&resolved)
+    {
+        return Ok(resolved);
+    }
+    if let Some(candidate) = configured_shell.and_then(|raw| {
+        super::shell::normalize_terminal_shell_input(Some(raw))
+            .ok()
+            .flatten()
+    }) && base_matches(&candidate)
+        && let Some(resolved) = resolve_executable(&candidate)
+        && base_matches(&resolved)
+    {
+        return Ok(resolved);
+    }
+    match shell_kind {
+        SetupShellKind::PowerShell => {
+            let candidates: &[&str] = if cfg!(windows) {
+                &["pwsh.exe", "pwsh", "powershell.exe"]
+            } else {
+                &["pwsh", "powershell.exe"]
+            };
+            for candidate in candidates {
+                if let Some(resolved) = resolve_executable(candidate)
+                    && base_matches(&resolved)
+                {
+                    return Ok(resolved);
+                }
+            }
+            Err(RuntimeError::Terminal(TerminalError::SpawnFailed(
+                "PowerShell (pwsh or powershell.exe) is required to run this setup command".into(),
+            )))
+        }
+        SetupShellKind::PosixSh => {
+            for candidate in ["/bin/bash", "/bin/sh", "bash", "sh"] {
+                if let Some(resolved) = resolve_executable(candidate)
+                    && base_matches(&resolved)
+                {
+                    return Ok(resolved);
+                }
+            }
+            Err(RuntimeError::Terminal(TerminalError::SpawnFailed(
+                "A POSIX shell (bash or sh) is required to run this setup command".into(),
+            )))
+        }
+    }
 }
 
 /// Validates `command`, resolves the user's home directory, and writes the ephemeral setup script.
@@ -130,9 +236,9 @@ pub(crate) fn write_temp_setup_script(
 
 /// Extracts the lowercase shell executable stem without trailing `.exe`.
 fn normalized_shell_basename(effective_shell: &str) -> String {
-    let file_name = Path::new(effective_shell)
-        .file_name()
-        .and_then(|name| name.to_str())
+    let file_name = effective_shell
+        .rsplit(['/', '\\'])
+        .next()
         .unwrap_or(effective_shell)
         .to_ascii_lowercase();
     file_name
