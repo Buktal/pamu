@@ -19,6 +19,7 @@ import { cancelSubagent } from "@/agent/client";
 import { CommandFailure } from "@/agent/errors";
 import { providerNoticeKey } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { TurnFailureCard } from "@/features/threads/failure";
 import { SubagentOriginBadge } from "@/features/threads/interactions/SubagentOriginBadge";
 import {
   filterVisibleProviderNotices,
@@ -34,7 +35,6 @@ import { AnsiOutputBox } from "@/features/threads/turn/AnsiOutputBox";
 import { ExecutionPlanCapsule } from "@/features/threads/turn/ExecutionPlanCapsule";
 import { SubagentSummaryRow } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolCallRow } from "@/features/threads/turn/ToolCallRow";
-import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { ReasoningRow } from "@/features/threads/turn/TurnWorkSection";
 import { planDisclosureKey } from "@/features/threads/turn/turnWorkModel";
@@ -356,9 +356,8 @@ describe("Plan Capsule & Turn Failure UI", () => {
     expect(latestHtml).toContain('data-testid="turn-failure-card"');
     expect(latestHtml).not.toContain("12345678-1234-1234-1234-1234567890ab");
     expect(latestHtml).toContain('data-testid="turn-failure-details-button"');
-    expect(latestHtml).toContain('data-testid="turn-failure-copy-button"');
     expect(latestHtml).toContain(
-      'data-testid="turn-failure-report-issue-button"',
+      'data-testid="turn-failure-more-actions-button"',
     );
     expect(latestHtml).toContain('data-testid="turn-failure-retry-button"');
 

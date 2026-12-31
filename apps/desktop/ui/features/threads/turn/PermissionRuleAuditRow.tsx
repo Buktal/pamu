@@ -1,18 +1,18 @@
 /**
- * Compact non-blocking audit note rendered in the turn stream whenever a saved
+ * Compact non-blocking audit note rendered inline in the turn stream whenever a saved
  * workspace command rule automatically allowed or denied an approval request.
  */
 
-import { cn } from "cn";
 import { ShieldBan, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { StatusBadge } from "@/components/StatusBadge";
 import type { PermissionRuleAuditTurnItem } from "./turnWorkModel";
 
 export interface PermissionRuleAuditRowProps {
   item: PermissionRuleAuditTurnItem;
 }
 
-// Renders one compact inline audit row displaying the auto-resolved command and matched rule pattern.
+// Renders one flat inline audit row displaying the auto-resolved command and matched rule pattern.
 export function PermissionRuleAuditRow({ item }: PermissionRuleAuditRowProps) {
   const { t } = useTranslation();
   const isAllow = item.effect === "allow";
@@ -21,29 +21,29 @@ export function PermissionRuleAuditRow({ item }: PermissionRuleAuditRowProps) {
     <div
       data-testid="permission-rule-audit-row"
       data-effect={item.effect}
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border/60 bg-surface/60 px-2.5 py-1.5 text-sm text-muted-foreground"
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 text-sm text-muted-foreground"
     >
-      <span
-        className={cn(
-          "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium",
-          isAllow
-            ? "bg-success-surface text-success-surface-foreground"
-            : "bg-destructive-surface text-destructive-surface-foreground",
-        )}
-      >
-        {isAllow ? (
+      {isAllow ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
           <ShieldCheck className="size-3.5 shrink-0" />
-        ) : (
-          <ShieldBan className="size-3.5 shrink-0" />
-        )}
-        {isAllow
-          ? t("thread.permissionRuleAuditAllowed")
-          : t("thread.permissionRuleAuditDenied")}
-      </span>
-      <code className="min-w-0 truncate font-mono text-xs text-foreground">
+          <span>{t("thread.permissionRuleAuditAllowed")}</span>
+        </span>
+      ) : (
+        <StatusBadge tone="destructive" className="shrink-0">
+          <ShieldBan />
+          <span>{t("thread.permissionRuleAuditDenied")}</span>
+        </StatusBadge>
+      )}
+      <code
+        title={item.command}
+        className="min-w-0 truncate font-mono text-xs text-foreground"
+      >
         {item.command}
       </code>
-      <span className="shrink-0 text-xs text-subtle-foreground">
+      <span
+        title={item.pattern}
+        className="min-w-0 truncate font-mono text-xs text-subtle-foreground"
+      >
         {t("thread.permissionRuleAuditMatched", { pattern: item.pattern })}
       </span>
     </div>

@@ -199,7 +199,7 @@ export function ProviderNoticeBanner({
               description={description}
               data-testid={`provider-notice-${notice.kind}`}
               action={
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-2">
                   {isExternalMcpSettingsNotice(notice) && (
                     <Button
                       type="button"
@@ -232,7 +232,7 @@ export function ProviderNoticeBanner({
                         )}
                         <span className="tabular-nums">
                           {expanded
-                            ? t("thread.approvalDetailsHide")
+                            ? t("thread.providerNoticeCollapseAction")
                             : `+${hiddenCount}`}
                         </span>
                       </Button>

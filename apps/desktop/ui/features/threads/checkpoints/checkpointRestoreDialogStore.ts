@@ -6,7 +6,6 @@
  */
 import type {
   CheckpointDiffMode,
-  CheckpointDiffResult,
   CheckpointRestorePreview,
   CheckpointRestoreScope,
   RestoreCheckpointResult,
@@ -14,23 +13,26 @@ import type {
 } from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import {
-  getCheckpointDiff,
-  previewCheckpointRestore,
-  restoreCheckpoint,
-} from "@/agent/client";
-import { extractErrorMessage } from "@/i18n";
-import { upsertLruRecord } from "@/lib/utils";
+import { restoreCheckpoint } from "@/agent/client";
+import i18n from "@/i18n";
 import { useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
-  createDefaultRestoreSelection,
-  type ParsedCheckpointError,
   parseCheckpointError,
   requiresConflictOverwriteConfirmation,
-  setSafeFilesSelection,
-  toggleRestoreFileSelection,
 } from "./checkpointRestoreModel";
+import {
+  buildInlineDiffCacheKey,
+  collectAffectedRestorePaths,
+  createRestoreSelectionAndDiffActions,
+  createToctouConflictResetPatch,
+  INITIAL_RESTORE_SESSION_STATE,
+  loadRestorePreview,
+  type RestoreSessionAdapter,
+  type RestoreSessionDataState,
+} from "./restoreSessionController";
+
+export { buildInlineDiffCacheKey };
 
 export interface CheckpointRestoreDialogRequest {
   threadId: string;
@@ -48,26 +50,13 @@ export interface OpenCheckpointRestoreDialogInput {
   scope?: CheckpointRestoreScope;
 }
 
-export interface CheckpointRestoreDialogDataState {
+export interface CheckpointRestoreDialogDataState
+  extends RestoreSessionDataState {
   open: boolean;
   request: CheckpointRestoreDialogRequest | null;
   restoreInProgress: boolean;
   activeRestoreThreadId: string | null;
   activeRestoreTurnId: string | null;
-  preview: CheckpointRestorePreview | null;
-  previewLoading: boolean;
-  previewError: ParsedCheckpointError | null;
-  selectedPaths: ReadonlySet<string>;
-  confirmOverwriteConflicts: boolean;
-  submitting: boolean;
-  submitError: ParsedCheckpointError | null;
-  toctouRefreshed: boolean;
-  expandedDiffPath: string | null;
-  inlineDiffMode: CheckpointDiffMode;
-  inlineDiffCache: Record<string, CheckpointDiffResult>;
-  inlineDiffOrder: string[];
-  inlineDiffLoading: boolean;
-  inlineDiffError: string | null;
 }
 
 export interface CheckpointRestoreDialogState
@@ -75,10 +64,12 @@ export interface CheckpointRestoreDialogState
   openDialog: (input: OpenCheckpointRestoreDialogInput) => void;
   closeDialog: () => void;
   requestClose: () => void;
-  setRestoreInProgress: (
-    inProgress: boolean,
-    target?: { threadId: string; turnId: string } | null,
-  ) => void;
+  acquireRestoreLock: (target: {
+    threadId: string;
+    turnId: string;
+    executionRoot?: string | null;
+  }) => symbol | null;
+  releaseRestoreLock: (token: symbol) => void;
   loadPreview: (
     scopeOverride?: CheckpointRestoreScope,
   ) => Promise<CheckpointRestorePreview | null>;
@@ -93,228 +84,22 @@ export interface CheckpointRestoreDialogState
   reset: () => void;
 }
 
-/** Maximum number of inline file diffs retained in memory per restore dialog session. */
-const MAX_INLINE_DIFF_CACHE_ENTRIES = 24;
-
-const EMPTY_SELECTED_PATHS: ReadonlySet<string> = new Set();
-
-const INITIAL_DIALOG_SESSION_STATE = {
-  preview: null as CheckpointRestorePreview | null,
-  previewLoading: false,
-  previewError: null as ParsedCheckpointError | null,
-  selectedPaths: EMPTY_SELECTED_PATHS,
-  confirmOverwriteConflicts: false,
-  submitting: false,
-  submitError: null as ParsedCheckpointError | null,
-  toctouRefreshed: false,
-  expandedDiffPath: null as string | null,
-  inlineDiffMode: "restore_preview" as CheckpointDiffMode,
-  inlineDiffCache: {} as Record<string, CheckpointDiffResult>,
-  inlineDiffOrder: [] as string[],
-  inlineDiffLoading: false,
-  inlineDiffError: null as string | null,
-};
-
 const INITIAL_STATE: CheckpointRestoreDialogDataState = {
   open: false,
   request: null,
   restoreInProgress: false,
   activeRestoreThreadId: null,
   activeRestoreTurnId: null,
-  ...INITIAL_DIALOG_SESSION_STATE,
+  ...INITIAL_RESTORE_SESSION_STATE,
 };
 
-// Builds a cache key for one `(scope, mode, path)` inline diff entry.
-export function buildInlineDiffCacheKey(
-  scope: CheckpointRestoreScope,
-  mode: CheckpointDiffMode,
-  path: string,
-): string {
-  return `${scope}\0${mode}\0${path}`;
-}
-
-// Collects all restored paths plus any renamed source `oldPath` entries for workbench synchronization.
-function collectAffectedRestorePaths(
-  preview: CheckpointRestorePreview,
-  selectedPaths: ReadonlySet<string>,
-  restoredPaths: readonly string[],
-): string[] {
-  const affected: string[] = [...restoredPaths];
-  const seen = new Set(restoredPaths);
-  for (const file of preview.files) {
-    if (!selectedPaths.has(file.path) || !file.oldPath) continue;
-    if (!seen.has(file.oldPath)) {
-      seen.add(file.oldPath);
-      affected.push(file.oldPath);
-    }
-  }
-  return affected;
-}
-
-interface RestoreDialogRuntime {
-  set: (
-    partial:
-      | Partial<CheckpointRestoreDialogState>
-      | ((
-          state: CheckpointRestoreDialogState,
-        ) => Partial<CheckpointRestoreDialogState>),
-  ) => void;
-  get: () => CheckpointRestoreDialogState;
+interface RestoreDialogRuntime
+  extends RestoreSessionAdapter<CheckpointRestoreDialogState> {
   sessionGen: number;
-  previewGen: number;
-  diffGen: number;
+  lockOwnerToken: symbol | null;
 }
 
-// Commits one inline diff entry into the bounded LRU cache and refreshes recency ordering.
-function commitInlineDiffCacheEntry(
-  rt: RestoreDialogRuntime,
-  cacheKey: string,
-  entry: CheckpointDiffResult,
-): void {
-  rt.set((prev) => {
-    const next = upsertLruRecord(
-      prev.inlineDiffCache,
-      prev.inlineDiffOrder,
-      cacheKey,
-      entry,
-      cacheKey,
-      MAX_INLINE_DIFF_CACHE_ENTRIES,
-    );
-    return {
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-      inlineDiffCache: next.record,
-      inlineDiffOrder: next.order,
-    };
-  });
-}
-
-// Fetches and caches one file's inline diff for `(scope, mode, path)` with stale-response cancellation.
-async function runLoadInlineDiff(
-  rt: RestoreDialogRuntime,
-  path: string,
-  mode: CheckpointDiffMode,
-  options?: { force?: boolean },
-): Promise<void> {
-  const state = rt.get();
-  const request = state.request;
-  if (!state.open || !request) return;
-
-  const cacheKey = buildInlineDiffCacheKey(request.scope, mode, path);
-  const cached = state.inlineDiffCache[cacheKey];
-  if (!options?.force && cached) {
-    // Refresh recency on cache hits so eviction follows true LRU rather than FIFO.
-    commitInlineDiffCacheEntry(rt, cacheKey, cached);
-    return;
-  }
-
-  const fileMeta = state.preview?.files.find((item) => item.path === path);
-  if (fileMeta?.isBinary) {
-    commitInlineDiffCacheEntry(rt, cacheKey, {
-      threadId: request.threadId,
-      turnId: request.turnId,
-      mode,
-      path,
-      diff: "",
-      truncated: false,
-      totalBytes: 0,
-    });
-    return;
-  }
-
-  rt.diffGen += 1;
-  const activeDiffGen = rt.diffGen;
-  rt.set({ inlineDiffLoading: true, inlineDiffError: null });
-
-  try {
-    const result = await getCheckpointDiff({
-      threadId: request.threadId,
-      turnId: request.turnId,
-      mode,
-      scope: request.scope,
-      path,
-    });
-    if (
-      rt.diffGen !== activeDiffGen ||
-      !rt.get().open ||
-      rt.get().expandedDiffPath !== path ||
-      rt.get().inlineDiffMode !== mode ||
-      rt.get().request?.scope !== request.scope
-    ) {
-      return;
-    }
-    commitInlineDiffCacheEntry(rt, cacheKey, result);
-  } catch (error) {
-    if (rt.diffGen !== activeDiffGen || !rt.get().open) return;
-    rt.set({
-      inlineDiffLoading: false,
-      inlineDiffError: extractErrorMessage(error) ?? String(error),
-    });
-  }
-}
-
-// Loads restore preview classifications for the active request and scope with monotonic cancellation.
-async function runLoadPreview(
-  rt: RestoreDialogRuntime,
-  scopeOverride?: CheckpointRestoreScope,
-): Promise<CheckpointRestorePreview | null> {
-  const request = rt.get().request;
-  if (!rt.get().open || !request) return null;
-
-  const scope = scopeOverride ?? request.scope;
-  rt.previewGen += 1;
-  const activePreviewGen = rt.previewGen;
-  rt.diffGen += 1;
-
-  rt.set({ previewLoading: true, previewError: null });
-
-  try {
-    const preview = await previewCheckpointRestore({
-      threadId: request.threadId,
-      turnId: request.turnId,
-      scope,
-    });
-    if (rt.previewGen !== activePreviewGen || !rt.get().open) {
-      return null;
-    }
-    const selectedPaths = createDefaultRestoreSelection(preview.files);
-    const previousExpanded = rt.get().expandedDiffPath;
-    const keepExpanded =
-      previousExpanded !== null &&
-      preview.files.some((file) => file.path === previousExpanded);
-
-    rt.set({
-      preview,
-      previewLoading: false,
-      previewError: null,
-      selectedPaths,
-      confirmOverwriteConflicts: false,
-      inlineDiffCache: {},
-      inlineDiffOrder: [],
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-      expandedDiffPath: keepExpanded ? previousExpanded : null,
-    });
-
-    if (keepExpanded && previousExpanded) {
-      void runLoadInlineDiff(rt, previousExpanded, rt.get().inlineDiffMode, {
-        force: true,
-      });
-    }
-    return preview;
-  } catch (error) {
-    if (rt.previewGen !== activePreviewGen || !rt.get().open) {
-      return null;
-    }
-    rt.set({
-      previewLoading: false,
-      previewError: parseCheckpointError(error),
-    });
-    return null;
-  }
-}
-
-// Submits the confirmed selective restore, handles TOCTOU refresh or inline errors, and syncs workbench state.
+// Submits the confirmed selective restore under an owned lock token and handles TOCTOU refresh.
 async function runSubmitRestore(
   rt: RestoreDialogRuntime,
 ): Promise<RestoreCheckpointResult | null> {
@@ -329,8 +114,27 @@ async function runSubmitRestore(
       confirmOverwriteConflicts: state.confirmOverwriteConflicts,
       submitting: state.submitting,
       loading: state.previewLoading,
+      scope: request.scope,
+      previewError: state.previewError,
     })
   ) {
+    return null;
+  }
+
+  const lockToken = rt.get().acquireRestoreLock({
+    threadId: request.threadId,
+    turnId: request.turnId,
+    executionRoot: request.executionRoot,
+  });
+  if (!lockToken) {
+    rt.set({
+      submitError: {
+        message: i18n.t("checkpoints.disabledRestoreInProgress"),
+        errorId: null,
+        code: null,
+        isConflictConfirmationRequired: false,
+      },
+    });
     return null;
   }
 
@@ -347,10 +151,14 @@ async function runSubmitRestore(
     submitting: true,
     submitError: null,
     toctouRefreshed: false,
-    restoreInProgress: true,
-    activeRestoreThreadId: request.threadId,
-    activeRestoreTurnId: request.turnId,
   });
+
+  let lockReleased = false;
+  const releaseLock = () => {
+    if (lockReleased) return;
+    lockReleased = true;
+    rt.get().releaseRestoreLock(lockToken);
+  };
 
   try {
     const result = await restoreCheckpoint({
@@ -361,6 +169,7 @@ async function runSubmitRestore(
       allowOverwriteConflicts:
         hasConflictsSelected && state.confirmOverwriteConflicts,
     });
+    releaseLock();
     const affectedPaths = collectAffectedRestorePaths(
       preview,
       state.selectedPaths,
@@ -373,148 +182,58 @@ async function runSubmitRestore(
     if (rt.sessionGen !== expectedSessionGen) {
       return null;
     }
-    rt.set({
-      submitting: false,
-      restoreInProgress: false,
-      activeRestoreThreadId: null,
-      activeRestoreTurnId: null,
-    });
+    rt.set({ submitting: false });
     rt.get().closeDialog();
     return result;
   } catch (error) {
+    releaseLock();
     if (rt.sessionGen !== expectedSessionGen) {
       return null;
     }
     const parsed = parseCheckpointError(error);
-    rt.set({
-      submitting: false,
-      restoreInProgress: false,
-      activeRestoreThreadId: null,
-      activeRestoreTurnId: null,
-    });
     if (parsed.isConflictConfirmationRequired) {
-      rt.set({
-        toctouRefreshed: true,
-        submitError: null,
-        confirmOverwriteConflicts: false,
-      });
-      await runLoadPreview(rt, request.scope);
+      rt.set(createToctouConflictResetPatch());
+      await loadRestorePreview(rt, request.scope);
       return null;
     }
-    rt.set({ submitError: parsed });
+    rt.set({ submitting: false, submitError: parsed });
     return null;
+  } finally {
+    releaseLock();
   }
 }
 
-// Builds file-selection, scope, and inline-diff inspection actions bound to one store runtime.
-function createRestoreSelectionAndDiffActions(rt: RestoreDialogRuntime) {
-  return {
-    setScope: async (scope: CheckpointRestoreScope) => {
-      const state = rt.get();
-      if (!state.request || state.request.scope === scope || state.submitting) {
-        return;
-      }
-      rt.set({
-        request: { ...state.request, scope },
-        submitError: null,
-        toctouRefreshed: false,
-        confirmOverwriteConflicts: false,
-        expandedDiffPath: null,
-        inlineDiffCache: {},
-        inlineDiffLoading: false,
-        inlineDiffError: null,
-      });
-      await runLoadPreview(rt, scope);
-    },
-    toggleFileSelection: (path: string) => {
-      const state = rt.get();
-      if (!state.preview || state.submitting) return;
-      const nextSelected = toggleRestoreFileSelection(
-        state.preview.files,
-        state.selectedPaths,
-        path,
-      );
-      const stillNeedsConfirm = requiresConflictOverwriteConfirmation(
-        state.preview.files,
-        nextSelected,
-      );
-      rt.set({
-        selectedPaths: nextSelected,
-        confirmOverwriteConflicts: stillNeedsConfirm
-          ? state.confirmOverwriteConflicts
-          : false,
-        submitError: null,
-      });
-    },
-    setAllSafeSelected: (checked: boolean) => {
-      const state = rt.get();
-      if (!state.preview || state.submitting) return;
-      rt.set({
-        selectedPaths: setSafeFilesSelection(
-          state.preview.files,
-          state.selectedPaths,
-          checked,
-        ),
-        submitError: null,
-      });
-    },
-    setConfirmOverwriteConflicts: (confirmed: boolean) => {
-      if (rt.get().submitting) return;
-      rt.set({ confirmOverwriteConflicts: confirmed, submitError: null });
-    },
-    toggleExpandedDiffPath: async (path: string) => {
-      if (rt.get().expandedDiffPath === path) {
-        rt.diffGen += 1;
-        rt.set({
-          expandedDiffPath: null,
-          inlineDiffLoading: false,
-          inlineDiffError: null,
-        });
-        return;
-      }
-      rt.set({ expandedDiffPath: path, inlineDiffError: null });
-      await runLoadInlineDiff(rt, path, rt.get().inlineDiffMode);
-    },
-    setInlineDiffMode: async (mode: CheckpointDiffMode) => {
-      const state = rt.get();
-      if (state.inlineDiffMode === mode) return;
-      rt.set({ inlineDiffMode: mode, inlineDiffError: null });
-      if (state.expandedDiffPath) {
-        await runLoadInlineDiff(rt, state.expandedDiffPath, mode);
-      }
-    },
-    retryInlineDiff: async () => {
-      const state = rt.get();
-      if (!state.expandedDiffPath) return;
-      await runLoadInlineDiff(
-        rt,
-        state.expandedDiffPath,
-        state.inlineDiffMode,
-        {
-          force: true,
-        },
-      );
-    },
-  };
-}
-
-// Creates an isolated checkpoint restore dialog store backed by the shared desktop transport facade.
+// Creates an isolated checkpoint restore dialog store backed by the shared restore session controller.
 export function createCheckpointRestoreDialogStore() {
   return createStore<CheckpointRestoreDialogState>((set, get) => {
     const rt: RestoreDialogRuntime = {
       set,
       get,
       sessionGen: 0,
-      previewGen: 0,
-      diffGen: 0,
+      lockOwnerToken: null,
+      seq: { previewGen: 0, diffGen: 0 },
+      isOpen: (state) => state.open,
+      getTarget: (state) =>
+        state.request
+          ? {
+              threadId: state.request.threadId,
+              turnId: state.request.turnId,
+              scope: state.request.scope,
+            }
+          : null,
+      applyScope: (scope) => {
+        const request = get().request;
+        if (!request) return;
+        set({ request: { ...request, scope } });
+      },
     };
 
     return {
       ...INITIAL_STATE,
       openDialog: (input) => {
         rt.sessionGen += 1;
-        rt.previewGen += 1;
-        rt.diffGen += 1;
+        rt.seq.previewGen += 1;
+        rt.seq.diffGen += 1;
         set({
           open: true,
           request: {
@@ -524,35 +243,47 @@ export function createCheckpointRestoreDialogStore() {
             executionRoot: input.executionRoot,
             scope: input.scope ?? "turn",
           },
-          restoreInProgress: false,
-          activeRestoreThreadId: null,
-          activeRestoreTurnId: null,
-          ...INITIAL_DIALOG_SESSION_STATE,
+          ...INITIAL_RESTORE_SESSION_STATE,
         });
       },
       closeDialog: () => {
         rt.sessionGen += 1;
-        rt.previewGen += 1;
-        rt.diffGen += 1;
-        set({ open: false, request: null, ...INITIAL_DIALOG_SESSION_STATE });
+        rt.seq.previewGen += 1;
+        rt.seq.diffGen += 1;
+        set({ open: false, request: null, ...INITIAL_RESTORE_SESSION_STATE });
       },
       requestClose: () => {
         if (get().submitting) return;
         get().closeDialog();
       },
-      setRestoreInProgress: (inProgress, target = null) =>
+      acquireRestoreLock: (target) => {
+        if (get().restoreInProgress) return null;
+        const token = Symbol("checkpoint-restore-lock");
+        rt.lockOwnerToken = token;
         set({
-          restoreInProgress: inProgress,
-          activeRestoreThreadId: inProgress ? (target?.threadId ?? null) : null,
-          activeRestoreTurnId: inProgress ? (target?.turnId ?? null) : null,
-        }),
-      loadPreview: (scopeOverride) => runLoadPreview(rt, scopeOverride),
+          restoreInProgress: true,
+          activeRestoreThreadId: target.threadId,
+          activeRestoreTurnId: target.turnId,
+        });
+        return token;
+      },
+      releaseRestoreLock: (token) => {
+        if (rt.lockOwnerToken !== token) return;
+        rt.lockOwnerToken = null;
+        set({
+          restoreInProgress: false,
+          activeRestoreThreadId: null,
+          activeRestoreTurnId: null,
+        });
+      },
+      loadPreview: (scopeOverride) => loadRestorePreview(rt, scopeOverride),
       ...createRestoreSelectionAndDiffActions(rt),
       submitRestore: () => runSubmitRestore(rt),
       reset: () => {
         rt.sessionGen += 1;
-        rt.previewGen += 1;
-        rt.diffGen += 1;
+        rt.seq.previewGen += 1;
+        rt.seq.diffGen += 1;
+        rt.lockOwnerToken = null;
         set({ ...INITIAL_STATE });
       },
     };

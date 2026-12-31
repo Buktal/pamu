@@ -27,12 +27,15 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { RestoreDialogAlerts } from "@/features/threads/checkpoints/CheckpointRestoreDialog";
+import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   createRewindDialogStore,
   evaluateRewindAvailability,
   RewindDialogBody,
 } from "@/features/threads/rewind";
+import { canSubmitRewind } from "@/features/threads/rewind/rewindModel";
 import {
   applyEditAndResendToComposer,
   clearPendingChildThreadComposerHydrations,
@@ -333,9 +336,12 @@ describe("Unified non-destructive rewind workflow", () => {
 
     installTestTransports({
       agent: {
-        previewCheckpointRestore: async () => {
+        previewCheckpointRestore: async (req) => {
           previewCalls += 1;
-          return makePreview("turn-2");
+          return {
+            ...makePreview("turn-2"),
+            scope: req.scope ?? "cumulative",
+          };
         },
         restoreCheckpoint: async (): Promise<RestoreCheckpointResult> => {
           restoreCalls += 1;
@@ -501,5 +507,385 @@ describe("Unified non-destructive rewind workflow", () => {
     expect(html).toContain('data-testid="rewind-destination-toggle"');
     expect(html).toContain('data-testid="rewind-load-prompt-only-button"');
     expect(html).toContain('data-testid="rewind-submit-button"');
+  });
+
+  test("resets overwrite consent and clears stale preview/cache when TOCTOU refresh fails", async () => {
+    let previewCount = 0;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async (req) => {
+          previewCount += 1;
+          if (previewCount >= 2) {
+            throw new Error("preview unavailable");
+          }
+          return {
+            ...makePreview("turn-2"),
+            scope: req.scope ?? "cumulative",
+          };
+        },
+        restoreCheckpoint: async () => {
+          throw createCommandFailure(
+            "checkpoint_conflict_confirmation_required",
+            "conflict changed",
+            "err-toctou-fail",
+          );
+        },
+      },
+    });
+
+    const store = createRewindDialogStore();
+    store.getState().openDialog({
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "p1", false), makeTurn("turn-2", "p2", true)],
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(false),
+      hasActiveWork: false,
+    });
+    await store.getState().loadPreview();
+    store.getState().setConfirmOverwriteConflicts(true);
+
+    const outcome = await store.getState().submitRewind();
+    expect(outcome).toBeNull();
+    expect(store.getState().toctouRefreshed).toBe(true);
+    expect(store.getState().confirmOverwriteConflicts).toBe(false);
+    expect(store.getState().preview).toBeNull();
+    expect(store.getState().selectedPaths.size).toBe(0);
+    expect(store.getState().inlineDiffCache).toEqual({});
+  });
+
+  test("does not acquire or block on current_root lock for new_worktree rewind, and honors owned lock tokens", async () => {
+    let rewindCalled = 0;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => makePreview("turn-2"),
+        rewindThread: async () => {
+          rewindCalled += 1;
+          return {
+            thread: makeThread({ id: "thread-child", worktreePath: "/tmp/wt" }),
+            sourceThreadId: "thread-1",
+            targetTurnId: "turn-2",
+            sourceTurnId: "turn-2",
+            sourceTurnOrdinal: 2,
+            createdWorktree: true,
+            worktreeBootstrap: null,
+            restoreResult: null,
+            stagedAttachments: [],
+            skippedAttachmentCount: 0,
+          } satisfies RewindThreadResult;
+        },
+      },
+    });
+
+    const store = createRewindDialogStore();
+    store.getState().openDialog({
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "p1", false), makeTurn("turn-2", "p2", true)],
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+    });
+    await store.getState().loadPreview();
+
+    const heldToken = checkpointRestoreDialogStore
+      .getState()
+      .acquireRestoreLock({ threadId: "other-thread", turnId: "other-turn" });
+    expect(heldToken).not.toBeNull();
+    try {
+      // Current-root rewind must reject without releasing the other owner's lock.
+      store.getState().setTarget("current_root");
+      expect(await store.getState().submitRewind(new QueryClient())).toBeNull();
+      expect(rewindCalled).toBe(0);
+      expect(checkpointRestoreDialogStore.getState().restoreInProgress).toBe(
+        true,
+      );
+
+      // Switching target to new_worktree proceeds cleanly without disturbing the lock.
+      store.getState().setTarget("new_worktree");
+      const ok = await store.getState().submitRewind(new QueryClient());
+      expect(ok?.kind).toBe("rewound");
+      expect(rewindCalled).toBe(1);
+      expect(checkpointRestoreDialogStore.getState().restoreInProgress).toBe(
+        true,
+      );
+    } finally {
+      if (heldToken) {
+        checkpointRestoreDialogStore.getState().releaseRestoreLock(heldToken);
+      }
+    }
+    expect(checkpointRestoreDialogStore.getState().restoreInProgress).toBe(
+      false,
+    );
+  });
+
+  test("guards stale rewind settlement across close+reopen and releases lock before TOCTOU reload", async () => {
+    let resolveRewind!: (value: RewindThreadResult) => void;
+    const observedLocks: boolean[] = [];
+    let previewCalls = 0;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => {
+          previewCalls += 1;
+          if (previewCalls === 2) {
+            observedLocks.push(
+              checkpointRestoreDialogStore.getState().restoreInProgress,
+            );
+          }
+          return makePreview("turn-2");
+        },
+        rewindThread: () =>
+          new Promise<RewindThreadResult>((resolve) => {
+            resolveRewind = resolve;
+          }),
+      },
+    });
+
+    const store = createRewindDialogStore();
+    const baseInput = {
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "p1", false), makeTurn("turn-2", "p2", true)],
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+    };
+    store.getState().openDialog(baseInput);
+    await store.getState().loadPreview();
+    store.getState().setMode("conversation_and_files");
+    const inflight = store.getState().submitRewind(new QueryClient());
+    expect(store.getState().submitting).toBe(true);
+
+    // Closing and reopening starts a new sessionGen; late settlement from attempt #1 must not close it.
+    store.getState().closeDialog();
+    store.getState().openDialog({ ...baseInput, targetTurnId: "turn-1" });
+    resolveRewind({
+      thread: makeThread({ id: "stale-child" }),
+      sourceThreadId: "thread-1",
+      targetTurnId: "turn-2",
+      sourceTurnId: "turn-2",
+      sourceTurnOrdinal: 2,
+      createdWorktree: false,
+      worktreeBootstrap: null,
+      restoreResult: null,
+      stagedAttachments: [],
+      skippedAttachmentCount: 0,
+    });
+    expect(await inflight).toBeNull();
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().request?.targetTurnId).toBe("turn-1");
+
+    // TOCTOU conflict releases the global lock before re-loading preview.
+    previewCalls = 0;
+    observedLocks.length = 0;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => {
+          previewCalls += 1;
+          if (previewCalls === 2) {
+            observedLocks.push(
+              checkpointRestoreDialogStore.getState().restoreInProgress,
+            );
+          }
+          return makePreview("turn-2");
+        },
+        rewindThread: async () => {
+          throw createCommandFailure(
+            "checkpoint_conflict_confirmation_required",
+            "conflict",
+          );
+        },
+      },
+    });
+    store.getState().openDialog(baseInput);
+    await store.getState().loadPreview();
+    store.getState().setMode("conversation_and_files");
+    expect(await store.getState().submitRewind(new QueryClient())).toBeNull();
+    expect(observedLocks).toEqual([false]);
+    expect(checkpointRestoreDialogStore.getState().restoreInProgress).toBe(
+      false,
+    );
+  });
+
+  test("round6: allows mode switch after external lock release and auto-selects new_worktree while lock is held", async () => {
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => makePreview("turn-2"),
+      },
+    });
+    const store = createRewindDialogStore();
+    const input = {
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "p1", false), makeTurn("turn-2", "p2", true)],
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+    };
+    const token = checkpointRestoreDialogStore
+      .getState()
+      .acquireRestoreLock({ threadId: "other-thread", turnId: "other-turn" });
+    expect(token).not.toBeNull();
+    try {
+      store.getState().openDialog(input);
+      expect(store.getState().mode).toBe("conversation_and_files");
+      expect(store.getState().target).toBe("new_worktree");
+      // files_only stays blocked while the external lock is active.
+      store.getState().setMode("files_only");
+      expect(store.getState().mode).toBe("conversation_and_files");
+    } finally {
+      if (token) {
+        checkpointRestoreDialogStore.getState().releaseRestoreLock(token);
+      }
+    }
+    // Releasing the external lock allows switching to files_only immediately without reopening.
+    store.getState().setMode("files_only");
+    expect(store.getState().mode).toBe("files_only");
+    store.getState().closeDialog();
+  });
+
+  test("round7: submitRewind resets submitting to false when dispatchRewindAction returns null", async () => {
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => makePreview("turn-2"),
+      },
+    });
+    const store = createRewindDialogStore();
+    store.getState().openDialog({
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "p1", false), makeTurn("turn-2", "p2", true)],
+      targetTurnId: "turn-2",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+    });
+    // Deliberately skip loadPreview() so files_only dispatch returns null.
+    store.getState().setMode("files_only");
+    const outcome = await store.getState().submitRewind(new QueryClient());
+    expect(outcome).toBeNull();
+    expect(store.getState().submitting).toBe(false);
+    store.getState().closeDialog();
+  });
+
+  test("round8: treats partially_restored checkpoints as restorable", () => {
+    const partialTurn = makeTurn("turn-partial", "partial edits", true);
+    if (!partialTurn.checkpoint) {
+      throw new Error("expected checkpoint summary");
+    }
+    partialTurn.checkpoint = {
+      ...partialTurn.checkpoint,
+      status: "partially_restored",
+    };
+    const availability = evaluateRewindAvailability({
+      thread: makeThread(),
+      turns: [partialTurn],
+      targetTurnId: "turn-partial",
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+    });
+    expect(availability.filesAllowed).toBe(true);
+    expect(availability.restorableCheckpoint?.turnId).toBe("turn-partial");
+  });
+
+  test("round11: restoreInProgress does not mask no_restorable_checkpoint and files-only defaults to turn scope without later checkpoints", () => {
+    const noCpAvailability = evaluateRewindAvailability({
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "no edits", false)],
+      targetTurnId: "turn-1",
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+      restoreInProgress: true,
+    });
+    expect(noCpAvailability.filesUnavailableReason).toBe(
+      "no_restorable_checkpoint",
+    );
+    expect(noCpAvailability.conversationAndFilesAllowed).toBe(false);
+    expect(noCpAvailability.defaultMode).toBe("conversation_only");
+
+    const store = createRewindDialogStore();
+    store.getState().openDialog({
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "edits", true)],
+      targetTurnId: "turn-1",
+      targetTurnSource: SAMPLE_SOURCE,
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(false),
+      hasActiveWork: false,
+      entryPoint: "turn",
+    });
+    expect(store.getState().mode).toBe("files_only");
+    expect(store.getState().scope).toBe("turn");
+    store.getState().closeDialog();
+  });
+
+  test("round13: allows new_worktree rewind submission and hides blocked alert when preview is blocked only by restore_in_progress", () => {
+    const availability = evaluateRewindAvailability({
+      thread: makeThread(),
+      turns: [makeTurn("turn-1", "edits", true)],
+      targetTurnId: "turn-1",
+      workspace: makeWorkspace(true),
+      executionRoot: EXECUTION_ROOT,
+      liveCapabilities: makeCapabilities(true),
+      hasActiveWork: false,
+      restoreInProgress: true,
+    });
+    const blockedPreview: CheckpointRestorePreview = {
+      ...makePreview("turn-1"),
+      scope: "turn",
+      canApply: false,
+      blockedReason: "restore_in_progress",
+    };
+    const selectedPaths = new Set(["src/app.ts"]);
+    expect(
+      canSubmitRewind({
+        mode: "conversation_and_files",
+        target: "new_worktree",
+        availability,
+        preview: blockedPreview,
+        selectedPaths,
+        confirmOverwriteConflicts: false,
+        submitting: false,
+        previewLoading: false,
+        scope: "turn",
+      }),
+    ).toBe(true);
+    expect(
+      canSubmitRewind({
+        mode: "conversation_and_files",
+        target: "current_root",
+        availability,
+        preview: blockedPreview,
+        selectedPaths,
+        confirmOverwriteConflicts: false,
+        submitting: false,
+        previewLoading: false,
+        scope: "turn",
+      }),
+    ).toBe(false);
+
+    const hiddenAlertHtml = renderToStaticMarkup(
+      <RestoreDialogAlerts
+        toctouRefreshed={false}
+        preview={blockedPreview}
+        submitError={null}
+        ignoreRestoreInProgress
+      />,
+    );
+    expect(hiddenAlertHtml).not.toContain("checkpoint-restore-blocked-alert");
   });
 });
