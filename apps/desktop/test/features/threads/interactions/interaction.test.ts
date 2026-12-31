@@ -10,11 +10,14 @@ import {
   buildQuestionInteractionReply,
   classifyApprovalOptionTone,
   countAnsweredQuestions,
+  hasUnsafeShellSyntaxForAllowRule,
   InteractionResponseGuard,
   isQuestionAnswered,
   isStaleInteractionError,
   MAX_CACHED_INTERACTION_DRAFTS,
   type QuestionRequestDraft,
+  selectAllowOnceOptionId,
+  selectDenyOptionId,
   summarizeApprovalRequest,
   toggleQuestionOption,
   updateQuestionText,
@@ -495,5 +498,134 @@ describe("InteractionDock compact layout", () => {
     );
     expect(compactHtml).toContain("px-2.5 pb-2.5");
     expect(defaultHtml).toContain("px-6 pb-4");
+  });
+});
+
+describe("approval option selection and shell rule syntax guards", () => {
+  test("selects allowOnce/denyOnce fail-closed on typed kinds and enforces word boundaries", () => {
+    // denyAlways never satisfies denyOnce, and mixed typed options fail closed to null.
+    expect(
+      selectDenyOptionId([
+        {
+          id: "reject",
+          label: "Reject always",
+          kind: "denyAlways",
+          description: null,
+        },
+        {
+          id: "allow",
+          label: "Allow always",
+          kind: "allowAlways",
+          description: null,
+        },
+      ]),
+    ).toBeNull();
+    expect(
+      selectAllowOnceOptionId([
+        {
+          id: "allow",
+          label: "Allow always",
+          kind: "allowAlways",
+          description: null,
+        },
+        { id: "untyped_ok", label: "Allow once", description: null },
+      ]),
+    ).toBeNull();
+
+    // Substring traps and persistent scopes never match allow-once.
+    expect(
+      selectAllowOnceOptionId([
+        { id: "disapprove", label: "Disapprove command", description: null },
+        { id: "allow_forever", label: "Allow forever", description: null },
+        { id: "allow_session", label: "允许本会话", description: null },
+      ]),
+    ).toBeNull();
+    expect(
+      selectAllowOnceOptionId([
+        { id: "allow_item", label: "Allow once", description: null },
+      ]),
+    ).toBe("allow_item");
+  });
+
+  test("rejects unsafe shell syntax for persistent allow rules", () => {
+    expect(hasUnsafeShellSyntaxForAllowRule("cargo test --lib")).toBe(false);
+    expect(hasUnsafeShellSyntaxForAllowRule("echo $HOME")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("echo $'hi'")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("ls # comment")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("(cargo test)")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("{ echo a; }")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("cmd ^arg")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("FOO=1 sudo ls")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("BAR=2 env rm -rf /tmp/x")).toBe(
+      true,
+    );
+    expect(hasUnsafeShellSyntaxForAllowRule("sh -c 'echo ok'")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("bash -lc 'echo ok'")).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("bash -ce 'echo ok'")).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule("bash --rcfile /tmp/rc -c 'echo ok'"),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule("bash -O extglob -c 'echo ok'"),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule("bash +o errexit -c 'echo ok'"),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule("bash -eo pipefail -c 'echo ok'"),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(
+        String.raw`C:\Windows\System32\cmd.exe /c whoami`,
+      ),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(String.raw`.\cmd.exe /c whoami`),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(
+        String.raw`"C:\Program Files\PowerShell\7\pwsh.exe" -Command ls`,
+      ),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(
+        String.raw`FOO=1 C:\Windows\System32\cmd.exe /c whoami`,
+      ),
+    ).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule('bash -c "echo \\"hi\\""')).toBe(
+      true,
+    );
+    expect(hasUnsafeShellSyntaxForAllowRule("sh script.sh -c")).toBe(false);
+    // Round 9: Windows-path backslash-quote ends token only at EOF/whitespace/operator; -o attached options stop scanning.
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(String.raw`echo "C:\a\"b" && id`),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(String.raw`echo "C:\a\"b" ; rm -rf /`),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(String.raw`echo "C:\a\"b" | sh`),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(
+        String.raw`echo "C:\a\"b" && echo C:\d\e`,
+      ),
+    ).toBe(true);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(String.raw`bash "C:\a\"b" -c id`),
+    ).toBe(false);
+    expect(
+      hasUnsafeShellSyntaxForAllowRule(String.raw`echo "C:\a\"b" > /tmp/pwn`),
+    ).toBe(true);
+    expect(hasUnsafeShellSyntaxForAllowRule("bash -onoclobber script.sh")).toBe(
+      false,
+    );
+
+    const guard = new InteractionResponseGuard(4);
+    expect(guard.begin("req-s")).toBe(true);
+    guard.markSettled("req-s");
+    expect(guard.begin("req-s")).toBe(false);
+    guard.pruneClosed(new Set(["req-other"]));
+    expect(guard.begin("req-s")).toBe(true);
   });
 });

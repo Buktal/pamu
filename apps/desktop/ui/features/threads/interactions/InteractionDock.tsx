@@ -3,31 +3,18 @@
  * Enforces per-request duplicate-click locking, bounded question-draft retention, and graceful stale-request settlement.
  */
 
-import type {
-  CommandRuleEffect,
-  InteractionReply,
-  InteractionRequest,
-} from "@pamu/contracts";
+import type { InteractionRequest } from "@pamu/contracts";
 import { Info, X } from "lucide-react";
-import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { respondInteraction } from "@/agent/client";
-import { threadProjectionStore } from "@/agent/projection";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
-import { extractErrorMessage } from "@/i18n";
-import { useSettingsStore } from "@/state/settings/settingsStore";
 import { ApprovalInteractionCard } from "./ApprovalInteractionCard";
-import {
-  InteractionResponseGuard,
-  isStaleInteractionError,
-  type QuestionRequestDraft,
-} from "./interactionModel";
+import type { QuestionRequestDraft } from "./interactionModel";
 import { QuestionInteractionCard } from "./QuestionInteractionCard";
 import { useQuestionDraftStore } from "./questionDraftStore";
 import {
+  useInteractionSubmissionController,
   usePruneClosedQuestionDrafts,
-  useTransientExpiredNotice,
 } from "./useInteractionLifecycle";
 
 interface InteractionDockProps {
@@ -65,109 +52,22 @@ export function InteractionDock({
   const setQuestionDraft = useQuestionDraftStore(
     (state) => state.setQuestionDraft,
   );
-  const clearQuestionDraft = useQuestionDraftStore(
-    (state) => state.clearQuestionDraft,
-  );
-
-  const guardRef = useRef(new InteractionResponseGuard());
-  const [submittingRequestId, setSubmittingRequestId] = useState<string | null>(
-    null,
-  );
-  const [responseError, setResponseError] = useState<{
-    requestId: string;
-    message: string;
-  } | null>(null);
-  const [expiredNoticeVisible, setExpiredNoticeVisible] =
-    useTransientExpiredNotice();
-
   usePruneClosedQuestionDrafts(threadId, requests, snapshotHydrated);
 
-  // Submits one interaction reply guarded against rapid duplicate clicks and stale-request errors.
-  const handleRespond = async (requestId: string, reply: InteractionReply) => {
-    const guard = guardRef.current;
-    if (!guard.begin(requestId)) return;
-
-    setSubmittingRequestId(requestId);
-    setResponseError(null);
-    try {
-      await respondInteraction({ threadId, requestId, reply });
-      clearQuestionDraft(requestId);
-    } catch (error) {
-      if (isStaleInteractionError(error)) {
-        clearQuestionDraft(requestId);
-        if (onInteractionExpired) {
-          onInteractionExpired();
-        } else {
-          setExpiredNoticeVisible(true);
-        }
-        void threadProjectionStore.getState().syncThreadSnapshot(threadId);
-      } else {
-        setResponseError({
-          requestId,
-          message:
-            extractErrorMessage(error) || t("errors.respondInteractionFailed"),
-        });
-      }
-    } finally {
-      guard.finish(requestId);
-      setSubmittingRequestId((current) =>
-        current === requestId ? null : current,
-      );
-    }
-  };
-
-  // Persists a workspace command allow/deny rule and resolves the active approval request in one click.
-  const handleSaveCommandRule = async (
-    requestId: string,
-    effect: CommandRuleEffect,
-    pattern: string,
-    reply: InteractionReply,
-  ) => {
-    const trimmedPath = workspacePath?.trim();
-    if (!trimmedPath) return;
-    const guard = guardRef.current;
-    if (!guard.begin(requestId)) return;
-
-    setSubmittingRequestId(requestId);
-    setResponseError(null);
-    try {
-      const saved = await useSettingsStore
-        .getState()
-        .upsertWorkspaceCommandRule(trimmedPath, {
-          id:
-            typeof crypto !== "undefined" && "randomUUID" in crypto
-              ? crypto.randomUUID()
-              : `rule-${Date.now()}`,
-          effect,
-          pattern,
-          createdAt: Date.now(),
-        });
-      if (!saved) return;
-      await respondInteraction({ threadId, requestId, reply });
-      clearQuestionDraft(requestId);
-    } catch (error) {
-      if (isStaleInteractionError(error)) {
-        clearQuestionDraft(requestId);
-        if (onInteractionExpired) {
-          onInteractionExpired();
-        } else {
-          setExpiredNoticeVisible(true);
-        }
-        void threadProjectionStore.getState().syncThreadSnapshot(threadId);
-      } else {
-        setResponseError({
-          requestId,
-          message:
-            extractErrorMessage(error) || t("errors.respondInteractionFailed"),
-        });
-      }
-    } finally {
-      guard.finish(requestId);
-      setSubmittingRequestId((current) =>
-        current === requestId ? null : current,
-      );
-    }
-  };
+  const {
+    trimmedWorkspacePath,
+    submittingRequestId,
+    responseError,
+    expiredNoticeVisible,
+    setExpiredNoticeVisible,
+    handleRespond,
+    handleSaveCommandRule,
+  } = useInteractionSubmissionController({
+    threadId,
+    requests,
+    workspacePath,
+    onInteractionExpired,
+  });
 
   if (!activeRequest && !expiredNoticeVisible) {
     return null;
@@ -215,7 +115,7 @@ export function InteractionDock({
               }
               onRespond={(reply) => void handleRespond(activeRequest.id, reply)}
               onSaveCommandRule={
-                workspacePath
+                trimmedWorkspacePath !== null
                   ? (effect, pattern, reply) =>
                       void handleSaveCommandRule(
                         activeRequest.id,

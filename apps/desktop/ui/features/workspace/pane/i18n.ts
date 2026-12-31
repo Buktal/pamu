@@ -137,6 +137,10 @@ export const workspacePaneLocale = defineLocaleBundle({
       closeDirtyTabsDescription:
         "有 {{count}} 个文件标签页包含未保存的修改，关闭后将丢失这些更改。",
       discardAndClose: "放弃并关闭",
+      dirtyTabLimitReached:
+        "已打开 {{max}} 个含未保存或正在保存修改的文件标签页，请等待保存完成或关闭部分文件后再打开新文件。",
+      previewCacheDirtyLimitReached:
+        "文件预览缓存已达 {{max}} 个上限，且均含未保存或正在保存的修改。请先保存或关闭部分文件后再打开新文件。",
     },
   },
   "en-US": {
@@ -277,6 +281,10 @@ export const workspacePaneLocale = defineLocaleBundle({
       closeDirtyTabsDescription:
         "{{count}} open file tabs have unsaved changes. Closing them will discard those edits.",
       discardAndClose: "Discard & close",
+      dirtyTabLimitReached:
+        "All {{max}} file tab slots have unsaved or saving edits. Wait for saves to finish or close an edited file before opening another.",
+      previewCacheDirtyLimitReached:
+        "All {{max}} preview cache slots have unsaved or saving edits. Save or close an edited file before opening another.",
     },
   },
 });

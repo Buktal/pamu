@@ -108,7 +108,7 @@ pub trait PullRequestProvider: Send + Sync {
                 job_id: None,
                 excerpt: None,
                 truncated: false,
-                total_lines: 0,
+                total_lines: Some(0),
                 fetched_at: 0,
             })
         })

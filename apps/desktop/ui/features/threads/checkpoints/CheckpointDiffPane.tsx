@@ -39,8 +39,6 @@ import {
   DiffLineCommentTrigger,
   DiffLinePickerDialog,
   DiffReviewBar,
-  renderDiffCommentAnnotation,
-  useDiffLineComments,
 } from "@/components/code-view";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { openWorkspaceHtmlInBrowser } from "@/components/markdown";
@@ -64,6 +62,7 @@ import {
   getCheckpointFileKindBadge,
   splitCheckpointPath,
 } from "./checkpointModel";
+import { useCheckpointDiffComments } from "./useCheckpointDiffComments";
 
 export interface CheckpointDiffPaneBodyProps {
   rootKey?: string | null;
@@ -100,7 +99,7 @@ export interface CheckpointDiffPaneProps {
   tab: DiffSidePaneTab;
   executionRoot?: ExecutionRootContext | null;
   submittingDiffReview?: boolean;
-  onSubmitDiffReview?: () => void;
+  onSubmitDiffReview?: (commentScopeKey?: string) => void;
   onOpenSource?: (relativePath: string) => void;
 }
 
@@ -216,7 +215,7 @@ function CheckpointDiffPaneHeader({
             onValueChange={onDiffStyleChange}
             size="xs"
             testId="checkpoint-diff-style-toggle"
-            ariaLabel={t("checkpoints.diffDialogDescription")}
+            ariaLabel={t("checkpoints.diffStyleAriaLabel")}
             options={[
               {
                 value: "unified",
@@ -495,34 +494,22 @@ export function CheckpointDiffPane({
   );
   const activeFileDiffs =
     classified?.kind === "code_diff" ? classified.fileDiffs : null;
-  const lineCommentsEnabled = Boolean(
-    executionRoot?.rootKey && activeFileDiffs,
-  );
-  const diffComments = useDiffLineComments({
-    rootKey: executionRoot?.rootKey ?? null,
+  const {
+    lineCommentsEnabled,
+    handleSubmitReview,
+    diffComments,
+    renderAnnotation,
+  } = useCheckpointDiffComments({
+    rootKey: executionRoot?.rootKey,
+    threadId: tab.threadId,
+    turnId: tab.turnId,
     filePath,
     fileDiffs: activeFileDiffs,
-    enabled: lineCommentsEnabled,
     paneRef,
     codeViewerRef,
-    submitting: submittingDiffReview,
-    onSubmitReview: onSubmitDiffReview,
+    submittingDiffReview,
+    onSubmitDiffReview,
   });
-  const renderAnnotation = useCallback(
-    (annotation: DiffLineAnnotation<CodeViewDiffAnnotation>) =>
-      renderDiffCommentAnnotation(annotation, {
-        onSave: diffComments.handleSaveComment,
-        onCancel: diffComments.handleCancelComposer,
-        onEdit: diffComments.handleEditComment,
-        onDelete: diffComments.handleDeleteComment,
-      }),
-    [
-      diffComments.handleCancelComposer,
-      diffComments.handleDeleteComment,
-      diffComments.handleEditComment,
-      diffComments.handleSaveComment,
-    ],
-  );
 
   return (
     <CheckpointDiffPaneBody
@@ -546,14 +533,14 @@ export function CheckpointDiffPane({
       onOpenLineCommentPicker={diffComments.openLinePicker}
       codeViewerRef={codeViewerRef}
       reviewBar={
-        onSubmitDiffReview ? (
+        handleSubmitReview ? (
           <DiffReviewBar
             totalCount={diffComments.totalCommentCount}
             fileCount={diffComments.fileCount}
             outdatedCount={diffComments.outdatedCount}
             submitting={submittingDiffReview}
             onClear={diffComments.handleClearAll}
-            onSubmit={onSubmitDiffReview}
+            onSubmit={handleSubmitReview}
           />
         ) : undefined
       }

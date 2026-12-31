@@ -374,10 +374,12 @@ impl ProviderAdapter for SessionOpsMockAdapter {
                                             interaction: Interaction::Approval {
                                                 title: "Run verification".into(),
                                                 detail: "cargo test".into(),
+                                                command: None,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),
                                                     description: None,
+                                                    kind: None,
                                                 }],
                                             },
                                             subagent_origin: Some(SubagentOrigin {

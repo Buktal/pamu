@@ -273,10 +273,12 @@ fn session_ops_protocol_commands_events_and_interaction_origin_construct_cleanly
         interaction: Interaction::Approval {
             title: "Run cargo test".into(),
             detail: "cargo test".into(),
+            command: None,
             options: vec![InteractionOption {
                 id: "allow".into(),
                 label: "Allow".into(),
                 description: None,
+                kind: None,
             }],
         },
         subagent_origin: Some(SubagentOrigin {
@@ -303,6 +305,7 @@ fn question_validation_and_canonical_root_containment_hold() {
             id: "a".into(),
             label: "A".into(),
             description: None,
+            kind: None,
         }],
         multiple: true,
         allows_text: false,

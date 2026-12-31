@@ -179,6 +179,14 @@
                       "@tauri-apps/api/**"
                     ],
                     "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
                   }
                 ]
               }
@@ -211,6 +219,14 @@
                       "@tauri-apps/api/**"
                     ],
                     "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
                   },
                   {
                     "group": [
@@ -262,6 +278,14 @@
                   },
                   {
                     "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
+                  },
+                  {
+                    "group": [
                       "@/features",
                       "@/features/*",
                       "@/features/**",
@@ -293,6 +317,14 @@
                   {
                     "group": ["#test", "#test/*", "#test/**"],
                     "message": "Production source files must not import test helpers (#test/*)."
+                  },
+                  {
+                    "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
                   },
                   {
                     "group": [
@@ -382,17 +414,28 @@
                   },
                   {
                     "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
+                  },
+                  {
+                    "group": [
                       "@/components/ui/alert",
                       "@/components/ui/alert-dialog",
                       "@/components/ui/badge",
                       "@/components/ui/button",
+                      "@/components/ui/checkbox",
                       "@/components/ui/collapsible",
                       "@/components/ui/empty",
                       "@/components/ui/field",
                       "@/components/ui/input-group",
                       "@/components/ui/kbd",
                       "@/components/ui/label",
+                      "@/components/ui/select",
                       "@/components/ui/spinner",
+                      "@/components/ui/switch",
                       "@/components/ui/textarea",
                       "@/components/ui/toggle",
                       "@/components/ui/toggle-group",
@@ -409,6 +452,7 @@
     },
     {
       "includes": [
+        "apps/desktop/ui/components/Button.tsx",
         "apps/desktop/ui/components/ClosableTabs.tsx",
         "apps/desktop/ui/components/ConfirmDialog.tsx",
         "apps/desktop/ui/components/EmptyState.tsx",
@@ -418,6 +462,7 @@
         "apps/desktop/ui/components/Spinner.tsx",
         "apps/desktop/ui/components/StatusAlert.tsx",
         "apps/desktop/ui/components/StatusBadge.tsx",
+        "apps/desktop/ui/components/ToggleSwitch.tsx",
         "apps/desktop/ui/components/motion/SmoothCollapsible.tsx"
       ],
       "linter": {
@@ -442,6 +487,179 @@
                       "@tauri-apps/api/**"
                     ],
                     "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
+                  },
+                  {
+                    "group": [
+                      "@/features",
+                      "@/features/*",
+                      "@/features/**",
+                      "@/App",
+                      "@/App.tsx"
+                    ],
+                    "message": "Shared ui/components modules must not reverse-import ui/features or App.tsx."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/desktop/ui/state/toast.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
+                  },
+                  {
+                    "group": ["#test", "#test/*", "#test/**"],
+                    "message": "Production source files must not import test helpers (#test/*)."
+                  },
+                  {
+                    "group": [
+                      "@tauri-apps/api",
+                      "@tauri-apps/api/*",
+                      "@tauri-apps/api/**"
+                    ],
+                    "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**",
+                      "!@base-ui/react/toast"
+                    ],
+                    "message": "ui/state/toast.ts may import only @base-ui/react/toast from Base UI."
+                  },
+                  {
+                    "group": [
+                      "@/features",
+                      "@/features/*",
+                      "@/features/**",
+                      "@/components",
+                      "@/components/*",
+                      "@/components/**",
+                      "@/i18n",
+                      "@/i18n/*",
+                      "@/i18n/**",
+                      "@/App",
+                      "@/App.tsx"
+                    ],
+                    "message": "Shared ui/lib and ui/state modules must not reverse-import features, components, i18n, or App.tsx."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/desktop/ui/components/AppToaster.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@/components/ui/dialog": {
+                    "importNames": [
+                      "DialogContent",
+                      "DialogTitle",
+                      "DialogDescription",
+                      "DialogFooter"
+                    ],
+                    "message": "Import AppDialogContent, AppDialogTitle, AppDialogDescription, or AppDialogFooter from @/components/Overlays instead of raw dialog surface primitives."
+                  },
+                  "@/components/ui/popover": {
+                    "importNames": ["PopoverContent"],
+                    "message": "Import AppPopoverContent from @/components/Overlays instead of raw PopoverContent."
+                  },
+                  "@/components/ui/hover-card": {
+                    "importNames": ["HoverCardContent"],
+                    "message": "Import AppHoverCardContent from @/components/Overlays instead of raw HoverCardContent."
+                  },
+                  "@/components/ui/context-menu": {
+                    "importNames": ["ContextMenuContent", "ContextMenuItem"],
+                    "message": "Import AppContextMenuContent or AppContextMenuItem from @/components/Overlays instead of raw context-menu surface/item primitives."
+                  },
+                  "@/components/ui/dropdown-menu": {
+                    "importNames": [
+                      "DropdownMenuContent",
+                      "DropdownMenuItem",
+                      "DropdownMenuLabel",
+                      "DropdownMenuRadioItem",
+                      "DropdownMenuSubContent",
+                      "DropdownMenuSubTrigger"
+                    ],
+                    "message": "Import AppDropdownMenu* wrappers from @/components/Overlays instead of raw dropdown-menu surface/item primitives."
+                  }
+                },
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
+                  },
+                  {
+                    "group": ["#test", "#test/*", "#test/**"],
+                    "message": "Production source files must not import test helpers (#test/*)."
+                  },
+                  {
+                    "group": [
+                      "@tauri-apps/api",
+                      "@tauri-apps/api/*",
+                      "@tauri-apps/api/**"
+                    ],
+                    "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**",
+                      "!@base-ui/react/toast"
+                    ],
+                    "message": "AppToaster.tsx may import only @base-ui/react/toast from Base UI."
+                  },
+                  {
+                    "group": [
+                      "@/components/ui/alert",
+                      "@/components/ui/alert-dialog",
+                      "@/components/ui/badge",
+                      "@/components/ui/button",
+                      "@/components/ui/checkbox",
+                      "@/components/ui/collapsible",
+                      "@/components/ui/empty",
+                      "@/components/ui/field",
+                      "@/components/ui/input-group",
+                      "@/components/ui/kbd",
+                      "@/components/ui/label",
+                      "@/components/ui/select",
+                      "@/components/ui/spinner",
+                      "@/components/ui/switch",
+                      "@/components/ui/textarea",
+                      "@/components/ui/toggle",
+                      "@/components/ui/toggle-group",
+                      "@/components/ui/tooltip"
+                    ],
+                    "message": "Import Pamu shared wrappers instead of wrapped @/components/ui/* primitives."
                   },
                   {
                     "group": [
@@ -521,17 +739,28 @@
                   },
                   {
                     "group": [
+                      "@base-ui/react",
+                      "@base-ui/react/*",
+                      "@base-ui/react/**"
+                    ],
+                    "message": "Import primitives from @/components/ui/* or Pamu wrappers in @/components/* instead of @base-ui/react/* directly."
+                  },
+                  {
+                    "group": [
                       "@/components/ui/alert",
                       "@/components/ui/alert-dialog",
                       "@/components/ui/badge",
                       "@/components/ui/button",
+                      "@/components/ui/checkbox",
                       "@/components/ui/collapsible",
                       "@/components/ui/empty",
                       "@/components/ui/field",
                       "@/components/ui/input-group",
                       "@/components/ui/kbd",
                       "@/components/ui/label",
+                      "@/components/ui/select",
                       "@/components/ui/spinner",
+                      "@/components/ui/switch",
                       "@/components/ui/textarea",
                       "@/components/ui/toggle",
                       "@/components/ui/toggle-group",

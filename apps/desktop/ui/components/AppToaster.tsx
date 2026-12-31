@@ -122,7 +122,7 @@ function AppToastList() {
     <Toast.Portal>
       <Toast.Viewport
         aria-label={t("errors.notificationsRegion")}
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2 outline-none"
+        className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2 outline-none"
       >
         {toasts.map((toast) => {
           const tone = toast.data?.tone ?? "info";

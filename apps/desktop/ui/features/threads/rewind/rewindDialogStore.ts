@@ -2,13 +2,13 @@
  * Headless Zustand store coordinating the unified non-destructive rewind dialog:
  * mode switching (`conversation_and_files` / `conversation_only` / `files_only`),
  * Git destination selection (`current_root` / `new_worktree`), embedded cumulative
- * checkpoint preview + TOCTOU re-verification, safe execution via `rewindThread` or
- * `restoreCheckpoint`, child-thread composer hydration scheduling, and `"Load prompt only"`.
+ * checkpoint preview + TOCTOU re-verification via the shared restore session controller,
+ * owned current-root locking, safe execution via `rewindThread` or `restoreCheckpoint`,
+ * child-thread composer hydration scheduling, and `"Load prompt only"`.
  */
 
 import type {
   CheckpointDiffMode,
-  CheckpointDiffResult,
   CheckpointRestorePreview,
   CheckpointRestoreScope,
   ForkThreadTarget,
@@ -21,30 +21,29 @@ import type {
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import { useStore } from "zustand";
-import { createStore, type StoreApi } from "zustand/vanilla";
+import { createStore } from "zustand/vanilla";
+import { restoreCheckpoint, rewindThread } from "@/agent/client";
+import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import {
-  getCheckpointDiff,
-  previewCheckpointRestore,
-  restoreCheckpoint,
-  rewindThread,
-} from "@/agent/client";
-import {
-  buildInlineDiffCacheKey,
-  checkpointRestoreDialogStore,
-} from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
-import {
-  createDefaultRestoreSelection,
-  type ParsedCheckpointError,
+  hasLaterRestorableCheckpoint,
   parseCheckpointError,
   requiresConflictOverwriteConfirmation,
-  setSafeFilesSelection,
-  toggleRestoreFileSelection,
 } from "@/features/threads/checkpoints/checkpointRestoreModel";
+import {
+  collectAffectedRestorePaths,
+  createInlineDiffResetPatch,
+  createRestoreSelectionAndDiffActions,
+  createToctouConflictResetPatch,
+  INITIAL_RESTORE_SESSION_STATE,
+  loadRestorePreview,
+  type RestoreSessionAdapter,
+  type RestoreSessionDataState,
+} from "@/features/threads/checkpoints/restoreSessionController";
 import {
   type EditAndResendSource,
   scheduleChildThreadComposerHydration,
 } from "@/features/threads/submission/editAndResend";
-import { extractErrorMessage } from "@/i18n";
+import i18n from "@/i18n";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   THREADS_QUERY_KEY,
@@ -59,9 +58,6 @@ import {
   type RewindEntryPoint,
   type RewindMode,
 } from "./rewindModel";
-
-const MAX_INLINE_DIFF_CACHE_ENTRIES = 24;
-const EMPTY_SELECTED_PATHS: ReadonlySet<string> = new Set();
 
 export interface OpenRewindDialogInput {
   thread: Thread;
@@ -79,27 +75,13 @@ export interface OpenRewindDialogInput {
   onLoadPromptOnly?: (source: EditAndResendSource) => void;
 }
 
-export interface RewindDialogDataState {
+export interface RewindDialogDataState extends RestoreSessionDataState {
   open: boolean;
   request: OpenRewindDialogInput | null;
   availability: RewindAvailability | null;
   mode: RewindMode;
   target: ForkThreadTarget;
   scope: CheckpointRestoreScope;
-  preview: CheckpointRestorePreview | null;
-  previewLoading: boolean;
-  previewError: ParsedCheckpointError | null;
-  selectedPaths: ReadonlySet<string>;
-  confirmOverwriteConflicts: boolean;
-  submitting: boolean;
-  submitError: ParsedCheckpointError | null;
-  toctouRefreshed: boolean;
-  expandedDiffPath: string | null;
-  inlineDiffMode: CheckpointDiffMode;
-  inlineDiffCache: Record<string, CheckpointDiffResult>;
-  inlineDiffOrder: string[];
-  inlineDiffLoading: boolean;
-  inlineDiffError: string | null;
 }
 
 export interface RewindDialogSubmitOutcome {
@@ -131,31 +113,6 @@ export interface RewindDialogState extends RewindDialogDataState {
   reset: () => void;
 }
 
-interface StoreSeqCounters {
-  previewSeq: number;
-  inlineDiffSeq: number;
-}
-
-type SetState = StoreApi<RewindDialogState>["setState"];
-type GetState = StoreApi<RewindDialogState>["getState"];
-
-const INITIAL_SESSION_STATE = {
-  preview: null as CheckpointRestorePreview | null,
-  previewLoading: false,
-  previewError: null as ParsedCheckpointError | null,
-  selectedPaths: EMPTY_SELECTED_PATHS,
-  confirmOverwriteConflicts: false,
-  submitting: false,
-  submitError: null as ParsedCheckpointError | null,
-  toctouRefreshed: false,
-  expandedDiffPath: null as string | null,
-  inlineDiffMode: "restore_preview" as CheckpointDiffMode,
-  inlineDiffCache: {} as Record<string, CheckpointDiffResult>,
-  inlineDiffOrder: [] as string[],
-  inlineDiffLoading: false,
-  inlineDiffError: null as string | null,
-};
-
 const INITIAL_STATE: RewindDialogDataState = {
   open: false,
   request: null,
@@ -163,7 +120,7 @@ const INITIAL_STATE: RewindDialogDataState = {
   mode: "conversation_only",
   target: "current_root",
   scope: "cumulative",
-  ...INITIAL_SESSION_STATE,
+  ...INITIAL_RESTORE_SESSION_STATE,
 };
 
 // Upserts a newly rewound child thread into the flat threads query cache and activates it.
@@ -231,226 +188,125 @@ function syncRestoredExecutionRoot(
   });
 }
 
-// Fetches one inline file diff with LRU caching and stale-request cancellation.
-async function fetchInlineDiffEntry(
-  set: SetState,
-  get: GetState,
-  seqCounters: StoreSeqCounters,
-  filePath: string,
-  mode: CheckpointDiffMode,
-): Promise<void> {
-  const { request, availability, scope, inlineDiffCache } = get();
-  const cp = availability?.restorableCheckpoint;
-  if (!request || !cp) return;
-  const cacheKey = buildInlineDiffCacheKey(scope, mode, filePath);
-  if (inlineDiffCache[cacheKey]) {
-    set({ inlineDiffLoading: false, inlineDiffError: null });
-    return;
-  }
-  const seq = ++seqCounters.inlineDiffSeq;
-  set({ inlineDiffLoading: true, inlineDiffError: null });
-  try {
-    const result = await getCheckpointDiff({
-      threadId: request.thread.id,
-      turnId: cp.turnId,
-      mode,
-      scope,
-      path: filePath,
-    });
-    if (
-      seq !== seqCounters.inlineDiffSeq ||
-      !get().open ||
-      get().expandedDiffPath !== filePath ||
-      get().inlineDiffMode !== mode ||
-      get().scope !== scope
-    ) {
-      return;
-    }
-    const nextOrder = [
-      ...get().inlineDiffOrder.filter((key) => key !== cacheKey),
-      cacheKey,
-    ];
-    const nextRecord: Record<string, CheckpointDiffResult> = {
-      ...get().inlineDiffCache,
-      [cacheKey]: result,
-    };
-    while (nextOrder.length > MAX_INLINE_DIFF_CACHE_ENTRIES) {
-      const evicted = nextOrder.shift();
-      if (evicted) delete nextRecord[evicted];
-    }
-    set({
-      inlineDiffCache: nextRecord,
-      inlineDiffOrder: nextOrder,
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-    });
-  } catch (error) {
-    if (seq !== seqCounters.inlineDiffSeq || !get().open) return;
-    set({
-      inlineDiffLoading: false,
-      inlineDiffError: extractErrorMessage(error) ?? String(error),
-    });
-  }
-}
-
-// Builds preview loading and file selection actions for `createRewindDialogStore`.
-function createPreviewActions(
-  set: SetState,
-  get: GetState,
-  seqCounters: StoreSeqCounters,
-) {
-  return {
-    async setScope(scope: CheckpointRestoreScope) {
-      if (get().submitting || get().scope === scope) return;
-      set({ scope, toctouRefreshed: false, submitError: null });
-      await get().loadPreview(scope);
-    },
-
-    async loadPreview(scopeOverride?: CheckpointRestoreScope) {
-      const { request, availability } = get();
-      const cp = availability?.restorableCheckpoint;
-      if (!request || !cp) return null;
-      const scope = scopeOverride ?? get().scope;
-      const seq = ++seqCounters.previewSeq;
-      set({
-        scope,
-        previewLoading: true,
-        previewError: null,
-        submitError: null,
-      });
-      try {
-        const preview = await previewCheckpointRestore({
-          threadId: request.thread.id,
-          turnId: cp.turnId,
-          scope,
-        });
-        if (seq !== seqCounters.previewSeq || !get().open) return null;
-        set({
-          preview,
-          previewLoading: false,
-          previewError: null,
-          selectedPaths: createDefaultRestoreSelection(preview.files),
-          confirmOverwriteConflicts: false,
-        });
-        return preview;
-      } catch (error) {
-        if (seq !== seqCounters.previewSeq || !get().open) return null;
-        set({
-          previewLoading: false,
-          previewError: parseCheckpointError(error),
-        });
-        return null;
-      }
-    },
-
-    toggleFileSelection(path: string) {
-      const { preview, selectedPaths, submitting } = get();
-      if (!preview || submitting) return;
-      const nextSelected = toggleRestoreFileSelection(
-        preview.files,
-        selectedPaths,
-        path,
-      );
-      const stillHasConflicts = requiresConflictOverwriteConfirmation(
-        preview.files,
-        nextSelected,
-      );
-      set({
-        selectedPaths: nextSelected,
-        confirmOverwriteConflicts: stillHasConflicts
-          ? get().confirmOverwriteConflicts
-          : false,
-        submitError: null,
-      });
-    },
-
-    setAllSafeSelected(checked: boolean) {
-      const { preview, selectedPaths, submitting } = get();
-      if (!preview || submitting) return;
-      set({
-        selectedPaths: setSafeFilesSelection(
-          preview.files,
-          selectedPaths,
-          checked,
-        ),
-        submitError: null,
-      });
-    },
-
-    setConfirmOverwriteConflicts(confirmed: boolean) {
-      if (get().submitting) return;
-      set({ confirmOverwriteConflicts: confirmed, submitError: null });
-    },
-  };
-}
-
-// Builds inline diff expansion and mode toggle actions for `createRewindDialogStore`.
-function createInlineDiffActions(
-  set: SetState,
-  get: GetState,
-  seqCounters: StoreSeqCounters,
-) {
-  return {
-    async toggleExpandedDiffPath(path: string) {
-      if (get().expandedDiffPath === path) {
-        seqCounters.inlineDiffSeq += 1;
-        set({
-          expandedDiffPath: null,
-          inlineDiffLoading: false,
-          inlineDiffError: null,
-        });
-        return;
-      }
-      set({ expandedDiffPath: path, inlineDiffError: null });
-      await fetchInlineDiffEntry(
-        set,
-        get,
-        seqCounters,
-        path,
-        get().inlineDiffMode,
-      );
-    },
-
-    async setInlineDiffMode(mode: CheckpointDiffMode) {
-      set({ inlineDiffMode: mode, inlineDiffError: null });
-      const expanded = get().expandedDiffPath;
-      if (expanded) {
-        await fetchInlineDiffEntry(set, get, seqCounters, expanded, mode);
-      }
-    },
-
-    async retryInlineDiff() {
-      const expanded = get().expandedDiffPath;
-      if (!expanded) return;
-      await fetchInlineDiffEntry(
-        set,
-        get,
-        seqCounters,
-        expanded,
-        get().inlineDiffMode,
-      );
-    },
-  };
-}
-
-// Executes the selected rewind mode (`files_only`, `conversation_only`, or `conversation_and_files`).
-async function executeRewindSubmit(
-  set: SetState,
-  get: GetState,
+// Dispatches either file-only restore or thread rewind RPC and syncs resulting workbench state.
+async function dispatchRewindAction(
+  state: RewindDialogState,
+  resolvedTarget: ForkThreadTarget,
   queryClient: QueryClient,
 ): Promise<RewindDialogSubmitOutcome | null> {
-  const state = get();
-  const { request, availability, mode, target, scope, preview } = state;
+  const { request, availability, mode, scope, preview } = state;
+  if (!request || !availability) return null;
+  const cp = availability.restorableCheckpoint;
+  const allowOverwrite =
+    preview !== null &&
+    requiresConflictOverwriteConfirmation(preview.files, state.selectedPaths) &&
+    state.confirmOverwriteConflicts;
+
+  const selectedList = preview
+    ? preview.files
+        .filter((file) => state.selectedPaths.has(file.path))
+        .map((file) => file.path)
+    : [];
+
+  if (mode === "files_only") {
+    if (!cp || !preview) return null;
+    const restoreResult = await restoreCheckpoint({
+      threadId: request.thread.id,
+      turnId: cp.turnId,
+      scope,
+      selectedPaths: selectedList,
+      allowOverwriteConflicts: allowOverwrite,
+    });
+    syncRestoredExecutionRoot(
+      request.executionRoot,
+      collectAffectedRestorePaths(
+        preview,
+        state.selectedPaths,
+        restoreResult.restoredPaths,
+      ),
+    );
+    return { kind: "restored_files_only", restoreResult };
+  }
+
+  const checkpointPayload =
+    mode === "conversation_and_files" && cp && preview
+      ? {
+          checkpointTurnId: cp.turnId,
+          scope,
+          selectedPaths: selectedList,
+          allowOverwriteConflicts: allowOverwrite,
+        }
+      : null;
+
+  const rewindResult = await rewindThread({
+    sourceThreadId: request.thread.id,
+    targetTurnId: request.targetTurnId,
+    mode,
+    target: resolvedTarget,
+    checkpoint: checkpointPayload,
+    worktreeStartHead: null,
+    worktreeBranchName: null,
+    title: null,
+  });
+
+  if (
+    mode === "conversation_and_files" &&
+    !rewindResult.createdWorktree &&
+    preview
+  ) {
+    const restored = rewindResult.restoreResult?.restoredPaths ?? selectedList;
+    syncRestoredExecutionRoot(
+      request.executionRoot,
+      collectAffectedRestorePaths(preview, state.selectedPaths, restored),
+    );
+  }
+  activateRewoundChildThread(
+    rewindResult,
+    request.targetTurnSource,
+    queryClient,
+  );
+  return { kind: "rewound", rewindResult };
+}
+
+interface RewindDialogRuntime extends RestoreSessionAdapter<RewindDialogState> {
+  sessionGen: number;
+}
+
+// Computes live availability respecting external restore locks while excluding self-submission.
+function resolveLiveRewindAvailability(
+  state: RewindDialogState,
+): RewindAvailability | null {
+  if (!state.request) return state.availability;
+  const externalRestoreInProgress =
+    checkpointRestoreDialogStore.getState().restoreInProgress &&
+    !state.submitting;
+  return evaluateRewindAvailability({
+    ...state.request,
+    restoreInProgress: externalRestoreInProgress,
+  });
+}
+
+// Executes the selected rewind mode with owned current-root locking, sessionGen guard, and safe TOCTOU reset.
+async function executeRewindSubmit(
+  rt: RewindDialogRuntime,
+  queryClient: QueryClient,
+): Promise<RewindDialogSubmitOutcome | null> {
+  const state = rt.get();
+  const availability = resolveLiveRewindAvailability(state);
+  const { request, mode, target, scope } = state;
   if (!request || !availability) return null;
   if (
     !canSubmitRewind({
       mode,
+      target,
       availability,
-      preview,
+      preview: state.preview,
       selectedPaths: state.selectedPaths,
       confirmOverwriteConflicts: state.confirmOverwriteConflicts,
       submitting: state.submitting,
       previewLoading: state.previewLoading,
+      scope: state.scope,
+      previewError: state.previewError,
     })
   ) {
     return null;
@@ -458,191 +314,232 @@ async function executeRewindSubmit(
 
   const cp = availability.restorableCheckpoint;
   const involvesFiles = mode !== "conversation_only";
-  set({ submitting: true, submitError: null, toctouRefreshed: false });
-  if (involvesFiles && cp) {
-    checkpointRestoreDialogStore.getState().setRestoreInProgress(true, {
+  const resolvedTarget: ForkThreadTarget = availability.isGitRepo
+    ? target
+    : "current_root";
+  const mutatesCurrentRoot =
+    mode === "files_only" ||
+    (mode === "conversation_and_files" && resolvedTarget === "current_root");
+
+  let lockToken: symbol | null = null;
+  if (mutatesCurrentRoot && cp) {
+    lockToken = checkpointRestoreDialogStore.getState().acquireRestoreLock({
       threadId: request.thread.id,
       turnId: cp.turnId,
+      executionRoot: request.executionRoot,
     });
-  }
-
-  try {
-    if (mode === "files_only") {
-      if (!cp || !preview) return null;
-      const restoreResult = await restoreCheckpoint({
-        threadId: request.thread.id,
-        turnId: cp.turnId,
-        scope,
-        selectedPaths: [...state.selectedPaths],
-        allowOverwriteConflicts:
-          requiresConflictOverwriteConfirmation(
-            preview.files,
-            state.selectedPaths,
-          ) && state.confirmOverwriteConflicts,
+    if (!lockToken) {
+      rt.set({
+        submitError: {
+          message: i18n.t("checkpoints.disabledRestoreInProgress"),
+          errorId: null,
+          code: null,
+          isConflictConfirmationRequired: false,
+        },
       });
-      syncRestoredExecutionRoot(
-        request.executionRoot,
-        restoreResult.restoredPaths,
-      );
-      get().closeDialog();
-      return { kind: "restored_files_only", restoreResult };
-    }
-
-    const checkpointPayload =
-      mode === "conversation_and_files" && cp && preview
-        ? {
-            checkpointTurnId: cp.turnId,
-            scope,
-            selectedPaths: [...state.selectedPaths],
-            allowOverwriteConflicts:
-              requiresConflictOverwriteConfirmation(
-                preview.files,
-                state.selectedPaths,
-              ) && state.confirmOverwriteConflicts,
-          }
-        : null;
-
-    const rewindResult = await rewindThread({
-      sourceThreadId: request.thread.id,
-      targetTurnId: request.targetTurnId,
-      mode,
-      target: availability.isGitRepo ? target : "current_root",
-      checkpoint: checkpointPayload,
-      worktreeStartHead: null,
-      worktreeBranchName: null,
-      title: null,
-    });
-
-    if (mode === "conversation_and_files" && !rewindResult.createdWorktree) {
-      syncRestoredExecutionRoot(
-        request.executionRoot,
-        rewindResult.restoreResult?.restoredPaths ?? [...state.selectedPaths],
-      );
-    }
-    activateRewoundChildThread(
-      rewindResult,
-      request.targetTurnSource,
-      queryClient,
-    );
-    get().closeDialog();
-    return { kind: "rewound", rewindResult };
-  } catch (error) {
-    const parsed = parseCheckpointError(error);
-    if (parsed.isConflictConfirmationRequired && involvesFiles) {
-      set({ submitting: false, toctouRefreshed: true });
-      await get().loadPreview(scope);
       return null;
     }
-    set({ submitting: false, submitError: parsed });
+  }
+  const releaseLock = () => {
+    if (!lockToken) return;
+    const token = lockToken;
+    lockToken = null;
+    checkpointRestoreDialogStore.getState().releaseRestoreLock(token);
+  };
+
+  const expectedSessionGen = rt.sessionGen;
+  rt.set({ submitting: true, submitError: null, toctouRefreshed: false });
+
+  try {
+    const outcome = await dispatchRewindAction(
+      state,
+      resolvedTarget,
+      queryClient,
+    );
+    releaseLock();
+    if (rt.sessionGen !== expectedSessionGen) return null;
+    rt.set({ submitting: false });
+    if (outcome) rt.get().closeDialog();
+    return outcome;
+  } catch (error) {
+    releaseLock();
+    if (rt.sessionGen !== expectedSessionGen) return null;
+    const parsed = parseCheckpointError(error);
+    if (parsed.isConflictConfirmationRequired && involvesFiles) {
+      rt.set(createToctouConflictResetPatch());
+      await loadRestorePreview(rt, scope);
+      return null;
+    }
+    rt.set({ submitting: false, submitError: parsed });
     return null;
   } finally {
-    if (involvesFiles) {
-      checkpointRestoreDialogStore.getState().setRestoreInProgress(false);
-    }
+    releaseLock();
+  }
+}
+
+// Transitions rewind mode while clearing stale preview/selection whenever the effective scope changes.
+function applyRewindModeChange(
+  adapter: RewindDialogRuntime,
+  mode: RewindMode,
+): void {
+  const state = adapter.get();
+  const availability = resolveLiveRewindAvailability(state);
+  const { submitting, scope: prevScope, preview, target } = state;
+  if (submitting || !availability) return;
+  if (
+    mode === "conversation_and_files" &&
+    !availability.conversationAndFilesAllowed
+  ) {
+    return;
+  }
+  if (mode === "conversation_only" && !availability.conversationAllowed) {
+    return;
+  }
+  if (mode === "files_only" && !availability.filesAllowed) return;
+  const nextScope: CheckpointRestoreScope =
+    mode === "conversation_and_files" ? "cumulative" : prevScope;
+  const nextTarget: ForkThreadTarget =
+    mode === "conversation_and_files" &&
+    availability.filesUnavailableReason === "restore_in_progress" &&
+    availability.isGitRepo
+      ? "new_worktree"
+      : target;
+  const scopeChanged = nextScope !== prevScope;
+  const needsPreview =
+    mode !== "conversation_only" && (preview === null || scopeChanged);
+  if (scopeChanged) {
+    adapter.seq.diffGen += 1;
+  }
+  adapter.set({
+    availability,
+    mode,
+    target: nextTarget,
+    scope: nextScope,
+    submitError: null,
+    toctouRefreshed: false,
+    ...(scopeChanged
+      ? {
+          preview: null,
+          selectedPaths: INITIAL_RESTORE_SESSION_STATE.selectedPaths,
+          confirmOverwriteConflicts: false,
+          ...createInlineDiffResetPatch(),
+        }
+      : {}),
+  });
+  if (needsPreview) {
+    void loadRestorePreview(adapter, nextScope);
   }
 }
 
 // Creates a headless Zustand store instance for the unified rewind dialog (testable in isolation).
 export function createRewindDialogStore() {
-  const seqCounters: StoreSeqCounters = { previewSeq: 0, inlineDiffSeq: 0 };
+  return createStore<RewindDialogState>()((set, get) => {
+    const adapter: RewindDialogRuntime = {
+      set,
+      get,
+      sessionGen: 0,
+      seq: { previewGen: 0, diffGen: 0 },
+      isOpen: (state) => state.open,
+      getTarget: (state) => {
+        const cp = state.availability?.restorableCheckpoint;
+        if (!state.request || !cp) return null;
+        return {
+          threadId: state.request.thread.id,
+          turnId: cp.turnId,
+          scope: state.scope,
+        };
+      },
+      applyScope: (scope) => set({ scope }),
+    };
 
-  return createStore<RewindDialogState>()((set, get) => ({
-    ...INITIAL_STATE,
+    return {
+      ...INITIAL_STATE,
 
-    openDialog(input) {
-      seqCounters.previewSeq += 1;
-      seqCounters.inlineDiffSeq += 1;
-      const restoreInProgress =
-        checkpointRestoreDialogStore.getState().restoreInProgress;
-      const availability = evaluateRewindAvailability({
-        ...input,
-        restoreInProgress,
-      });
-      const initialScope: CheckpointRestoreScope =
-        input.entryPoint === "checkpoint" &&
-        availability.defaultMode === "files_only"
-          ? "turn"
-          : "cumulative";
+      openDialog(input) {
+        adapter.sessionGen += 1;
+        adapter.seq.previewGen += 1;
+        adapter.seq.diffGen += 1;
+        const restoreInProgress =
+          checkpointRestoreDialogStore.getState().restoreInProgress;
+        const availability = evaluateRewindAvailability({
+          ...input,
+          restoreInProgress,
+        });
+        const cumulativeAvailable = availability.restorableCheckpoint
+          ? hasLaterRestorableCheckpoint(
+              input.turns,
+              availability.restorableCheckpoint.turnId,
+              input.executionRoot,
+            )
+          : false;
+        const initialScope: CheckpointRestoreScope =
+          availability.defaultMode === "files_only" &&
+          (input.entryPoint === "checkpoint" || !cumulativeAvailable)
+            ? "turn"
+            : "cumulative";
 
-      set({
-        ...INITIAL_SESSION_STATE,
-        open: true,
-        request: input,
-        availability,
-        mode: availability.defaultMode,
-        target: "current_root",
-        scope: initialScope,
-      });
-    },
+        const initialTarget: ForkThreadTarget =
+          availability.defaultMode === "conversation_and_files" &&
+          availability.filesUnavailableReason === "restore_in_progress" &&
+          availability.isGitRepo
+            ? "new_worktree"
+            : "current_root";
 
-    closeDialog() {
-      seqCounters.previewSeq += 1;
-      seqCounters.inlineDiffSeq += 1;
-      set({ ...INITIAL_STATE });
-    },
+        set({
+          ...INITIAL_RESTORE_SESSION_STATE,
+          open: true,
+          request: input,
+          availability,
+          mode: availability.defaultMode,
+          target: initialTarget,
+          scope: initialScope,
+        });
+      },
 
-    requestClose() {
-      if (get().submitting) return;
-      get().closeDialog();
-    },
+      closeDialog() {
+        adapter.sessionGen += 1;
+        adapter.seq.previewGen += 1;
+        adapter.seq.diffGen += 1;
+        set({ ...INITIAL_STATE });
+      },
 
-    setMode(mode) {
-      if (get().submitting) return;
-      const availability = get().availability;
-      if (!availability) return;
-      if (
-        mode === "conversation_and_files" &&
-        !availability.conversationAndFilesAllowed
-      ) {
-        return;
-      }
-      if (mode === "conversation_only" && !availability.conversationAllowed) {
-        return;
-      }
-      if (mode === "files_only" && !availability.filesAllowed) return;
-      const nextScope: CheckpointRestoreScope =
-        mode === "conversation_and_files" ? "cumulative" : get().scope;
-      const needsPreview =
-        mode !== "conversation_only" &&
-        (get().preview === null || nextScope !== get().scope);
-      set({
-        mode,
-        scope: nextScope,
-        submitError: null,
-        toctouRefreshed: false,
-      });
-      if (needsPreview) {
-        void get().loadPreview(nextScope);
-      }
-    },
+      requestClose() {
+        if (get().submitting) return;
+        get().closeDialog();
+      },
 
-    setTarget(target) {
-      if (get().submitting) return;
-      set({ target, submitError: null });
-    },
+      setMode: (mode) => applyRewindModeChange(adapter, mode),
 
-    ...createPreviewActions(set, get, seqCounters),
-    ...createInlineDiffActions(set, get, seqCounters),
+      setTarget(target) {
+        if (get().submitting) return;
+        set({ target, submitError: null });
+      },
 
-    loadPromptOnly() {
-      const { request, submitting } = get();
-      if (!request || submitting) return;
-      const callback = request.onLoadPromptOnly;
-      const source = request.targetTurnSource;
-      get().closeDialog();
-      callback?.(source);
-    },
+      loadPreview: (scopeOverride) =>
+        loadRestorePreview(adapter, scopeOverride),
+      ...createRestoreSelectionAndDiffActions(adapter),
 
-    submitRewind(queryClient = appQueryClient) {
-      return executeRewindSubmit(set, get, queryClient);
-    },
+      loadPromptOnly() {
+        const { request, submitting } = get();
+        if (!request || submitting) return;
+        const callback = request.onLoadPromptOnly;
+        const source = request.targetTurnSource;
+        get().closeDialog();
+        callback?.(source);
+      },
 
-    reset() {
-      seqCounters.previewSeq += 1;
-      seqCounters.inlineDiffSeq += 1;
-      set({ ...INITIAL_STATE });
-    },
-  }));
+      submitRewind(queryClient = appQueryClient) {
+        return executeRewindSubmit(adapter, queryClient);
+      },
+
+      reset() {
+        adapter.sessionGen += 1;
+        adapter.seq.previewGen += 1;
+        adapter.seq.diffGen += 1;
+        set({ ...INITIAL_STATE });
+      },
+    };
+  });
 }
 
 export const rewindDialogStore = createRewindDialogStore();

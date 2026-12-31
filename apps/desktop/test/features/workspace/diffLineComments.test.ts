@@ -17,11 +17,15 @@ import {
   DiffReviewBar,
 } from "@/components/code-view";
 import { restoreDiffCommentFocus } from "@/components/code-view/useDiffLineComments";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { submitDiffReviewComments } from "@/features/shell/useDiffReviewSubmission";
 import type { SubmitComposerTurnParams } from "@/features/threads/submission/turnSubmission";
 import { GitChangeList } from "@/features/workspace/changes/GitChangeList";
 import { GitDiffViewerHeader } from "@/features/workspace/changes/GitDiffViewerHeader";
-import type { DiffLineComment } from "@/lib/diff-comments";
+import {
+  buildCheckpointDiffCommentScopeKey,
+  type DiffLineComment,
+} from "@/lib/diff-comments";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import {
   homeQuoteScope,
@@ -144,27 +148,36 @@ describe("diffLineComments widgets and batch submission", () => {
     expect(cardHtml).toContain('data-testid="diff-comment-delete-c-outdated"');
 
     const emptyBar = renderToStaticMarkup(
-      createElement(DiffReviewBar, {
-        totalCount: 0,
-        fileCount: 0,
-        onClear: () => {},
-        onSubmit: () => {},
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(DiffReviewBar, {
+          totalCount: 0,
+          fileCount: 0,
+          onClear: () => {},
+          onSubmit: () => {},
+        }),
+      ),
     );
     expect(emptyBar).toBe("");
 
     const activeBar = renderToStaticMarkup(
-      createElement(DiffReviewBar, {
-        totalCount: 3,
-        fileCount: 2,
-        outdatedCount: 1,
-        onClear: () => {},
-        onSubmit: () => {},
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(DiffReviewBar, {
+          totalCount: 3,
+          fileCount: 2,
+          outdatedCount: 1,
+          onClear: () => {},
+          onSubmit: () => {},
+        }),
+      ),
     );
     expect(activeBar).toContain('data-testid="diff-review-bar"');
     expect(activeBar).toContain('data-testid="diff-review-clear"');
     expect(activeBar).toContain('data-testid="diff-review-submit"');
+    expect(activeBar).toContain('data-variant="outline"');
   });
 
   test("renders GitChangeList without crashing when commentCountByPath is provided", () => {
@@ -326,55 +339,67 @@ describe("diffLineComments widgets and batch submission", () => {
       untracked: false,
     };
     const triggerHtml = renderToStaticMarkup(
-      createElement(DiffLineCommentTrigger, {
-        onClick: () => {},
-        testId: "custom-add-comment",
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(DiffLineCommentTrigger, {
+          onClick: () => {},
+          testId: "custom-add-comment",
+        }),
+      ),
     );
     expect(triggerHtml).toContain('data-testid="custom-add-comment"');
     expect(triggerHtml).toContain('aria-label="');
 
     const headerEnabled = renderToStaticMarkup(
-      createElement(GitDiffViewerHeader, {
-        entry,
-        scope: "unstaged",
-        displayPath: "src/app.ts",
-        highLineMode: false,
-        showDiffLayoutControls: true,
-        showWrapControl: true,
-        canOpenWorkspaceFile: true,
-        diffStyle: "unified",
-        wrapLines: false,
-        mutating: false,
-        lineCommentsEnabled: true,
-        onOpenLineCommentPicker: () => {},
-        onDiffStyleChange: () => {},
-        onToggleWrapLines: () => {},
-        onToggleStageEntry: () => {},
-        onOpenExternal: () => {},
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(GitDiffViewerHeader, {
+          entry,
+          scope: "unstaged",
+          displayPath: "src/app.ts",
+          highLineMode: false,
+          showDiffLayoutControls: true,
+          showWrapControl: true,
+          canOpenWorkspaceFile: true,
+          diffStyle: "unified",
+          wrapLines: false,
+          mutating: false,
+          lineCommentsEnabled: true,
+          onOpenLineCommentPicker: () => {},
+          onDiffStyleChange: () => {},
+          onToggleWrapLines: () => {},
+          onToggleStageEntry: () => {},
+          onOpenExternal: () => {},
+        }),
+      ),
     );
     expect(headerEnabled).toContain('data-testid="git-diff-add-comment"');
 
     const headerDisabled = renderToStaticMarkup(
-      createElement(GitDiffViewerHeader, {
-        entry,
-        scope: "unstaged",
-        displayPath: "src/app.ts",
-        highLineMode: false,
-        showDiffLayoutControls: true,
-        showWrapControl: true,
-        canOpenWorkspaceFile: true,
-        diffStyle: "unified",
-        wrapLines: false,
-        mutating: false,
-        lineCommentsEnabled: false,
-        onOpenLineCommentPicker: () => {},
-        onDiffStyleChange: () => {},
-        onToggleWrapLines: () => {},
-        onToggleStageEntry: () => {},
-        onOpenExternal: () => {},
-      }),
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(GitDiffViewerHeader, {
+          entry,
+          scope: "unstaged",
+          displayPath: "src/app.ts",
+          highLineMode: false,
+          showDiffLayoutControls: true,
+          showWrapControl: true,
+          canOpenWorkspaceFile: true,
+          diffStyle: "unified",
+          wrapLines: false,
+          mutating: false,
+          lineCommentsEnabled: false,
+          onOpenLineCommentPicker: () => {},
+          onDiffStyleChange: () => {},
+          onToggleWrapLines: () => {},
+          onToggleStageEntry: () => {},
+          onOpenExternal: () => {},
+        }),
+      ),
     );
     expect(headerDisabled).not.toContain('data-testid="git-diff-add-comment"');
   });
@@ -427,5 +452,139 @@ describe("diffLineComments widgets and batch submission", () => {
     restoreDiffCommentFocus(invokerRef, paneRef);
     expect(invokerFocused).toBe(1);
     expect(paneFocused).toBe(1);
+  });
+
+  test("preserves comments added mid-flight during async submission", async () => {
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/a.ts",
+      side: "additions",
+      startLine: 1,
+      endLine: 1,
+      codeExcerpt: "const a = 1;",
+      body: "Submitted comment",
+    });
+
+    const outcome = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      activeThread: ACTIVE_THREAD,
+      t: mockT,
+      submitTurn: async () => {
+        useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+          filePath: "src/b.ts",
+          side: "additions",
+          startLine: 2,
+          endLine: 2,
+          codeExcerpt: "const b = 2;",
+          body: "Added while sending",
+        });
+        return { status: "sent", threadId: ACTIVE_THREAD.id };
+      },
+    });
+
+    expect(outcome).toEqual({ status: "sent", count: 1 });
+    const remaining =
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [];
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.body).toBe("Added while sending");
+  });
+
+  test("rejects Home composer queueing atomically when combined quotes exceed limit", async () => {
+    const scopeId = homeQuoteScope(ROOT.workspaceId);
+    for (let i = 0; i < 7; i += 1) {
+      useSelectionQuoteStore.getState().appendQuote(scopeId, {
+        id: `existing-${i}`,
+        sourceKind: "assistant",
+        text: `existing quote ${i}`,
+      });
+    }
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/a.ts",
+      side: "additions",
+      startLine: 1,
+      endLine: 1,
+      codeExcerpt: "const a = 1;",
+      body: "Comment 1",
+    });
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/b.ts",
+      side: "additions",
+      startLine: 2,
+      endLine: 2,
+      codeExcerpt: "const b = 2;",
+      body: "Comment 2",
+    });
+
+    const outcome = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      activeThread: null,
+      t: mockT,
+    });
+    expect(outcome.status).toBe("failed");
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [],
+    ).toHaveLength(2);
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope[scopeId] ?? [],
+    ).toHaveLength(7);
+  });
+
+  test("isolates checkpoint diff comments from working-tree comments during reconcile and submit", async () => {
+    const checkpointScope = buildCheckpointDiffCommentScopeKey(
+      ROOT.rootKey,
+      ACTIVE_THREAD.id,
+      "turn-7",
+    );
+    expect(checkpointScope).not.toBe(ROOT.rootKey);
+
+    useDiffCommentStore.getState().addComment(ROOT.rootKey, {
+      filePath: "src/app.ts",
+      side: "additions",
+      startLine: 10,
+      endLine: 10,
+      codeExcerpt: "live();",
+      body: "Working tree comment",
+    });
+    useDiffCommentStore.getState().addComment(checkpointScope, {
+      filePath: "src/app.ts",
+      side: "additions",
+      startLine: 2,
+      endLine: 2,
+      codeExcerpt: "old();",
+      body: "Checkpoint comment",
+    });
+
+    // Reconciling checkpoint catalog must NOT mark working-tree comments outdated.
+    useDiffCommentStore
+      .getState()
+      .reconcileFileComments(checkpointScope, "src/app.ts", {
+        additions: new Set([2]),
+        deletions: new Set(),
+      });
+    const liveAfter =
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [];
+    expect(liveAfter).toHaveLength(1);
+    expect(liveAfter[0]?.outdated).toBe(false);
+
+    // Submitting checkpoint scope clears only checkpoint comments.
+    const outcome = await submitDiffReviewComments({
+      executionRoot: ROOT,
+      commentScopeKey: checkpointScope,
+      activeThread: ACTIVE_THREAD,
+      t: mockT,
+      submitTurn: async (params) => {
+        expect(params.explicitQuotes).toHaveLength(1);
+        expect(params.explicitQuotes?.[0]?.diffComment?.comment).toBe(
+          "Checkpoint comment",
+        );
+        return { status: "sent", threadId: ACTIVE_THREAD.id };
+      },
+    });
+    expect(outcome).toEqual({ status: "sent", count: 1 });
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[checkpointScope] ?? [],
+    ).toHaveLength(0);
+    expect(
+      useDiffCommentStore.getState().commentsByRoot[ROOT.rootKey] ?? [],
+    ).toHaveLength(1);
   });
 });

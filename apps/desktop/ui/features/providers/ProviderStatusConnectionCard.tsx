@@ -21,7 +21,10 @@ import { AppSpinner } from "@/components/Spinner";
 import { AntigravityAuthFields } from "./config/AntigravityAuthFields";
 import { ProviderApiCredentialsPanel } from "./config/ProviderApiCredentialsPanel";
 import type { ProviderInstanceFormDraft } from "./config/providerFieldSchema";
-import type { ApiCredentialsValidationError } from "./config/providerPresets";
+import type {
+  ApiCredentialsValidationError,
+  PinnedPresetEnv,
+} from "./config/providerPresets";
 import { ProviderQuotaAndFailureRows } from "./ProviderQuotaAndFailureRows";
 import {
   AcpAuthMethodsPanel,
@@ -57,6 +60,10 @@ export interface ProviderStatusConnectionCardProps {
     supportsApiKeySwitch: boolean;
     mode: "account" | "api-key";
     persistedMode: "account" | "api-key";
+    customSelected?: boolean;
+    onCustomSelectedChange?: (next: boolean) => void;
+    pinnedPresetEnv?: PinnedPresetEnv | null;
+    onPinnedPresetEnvChange?: (next: PinnedPresetEnv | null) => void;
     onModeChange: (mode: "account" | "api-key") => void;
   };
   apiConnectionTest?: {
@@ -149,13 +156,13 @@ export function ProviderStatusConnectionCard({
     guidance: cliGuidance.guidance,
     providerName,
     hostActionsAvailable,
-    onExitRecheck: () => void onRecheck(instance.id),
+    onExitRecheck: () => onRecheck(instance.id),
   });
   const loginSetupRequest = buildLoginSetupRequest({
     active,
     providerName,
     hostActionsAvailable,
-    onExitRecheck: () => void onRecheck(instance.id),
+    onExitRecheck: () => onRecheck(instance.id),
   });
   const handleRunGuidance = guidanceSetupRequest
     ? () => launchSetupTerminal(guidanceSetupRequest)
@@ -249,6 +256,10 @@ export function ProviderStatusConnectionCard({
               rows={form.draft.environment}
               disabled={form.saving}
               isDirty={form.isDirty}
+              customSelected={connection.customSelected}
+              onCustomSelectedChange={connection.onCustomSelectedChange}
+              pinnedPresetEnv={connection.pinnedPresetEnv}
+              onPinnedPresetEnvChange={connection.onPinnedPresetEnvChange}
               canTestConnection={apiConnectionTest?.canTest}
               isTestingConnection={apiConnectionTest?.isTesting}
               validationError={apiConnectionTest?.validationError}

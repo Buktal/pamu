@@ -38,11 +38,7 @@ import {
   CollapsibleTrigger,
   SmoothCollapsibleContent,
 } from "@/components/motion";
-import {
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { GuardedActionButton } from "@/components/Overlays";
 import {
   OpenSplitButton,
   type OpenSplitButtonMenuItem,
@@ -178,22 +174,19 @@ function CheckpointFileRowActions({
   });
 
   const reviewButton = (
-    <Button
+    <GuardedActionButton
       type="button"
       variant="outline"
       size="xs"
       disabled={pruned}
-      aria-label={
-        pruned
-          ? `${t("checkpoints.reviewAction")}: ${t("checkpoints.reviewPrunedTooltip")}`
-          : undefined
-      }
+      disabledReason={pruned ? t("checkpoints.reviewPrunedTooltip") : null}
+      tooltipSide="top"
       data-testid={`turn-checkpoint-review-${file.path}`}
       onClick={() => onReview(file)}
-      className="h-6 shrink-0 rounded-md px-2 text-sm"
+      className="shrink-0 px-2"
     >
       {t("checkpoints.reviewAction")}
-    </Button>
+    </GuardedActionButton>
   );
 
   return (
@@ -222,22 +215,7 @@ function CheckpointFileRowActions({
         )}
       </span>
 
-      {pruned ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex shrink-0">{reviewButton}</span>
-            }
-          />
-          <AppTooltipContent side="top">
-            <span className="text-sm">
-              {t("checkpoints.reviewPrunedTooltip")}
-            </span>
-          </AppTooltipContent>
-        </Tooltip>
-      ) : (
-        reviewButton
-      )}
+      {reviewButton}
 
       <OpenSplitButton
         label={t("previewCards.openAction")}
@@ -355,7 +333,7 @@ function CheckpointRestoreAction({
         size="sm"
         data-testid="turn-checkpoint-restore-button"
         onClick={onRestore}
-        className="h-7 shrink-0 gap-1.5 rounded-lg px-2 text-muted-foreground hover:text-foreground"
+        className="shrink-0 gap-1.5 px-2 text-muted-foreground hover:text-foreground"
       >
         <Undo2 />
         <span>{t("checkpoints.restoreAction")}</span>
@@ -364,39 +342,20 @@ function CheckpointRestoreAction({
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            data-testid="turn-checkpoint-restore-disabled-trigger"
-            data-disabled-reason={disabledReason ?? undefined}
-            className="inline-flex shrink-0"
-          >
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled
-              aria-label={
-                tooltipText
-                  ? `${t("checkpoints.restoreAction")}: ${tooltipText}`
-                  : undefined
-              }
-              data-testid="turn-checkpoint-restore-button"
-              className="h-7 shrink-0 gap-1.5 rounded-lg px-2 text-subtle-foreground"
-            >
-              <Undo2 />
-              <span>{t("checkpoints.restoreAction")}</span>
-            </Button>
-          </span>
-        }
-      />
-      {tooltipText && (
-        <AppTooltipContent side="top">
-          <span className="text-sm">{tooltipText}</span>
-        </AppTooltipContent>
-      )}
-    </Tooltip>
+    <GuardedActionButton
+      type="button"
+      variant="ghost"
+      size="sm"
+      disabled
+      disabledReason={tooltipText}
+      tooltipSide="top"
+      data-testid="turn-checkpoint-restore-button"
+      data-disabled-reason={disabledReason ?? undefined}
+      className="shrink-0 gap-1.5 px-2 text-subtle-foreground"
+    >
+      <Undo2 />
+      <span>{t("checkpoints.restoreAction")}</span>
+    </GuardedActionButton>
   );
 }
 

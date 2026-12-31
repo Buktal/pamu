@@ -305,6 +305,7 @@ impl State {
             provider,
             mut input,
             workspace_trust,
+            repo_root_key,
             db_pending_handoff,
         } = dispatch;
         self.cache_thread_meta(&record);
@@ -320,6 +321,7 @@ impl State {
             model_id: input.model_id.clone(),
             reasoning_effort: input.reasoning_effort.clone(),
             allow_hot_switch: true,
+            repo_root_key,
         };
         let connection = self.ensure_ready_provider_connection(
             thread_id,

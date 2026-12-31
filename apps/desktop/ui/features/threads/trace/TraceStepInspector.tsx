@@ -23,12 +23,10 @@ import {
   formatPercent,
   formatSavingsUsd,
 } from "@/lib/format";
-import {
-  extractCopyableTracePayload,
-  TraceInspectorPayload,
-} from "./TraceInspectorPayload";
+import { TraceInspectorPayload } from "./TraceInspectorPayload";
 import { resolveTraceStepTitle, TraceStepIcon } from "./TraceStepTree";
 import {
+  extractCopyableTracePayload,
   formatTraceClockTime,
   formatTraceDuration,
   formatTraceSpend,
@@ -125,8 +123,7 @@ function TraceInspectorHeader({
   step,
   title,
   exitCode,
-  copied,
-  onCopy,
+  getCopyText,
   stepPosition,
   onSelectPreviousStep,
   onSelectNextStep,
@@ -134,21 +131,26 @@ function TraceInspectorHeader({
   step: TraceStepEntry;
   title: string;
   exitCode: number | null;
-  copied: boolean;
-  onCopy: () => void;
+  getCopyText: () => string;
   stepPosition?: { index: number; total: number };
   onSelectPreviousStep?: () => void;
   onSelectNextStep?: () => void;
 }) {
   const { t } = useTranslation();
+  const [copied, copy] = useCopyFeedback();
   const statusLabel =
-    step.status === "failed"
-      ? t("trace.statusFailed")
-      : step.status === "running"
-        ? t("trace.statusRunning")
-        : step.status === "interrupted"
-          ? t("trace.statusInterrupted")
-          : t("trace.statusCompleted");
+    step.kind === "permission_rule_audit" &&
+    step.item?.kind === "permission_rule_audit"
+      ? step.item.effect === "deny"
+        ? t("trace.statusRuleDenied")
+        : t("trace.statusRuleAllowed")
+      : step.status === "failed"
+        ? t("trace.statusFailed")
+        : step.status === "running"
+          ? t("trace.statusRunning")
+          : step.status === "interrupted"
+            ? t("trace.statusInterrupted")
+            : t("trace.statusCompleted");
   const showNav = Boolean(
     stepPosition &&
       stepPosition.total > 1 &&
@@ -211,12 +213,12 @@ function TraceInspectorHeader({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-md"
                     data-testid="trace-inspector-prev"
                     aria-label={t("trace.previousStep")}
                     disabled={!onSelectPreviousStep}
                     onClick={onSelectPreviousStep}
-                    className="size-6 text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground"
                   />
                 }
               >
@@ -232,12 +234,12 @@ function TraceInspectorHeader({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-md"
                     data-testid="trace-inspector-next"
                     aria-label={t("trace.nextStep")}
                     disabled={!onSelectNextStep}
                     onClick={onSelectNextStep}
-                    className="size-6 text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground"
                   />
                 }
               >
@@ -253,9 +255,9 @@ function TraceInspectorHeader({
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          onClick={onCopy}
-          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+          size="default"
+          onClick={() => void copy(getCopyText())}
+          className="shrink-0 gap-1.5 px-2.5"
         >
           {copied ? (
             <Check className="size-3.5 text-success" />
@@ -290,11 +292,15 @@ function TraceInspectorSpecStrip({
       : 0;
   const callId = step.item?.kind === "tool_call" ? step.item.callId : null;
   const modelLabel = step.usage?.modelId ?? step.turn.modelId ?? "-";
+  const showSpend =
+    step.usage !== null &&
+    step.usage.costNanodollars !== null &&
+    step.usage.costConfidence !== "unknown";
 
   return (
     <dl
       data-testid="trace-inspector-specs"
-      className="m-0 flex flex-wrap items-start gap-x-5 gap-y-2 border-b border-border-subtle bg-surface/35 px-5 py-2.5"
+      className="mx-5 mt-4 mb-0 flex flex-wrap items-start gap-x-5 gap-y-2 rounded-xl bg-surface px-4 py-3"
     >
       <SpecCell label={t("trace.metaWindow")} value={windowLabel} />
       <SpecCell
@@ -310,11 +316,7 @@ function TraceInspectorSpecStrip({
             : null
         }
       />
-      <SpecCell
-        label={t("trace.metaTurnAndModel")}
-        value={`#${step.turnOrdinal}`}
-        inlineSubValue={modelLabel}
-      />
+      <SpecCell label={t("trace.metaModel")} value={modelLabel} />
       {callId ? (
         <SpecCell
           label={t("trace.metaCallId")}
@@ -322,7 +324,7 @@ function TraceInspectorSpecStrip({
           nowrap={false}
           copyable
         />
-      ) : step.usage ? (
+      ) : step.usage && step.kind === "user_turn" ? (
         <SpecCell
           label={t("trace.metaTokens")}
           value={formatCompactTokens(step.usage.tokens.totalTokens)}
@@ -345,28 +347,30 @@ function TraceInspectorSpecStrip({
                 ? t("trace.metricCacheHit", {
                     rate: formatPercent(step.usage.cacheHitRate),
                   })
-                : t("trace.metaTokens")
+                : t("trace.metaCache")
             }
             value={t("trace.metaTokenCache", {
               read: formatCompactTokens(step.usage.tokens.cacheReadTokens),
               write: formatCompactTokens(step.usage.tokens.cacheWriteTokens),
             })}
           />
-          <SpecCell
-            label={t("trace.metaCost")}
-            value={formatTraceSpend(
-              step.usage.costNanodollars,
-              step.usage.costConfidence,
-              t("trace.metricUnpriced"),
-            )}
-            inlineSubValue={
-              step.usage.cacheSavingsNanodollars > 0
-                ? t("trace.metaCacheSavings", {
-                    amount: `~${formatSavingsUsd(step.usage.cacheSavingsNanodollars)}`,
-                  })
-                : null
-            }
-          />
+          {showSpend && (
+            <SpecCell
+              label={t("trace.metaCost")}
+              value={formatTraceSpend(
+                step.usage.costNanodollars,
+                step.usage.costConfidence,
+                t("trace.metricUnpriced"),
+              )}
+              inlineSubValue={
+                step.usage.cacheSavingsNanodollars > 0
+                  ? t("trace.metaCacheSavings", {
+                      amount: `~${formatSavingsUsd(step.usage.cacheSavingsNanodollars)}`,
+                    })
+                  : null
+              }
+            />
+          )}
         </>
       )}
     </dl>
@@ -384,7 +388,6 @@ export function TraceStepInspector({
   onSelectNextStep,
 }: TraceStepInspectorProps) {
   const { t } = useTranslation();
-  const [copied, copy] = useCopyFeedback();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -400,11 +403,13 @@ export function TraceStepInspector({
     (step.item.kind === "tool_call" || step.item.kind === "reasoning") &&
     step.item.hasMoreDetail;
 
+  const isItemTerminal = step.status !== "running" && step.completedAt !== null;
   const { entry: detailEntry, retry: retryDetail } = useTraceItemDetail(
     thread.id,
     step.turnId,
     itemId,
     hasMoreDetail,
+    isItemTerminal,
   );
 
   const title = resolveTraceStepTitle(step, t);
@@ -419,16 +424,14 @@ export function TraceStepInspector({
       className="@container/inspector flex min-h-0 min-w-0 flex-1 flex-col bg-background"
     >
       <TraceInspectorHeader
+        key={step.id}
         step={step}
         title={title}
         exitCode={exitCode}
-        copied={copied}
-        onCopy={() =>
-          void copy(
-            extractCopyableTracePayload(
-              step,
-              detailEntry?.status === "loaded" ? detailEntry.detail : null,
-            ),
+        getCopyText={() =>
+          extractCopyableTracePayload(
+            step,
+            detailEntry?.status === "loaded" ? detailEntry.detail : null,
           )
         }
         stepPosition={stepPosition}
@@ -440,9 +443,14 @@ export function TraceStepInspector({
         ref={scrollRef}
         className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain"
       >
-        <TraceInspectorSpecStrip step={step} totalActiveMs={totalActiveMs} />
+        <TraceInspectorSpecStrip
+          key={step.id}
+          step={step}
+          totalActiveMs={totalActiveMs}
+        />
         <div className="w-full min-w-0 px-5 py-4">
           <TraceInspectorPayload
+            key={step.id}
             thread={thread}
             step={step}
             totalTurnCount={totalTurnCount}

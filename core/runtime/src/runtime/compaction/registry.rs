@@ -46,6 +46,7 @@ pub(in crate::runtime) struct CompactionDispatchContext {
     pub runtime_launch: ResolvedProviderLaunch,
     pub provider: Arc<dyn ProviderAdapter>,
     pub workspace_trust: SessionMcpPolicy,
+    pub repo_root_key: String,
     pub trigger: CompactionTrigger,
     pub custom_instructions: Option<String>,
     pub timeout: Duration,

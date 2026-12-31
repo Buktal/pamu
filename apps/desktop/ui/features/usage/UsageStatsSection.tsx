@@ -72,14 +72,17 @@ export async function refreshUsageDashboard({
     shouldSyncModelPricingOnRefresh(snapshot, nowMs)
   ) {
     const previousSyncedAtMs = snapshot?.pricingStatus.syncedAtMs ?? null;
+    const previousLastError = snapshot?.pricingStatus.lastError ?? null;
     pricingSyncInFlight.current = true;
     void syncPricing()
       .then((status) => {
-        if (
+        const recoveredFromError =
+          status.lastError === null && previousLastError !== null;
+        const syncedNewerCatalog =
           status.lastError === null &&
           status.syncedAtMs !== null &&
-          status.syncedAtMs !== previousSyncedAtMs
-        ) {
+          status.syncedAtMs !== previousSyncedAtMs;
+        if (syncedNewerCatalog || recoveredFromError) {
           return invalidateDashboard();
         }
         return undefined;

@@ -15,7 +15,7 @@ mod write;
 mod tests;
 
 use self::search_cache::CachedWorkspaceIndex;
-pub use self::validate::resolve_contained_workspace_file;
+pub use self::validate::{parse_safe_relative_path, resolve_contained_workspace_file};
 pub use self::{
     directory::WORKSPACE_DIR_MAX_ENTRIES,
     grep::{

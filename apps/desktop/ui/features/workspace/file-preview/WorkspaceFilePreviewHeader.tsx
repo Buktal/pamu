@@ -18,11 +18,12 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { useHorizontalScrollFade } from "@/components/motion";
 import {
   AppTooltipContent,
+  GuardedActionButton,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
@@ -115,9 +116,9 @@ function PreviewEditControls({
         </Button>
         <Button
           type="button"
-          variant={isDirty || hasConflict ? "default" : "outline"}
+          variant={isDirty && !hasConflict ? "default" : "outline"}
           size="xs"
-          disabled={isSaving || (!isDirty && !hasConflict)}
+          disabled={isSaving || !isDirty || hasConflict}
           data-testid="file-preview-save"
           onClick={onSave}
         >
@@ -130,45 +131,21 @@ function PreviewEditControls({
     );
   }
 
-  if (canEdit) {
-    return (
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        data-testid="file-preview-edit"
-        onClick={onEnterEdit}
-      >
-        <Pencil />
-        <span>{t("files.editAction")}</span>
-      </Button>
-    );
-  }
-
-  if (!editDisabledReason) return null;
+  if (!canEdit && !editDisabledReason) return null;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span className="inline-flex">
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled
-              data-testid="file-preview-edit"
-              aria-label={editDisabledReason}
-            >
-              <Pencil />
-              <span>{t("files.editAction")}</span>
-            </Button>
-          </span>
-        }
-      />
-      <AppTooltipContent side="bottom">
-        <span className="text-sm">{editDisabledReason}</span>
-      </AppTooltipContent>
-    </Tooltip>
+    <GuardedActionButton
+      type="button"
+      variant="outline"
+      size="xs"
+      disabled={!canEdit}
+      disabledReason={editDisabledReason}
+      tooltipSide="bottom"
+      data-testid="file-preview-edit"
+      onClick={onEnterEdit}
+    >
+      <Pencil />
+      <span>{t("files.editAction")}</span>
+    </GuardedActionButton>
   );
 }
 
@@ -228,7 +205,7 @@ export function WorkspaceFilePreviewHeader(
   });
 
   return (
-    <header className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
+    <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
       <div
         ref={breadcrumbRef}
         data-fade-left={String(fadeLeft)}
@@ -266,13 +243,16 @@ export function WorkspaceFilePreviewHeader(
           <Tooltip>
             <TooltipTrigger
               render={
-                <span className="ml-1.5 shrink-0">
-                  <StatusBadge tone="neutral" className="font-normal">
-                    {t("files.plainTextHighLineBadge")}
-                  </StatusBadge>
-                </span>
+                <Pressable
+                  type="button"
+                  className="ml-1.5 shrink-0 cursor-default rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
               }
-            />
+            >
+              <StatusBadge tone="neutral" className="font-normal">
+                {t("files.plainTextHighLineBadge")}
+              </StatusBadge>
+            </TooltipTrigger>
             <AppTooltipContent side="bottom">
               <span className="text-sm">
                 {t("files.plainTextHighLineTooltip")}

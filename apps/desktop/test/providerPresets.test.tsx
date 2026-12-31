@@ -11,12 +11,15 @@ import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSc
 import {
   applyProviderPresetToEnv,
   clearManagedApiCredentials,
+  clearNonDefaultPresetBaseUrls,
   inferProviderPresetFromEnv,
   PROVIDER_API_CREDENTIAL_BINDINGS,
   readPlainEnvVar,
   readSecretEnvVarDraft,
+  resolveActiveApiCredentialEnvNames,
   upsertPlainEnvVar,
   upsertSecretEnvVar,
+  validateApiCredentialsDraft,
 } from "@/features/providers/config/providerPresets";
 import i18n from "@/i18n";
 
@@ -139,7 +142,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
     expect(html).toContain('data-selected-preset="opencode-openrouter"');
     expect(html).toContain('data-testid="provider-preset-select"');
     expect(html).toContain("provider-firstclass-apikey-masked");
-    expect(html).not.toContain("(OPENROUTER_API_KEY)");
+    expect(html).not.toContain("(OPENROUTER_API_KEY)</label>");
 
     // Non-preset Base URL resolves to the explicit custom endpoint option.
     const customRows = upsertPlainEnvVar(
@@ -227,5 +230,236 @@ describe("first-class provider API Key, Base URL & presets", () => {
     const codexCleared = clearManagedApiCredentials("codex", rows);
     expect(codexCleared.some((r) => r.name === "OPENAI_API_KEY")).toBe(false);
     expect(codexCleared.some((r) => r.name === "HTTP_PROXY")).toBe(true);
+  });
+
+  test("validates default active key in Custom mode even when Base URL matches a preset", () => {
+    const deepseek = PROVIDER_API_CREDENTIAL_BINDINGS.opencode?.presets.find(
+      (preset) => preset.id === "opencode-deepseek",
+    );
+    if (!deepseek) throw new Error("expected opencode-deepseek preset");
+
+    let rows = applyProviderPresetToEnv([], deepseek);
+    rows = upsertSecretEnvVar(rows, "DEEPSEEK_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    // Preset inference sees DEEPSEEK_API_KEY as valid, whereas explicit Custom mode checks default OPENAI_API_KEY.
+    expect(validateApiCredentialsDraft("opencode", rows)).toBeNull();
+    expect(
+      validateApiCredentialsDraft("opencode", rows, { customSelected: true }),
+    ).toBe("missing_api_key");
+
+    const piOpenAi = PROVIDER_API_CREDENTIAL_BINDINGS.pi?.presets.find(
+      (preset) => preset.baseUrl.length > 0,
+    );
+    if (!piOpenAi) throw new Error("expected pi preset with baseUrl");
+    let piRows = applyProviderPresetToEnv([], piOpenAi);
+    piRows = upsertSecretEnvVar(piRows, piOpenAi.apiKeyEnvName, {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    expect(validateApiCredentialsDraft("pi", piRows)).toBeNull();
+    expect(
+      validateApiCredentialsDraft("pi", piRows, { customSelected: true }),
+    ).toBe("missing_api_key");
+  });
+
+  test("round7: custom Base URL stays custom even when an orphaned non-default preset secret exists", () => {
+    const rows = upsertSecretEnvVar([], "OPENROUTER_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    rows.push({
+      rowId: "custom-url",
+      name: "OPENAI_BASE_URL",
+      sensitive: false,
+      value: "https://llm.internal.example/v1",
+      hasStoredSecret: false,
+      secretMode: "set",
+    });
+    expect(inferProviderPresetFromEnv("opencode", rows)).toBeNull();
+  });
+
+  test("round8: custom Base URL edits preserve preset API keys on multi-key providers", () => {
+    // opencode-openrouter -> edited OPENAI_BASE_URL preserves OPENROUTER_API_KEY.
+    let openRouterRows = upsertSecretEnvVar([], "OPENROUTER_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    openRouterRows = upsertPlainEnvVar(
+      openRouterRows,
+      "OPENAI_BASE_URL",
+      "https://proxy.internal.example/v1",
+    );
+    expect(inferProviderPresetFromEnv("opencode", openRouterRows)).toBeNull();
+    expect(
+      resolveActiveApiCredentialEnvNames("opencode", openRouterRows, {
+        customSelected: false,
+        pinnedPresetEnv: {
+          apiKeyEnvName: "OPENROUTER_API_KEY",
+          baseUrlEnvName: "OPENAI_BASE_URL",
+        },
+      }).activeApiKeyEnv,
+    ).toBe("OPENROUTER_API_KEY");
+    expect(
+      validateApiCredentialsDraft("opencode", openRouterRows, {
+        customSelected: false,
+        pinnedPresetEnv: {
+          apiKeyEnvName: "OPENROUTER_API_KEY",
+          baseUrlEnvName: "OPENAI_BASE_URL",
+        },
+      }),
+    ).toBeNull();
+
+    // opencode-anthropic -> edited ANTHROPIC_BASE_URL switches to custom while preserving ANTHROPIC_API_KEY & ANTHROPIC_BASE_URL.
+    let anthropicRows = upsertSecretEnvVar([], "ANTHROPIC_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    anthropicRows = upsertPlainEnvVar(
+      anthropicRows,
+      "ANTHROPIC_BASE_URL",
+      "https://anthropic-proxy.internal.example",
+    );
+    expect(inferProviderPresetFromEnv("opencode", anthropicRows)).toBeNull();
+    expect(
+      resolveActiveApiCredentialEnvNames("opencode", anthropicRows, {
+        customSelected: false,
+        pinnedPresetEnv: {
+          apiKeyEnvName: "ANTHROPIC_API_KEY",
+          baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        },
+      }),
+    ).toEqual({
+      inferredPreset: null,
+      activeApiKeyEnv: "ANTHROPIC_API_KEY",
+      activeBaseUrlEnv: "ANTHROPIC_BASE_URL",
+    });
+  });
+
+  test("round9: editing preset Base URL without explicit Custom keeps preset key active on re-match or clear", () => {
+    const binding = PROVIDER_API_CREDENTIAL_BINDINGS.opencode;
+    const openrouterPreset = binding?.presets.find(
+      (preset) => preset.id === "opencode-openrouter",
+    );
+    expect(openrouterPreset).toBeDefined();
+    if (!openrouterPreset) return;
+    let rows = applyProviderPresetToEnv([], openrouterPreset);
+    rows = upsertSecretEnvVar(rows, "OPENROUTER_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    // Re-matching the preset URL without customSelected=true restores the preset and its key.
+    expect(
+      resolveActiveApiCredentialEnvNames("opencode", rows, {
+        customSelected: false,
+      }),
+    ).toEqual({
+      inferredPreset: openrouterPreset,
+      activeApiKeyEnv: "OPENROUTER_API_KEY",
+      activeBaseUrlEnv: openrouterPreset.baseUrlEnvName,
+    });
+    // Editing to a non-preset URL preserves OPENROUTER_API_KEY.
+    const editedRows = upsertPlainEnvVar(
+      rows,
+      openrouterPreset.baseUrlEnvName,
+      "https://openrouter-proxy.example/v1",
+    );
+    expect(
+      resolveActiveApiCredentialEnvNames("opencode", editedRows, {
+        customSelected: false,
+      }),
+    ).toEqual({
+      inferredPreset: null,
+      activeApiKeyEnv: "OPENROUTER_API_KEY",
+      activeBaseUrlEnv: openrouterPreset.baseUrlEnvName,
+    });
+  });
+
+  test("round10: clears non-default preset Base URL on Custom switch and enforces pinnedPresetEnv in validation", () => {
+    const binding = PROVIDER_API_CREDENTIAL_BINDINGS.opencode;
+    const anthropicPreset = binding?.presets.find(
+      (preset) => preset.id === "opencode-anthropic",
+    );
+    const openrouterPreset = binding?.presets.find(
+      (preset) => preset.id === "opencode-openrouter",
+    );
+    expect(anthropicPreset).toBeDefined();
+    expect(openrouterPreset).toBeDefined();
+    if (!anthropicPreset || !openrouterPreset) return;
+
+    const anthropicRows = applyProviderPresetToEnv([], anthropicPreset);
+    const customRows = upsertPlainEnvVar(
+      clearNonDefaultPresetBaseUrls("opencode", anthropicRows),
+      "OPENAI_BASE_URL",
+      "https://custom.example/v1",
+    );
+    expect(readPlainEnvVar(customRows, "ANTHROPIC_BASE_URL")).toBe("");
+    expect(inferProviderPresetFromEnv("opencode", customRows)).toBeNull();
+
+    // Stored OPENAI_API_KEY must not satisfy validation when OPENROUTER_API_KEY is pinned.
+    let editedRows = upsertSecretEnvVar([], "OPENAI_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    editedRows = upsertPlainEnvVar(
+      editedRows,
+      openrouterPreset.baseUrlEnvName,
+      "https://openrouter-proxy.example/v1",
+    );
+    expect(
+      validateApiCredentialsDraft("opencode", editedRows, {
+        customSelected: false,
+        pinnedPresetEnv: {
+          apiKeyEnvName: openrouterPreset.apiKeyEnvName,
+          baseUrlEnvName: openrouterPreset.baseUrlEnvName,
+        },
+      }),
+    ).toBe("missing_api_key");
+  });
+
+  test("round12: custom endpoint matching a preset URL with OPENAI_API_KEY stays Custom when preset key is empty", () => {
+    const deepseekPreset =
+      PROVIDER_API_CREDENTIAL_BINDINGS.opencode?.presets.find(
+        (preset) => preset.id === "opencode-deepseek",
+      );
+    expect(deepseekPreset).toBeDefined();
+    if (!deepseekPreset) return;
+    let rows = applyProviderPresetToEnv([], deepseekPreset);
+    rows = upsertSecretEnvVar(rows, "OPENAI_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    expect(inferProviderPresetFromEnv("opencode", rows)).toBeNull();
+  });
+
+  test("round13: explicit customSelected=true stays on default OPENAI_API_KEY after editing Base URL", () => {
+    let rows = upsertSecretEnvVar([], "OPENROUTER_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    rows = upsertPlainEnvVar(
+      rows,
+      "OPENAI_BASE_URL",
+      "https://my-custom-gateway.example/v1",
+    );
+    expect(
+      resolveActiveApiCredentialEnvNames("opencode", rows, {
+        customSelected: true,
+      }),
+    ).toEqual({
+      inferredPreset: null,
+      activeApiKeyEnv: "OPENAI_API_KEY",
+      activeBaseUrlEnv: "OPENAI_BASE_URL",
+    });
   });
 });

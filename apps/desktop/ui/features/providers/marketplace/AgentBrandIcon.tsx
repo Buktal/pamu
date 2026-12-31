@@ -92,7 +92,7 @@ export function AgentBrandIcon({
       <div
         data-testid="marketplace-agent-icon-image"
         className={cn(
-          "relative flex shrink-0 items-center justify-center overflow-hidden border border-border-subtle bg-surface dark:bg-foreground/90",
+          "relative flex shrink-0 items-center justify-center overflow-hidden border border-border-subtle bg-brand-icon-plate",
           boxClass,
           className,
         )}

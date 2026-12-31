@@ -127,6 +127,16 @@ impl ThreadWorkStatus {
             || self.followup_promoting
     }
 
+    /// Returns whether the thread currently has any active, starting, queued, or promoting compaction work.
+    pub(in crate::runtime) fn has_compaction_work(self) -> bool {
+        self.compaction_active
+            || self.compaction_starting
+            || self.compaction_queued
+            || self.compaction_promoting
+            || self.post_compaction_queued
+            || self.post_compaction_promoting
+    }
+
     /// Returns whether the thread has any queued compaction or post-compaction work.
     pub(in crate::runtime) fn has_queued_work(self) -> bool {
         self.compaction_queued || self.post_compaction_queued

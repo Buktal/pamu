@@ -4,15 +4,16 @@
 
 use std::{
     collections::HashSet,
-    fs::File,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use arc_swap::ArcSwap;
-use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
+use pamu_platform::fs_atomic::{
+    BoundedFileReadError, read_bounded_regular_file, rename_with_retry, write_bytes_atomic,
+};
 
 pub use pamu_agent_runtime::host_contracts::{
     AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
@@ -374,19 +375,17 @@ fn inspect_path(path: &Path) -> Result<PendingAction, SettingsError> {
     }
 }
 
-/// Reads at most `MAX_SETTINGS_BYTES`, classifying missing and oversized files explicitly.
+/// Reads at most `MAX_SETTINGS_BYTES`, classifying missing, oversized, and non-regular files explicitly.
 fn read_bounded(path: &Path) -> Result<ReadOutcome, SettingsError> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ReadOutcome::Missing),
-        Err(error) => return Err(error.into()),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_SETTINGS_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_SETTINGS_BYTES {
-        return Ok(ReadOutcome::Oversized);
+    match read_bounded_regular_file(path, MAX_SETTINGS_BYTES) {
+        Ok(bytes) => Ok(ReadOutcome::Bytes(bytes)),
+        Err(BoundedFileReadError::TooLarge) => Ok(ReadOutcome::Oversized),
+        Err(BoundedFileReadError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(ReadOutcome::Missing)
+        }
+        Err(BoundedFileReadError::NotRegularFile) => Err(SettingsError::Io),
+        Err(BoundedFileReadError::Io(error)) => Err(error.into()),
     }
-    Ok(ReadOutcome::Bytes(bytes))
 }
 
 /// Best-effort read-only peek at `language` inside `<data_directory>/settings.json`
@@ -607,26 +606,39 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
     Ok(())
 }
 
+pub(super) const MAX_SETTINGS_KEY_BYTES: usize = 256;
+pub(super) const MAX_REASONING_EFFORT_BYTES: usize = 64;
+pub(super) const MAX_COMMAND_RULE_ID_BYTES: usize = 128;
+
+/// Returns whether a trimmed settings identifier/value falls within `max_bytes` without control chars.
+pub(super) fn is_valid_trimmed_token(raw: &str, max_bytes: usize) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && trimmed.len() <= max_bytes && !trimmed.chars().any(char::is_control)
+}
+
+/// Normalizes a command rule by trimming `id` and `pattern`, returning `None` if invalid.
+pub(super) fn normalize_valid_command_rule(
+    mut rule: WorkspaceCommandRule,
+) -> Option<WorkspaceCommandRule> {
+    rule.id = rule.id.trim().to_string();
+    rule.pattern = rule.pattern.trim().to_string();
+    is_valid_workspace_command_rule(&rule).then_some(rule)
+}
+
 /// Validates bounded disabled skill lists and per-workspace reasoning effort overrides.
 fn validate_user_preset_maps(settings: &DesktopSettings) -> Result<(), SettingsError> {
     if settings.disabled_user_skills.len() > MAX_DISABLED_USER_SKILLS
-        || settings.disabled_user_skills.iter().any(|name| {
-            let trimmed = name.trim();
-            trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control)
-        })
+        || settings
+            .disabled_user_skills
+            .iter()
+            .any(|name| !is_valid_trimmed_token(name, MAX_SETTINGS_KEY_BYTES))
     {
         return Err(SettingsError::InvalidSettings);
     }
     if settings.workspace_reasoning_efforts.len() > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES
         || settings.workspace_reasoning_efforts.iter().any(|(k, v)| {
-            let kt = k.trim();
-            let vt = v.trim();
-            kt.is_empty()
-                || kt.len() > 256
-                || kt.chars().any(char::is_control)
-                || vt.is_empty()
-                || vt.len() > 64
-                || vt.chars().any(char::is_control)
+            !is_valid_trimmed_token(k, MAX_SETTINGS_KEY_BYTES)
+                || !is_valid_trimmed_token(v, MAX_REASONING_EFFORT_BYTES)
         })
     {
         return Err(SettingsError::InvalidSettings);
@@ -637,11 +649,8 @@ fn validate_user_preset_maps(settings: &DesktopSettings) -> Result<(), SettingsE
 
 /// Validates a single persisted workspace command rule's identifier and pattern bounds.
 pub(super) fn is_valid_workspace_command_rule(rule: &WorkspaceCommandRule) -> bool {
-    let id = rule.id.trim();
     let pattern = rule.pattern.trim();
-    !id.is_empty()
-        && id.len() <= 128
-        && !id.chars().any(char::is_control)
+    is_valid_trimmed_token(&rule.id, MAX_COMMAND_RULE_ID_BYTES)
         && !pattern.is_empty()
         && pattern.chars().count() <= MAX_COMMAND_RULE_PATTERN_CHARS
         && !pattern.chars().any(char::is_control)

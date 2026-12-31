@@ -22,20 +22,18 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useThreadProjection } from "@/agent/projection";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import {
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { GuardedActionButton } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import { isThreadWritable } from "@/lib/utils";
 import { appToast, useLayoutStore, useThreadActivityStore } from "@/state";
 import {
   type AgentDispatchAvailability,
   resolveAgentDispatchAvailability,
-  runPullRequestAutoFixAll,
+  runLockedPullRequestAutoFixAll,
 } from "./pullRequestAgentActions";
 import {
   resolveChecksStateMeta,
@@ -95,38 +93,28 @@ function ThreadPullRequestAutoFixButton({
   onAutoFixActivePullRequest: () => void;
 }) {
   const { t } = useTranslation();
-  const button = (
-    <Button
+  const label = autoFixingAll
+    ? t("pullRequests.autoFixAllSending")
+    : t("pullRequests.autoFixAllAction");
+
+  return (
+    <GuardedActionButton
       type="button"
-      variant="default"
+      variant="outline"
       size="xs"
       data-testid={`thread-linked-pr-autofix-${prNumber}`}
       disabled={agentAvailability.disabled || autoFixingAll}
+      disabledReason={
+        agentAvailability.disabled && agentAvailability.reasonKey
+          ? t(agentAvailability.reasonKey)
+          : null
+      }
       onClick={onAutoFixActivePullRequest}
-      className="gap-1 rounded-md"
+      className="gap-1"
     >
       <Sparkles className="size-3" />
-      <span>
-        {autoFixingAll
-          ? t("pullRequests.autoFixAllSending")
-          : t("pullRequests.autoFixAllAction")}
-      </span>
-    </Button>
-  );
-
-  if (!agentAvailability.disabled || !agentAvailability.reasonKey) {
-    return button;
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        {button}
-      </TooltipTrigger>
-      <AppTooltipContent side="top">
-        <span className="text-sm">{t(agentAvailability.reasonKey)}</span>
-      </AppTooltipContent>
-    </Tooltip>
+      <span>{label}</span>
+    </GuardedActionButton>
   );
 }
 
@@ -157,6 +145,12 @@ function ThreadPullRequestCard({
   );
   const reviewMeta = resolveReviewDecisionMeta(link.reviewDecision);
   const checksMeta = resolveChecksStateMeta(link.checksState);
+  const isRoutineOpen = link.state === "open";
+  const showReviewBadge =
+    link.reviewDecision === "changes_requested" ||
+    link.reviewDecision === "review_required";
+  const showChecksBadge =
+    link.checksState === "failing" || link.checksState === "pending";
 
   return (
     <div
@@ -168,9 +162,15 @@ function ThreadPullRequestCard({
           <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground tabular-nums">
             #{link.prNumber}
           </span>
-          <StatusBadge tone={stateMeta.tone}>
-            {t(stateMeta.labelKey)}
-          </StatusBadge>
+          {isRoutineOpen ? (
+            <span className="text-xs font-medium text-success">
+              {t(stateMeta.labelKey)}
+            </span>
+          ) : (
+            <StatusBadge tone={stateMeta.tone}>
+              {t(stateMeta.labelKey)}
+            </StatusBadge>
+          )}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {link.title}
           </span>
@@ -194,7 +194,7 @@ function ThreadPullRequestCard({
               size="xs"
               data-testid={`thread-linked-pr-inspect-${link.prNumber}`}
               onClick={onInspectActivePullRequest}
-              className="gap-1 rounded-md"
+              className="gap-1"
             >
               <ListChecks className="size-3" />
               <span>{t("pullRequests.viewStatusAndChecksAction")}</span>
@@ -206,7 +206,7 @@ function ThreadPullRequestCard({
             size="xs"
             data-testid={`thread-linked-pr-open-${link.prNumber}`}
             onClick={() => onOpenExternalUrl(link.url)}
-            className="gap-1 rounded-md"
+            className="gap-1"
           >
             <ExternalLink className="size-3" />
             <span>{t("pullRequests.openInBrowserAction")}</span>
@@ -223,20 +223,53 @@ function ThreadPullRequestCard({
           <span className="truncate">{link.baseBranch}</span>
         </span>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusBadge tone={reviewMeta.tone}>
-            {t(reviewMeta.labelKey)}
-          </StatusBadge>
-          <StatusBadge tone={checksMeta.tone} className="gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          {showReviewBadge ? (
+            <StatusBadge tone={reviewMeta.tone}>
+              {t(reviewMeta.labelKey)}
+            </StatusBadge>
+          ) : (
             <span
-              aria-hidden="true"
               className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                checksMeta.dotClassName,
+                "text-xs",
+                link.reviewDecision === "approved"
+                  ? "font-medium text-success"
+                  : "text-muted-foreground",
               )}
-            />
-            <span>{t(checksMeta.labelKey)}</span>
-          </StatusBadge>
+            >
+              {t(reviewMeta.labelKey)}
+            </span>
+          )}
+          {showChecksBadge ? (
+            <StatusBadge tone={checksMeta.tone} className="gap-1">
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  checksMeta.dotClassName,
+                )}
+              />
+              <span>{t(checksMeta.labelKey)}</span>
+            </StatusBadge>
+          ) : (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 text-xs",
+                link.checksState === "passing"
+                  ? "font-medium text-success"
+                  : "text-muted-foreground",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  checksMeta.dotClassName,
+                )}
+              />
+              <span>{t(checksMeta.labelKey)}</span>
+            </span>
+          )}
           {link.mergeability === "conflicting" && (
             <StatusBadge
               tone="warning"
@@ -318,10 +351,13 @@ export function ThreadPullRequestsPanelBody({
                   aria-label={t("pullRequests.threadLinksRefreshAria")}
                   disabled={loading}
                   onClick={onRefresh}
-                  className="rounded-lg text-muted-foreground hover:text-foreground"
+                  className="text-muted-foreground hover:text-foreground"
                 >
                   <RefreshCw
-                    className={cn("size-3.5", loading && "animate-spin")}
+                    className={cn(
+                      "size-3.5",
+                      loading && "animate-spin motion-reduce:animate-none",
+                    )}
                   />
                 </Button>
                 {onToggleCollapsed && (
@@ -337,7 +373,7 @@ export function ThreadPullRequestsPanelBody({
                         : t("pullRequests.threadLinksCollapseAria")
                     }
                     onClick={onToggleCollapsed}
-                    className="rounded-lg text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground"
                   >
                     {collapsed ? (
                       <ChevronDown className="size-3.5" />
@@ -416,7 +452,6 @@ export function ThreadPullRequestsPanel({
 }: ThreadPullRequestsPanelProps) {
   const { t } = useTranslation();
   const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
-  const [autoFixingAll, setAutoFixingAll] = useState(false);
   const collapsed = expandedThreadId !== threadId;
 
   const threadLinksByThreadId = usePullRequestStore(
@@ -424,6 +459,9 @@ export function ThreadPullRequestsPanel({
   );
   const byRoot = usePullRequestStore((state) => state.byRoot);
   const activeRootKey = usePullRequestStore((state) => state.activeRootKey);
+  const dispatchKind = usePullRequestStore(
+    (state) => state.dispatchingByThreadId[threadId] ?? null,
+  );
   const threadBusy = useThreadActivityStore((state) =>
     Boolean(
       state.runningThreadIds[threadId] ||
@@ -435,13 +473,19 @@ export function ThreadPullRequestsPanel({
     threadLinksByThreadId,
     threadId,
   );
+  const threadProjection = useThreadProjection(threadId);
+  const threadWritable = threadProjection?.snapshot?.thread
+    ? isThreadWritable(threadProjection.snapshot.thread)
+    : true;
   const activeBranchPr =
     getExecutionRootPullRequestSlice(byRoot, activeRootKey).status
       ?.pullRequest ?? null;
+  const autoFixingAll = dispatchKind === "autofix";
   const agentAvailability = resolveAgentDispatchAvailability({
     activeThreadId: threadId,
     activeThreadBusy: threadBusy,
-    dispatching: autoFixingAll,
+    threadWritable,
+    dispatching: dispatchKind !== null,
   });
 
   const handleOpenExternalUrl = (url: string) => {
@@ -466,23 +510,22 @@ export function ThreadPullRequestsPanel({
   // Loads unresolved review threads and failing check logs on demand and dispatches Auto-fix all.
   const handleAutoFixActivePullRequest = () => {
     if (!activeBranchPr) return;
-    setAutoFixingAll(true);
     const store = pullRequestStore.getState();
-    void runPullRequestAutoFixAll({
+    void runLockedPullRequestAutoFixAll({
       pr: activeBranchPr,
-      activeThreadId: threadId,
+      threadId,
+      tryBeginDispatch: store.tryBeginAgentDispatch,
+      endDispatch: store.endAgentDispatch,
       loadReviewThreads: (pr) => store.loadReviewThreads(pr),
       loadCheckLog: (pr, check) => store.loadCheckLog(pr, check),
       getCheckLogsByKey: () => pullRequestStore.getState().checkLogsByKey,
     })
-      .then(() => {
+      .then((dispatched) => {
+        if (!dispatched) return;
         appToast.success(t("pullRequests.sendToAgentSuccess"));
       })
       .catch(() => {
         appToast.error(t("pullRequests.sendToAgentFailed"));
-      })
-      .finally(() => {
-        setAutoFixingAll(false);
       });
   };
 

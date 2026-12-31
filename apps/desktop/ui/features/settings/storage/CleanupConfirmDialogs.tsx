@@ -13,7 +13,7 @@ import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { TaskWorkSummary } from "@/components/task-confirmation";
 
-// Renders a single flat borderless recessed container contrasting cleared/deleted vs retained items.
+// Renders a flat hairline-divided impact summary contrasting cleared/deleted vs retained items directly on the modal surface.
 export function CleanupImpactSummary({
   testId,
   removedLabel,
@@ -30,13 +30,13 @@ export function CleanupImpactSummary({
   return (
     <dl
       data-testid={testId}
-      className="divide-y divide-border/50 rounded-lg bg-surface-recessed px-3.5"
+      className="grid grid-cols-1 divide-y divide-border-subtle border-y border-border-subtle sm:grid-cols-[max-content_minmax(0,1fr)] sm:gap-x-3"
     >
-      <div className="grid grid-cols-1 gap-1 py-2.5 text-sm sm:grid-cols-[4.75rem_minmax(0,1fr)] sm:items-start sm:gap-3">
-        <dt className="flex items-center gap-1.5 font-medium text-foreground">
+      <div className="grid grid-cols-1 gap-1 py-2 text-sm sm:col-span-2 sm:grid-cols-subgrid sm:items-baseline sm:gap-y-1">
+        <dt className="flex items-center gap-1.5 whitespace-nowrap font-medium text-foreground">
           <Minus
             aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-foreground"
+            className="size-3.5 shrink-0 text-destructive-surface-foreground"
           />
           <span>{removedLabel}</span>
         </dt>
@@ -44,8 +44,8 @@ export function CleanupImpactSummary({
           {removedItems}
         </dd>
       </div>
-      <div className="grid grid-cols-1 gap-1 py-2.5 text-sm sm:grid-cols-[4.75rem_minmax(0,1fr)] sm:items-start sm:gap-3">
-        <dt className="flex items-center gap-1.5 font-medium text-muted-foreground">
+      <div className="grid grid-cols-1 gap-1 py-2 text-sm sm:col-span-2 sm:grid-cols-subgrid sm:items-baseline sm:gap-y-1">
+        <dt className="flex items-center gap-1.5 whitespace-nowrap font-medium text-muted-foreground">
           <Check
             aria-hidden="true"
             className="size-3.5 shrink-0 text-muted-foreground"
@@ -135,7 +135,7 @@ export function DataStorageShutdownConfirmContent({
           retainedItems={t("dataStorage.resetImpactRetained")}
         />
       )}
-      {summary && <TaskWorkSummary summary={summary} />}
+      {summary && <TaskWorkSummary summary={summary} scrollable={false} />}
       {kind === "reset" && (
         <DestructiveAckCheckbox
           id="ack-reset-local-data"

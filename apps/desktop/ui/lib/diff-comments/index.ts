@@ -3,6 +3,7 @@
  * refresh reconciliation, and `pamu-quote` serialization helpers.
  */
 export {
+  buildCheckpointDiffCommentScopeKey,
   buildDiffReviewSubmissionPayload,
   createDiffCommentId,
   type DiffCommentSide,

@@ -92,7 +92,7 @@ function ArchiveThreadRow({
     <div
       data-testid="archive-thread-row"
       data-thread-id={thread.id}
-      className="group/row flex min-w-0 items-center justify-between gap-3 py-2.5 pr-4 pl-9 transition-colors hover:bg-hover"
+      className="group/row flex min-w-0 items-center justify-between gap-3 py-2.5 pr-4 pl-9.5 transition-colors hover:bg-hover"
     >
       <Pressable
         type="button"
@@ -138,7 +138,7 @@ function ArchiveThreadRow({
             <Trash2 className="size-3.5" />
           </TooltipTrigger>
           <AppTooltipContent>
-            {t("archive.deleteSingleAria", { title: displayTitle })}
+            {t("archive.deleteSingleTooltip")}
           </AppTooltipContent>
         </Tooltip>
         <Button
@@ -147,17 +147,15 @@ function ArchiveThreadRow({
           size="default"
           variant="outline"
           disabled={rowDisabled}
+          aria-busy={rowPending}
           onClick={() => void actions.onRestoreThread(thread)}
-          className="text-muted-foreground group-hover/row:text-foreground"
         >
           {rowPending ? (
-            <AppSpinner className="size-3.5" />
+            <AppSpinner data-icon="inline-start" className="size-3.5" />
           ) : (
-            <>
-              <RotateCcw data-icon="inline-start" className="size-3.5" />
-              {t("archive.restoreAction")}
-            </>
+            <RotateCcw data-icon="inline-start" className="size-3.5" />
           )}
+          {t("archive.restoreAction")}
         </Button>
       </div>
     </div>
@@ -190,7 +188,7 @@ export function ArchiveGroupCard({
           className={cn(
             "flex min-w-0 items-center gap-2 px-4 py-2.5 transition-colors",
             expanded
-              ? "border-b border-border-subtle bg-surface"
+              ? "border-b border-border-subtle bg-surface hover:bg-surface-hover"
               : "bg-card hover:bg-hover",
           )}
         >
@@ -296,7 +294,7 @@ export function ArchiveGroupCard({
               })}
 
               {group.threads.length > limit && (
-                <div className="py-2 pr-4 pl-9">
+                <div className="py-2 pr-4 pl-9.5">
                   <Button
                     type="button"
                     data-testid="archive-show-more"
