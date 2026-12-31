@@ -191,16 +191,16 @@ pub(super) fn open_regular_file_no_follow(
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let mut file = options.open(path).map_err(|err| {
+    let file = options.open(path).map_err(|err| {
         #[cfg(unix)]
         if err.raw_os_error() == Some(libc::ELOOP) {
             return BoundedFileReadError::NotRegularFile;
         }
         BoundedFileReadError::Io(err)
     })?;
-    let mut metadata = file.metadata().map_err(BoundedFileReadError::Io)?;
+    let metadata = file.metadata().map_err(BoundedFileReadError::Io)?;
     #[cfg(windows)]
-    {
+    let (file, metadata) = {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         if metadata.file_type().is_symlink() {
@@ -227,10 +227,12 @@ pub(super) fn open_regular_file_no_follow(
             }
             drop(reopened_handle);
             drop(initial_handle);
-            file = reopened;
-            metadata = file.metadata().map_err(BoundedFileReadError::Io)?;
+            let reopened_metadata = reopened.metadata().map_err(BoundedFileReadError::Io)?;
+            (reopened, reopened_metadata)
+        } else {
+            (file, metadata)
         }
-    }
+    };
     if !metadata.is_file() {
         return Err(BoundedFileReadError::NotRegularFile);
     }
