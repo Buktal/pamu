@@ -63,10 +63,7 @@ pub(crate) struct PreparedForkPlan {
 }
 
 /// Builds the default derived child title when the caller did not specify a custom title.
-pub(super) fn derive_forked_title(
-    source_title: Option<&str>,
-    adapter_title: Option<&str>,
-) -> String {
+fn derive_forked_title(source_title: Option<&str>, adapter_title: Option<&str>) -> String {
     if let Some(title) = adapter_title
         .map(str::trim)
         .filter(|s| !s.is_empty() && Some(*s) != source_title)
@@ -125,7 +122,7 @@ fn turn_belongs_to_instance(
 }
 
 /// Validates adapter capability gates against static or live negotiated capabilities.
-pub(super) fn validate_fork_capabilities(
+fn validate_fork_capabilities(
     adapter: &dyn ProviderAdapter,
     negotiated: Option<ProviderCapabilities>,
     is_earlier_turn: bool,
@@ -191,6 +188,29 @@ struct SelectedForkTurnSlice {
     target_instance_id: String,
 }
 
+/// Locates `target_turn_id` in `all_turns` and ensures it is a terminal non-compaction turn.
+pub(super) fn find_terminal_standard_turn(
+    all_turns: &[Turn],
+    target_turn_id: Uuid,
+) -> Result<(usize, &Turn), RuntimeError> {
+    let target_idx = all_turns
+        .iter()
+        .position(|turn| turn.id == target_turn_id)
+        .ok_or(RuntimeError::Core(RuntimeCoreError::TurnNotFound))?;
+    let target_turn = &all_turns[target_idx];
+    if target_turn.kind == TurnKind::Compaction
+        || !matches!(
+            target_turn.status,
+            TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Interrupted
+        )
+    {
+        return Err(RuntimeError::SessionOps(
+            SessionOpsError::ForkActiveTurnBlocked,
+        ));
+    }
+    Ok((target_idx, target_turn))
+}
+
 /// Selects the copied turn prefix, fork boundary metadata, and target instance for a fork request.
 fn select_fork_turn_slice(
     source_thread: &Thread,
@@ -198,21 +218,7 @@ fn select_fork_turn_slice(
     up_to_turn_id: Option<Uuid>,
 ) -> Result<SelectedForkTurnSlice, RuntimeError> {
     if let Some(target_turn_id) = up_to_turn_id {
-        let target_idx = all_turns
-            .iter()
-            .position(|turn| turn.id == target_turn_id)
-            .ok_or(RuntimeError::Core(RuntimeCoreError::TurnNotFound))?;
-        let target_turn = &all_turns[target_idx];
-        if target_turn.kind == TurnKind::Compaction
-            || !matches!(
-                target_turn.status,
-                TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Interrupted
-            )
-        {
-            return Err(RuntimeError::SessionOps(
-                SessionOpsError::ForkActiveTurnBlocked,
-            ));
-        }
+        let (target_idx, target_turn) = find_terminal_standard_turn(all_turns, target_turn_id)?;
         let target_instance_id = target_turn
             .instance_id
             .clone()
@@ -233,6 +239,85 @@ fn select_fork_turn_slice(
     }
 }
 
+/// Constructs a child `Thread` record derived from `source_thread` for fork or rewind persistence.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares child-thread construction directly between fork and rewind without a wrapper struct"
+)]
+pub(super) fn build_child_thread(
+    source_thread: &Thread,
+    target_instance: &ResolvedProviderInstance,
+    requested_title: Option<String>,
+    worktree_dest: Option<&ForkWorktreeDestination>,
+    native_session_id: Option<String>,
+    forked_from_turn_id: Option<Uuid>,
+    forked_from_turn_ordinal: Option<u32>,
+    native_title: Option<&str>,
+    now_ms: i64,
+) -> Thread {
+    let (child_workspace, child_worktree_path, child_worktree_branch) = match worktree_dest {
+        Some(dest) => (
+            dest.execution_path.clone(),
+            Some(dest.worktree_toplevel.clone()),
+            dest.branch.clone(),
+        ),
+        None => (
+            source_thread.workspace.clone(),
+            source_thread.worktree_path.clone(),
+            source_thread.worktree_branch.clone(),
+        ),
+    };
+    let (child_title, is_title_locked) = match requested_title {
+        Some(explicit) => (Some(explicit), true),
+        None => (
+            Some(derive_forked_title(
+                source_thread.title.as_deref(),
+                native_title,
+            )),
+            false,
+        ),
+    };
+    let mut sanitized_provider: ProviderLaunchSpec = target_instance.sanitized_spec.clone();
+    sanitized_provider.instance_id = Some(target_instance.instance_id.clone());
+    let same_instance = target_instance.instance_id == source_thread.instance_id;
+    Thread {
+        id: Uuid::new_v4(),
+        workspace_id: source_thread.workspace_id,
+        workspace: child_workspace,
+        worktree_path: child_worktree_path,
+        worktree_branch: child_worktree_branch,
+        execution_root_available: true,
+        provider: sanitized_provider,
+        instance_id: target_instance.instance_id.clone(),
+        instance_display_name: Some(target_instance.display_name.clone()),
+        instance_accent_color: target_instance.accent_color,
+        instance_deleted: false,
+        title: child_title,
+        is_title_locked,
+        native_session_id,
+        forked_from_thread_id: Some(source_thread.id),
+        forked_from_turn_id,
+        forked_from_turn_ordinal,
+        side_chat_parent_thread_id: None,
+        import_source_provider_id: None,
+        is_import_history_truncated: false,
+        imported_at: None,
+        context_usage: None,
+        is_context_usage_pending: false,
+        permission_mode: source_thread.permission_mode,
+        model_id: same_instance
+            .then(|| source_thread.model_id.clone())
+            .flatten(),
+        reasoning_effort: same_instance
+            .then(|| source_thread.reasoning_effort.clone())
+            .flatten(),
+        pinned_at: None,
+        archived_at: None,
+        created_at: now_ms,
+        updated_at: now_ms,
+    }
+}
+
 /// Constructs the child `Thread` record and trailing `TurnItem::ForkNotice` for a completed native fork.
 fn build_forked_child_records(
     plan: &PreparedForkPlan,
@@ -241,67 +326,17 @@ fn build_forked_child_records(
     native_title: Option<&str>,
     now_ms: i64,
 ) -> (Thread, TurnItem) {
-    let (child_workspace, child_worktree_path, child_worktree_branch) = match worktree_dest {
-        Some(dest) => (
-            dest.execution_path.clone(),
-            Some(dest.worktree_toplevel.clone()),
-            dest.branch.clone(),
-        ),
-        None => (
-            plan.source_thread.workspace.clone(),
-            plan.source_thread.worktree_path.clone(),
-            plan.source_thread.worktree_branch.clone(),
-        ),
-    };
-    let (child_title, is_title_locked) = match plan.requested_title.clone() {
-        Some(explicit) => (Some(explicit), true),
-        None => (
-            Some(derive_forked_title(
-                plan.source_thread.title.as_deref(),
-                native_title,
-            )),
-            false,
-        ),
-    };
-    let mut sanitized_provider: ProviderLaunchSpec = plan.target_instance.sanitized_spec.clone();
-    sanitized_provider.instance_id = Some(plan.target_instance.instance_id.clone());
-    let same_instance = plan.target_instance.instance_id == plan.source_thread.instance_id;
-    let child_thread = Thread {
-        id: Uuid::new_v4(),
-        workspace_id: plan.source_thread.workspace_id,
-        workspace: child_workspace,
-        worktree_path: child_worktree_path,
-        worktree_branch: child_worktree_branch,
-        execution_root_available: true,
-        provider: sanitized_provider,
-        instance_id: plan.target_instance.instance_id.clone(),
-        instance_display_name: Some(plan.target_instance.display_name.clone()),
-        instance_accent_color: plan.target_instance.accent_color,
-        instance_deleted: false,
-        title: child_title,
-        is_title_locked,
-        native_session_id: Some(new_native_session),
-        forked_from_thread_id: Some(plan.source_thread.id),
-        forked_from_turn_id: plan.source_turn_id,
-        forked_from_turn_ordinal: plan.source_turn_ordinal,
-        side_chat_parent_thread_id: None,
-        import_source_provider_id: None,
-        is_import_history_truncated: false,
-        imported_at: None,
-        context_usage: None,
-        is_context_usage_pending: false,
-        permission_mode: plan.source_thread.permission_mode,
-        model_id: same_instance
-            .then(|| plan.source_thread.model_id.clone())
-            .flatten(),
-        reasoning_effort: same_instance
-            .then(|| plan.source_thread.reasoning_effort.clone())
-            .flatten(),
-        pinned_at: None,
-        archived_at: None,
-        created_at: now_ms,
-        updated_at: now_ms,
-    };
+    let child_thread = build_child_thread(
+        &plan.source_thread,
+        &plan.target_instance,
+        plan.requested_title.clone(),
+        worktree_dest,
+        Some(new_native_session),
+        plan.source_turn_id,
+        plan.source_turn_ordinal,
+        native_title,
+        now_ms,
+    );
     let fork_notice = TurnItem::ForkNotice {
         id: format!("fork-notice-{}", Uuid::new_v4()),
         source_thread_id: plan.source_thread.id,
@@ -313,26 +348,38 @@ fn build_forked_child_records(
     (child_thread, fork_notice)
 }
 
-/// Checks thread mutability, blocks compaction or whole-thread active-turn forks, and returns
-/// negotiated capabilities plus whether a later standard turn is currently live.
-async fn check_fork_turn_state(
+/// Trims and validates an optional requested child thread title, treating blank strings as `None`.
+pub(super) fn normalize_optional_title(
+    title: Option<&str>,
+) -> Result<Option<String>, RuntimeError> {
+    title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_and_validate_title)
+        .transpose()
+}
+
+/// Checks thread mutability, blocks compaction or live standard turns when `block_live_standard_turns`
+/// is set, and returns negotiated capabilities plus whether a standard turn is currently live.
+pub(super) async fn check_fork_turn_state(
     runtime: &AgentRuntime,
-    request: &ForkThreadRequest,
-) -> Result<(Option<pamu_provider_api::ProviderCapabilities>, bool), RuntimeError> {
+    source_thread_id: Uuid,
+    block_live_standard_turns: bool,
+) -> Result<(Option<ProviderCapabilities>, bool), RuntimeError> {
     let state = runtime.inner.state.lock().await;
-    state.ensure_thread_mutable(request.source_thread_id)?;
-    let work_status = state.thread_work_status(request.source_thread_id);
+    state.ensure_thread_mutable(source_thread_id)?;
+    let work_status = state.thread_work_status(source_thread_id);
     let has_compaction_work = work_status.compaction_active
         || work_status.compaction_starting
         || work_status.compaction_queued
         || work_status.compaction_promoting
         || work_status.post_compaction_queued;
     let live_work = work_status.has_any_blocking_work();
-    // Whole-thread forks require idle state; historical turn forks may run alongside a
-    // later standard turn as long as no compaction or pending interaction is active.
+    // Whole-thread forks require idle state; historical turn forks and turn-1 rewinds may run
+    // alongside a later standard turn as long as no compaction or pending interaction is active.
     if has_compaction_work
         || work_status.pending_interaction
-        || (request.up_to_turn_id.is_none() && live_work)
+        || (block_live_standard_turns && live_work)
     {
         return Err(RuntimeError::SessionOps(
             SessionOpsError::ForkActiveTurnBlocked,
@@ -341,13 +388,53 @@ async fn check_fork_turn_state(
     Ok((
         state
             .connections
-            .get(&request.source_thread_id)
+            .get(&source_thread_id)
             .and_then(|conn| conn.negotiated_capabilities),
         live_work,
     ))
 }
 
 impl AgentRuntime {
+    /// Resolves the target provider instance and adapter for a fork or rewind, rejecting new
+    /// worktrees on remote-bound workspaces.
+    pub(super) fn resolve_fork_target_instance(
+        &self,
+        source_thread: &Thread,
+        target_instance_id: &str,
+        target: ForkThreadTarget,
+    ) -> Result<(ResolvedProviderInstance, Arc<dyn ProviderAdapter>), RuntimeError> {
+        let target_instance = self
+            .inner
+            .instance_resolver
+            .resolve_for_fork(target_instance_id, source_thread)?;
+        let target_adapter = self.provider(&target_instance.runtime_launch.spec.provider)?;
+        if target == ForkThreadTarget::NewWorktree
+            && target_adapter.workspace_binding(&target_instance.runtime_launch.spec)
+                == WorkspaceBinding::Remote
+        {
+            return Err(RuntimeError::Core(RuntimeCoreError::InvalidExecutionRoot));
+        }
+        Ok((target_instance, target_adapter))
+    }
+
+    /// Validates fork capabilities using live negotiated capabilities (for same-instance targets)
+    /// or cached probe capabilities before falling back to static adapter descriptors.
+    pub(super) fn validate_effective_fork_capabilities(
+        &self,
+        source_instance_id: &str,
+        target_instance_id: &str,
+        target_instance: &ResolvedProviderInstance,
+        target_adapter: &dyn ProviderAdapter,
+        negotiated_caps: Option<ProviderCapabilities>,
+        is_earlier_turn: bool,
+    ) -> Result<(), RuntimeError> {
+        let effective_negotiated = (target_instance_id == source_instance_id)
+            .then_some(negotiated_caps)
+            .flatten()
+            .or_else(|| self.cached_probe_capabilities(&target_instance.runtime_launch));
+        validate_fork_capabilities(target_adapter, effective_negotiated, is_earlier_turn)
+    }
+
     /// Performs full pre-flight validation for `request` without mutating SQLite or disk state.
     /// Rejects active turns/compactions/interactions, missing bindings, deleted historical instances,
     /// unsupported capabilities, and invalid targets before any managed worktree is created.
@@ -355,15 +442,14 @@ impl AgentRuntime {
         &self,
         request: &ForkThreadRequest,
     ) -> Result<PreparedForkPlan, RuntimeError> {
-        let requested_title = request
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(normalize_and_validate_title)
-            .transpose()?;
+        let requested_title = normalize_optional_title(request.title.as_deref())?;
 
-        let (negotiated_caps, has_live_turn_work) = check_fork_turn_state(self, request).await?;
+        let (negotiated_caps, has_live_turn_work) = check_fork_turn_state(
+            self,
+            request.source_thread_id,
+            request.up_to_turn_id.is_none(),
+        )
+        .await?;
         let source_thread_id = request.source_thread_id;
         self.flush_committing_turns(source_thread_id).await?;
         let full = self
@@ -380,17 +466,8 @@ impl AgentRuntime {
             target_instance_id,
         } = select_fork_turn_slice(&source_thread, &all_turns, request.up_to_turn_id)?;
         let source_native_session_id = resolve_source_binding(&source_thread, &target_instance_id)?;
-        let target_instance = self
-            .inner
-            .instance_resolver
-            .resolve_for_fork(&target_instance_id, &source_thread)?;
-        let target_adapter = self.provider(&target_instance.runtime_launch.spec.provider)?;
-        if request.target == ForkThreadTarget::NewWorktree
-            && target_adapter.workspace_binding(&target_instance.runtime_launch.spec)
-                == WorkspaceBinding::Remote
-        {
-            return Err(RuntimeError::Core(RuntimeCoreError::InvalidExecutionRoot));
-        }
+        let (target_instance, target_adapter) =
+            self.resolve_fork_target_instance(&source_thread, &target_instance_id, request.target)?;
 
         let segment_start = all_turns
             .iter()
@@ -421,13 +498,12 @@ impl AgentRuntime {
         let is_earlier_turn = request.up_to_turn_id.is_some()
             && (has_live_turn_work || binding_copied_turns < binding_total_turns);
         let up_to_turn_ordinal = is_earlier_turn.then_some(binding_copied_turns.max(1) as u32);
-        let effective_negotiated = (target_instance_id == source_thread.instance_id)
-            .then_some(negotiated_caps)
-            .flatten()
-            .or_else(|| self.cached_probe_capabilities(&target_instance.runtime_launch));
-        validate_fork_capabilities(
+        self.validate_effective_fork_capabilities(
+            &source_thread.instance_id,
+            &target_instance_id,
+            &target_instance,
             target_adapter.as_ref(),
-            effective_negotiated,
+            negotiated_caps,
             is_earlier_turn,
         )?;
 
