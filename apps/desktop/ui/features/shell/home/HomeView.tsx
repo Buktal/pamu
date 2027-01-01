@@ -15,10 +15,8 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { ComposerTray } from "@/features/threads/composer";
 import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
-import {
-  openWorkspaceWithPicker,
-  relocateWorkspaceWithPicker,
-} from "@/features/workspace/workspaceCommands";
+import { openAddRepositoryDialog } from "@/features/workspace/add-repository";
+import { relocateWorkspaceWithPicker } from "@/features/workspace/workspaceCommands";
 import { WorktreeCreationStage } from "@/features/workspace/worktree-creation";
 import { useSelectionQuoteStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
@@ -133,7 +131,7 @@ export function HomeView() {
               selectWorkspace(id);
               setNoticeVisible(false);
             }}
-            onOpenWorkspacePicker={() => void openWorkspaceWithPicker()}
+            onOpenWorkspacePicker={() => openAddRepositoryDialog()}
             onRelocateWorkspace={(id) => void relocateWorkspaceWithPicker(id)}
             onOpenProviderSettings={openProviderSettings}
           />

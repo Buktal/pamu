@@ -13,6 +13,7 @@ import { Button, Pressable } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import { AgentBrandIcon } from "./marketplace/AgentBrandIcon";
+import { OnboardingRepositoryCard } from "./OnboardingRepositoryCard";
 import {
   AntigravityLoginButtons,
   AntigravityLoginStatus,
@@ -265,6 +266,10 @@ export function OnboardingView() {
               </Button>
             </div>
           </div>
+        )}
+
+        {anyCanEnterWorkbench && (
+          <OnboardingRepositoryCard disabled={!hostActionsAvailable} />
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

@@ -27,11 +27,9 @@ import {
   ComposerTray,
   type ProviderInstanceSwitchControl,
 } from "@/features/threads/composer";
+import { openAddRepositoryDialog } from "@/features/workspace/add-repository";
 import { useWorkspacesQuery } from "@/features/workspace/useWorkspaces";
-import {
-  openWorkspaceWithPicker,
-  relocateWorkspaceWithPicker,
-} from "@/features/workspace/workspaceCommands";
+import { relocateWorkspaceWithPicker } from "@/features/workspace/workspaceCommands";
 import {
   hasRichDraftTokens,
   persistStickyWorkspaceAndProviderPresets,
@@ -174,7 +172,7 @@ function ScheduleSharedComposerSlot(
             }),
           );
         }}
-        onOpenWorkspacePicker={() => void openWorkspaceWithPicker()}
+        onOpenWorkspacePicker={() => openAddRepositoryDialog()}
         onRelocateWorkspace={(id) => void relocateWorkspaceWithPicker(id)}
         onOpenProviderSettings={slotProps.onOpenProviderSettings}
       />

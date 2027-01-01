@@ -178,7 +178,9 @@ function workspaceSections(
           status: t(
             item.kind === "create_pull_request"
               ? "exit.gitDeliveryKindCreatePr"
-              : "exit.gitDeliveryKindPush",
+              : item.kind === "clone"
+                ? "exit.gitDeliveryKindClone"
+                : "exit.gitDeliveryKindPush",
           ),
           tone: "warning",
           highlightStatus: item.kind === "create_pull_request",

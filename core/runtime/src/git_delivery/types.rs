@@ -15,6 +15,12 @@ pub const GIT_PUSH_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 /// Hard timeout (2 minutes) for user-initiated `git fetch` and `git pull` network sync operations.
 pub const GIT_REMOTE_SYNC_TIMEOUT_MS: u64 = 120_000;
 
+/// Hard timeout (10 minutes) for user-initiated `git clone --progress` operations.
+pub const GIT_CLONE_TIMEOUT_MS: u64 = 600_000;
+
+/// Maximum per-stream output bytes (2 MiB) retained from a `git clone` subprocess before truncation.
+pub const GIT_CLONE_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+
 /// Maximum number of pending commit summaries returned by `git_preview_push`.
 pub const GIT_PUSH_PREVIEW_MAX_COMMITS: usize = 50;
 
@@ -84,6 +90,7 @@ pub enum GitDeliveryKind {
     Push,
     Fetch,
     Pull,
+    Clone,
     CreatePullRequest,
 }
 
@@ -242,4 +249,65 @@ pub(crate) struct LocalPrGitContext {
     pub ahead_count: u32,
     pub behind_count: u32,
     pub commits_since_base: Vec<GitPushCommitSummary>,
+}
+
+/// Request payload for user-initiated cancellable `git clone --progress`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCloneRepositoryRequest {
+    pub remote_url: String,
+    pub parent_directory: String,
+    #[serde(default)]
+    pub folder_name: Option<String>,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+}
+
+/// Outcome status returned by `git_clone_repository`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitCloneStatus {
+    Ok,
+    Cancelled,
+    Timeout,
+    Failed,
+}
+
+/// Stable structured failure classification for `git_clone_repository`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitCloneFailureKind {
+    InvalidUrl,
+    InvalidTarget,
+    TargetNotEmpty,
+    AuthFailed,
+    PermissionDenied,
+    HostKeyUnverified,
+    RemoteUnreachable,
+    GitUnavailable,
+    Cancelled,
+    Timeout,
+    Unknown,
+}
+
+/// Incremental credential-redacted progress line streamed during `git clone --progress`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCloneProgressEvent {
+    pub operation_id: String,
+    pub line: String,
+}
+
+/// Structured outcome returned by `git_clone_repository`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCloneRepositoryResult {
+    pub ok: bool,
+    pub status: GitCloneStatus,
+    pub operation_id: String,
+    pub failure_kind: Option<GitCloneFailureKind>,
+    pub target_path: Option<String>,
+    pub message: Option<String>,
+    pub output_excerpt: Option<String>,
+    pub output_truncated: bool,
 }

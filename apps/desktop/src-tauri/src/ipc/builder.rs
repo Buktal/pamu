@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 205 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 208 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 205 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 208 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -134,6 +134,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::git::agent_git_push_branch,
             commands::git::agent_git_cancel_push,
             commands::git::agent_git_cancel_remote_sync,
+            commands::git::agent_git_clone_repository,
+            commands::git::agent_git_cancel_clone,
             // Pull requests
             commands::pull_requests::agent_pr_get_branch_status,
             commands::pull_requests::agent_pr_prepare_create,
@@ -183,6 +185,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::workspaces::agent_set_workspace_auto_run_worktree_setup,
             commands::runtime::workspaces::agent_preview_workspace_remove,
             commands::runtime::workspaces::agent_remove_workspace,
+            commands::runtime::workspaces::agent_list_github_repositories,
             // Runtime: threads
             commands::runtime::threads::agent_threads,
             commands::runtime::threads::agent_list_side_chats,

@@ -25,9 +25,9 @@ import {
   submitComposerTurn,
   type TurnSubmitGuard,
 } from "@/features/threads/submission";
+import { openAddRepositoryDialog } from "@/features/workspace/add-repository";
 import {
   createWorkspaceThread,
-  openWorkspaceWithPicker,
   refreshWorkspaces,
 } from "@/features/workspace/workspaceCommands";
 import {
@@ -348,7 +348,7 @@ async function executeHomeSubmission(
   if (!activeWorkspace) {
     setNoticeVisible(true);
     if (hostActionsAvailable) {
-      await openWorkspaceWithPicker();
+      openAddRepositoryDialog();
     }
     return;
   }

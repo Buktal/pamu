@@ -19,6 +19,7 @@ export {
   archiveWorkspaceThread,
   deleteWorkspaceThread,
   openWorkspaceWithPicker,
+  registerWorkspaceWithTrust,
   removeWorkspaceFromList,
   THREADS_QUERY_KEY,
 } from "./workspaceCommands";

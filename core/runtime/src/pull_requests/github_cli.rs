@@ -19,7 +19,17 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::{PullRequestError, RuntimeError};
 
 pub use super::github_pr_parse::{parse_gh_pr_list_json, parse_gh_pr_view_json};
-use super::types::{GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS};
+use super::types::{
+    GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, GitHubRepositoryItem, GitHubRepositoryListResult,
+    GitHubRepositoryListStatus, GitHubRepositoryVisibility,
+};
+
+/// JSON fields requested from `gh repo list --json` for repository browsing.
+const GH_REPO_LIST_FIELDS: &str = "nameWithOwner,name,owner,description,url,sshUrl,isPrivate,visibility,defaultBranchRef,updatedAt";
+
+/// Default and upper-bound repository page size returned by `gh repo list`.
+const DEFAULT_GH_REPO_LIST_LIMIT: u32 = 50;
+const MAX_GH_REPO_LIST_LIMIT: u32 = 100;
 
 /// Maximum bytes buffered per stdout/stderr stream for a single `gh` CLI invocation (4 MiB).
 const GH_MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
@@ -206,6 +216,117 @@ impl GhCliRunner {
                 )))
             }
         }
+    }
+
+    /// Checks `gh auth status` and lists repositories for the active authenticated GitHub account.
+    pub async fn list_repositories(
+        &self,
+        query: Option<&str>,
+        limit: Option<u32>,
+    ) -> Result<GitHubRepositoryListResult, RuntimeError> {
+        let default_clone_directory = default_user_clone_directory();
+        if self.resolve_binary().is_none() {
+            return Ok(GitHubRepositoryListResult {
+                status: GitHubRepositoryListStatus::GhNotInstalled,
+                account_login: None,
+                default_clone_directory,
+                repositories: Vec::new(),
+                error_message: None,
+            });
+        }
+
+        let auth_status = self.probe_auth_status().await?;
+        let active_account = auth_status
+            .active_account_for_host("github.com")
+            .or_else(|| {
+                auth_status
+                    .accounts
+                    .iter()
+                    .find(|acc| acc.authenticated && acc.active)
+            })
+            .or_else(|| auth_status.accounts.iter().find(|acc| acc.authenticated));
+        let Some(account) = active_account else {
+            return Ok(GitHubRepositoryListResult {
+                status: GitHubRepositoryListStatus::GhUnauthenticated,
+                account_login: None,
+                default_clone_directory,
+                repositories: Vec::new(),
+                error_message: None,
+            });
+        };
+
+        let clamped_limit = limit
+            .unwrap_or(DEFAULT_GH_REPO_LIST_LIMIT)
+            .clamp(1, MAX_GH_REPO_LIST_LIMIT)
+            .to_string();
+        let output = self
+            .run(
+                None,
+                &[
+                    "repo",
+                    "list",
+                    "--limit",
+                    &clamped_limit,
+                    "--json",
+                    GH_REPO_LIST_FIELDS,
+                ],
+            )
+            .await?;
+        if !output.succeeded() {
+            let err = classify_gh_cli_failure(&output.stderr);
+            let status = if matches!(err, PullRequestError::GhUnauthenticated) {
+                GitHubRepositoryListStatus::GhUnauthenticated
+            } else {
+                GitHubRepositoryListStatus::Failed
+            };
+            return Ok(GitHubRepositoryListResult {
+                status,
+                account_login: Some(account.login.clone()),
+                default_clone_directory,
+                repositories: Vec::new(),
+                error_message: Some(redact_url(
+                    output.stderr.trim(),
+                    UrlRedactionPolicy::GitRemote,
+                )),
+            });
+        }
+
+        let mut repositories = parse_gh_repo_list_json(&output.stdout)?;
+        if let Some(needle) = query.map(str::trim).filter(|q| !q.is_empty()) {
+            let lower = needle.to_ascii_lowercase();
+            repositories.retain(|repo| {
+                repo.full_name.to_ascii_lowercase().contains(&lower)
+                    || repo.name.to_ascii_lowercase().contains(&lower)
+                    || repo.owner.to_ascii_lowercase().contains(&lower)
+                    || repo
+                        .description
+                        .as_deref()
+                        .is_some_and(|desc| desc.to_ascii_lowercase().contains(&lower))
+            });
+        }
+
+        Ok(GitHubRepositoryListResult {
+            status: GitHubRepositoryListStatus::Ready,
+            account_login: Some(account.login.clone()),
+            default_clone_directory,
+            repositories,
+            error_message: None,
+        })
+    }
+
+    /// Queries `gh auth status --json hosts`, falling back to plain-text parsing for older `gh`.
+    async fn probe_auth_status(&self) -> Result<GhAuthStatus, RuntimeError> {
+        let json_out = self
+            .run(None, &["auth", "status", "--json", "hosts"])
+            .await?;
+        if json_out.succeeded()
+            && let Some(parsed) = parse_gh_auth_status_json(&json_out.stdout)
+        {
+            return Ok(parsed);
+        }
+        let text_out = self.run(None, &["auth", "status"]).await?;
+        let combined = format!("{}\n{}", text_out.stdout, text_out.stderr);
+        Ok(parse_gh_auth_status_text(&combined))
     }
 }
 
@@ -482,4 +603,113 @@ pub fn classify_gh_cli_failure(stderr: &str) -> PullRequestError {
     } else {
         redacted
     })
+}
+
+/// Raw JSON schema emitted by `gh repo list --json`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhRepoListItemJson {
+    name_with_owner: String,
+    name: String,
+    #[serde(default)]
+    owner: Option<GhRepoOwnerJson>,
+    #[serde(default)]
+    description: Option<String>,
+    url: String,
+    #[serde(default)]
+    ssh_url: Option<String>,
+    #[serde(default)]
+    is_private: bool,
+    #[serde(default)]
+    visibility: Option<String>,
+    #[serde(default)]
+    default_branch_ref: Option<GhRepoBranchRefJson>,
+    #[serde(default)]
+    updated_at: Option<String>,
+}
+
+/// Nested owner object inside `gh repo list --json`.
+#[derive(Deserialize)]
+struct GhRepoOwnerJson {
+    login: String,
+}
+
+/// Nested default branch ref inside `gh repo list --json`.
+#[derive(Deserialize)]
+struct GhRepoBranchRefJson {
+    name: String,
+}
+
+/// Parses `gh repo list --json` stdout into typed `GitHubRepositoryItem` entries.
+pub fn parse_gh_repo_list_json(stdout: &str) -> Result<Vec<GitHubRepositoryItem>, RuntimeError> {
+    let parsed: Vec<GhRepoListItemJson> = serde_json::from_str(stdout.trim()).map_err(|error| {
+        RuntimeError::PullRequest(PullRequestError::CommandFailed(format!(
+            "failed to parse gh repo list output: {error}"
+        )))
+    })?;
+    let mut items = Vec::with_capacity(parsed.len());
+    for entry in parsed {
+        let full_name = entry.name_with_owner.trim().to_string();
+        let name = entry.name.trim().to_string();
+        if full_name.is_empty() || name.is_empty() {
+            continue;
+        }
+        let owner = entry
+            .owner
+            .map(|o| o.login.trim().to_string())
+            .filter(|login| !login.is_empty())
+            .or_else(|| {
+                full_name
+                    .split_once('/')
+                    .map(|(lhs, _)| lhs.trim().to_string())
+            })
+            .unwrap_or_default();
+        let visibility = match entry
+            .visibility
+            .as_deref()
+            .map(|v| v.trim().to_ascii_uppercase())
+            .as_deref()
+        {
+            Some("PRIVATE") => GitHubRepositoryVisibility::Private,
+            Some("INTERNAL") => GitHubRepositoryVisibility::Internal,
+            Some("PUBLIC") => GitHubRepositoryVisibility::Public,
+            _ if entry.is_private => GitHubRepositoryVisibility::Private,
+            _ => GitHubRepositoryVisibility::Public,
+        };
+        let is_private =
+            entry.is_private || !matches!(visibility, GitHubRepositoryVisibility::Public);
+        items.push(GitHubRepositoryItem {
+            full_name,
+            name,
+            owner,
+            description: entry
+                .description
+                .map(|d| d.trim().to_string())
+                .filter(|d| !d.is_empty()),
+            url: entry.url.trim().to_string(),
+            ssh_url: entry
+                .ssh_url
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+            visibility,
+            is_private,
+            default_branch: entry
+                .default_branch_ref
+                .map(|b| b.name.trim().to_string())
+                .filter(|b| !b.is_empty()),
+            updated_at: entry
+                .updated_at
+                .map(|u| u.trim().to_string())
+                .filter(|u| !u.is_empty()),
+        });
+    }
+    Ok(items)
+}
+
+/// Returns a sensible default parent directory (`~/Projects` if it exists, otherwise `~`).
+pub fn default_user_clone_directory() -> Option<String> {
+    let home = pamu_platform::paths::user_home_dir()?;
+    let projects = home.join("Projects");
+    let chosen = if projects.is_dir() { projects } else { home };
+    Some(chosen.to_string_lossy().into_owned())
 }

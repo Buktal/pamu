@@ -10,6 +10,7 @@ import { useSessionImportDialogStore } from "@/features/providers/session-import
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import { useCheckpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import { useRewindDialogStore } from "@/features/threads/rewind/rewindDialogStore";
+import { useAddRepositoryStore } from "@/features/workspace/add-repository/addRepositoryStore";
 import { useGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { usePullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
 import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
@@ -44,6 +45,13 @@ const WorkspaceTrustDialog = lazy(() =>
   import("@/features/workspace/WorkspaceTrustDialog").then((m) => ({
     default: m.WorkspaceTrustDialog,
   })),
+);
+const AddRepositoryDialog = lazy(() =>
+  import("@/features/workspace/add-repository/AddRepositoryDialog").then(
+    (m) => ({
+      default: m.AddRepositoryDialog,
+    }),
+  ),
 );
 const WorktreeSetupConfirmDialog = lazy(() =>
   import(
@@ -115,6 +123,7 @@ export function ShellDialogsHost({
   const trustDialogOpen = useWorkspaceTrustStore(
     (state) => state.pending !== null,
   );
+  const addRepositoryOpen = useAddRepositoryStore((state) => state.open);
   const worktreeSetupConfirmOpen = useWorktreeSetupConfirmStore(
     (state) => state.pending !== null,
   );
@@ -155,6 +164,7 @@ export function ShellDialogsHost({
       {diagnosticBundleOpen && <DiagnosticBundleDialog />}
       {exitPromptOpen && <ExitConfirmDialog />}
       {trustDialogOpen && <WorkspaceTrustDialog />}
+      {addRepositoryOpen && <AddRepositoryDialog />}
       {worktreeSetupConfirmOpen && <WorktreeSetupConfirmDialog />}
       {commandPaletteOpen && <CommandPaletteDialog />}
       {(gitWorkflowDialogOpen || pullRequestDialogOpen) && (

@@ -4,6 +4,7 @@
  */
 import {
   GIT_CHANGED_EVENT,
+  type GitCloneProgressEvent,
   commands as ipcCommands,
   type TerminalSnapshot,
   type TerminalStreamEvent,
@@ -73,6 +74,14 @@ export const previewWorkspaceRemove = bindCommand(
 
 export const removeWorkspace = bindCommand("removeWorkspace", (workspaceId) =>
   unwrapVoidCommand(() => ipcCommands.agentRemoveWorkspace(workspaceId)),
+);
+
+export const listGitHubRepositories = bindCommand(
+  "listGitHubRepositories",
+  (request) =>
+    unwrapCommand(() =>
+      ipcCommands.agentListGithubRepositories(request ?? null),
+    ),
 );
 
 export const searchWorkspaceFiles = bindCommand(
@@ -395,6 +404,23 @@ export const pushGitBranch = bindCommand("pushGitBranch", (request) =>
 
 export const cancelGitPush = bindCommand("cancelGitPush", (operationId) =>
   unwrapCommand(() => ipcCommands.agentGitCancelPush(operationId)),
+);
+
+export const cloneGitRepository = bindCommand(
+  "cloneGitRepository",
+  (request, options) => {
+    const channel = createChannel<GitCloneProgressEvent>();
+    channel.onmessage = (event) => {
+      options?.onProgress?.(event);
+    };
+    return unwrapCommand(() =>
+      ipcCommands.agentGitCloneRepository(request, channel),
+    );
+  },
+);
+
+export const cancelGitClone = bindCommand("cancelGitClone", (operationId) =>
+  unwrapCommand(() => ipcCommands.agentGitCancelClone(operationId)),
 );
 
 // Pull requests

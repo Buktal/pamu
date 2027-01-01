@@ -36,12 +36,17 @@ import type {
   GitBranchListResult,
   GitBranchMutationResult,
   GitChangedEvent,
+  GitCloneProgressEvent,
+  GitCloneRepositoryRequest,
+  GitCloneRepositoryResult,
   GitCommitDiffResult,
   GitCommitFilesResult,
   GitCommitRequest,
   GitCommitResult,
   GitDiffResult,
   GitDiffScope,
+  GitHubRepositoryListRequest,
+  GitHubRepositoryListResult,
   GitLogPage,
   GitPushBranchRequest,
   GitPushBranchResult,
@@ -193,6 +198,9 @@ export interface AgentTransport {
   }): Promise<Workspace>;
   previewWorkspaceRemove(workspaceId: string): Promise<WorkspaceRemovePreview>;
   removeWorkspace(workspaceId: string): Promise<void>;
+  listGitHubRepositories(
+    request?: GitHubRepositoryListRequest | null,
+  ): Promise<GitHubRepositoryListResult>;
   searchWorkspaceFiles(params: {
     workspaceId: string;
     query: string;
@@ -455,6 +463,13 @@ export interface AgentTransport {
   previewGitPush(request: GitPushPreviewRequest): Promise<GitPushPreview>;
   pushGitBranch(request: GitPushBranchRequest): Promise<GitPushBranchResult>;
   cancelGitPush(operationId: string): Promise<boolean>;
+  cloneGitRepository(
+    request: GitCloneRepositoryRequest,
+    options?: {
+      onProgress?: (event: GitCloneProgressEvent) => void;
+    },
+  ): Promise<GitCloneRepositoryResult>;
+  cancelGitClone(operationId: string): Promise<boolean>;
   getBranchPullRequestStatus(
     request: BranchPullRequestStatusRequest,
   ): Promise<BranchPullRequestStatus>;

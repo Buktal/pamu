@@ -30,7 +30,8 @@ use super::{
     },
     types::{
         BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
-        CreatePullRequestRequest, CreatePullRequestResult, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
+        CreatePullRequestRequest, CreatePullRequestResult, GitHubRepositoryListRequest,
+        GitHubRepositoryListResult, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
         PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestLinkSource,
         PullRequestLinkedThread, PullRequestLinkedThreadsRequest, PullRequestReviewThreadsRequest,
         PullRequestReviewThreadsResult, PullRequestSnapshot, PullRequestUnavailableReason,
@@ -480,6 +481,14 @@ impl PullRequestService {
             )));
         }
         self.inner.provider.get_check_log(request).await
+    }
+
+    /// Lists GitHub repositories accessible to the authenticated `gh` user for the Add Repository modal.
+    pub async fn list_github_repositories(
+        &self,
+        request: GitHubRepositoryListRequest,
+    ) -> Result<GitHubRepositoryListResult, RuntimeError> {
+        self.inner.provider.list_repositories(request).await
     }
 
     /// Attempts to satisfy a branch status request from fresh cache or active failure backoff.

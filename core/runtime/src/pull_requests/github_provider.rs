@@ -21,9 +21,9 @@ use super::{
         PullRequestProvider, PullRequestProviderFuture,
     },
     types::{
-        PullRequestCheckLogRequest, PullRequestCheckLogResult,
-        PullRequestCheckLogUnavailableReason, PullRequestReviewThreadsResult, PullRequestSnapshot,
-        PullRequestState,
+        GitHubRepositoryListRequest, GitHubRepositoryListResult, PullRequestCheckLogRequest,
+        PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason,
+        PullRequestReviewThreadsResult, PullRequestSnapshot, PullRequestState,
     },
 };
 
@@ -432,6 +432,18 @@ impl PullRequestProvider for GitHubCliProvider {
                 fetched_at,
             )
             .await
+        })
+    }
+
+    /// Lists GitHub repositories accessible to the authenticated `gh` user.
+    fn list_repositories<'a>(
+        &'a self,
+        request: GitHubRepositoryListRequest,
+    ) -> PullRequestProviderFuture<'a, Result<GitHubRepositoryListResult, RuntimeError>> {
+        Box::pin(async move {
+            self.runner
+                .list_repositories(request.query.as_deref(), request.limit)
+                .await
         })
     }
 }

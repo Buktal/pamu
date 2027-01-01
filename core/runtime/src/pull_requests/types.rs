@@ -555,3 +555,60 @@ pub struct PullRequestCheckLogResult {
     pub total_lines: Option<u32>,
     pub fetched_at: i64,
 }
+
+/// Visibility classification for a repository returned by `gh repo list`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubRepositoryVisibility {
+    #[default]
+    Public,
+    Private,
+    Internal,
+}
+
+/// Single GitHub repository entry returned by `gh repo list`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepositoryItem {
+    pub full_name: String,
+    pub name: String,
+    pub owner: String,
+    pub description: Option<String>,
+    pub url: String,
+    pub ssh_url: Option<String>,
+    pub visibility: GitHubRepositoryVisibility,
+    pub is_private: bool,
+    pub default_branch: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Availability status for authenticated GitHub repository discovery via `gh`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitHubRepositoryListStatus {
+    Ready,
+    GhNotInstalled,
+    GhUnauthenticated,
+    Failed,
+}
+
+/// Request payload for listing authenticated GitHub repositories via `gh`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepositoryListRequest {
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// Structured result returned by `list_github_repositories`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHubRepositoryListResult {
+    pub status: GitHubRepositoryListStatus,
+    pub account_login: Option<String>,
+    pub default_clone_directory: Option<String>,
+    pub repositories: Vec<GitHubRepositoryItem>,
+    pub error_message: Option<String>,
+}

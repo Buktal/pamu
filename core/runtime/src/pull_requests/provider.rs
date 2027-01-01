@@ -9,6 +9,7 @@ pub use crate::git_delivery::{
 };
 
 use super::types::{
+    GitHubRepositoryListRequest, GitHubRepositoryListResult, GitHubRepositoryListStatus,
     PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason,
     PullRequestReviewThreadsResult, PullRequestSnapshot,
 };
@@ -110,6 +111,22 @@ pub trait PullRequestProvider: Send + Sync {
                 truncated: false,
                 total_lines: Some(0),
                 fetched_at: 0,
+            })
+        })
+    }
+
+    /// Lists GitHub repositories accessible to the authenticated CLI user for cloning.
+    fn list_repositories<'a>(
+        &'a self,
+        _request: GitHubRepositoryListRequest,
+    ) -> PullRequestProviderFuture<'a, Result<GitHubRepositoryListResult, RuntimeError>> {
+        Box::pin(async {
+            Ok(GitHubRepositoryListResult {
+                status: GitHubRepositoryListStatus::GhNotInstalled,
+                account_login: None,
+                default_clone_directory: super::github_cli::default_user_clone_directory(),
+                repositories: Vec::new(),
+                error_message: None,
             })
         })
     }

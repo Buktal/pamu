@@ -35,9 +35,9 @@ pub use checks::{
 };
 pub use github_cli::{
     GhAuthAccount, GhAuthStatus, GhBinaryPolicy, GhCliRunner, GhCommandOutput,
-    classify_gh_cli_failure, discover_gh_binary, parse_gh_auth_status_json,
-    parse_gh_auth_status_text, parse_gh_pr_list_json, parse_gh_pr_view_json,
-    parse_gh_version_output,
+    classify_gh_cli_failure, default_user_clone_directory, discover_gh_binary,
+    parse_gh_auth_status_json, parse_gh_auth_status_text, parse_gh_pr_list_json,
+    parse_gh_pr_view_json, parse_gh_repo_list_json, parse_gh_version_output,
 };
 pub use github_provider::GitHubCliProvider;
 pub use provider::{
@@ -48,14 +48,15 @@ pub use service::{PullRequestClock, PullRequestService};
 pub use types::{
     BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
     CreatePullRequestRequest, CreatePullRequestResult, GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS,
-    PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES,
-    PR_REVIEW_COMMENTS_PER_THREAD_MAX, PR_REVIEW_THREADS_MAX_ITEMS, PreparePullRequestRequest,
-    PreparePullRequestResult, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogRequest,
-    PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason, PullRequestCheckStatus,
-    PullRequestChecksState, PullRequestLinkSource, PullRequestLinkedThread,
-    PullRequestLinkedThreadsRequest, PullRequestMergeability, PullRequestReviewComment,
-    PullRequestReviewDecision, PullRequestReviewThread, PullRequestReviewThreadsRequest,
-    PullRequestReviewThreadsResult, PullRequestReviewer, PullRequestReviewerState,
-    PullRequestSnapshot, PullRequestState, PullRequestTargetRemote, PullRequestUnavailableReason,
-    ThreadPullRequestLink,
+    GitHubRepositoryItem, GitHubRepositoryListRequest, GitHubRepositoryListResult,
+    GitHubRepositoryListStatus, GitHubRepositoryVisibility, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
+    PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES, PR_REVIEW_COMMENTS_PER_THREAD_MAX,
+    PR_REVIEW_THREADS_MAX_ITEMS, PreparePullRequestRequest, PreparePullRequestResult,
+    PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogRequest, PullRequestCheckLogResult,
+    PullRequestCheckLogUnavailableReason, PullRequestCheckStatus, PullRequestChecksState,
+    PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
+    PullRequestMergeability, PullRequestReviewComment, PullRequestReviewDecision,
+    PullRequestReviewThread, PullRequestReviewThreadsRequest, PullRequestReviewThreadsResult,
+    PullRequestReviewer, PullRequestReviewerState, PullRequestSnapshot, PullRequestState,
+    PullRequestTargetRemote, PullRequestUnavailableReason, ThreadPullRequestLink,
 };

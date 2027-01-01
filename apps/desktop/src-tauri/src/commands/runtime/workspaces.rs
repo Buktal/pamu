@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::model::{Workspace, WorkspaceRemovePreview};
+use pamu_agent_runtime::{
+    model::{Workspace, WorkspaceRemovePreview},
+    pull_requests::{GitHubRepositoryListRequest, GitHubRepositoryListResult},
+};
 use pamu_provider_api::PermissionMode;
 use tauri::State;
 use uuid::Uuid;
@@ -129,6 +132,20 @@ pub async fn agent_remove_workspace(
     host.require_services()?
         .runtime
         .remove_workspace(workspace_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Lists GitHub repositories accessible to the authenticated `gh` user for the Add Repository modal.
+#[tauri::command]
+pub async fn agent_list_github_repositories(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: Option<GitHubRepositoryListRequest>,
+) -> HostResult<GitHubRepositoryListResult> {
+    host.require_services()?
+        .pull_requests
+        .list_github_repositories(request.unwrap_or_default())
         .await
         .map_err(HostCommandError::from)
 }

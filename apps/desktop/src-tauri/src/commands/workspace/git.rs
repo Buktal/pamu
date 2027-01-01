@@ -1,15 +1,17 @@
 //! Tauri IPC command handlers for local Git repository status, 8 MiB single-file diff,
 //! file-level staging/unstaging, local commits, branch operations, and metadata watching.
 
-use tauri::State;
+use tauri::{State, ipc::Channel};
 use uuid::Uuid;
 
 use pamu_agent_runtime::{
     ExecutionRoot,
     git::{
-        GitBranchListResult, GitBranchMutationResult, GitCommitDiffResult, GitCommitFilesResult,
-        GitCommitRequest, GitCommitResult, GitDiffResult, GitDiffScope, GitLogPage,
-        GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult, GitStatusSnapshot,
+        GitBranchListResult, GitBranchMutationResult, GitCloneProgressEvent,
+        GitCloneRepositoryRequest, GitCloneRepositoryResult, GitCommitDiffResult,
+        GitCommitFilesResult, GitCommitRequest, GitCommitResult, GitDiffResult, GitDiffScope,
+        GitLogPage, GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult,
+        GitStatusSnapshot,
     },
     pull_requests::{
         GitPushBranchRequest, GitPushBranchResult, GitPushPreview, GitPushPreviewRequest,
@@ -372,4 +374,31 @@ pub async fn agent_git_delete_branch(
         )
         .await
         .map_err(HostCommandError::from)
+}
+
+/// Clones a remote Git repository into a local target folder, streaming credential-redacted progress lines.
+#[tauri::command]
+pub async fn agent_git_clone_repository(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: GitCloneRepositoryRequest,
+    on_progress: Channel<GitCloneProgressEvent>,
+) -> HostResult<GitCloneRepositoryResult> {
+    host.require_services()?
+        .git
+        .clone_repository(request, move |event| {
+            let _ = on_progress.send(event);
+        })
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Cancels an active Git repository clone operation by `operation_id`, returning whether an active clone was signalled.
+#[tauri::command]
+pub async fn agent_git_cancel_clone(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    operation_id: String,
+) -> HostResult<bool> {
+    Ok(host.require_services()?.git.cancel_git_clone(&operation_id))
 }

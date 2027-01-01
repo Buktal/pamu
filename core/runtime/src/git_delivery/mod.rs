@@ -13,10 +13,12 @@ pub use self::remote_url::{
     infer_forge_kind, parse_remote_repository,
 };
 pub use self::types::{
-    ActiveGitDeliverySummary, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
-    GIT_PUSH_TIMEOUT_MS, GIT_REMOTE_SYNC_TIMEOUT_MS, GitDeliveryKind, GitPullStrategy,
-    GitPushBounds, GitPushBranchRequest, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-    GitPushPreviewRequest, GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult,
-    GitRemoteSyncStatus, PullRequestForgeKind,
+    ActiveGitDeliverySummary, GIT_CLONE_MAX_OUTPUT_BYTES, GIT_CLONE_TIMEOUT_MS,
+    GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS,
+    GIT_REMOTE_SYNC_TIMEOUT_MS, GitCloneFailureKind, GitCloneProgressEvent,
+    GitCloneRepositoryRequest, GitCloneRepositoryResult, GitCloneStatus, GitDeliveryKind,
+    GitPullStrategy, GitPushBounds, GitPushBranchRequest, GitPushCommitSummary, GitPushFailureKind,
+    GitPushPreview, GitPushPreviewRequest, GitRemoteFetchRequest, GitRemotePullRequest,
+    GitRemoteSyncResult, GitRemoteSyncStatus, PullRequestForgeKind,
 };
 pub(crate) use self::types::{LocalPrGitContext, PushInvalidationTargets};

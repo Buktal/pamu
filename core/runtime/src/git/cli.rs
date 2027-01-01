@@ -249,6 +249,16 @@ impl GitCli {
         }
     }
 
+    /// Creates a test `GitCli` pinned to a deterministic stub executable path.
+    #[cfg(test)]
+    pub(crate) fn with_binary(binary: PathBuf) -> Self {
+        Self {
+            policy: GitBinaryPolicy::Auto,
+            cached_binary: Mutex::new(Some(binary)),
+            repo_cache: Mutex::new(RepoResolutionCache::default()),
+        }
+    }
+
     /// Resolves and caches an existing local `git` executable without permanently caching missing probes.
     pub(crate) fn resolve_binary(&self) -> Option<PathBuf> {
         if self.policy == GitBinaryPolicy::Disabled {

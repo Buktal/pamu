@@ -170,3 +170,30 @@ export const useSetupTerminalStore = create<SetupTerminalStoreState>((set) => ({
   openSetupTerminal: (request) => set({ request }),
   closeSetupTerminal: () => set({ request: null }),
 }));
+
+export type AddRepositoryTab = "github" | "url" | "local";
+
+interface AddRepositoryDialogStoreState {
+  open: boolean;
+  initialTab: AddRepositoryTab;
+  openAddRepositoryDialog: (tab?: AddRepositoryTab) => void;
+  closeAddRepositoryDialog: () => void;
+}
+
+// Shared store coordinating the Add Repository modal across shell, workspace, and onboarding without coupling sibling features.
+export const useAddRepositoryStore = create<AddRepositoryDialogStoreState>(
+  (set) => ({
+    open: false,
+    initialTab: "github",
+    openAddRepositoryDialog: (tab = "github") =>
+      set({ open: true, initialTab: tab }),
+    closeAddRepositoryDialog: () => set({ open: false }),
+  }),
+);
+
+// Opens the unified Add Repository modal on the requested tab (defaults to GitHub).
+export function openAddRepositoryDialog(
+  tab: AddRepositoryTab = "github",
+): void {
+  useAddRepositoryStore.getState().openAddRepositoryDialog(tab);
+}

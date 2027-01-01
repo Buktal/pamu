@@ -34,6 +34,7 @@ pub use self::types::{
     GitUnavailableReason,
 };
 pub use crate::git_delivery::{
-    GitPullStrategy, GitPushBounds, GitRemoteFetchRequest, GitRemotePullRequest,
-    GitRemoteSyncResult, GitRemoteSyncStatus,
+    GitCloneFailureKind, GitCloneProgressEvent, GitCloneRepositoryRequest,
+    GitCloneRepositoryResult, GitCloneStatus, GitPullStrategy, GitPushBounds,
+    GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult, GitRemoteSyncStatus,
 };

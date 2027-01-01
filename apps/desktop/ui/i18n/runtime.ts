@@ -27,6 +27,7 @@ import { threadsLocale } from "@/features/threads/i18n";
 import { providerSwitchLocale } from "@/features/threads/provider-switch/i18n";
 import { traceLocale } from "@/features/threads/trace/i18n";
 import { usageLocale } from "@/features/usage/i18n";
+import { addRepositoryLocale } from "@/features/workspace/add-repository/i18n";
 import { browserPreviewLocale } from "@/features/workspace/browser/i18n";
 import { gitLocale } from "@/features/workspace/git/i18n";
 import { workspacePaneLocale } from "@/features/workspace/pane/i18n";
@@ -41,6 +42,7 @@ export const DOMAIN_LOCALE_BUNDLES = {
   shell: shellLocale,
   terminal: terminalLocale,
   workspacePane: workspacePaneLocale,
+  addRepository: addRepositoryLocale,
   browserPreview: browserPreviewLocale,
   worktreeFlow: worktreeFlowLocale,
   git: gitLocale,
@@ -70,6 +72,7 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.shell["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.terminal["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.workspacePane["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.addRepository["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.browserPreview["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeFlow["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.git["zh-CN"],
@@ -99,6 +102,7 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.shell["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.terminal["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.workspacePane["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.addRepository["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.browserPreview["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeFlow["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.git["en-US"],

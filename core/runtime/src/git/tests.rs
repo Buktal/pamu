@@ -2945,3 +2945,249 @@ mod git_v1_1_tests {
         assert!(merged.ok && merged.did_change);
     }
 }
+
+mod clone_repository {
+    use std::{
+        fs,
+        path::Path,
+        process::Command,
+        sync::{Arc, Mutex as StdMutex},
+    };
+
+    use crate::{
+        git::{
+            GitCloneFailureKind, GitCloneProgressEvent, GitCloneRepositoryRequest, GitCloneStatus,
+            GitService, cli::GitBinaryPolicy,
+        },
+        workspace::WorkspaceRoots,
+    };
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Pamu Test")
+            .env("GIT_AUTHOR_EMAIL", "test@pamu.local")
+            .env("GIT_COMMITTER_NAME", "Pamu Test")
+            .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
+            .output()
+            .expect("git must be installed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn create_local_bare_origin(root: &Path) -> std::path::PathBuf {
+        let src = root.join("src-repo");
+        let bare = root.join("origin.git");
+        fs::create_dir_all(&src).unwrap();
+        run_git(&src, &["init", "-b", "main"]);
+        fs::write(src.join("README.md"), "# Pamu Clone Fixture\n").unwrap();
+        run_git(&src, &["add", "README.md"]);
+        run_git(&src, &["commit", "-m", "initial commit"]);
+        run_git(
+            root,
+            &[
+                "clone",
+                "--bare",
+                src.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        );
+        bare
+    }
+
+    #[tokio::test]
+    async fn clones_local_bare_repository_and_streams_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = create_local_bare_origin(tmp.path());
+        let parent = tmp.path().join("clones");
+        fs::create_dir_all(&parent).unwrap();
+
+        let git = GitService::new(GitBinaryPolicy::Auto, WorkspaceRoots::in_memory([]));
+        let events: Arc<StdMutex<Vec<GitCloneProgressEvent>>> = Arc::new(StdMutex::new(Vec::new()));
+        let events_sink = Arc::clone(&events);
+
+        let file_url = format!("file://{}", bare.to_string_lossy().replace('\\', "/"));
+        let result = git
+            .clone_repository(
+                GitCloneRepositoryRequest {
+                    remote_url: file_url,
+                    parent_directory: parent.to_string_lossy().into_owned(),
+                    folder_name: Some("my-clone".into()),
+                    operation_id: Some("clone-op-1".into()),
+                },
+                move |event| {
+                    events_sink.lock().unwrap().push(event);
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(result.ok, "clone failed: {:?}", result);
+        assert_eq!(result.status, GitCloneStatus::Ok);
+        assert_eq!(result.operation_id, "clone-op-1");
+        let target = parent.join("my-clone");
+        assert!(target.join(".git").is_dir());
+        assert!(target.join("README.md").is_file());
+        assert!(!events.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejects_non_empty_target_directory_and_preserves_existing_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = create_local_bare_origin(tmp.path());
+        let parent = tmp.path().join("clones");
+        let existing = parent.join("occupied");
+        fs::create_dir_all(&existing).unwrap();
+        let sentinel = existing.join("keep-me.txt");
+        fs::write(&sentinel, "do not delete").unwrap();
+
+        let git = GitService::new(GitBinaryPolicy::Auto, WorkspaceRoots::in_memory([]));
+        let file_url = format!("file://{}", bare.to_string_lossy().replace('\\', "/"));
+        let result = git
+            .clone_repository(
+                GitCloneRepositoryRequest {
+                    remote_url: file_url,
+                    parent_directory: parent.to_string_lossy().into_owned(),
+                    folder_name: Some("occupied".into()),
+                    operation_id: None,
+                },
+                |_| {},
+            )
+            .await
+            .unwrap();
+
+        assert!(!result.ok);
+        assert_eq!(result.status, GitCloneStatus::Failed);
+        assert_eq!(
+            result.failure_kind,
+            Some(GitCloneFailureKind::TargetNotEmpty)
+        );
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "do not delete");
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_or_flag_injected_url() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = GitService::new(GitBinaryPolicy::Auto, WorkspaceRoots::in_memory([]));
+
+        for bad_url in ["", "   ", "--upload-pack=sh", "not a url"] {
+            let result = git
+                .clone_repository(
+                    GitCloneRepositoryRequest {
+                        remote_url: bad_url.into(),
+                        parent_directory: tmp.path().to_string_lossy().into_owned(),
+                        folder_name: Some("repo".into()),
+                        operation_id: None,
+                    },
+                    |_| {},
+                )
+                .await
+                .unwrap();
+            assert!(!result.ok);
+            assert_eq!(result.failure_kind, Some(GitCloneFailureKind::InvalidUrl));
+        }
+    }
+
+    #[tokio::test]
+    async fn redacts_embedded_credentials_in_clone_errors_and_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = GitService::new(GitBinaryPolicy::Auto, WorkspaceRoots::in_memory([]));
+        let events: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+
+        let result = git
+            .clone_repository(
+                GitCloneRepositoryRequest {
+                    remote_url: "https://alice:ghp_superSecretToken999@127.0.0.1:1/org/repo.git"
+                        .into(),
+                    parent_directory: tmp.path().to_string_lossy().into_owned(),
+                    folder_name: Some("redacted-repo".into()),
+                    operation_id: None,
+                },
+                move |event| sink.lock().unwrap().push(event.line),
+            )
+            .await
+            .unwrap();
+
+        assert!(!result.ok);
+        let msg = result.message.unwrap_or_default();
+        let excerpt = result.output_excerpt.unwrap_or_default();
+        assert!(!msg.contains("ghp_superSecretToken999"));
+        assert!(!excerpt.contains("ghp_superSecretToken999"));
+        for line in events.lock().unwrap().iter() {
+            assert!(!line.contains("ghp_superSecretToken999"));
+        }
+        assert!(
+            !tmp.path().join("redacted-repo").exists(),
+            "failed clone must clean up newly created partial target directory"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancels_in_flight_clone_and_cleans_partial_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let stub = tmp.path().join("fake-git.sh");
+        fs::write(
+            &stub,
+            "#!/bin/sh\n\
+             target=\"\"\n\
+             for arg in \"$@\"; do target=\"$arg\"; done\n\
+             mkdir -p \"$target\"\n\
+             echo 'partial' > \"$target/partial.tmp\"\n\
+             echo 'Cloning into target...' >&2\n\
+             sleep 30\n",
+        )
+        .unwrap();
+        let mut perms = fs::metadata(&stub).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&stub, perms).unwrap();
+
+        let parent = tmp.path().join("clones");
+        fs::create_dir_all(&parent).unwrap();
+        let cli = Arc::new(crate::git::cli::GitCli::with_binary(stub));
+        let registry = Arc::new(crate::git_delivery::ActiveGitDeliveryRegistry::default());
+        let registry_cancel = Arc::clone(&registry);
+        let op_id = "cancel-clone-op-1".to_string();
+        let op_id_cancel = op_id.clone();
+
+        let clone_task = tokio::spawn(async move {
+            crate::git::remote_delivery::run_clone_repository(
+                cli,
+                registry,
+                GitCloneRepositoryRequest {
+                    remote_url: "https://github.com/Buktal/pamu.git".into(),
+                    parent_directory: parent.to_string_lossy().into_owned(),
+                    folder_name: Some("cancelled-repo".into()),
+                    operation_id: Some(op_id.clone()),
+                },
+                op_id,
+                std::time::Duration::from_secs(30),
+                Arc::new(move |_| {
+                    let _ = registry_cancel.cancel(&op_id_cancel);
+                }),
+            )
+            .await
+            .unwrap()
+        });
+
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), clone_task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.status, GitCloneStatus::Cancelled);
+        assert_eq!(result.failure_kind, Some(GitCloneFailureKind::Cancelled));
+        assert!(
+            !tmp.path().join("clones").join("cancelled-repo").exists(),
+            "cancelled clone must clean up partial directory"
+        );
+    }
+}

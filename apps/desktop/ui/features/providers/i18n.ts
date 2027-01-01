@@ -15,6 +15,10 @@ export const providersLocale = defineLocaleBundle({
       configureProxy: "配置网络代理",
       skipForNow: "稍后配置，先进入工作台",
       enterWorkbench: "进入主工作台",
+      addRepoTitle: "添加第一个仓库（可选）",
+      addRepoDescription:
+        "从 GitHub 克隆、输入 Git URL，或直接打开本地文件夹。",
+      addRepoAction: "添加仓库",
     },
     provider: {
       codexName: "Codex",
@@ -343,6 +347,10 @@ export const providersLocale = defineLocaleBundle({
       configureProxy: "Configure proxy",
       skipForNow: "Skip for now",
       enterWorkbench: "Enter workbench",
+      addRepoTitle: "Add your first repository (optional)",
+      addRepoDescription:
+        "Browse GitHub, clone from a Git URL, or open an existing local folder.",
+      addRepoAction: "Add Repository",
     },
     provider: {
       codexName: "Codex",

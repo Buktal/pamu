@@ -353,6 +353,12 @@ export const commands = {
 	/** Cancels an in-flight controlled Git fetch or pull and reclaims its subprocess tree. */
 	agentGitCancelRemoteSync: (operationId: string, options?: InvokeOptions) =>
 		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_remote_sync", { operationId }, options)),
+	/** Clones a remote Git repository into a local target folder, streaming credential-redacted progress lines. */
+	agentGitCloneRepository: (request: GitCloneRepositoryRequest, onProgress: Channel<GitCloneProgressEvent>, options?: InvokeOptions) =>
+		typedError<GitCloneRepositoryResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_clone_repository", { request, onProgress }, options)),
+	/** Cancels an active Git repository clone operation by `operation_id`, returning whether an active clone was signalled. */
+	agentGitCancelClone: (operationId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_clone", { operationId }, options)),
 	/** Returns the current branch's pull-request status, review decision, and deduplicated CI checks. */
 	agentPrGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
 		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_branch_status", { request }, options)),
@@ -500,6 +506,9 @@ export const commands = {
 	/** Removes a registered workspace and cascades its threads, scheduled tasks, attachments, and checkpoint refs. */
 	agentRemoveWorkspace: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_remove_workspace", { workspaceId }, options)),
+	/** Lists GitHub repositories accessible to the authenticated `gh` user for the Add Repository modal. */
+	agentListGithubRepositories: (request: GitHubRepositoryListRequest | null, options?: InvokeOptions) =>
+		typedError<GitHubRepositoryListResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_github_repositories", { request }, options)),
 	/** Lists all active primary threads persisted in the local runtime store. */
 	agentThreads: (options?: InvokeOptions) =>
 		typedError<Thread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_threads", undefined, options)),
@@ -1731,6 +1740,38 @@ export type GitChangedEvent = {
 /**  Typed backend push event for `pamu://git-changed`. */
 export type GitChangedPushEvent = GitChangedEvent;
 
+/**  Stable structured failure classification for `git_clone_repository`. */
+export type GitCloneFailureKind = "invalid_url" | "invalid_target" | "target_not_empty" | "auth_failed" | "permission_denied" | "host_key_unverified" | "remote_unreachable" | "git_unavailable" | "cancelled" | "timeout" | "unknown";
+
+/**  Incremental credential-redacted progress line streamed during `git clone --progress`. */
+export type GitCloneProgressEvent = {
+	operationId: string,
+	line: string,
+};
+
+/**  Request payload for user-initiated cancellable `git clone --progress`. */
+export type GitCloneRepositoryRequest = {
+	remoteUrl: string,
+	parentDirectory: string,
+	folderName?: string | null,
+	operationId?: string | null,
+};
+
+/**  Structured outcome returned by `git_clone_repository`. */
+export type GitCloneRepositoryResult = {
+	ok: boolean,
+	status: GitCloneStatus,
+	operationId: string,
+	failureKind: GitCloneFailureKind | null,
+	targetPath: string | null,
+	message: string | null,
+	outputExcerpt: string | null,
+	outputTruncated: boolean,
+};
+
+/**  Outcome status returned by `git_clone_repository`. */
+export type GitCloneStatus = "ok" | "cancelled" | "timeout" | "failed";
+
 /**  Bounded 8 MiB single-file unified diff payload for a historical commit. */
 export type GitCommitDiffResult = {
 	commitOid: string,
@@ -1789,7 +1830,7 @@ export type GitCommitSummary = {
 };
 
 /**  Discriminates in-flight remote delivery operations tracked by the exit and update barriers. */
-export type GitDeliveryKind = "push" | "fetch" | "pull" | "create_pull_request";
+export type GitDeliveryKind = "push" | "fetch" | "pull" | "clone" | "create_pull_request";
 
 /**  Bounded single-file unified diff payload enforcing the 8 MiB hard cap and optional full-file context pair. */
 export type GitDiffResult = {
@@ -1806,6 +1847,41 @@ export type GitDiffResult = {
 
 /**  Selects whether a single-file diff inspects unstaged working-tree edits or staged index changes. */
 export type GitDiffScope = "unstaged" | "staged";
+
+/**  Single GitHub repository entry returned by `gh repo list`. */
+export type GitHubRepositoryItem = {
+	fullName: string,
+	name: string,
+	owner: string,
+	description: string | null,
+	url: string,
+	sshUrl: string | null,
+	visibility: GitHubRepositoryVisibility,
+	isPrivate: boolean,
+	defaultBranch: string | null,
+	updatedAt: string | null,
+};
+
+/**  Request payload for listing authenticated GitHub repositories via `gh`. */
+export type GitHubRepositoryListRequest = {
+	query?: string | null,
+	limit?: number | null,
+};
+
+/**  Structured result returned by `list_github_repositories`. */
+export type GitHubRepositoryListResult = {
+	status: GitHubRepositoryListStatus,
+	accountLogin: string | null,
+	defaultCloneDirectory: string | null,
+	repositories: GitHubRepositoryItem[],
+	errorMessage: string | null,
+};
+
+/**  Availability status for authenticated GitHub repository discovery via `gh`. */
+export type GitHubRepositoryListStatus = "ready" | "gh_not_installed" | "gh_unauthenticated" | "failed";
+
+/**  Visibility classification for a repository returned by `gh repo list`. */
+export type GitHubRepositoryVisibility = "public" | "private" | "internal";
 
 /**  Metadata for one local Git branch returned by `GitService::list_branches`. */
 export type GitLocalBranch = {

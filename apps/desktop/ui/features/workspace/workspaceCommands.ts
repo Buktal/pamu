@@ -242,6 +242,37 @@ async function invalidateWorkspaceThreadQueries(
   await Promise.all(tasks);
 }
 
+// Confirms Layer 1 workspace trust, registers `path`, invalidates the workspace list query,
+// and opens a new thread bound to the registered workspace.
+async function confirmAndRegisterWorkspace(
+  path: string,
+  queryClient: QueryClient,
+): Promise<Workspace | null> {
+  const confirmed = await requestWorkspaceTrustConfirmation(path);
+  if (!confirmed) return null;
+  try {
+    const registered = await registerWorkspace(path);
+    await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    useNavigationStore.getState().startNewThread(registered.id);
+    return registered;
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
+    return null;
+  }
+}
+
+// Prompts the non-persistent Layer 1 workspace-trust confirmation, registers `path` on confirm,
+// invalidates the workspace list query, and opens a new thread bound to the registered workspace.
+export async function registerWorkspaceWithTrust(
+  path: string,
+  options?: WorkspaceCommandOptions,
+): Promise<Workspace | null> {
+  const queryClient = resolveQueryClient(options);
+  return runWorkspaceCommand("errors.registerWorkspaceFailed", () =>
+    confirmAndRegisterWorkspace(path, queryClient),
+  );
+}
+
 // Opens the native OS folder dialog, prompts the non-persistent Layer 1 workspace-trust confirmation,
 // registers the selected directory only on explicit confirm, and guards dirty workspace switches.
 export async function openWorkspaceWithPicker(
@@ -251,17 +282,7 @@ export async function openWorkspaceWithPicker(
   return runWorkspaceCommand("errors.pickWorkspaceFailed", async () => {
     const picked = await pickWorkspaceDirectory();
     if (!picked) return null;
-    const confirmed = await requestWorkspaceTrustConfirmation(picked);
-    if (!confirmed) return null;
-    try {
-      const registered = await registerWorkspace(picked);
-      await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-      useNavigationStore.getState().startNewThread(registered.id);
-      return registered;
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
-      return null;
-    }
+    return confirmAndRegisterWorkspace(picked, queryClient);
   });
 }
 

@@ -2339,4 +2339,92 @@ exit /b 0\r\n",
             "unexpected error message: {err}"
         );
     }
+
+    #[tokio::test]
+    async fn list_repositories_returns_gh_not_installed_when_disabled() {
+        use super::super::{GhBinaryPolicy, GhCliRunner, GitHubRepositoryListStatus};
+
+        let runner = GhCliRunner::new(GhBinaryPolicy::Disabled);
+        let result = runner.list_repositories(None, Some(20)).await.unwrap();
+        assert_eq!(result.status, GitHubRepositoryListStatus::GhNotInstalled);
+        assert!(result.repositories.is_empty());
+        assert!(result.account_login.is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn list_repositories_parses_visibility_and_filters_by_query() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::super::{
+            GhBinaryPolicy, GhCliRunner, GitHubRepositoryListStatus, GitHubRepositoryVisibility,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let stub = tmp.path().join("fake-gh.sh");
+        std::fs::write(
+            &stub,
+            r#"#!/bin/sh
+if [ "$1" = "auth" ]; then
+  printf '{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"octocat"}]}}\n'
+  exit 0
+fi
+if [ "$1" = "repo" ] && [ "$2" = "list" ]; then
+  printf '[{"nameWithOwner":"octocat/pamu","name":"pamu","owner":{"login":"octocat"},"description":"AI coding workspace","url":"https://github.com/octocat/pamu","sshUrl":"git@github.com:octocat/pamu.git","isPrivate":false,"visibility":"PUBLIC","defaultBranchRef":{"name":"main"},"updatedAt":"2026-01-01T00:00:00Z"},{"nameWithOwner":"octocat/secret-ops","name":"secret-ops","owner":{"login":"octocat"},"description":"Internal deploy tooling","url":"https://github.com/octocat/secret-ops","sshUrl":"git@github.com:octocat/secret-ops.git","isPrivate":true,"visibility":"PRIVATE","defaultBranchRef":{"name":"main"},"updatedAt":"2026-01-02T00:00:00Z"}]\n'
+  exit 0
+fi
+exit 1
+"#,
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&stub).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).unwrap();
+
+        let runner = GhCliRunner::new(GhBinaryPolicy::Custom(stub));
+        let all = runner.list_repositories(None, Some(50)).await.unwrap();
+        assert_eq!(all.status, GitHubRepositoryListStatus::Ready);
+        assert_eq!(all.account_login.as_deref(), Some("octocat"));
+        assert_eq!(all.repositories.len(), 2);
+        assert_eq!(
+            all.repositories[0].visibility,
+            GitHubRepositoryVisibility::Public
+        );
+        assert_eq!(
+            all.repositories[1].visibility,
+            GitHubRepositoryVisibility::Private
+        );
+        assert!(all.repositories[1].is_private);
+
+        let filtered = runner
+            .list_repositories(Some("secret"), Some(50))
+            .await
+            .unwrap();
+        assert_eq!(filtered.repositories.len(), 1);
+        assert_eq!(filtered.repositories[0].full_name, "octocat/secret-ops");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn list_repositories_returns_gh_unauthenticated_when_not_logged_in() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use super::super::{GhBinaryPolicy, GhCliRunner, GitHubRepositoryListStatus};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let stub = tmp.path().join("fake-gh-unauth.sh");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&stub).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&stub, perms).unwrap();
+
+        let runner = GhCliRunner::new(GhBinaryPolicy::Custom(stub));
+        let result = runner.list_repositories(None, None).await.unwrap();
+        assert_eq!(result.status, GitHubRepositoryListStatus::GhUnauthenticated);
+        assert!(result.repositories.is_empty());
+    }
 }

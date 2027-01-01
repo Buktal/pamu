@@ -52,7 +52,7 @@ pub(crate) struct GitServiceInner {
     pub(crate) cli: Arc<GitCli>,
     pub(super) workspace_roots: WorkspaceRoots,
     removal_gate: Arc<WorktreeRemovalGate>,
-    delivery_registry: Arc<ActiveGitDeliveryRegistry>,
+    pub(super) delivery_registry: Arc<ActiveGitDeliveryRegistry>,
     push_bounds: StdRwLock<GitPushBounds>,
     pub(crate) locks: Arc<GitLockCoordinator>,
     events_tx: broadcast::Sender<GitChangedEvent>,
@@ -382,17 +382,13 @@ impl GitService {
         &self,
         request: GitRemoteFetchRequest,
     ) -> Result<GitRemoteSyncResult, RuntimeError> {
-        let operation_id = resolve_operation_id(request.operation_id.as_deref());
-        let target = ExecutionRoot::new(request.workspace_id, request.worktree_path);
-        let resolved_root = self
-            .inner
-            .workspace_roots
-            .resolve_execution_root_for_write(target)
+        let operation_id = remote_delivery::resolve_operation_id(request.operation_id.as_deref());
+        let (resolved_root, removal_guard) = self
+            .enter_write_root(ExecutionRoot::new(
+                request.workspace_id,
+                request.worktree_path,
+            ))
             .await?;
-        let removal_guard = self
-            .inner
-            .removal_gate
-            .enter_operation(&resolved_root.execution_path)?;
 
         let report = remote_delivery::run_fetch_for_resolved_root(
             Arc::clone(&self.inner.cli),
@@ -415,17 +411,13 @@ impl GitService {
         &self,
         request: GitRemotePullRequest,
     ) -> Result<GitRemoteSyncResult, RuntimeError> {
-        let operation_id = resolve_operation_id(request.operation_id.as_deref());
-        let target = ExecutionRoot::new(request.workspace_id, request.worktree_path);
-        let resolved_root = self
-            .inner
-            .workspace_roots
-            .resolve_execution_root_for_write(target)
+        let operation_id = remote_delivery::resolve_operation_id(request.operation_id.as_deref());
+        let (resolved_root, removal_guard) = self
+            .enter_write_root(ExecutionRoot::new(
+                request.workspace_id,
+                request.worktree_path,
+            ))
             .await?;
-        let removal_guard = self
-            .inner
-            .removal_gate
-            .enter_operation(&resolved_root.execution_path)?;
 
         let report = remote_delivery::run_pull_for_resolved_root(
             Arc::clone(&self.inner.cli),
@@ -508,17 +500,13 @@ impl GitService {
             )));
         }
 
-        let operation_id = resolve_operation_id(request.operation_id.as_deref());
-        let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
-        let resolved_root = self
-            .inner
-            .workspace_roots
-            .resolve_execution_root_for_write(target)
+        let operation_id = remote_delivery::resolve_operation_id(request.operation_id.as_deref());
+        let (resolved_root, removal_guard) = self
+            .enter_write_root(ExecutionRoot::new(
+                request.workspace_id,
+                request.worktree_path.clone(),
+            ))
             .await?;
-        let removal_guard = self
-            .inner
-            .removal_gate
-            .enter_operation(&resolved_root.execution_path)?;
         let bounds = *self.inner.push_bounds.read().expect("lock poisoned");
 
         let report = remote_delivery::run_push_for_resolved_root(
@@ -636,6 +624,29 @@ impl GitService {
         });
     }
 
+    /// Resolves a writable execution root and enters its `WorktreeRemovalGate`.
+    async fn enter_write_root(
+        &self,
+        target: ExecutionRoot,
+    ) -> Result<
+        (
+            ResolvedExecutionRoot,
+            crate::worktrees::RemovalOperationGuard,
+        ),
+        RuntimeError,
+    > {
+        let resolved_root = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root_for_write(target)
+            .await?;
+        let removal_guard = self
+            .inner
+            .removal_gate
+            .enter_operation(&resolved_root.execution_path)?;
+        Ok((resolved_root, removal_guard))
+    }
+
     /// Acquires the short per-worktree `git_dir` mutex preventing concurrent local `git` CLI writes
     /// from racing on `index.lock`, guarded against concurrent worktree removal. (Checkpoints use a
     /// separate `checkpoint_capture_locks` tier.)
@@ -650,15 +661,7 @@ impl GitService {
         ),
         RuntimeError,
     > {
-        let resolved_root = self
-            .inner
-            .workspace_roots
-            .resolve_execution_root_for_write(target)
-            .await?;
-        let removal_guard = self
-            .inner
-            .removal_gate
-            .enter_operation(&resolved_root.execution_path)?;
+        let (resolved_root, removal_guard) = self.enter_write_root(target).await?;
         let (_common_dir_key, git_dir_key) = self
             .resolve_git_lock_keys(&resolved_root.execution_path)
             .await;
@@ -771,23 +774,10 @@ impl GitService {
                 )
             })
             .unwrap_or_else(|_| {
-                let fallback = fallback_workspace_scope_key(workspace_path);
-                (fallback.clone(), fallback)
+                let (_, key, _) = crate::workspace::identity_key_for_stored_path(
+                    &workspace_path.to_string_lossy(),
+                );
+                (key.clone(), key)
             })
     }
-}
-
-/// Returns the caller-supplied `operation_id` when non-blank, otherwise mints a fresh UUID v4.
-fn resolve_operation_id(raw: Option<&str>) -> String {
-    raw.map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| Uuid::new_v4().to_string())
-}
-
-/// Computes the normalized workspace identity key used when a directory is not inside a Git repository.
-fn fallback_workspace_scope_key(workspace_path: &Path) -> String {
-    let (_, key, _) =
-        crate::workspace::identity_key_for_stored_path(&workspace_path.to_string_lossy());
-    key
 }

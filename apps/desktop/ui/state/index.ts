@@ -3,9 +3,12 @@
  */
 
 export {
+  type AddRepositoryTab,
   isBlockingModalOpen,
+  openAddRepositoryDialog,
   type SetupTerminalRequest,
   selectIsBlockingModalOpen,
+  useAddRepositoryStore,
   useDialogStore,
   useFloatingOverlayScope,
   useModalScope,
