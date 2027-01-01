@@ -568,33 +568,41 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
     {
         return Err(SettingsError::InvalidSettings);
     }
+    if settings.local_mcp.clone().normalize_and_validate().is_err() {
+        return Err(SettingsError::InvalidSettings);
+    }
     validate_user_preset_maps(settings)?;
+    validate_secret_ref_ownership_and_registries(settings)
+}
 
+/// Validates provider instance and external MCP registries alongside strict 1:1 `sec_*` ownership
+/// across proxy, local MCP, provider instances, and external MCP servers.
+fn validate_secret_ref_ownership_and_registries(
+    settings: &DesktopSettings,
+) -> Result<(), SettingsError> {
     let mut seen_secret_refs = HashSet::new();
-    for secret_ref in settings.outbound_proxy.owned_secret_refs() {
+    for secret_ref in settings
+        .outbound_proxy
+        .owned_secret_refs()
+        .into_iter()
+        .chain(settings.local_mcp.owned_secret_refs())
+    {
         if !seen_secret_refs.insert(secret_ref) {
             return Err(SettingsError::InvalidSettings);
         }
     }
     for (key, instance) in &settings.provider_instances {
-        if key != &instance.id {
-            return Err(SettingsError::InvalidSettings);
-        }
-        if validate_provider_instance_config(instance).is_err() {
+        if key != &instance.id || validate_provider_instance_config(instance).is_err() {
             return Err(SettingsError::InvalidSettings);
         }
         for secret_ref in instance.owned_secret_refs() {
             if !seen_secret_refs.insert(secret_ref) {
-                // Enforce strict 1:1 secretRef ownership across all instances and external MCP servers.
                 return Err(SettingsError::InvalidSettings);
             }
         }
     }
     for (key, server) in &settings.external_mcp_servers {
-        if key != &server.id {
-            return Err(SettingsError::InvalidSettings);
-        }
-        if validate_external_mcp_config(server).is_err() {
+        if key != &server.id || validate_external_mcp_config(server).is_err() {
             return Err(SettingsError::InvalidSettings);
         }
         for secret_ref in server.owned_secret_refs() {

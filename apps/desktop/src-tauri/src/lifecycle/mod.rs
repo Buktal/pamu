@@ -1,9 +1,12 @@
-//! Desktop host lifecycle management: startup sequencing, window creation and bounds persistence,
-//! safe exit barrier, unfinished run marker, and local rotating JSONL diagnostic logs.
+//! Desktop host lifecycle management: early CLI dispatch, two-phase startup sequencing,
+//! headless idle auto-exit, window creation and bounds persistence, safe exit barrier,
+//! unfinished run marker, and local rotating JSONL diagnostic logs.
 
 pub mod auto_archive;
+pub mod cli;
 mod crash;
 pub mod exit;
+pub mod idle_exit;
 pub mod keep_awake;
 pub mod local_logs;
 mod native_failure;

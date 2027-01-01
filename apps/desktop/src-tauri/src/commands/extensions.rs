@@ -13,9 +13,11 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_provider_api::{
-    CreateExternalMcpServerInput, ExternalMcpServerConfig, UpdateExternalMcpServerInput,
+    CreateExternalMcpServerInput, ExternalMcpServerConfig, McpOAuthStatus,
+    UpdateExternalMcpServerInput,
 };
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
@@ -204,4 +206,90 @@ pub async fn agent_probe_external_mcp(
         .probe_external_mcp(request)
         .await
         .map_err(HostCommandError::from)
+}
+
+/// Starts interactive OAuth 2.1 PKCE sign-in for a user-managed remote external MCP server,
+/// opens the authorization URL in the default browser, and persists tokens into `secrets.enc`.
+#[tauri::command]
+pub async fn shell_start_external_mcp_oauth_login(
+    main: MainWindow,
+    host: State<'_, DesktopHost>,
+    server_id: String,
+) -> HostResult<McpOAuthStatus> {
+    let services = host.require_services()?;
+    let app = main.app_handle().clone();
+    let oauth = Arc::clone(services.mcp_host.oauth_manager());
+    let status = oauth
+        .start_interactive_login(&server_id, move |auth_url| {
+            app.opener()
+                .open_url(auth_url, None::<&str>)
+                .map_err(|err| err.to_string())
+        })
+        .await
+        .map_err(map_oauth_manager_error)?;
+    services
+        .runtime
+        .notify_user_external_mcp_changed(&server_id)
+        .await;
+    Ok(status)
+}
+
+/// Cancels an in-flight OAuth 2.1 sign-in attempt for a user-managed external MCP server.
+#[tauri::command]
+pub fn shell_cancel_external_mcp_oauth_login(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    server_id: String,
+) -> HostResult<bool> {
+    let services = host.require_services()?;
+    Ok(services.mcp_host.oauth_manager().cancel_login(&server_id))
+}
+
+/// Signs out a user-managed OAuth external MCP server, wiping its vault credentials and
+/// instantaneously severing all active Listener A `/mcp/up/<id>` streams.
+#[tauri::command]
+pub async fn shell_sign_out_external_mcp_oauth(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    server_id: String,
+) -> HostResult<()> {
+    let services = host.require_services()?;
+    let oauth = Arc::clone(services.mcp_host.oauth_manager());
+    let id_for_blocking = server_id.clone();
+    run_blocking_command(
+        CommandFailureCode::HostCommandFailed,
+        stage::STORAGE,
+        "退出外部 MCP OAuth 登录失败",
+        move || {
+            oauth
+                .sign_out(&id_for_blocking)
+                .map_err(map_oauth_manager_error)
+        },
+    )
+    .await?;
+    services
+        .runtime
+        .notify_user_external_mcp_changed(&server_id)
+        .await;
+    Ok(())
+}
+
+/// Maps `OAuthManagerError` to a structured `HostCommandError` without leaking raw secrets.
+fn map_oauth_manager_error(err: crate::mcp_host::OAuthManagerError) -> HostCommandError {
+    use crate::mcp_host::OAuthManagerError;
+    let code = match &err {
+        OAuthManagerError::NotFound(_) => CommandFailureCode::ExternalMcpNotFound,
+        OAuthManagerError::NotOAuthServer(_) => CommandFailureCode::ExternalMcpInvalidConfig,
+        OAuthManagerError::Cancelled => CommandFailureCode::HostCommandFailed,
+        OAuthManagerError::TimedOut => CommandFailureCode::ExternalMcpProbeTimeout,
+        OAuthManagerError::AuthFailed(_) | OAuthManagerError::BrowserOpenFailed(_) => {
+            CommandFailureCode::ExternalMcpProbeFailed
+        }
+    };
+    HostCommandError::host_with_detail(
+        code,
+        stage::HOST,
+        "外部 MCP OAuth 操作失败",
+        err.to_string(),
+    )
 }

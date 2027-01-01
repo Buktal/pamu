@@ -4,6 +4,7 @@
 pub(crate) mod entry;
 pub mod extensions;
 mod host;
+pub mod local_mcp;
 pub mod providers;
 pub mod runtime;
 pub mod scheduled_tasks;

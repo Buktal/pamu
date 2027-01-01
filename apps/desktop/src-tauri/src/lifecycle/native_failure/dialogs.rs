@@ -56,6 +56,12 @@ fn open_data_directory(app: &AppHandle, data_dir: &Path) -> Result<(), tauri_plu
         .open_path(target.to_string_lossy(), None::<&str>)
 }
 
+/// Reports whether the host is running headless in `--background` mode and must suppress modal dialogs.
+fn suppress_native_dialogs(app: &AppHandle) -> bool {
+    app.try_state::<DesktopHost>()
+        .is_some_and(|host| host.startup.should_suppress_native_dialogs())
+}
+
 /// Shows a cold data-operation failure with its existing incident number and then exits the host.
 pub(crate) fn show_cold_data_failure(
     app: &AppHandle,
@@ -64,6 +70,11 @@ pub(crate) fn show_cold_data_failure(
     summary: &str,
     id: Uuid,
 ) {
+    if suppress_native_dialogs(app) {
+        diagnostics::failure(stage::STORAGE, "后台模式已抑制数据操作失败模态窗");
+        exit::schedule_host_transition(app, true);
+        return;
+    }
     if let Some(window) = app.get_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
@@ -94,6 +105,17 @@ pub(in crate::lifecycle) fn handle_storage_open_failure(
     database_path: PathBuf,
     failure: StartupStorageFailure,
 ) {
+    if suppress_native_dialogs(app) {
+        let error_id = diagnostics::failure(stage::STORAGE, "后台模式无法打开 Pamu 用户数据");
+        if let Some(host) = app.try_state::<DesktopHost>() {
+            host.startup.record_startup_error(
+                crate::lifecycle::startup::HostStartupError::from_storage_failure(
+                    &failure, error_id,
+                ),
+            );
+        }
+        return;
+    }
     let id = diagnostics::failure(stage::STORAGE, "无法打开 Pamu 用户数据");
     let data_dir = database_path
         .parent()
@@ -237,6 +259,14 @@ fn show_issue_with_data_dir(
     severity: IssueSeverity,
 ) {
     let fatal = matches!(severity, IssueSeverity::Fatal);
+    if suppress_native_dialogs(app) {
+        diagnostics::failure(notice.stage, notice.summary.zh);
+        if fatal {
+            exit::allow_immediate_exit(app);
+            app.exit(1);
+        }
+        return;
+    }
     let english = resolve_native_english(app, data_dir);
     let labels = native_dialog_labels(english);
     let (directory, logs_unwritable) = app

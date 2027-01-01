@@ -45,11 +45,21 @@ pub struct CredentialsVaultResetOutcome {
     pub effects: HostConfigEffects,
 }
 
-/// Clears all `sec_*` references across persisted provider instances and external MCP servers
-/// before removing `secrets.enc` and any stale OS keyring entry under the host transaction lock.
-pub fn reset_credentials_vault(
+/// Teardown hook invoked synchronously while holding the host mutation lock immediately after
+/// clearing persisted secret references and removing `secrets.enc`, allowing the desktop host to
+/// stop optional external local MCP HTTP listeners and sever active external/OAuth streams.
+pub trait VaultResetTeardownHook: Send + Sync {
+    /// Stops live external local MCP listeners and severs active external sessions and OAuth streams.
+    fn on_vault_reset(&self);
+}
+
+/// Clears all `sec_*` references across persisted host settings, disables optional external local
+/// MCP HTTP exposure, wipes `secrets.enc`, and invokes `teardown_hook` synchronously under the
+/// host mutation lock so live sessions are severed with zero residual auth window.
+pub fn reset_credentials_vault_with_hook(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
+    teardown_hook: &dyn VaultResetTeardownHook,
 ) -> Result<CredentialsVaultResetOutcome, CredentialsVaultResetError> {
     // Hold the mutation lock across both steps; clear settings refs first so a settings I/O failure
     // never destroys the encrypted vault while leaving dangling `sec_*` references behind.
@@ -57,6 +67,7 @@ pub fn reset_credentials_vault(
         let (updated, (cleared_secret_refs, affected_external_mcp_ids)) = settings
             .try_update::<(usize, Vec<String>), SettingsError>(|cfg| {
                 let mut cleared = cfg.outbound_proxy.clear_secret_refs();
+                cleared += cfg.local_mcp.clear_secret_refs();
                 for instance in cfg.provider_instances.values_mut() {
                     cleared += instance.clear_secret_refs();
                 }
@@ -79,9 +90,11 @@ pub fn reset_credentials_vault(
             updated.outbound_proxy.into(),
             None,
         );
+        teardown_hook.on_vault_reset();
         let mut effects = HostConfigEffects::default()
             .with_codex_watcher()
-            .invalidate_all_catalogs();
+            .invalidate_all_catalogs()
+            .disconnect_local_mcp_and_oauth();
         for server_id in affected_external_mcp_ids {
             effects = effects.notify_external_mcp(server_id);
         }

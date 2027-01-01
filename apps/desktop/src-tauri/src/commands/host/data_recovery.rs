@@ -19,7 +19,7 @@ use crate::{
         entry::{await_dialog_selection, run_blocking_command},
     },
     host::DesktopHost,
-    host_store::data_reset::{reset_credentials_vault, reset_local_data},
+    host_store::data_reset::{reset_credentials_vault_with_hook, reset_local_data},
     lifecycle::{exit, startup::DATABASE_FILE_NAME},
 };
 
@@ -224,20 +224,25 @@ pub async fn shell_reset_credentials_vault(
     let _action = claim_data_action(app)?;
     let host = app.state::<DesktopHost>();
     let services = host.require_services()?;
-    let (settings, secrets) = (services.settings.clone(), services.secrets.clone());
+    let (settings, secrets, mcp_host) = (
+        services.settings.clone(),
+        services.secrets.clone(),
+        services.mcp_host.clone(),
+    );
 
     let outcome = run_blocking_command(
         CommandFailureCode::IoError,
         stage::STORAGE,
         "本地凭据库重置任务异常中止",
         move || {
-            reset_credentials_vault(&settings, &secrets)
+            reset_credentials_vault_with_hook(&settings, &secrets, mcp_host.as_ref())
                 .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))
         },
     )
     .await?;
 
     outcome.effects.apply(services).await;
+    host.startup.clear_vault_error();
     diagnostics::info(stage::STORAGE, "已重置本地凭据库并清理悬空凭据引用");
     Ok(outcome.result)
 }

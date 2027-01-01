@@ -5,12 +5,15 @@ mod bounds;
 mod guards;
 mod local_server;
 mod more_menu;
+mod perception;
 mod picker_poll;
 mod picker_script;
 mod url_policy;
 
 #[cfg(test)]
 mod tests;
+
+pub use self::perception::DesktopHostToolkitProvider;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -42,8 +45,10 @@ use self::{
 };
 
 pub(super) struct BrowserTabEntry {
-    webview: Webview,
-    last_used_seq: u64,
+    pub(super) webview: Webview,
+    pub(super) last_used_seq: u64,
+    pub(super) last_url: String,
+    pub(super) last_title: Option<String>,
     last_bounds: BrowserViewportBounds,
     last_scale_factor: f64,
     bounds_version: u64,
@@ -125,6 +130,15 @@ impl BrowserPreviewManager {
         if let Some(existing) =
             self.existing_webview_and_abort_picker(&tab_id, Some((&bounds, scale_factor)))
         {
+            if let Some(entry) = self
+                .state
+                .lock()
+                .expect("browser preview lock poisoned")
+                .tabs
+                .get_mut(&tab_id)
+            {
+                entry.last_url = normalized.clone();
+            }
             existing
                 .navigate(parsed_url)
                 .map_err(|_| "Failed to navigate browser preview")?;
@@ -158,6 +172,7 @@ impl BrowserPreviewManager {
             armed: true,
         };
         let initial_phys = effective_physical_bounds(&bounds, scale_factor, window_hidden);
+        let initial_url_for_install = normalized.clone();
         tokio::task::spawn_blocking(move || {
             let label_guard = InFlightLabelGuard {
                 state: std::sync::Arc::clone(&state_for_create),
@@ -167,6 +182,7 @@ impl BrowserPreviewManager {
             let (created, applied_state) = create_child_webview(
                 &window,
                 &app_handle,
+                &state_for_create,
                 &tab_id_for_create,
                 &label_for_create,
                 parsed_url,
@@ -178,6 +194,7 @@ impl BrowserPreviewManager {
                 &tab_id_for_create,
                 create_gen,
                 created,
+                initial_url_for_install,
                 applied_state,
                 (bounds_for_create, scale_factor),
                 label_guard,
@@ -525,11 +542,16 @@ impl BrowserPreviewManager {
 }
 
 /// Commits a newly created child WebView if its reservation is still current, or closes it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "installs newly created child WebView with its initial URL, geometry, and reservation guards"
+)]
 fn install_created_webview(
     state: &Arc<Mutex<BrowserPreviewState>>,
     tab_id: &str,
     create_gen: u64,
     created: Webview,
+    initial_url: String,
     applied_state: AppliedWebviewState,
     viewport: (BrowserViewportBounds, f64),
     mut label_guard: InFlightLabelGuard,
@@ -555,6 +577,8 @@ fn install_created_webview(
                 BrowserTabEntry {
                     webview: created,
                     last_used_seq: seq,
+                    last_url: initial_url,
+                    last_title: None,
                     last_bounds,
                     last_scale_factor,
                     bounds_version,
@@ -666,25 +690,38 @@ fn dispose_tab_entry(entry: BrowserTabEntry) {
     let _ = entry.webview.close();
 }
 
-/// Builds and attaches an unprivileged child WebView to `window` with navigation & popup guards.
+/// Builds and attaches an unprivileged child WebView to `window` with navigation, popup, and
+/// lightweight console-error capture guards.
 fn create_child_webview(
     window: &Window,
     app_handle: &AppHandle,
+    state: &Arc<Mutex<BrowserPreviewState>>,
     tab_id: &str,
     label: &str,
     parsed_url: Url,
     initial_phys: Option<PhysicalBoundsRect>,
 ) -> Result<(Webview, AppliedWebviewState), &'static str> {
     let title_app = app_handle.clone();
+    let title_state = Arc::clone(state);
     let title_tab_id = tab_id.to_string();
     let load_app = app_handle.clone();
+    let load_state = Arc::clone(state);
     let load_tab_id = tab_id.to_string();
 
     let builder = WebviewBuilder::new(label, tauri::WebviewUrl::External(parsed_url))
         .focused(false)
+        .initialization_script(perception::INSTALL_CONSOLE_ERROR_CAPTURE_SCRIPT)
         .on_navigation(is_allowed_child_navigation)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_document_title_changed(move |_, title| {
+            if let Some(entry) = title_state
+                .lock()
+                .expect("browser preview lock poisoned")
+                .tabs
+                .get_mut(&title_tab_id)
+            {
+                entry.last_title = Some(title.clone());
+            }
             emit_browser_event(
                 &title_app,
                 BrowserPreviewEventPayload::TitleChanged {
@@ -695,11 +732,20 @@ fn create_child_webview(
         })
         .on_page_load(move |_, payload| {
             let is_loading = matches!(payload.event(), PageLoadEvent::Started);
+            let url = payload.url().to_string();
+            if let Some(entry) = load_state
+                .lock()
+                .expect("browser preview lock poisoned")
+                .tabs
+                .get_mut(&load_tab_id)
+            {
+                entry.last_url = url.clone();
+            }
             emit_browser_event(
                 &load_app,
                 BrowserPreviewEventPayload::Navigated {
                     tab_id: load_tab_id.clone(),
-                    url: payload.url().to_string(),
+                    url,
                     is_loading,
                 },
             );

@@ -420,7 +420,8 @@ mod startup_tests {
     use std::fs;
 
     use super::super::{
-        native_failure::StartupStorageFailure, startup::*,
+        native_failure::StartupStorageFailure,
+        startup::{state::READY, storage::open_storage_at, *},
         window::builder::is_allowed_webview_navigation,
     };
     use crate::host_store::settings::{DesktopSettings, SETTINGS_FILE_NAME};
@@ -476,7 +477,7 @@ mod startup_tests {
         let dir = tempfile::tempdir().unwrap();
         let bridge = dir.path().join("claude-bridge.mjs");
         {
-            let (_settings, _secrets, _resolver, runtime) =
+            let ((_settings, _secrets, _resolver, _ext_mcp, runtime), _vault_error) =
                 open_storage_at(dir.path(), bridge.clone(), "win.buktal.pamu.test").unwrap();
             drop(runtime);
         }
@@ -537,7 +538,7 @@ mod startup_tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(SETTINGS_FILE_NAME), "not-json").unwrap();
 
-        let (settings, _secrets, _resolver, _runtime) = open_storage_at(
+        let ((settings, _secrets, _resolver, _ext_mcp, _runtime), _vault_error) = open_storage_at(
             dir.path(),
             dir.path().join("claude-bridge.mjs"),
             "win.buktal.pamu.test",
@@ -1428,7 +1429,7 @@ mod notification_click_tests {
 
     use super::super::startup::{
         NOTIFICATION_THREAD_ID_KEY, NOTIFICATION_WORKSPACE_ID_KEY,
-        extract_notification_click_target,
+        orchestration::extract_notification_click_target,
     };
 
     #[test]
@@ -1703,5 +1704,533 @@ mod lifecycle_health_and_exit_tests {
                 .wait_for_draft_flush(Duration::from_millis(50))
                 .await
         );
+    }
+}
+
+mod background_and_cli_lifecycle_tests {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use pamu_agent_runtime::{CommandFailureCode, StorageFailureKind};
+    use tokio_util::sync::CancellationToken;
+    use uuid::Uuid;
+
+    use super::super::{
+        cli::{
+            BACKGROUND_FLAG, LaunchCommand, MCP_SUBCOMMAND, SingleInstanceAction,
+            classify_single_instance_args, parse_launch_args,
+        },
+        idle_exit::{
+            HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot,
+            HeadlessIdleTracker, MacOsDockPolicy, desired_macos_dock_policy,
+            run_headless_idle_loop,
+        },
+        native_failure::StartupStorageFailure,
+        startup::{
+            HostStartupError, HostStartupErrorKind, Startup, storage::open_storage_at_with_secrets,
+        },
+    };
+    use crate::host_store::secrets::{InstanceSecretStore, MasterKeyProvider, SecretStoreError};
+
+    /// Master key provider stub returning a deterministic `SecretStoreError` for background fault tests.
+    struct FailingKeyProvider {
+        error: fn() -> SecretStoreError,
+    }
+
+    impl MasterKeyProvider for FailingKeyProvider {
+        fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+            Err((self.error)())
+        }
+
+        fn store_key(&self, _key: &[u8; 32]) -> Result<(), SecretStoreError> {
+            Err((self.error)())
+        }
+
+        fn delete_key(&self) -> Result<(), SecretStoreError> {
+            Err((self.error)())
+        }
+    }
+
+    /// Verifies early single-binary CLI parsing dispatches `mcp` before desktop flags and honors `--background` and `--`.
+    #[test]
+    fn early_cli_dispatch_separates_mcp_subcommand_and_background_flag() {
+        assert_eq!(
+            parse_launch_args(["pamu"]),
+            LaunchCommand::Desktop { background: false }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", BACKGROUND_FLAG]),
+            LaunchCommand::Desktop { background: true }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "-psn_0_12345", BACKGROUND_FLAG]),
+            LaunchCommand::Desktop { background: true }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", "--", BACKGROUND_FLAG]),
+            LaunchCommand::Desktop { background: false }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", MCP_SUBCOMMAND]),
+            LaunchCommand::McpBridge { args: Vec::new() }
+        );
+        assert_eq!(
+            parse_launch_args(["pamu", MCP_SUBCOMMAND, "--stdio", BACKGROUND_FLAG]),
+            LaunchCommand::McpBridge {
+                args: vec!["--stdio".into(), BACKGROUND_FLAG.into()],
+            }
+        );
+    }
+
+    /// Verifies secondary single-instance invocations ignore `--background` and `mcp` silently
+    /// while plain foreground launches activate or lazily create the main window.
+    #[test]
+    fn single_instance_callback_ignores_background_and_activates_foreground() {
+        let to_vec = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", BACKGROUND_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&[BACKGROUND_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--flag", BACKGROUND_FLAG])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", MCP_SUBCOMMAND])),
+            SingleInstanceAction::Ignore
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu"])),
+            SingleInstanceAction::ActivateMainWindow
+        );
+        assert_eq!(
+            classify_single_instance_args(&[]),
+            SingleInstanceAction::ActivateMainWindow
+        );
+        assert_eq!(
+            classify_single_instance_args(&to_vec(&["pamu", "--", BACKGROUND_FLAG])),
+            SingleInstanceAction::ActivateMainWindow
+        );
+    }
+
+    /// Verifies `--background` startup skips initial window creation, suppresses native dialogs,
+    /// leaves the 20s UI watchdog unarmed, and transitions cleanly when lazily activated.
+    #[test]
+    fn background_startup_skips_initial_window_and_disarms_watchdog_until_lazy_creation() {
+        let startup = Startup::default();
+        startup.configure_launch_mode(true);
+
+        assert!(startup.is_background_launch());
+        assert!(!startup.should_create_initial_window());
+        assert!(startup.should_suppress_native_dialogs());
+        assert!(!startup.has_opened_main_window());
+        assert!(!startup.is_ui_timeout_armed());
+
+        startup.mark_services_installed();
+        assert!(startup.are_services_installed());
+        assert!(!startup.has_opened_main_window());
+        assert!(!startup.is_ui_timeout_armed());
+
+        // Lazy main-window creation is claimed strictly once and permanently lifts headless mode.
+        assert!(startup.try_claim_main_window_creation());
+        assert!(!startup.try_claim_main_window_creation());
+        startup.mark_main_window_opened();
+        startup.mark_ui_timeout_armed();
+
+        assert!(startup.has_opened_main_window());
+        assert!(!startup.should_suppress_native_dialogs());
+        assert!(startup.is_ui_timeout_armed());
+        assert_eq!(startup.mark_ready(), Ok(true));
+        assert!(startup.is_ready());
+    }
+
+    /// Verifies a foreground activation arriving while `--background` storage is still opening
+    /// promotes the initial startup pass to create the main window immediately after service install.
+    #[test]
+    fn pending_foreground_activation_promotes_background_startup_to_create_window() {
+        let startup = Startup::default();
+        startup.configure_launch_mode(true);
+        assert!(!startup.should_create_initial_window());
+
+        startup.request_pending_activation();
+        assert!(startup.should_create_initial_window());
+        assert!(startup.take_pending_activation());
+        assert!(!startup.take_pending_activation());
+    }
+
+    /// Verifies background startup records controlled keyring/vault errors without popping dialogs
+    /// when `secrets.enc` exists and the OS keyring is locked or unavailable.
+    #[test]
+    fn background_startup_exposes_controlled_keyring_vault_error_without_blocking_storage() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = dir.path().join("claude-bridge.mjs");
+
+        // Seed an encrypted `secrets.enc` file using a healthy in-memory master key first.
+        let healthy_keyring = crate::host_store::tests::InMemoryMasterKeyProvider::new_arc();
+        let seeder = InstanceSecretStore::with_key_provider(dir.path(), healthy_keyring);
+        let mut batch = crate::host_store::secrets::SecretBatchPatch::default();
+        let _ = batch.stage_put("demo-secret-value").unwrap();
+        seeder.apply_batch(batch).unwrap();
+
+        // Re-open storage against a locked/unavailable keyring seam: SQLite still opens and a
+        // controlled bilingual vault error is returned without any modal dialog.
+        let locked_keyring: Arc<dyn MasterKeyProvider> = Arc::new(FailingKeyProvider {
+            error: || SecretStoreError::KeyringUnavailable,
+        });
+        let locked_secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            locked_keyring,
+        ));
+        let ((_settings, _secrets, _resolver, _ext_mcp, _services), vault_error) =
+            open_storage_at_with_secrets(dir.path(), bridge, locked_secrets).unwrap();
+        let vault_error =
+            vault_error.expect("locked keyring with existing vault must report error");
+        assert_eq!(vault_error.kind, HostStartupErrorKind::KeyringUnavailable);
+        assert_eq!(vault_error.code, CommandFailureCode::IoError);
+        assert!(!vault_error.summary_zh.is_empty());
+        assert!(
+            !vault_error
+                .summary_en
+                .chars()
+                .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+            "English vault error summary must not contain CJK: {}",
+            vault_error.summary_en
+        );
+
+        let startup = Startup::default();
+        startup.configure_launch_mode(true);
+        startup.set_vault_error(Some(vault_error.clone()));
+        assert_eq!(startup.vault_error(), Some(vault_error.clone()));
+        assert_eq!(startup.controlled_error(), Some(vault_error));
+        assert!(startup.should_suppress_native_dialogs());
+
+        startup.clear_vault_error();
+        assert_eq!(startup.vault_error(), None);
+        assert_eq!(startup.controlled_error(), None);
+
+        // Missing master key on an existing vault must classify as `CredentialVaultUnreadable`.
+        let empty_keyring = crate::host_store::tests::InMemoryMasterKeyProvider::new_arc();
+        let empty_secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            empty_keyring,
+        ));
+        let (_, missing_key_err) = open_storage_at_with_secrets(
+            dir.path(),
+            dir.path().join("claude-bridge.mjs"),
+            empty_secrets,
+        )
+        .unwrap();
+        let missing_key_err = missing_key_err.expect("missing master key must report vault error");
+        assert_eq!(
+            missing_key_err.kind,
+            HostStartupErrorKind::CredentialVaultUnreadable
+        );
+        assert_eq!(
+            missing_key_err.code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+    }
+
+    /// Verifies storage open failure recorded in background mode exposes stable `CommandFailureCode`
+    /// and takes precedence over vault errors until cleared or foreground-activated.
+    #[test]
+    fn background_storage_failure_exposes_controlled_error_and_suppresses_dialogs() {
+        let startup = Startup::default();
+        startup.configure_launch_mode(true);
+
+        let db_failure = StartupStorageFailure::Database {
+            kind: StorageFailureKind::CorruptDatabase,
+            summary: "对话数据库已损坏或无法读取。".into(),
+            summary_en: "The chat database is corrupted or unreadable.".into(),
+        };
+        let error_id = Uuid::new_v4();
+        let recorded = HostStartupError::from_storage_failure(&db_failure, error_id);
+        assert_eq!(recorded.kind, HostStartupErrorKind::StorageOpenFailed);
+        assert_eq!(recorded.code, CommandFailureCode::CorruptDatabase);
+        assert_eq!(recorded.error_id, error_id);
+
+        startup.record_startup_error(recorded.clone());
+        assert!(startup.should_suppress_native_dialogs());
+        assert_eq!(startup.startup_error(), Some(recorded.clone()));
+        assert_eq!(startup.controlled_error(), Some(recorded));
+    }
+
+    /// Verifies the 15-minute headless idle state machine across IPC connections, active tasks,
+    /// external HTTP exposure, foreground launch, and permanent disarm after opening main window.
+    #[test]
+    fn headless_idle_tracker_enforces_fifteen_minute_timeout_and_resets_on_activity() {
+        assert_eq!(HEADLESS_IDLE_EXIT_TIMEOUT, Duration::from_secs(15 * 60));
+
+        let mut tracker = HeadlessIdleTracker::default();
+        let t0 = Instant::now();
+
+        // Foreground launches are always disarmed.
+        let fg = HeadlessIdleSnapshot {
+            background_launch: false,
+            main_window_ever_opened: false,
+            local_ipc_connections: 0,
+            has_active_tasks: false,
+            external_http_enabled: false,
+        };
+        assert_eq!(tracker.evaluate(fg, t0), HeadlessIdleDecision::Disarmed);
+
+        // Background launch starts counting from t0 when completely idle.
+        let idle = HeadlessIdleSnapshot {
+            background_launch: true,
+            main_window_ever_opened: false,
+            local_ipc_connections: 0,
+            has_active_tasks: false,
+            external_http_enabled: false,
+        };
+        assert_eq!(
+            tracker.evaluate(idle, t0),
+            HeadlessIdleDecision::Waiting {
+                deadline: t0 + HEADLESS_IDLE_EXIT_TIMEOUT,
+            }
+        );
+        assert_eq!(
+            tracker.evaluate(
+                idle,
+                t0 + HEADLESS_IDLE_EXIT_TIMEOUT - Duration::from_secs(1)
+            ),
+            HeadlessIdleDecision::Waiting {
+                deadline: t0 + HEADLESS_IDLE_EXIT_TIMEOUT,
+            }
+        );
+
+        // Any local IPC connection, active task, or external HTTP resets the 15-minute clock.
+        let t_ipc = t0 + Duration::from_secs(600);
+        assert_eq!(
+            tracker.evaluate(
+                HeadlessIdleSnapshot {
+                    local_ipc_connections: 1,
+                    ..idle
+                },
+                t_ipc,
+            ),
+            HeadlessIdleDecision::Active
+        );
+        let t_after_ipc = t_ipc + Duration::from_secs(60);
+        assert_eq!(
+            tracker.evaluate(idle, t_after_ipc),
+            HeadlessIdleDecision::Waiting {
+                deadline: t_after_ipc + HEADLESS_IDLE_EXIT_TIMEOUT,
+            }
+        );
+
+        let t_task = t_after_ipc + Duration::from_secs(300);
+        assert_eq!(
+            tracker.evaluate(
+                HeadlessIdleSnapshot {
+                    has_active_tasks: true,
+                    ..idle
+                },
+                t_task,
+            ),
+            HeadlessIdleDecision::Active
+        );
+
+        let t_http = t_task + Duration::from_secs(60);
+        assert_eq!(
+            tracker.evaluate(
+                HeadlessIdleSnapshot {
+                    external_http_enabled: true,
+                    ..idle
+                },
+                t_http,
+            ),
+            HeadlessIdleDecision::Active
+        );
+
+        // Once completely idle for the full 15 minutes, tracker requests graceful exit.
+        let t_idle_final = t_http + Duration::from_secs(30);
+        assert_eq!(
+            tracker.evaluate(idle, t_idle_final),
+            HeadlessIdleDecision::Waiting {
+                deadline: t_idle_final + HEADLESS_IDLE_EXIT_TIMEOUT,
+            }
+        );
+        assert_eq!(
+            tracker.evaluate(idle, t_idle_final + HEADLESS_IDLE_EXIT_TIMEOUT),
+            HeadlessIdleDecision::ShouldExit
+        );
+
+        // Once the main window has ever been opened, headless idle exit is permanently disarmed.
+        assert_eq!(
+            tracker.evaluate(
+                HeadlessIdleSnapshot {
+                    main_window_ever_opened: true,
+                    ..idle
+                },
+                t_idle_final + HEADLESS_IDLE_EXIT_TIMEOUT + Duration::from_secs(60),
+            ),
+            HeadlessIdleDecision::Disarmed
+        );
+    }
+
+    /// Verifies macOS Dock activation policy stays `Accessory` while headless in `--background`
+    /// and promotes permanently to `Regular` once the main window opens or in foreground launch.
+    #[test]
+    fn macos_dock_policy_tracks_headless_background_and_main_window_promotion() {
+        assert_eq!(
+            desired_macos_dock_policy(true, false),
+            MacOsDockPolicy::Accessory
+        );
+        assert_eq!(
+            desired_macos_dock_policy(true, true),
+            MacOsDockPolicy::Regular
+        );
+        assert_eq!(
+            desired_macos_dock_policy(false, false),
+            MacOsDockPolicy::Regular
+        );
+        assert_eq!(
+            desired_macos_dock_policy(false, true),
+            MacOsDockPolicy::Regular
+        );
+    }
+
+    /// Verifies the async headless idle monitor waits while local IPC connections or external HTTP
+    /// remain active, triggers shutdown once continuously idle, and disarms if main window opens.
+    #[tokio::test]
+    async fn headless_idle_loop_waits_for_ipc_disconnect_and_disarms_on_window_open() {
+        let startup = Arc::new(Startup::default());
+        startup.configure_launch_mode(true);
+
+        let guard = startup.acquire_local_ipc_connection();
+        assert_eq!(startup.local_ipc_connection_count(), 1);
+
+        let triggered = Arc::new(AtomicBool::new(false));
+        let triggered_clone = Arc::clone(&triggered);
+        let shutdown = CancellationToken::new();
+        let startup_for_loop = Arc::clone(&startup);
+        let shutdown_for_loop = shutdown.clone();
+        let task = tokio::spawn(async move {
+            run_headless_idle_loop(
+                &startup_for_loop,
+                shutdown_for_loop,
+                Duration::from_millis(60),
+                Duration::from_millis(20),
+                || async { (false, false) },
+                move || {
+                    triggered_clone.store(true, Ordering::Release);
+                },
+            )
+            .await;
+        });
+
+        // While the local IPC connection guard is held past the timeout, auto-exit must not fire.
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(!triggered.load(Ordering::Acquire));
+
+        // Keeping external HTTP active after IPC disconnects must continue deferring auto-exit.
+        startup.set_external_http_active(true);
+        drop(guard);
+        assert_eq!(startup.local_ipc_connection_count(), 0);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!triggered.load(Ordering::Acquire));
+
+        // Disabling external HTTP starts the idle countdown and triggers auto-exit promptly.
+        startup.set_external_http_active(false);
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("idle loop must complete once auto-exit fires")
+            .unwrap();
+        assert!(triggered.load(Ordering::Acquire));
+
+        // Opening the main window must disarm the loop cleanly without triggering auto-exit.
+        let startup_disarm = Arc::new(Startup::default());
+        startup_disarm.configure_launch_mode(true);
+        let disarmed_trigger = Arc::new(AtomicBool::new(false));
+        let disarmed_clone = Arc::clone(&disarmed_trigger);
+        let startup_for_disarm = Arc::clone(&startup_disarm);
+        let disarm_task = tokio::spawn(async move {
+            run_headless_idle_loop(
+                &startup_for_disarm,
+                CancellationToken::new(),
+                Duration::from_millis(200),
+                Duration::from_millis(20),
+                || async { (false, false) },
+                move || {
+                    disarmed_clone.store(true, Ordering::Release);
+                },
+            )
+            .await;
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        startup_disarm.mark_main_window_opened();
+        tokio::time::timeout(Duration::from_secs(2), disarm_task)
+            .await
+            .expect("idle loop must exit promptly when main window opens")
+            .unwrap();
+        assert!(!disarmed_trigger.load(Ordering::Acquire));
+    }
+
+    /// Verifies headless idle auto-exit checks `local_mcp.enabled && local_mcp.http_enabled` so
+    /// disabling the master switch while `http_enabled` remains `true` still allows auto-exit.
+    #[tokio::test]
+    async fn headless_idle_exit_requires_master_enabled_for_external_http() {
+        use super::super::idle_exit::is_external_http_enabled_in_settings;
+        use pamu_agent_runtime::host_contracts::LocalMcpSettings;
+
+        let disabled_master = LocalMcpSettings {
+            enabled: false,
+            http_enabled: true,
+            ..LocalMcpSettings::default()
+        };
+        assert!(!is_external_http_enabled_in_settings(&disabled_master));
+
+        let enabled_both = LocalMcpSettings {
+            enabled: true,
+            http_enabled: true,
+            ..LocalMcpSettings::default()
+        };
+        assert!(is_external_http_enabled_in_settings(&enabled_both));
+
+        let enabled_master_only = LocalMcpSettings {
+            enabled: true,
+            http_enabled: false,
+            ..LocalMcpSettings::default()
+        };
+        assert!(!is_external_http_enabled_in_settings(&enabled_master_only));
+
+        let startup = Arc::new(Startup::default());
+        startup.configure_launch_mode(true);
+        let triggered = Arc::new(AtomicBool::new(false));
+        let triggered_clone = Arc::clone(&triggered);
+        let sample_settings = disabled_master.clone();
+        let startup_for_loop = Arc::clone(&startup);
+        let task = tokio::spawn(async move {
+            run_headless_idle_loop(
+                &startup_for_loop,
+                CancellationToken::new(),
+                Duration::from_millis(50),
+                Duration::from_millis(15),
+                move || {
+                    let active = is_external_http_enabled_in_settings(&sample_settings);
+                    async move { (false, active) }
+                },
+                move || {
+                    triggered_clone.store(true, Ordering::Release);
+                },
+            )
+            .await;
+        });
+
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("headless host with enabled=false & http_enabled=true must auto-exit")
+            .unwrap();
+        assert!(triggered.load(Ordering::Acquire));
     }
 }

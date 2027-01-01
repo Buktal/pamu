@@ -130,7 +130,7 @@ pub(super) fn install_system_tray(app: &AppHandle) {
             .menu(&menu)
             .show_menu_on_left_click(false)
             .on_menu_event(|host, event| match event.id().as_ref() {
-                ACTION_SHOW => super::startup::focus_main_window(host),
+                ACTION_SHOW => super::startup::activate(host),
                 ACTION_QUIT => super::exit::request_exit(host),
                 _ => {}
             })
@@ -141,7 +141,7 @@ pub(super) fn install_system_tray(app: &AppHandle) {
                     ..
                 } = event
                 {
-                    super::startup::focus_main_window(tray.app_handle());
+                    super::startup::activate(tray.app_handle());
                 }
             })
             .build(app)?;
