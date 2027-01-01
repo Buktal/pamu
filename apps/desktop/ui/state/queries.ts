@@ -216,6 +216,9 @@ export function useWorkspacesQuery() {
   return {
     workspaces: query.data ?? EMPTY_WORKSPACES,
     isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
   };
 }
 
@@ -230,6 +233,9 @@ export function useThreadsQuery() {
   return {
     threads: query.data ?? EMPTY_THREADS,
     isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
   };
 }
 
