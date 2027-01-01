@@ -587,7 +587,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 205 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 210 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -599,8 +599,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        205,
-        "expected exact 205 Tauri IPC commands under src/commands/"
+        210,
+        "expected exact 210 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();

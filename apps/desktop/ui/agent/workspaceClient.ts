@@ -301,6 +301,23 @@ export const commitGitChanges = bindCommand("commitGitChanges", (request) =>
   unwrapCommand(() => ipcCommands.agentGitCommit(request)),
 );
 
+export const generateCommitMessage = bindCommand(
+  "generateCommitMessage",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentGitGenerateCommitMessage(request)),
+);
+
+export const generatePullRequestDraft = bindCommand(
+  "generatePullRequestDraft",
+  (request) => unwrapCommand(() => ipcCommands.agentPrGenerateDraft(request)),
+);
+
+export const cancelTextGeneration = bindCommand(
+  "cancelTextGeneration",
+  (requestId) =>
+    unwrapVoidCommand(() => ipcCommands.agentCancelTextGeneration(requestId)),
+);
+
 export const listGitBranches = bindCommand(
   "listGitBranches",
   (workspaceId, worktreePath) =>

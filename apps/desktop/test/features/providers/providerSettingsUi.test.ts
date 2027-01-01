@@ -1392,9 +1392,15 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         CONTRACT_DEFAULT_CAPABILITIES[driver],
       );
       expect(Object.keys(DEFAULT_PROVIDER_CAPABILITIES[driver])).toHaveLength(
-        24,
+        25,
       );
     }
+    expect(DEFAULT_PROVIDER_CAPABILITIES.claude.steer).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.codex.steer).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.opencode.steer).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.pi.steer).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.antigravity.steer).toBe(false);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.acp.steer).toBe(false);
     expect(DEFAULT_PROVIDER_ACCENT_COLOR.pi).toBe("amber");
     expect(DEFAULT_PROVIDER_CAPABILITIES.pi.externalMcp).toBe(false);
     expect(DEFAULT_PROVIDER_CAPABILITIES.claude.externalMcp).toBe(true);
