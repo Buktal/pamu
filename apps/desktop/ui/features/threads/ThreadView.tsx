@@ -176,7 +176,7 @@ function ThreadStageContent({
   }, [actions.handleCancelCompaction]);
 
   return (
-    <MarkdownWorkspaceContext.Provider value={markdownWorkspaceCtx}>
+    <MarkdownWorkspaceContext value={markdownWorkspaceCtx}>
       {projectedThread.importedAt !== null && (
         <ImportedThreadOriginBanner
           thread={projectedThread}
@@ -307,7 +307,7 @@ function ThreadStageContent({
           onDismiss={() => dismissRecoveryTurn(pendingRecovery.turnId)}
         />
       )}
-    </MarkdownWorkspaceContext.Provider>
+    </MarkdownWorkspaceContext>
   );
 }
 

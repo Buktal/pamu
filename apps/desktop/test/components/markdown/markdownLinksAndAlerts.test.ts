@@ -47,7 +47,7 @@ function renderMarkdown(
       TooltipProvider,
       null,
       createElement(
-        MarkdownWorkspaceContext.Provider,
+        MarkdownWorkspaceContext,
         { value: ctx },
         createElement(MarkdownContent, { content }),
       ),
@@ -209,7 +209,7 @@ describe("Markdown workspace links, inline-code chips, alerts, and fence titles"
         TooltipProvider,
         null,
         createElement(
-          MarkdownWorkspaceContext.Provider,
+          MarkdownWorkspaceContext,
           { value: WORKSPACE_CTX },
           createElement(
             WorkspaceReferenceChip,

@@ -131,7 +131,7 @@ export function SidePaneCanvasContent({
     >
       <Suspense fallback={<SidePaneChunkFallback />}>
         <DiffWorkerPoolProvider>
-          <MarkdownWorkspaceContext.Provider value={sidePaneMarkdownCtx}>
+          <MarkdownWorkspaceContext value={sidePaneMarkdownCtx}>
             <WorkspaceSidePane
               executionRoot={activeExecutionRoot}
               showCloseButton={false}
@@ -236,7 +236,7 @@ export function SidePaneCanvasContent({
                 </Suspense>
               )}
             />
-          </MarkdownWorkspaceContext.Provider>
+          </MarkdownWorkspaceContext>
         </DiffWorkerPoolProvider>
       </Suspense>
     </div>
