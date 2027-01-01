@@ -10,6 +10,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+use pamu_platform::paths::is_within_canonical_root;
 use pamu_provider_api::util::encode_base64;
 use sha2::{Digest, Sha256};
 
@@ -17,7 +18,10 @@ use crate::RuntimeError;
 
 use super::{
     WorkspaceDocumentPreviewKind, WorkspaceFilePreview, canonicalize_workspace_root,
-    validate::{issue_to_runtime_error, resolve_workspace_path_readonly},
+    validate::{
+        contains_git_metadata_relative, issue_to_runtime_error, parse_safe_relative_path,
+        resolve_workspace_path_readonly,
+    },
 };
 
 /// Hard upper bound (8 MiB) on full text or raster image preview payloads.
@@ -71,6 +75,10 @@ pub(crate) fn read_workspace_file_preview_with_limits(
     })?;
     let reported_size = metadata.len();
     let modified_unix_ms = metadata_modified_unix_ms(&metadata);
+    let path_editable = !resolved.is_symlink
+        && parse_safe_relative_path(&resolved.relative_path).is_some()
+        && is_within_canonical_root(&canonical_root, &resolved.canonical_path)
+        && !contains_git_metadata_relative(&canonical_root, &resolved.canonical_path);
 
     let extension = extract_lowercase_extension(&resolved.canonical_path);
 
@@ -110,6 +118,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
             max_bytes,
             extension,
             modified_unix_ms,
+            false,
         );
     }
 
@@ -132,6 +141,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
             max_bytes,
             extension,
             modified_unix_ms,
+            false,
         );
     }
 
@@ -144,6 +154,7 @@ pub(crate) fn read_workspace_file_preview_with_limits(
         max_bytes,
         extension,
         modified_unix_ms,
+        path_editable,
     )
 }
 
@@ -214,6 +225,10 @@ fn read_raster_image_preview(
 }
 
 /// Classifies a bounded byte buffer as UTF-8 text or binary using NUL check + truncation-tolerant UTF-8 decoding.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal preview builder carries bounded metadata fields from the open file handle"
+)]
 fn classify_text_or_binary(
     relative_path: String,
     bytes: &[u8],
@@ -222,6 +237,7 @@ fn classify_text_or_binary(
     limit_bytes: u64,
     extension: Option<String>,
     modified_unix_ms: Option<u64>,
+    path_editable: bool,
 ) -> Result<WorkspaceFilePreview, RuntimeError> {
     if bytes.contains(&0) {
         let mime_type = binary_hint_mime_type(bytes, extension.as_deref());
@@ -253,8 +269,9 @@ fn classify_text_or_binary(
     };
 
     let display_text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    // Compute SHA-256 over the exact raw disk bytes only for complete (non-truncated) text files.
-    let content_sha256 = (!truncated).then(|| sha256_hex(bytes));
+    let editable = !truncated && path_editable;
+    // Compute SHA-256 over the exact raw disk bytes only for editable (complete, contained) text files.
+    let content_sha256 = editable.then(|| sha256_hex(bytes));
 
     Ok(WorkspaceFilePreview::Text {
         relative_path,
@@ -266,6 +283,7 @@ fn classify_text_or_binary(
         extension,
         content_sha256,
         modified_unix_ms,
+        editable,
     })
 }
 

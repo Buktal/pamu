@@ -55,7 +55,8 @@ async fn read_only_preview_exposes_only_bounded_display_data() {
             "truncated": false,
             "limitBytes": 8 * 1024 * 1024,
             "extension": "txt",
-            "contentSha256": "ce1147fdc2c0b2bae8886109c9ea731213a5bd591e0755f1fc3ec699b5f0b003"
+            "contentSha256": "ce1147fdc2c0b2bae8886109c9ea731213a5bd591e0755f1fc3ec699b5f0b003",
+            "editable": true
         })
     );
 }

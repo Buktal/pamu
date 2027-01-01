@@ -53,6 +53,7 @@ function markdownPreview(relativePath: string): WorkspaceFilePreview {
     extension: "md",
     contentSha256: `sha256-${relativePath}`,
     modifiedUnixMs: 1_700_000_000_000,
+    editable: true,
   };
 }
 

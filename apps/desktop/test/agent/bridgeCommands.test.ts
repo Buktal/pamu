@@ -391,6 +391,7 @@ describe("In-memory desktop bridge command wrappers", () => {
       extension: "ts",
       contentSha256: "sha256-initial",
       modifiedUnixMs: 1_700_000_000_000,
+      editable: true,
     };
     const writtenPreviewResp: WorkspaceFilePreview = {
       ...previewResp,

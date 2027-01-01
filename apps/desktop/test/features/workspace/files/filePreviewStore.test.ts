@@ -49,6 +49,7 @@ function textPreview(
     extension: "txt",
     contentSha256: `sha256-${relativePath}-${content.length}`,
     modifiedUnixMs: 1_700_000_000_000,
+    editable: true,
   };
   return preview;
 }
@@ -633,6 +634,7 @@ test("round9: stale checkExternalModification started before saveFileTab cannot 
     extension: "txt",
     contentSha256: "sha-v1",
     modifiedUnixMs: 1,
+    editable: true,
   };
   const sha2: WorkspaceFilePreview = {
     kind: "text",
@@ -645,6 +647,7 @@ test("round9: stale checkExternalModification started before saveFileTab cannot 
     extension: "txt",
     contentSha256: "sha-v2",
     modifiedUnixMs: 2,
+    editable: true,
   };
   installTestTransports({
     agent: {

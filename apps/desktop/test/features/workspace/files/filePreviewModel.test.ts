@@ -16,6 +16,7 @@ const EIGHT_MIB = 8 * 1024 * 1024;
 const BASE_TEXT_META = {
   contentSha256: "sha256-fixture",
   modifiedUnixMs: 1_700_000_000_000,
+  editable: true,
 };
 
 describe("filePreviewModel", () => {

@@ -23,8 +23,10 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
+import { classifyWorkspaceFilePreview } from "@/features/workspace/file-preview/filePreviewModel";
 import {
   createWorkspaceFilePreviewStore,
+  isPreviewEditable,
   isTabDirty,
   useWorkspaceFilePreviewStore,
 } from "@/features/workspace/file-preview/filePreviewStore";
@@ -32,6 +34,7 @@ import {
   createQuickEditorCompartments,
   createQuickEditorState,
 } from "@/features/workspace/file-preview/quickEditCodeMirror";
+import { resolvePreviewEditDisabledReason } from "@/features/workspace/file-preview/quickEditHelpers";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import { findDirtyFileSidePaneTabs } from "@/features/workspace/pane/useDirtyFileTabCloseGuard";
 import i18n from "@/i18n";
@@ -61,9 +64,10 @@ function makeTextPreview(
   relativePath: string,
   content: string,
   sha: string,
-  options?: { truncated?: boolean; byteLength?: number },
+  options?: { truncated?: boolean; byteLength?: number; editable?: boolean },
 ): WorkspaceFilePreview {
   const truncated = options?.truncated ?? false;
+  const editable = options?.editable ?? !truncated;
   return {
     kind: "text",
     relativePath,
@@ -74,8 +78,9 @@ function makeTextPreview(
     truncated,
     limitBytes: EIGHT_MIB,
     extension: relativePath.split(".").pop() ?? null,
-    contentSha256: truncated ? null : sha,
+    contentSha256: editable ? sha : null,
     modifiedUnixMs: 1_700_000_000_000,
+    editable,
   };
 }
 
@@ -592,5 +597,35 @@ describe("filePreviewStore quick edit lifecycle", () => {
     expect(bindings).toContain("mod-[");
     expect(bindings).not.toContain("tab");
     expect(bindings).not.toContain("shift-tab");
+  });
+
+  test("blocks inline editing and surfaces read-only reason for non-editable text previews", async () => {
+    const readOnlyPreview = makeTextPreview(
+      ".git/config",
+      "[core]\n",
+      "sha-git",
+      {
+        editable: false,
+      },
+    );
+    expect(isPreviewEditable(readOnlyPreview)).toBe(false);
+    expect(
+      resolvePreviewEditDisabledReason(
+        classifyWorkspaceFilePreview(readOnlyPreview),
+      ),
+    ).toBe("files.editDisabledReadOnly");
+
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async () => readOnlyPreview,
+      },
+    });
+    const store = createWorkspaceFilePreviewStore();
+    await store
+      .getState()
+      .openFileTab({ ...root, relativePath: ".git/config" });
+    store.getState().enterEditMode(root.rootKey, ".git/config");
+    const tab = store.getState().byRoot[root.rootKey].tabs[0];
+    expect(tab.edit).toBeNull();
   });
 });

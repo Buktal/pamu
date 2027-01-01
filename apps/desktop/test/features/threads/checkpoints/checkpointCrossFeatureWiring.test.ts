@@ -91,6 +91,7 @@ function makeTextPreview(
     extension: "ts",
     contentSha256: `sha256-${relativePath}-${_revision}`,
     modifiedUnixMs: 1_700_000_000_000,
+    editable: true,
   };
 }
 

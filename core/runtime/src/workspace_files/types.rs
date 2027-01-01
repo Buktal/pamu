@@ -97,6 +97,7 @@ pub enum WorkspaceFilePreview {
         extension: Option<String>,
         content_sha256: Option<String>,
         modified_unix_ms: Option<u64>,
+        editable: bool,
     },
     Image {
         relative_path: String,
