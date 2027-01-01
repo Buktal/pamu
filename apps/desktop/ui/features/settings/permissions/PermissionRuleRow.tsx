@@ -4,10 +4,16 @@
 
 import type { CommandRuleEffect } from "@pamu/contracts";
 import { Check, Pencil, ShieldBan, ShieldCheck, Trash2, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppInputGroup, AppInputGroupInput } from "@/components/FormField";
+import {
+  AppInputGroup,
+  AppInputGroupInput,
+  FormField,
+  FormFieldError,
+  FormFieldLabel,
+} from "@/components/FormField";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -48,7 +54,6 @@ export function PermissionRuleRow({
   onDelete,
 }: PermissionRuleRowProps) {
   const { t } = useTranslation();
-  const errorId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const wasEditingRef = useRef(editing);
@@ -123,7 +128,7 @@ export function PermissionRuleRow({
         data-testid="permission-rule-row-editing"
         className="flex flex-col gap-2 px-4 py-3"
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-end gap-2">
           <SegmentedControl
             variant="recessed"
             size="sm"
@@ -144,15 +149,16 @@ export function PermissionRuleRow({
               },
             ]}
           />
-          <div className="min-w-48 flex-1">
+          <FormField className="w-auto min-w-48 flex-1 gap-1">
+            <FormFieldLabel className="text-xs text-subtle-foreground">
+              {t("settings.permissions.patternLabel")}
+            </FormFieldLabel>
             <AppInputGroup>
               <AppInputGroupInput
                 ref={inputRef}
                 type="text"
                 disabled={busy}
                 value={draftPattern}
-                aria-invalid={validationError ? true : undefined}
-                aria-describedby={validationError ? errorId : undefined}
                 onChange={(event) => {
                   setDraftPattern(event.target.value);
                   setValidationError(null);
@@ -182,11 +188,15 @@ export function PermissionRuleRow({
                     cancelEdit();
                   }
                 }}
-                aria-label={t("settings.permissions.patternLabel")}
                 className="font-mono text-sm"
               />
             </AppInputGroup>
-          </div>
+            {validationError && (
+              <FormFieldError className="text-xs">
+                {validationError}
+              </FormFieldError>
+            )}
+          </FormField>
           <div className="flex items-center gap-1.5">
             <Button
               type="button"
@@ -211,15 +221,6 @@ export function PermissionRuleRow({
             </Button>
           </div>
         </div>
-        {validationError && (
-          <p
-            id={errorId}
-            role="alert"
-            className="text-xs text-destructive-surface-foreground"
-          >
-            {validationError}
-          </p>
-        )}
       </div>
     );
   }

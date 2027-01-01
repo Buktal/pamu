@@ -5,13 +5,16 @@
 
 import type { CommandRuleEffect } from "@pamu/contracts";
 import { Plus, Search, ShieldBan, ShieldCheck, X } from "lucide-react";
-import { useId, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
   AppSelect,
+  FormField,
+  FormFieldError,
+  FormFieldLabel,
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
@@ -39,7 +42,7 @@ import {
 } from "./permissionRulesModel";
 
 // Renders the single-row composer card for adding a workspace command allow/deny rule.
-function PermissionRuleAddCard({
+export function PermissionRuleAddCard({
   scopes,
   effectiveAddScope,
   addEffect,
@@ -65,13 +68,12 @@ function PermissionRuleAddCard({
   onAddRule: () => void;
 }) {
   const { t } = useTranslation();
-  const patternErrorId = useId();
   const imeGuardRef = useRef(createImeCompositionGuard());
 
   return (
     <SettingsCard divided={false}>
       <div className="flex flex-col gap-2 px-4 py-3.5">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-end gap-2">
           <SegmentedControl
             variant="recessed"
             size="sm"
@@ -94,16 +96,15 @@ function PermissionRuleAddCard({
             ]}
           />
 
-          <div className="min-w-52 flex-1">
+          <FormField className="w-auto min-w-52 flex-1 gap-1">
+            <FormFieldLabel className="text-xs text-subtle-foreground">
+              {t("settings.permissions.patternLabel")}
+            </FormFieldLabel>
             <AppInputGroup>
               <AppInputGroupInput
                 type="text"
                 data-testid="permission-rule-pattern-input"
                 value={addPattern}
-                aria-invalid={addValidationError ? true : undefined}
-                aria-describedby={
-                  addValidationError ? patternErrorId : undefined
-                }
                 onChange={(event) => onAddPatternChange(event.target.value)}
                 onCompositionStart={() =>
                   imeGuardRef.current.onCompositionStart()
@@ -127,12 +128,19 @@ function PermissionRuleAddCard({
                   }
                 }}
                 placeholder={t("settings.permissions.patternPlaceholder")}
-                aria-label={t("settings.permissions.patternLabel")}
                 className="font-mono text-sm"
                 disabled={busy}
               />
             </AppInputGroup>
-          </div>
+            {addValidationError && (
+              <FormFieldError
+                data-testid="permission-rule-pattern-error"
+                className="text-xs"
+              >
+                {addValidationError}
+              </FormFieldError>
+            )}
+          </FormField>
 
           <div className="w-40 shrink-0">
             <AppSelect
@@ -162,16 +170,6 @@ function PermissionRuleAddCard({
             {t("settings.permissions.addAction")}
           </Button>
         </div>
-
-        {addValidationError && (
-          <p
-            id={patternErrorId}
-            role="alert"
-            className="m-0 text-xs text-destructive-surface-foreground"
-          >
-            {addValidationError}
-          </p>
-        )}
       </div>
     </SettingsCard>
   );

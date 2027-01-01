@@ -37,6 +37,10 @@ import {
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import { CustomModelInlineEditor } from "@/features/providers/models/CustomModelInlineEditor";
 import { ProviderModelsQuickAdd } from "@/features/providers/models/ProviderModelsQuickAdd";
+import { OutboundProxyCustomFields } from "@/features/settings/general/OutboundProxyCustomFields";
+import { PermissionRuleRow } from "@/features/settings/permissions/PermissionRuleRow";
+import { PermissionRuleAddCard } from "@/features/settings/permissions/PermissionsSettingsSection";
+import { GitCreateBranchDialogBody } from "@/features/workspace/git-workflow/GitCreateBranchDialog";
 import i18n from "@/i18n";
 import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
@@ -628,5 +632,180 @@ describe("FormFieldError consumers and accessible naming", () => {
     ] as const) {
       expect(appButtonVariants({ variant })).toContain("aria-disabled:hover:");
     }
+  });
+
+  test("GitCreateBranchDialogBody links branch input to description and FormFieldError", async () => {
+    await i18n.changeLanguage("en-US");
+    const html = renderWithI18n(
+      <Dialog open>
+        <GitCreateBranchDialogBody
+          branchName="feat/conflict"
+          mutationPending={false}
+          errorKey="git.errorBranchAlreadyExists"
+          errorDetail={null}
+          onBranchNameChange={() => {}}
+          onSubmit={() => {}}
+          onCancel={() => {}}
+        />
+      </Dialog>,
+    );
+
+    const inputTag = extractTagByTestId(html, "git-create-branch-input");
+    const errTag = extractTagByTestId(html, "git-create-branch-error");
+    const descMatch = /<p[^>]*data-slot="field-description"[^>]*>/.exec(html);
+    expect(descMatch).not.toBeNull();
+    const descId = extractAttr(descMatch?.[0] ?? "", "id");
+    const errId = extractAttr(errTag, "id");
+
+    expect(descId).toBeTruthy();
+    expect(errId).toBeTruthy();
+    expect(extractAttr(inputTag, "aria-invalid")).toBe("true");
+    expect(extractAttr(inputTag, "aria-describedby")).toBe(
+      `${descId} ${errId}`,
+    );
+    expect(errTag).not.toContain('role="alert"');
+    expect(extractAttr(errTag, "aria-live")).toBe("polite");
+    expect(extractAttr(errTag, "aria-atomic")).toBe("true");
+  });
+
+  test("OutboundProxyCustomFields scopes URL error strictly to outbound-proxy-url-input", async () => {
+    await i18n.changeLanguage("en-US");
+    const html = renderWithI18n(
+      <FormField
+        orientation="vertical"
+        data-testid="outbound-proxy-setting-row"
+      >
+        <FormFieldLabel>Outbound proxy</FormFieldLabel>
+        <FormFieldDescription>Global proxy policy</FormFieldDescription>
+        <AppSelect
+          value="custom"
+          onValueChange={() => {}}
+          ariaLabel="Outbound proxy"
+          testId="outbound-proxy-mode-select"
+          options={[{ value: "custom", label: "Custom" }]}
+        />
+        <OutboundProxyCustomFields
+          customUrl="not-a-valid-url"
+          noProxy="localhost"
+          username="alice"
+          password=""
+          hasSavedPassword={false}
+          clearPassword={false}
+          isDirty={true}
+          saving={false}
+          urlInputId="proxy-url-id"
+          error="Enter a valid proxy URL"
+          onCustomUrlChange={() => {}}
+          onNoProxyChange={() => {}}
+          onUsernameChange={() => {}}
+          onPasswordChange={() => {}}
+          onToggleClearPassword={() => {}}
+          onSave={() => {}}
+        />
+      </FormField>,
+    );
+
+    const urlInput = extractTagByTestId(html, "outbound-proxy-url-input");
+    const errTag = extractTagByTestId(html, "outbound-proxy-error");
+    const errId = extractAttr(errTag, "id");
+
+    expect(errId).toBeTruthy();
+    expect(extractAttr(urlInput, "id")).toBe("proxy-url-id");
+    expect(html).toContain('for="proxy-url-id"');
+    expect(extractAttr(urlInput, "aria-invalid")).toBe("true");
+    expect(extractAttr(urlInput, "aria-describedby")).toBe(errId);
+    expect(extractAttr(errTag, "aria-live")).toBe("polite");
+    expect(extractAttr(errTag, "aria-atomic")).toBe("true");
+
+    for (const siblingTestId of [
+      "outbound-proxy-mode-select",
+      "outbound-proxy-noproxy-input",
+      "outbound-proxy-username-input",
+      "outbound-proxy-password-input",
+    ]) {
+      const siblingTag = extractTagByTestId(html, siblingTestId);
+      expect(extractAttr(siblingTag, "aria-invalid")).not.toBe("true");
+      expect(extractAttr(siblingTag, "aria-describedby") ?? "").not.toContain(
+        errId ?? "",
+      );
+    }
+  });
+
+  test("PermissionRuleAddCard and PermissionRuleRow render visible labels and wire FormFieldError", async () => {
+    await i18n.changeLanguage("en-US");
+    const addHtml = renderWithI18n(
+      <PermissionRuleAddCard
+        scopes={[{ key: "/repo/pamu", label: "Pamu", ruleCount: 0 }]}
+        effectiveAddScope="/repo/pamu"
+        addEffect="allow"
+        addPattern="git status"
+        addValidationError="Pattern cannot be empty"
+        canAddRule={true}
+        busy={false}
+        onAddScopeChange={() => {}}
+        onAddEffectChange={() => {}}
+        onAddPatternChange={() => {}}
+        onAddRule={() => {}}
+      />,
+    );
+
+    const addLabelMatch = /<label[^>]*>Command prefix<\/label>/.exec(addHtml);
+    expect(addLabelMatch).not.toBeNull();
+    expect(addLabelMatch?.[0]).not.toContain("sr-only");
+    const addLabelFor = extractAttr(addLabelMatch?.[0] ?? "", "for");
+
+    const addInput = extractTagByTestId(
+      addHtml,
+      "permission-rule-pattern-input",
+    );
+    const addErr = extractTagByTestId(addHtml, "permission-rule-pattern-error");
+    const addErrId = extractAttr(addErr, "id");
+    const workspaceSelect = extractTagByTestId(
+      addHtml,
+      "permission-rule-workspace-select",
+    );
+
+    expect(addLabelFor).toBeTruthy();
+    expect(extractAttr(addInput, "id")).toBe(addLabelFor);
+    expect(extractAttr(addInput, "value")).toBe("git status");
+    expect(extractAttr(addInput, "aria-invalid")).toBe("true");
+    expect(extractAttr(addInput, "aria-describedby")).toBe(addErrId);
+    expect(extractAttr(addErr, "aria-live")).toBe("polite");
+    expect(extractAttr(addErr, "aria-atomic")).toBe("true");
+    expect(extractAttr(workspaceSelect, "aria-invalid")).not.toBe("true");
+
+    const editRowHtml = renderWithI18n(
+      <PermissionRuleRow
+        entry={{
+          scopeKey: "/repo/pamu",
+          scopeLabel: "Pamu",
+          rule: {
+            id: "rule-1",
+            effect: "deny",
+            pattern: "rm -rf",
+            createdAt: 1,
+          },
+        }}
+        showScopeBadge={false}
+        editing={true}
+        onEditingChange={() => {}}
+        busy={false}
+        onUpdate={async () => true}
+        onDelete={async () => {}}
+      />,
+    );
+
+    const editLabelMatch = /<label[^>]*>Command prefix<\/label>/.exec(
+      editRowHtml,
+    );
+    expect(editLabelMatch).not.toBeNull();
+    expect(editLabelMatch?.[0]).not.toContain("sr-only");
+    const editLabelFor = extractAttr(editLabelMatch?.[0] ?? "", "for");
+    expect(editLabelFor).toBeTruthy();
+    const editInputMatch =
+      /<input[^>]*data-slot="input-group-control"[^>]*>/.exec(editRowHtml);
+    expect(editInputMatch).not.toBeNull();
+    expect(extractAttr(editInputMatch?.[0] ?? "", "id")).toBe(editLabelFor);
+    expect(extractAttr(editInputMatch?.[0] ?? "", "value")).toBe("rm -rf");
   });
 });
