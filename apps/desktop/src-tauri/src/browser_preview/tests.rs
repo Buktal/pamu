@@ -140,6 +140,10 @@ async fn local_preview_server_serves_assets_and_blocks_traversal_and_oversized_f
     assert!(ok_html.contains("text/html; charset=utf-8"));
     assert!(ok_html.contains("X-Content-Type-Options: nosniff"));
     assert!(ok_html.contains("Cache-Control: no-store"));
+    assert!(ok_html.contains("Content-Security-Policy: default-src 'self' data: blob:"));
+    assert!(ok_html.contains("connect-src 'self' data: blob:"));
+    assert!(ok_html.contains("object-src 'none'"));
+    assert!(ok_html.contains("frame-ancestors 'none'"));
     assert!(ok_html.ends_with("<h1>ok</h1>"));
 
     let head_html = send_raw_http(
