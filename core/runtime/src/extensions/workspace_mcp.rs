@@ -87,13 +87,15 @@ pub struct WorkspaceMcpDeclaration {
     pub headers: BTreeMap<String, String>,
 }
 
-/// Complete outcome of scanning one execution root's `.mcp.json`.
+/// Complete outcome of scanning one execution root's workspace MCP files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiscoveredWorkspaceMcp {
     pub declarations: Vec<WorkspaceMcpDeclaration>,
-    /// All server names declared in `.mcp.json` (including invalid/overflow entries) so disabled
-    /// or unparseable names are tracked deterministically.
+    /// All server names declared across `.mcp.json`, `.cursor/mcp.json`, and `.vscode/mcp.json`
+    /// (including invalid/overflow entries) so disabled names are tracked deterministically.
     pub all_declared_names: Vec<String>,
+    /// Server names declared specifically in root `.mcp.json` (natively loaded by Claude Code).
+    pub native_mcp_json_names: Vec<String>,
     pub truncated: bool,
     pub diagnostics: Vec<ExtensionDiscoveryDiagnostic>,
 }
@@ -226,6 +228,9 @@ fn merge_workspace_mcp_section(
         }
         if name.as_str() != trimmed || !seen_in_file_ci.insert(lower.clone()) {
             result.all_declared_names.push(trimmed.to_string());
+            if rel_path == ".mcp.json" {
+                result.native_mcp_json_names.push(trimmed.to_string());
+            }
             result.diagnostics.push(mcp_diagnostic(
                 "workspace_mcp_entry_invalid",
                 ExtensionDiagnosticSeverity::Warning,
@@ -236,6 +241,9 @@ fn merge_workspace_mcp_section(
         }
         seen_cross_file_ci.insert(lower);
         result.all_declared_names.push(trimmed.to_string());
+        if rel_path == ".mcp.json" {
+            result.native_mcp_json_names.push(trimmed.to_string());
+        }
         if result.declarations.len() >= MAX_WORKSPACE_EXTERNAL_MCP_SERVERS {
             if !result.truncated {
                 result.truncated = true;
@@ -292,6 +300,7 @@ pub fn project_user_mcp_state(
         tool_count: None,
         tools: Vec::new(),
         last_diagnostic: None,
+        oauth_status: None,
         native_import_preview: None,
     }
 }
@@ -335,6 +344,7 @@ pub fn project_workspace_mcp_states(
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                oauth_status: None,
                 native_import_preview: None,
             }
         })
@@ -368,8 +378,10 @@ pub fn evaluate_workspace_session_trust_policy(
 
     SessionMcpPolicy {
         disabled_workspace_mcp_names: disabled,
+        native_mcp_json_names: discovered.native_mcp_json_names,
         external_mcp_servers: Vec::new(),
         external_mcp_fingerprint: String::new(),
+        is_subagent: false,
     }
 }
 

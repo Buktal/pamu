@@ -1,13 +1,17 @@
 //! Non-sensitive global thread activity broadcast channel, workspace-hint resolution,
 //! and interaction-open activity synchronization across background and queued turns.
 
-use pamu_provider_api::{Interaction, InteractionReply, InteractionRequest, TurnStatus};
+use pamu_provider_api::{
+    Interaction, InteractionReply, InteractionRequest, TurnStatus,
+    redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets_with_values},
+};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
     host_contracts::{CommandRuleEffect, ThreadActivityEvent, ThreadActivityStatus},
     model::ThreadChange,
-    runtime::command_rules::{CommandRuleDecision, evaluate_approval_command_rules},
+    runtime::command_rules::{CommandRuleDecision, evaluate_approval_command_rules_for_origin},
     turn::live::LiveTurnState,
 };
 
@@ -47,24 +51,30 @@ impl super::state::State {
             detail,
             options,
             command: explicit_command,
+            ..
         } = &request.interaction
         else {
             return None;
         };
         let inner = self.weak_inner.upgrade()?;
-        let (repo_root_key, permission_mode) = self
-            .connections
-            .get(&thread_id)
-            .map(|conn| (conn.repo_root_key.clone(), conn.applied_permission_mode))?;
+        let (repo_root_key, permission_mode, thread_origin) =
+            self.connections.get(&thread_id).map(|conn| {
+                (
+                    conn.repo_root_key.clone(),
+                    conn.applied_permission_mode,
+                    conn.thread_origin,
+                )
+            })?;
         let rules = inner
             .workspace_command_rules_provider
             .command_rules_for_repo(&repo_root_key);
-        let decision = evaluate_approval_command_rules(
+        let decision = evaluate_approval_command_rules_for_origin(
             title,
             detail,
             explicit_command.as_deref(),
             options,
             permission_mode,
+            thread_origin,
             &rules,
         );
         let (effect, matched_pattern, command, reply) = match decision {
@@ -99,16 +109,37 @@ impl super::state::State {
         Some((request.id, reply))
     }
 
-    /// Evaluates workspace command rules first; if unmatched, records the opened interaction request,
-    /// enqueues sequence/live turn persistence, and emits global thread activity.
+    /// Evaluates workspace command rules first; if unmatched, redacts sensitive approval fields,
+    /// stamps connection `generation_id` and `action_id` guards, records the opened interaction
+    /// request, enqueues sequence/live turn persistence, and emits global thread activity.
     pub(super) fn handle_interaction_opened(
         &mut self,
         thread_id: Uuid,
-        request: InteractionRequest,
+        mut request: InteractionRequest,
         now_ms: i64,
     ) -> Option<(Uuid, InteractionReply)> {
         if let Some(auto_reply) = self.try_auto_resolve_approval(thread_id, &request, now_ms) {
             return Some(auto_reply);
+        }
+        let secrets: Vec<String> = self.active_secret_values(thread_id).to_vec();
+        if let Interaction::Approval {
+            ref mut detail,
+            ref mut command,
+            ref mut redacted_field_count,
+            ..
+        } = request.interaction
+        {
+            let sanitized = sanitize_approval_payload(detail, command.as_deref(), &secrets);
+            *detail = sanitized.detail;
+            *command = sanitized.command;
+            *redacted_field_count =
+                redacted_field_count.saturating_add(sanitized.redacted_field_count);
+        }
+        if let Some(connection) = self.connections.get(&thread_id) {
+            request.generation_id = Some(connection.generation);
+        }
+        if request.action_id.is_none() {
+            request.action_id = Some(Uuid::new_v4());
         }
         self.flush_pending_deltas(thread_id);
         let seq = self.broadcast_change(
@@ -206,4 +237,106 @@ impl super::state::State {
             final_completed_at,
         );
     }
+}
+
+/// Sanitized approval detail/command paired with the exact count of hidden sensitive fields.
+pub(crate) struct SanitizedApprovalPayload {
+    pub(crate) detail: String,
+    pub(crate) command: Option<String>,
+    pub(crate) redacted_field_count: u32,
+}
+
+/// Strips sensitive JSON fields and scrubs embedded credentials from an approval payload while
+/// counting every hidden/redacted field for explicit confirmation-summary disclosure.
+pub(crate) fn sanitize_approval_payload(
+    detail: &str,
+    command: Option<&str>,
+    known_secrets: &[String],
+) -> SanitizedApprovalPayload {
+    let mut redacted_field_count = 0u32;
+    let trimmed = detail.trim();
+
+    let sanitized_detail = if trimmed.starts_with('{')
+        && trimmed.ends_with('}')
+        && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed)
+    {
+        let cleaned = sanitize_json_object(map, known_secrets, &mut redacted_field_count);
+        if redacted_field_count == 0 {
+            detail.to_string()
+        } else if cleaned.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(&Value::Object(cleaned)).unwrap_or_default()
+        }
+    } else {
+        let scrubbed = redact_secrets_with_values(detail, known_secrets);
+        if scrubbed != detail {
+            redacted_field_count = redacted_field_count
+                .saturating_add(count_new_redacted_markers(detail, &scrubbed).max(1));
+        }
+        scrubbed
+    };
+
+    let sanitized_command = command.map(|raw_cmd| {
+        let scrubbed = redact_secrets_with_values(raw_cmd, known_secrets);
+        if scrubbed != raw_cmd && !detail.contains(raw_cmd) {
+            redacted_field_count = redacted_field_count
+                .saturating_add(count_new_redacted_markers(raw_cmd, &scrubbed).max(1));
+        }
+        scrubbed
+    });
+
+    SanitizedApprovalPayload {
+        detail: sanitized_detail,
+        command: sanitized_command,
+        redacted_field_count,
+    }
+}
+
+/// Recursively removes sensitive object keys and scrubs secret substrings in remaining values.
+fn sanitize_json_object(
+    map: Map<String, Value>,
+    known_secrets: &[String],
+    redacted_count: &mut u32,
+) -> Map<String, Value> {
+    let mut out = Map::with_capacity(map.len());
+    for (key, value) in map {
+        if is_sensitive_key(&key) {
+            *redacted_count = redacted_count.saturating_add(1);
+            continue;
+        }
+        let next = sanitize_json_value(value, known_secrets, redacted_count);
+        out.insert(key, next);
+    }
+    out
+}
+
+/// Recursively scrubs nested JSON values and counts each redacted string field.
+fn sanitize_json_value(value: Value, known_secrets: &[String], redacted_count: &mut u32) -> Value {
+    match value {
+        Value::String(text) => {
+            let scrubbed = redact_secrets_with_values(&text, known_secrets);
+            if scrubbed != text {
+                *redacted_count = redacted_count.saturating_add(1);
+            }
+            Value::String(scrubbed)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| sanitize_json_value(item, known_secrets, redacted_count))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            Value::Object(sanitize_json_object(map, known_secrets, redacted_count))
+        }
+        other => other,
+    }
+}
+
+/// Counts newly introduced `[REDACTED]` markers between `original` and `scrubbed`.
+fn count_new_redacted_markers(original: &str, scrubbed: &str) -> u32 {
+    let before = original.matches(REDACTED_MARKER).count();
+    let after = scrubbed.matches(REDACTED_MARKER).count();
+    u32::try_from(after.saturating_sub(before)).unwrap_or(u32::MAX)
 }

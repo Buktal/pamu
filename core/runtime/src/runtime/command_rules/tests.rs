@@ -7,9 +7,28 @@ use pamu_provider_api::{
 use crate::host_contracts::{CommandRuleEffect, WorkspaceCommandRule};
 
 use super::{
-    CommandRuleDecision, evaluate_approval_command_rules, extract_approval_command,
+    CommandRuleDecision, evaluate_approval_command_rules_for_origin, extract_approval_command,
     select_allow_once_option_id, select_deny_option_id,
 };
+
+fn evaluate_approval_command_rules(
+    title: &str,
+    detail: &str,
+    explicit_command: Option<&str>,
+    options: &[InteractionOption],
+    permission_mode: PermissionMode,
+    rules: &[WorkspaceCommandRule],
+) -> CommandRuleDecision {
+    evaluate_approval_command_rules_for_origin(
+        title,
+        detail,
+        explicit_command,
+        options,
+        permission_mode,
+        crate::model::ThreadOrigin::Desktop,
+        rules,
+    )
+}
 
 fn rule(id: &str, effect: CommandRuleEffect, pattern: &str) -> WorkspaceCommandRule {
     WorkspaceCommandRule {

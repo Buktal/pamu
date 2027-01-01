@@ -72,6 +72,7 @@ impl DetachedConnection {
         settle_drained_connection_subagents(inner, self.thread_id, self.drained_subagents, now_ms)
             .await;
         if let Some((turn, commands, closed)) = self.connection {
+            inner.revoke_internal_mcp_token(self.thread_id);
             if background_teardown {
                 let _ = inner.spawn_tracked(teardown_provider_connection(turn, commands, closed));
             } else {
@@ -189,6 +190,7 @@ impl State {
                 provider_launch: cached_launch,
                 workspace,
                 repo_root_key,
+                thread_origin: record.origin,
                 negotiated_capabilities: None,
                 active_secret_values,
                 supports_hot_switch_model: capabilities.hot_switch_model,

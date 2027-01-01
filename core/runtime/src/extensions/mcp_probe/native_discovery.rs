@@ -361,6 +361,7 @@ fn append_native_mcp_states(
             tool_count: None,
             tools: Vec::new(),
             last_diagnostic: None,
+            oauth_status: None,
             native_import_preview: Some(build_native_import_preview(
                 native,
                 native_override_providers.contains(native.provider.as_str()),

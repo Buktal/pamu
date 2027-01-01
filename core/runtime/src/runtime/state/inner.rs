@@ -63,6 +63,7 @@ pub(in crate::runtime) struct RuntimeInner {
     pub worktree_roots_provider: Arc<dyn ManagedWorktreeRootsProvider>,
     pub worktree_removal_gate: Arc<WorktreeRemovalGate>,
     pub sibling_bindings: OnceLock<SiblingBindings>,
+    pub internal_mcp_bridge: OnceLock<Arc<dyn crate::mcp::InternalMcpBridge>>,
     pub usage: Arc<UsageCoordinator>,
     pub extensions: Arc<ExtensionsCoordinator>,
     pub catalog_cache: StdMutex<ProviderCatalogCache>,
@@ -91,6 +92,13 @@ impl RuntimeInner {
         self.sibling_bindings
             .get()
             .and_then(|bindings| bindings.checkpoint_hook.clone())
+    }
+
+    /// Immediately revokes any internal MCP Bearer token and associated sessions for `thread_id`.
+    pub(in crate::runtime) fn revoke_internal_mcp_token(&self, thread_id: Uuid) {
+        if let Some(bridge) = self.internal_mcp_bridge.get() {
+            bridge.revoke_for_thread(thread_id);
+        }
     }
 
     /// Ensures `State::thread_seqs` has been seeded from SQLite for `thread_id` without holding
@@ -327,6 +335,7 @@ pub(in crate::runtime) struct Connection {
     pub provider_launch: ResolvedProviderLaunch,
     pub workspace: PathBuf,
     pub repo_root_key: String,
+    pub thread_origin: crate::model::ThreadOrigin,
     pub negotiated_capabilities: Option<ProviderCapabilities>,
     pub active_secret_values: Vec<String>,
     pub supports_hot_switch_model: bool,

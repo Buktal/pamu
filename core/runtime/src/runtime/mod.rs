@@ -34,6 +34,7 @@ use crate::{
 pub use self::builder::RuntimeBuilder;
 pub use self::catalog::{CatalogCachePolicy, MAX_CATALOG_PROVIDER_BUCKETS};
 pub use self::command_rules::{NoopWorkspaceCommandRulesProvider, WorkspaceCommandRulesProvider};
+pub use self::commands::ThreadProvenance;
 pub(crate) use self::commands::{
     PrepareScheduledThreadRequest, PreparedScheduledThread, ScheduledThreadPrepMode,
 };
@@ -79,6 +80,17 @@ pub struct RuntimeOptions {
 #[derive(Clone)]
 pub struct AgentRuntime {
     pub(in crate::runtime) inner: Arc<RuntimeInner>,
+}
+
+impl AgentRuntime {
+    /// Late-binds the host `InternalMcpBridge` once after host MCP services are constructed
+    /// (typically via a weak-backed handle to avoid `Arc` cycles with `McpCore`).
+    pub fn attach_internal_mcp_bridge(
+        &self,
+        bridge: Arc<dyn crate::mcp::InternalMcpBridge>,
+    ) -> bool {
+        self.inner.internal_mcp_bridge.set(bridge).is_ok()
+    }
 }
 
 /// Sequenced latest-page snapshot paired with a live broadcast receiver for subsequent thread events.

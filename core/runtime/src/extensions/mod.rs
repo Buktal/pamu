@@ -19,8 +19,8 @@ pub use config_roots::ProviderConfigRoots;
 pub use contracts::{
     ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
     GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
-    McpConflictState, McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpProbeResult,
-    McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
+    McpConflictState, McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpOAuthStatus,
+    McpProbeResult, McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
     NativeMcpImportConflictStrategy, NativeMcpImportPreview, NativeMcpKeyValueEntry,
     NativeMcpSecretFill, ProbeExternalMcpRequest, ProjectRuleEffectiveness, ProjectRuleEntry,
     ProjectRuleScope, SetWorkspaceExtensionOverrideRequest, SkillEntry, SkillScope,
@@ -52,6 +52,7 @@ pub use rules::{
 };
 pub use scrub::scrub_text_with_external_mcp_resolver;
 pub(crate) use session_mcp::PreparedSessionMcps;
+pub use session_mcp::{MCP_COMPAT_SHIM_SUBCOMMAND, PAMU_MCP_SHIM_HEADERS_ENV};
 pub use skills::{
     DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, append_provider_native_skills_bounded,
     discover_skills, discover_skills_with_roots, resolve_verified_skill_path,

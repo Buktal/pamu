@@ -260,10 +260,14 @@ async fn subagent_eight_state_lifecycle_idle_reuse_bubbled_approval_and_cancel()
             request: InteractionRequest {
                 id: req_id,
                 turn_id,
+                generation_id: None,
+                action_id: None,
                 interaction: Interaction::Approval {
                     title: "Bash".into(),
                     detail: "git status".into(),
                     command: None,
+                    url: None,
+                    redacted_field_count: 0,
                     options: vec![
                         InteractionOption {
                             id: "allow".into(),

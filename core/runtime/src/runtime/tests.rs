@@ -155,6 +155,9 @@ mod resolver {
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
             side_chat_parent_thread_id: None,
+            origin: crate::model::ThreadOrigin::Desktop,
+            mcp_caller_label: None,
+            mcp_parent_thread_id: None,
             import_source_provider_id: None,
             is_import_history_truncated: false,
             imported_at: None,
@@ -1840,10 +1843,14 @@ mod pre_dispatch_guard {
                                             request: InteractionRequest {
                                                 id: Uuid::new_v4(),
                                                 turn_id,
+                                                generation_id: None,
+                                                action_id: None,
                                                 interaction: Interaction::Approval {
                                                     title: "Approve".into(),
                                                     detail: "test".into(),
                                                     command: None,
+                                                    url: None,
+                                                    redacted_field_count: 0,
                                                     options: vec![InteractionOption {
                                                         id: "allow".into(),
                                                         label: "Allow".into(),
@@ -2005,6 +2012,7 @@ mod connection_notices {
             provider_launch: ResolvedProviderLaunch::new("claude"),
             workspace: PathBuf::from("/tmp/ws"),
             repo_root_key: "/tmp/ws".into(),
+            thread_origin: crate::model::ThreadOrigin::Desktop,
             negotiated_capabilities: None,
             active_secret_values: Vec::new(),
             supports_hot_switch_model: true,
@@ -2996,10 +3004,14 @@ mod global_thread_activity_tests {
                                             request: InteractionRequest {
                                                 id: req_id,
                                                 turn_id,
+                                                generation_id: None,
+                                                action_id: None,
                                                 interaction: Interaction::Approval {
                                                     title: "SECRET_PROMPT_TITLE".into(),
                                                     detail: "secret detail".into(),
                                                     command: None,
+                                                    url: None,
+                                                    redacted_field_count: 0,
                                                     options: vec![InteractionOption {
                                                         id: "allow".into(),
                                                         label: "Allow".into(),
@@ -5076,7 +5088,7 @@ mod runtime_lifecycle_and_guard_hardening {
     /// Verifies `resolve_extension_provider_policy` preserves static `external_mcp: false` fallback
     /// for a disabled custom Pi instance when `resolve_instance` returns `Err(Disabled)`.
     #[tokio::test]
-    async fn disabled_custom_pi_instance_keeps_static_external_mcp_false_fallback() {
+    async fn disabled_custom_pi_instance_reflects_static_external_mcp_true_baseline() {
         struct DisabledCustomPiResolver;
         impl pamu_provider_api::ProviderInstanceResolver for DisabledCustomPiResolver {
             fn resolve(
@@ -5109,7 +5121,7 @@ mod runtime_lifecycle_and_guard_hardening {
             .unwrap();
         let (policy, _) = runtime.resolve_extension_provider_policy(Some("custom-pi-team"));
         assert_eq!(policy.active_provider.as_deref(), Some("pi"));
-        assert!(!policy.provider_supports_external_mcp);
+        assert!(policy.provider_supports_external_mcp);
         runtime.shutdown().await;
     }
 
@@ -7172,6 +7184,8 @@ mod session_continuity_and_reconfig_tests {
                                             request: InteractionRequest {
                                                 id: Uuid::new_v4(),
                                                 turn_id,
+                                                generation_id: None,
+                                                action_id: None,
                                                 interaction: Interaction::Approval {
                                                     title: "Run command".into(),
                                                     detail: serde_json::json!({
@@ -7179,6 +7193,8 @@ mod session_continuity_and_reconfig_tests {
                                                     })
                                                     .to_string(),
                                                     command: None,
+                                                    url: None,
+                                                    redacted_field_count: 0,
                                                     options: vec![
                                                         InteractionOption {
                                                             id: "allow_once".into(),
@@ -7475,6 +7491,8 @@ mod session_continuity_and_reconfig_tests {
                                             request: InteractionRequest {
                                                 id: Uuid::new_v4(),
                                                 turn_id,
+                                                generation_id: None,
+                                                action_id: None,
                                                 interaction: Interaction::Approval {
                                                     title: "Run command".into(),
                                                     detail: serde_json::json!({
@@ -7482,6 +7500,8 @@ mod session_continuity_and_reconfig_tests {
                                                     })
                                                     .to_string(),
                                                     command: None,
+                                                    url: None,
+                                                    redacted_field_count: 0,
                                                     options: vec![
                                                         InteractionOption {
                                                             id: "allow".into(),

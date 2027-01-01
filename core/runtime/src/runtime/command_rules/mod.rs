@@ -249,16 +249,18 @@ fn evaluate_deny_candidate(
     None
 }
 
-/// Evaluates an incoming `Interaction::Approval` against workspace command rules and permission mode.
-/// Precedence: `ReadOnly` never auto-allows -> `deny` rules always win -> unsafe/unmatched falls back
-/// to `Ask` -> `allow` only when every parsed subcommand matches an allow rule and a safe allow-once
-/// provider option exists.
-pub(crate) fn evaluate_approval_command_rules(
+/// Evaluates an incoming `Interaction::Approval` against workspace command rules, permission mode,
+/// and thread origin.
+/// Precedence: `deny` rules always win -> `ReadOnly` never auto-allows -> external MCP `ask`
+/// bypasses `allow` auto-approval so every write/command requires desktop confirmation ->
+/// unsafe/unmatched falls back to `Ask` -> `allow` only when every parsed subcommand matches.
+pub(crate) fn evaluate_approval_command_rules_for_origin(
     title: &str,
     detail: &str,
     explicit_command: Option<&str>,
     options: &[InteractionOption],
     permission_mode: PermissionMode,
+    thread_origin: crate::model::ThreadOrigin,
     rules: &[WorkspaceCommandRule],
 ) -> CommandRuleDecision {
     if rules.is_empty() {
@@ -278,8 +280,11 @@ pub(crate) fn evaluate_approval_command_rules(
         }
     }
 
-    // 2. ReadOnly mode strictly blocks auto-allowing commands even when an allow rule exists.
-    if permission_mode == PermissionMode::ReadOnly {
+    // 2. ReadOnly mode and external MCP `ask` mode strictly block auto-allowing commands.
+    if permission_mode == PermissionMode::ReadOnly
+        || (thread_origin == crate::model::ThreadOrigin::McpExternal
+            && permission_mode == PermissionMode::Ask)
+    {
         return CommandRuleDecision::Ask;
     }
 

@@ -76,6 +76,141 @@ pub const AUTO_ARCHIVE_SCAN_INTERVAL_MS: u64 = 5 * 60 * 1000;
 /// Maximum number of inactive candidate threads processed per auto-archive sweep pass.
 pub const AUTO_ARCHIVE_MAX_BATCH_THREADS: usize = 256;
 
+/// Minimum non-privileged TCP port permitted for the optional local MCP HTTP listener.
+pub const LOCAL_MCP_MIN_HTTP_PORT: u16 = 1024;
+
+/// Maximum TCP port permitted for the optional local MCP HTTP listener.
+pub const LOCAL_MCP_MAX_HTTP_PORT: u16 = u16::MAX;
+
+/// Maximum concurrent stateful MCP HTTP sessions admitted before idle eviction / 503 rejection.
+pub const MAX_LOCAL_MCP_HTTP_SESSIONS: usize = 64;
+
+/// Network bind scope for Pamu's optional external local MCP Streamable HTTP listener.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalMcpHttpBindMode {
+    #[default]
+    Loopback,
+    Lan,
+}
+
+/// Persisted configuration for Pamu's local bidirectional MCP service (`settings.json` v1).
+/// Never stores plaintext HTTP access tokens; only an opaque `sec_*` vault reference may be persisted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMcpSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub http_enabled: bool,
+    #[serde(default)]
+    pub http_bind_mode: LocalMcpHttpBindMode,
+    #[serde(default)]
+    pub http_port: Option<u16>,
+    #[serde(default)]
+    pub http_auth_token_secret_ref: Option<String>,
+    #[serde(default)]
+    pub default_provider_instance_id: Option<String>,
+    #[serde(default)]
+    pub allow_model_override: bool,
+    #[serde(default = "default_local_mcp_max_permission_mode")]
+    pub max_permission_mode: PermissionMode,
+    #[serde(default = "default_local_mcp_use_worktree")]
+    pub default_use_worktree: bool,
+    #[serde(default)]
+    pub internal_agent_bridge_enabled: bool,
+}
+
+/// Returns the default maximum permission ceiling for external MCP tool execution (`auto_edit`).
+const fn default_local_mcp_max_permission_mode() -> PermissionMode {
+    PermissionMode::AutoEdit
+}
+
+/// Returns the default managed-worktree isolation policy for external MCP write tasks (`true`).
+const fn default_local_mcp_use_worktree() -> bool {
+    true
+}
+
+impl Default for LocalMcpSettings {
+    /// Returns the safe default local MCP settings (service disabled, HTTP off, `auto_edit` cap, worktree isolation on).
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            http_enabled: false,
+            http_bind_mode: LocalMcpHttpBindMode::Loopback,
+            http_port: None,
+            http_auth_token_secret_ref: None,
+            default_provider_instance_id: None,
+            allow_model_override: false,
+            max_permission_mode: default_local_mcp_max_permission_mode(),
+            default_use_worktree: default_local_mcp_use_worktree(),
+            internal_agent_bridge_enabled: false,
+        }
+    }
+}
+
+impl LocalMcpSettings {
+    /// Returns all opaque `sec_*` vault references owned by this local MCP configuration.
+    pub fn owned_secret_refs(&self) -> Vec<String> {
+        self.http_auth_token_secret_ref.iter().cloned().collect()
+    }
+
+    /// Clears owned `sec_*` vault references, disables optional external HTTP exposure so an
+    /// unauthenticated listener cannot restart after vault reset, and returns the count cleared.
+    pub fn clear_secret_refs(&mut self) -> usize {
+        self.http_enabled = false;
+        usize::from(self.http_auth_token_secret_ref.take().is_some())
+    }
+
+    /// Normalizes blank optional fields to `None` and validates port bounds, instance ID,
+    /// `secretRef` syntax, and fail-closed non-loopback authentication requirements.
+    pub fn normalize_and_validate(self) -> Result<Self, String> {
+        let trim_opt = |raw: Option<String>| {
+            raw.as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        };
+        let normalized = Self {
+            enabled: self.enabled,
+            http_enabled: self.http_enabled,
+            http_bind_mode: self.http_bind_mode,
+            http_port: self.http_port,
+            http_auth_token_secret_ref: trim_opt(self.http_auth_token_secret_ref),
+            default_provider_instance_id: trim_opt(self.default_provider_instance_id),
+            allow_model_override: self.allow_model_override,
+            max_permission_mode: self.max_permission_mode,
+            default_use_worktree: self.default_use_worktree,
+            internal_agent_bridge_enabled: self.internal_agent_bridge_enabled,
+        };
+        if let Some(port) = normalized.http_port
+            && !(LOCAL_MCP_MIN_HTTP_PORT..=LOCAL_MCP_MAX_HTTP_PORT).contains(&port)
+        {
+            return Err("Local MCP HTTP port must be between 1024 and 65535".to_string());
+        }
+        if let Some(secret_ref) = normalized.http_auth_token_secret_ref.as_deref()
+            && !pamu_provider_api::is_valid_secret_ref(secret_ref)
+        {
+            return Err("Invalid local MCP HTTP auth token secret reference".to_string());
+        }
+        if let Some(instance_id) = normalized.default_provider_instance_id.as_deref()
+            && !pamu_provider_api::is_valid_instance_id(instance_id)
+        {
+            return Err("Invalid local MCP default provider instance ID".to_string());
+        }
+        if normalized.http_enabled
+            && normalized.http_bind_mode == LocalMcpHttpBindMode::Lan
+            && normalized.http_auth_token_secret_ref.is_none()
+        {
+            return Err(
+                "Local MCP LAN HTTP exposure requires an encrypted access token reference"
+                    .to_string(),
+            );
+        }
+        Ok(normalized)
+    }
+}
+
 /// Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -307,6 +442,8 @@ pub struct DesktopSettings {
     pub composer_send_key: ComposerSendKey,
     #[serde(default)]
     pub shortcut_overrides: BTreeMap<String, ShortcutBindingOverride>,
+    #[serde(default)]
+    pub local_mcp: LocalMcpSettings,
 }
 
 impl Default for DesktopSettings {
@@ -339,6 +476,7 @@ impl Default for DesktopSettings {
             workspace_command_rules: BTreeMap::new(),
             composer_send_key: ComposerSendKey::default(),
             shortcut_overrides: BTreeMap::new(),
+            local_mcp: LocalMcpSettings::default(),
         }
     }
 }

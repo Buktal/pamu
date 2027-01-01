@@ -130,10 +130,14 @@ impl ProviderAdapter for ExitFixtureAdapter {
                                             id: Uuid::new_v4(),
                                             turn_id,
                                             subagent_origin: None,
+                                            generation_id: None,
+                                            action_id: None,
                                             interaction: Interaction::Approval {
                                                 title: "Run cargo test".into(),
                                                 detail: "cargo test".into(),
                                                 command: None,
+                                                url: None,
+                                                redacted_field_count: 0,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),
@@ -185,10 +189,14 @@ impl ProviderAdapter for ExitFixtureAdapter {
                                             id: Uuid::new_v4(),
                                             turn_id,
                                             subagent_origin: None,
+                                            generation_id: None,
+                                            action_id: None,
                                             interaction: Interaction::Approval {
                                                 title: "Late approval during shutdown".into(),
                                                 detail: "should be ignored".into(),
                                                 command: None,
+                                                url: None,
+                                                redacted_field_count: 0,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),

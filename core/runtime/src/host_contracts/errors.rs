@@ -194,6 +194,7 @@ define_command_failure_codes!(
     ExternalMcpDisabled => "external_mcp_disabled",
     ExternalMcpProbeFailed => "external_mcp_probe_failed",
     ExternalMcpProbeTimeout => "external_mcp_probe_timeout",
+    LocalMcpConfigWriteFailed => "local_mcp_config_write_failed",
     WorkspaceExtensionNotReady => "workspace_extension_not_ready",
     ScheduledTaskNotFound => "scheduled_task_not_found",
     ScheduledTaskLimitReached => "scheduled_task_limit_reached",

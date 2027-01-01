@@ -514,6 +514,7 @@ mod legacy_sse_and_cache_tests {
             tool_count: None,
             tools: Vec::new(),
             last_diagnostic: None,
+            oauth_status: None,
             native_import_preview: None,
         }
     }
@@ -2479,5 +2480,45 @@ url = "https://user:token@api.example.com/mcp?secret=1"
         assert_eq!(states[0].conflict_state, McpConflictState::DedupedIdentical);
         assert_eq!(states[1].source, McpServerSource::ProviderNative);
         assert_eq!(states[1].conflict_state, McpConflictState::DedupedIdentical);
+    }
+
+    /// Verifies workspace MCP discovery records only `.mcp.json` server names in `native_mcp_json_names`
+    /// while discovering `.cursor/mcp.json` and `.vscode/mcp.json` servers cleanly.
+    #[test]
+    fn workspace_mcp_discovery_tracks_native_mcp_json_separately_from_cursor_and_vscode() {
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(".mcp.json"),
+            r#"{"mcpServers":{"native-srv":{"command":"node","args":["native.js"]}}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".cursor")).unwrap();
+        fs::write(
+            dir.path().join(".cursor/mcp.json"),
+            r#"{"mcpServers":{"cursor-srv":{"command":"node","args":["cursor.js"]}}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+        fs::write(
+            dir.path().join(".vscode/mcp.json"),
+            r#"{"servers":{"vscode-srv":{"command":"node","args":["vscode.js"]}}}"#,
+        )
+        .unwrap();
+
+        let discovered = crate::extensions::discover_workspace_mcp_declarations(dir.path());
+        let names: Vec<&str> = discovered
+            .declarations
+            .iter()
+            .map(|decl| decl.name.as_str())
+            .collect();
+        assert!(names.contains(&"native-srv"));
+        assert!(names.contains(&"cursor-srv"));
+        assert!(names.contains(&"vscode-srv"));
+        assert_eq!(
+            discovered.native_mcp_json_names,
+            vec!["native-srv".to_string()]
+        );
     }
 }

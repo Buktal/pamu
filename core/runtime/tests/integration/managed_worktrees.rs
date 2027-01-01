@@ -151,10 +151,14 @@ impl ProviderAdapter for GatedWorktreeAdapter {
                                             id: Uuid::new_v4(),
                                             turn_id,
                                             subagent_origin: None,
+                                            generation_id: None,
+                                            action_id: None,
                                             interaction: Interaction::Approval {
                                                 title: "Approve write".into(),
                                                 detail: "Write file in worktree".into(),
                                                 command: None,
+                                                url: None,
+                                                redacted_field_count: 0,
                                                 options: Vec::new(),
                                             },
                                         },
@@ -3178,5 +3182,159 @@ async fn worktree_bulk_cleanup_removes_safe_and_skips_unsafe() {
 
     adapter.release(busy_turn).await;
     let _ = wait_turn_terminal(&services.runtime, busy_thread.id, busy_turn).await;
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `ManagedWorktreeService::is_ephemeral_worktree_untouched` and
+/// `maybe_reclaim_ephemeral_worktree` reclaim clean/uncommitted worktrees (detaching any idle
+/// bound thread back to the workspace root) while preserving dirty or newly committed worktrees.
+#[tokio::test]
+async fn managed_worktree_service_reclaims_untouched_ephemeral_worktrees_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
+
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+
+    // 1. Untouched ephemeral worktree with an attached idle thread is detached and reclaimed.
+    let clean_wt = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            operation_id: None,
+            workspace_id: ws.id,
+            start_ref: None,
+            branch_name: Some("feat/ephemeral-clean".into()),
+        })
+        .await
+        .unwrap();
+    let clean_path = std::path::PathBuf::from(&clean_wt.worktree.path);
+    let clean_head = clean_wt.worktree.head_oid.as_deref().unwrap();
+    assert!(
+        services
+            .worktrees
+            .is_ephemeral_worktree_untouched(&clean_path, clean_head)
+            .await
+    );
+    let bound_thread = services
+        .runtime
+        .create_thread(CreateThread {
+            workspace: repo.clone(),
+            worktree_path: Some(clean_path.clone()),
+            worktree_branch: clean_wt.worktree.branch.clone(),
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("wt-test-provider"),
+            instance_id: None,
+            permission_mode: Some(PermissionMode::AutoEdit),
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap();
+    assert!(
+        services
+            .worktrees
+            .maybe_reclaim_ephemeral_worktree(
+                ws.id,
+                &clean_path,
+                clean_head,
+                Some((bound_thread.id, &repo)),
+            )
+            .await
+    );
+    assert!(
+        !clean_path.exists(),
+        "clean ephemeral worktree must be removed"
+    );
+    let detached = services
+        .runtime
+        .threads()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|thread| thread.id == bound_thread.id)
+        .expect("detached thread must remain persisted");
+    assert_eq!(detached.worktree_path, None);
+
+    // 2. Dirty ephemeral worktree (untracked file) is preserved.
+    let dirty_wt = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            operation_id: None,
+            workspace_id: ws.id,
+            start_ref: None,
+            branch_name: Some("feat/ephemeral-dirty".into()),
+        })
+        .await
+        .unwrap();
+    let dirty_path = std::path::PathBuf::from(&dirty_wt.worktree.path);
+    let dirty_head = dirty_wt.worktree.head_oid.as_deref().unwrap();
+    fs::write(dirty_path.join("untracked.txt"), "wip\n").unwrap();
+    assert!(
+        !services
+            .worktrees
+            .is_ephemeral_worktree_untouched(&dirty_path, dirty_head)
+            .await
+    );
+    assert!(
+        !services
+            .worktrees
+            .maybe_reclaim_ephemeral_worktree(ws.id, &dirty_path, dirty_head, None)
+            .await
+    );
+    assert!(
+        dirty_path.exists(),
+        "dirty worktree must never be reclaimed"
+    );
+
+    // 3. Clean worktree with a new commit is preserved.
+    let committed_wt = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            operation_id: None,
+            workspace_id: ws.id,
+            start_ref: None,
+            branch_name: Some("feat/ephemeral-committed".into()),
+        })
+        .await
+        .unwrap();
+    let committed_path = std::path::PathBuf::from(&committed_wt.worktree.path);
+    let committed_head = committed_wt.worktree.head_oid.as_deref().unwrap();
+    fs::write(committed_path.join("feature.txt"), "done\n").unwrap();
+    run_git(&committed_path, &["add", "feature.txt"]);
+    run_git(&committed_path, &["commit", "-m", "agent commit"]);
+    assert!(
+        !services
+            .worktrees
+            .is_ephemeral_worktree_untouched(&committed_path, committed_head)
+            .await
+    );
+    assert!(
+        !services
+            .worktrees
+            .maybe_reclaim_ephemeral_worktree(ws.id, &committed_path, committed_head, None)
+            .await
+    );
+    assert!(
+        committed_path.exists(),
+        "committed worktree must never be reclaimed"
+    );
+
     services.runtime.shutdown().await;
 }

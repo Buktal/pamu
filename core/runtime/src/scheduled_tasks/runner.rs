@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use crate::{
     AgentRuntime, ManagedWorktreeService, RuntimeError, WorkspaceFilesService,
-    git::cli::GitCli,
     host_contracts::ScheduledTasksChangedEvent,
-    model::{CreateThread, Thread, ThreadChange},
+    model::{CreateThread, Thread, ThreadChange, ThreadOrigin},
+    runtime::ThreadProvenance,
     scheduled_tasks::{
         ScheduledTask, ScheduledTaskDestinationMode, ScheduledTaskLifecycleStatus,
         ScheduledTaskPolicy, ScheduledTaskRunStatus, ScheduledTaskRunTrigger,
@@ -34,7 +34,6 @@ pub(super) struct RunnerContext {
     pub runtime: AgentRuntime,
     pub worktrees: ManagedWorktreeService,
     pub workspace_files: WorkspaceFilesService,
-    pub git_cli: Arc<GitCli>,
     pub store: StoreHandle,
     pub policy: ScheduledTaskPolicy,
     pub changed_tx: broadcast::Sender<ScheduledTasksChangedEvent>,
@@ -177,7 +176,7 @@ async fn create_task_thread(
     provider: ProviderLaunchSpec,
 ) -> Result<Thread, RuntimeError> {
     ctx.runtime
-        .create_thread_with_locked_title(
+        .create_thread_with_provenance(
             CreateThread {
                 workspace: std::path::PathBuf::from(&target.workspace_path),
                 worktree_path: target.worktree_path.clone(),
@@ -191,6 +190,11 @@ async fn create_task_thread(
                 side_chat_parent_thread_id: None,
             },
             Some(task.title.clone()),
+            ThreadProvenance {
+                origin: ThreadOrigin::ScheduledTask,
+                mcp_caller_label: None,
+                mcp_parent_thread_id: None,
+            },
         )
         .await
 }

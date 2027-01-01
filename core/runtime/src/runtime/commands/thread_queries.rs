@@ -56,7 +56,7 @@ impl AgentRuntime {
         let mut trace = self
             .inner
             .store
-            .read(move |store| store.load_thread_trace(thread_id, pricing.as_ref()))
+            .read_heavy(move |store| store.load_thread_trace(thread_id, pricing.as_ref()))
             .await?;
         for committed in &committing_turns {
             if let Some(slot) = trace.turns.iter_mut().find(|turn| turn.id == committed.id)
@@ -158,7 +158,7 @@ impl AgentRuntime {
         let mut record = self
             .inner
             .store
-            .read(move |store| store.load_full_thread_for_export(thread_id))
+            .read_heavy(move |store| store.load_full_thread_for_export(thread_id))
             .await?;
         if let Some((live_turn, live_plan)) = live_overlay {
             if let Some(slot) = record.turns.iter_mut().find(|turn| turn.id == live_turn.id) {
@@ -239,4 +239,179 @@ impl AgentRuntime {
             events: events.expect("subscription receiver registered"),
         })
     }
+
+    /// Returns the shared `Semaphore(2)` bounding concurrent heavy SQLite history/inspect reads.
+    pub(crate) fn heavy_history_read_semaphore(&self) -> std::sync::Arc<tokio::sync::Semaphore> {
+        self.inner.store.heavy_read_semaphore()
+    }
+
+    /// Lists secret-free descriptors for all configured provider instances.
+    pub(crate) fn list_provider_instance_descriptors(
+        &self,
+    ) -> Vec<pamu_provider_api::ProviderInstanceDescriptor> {
+        self.inner.instance_resolver.list_descriptors()
+    }
+
+    /// Resolves and normalizes a provider launch spec for `instance_id`.
+    pub(crate) fn resolve_provider_instance(
+        &self,
+        instance_id: &str,
+    ) -> Result<pamu_provider_api::ResolvedProviderInstance, RuntimeError> {
+        let mut resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
+        let adapter = self.provider(&resolved.sanitized_spec.provider)?;
+        resolved.sanitized_spec = adapter
+            .normalize_settings(resolved.sanitized_spec)
+            .map_err(|err| {
+                RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+            })?;
+        Ok(resolved)
+    }
+
+    /// Loads one persisted thread record by ID off-lock.
+    pub(crate) async fn thread_by_id(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<crate::model::Thread, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| store.thread(thread_id))
+            .await
+    }
+
+    /// Captures live occupancy and pending-interaction state for `thread_id` without I/O.
+    pub(crate) async fn thread_busy_snapshot(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<ThreadBusySnapshot, RuntimeError> {
+        let state = self.inner.state.lock().await;
+        state.ensure_thread_visible(thread_id)?;
+        let work = state.thread_work_status(thread_id);
+        let conn = state.connections.get(&thread_id);
+        let active_turn_id = conn
+            .and_then(|c| c.turn.map(|t| t.id))
+            .or_else(|| state.live_turns.get(&thread_id).map(|l| l.turn_id()))
+            .or_else(|| {
+                state
+                    .pre_dispatch_turns
+                    .get(&thread_id)
+                    .map(|pre| pre.turn_id)
+            });
+        let pending_interaction_count = conn.map_or(0, |c| c.requests.len());
+        Ok(ThreadBusySnapshot {
+            is_busy: work.has_any_blocking_work(),
+            has_active_turn: work.has_active_or_queued_turn() || work.active_subagents,
+            has_pending_interaction: work.pending_interaction,
+            pending_interaction_count,
+            active_turn_id,
+        })
+    }
+
+    /// Interrupts the currently active, pre-dispatch, or queued post-compaction turn on `thread_id`
+    /// and cascades cancellation to any active MCP child turns.
+    pub(crate) async fn interrupt_active_turn_for_thread(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<Option<Uuid>, RuntimeError> {
+        let cancelled = self.interrupt_active_turn_single_thread(thread_id).await?;
+        self.cascade_interrupt_mcp_children(thread_id).await;
+        Ok(cancelled)
+    }
+
+    /// Interrupts any active, pre-dispatch, or queued post-compaction turn on `thread_id` alone.
+    pub(crate) async fn interrupt_active_turn_single_thread(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<Option<Uuid>, RuntimeError> {
+        let active_turn_id = {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+            state
+                .connections
+                .get(&thread_id)
+                .and_then(|c| c.turn.map(|t| t.id))
+                .or_else(|| state.live_turns.get(&thread_id).map(|l| l.turn_id()))
+                .or_else(|| {
+                    state
+                        .pre_dispatch_turns
+                        .get(&thread_id)
+                        .map(|pre| pre.turn_id)
+                })
+                .or_else(|| {
+                    state
+                        .compactions
+                        .post_compaction_turns
+                        .get(&thread_id)
+                        .and_then(|q| q.front().map(|t| t.turn_id))
+                })
+        };
+        let Some(turn_id) = active_turn_id else {
+            return Ok(None);
+        };
+        self.interrupt_single_turn(thread_id, turn_id).await?;
+        Ok(Some(turn_id))
+    }
+
+    /// Returns whether `target_thread_id` equals `caller_thread_id` or lies on `caller_thread_id`'s
+    /// `mcp_parent_thread_id` ancestor chain (bounded walk).
+    pub(crate) async fn is_ancestor_or_self_thread(
+        &self,
+        caller_thread_id: Uuid,
+        target_thread_id: Uuid,
+        max_depth: usize,
+    ) -> Result<bool, RuntimeError> {
+        if caller_thread_id == target_thread_id {
+            return Ok(true);
+        }
+        self.inner
+            .store
+            .read(move |store| {
+                let mut cursor = caller_thread_id;
+                let mut visited = std::collections::HashSet::with_capacity(max_depth.min(16));
+                visited.insert(cursor);
+                for _ in 0..max_depth {
+                    let Ok(thread) = store.thread(cursor) else {
+                        break;
+                    };
+                    let Some(parent_id) = thread.mcp_parent_thread_id else {
+                        break;
+                    };
+                    if parent_id == target_thread_id {
+                        return Ok(true);
+                    }
+                    if !visited.insert(parent_id) {
+                        break;
+                    }
+                    cursor = parent_id;
+                }
+                Ok(false)
+            })
+            .await
+    }
+
+    /// Spawns a tracked background task tied to the runtime's shutdown lifecycle.
+    pub(crate) fn spawn_mcp_background<F>(&self, future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let _ = self.inner.spawn_tracked(future);
+    }
+
+    /// Returns the runtime shutdown cancellation token for cooperative MCP background loops.
+    pub(crate) fn shutdown_token(&self) -> tokio_util::sync::CancellationToken {
+        self.inner.shutdown_token.clone()
+    }
+}
+
+/// Live occupancy snapshot of one thread queried by MCP orchestration tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ThreadBusySnapshot {
+    pub is_busy: bool,
+    pub has_active_turn: bool,
+    pub has_pending_interaction: bool,
+    pub pending_interaction_count: usize,
+    pub active_turn_id: Option<Uuid>,
 }

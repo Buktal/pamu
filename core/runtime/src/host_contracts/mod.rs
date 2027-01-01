@@ -7,6 +7,7 @@ pub mod antigravity;
 pub mod browser;
 pub mod data_recovery;
 pub mod errors;
+pub mod local_mcp;
 pub mod marketplace;
 pub mod settings;
 pub mod shell;
@@ -27,6 +28,10 @@ pub use data_recovery::{
     LocalStorageInfo,
 };
 pub use errors::{CommandFailureCode, CommandFailureEnvelope, MAX_IPC_ERROR_DETAIL_BYTES};
+pub use local_mcp::{
+    LocalMcpClientConfigFormat, LocalMcpClientConfigPreview, LocalMcpClientConfigWriteResult,
+    LocalMcpClientTarget, LocalMcpSettingsPatch, LocalMcpStateSnapshot, LocalMcpTokenReadResult,
+};
 pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
     ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateResult, AcpRegistryBinaryDist,
@@ -40,15 +45,16 @@ pub use settings::{
     AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
     AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, CommandRuleEffect, ComposerSendKey,
     DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
-    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LanguagePreference,
+    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LOCAL_MCP_MAX_HTTP_PORT,
+    LOCAL_MCP_MIN_HTTP_PORT, LanguagePreference, LocalMcpHttpBindMode, LocalMcpSettings,
     MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS, MAX_COMMAND_RULES_PER_WORKSPACE,
-    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
-    MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
-    MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
-    ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, OutboundProxySettingsPatch,
-    ProviderDefaultsPatch, ShortcutBindingOverride, ThemePreference, WindowState,
-    WorkspaceCommandRule, WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch,
-    WorkspaceReasoningEffortPatch,
+    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_LOCAL_MCP_HTTP_SESSIONS,
+    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE,
+    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode,
+    OutboundProxySettings, OutboundProxySettingsPatch, ProviderDefaultsPatch,
+    ShortcutBindingOverride, ThemePreference, WindowState, WorkspaceCommandRule,
+    WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,

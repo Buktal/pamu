@@ -1,9 +1,10 @@
 //! On-demand external MCP probe coordinator (`ExternalMcpProber`) and secret-free probe cache.
 //!
 //! Coordinates explicit user-triggered connectivity probes under the global 4-way concurrency cap
-//! (`EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`) and 30-second budget (`EXTERNAL_MCP_PROBE_TIMEOUT_MS`),
-//! caches secret-free probe status/tool/diagnostic overlays for Settings views and diagnostic
-//! bundles, and invalidates cached entries immediately on trust revocation or disable.
+//! (`EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`) and 20-second shared startup deadline
+//! (`EXTERNAL_MCP_PROBE_TIMEOUT_MS`), caches secret-free probe status/tool/diagnostic/Antigravity
+//! schema-compat overlays for Settings views and session assembly, and invalidates cached entries
+//! immediately on disable or reconfiguration.
 
 use std::{
     num::NonZeroUsize,
@@ -16,7 +17,7 @@ use lru::LruCache;
 
 use pamu_provider_api::{
     EXTERNAL_MCP_PROBE_MAX_CONCURRENCY, EXTERNAL_MCP_PROBE_TIMEOUT_MS, ExternalMcpResolver,
-    ExternalMcpTransportKind,
+    ExternalMcpTransportKind, ResolvedExternalMcpServer,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Semaphore};
@@ -47,6 +48,7 @@ struct CachedProbeEntry {
     transport_kind: ExternalMcpTransportKind,
     status: McpServerStatus,
     tools: Vec<McpToolSummary>,
+    needs_antigravity_schema_compat: bool,
     last_diagnostic: Option<McpFailureDiagnostic>,
 }
 
@@ -109,7 +111,7 @@ impl ExternalMcpProber {
     }
 
     /// Explicitly probes an authorized and enabled server under the global 4-way concurrency cap
-    /// using the official `rmcp` client, then tears down the probe connection immediately.
+    /// and 20-second shared startup deadline using `rmcp`, then tears down immediately.
     pub async fn probe_server(
         &self,
         server_id: &str,
@@ -117,6 +119,34 @@ impl ExternalMcpProber {
         execution_root: Option<&Path>,
         execution_root_key: &str,
         workspace_decl: Option<&WorkspaceMcpDeclaration>,
+    ) -> McpProbeResult {
+        self.probe_server_with_override_and_budget(
+            server_id,
+            workspace_id,
+            execution_root,
+            execution_root_key,
+            workspace_decl,
+            None,
+            Duration::from_millis(EXTERNAL_MCP_PROBE_TIMEOUT_MS),
+        )
+        .await
+    }
+
+    /// Probes one server with an optional pre-resolved server override (e.g. Listener A OAuth
+    /// gateway endpoint) and explicit shared startup deadline `budget`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "probe entrypoint accepts explicit scope, optional workspace declaration, gateway override, and deadline"
+    )]
+    pub async fn probe_server_with_override_and_budget(
+        &self,
+        server_id: &str,
+        workspace_id: Option<Uuid>,
+        execution_root: Option<&Path>,
+        execution_root_key: &str,
+        workspace_decl: Option<&WorkspaceMcpDeclaration>,
+        resolved_override: Option<ResolvedExternalMcpServer>,
+        budget: Duration,
     ) -> McpProbeResult {
         let _permit = self
             .probe_semaphore
@@ -130,52 +160,56 @@ impl ExternalMcpProber {
             execution_root_key: execution_root_key.to_string(),
         };
 
-        let resolved =
-            match resolve_server_for_connect(server_id, workspace_decl, resolver.as_ref()) {
-                Ok(server) => server,
-                Err(diag) => {
-                    let (failed_name, failed_transport) = match workspace_decl {
-                        Some(decl) => (decl.name.clone(), decl.transport_kind),
-                        None => resolver
-                            .list_configs()
-                            .into_iter()
-                            .find(|c| c.id == server_id)
-                            .map(|c| (c.name, c.transport.kind()))
-                            .unwrap_or_else(|| {
-                                (server_id.to_string(), ExternalMcpTransportKind::Stdio)
-                            }),
-                    };
-                    self.store_failure(
-                        key,
-                        workspace_id,
-                        &failed_name,
-                        failed_transport,
-                        diag.clone(),
-                    )
-                    .await;
-                    return failed_probe_result(server_id, started, diag);
+        let resolved = match resolved_override {
+            Some(server) => server,
+            None => {
+                match resolve_server_for_connect(server_id, workspace_decl, resolver.as_ref()) {
+                    Ok(server) => server,
+                    Err(diag) => {
+                        let (failed_name, failed_transport) = match workspace_decl {
+                            Some(decl) => (decl.name.clone(), decl.transport_kind),
+                            None => resolver
+                                .list_configs()
+                                .into_iter()
+                                .find(|c| c.id == server_id)
+                                .map(|c| (c.name, c.transport.kind()))
+                                .unwrap_or_else(|| {
+                                    (server_id.to_string(), ExternalMcpTransportKind::Stdio)
+                                }),
+                        };
+                        self.store_failure(
+                            key,
+                            workspace_id,
+                            &failed_name,
+                            failed_transport,
+                            diag.clone(),
+                        )
+                        .await;
+                        return failed_probe_result(server_id, started, diag);
+                    }
                 }
-            };
+            }
+        };
 
         let transport_kind = hydrated_transport_kind(&resolved.transport);
-        let budget = Duration::from_millis(EXTERNAL_MCP_PROBE_TIMEOUT_MS);
         match probe_server_with_rmcp(&resolved, execution_root, resolver.as_ref(), budget).await {
-            Ok(tools) => {
-                let count = tools.len();
+            Ok(outcome) => {
+                let count = outcome.tools.len();
                 self.store_connected(
                     key,
                     workspace_id,
                     server_id.to_string(),
                     resolved.name,
                     transport_kind,
-                    tools.clone(),
+                    outcome.tools.clone(),
+                    outcome.needs_antigravity_schema_compat,
                 )
                 .await;
                 McpProbeResult {
                     server_id: server_id.to_string(),
                     status: McpServerStatus::Connected,
                     tool_count: count,
-                    tools,
+                    tools: outcome.tools,
                     latency_ms: started.elapsed().as_millis() as u64,
                     diagnostic: None,
                 }
@@ -192,6 +226,42 @@ impl ExternalMcpProber {
                 failed_probe_result(server_id, started, diag)
             }
         }
+    }
+
+    /// Returns whether the latest successful probe for `(execution_root_key, server_id)` detected
+    /// Antigravity-incompatible tool schemas (missing array `items` or non-RE2 regexes).
+    /// For user-managed (`UserPamu`) servers, falls back across execution roots so probing in one
+    /// workspace or worktree activates the compat shim in all other workspaces/worktrees.
+    pub async fn needs_antigravity_schema_compat(
+        &self,
+        execution_root_key: &str,
+        server_id: &str,
+    ) -> bool {
+        let cache = self.cache.lock().await;
+        let scoped = ProbeCacheKey {
+            server_id: server_id.to_string(),
+            execution_root_key: execution_root_key.to_string(),
+        };
+        if let Some(entry) = cache.peek(&scoped) {
+            return entry.status == McpServerStatus::Connected
+                && entry.needs_antigravity_schema_compat;
+        }
+        let global = ProbeCacheKey {
+            server_id: server_id.to_string(),
+            execution_root_key: String::new(),
+        };
+        if let Some(entry) = cache.peek(&global) {
+            return entry.status == McpServerStatus::Connected
+                && entry.needs_antigravity_schema_compat;
+        }
+        if !server_id.starts_with("workspace:") {
+            return cache.iter().any(|(k, entry)| {
+                k.server_id == server_id
+                    && entry.status == McpServerStatus::Connected
+                    && entry.needs_antigravity_schema_compat
+            });
+        }
+        false
     }
 
     /// Overlays cached probe statuses, discovered tools, and failure diagnostics onto passive
@@ -255,6 +325,10 @@ impl ExternalMcpProber {
     }
 
     /// Records a successful probe result in the bounded secret-free overlay cache.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal cache write helper carries explicit secret-free probe fields"
+    )]
     async fn store_connected(
         &self,
         key: ProbeCacheKey,
@@ -263,6 +337,7 @@ impl ExternalMcpProber {
         server_name: String,
         transport_kind: ExternalMcpTransportKind,
         tools: Vec<McpToolSummary>,
+        needs_antigravity_schema_compat: bool,
     ) {
         let mut cache = self.cache.lock().await;
         cache.put(
@@ -274,6 +349,7 @@ impl ExternalMcpProber {
                 transport_kind,
                 status: McpServerStatus::Connected,
                 tools,
+                needs_antigravity_schema_compat,
                 last_diagnostic: None,
             },
         );
@@ -337,6 +413,7 @@ impl ExternalMcpProber {
                 transport_kind,
                 status: McpServerStatus::Failed,
                 tools: Vec::new(),
+                needs_antigravity_schema_compat: false,
                 last_diagnostic: Some(diagnostic),
             },
         );

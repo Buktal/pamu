@@ -32,6 +32,10 @@ use crate::storage::{Store, StoreOrigin};
 /// Maximum pooled read-only SQLite connections servicing concurrent runtime queries.
 const MAX_READ_POOL_SIZE: u32 = 4;
 
+/// Maximum concurrent heavy history, trace, export, search, and MCP inspect queries permitted
+/// to check out pooled SQLite read connections simultaneously (guarding the 4-connection pool).
+pub const HEAVY_HISTORY_READ_MAX_CONCURRENCY: usize = 2;
+
 /// Upper bound on queued SQLite writer jobs before rejecting further writes non-blockingly
 /// (fail-fast overflow rather than blocking Tokio workers or `Mutex<State>`).
 pub(crate) const WRITER_QUEUE_CAPACITY: usize = 2_048;
@@ -211,6 +215,7 @@ pub(crate) struct StoreHandle {
     writer: Arc<StoreWriterInner>,
     closed: Arc<AtomicBool>,
     pending_seq_advances: Arc<StdMutex<HashMap<Uuid, i64>>>,
+    heavy_read_semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 impl StoreHandle {
@@ -248,9 +253,32 @@ impl StoreHandle {
                 readers: Arc::new(StdRwLock::new(pool)),
                 closed: Arc::new(AtomicBool::new(false)),
                 pending_seq_advances: Arc::new(StdMutex::new(HashMap::new())),
+                heavy_read_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                    HEAVY_HISTORY_READ_MAX_CONCURRENCY,
+                )),
             },
             reconciled,
         ))
+    }
+
+    /// Returns the shared `Semaphore(2)` bounding concurrent heavy SQLite history reads.
+    pub fn heavy_read_semaphore(&self) -> Arc<tokio::sync::Semaphore> {
+        Arc::clone(&self.heavy_read_semaphore)
+    }
+
+    /// Executes a heavy read-only query under the shared `Semaphore(2)` so bulk history/search
+    /// or MCP inspection workloads never saturate the 4-connection WAL read pool.
+    pub async fn read_heavy<R, F>(&self, f: F) -> Result<R, RuntimeError>
+    where
+        F: FnOnce(&Store) -> Result<R, RuntimeError> + Send + 'static,
+        R: Send + 'static,
+    {
+        let _permit = self.heavy_read_semaphore.acquire().await.map_err(|_| {
+            RuntimeError::Storage(StorageError::Io(std::io::Error::other(
+                "sqlite heavy read semaphore closed",
+            )))
+        })?;
+        self.read(f).await
     }
 
     /// Executes a read-only closure on a pooled WAL connection via `spawn_blocking`,

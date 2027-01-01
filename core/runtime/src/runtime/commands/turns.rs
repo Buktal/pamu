@@ -454,9 +454,23 @@ impl AgentRuntime {
         Ok(())
     }
 
-    /// Requests cancellation of an active or post-compaction pending turn.
+    /// Requests cancellation of an active or post-compaction pending turn and cascades active
+    /// cancellation to any running MCP child threads while preserving completed child results.
     /// Pre-dispatch `Starting` turns running `capture_before` settle once pre-dispatch cleanup finishes.
     pub async fn interrupt(&self, thread_id: Uuid, turn_id: Uuid) -> Result<(), RuntimeError> {
+        let result = self.interrupt_single_turn(thread_id, turn_id).await;
+        if result.is_ok() {
+            self.cascade_interrupt_mcp_children(thread_id).await;
+        }
+        result
+    }
+
+    /// Interrupts one specific turn on `thread_id` without cascading to child threads.
+    pub(crate) async fn interrupt_single_turn(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) -> Result<(), RuntimeError> {
         let _ = self.inner.ensure_thread_seq(thread_id).await;
         let persist = {
             let mut state = self.inner.state.lock().await;
@@ -490,6 +504,34 @@ impl AgentRuntime {
         } else {
             persist.detach_with_logging(&self.inner);
             Ok(())
+        }
+    }
+
+    /// Cascades active turn interruption to all direct and transitive MCP child threads of
+    /// `parent_thread_id` using a bounded breadth-first walk, leaving completed children untouched.
+    pub(crate) async fn cascade_interrupt_mcp_children(&self, parent_thread_id: Uuid) {
+        let mut visited = std::collections::HashSet::new();
+        visited.insert(parent_thread_id);
+        let mut frontier = std::collections::VecDeque::from([parent_thread_id]);
+        while let Some(current_id) = frontier.pop_front() {
+            if visited.len() > crate::mcp::MCP_MAX_PARENT_DEPTH {
+                break;
+            }
+            let Ok(children) = self
+                .inner
+                .store
+                .read(move |store| store.list_mcp_child_thread_ids(current_id))
+                .await
+            else {
+                continue;
+            };
+            for child_id in children {
+                if !visited.insert(child_id) {
+                    continue;
+                }
+                let _ = self.interrupt_active_turn_single_thread(child_id).await;
+                frontier.push_back(child_id);
+            }
         }
     }
 
@@ -575,6 +617,20 @@ impl AgentRuntime {
         request_id: Uuid,
         reply: InteractionReply,
     ) -> Result<(), RuntimeError> {
+        self.respond_guarded(thread_id, request_id, reply, None, None)
+            .await
+    }
+
+    /// Delivers a validated reply to an open interaction request after verifying optional
+    /// `generation_id` and `action_id` guards so stale replies are safely ignored as closed.
+    pub async fn respond_guarded(
+        &self,
+        thread_id: Uuid,
+        request_id: Uuid,
+        reply: InteractionReply,
+        generation_id: Option<Uuid>,
+        action_id: Option<Uuid>,
+    ) -> Result<(), RuntimeError> {
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
@@ -596,6 +652,13 @@ impl AgentRuntime {
             let connection = state.connections.get(&thread_id).ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::RequestClosed,
             ))?;
+            if let Some(expected_gen) = generation_id
+                && connection.generation != expected_gen
+            {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::RequestClosed,
+                ));
+            }
             let request = connection
                 .requests
                 .iter()
@@ -603,6 +666,24 @@ impl AgentRuntime {
                 .ok_or(RuntimeError::Core(
                     crate::error::RuntimeCoreError::RequestClosed,
                 ))?;
+            if let Some(expected_gen) = generation_id
+                && request
+                    .generation_id
+                    .is_some_and(|gen_id| gen_id != expected_gen)
+            {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::RequestClosed,
+                ));
+            }
+            if let Some(expected_action) = action_id
+                && request
+                    .action_id
+                    .is_some_and(|act_id| act_id != expected_action)
+            {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::RequestClosed,
+                ));
+            }
             if !request.interaction.accepts(&reply) {
                 return Err(RuntimeError::Core(
                     crate::error::RuntimeCoreError::InvalidReply,

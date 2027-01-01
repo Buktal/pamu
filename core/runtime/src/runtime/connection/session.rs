@@ -368,6 +368,7 @@ async fn finish_closed_connection(
         state.connections.remove(&thread_id);
         (state.take_persist_batch(), drained, scheduled_cp)
     };
+    runtime.revoke_internal_mcp_token(thread_id);
     if let Some((turn_id, status, reg)) = scheduled_cp {
         spawn_post_turn_checkpoint_task(runtime, Some(reg), thread_id, turn_id, status);
     }
@@ -536,6 +537,7 @@ pub(in crate::runtime) async fn stop_watchdog_after(
         state.connections.remove(&thread_id);
         (state.take_persist_batch(), drained, reg)
     };
+    inner.revoke_internal_mcp_token(thread_id);
     spawn_post_turn_checkpoint_task(
         &inner,
         scheduled_cp,
