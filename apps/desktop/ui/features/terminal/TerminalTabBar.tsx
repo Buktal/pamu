@@ -241,10 +241,14 @@ function ActiveSessionControls({
         />
       )}
 
-      {onQuoteSelection && focusedHasSelection && (
+      {onQuoteSelection && (
         <TerminalHeaderIconButton
           testId="terminal-quote-selection-button"
-          label={t("terminal.quoteSelectionAction")}
+          label={t(
+            focusedHasSelection
+              ? "terminal.quoteSelectionAction"
+              : "terminal.quoteRecentOutputAction",
+          )}
           onClick={onQuoteSelection}
           icon={<MessageSquareQuote className="size-3.5" />}
         />

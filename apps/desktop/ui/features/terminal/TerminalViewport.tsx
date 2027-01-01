@@ -45,8 +45,8 @@ import {
 import {
   createTerminalPathValidator,
   createTerminalWorkspaceLinkProvider,
-  quoteTerminalSelectionToComposer,
   TerminalSearchBar,
+  useTerminalQuote,
   useTerminalSearch,
 } from "./collaboration";
 import {
@@ -333,10 +333,13 @@ function TerminalContextMenuItems({
       {showQuoteSelection && (
         <AppContextMenuItem
           data-testid="terminal-context-quote"
-          disabled={!menuHasSelection}
           onClick={onQuoteSelection}
         >
-          {t("terminal.contextQuoteSelection")}
+          {t(
+            menuHasSelection
+              ? "terminal.contextQuoteSelection"
+              : "terminal.contextQuoteRecentOutput",
+          )}
         </AppContextMenuItem>
       )}
       <AppContextMenuItem disabled={!isRunning} onClick={onPaste}>
@@ -518,7 +521,6 @@ export function TerminalViewport({
   onStop,
   onRestart,
 }: TerminalViewportProps) {
-  const { t } = useTranslation();
   const escapeHintId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -583,25 +585,14 @@ export function TerminalViewport({
     handleResultsChange: search.handleResultsChange,
   };
 
-  // Quotes the active xterm selection into the mounted thread composer via unified workbench sync.
-  const quoteCurrentSelection = useCallback(() => {
-    const term = termRef.current;
-    if (!term?.hasSelection()) return;
-    const outcome = quoteTerminalSelectionToComposer(
-      term.getSelection(),
-      sessionLabelRef.current,
-    );
-    if (outcome.status === "no_composer") {
-      appToast.info(t("terminal.quoteNoActiveComposer"));
-    } else if (outcome.status === "inserted") {
-      appToast.success(
-        outcome.truncated
-          ? t("terminal.quoteTruncatedNotice")
-          : t("terminal.quotedToComposerNotice"),
-      );
-    }
-    term.focus();
-  }, [t]);
+  const quoteCurrentSelection = useTerminalQuote({
+    termRef,
+    sessionLabelRef,
+    rootKey: executionRoot?.rootKey,
+    terminalId,
+    label: session.label,
+    autoFocus,
+  });
 
   // Initializes one xterm instance, addons, selection listener, theme observer, and ResizeObserver.
   useEffect(() => {

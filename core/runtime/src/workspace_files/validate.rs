@@ -126,6 +126,9 @@ pub(super) fn validate_single_reference(
     canonical_root: &Path,
     reference: &WorkspaceReference,
 ) -> WorkspaceReferenceValidation {
+    if reference.kind.is_virtual() {
+        return valid_reference(reference, reference.kind);
+    }
     match resolve_workspace_path_readonly(canonical_root, &reference.relative_path, true) {
         Ok(resolved) => verify_readability(reference, &resolved.canonical_path),
         Err(issue) => invalid_reference(reference, issue),

@@ -158,30 +158,36 @@ function TerminalSplitPaneHeader({
             <span className="text-sm">{t("terminal.searchLabel")}</span>
           </AppTooltipContent>
         </Tooltip>
-        {hasSelection && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  data-testid={`terminal-split-pane-quote-${session.terminalId}`}
-                  aria-label={t("terminal.quoteSelectionAction")}
-                  onClick={onQuoteSelection}
-                  className="text-muted-foreground hover:text-foreground"
-                />
-              }
-            >
-              <MessageSquareQuote className="size-3.5" />
-            </TooltipTrigger>
-            <AppTooltipContent side="top">
-              <span className="text-sm">
-                {t("terminal.quoteSelectionAction")}
-              </span>
-            </AppTooltipContent>
-          </Tooltip>
-        )}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid={`terminal-split-pane-quote-${session.terminalId}`}
+                aria-label={t(
+                  hasSelection
+                    ? "terminal.quoteSelectionAction"
+                    : "terminal.quoteRecentOutputAction",
+                )}
+                onClick={onQuoteSelection}
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <MessageSquareQuote className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">
+              {t(
+                hasSelection
+                  ? "terminal.quoteSelectionAction"
+                  : "terminal.quoteRecentOutputAction",
+              )}
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
         <Tooltip>
           <TooltipTrigger
             render={

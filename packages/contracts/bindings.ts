@@ -4270,8 +4270,8 @@ export type WorkspaceReference = {
 /**  Structured reason categorizing why a workspace reference failed pre-submit validation. */
 export type WorkspaceReferenceIssue = "missing" | "out_of_workspace" | "unreadable";
 
-/**  Discriminates whether a structured workspace reference targets a file or a directory. */
-export type WorkspaceReferenceKind = "file" | "directory";
+/**  Discriminates whether a structured workspace reference targets a file, directory, or virtual context. */
+export type WorkspaceReferenceKind = "file" | "directory" | "git_diff" | "git_branch" | "terminal";
 
 /**  Per-reference validation status returned before turn submission. */
 export type WorkspaceReferenceValidation = {

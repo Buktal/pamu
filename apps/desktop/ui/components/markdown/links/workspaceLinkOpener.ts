@@ -73,7 +73,7 @@ async function validateSingleCandidate(
     ],
   });
   const first = results[0];
-  if (first?.valid && first.kind) {
+  if (first?.valid && (first.kind === "file" || first.kind === "directory")) {
     return {
       valid: true,
       kind: first.kind,
@@ -106,7 +106,7 @@ async function lookupUniqueSearchMatch(
     if (suffixMatches.length === 1 && suffixMatches[0]) {
       return {
         valid: true,
-        kind: suffixMatches[0].kind,
+        kind: suffixMatches[0].kind === "directory" ? "directory" : "file",
         resolvedPath: suffixMatches[0].relativePath,
       };
     }
@@ -116,7 +116,7 @@ async function lookupUniqueSearchMatch(
     if (basenameMatches.length === 1 && basenameMatches[0]) {
       return {
         valid: true,
-        kind: basenameMatches[0].kind,
+        kind: basenameMatches[0].kind === "directory" ? "directory" : "file",
         resolvedPath: basenameMatches[0].relativePath,
       };
     }

@@ -149,7 +149,14 @@ export function useAssistantPreviewCards(params: {
         if (cancelled) return;
         const merged = mergeValidatedPreviewCards(
           fileCandidates,
-          results,
+          results.map((item) => ({
+            relativePath: item.relativePath,
+            valid: item.valid,
+            kind:
+              item.kind === "file" || item.kind === "directory"
+                ? item.kind
+                : null,
+          })),
           localhostCandidates,
         );
         validationCache.set(cacheKey, merged);

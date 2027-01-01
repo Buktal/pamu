@@ -83,13 +83,23 @@ pub struct TurnAttachmentMeta {
     pub thumbnail_data_url: Option<String>,
 }
 
-/// Discriminates whether a structured workspace reference targets a file or a directory.
+/// Discriminates whether a structured workspace reference targets a file, directory, or virtual context.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceReferenceKind {
     #[default]
     File,
     Directory,
+    GitDiff,
+    GitBranch,
+    Terminal,
+}
+
+impl WorkspaceReferenceKind {
+    /// Returns whether this reference targets virtual context rather than a filesystem path.
+    pub fn is_virtual(self) -> bool {
+        matches!(self, Self::GitDiff | Self::GitBranch | Self::Terminal)
+    }
 }
 
 /// Lightweight structured reference pointing to a validated file or directory inside the thread workspace.

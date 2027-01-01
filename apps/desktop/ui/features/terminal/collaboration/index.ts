@@ -17,8 +17,13 @@ export {
   parseTerminalPathCandidates,
 } from "./terminalPathLinks";
 export {
+  formatTerminalBufferTailQuote,
   formatTerminalSelectionQuote,
   MAX_TERMINAL_QUOTE_CHARS,
+  quoteTerminalBufferTailToComposer,
   quoteTerminalSelectionToComposer,
+  readTerminalBufferTail,
+  type TerminalBufferLike,
 } from "./terminalSelectionQuote";
+export { useTerminalQuote } from "./useTerminalQuote";
 export { useTerminalSearch } from "./useTerminalSearch";

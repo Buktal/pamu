@@ -5,6 +5,7 @@
 import type {
   WorkspaceReference,
   WorkspaceReferenceIssue,
+  WorkspaceReferenceKind,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { uniqBy } from "es-toolkit";
@@ -12,6 +13,28 @@ import type { TranslationKey } from "@/i18n";
 
 /** Shared Lexical update tag suppressing user-edit feedback loops on programmatic draft loads. */
 export const PROGRAMMATIC_UPDATE_TAG = "pamu-composer-programmatic";
+
+// Returns whether a workspace reference kind represents virtual context rather than a filesystem path.
+export function isVirtualWorkspaceReferenceKind(
+  kind: WorkspaceReferenceKind,
+): boolean {
+  return kind === "git_diff" || kind === "git_branch" || kind === "terminal";
+}
+
+// Normalizes an untrusted serialized workspace reference kind to a valid `WorkspaceReferenceKind`.
+export function normalizeWorkspaceReferenceKind(
+  kind: unknown,
+): WorkspaceReferenceKind {
+  switch (kind) {
+    case "directory":
+    case "git_diff":
+    case "git_branch":
+    case "terminal":
+      return kind;
+    default:
+      return "file";
+  }
+}
 
 // Escapes Markdown link-label metacharacters without altering readable display text.
 function escapeMarkdownLabel(label: string): string {
@@ -38,14 +61,17 @@ export function normalizeWorkspaceRelativePath(raw: string): string {
     .replace(/\/+$/, "");
 }
 
-// Formats a structured workspace reference as a clean Markdown relative link `[label](./relativePath)`.
+// Formats a structured workspace reference as a clean Markdown relative link `[label](./relativePath)` or `@label` for virtual context.
 export function buildWorkspaceReferenceMarkdown(
   reference: Pick<WorkspaceReference, "relativePath" | "label" | "kind">,
 ): string {
   const cleaned = normalizeWorkspaceRelativePath(reference.relativePath);
+  const label = reference.label.trim() || cleaned;
+  if (isVirtualWorkspaceReferenceKind(reference.kind)) {
+    return label.startsWith("@") ? label : `@${label}`;
+  }
   const destination =
     reference.kind === "directory" ? `./${cleaned}/` : `./${cleaned}`;
-  const label = reference.label.trim() || cleaned;
   return `[${escapeMarkdownLabel(label)}](${escapeMarkdownDestination(destination)})`;
 }
 

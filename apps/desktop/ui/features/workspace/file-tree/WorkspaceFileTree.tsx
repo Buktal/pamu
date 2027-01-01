@@ -329,7 +329,7 @@ function WorkspaceFileTreeVirtualItem({
     return (
       <WorkspaceFileTreeInlineInput
         mode="rename"
-        entryKind={row.node.entry.kind}
+        entryKind={row.node.entry.kind === "directory" ? "directory" : "file"}
         level={row.level}
         translateY={translateY}
         rowHeight={TREE_ROW_HEIGHT}

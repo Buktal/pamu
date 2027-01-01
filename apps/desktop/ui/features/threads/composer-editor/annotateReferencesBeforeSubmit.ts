@@ -9,7 +9,10 @@ import type {
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { validateWorkspaceReferences } from "@/agent/client";
-import { normalizeWorkspaceRelativePath } from "./referenceMarkdown";
+import {
+  isVirtualWorkspaceReferenceKind,
+  normalizeWorkspaceRelativePath,
+} from "./referenceMarkdown";
 
 export interface PreSubmitReferenceValidationParams {
   workspaceId: string | null | undefined;
@@ -49,18 +52,44 @@ export async function annotateReferencesBeforeSubmit({
     kind: ref.kind,
   }));
 
+  const virtualValidations: WorkspaceReferenceValidation[] =
+    normalizedReferences
+      .filter((ref) => isVirtualWorkspaceReferenceKind(ref.kind))
+      .map((ref) => ({
+        relativePath: ref.relativePath,
+        valid: true,
+        kind: ref.kind,
+        issue: null,
+      }));
+  const filesystemReferences = references.filter(
+    (ref) => !isVirtualWorkspaceReferenceKind(ref.kind),
+  );
+  const normalizedFilesystemReferences = normalizedReferences.filter(
+    (ref) => !isVirtualWorkspaceReferenceKind(ref.kind),
+  );
+
+  if (filesystemReferences.length === 0) {
+    applyValidations(virtualValidations);
+    return {
+      references: normalizedReferences,
+      warningCount: 0,
+      validations: virtualValidations,
+    };
+  }
+
   const trimmedWorkspaceId = workspaceId?.trim() ?? "";
   if (trimmedWorkspaceId.length === 0) {
-    const validations: WorkspaceReferenceValidation[] =
-      normalizedReferences.map((ref) => ({
+    const fsValidations: WorkspaceReferenceValidation[] =
+      normalizedFilesystemReferences.map((ref) => ({
         relativePath: ref.relativePath,
         valid: false,
         kind: null,
         issue: "out_of_workspace",
       }));
+    const validations = [...virtualValidations, ...fsValidations];
     const warningCount = Math.max(
       applyValidations(validations),
-      validations.length,
+      fsValidations.length,
     );
     return {
       references: normalizedReferences,
@@ -75,24 +104,25 @@ export async function annotateReferencesBeforeSubmit({
     worktreePath?: string | null;
   } = {
     workspaceId: trimmedWorkspaceId,
-    references: references.map((ref) => ({ ...ref })),
+    references: filesystemReferences.map((ref) => ({ ...ref })),
   };
   if (worktreePath !== undefined) {
     validationPayload.worktreePath = worktreePath;
   }
 
-  let validations: WorkspaceReferenceValidation[] = [];
+  let fsValidations: WorkspaceReferenceValidation[] = [];
   try {
-    validations = await validator(validationPayload);
+    fsValidations = await validator(validationPayload);
   } catch {
     // Advisory checks fail open so transient IPC errors never block message submission.
     return {
       references: normalizedReferences,
       warningCount: 0,
-      validations: [],
+      validations: virtualValidations,
     };
   }
 
+  const validations = [...virtualValidations, ...fsValidations];
   const markedWarnings = applyValidations(validations);
   const failedCount = validations.filter((item) => !item.valid).length;
   const kindByPath = new Map(

@@ -265,7 +265,7 @@ function useInlineTreeEdit({
       setInlineError(null);
       setEditSession({
         mode: "rename",
-        kind: entry.kind,
+        kind: entry.kind === "directory" ? "directory" : "file",
         targetPath,
         parentDir: getParentRelativeDir(targetPath),
         initialName: entry.name,

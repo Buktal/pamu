@@ -34,6 +34,7 @@ import {
   activateTerminalWorkspacePathLink,
   collectLogicalWrappedLine,
   createTerminalPathValidator,
+  formatTerminalBufferTailQuote,
   formatTerminalSelectionQuote,
   isValidTerminalSearchRegex,
   MAX_TERMINAL_LINK_CACHE_ENTRIES,
@@ -41,7 +42,10 @@ import {
   mapStringSpanToBufferCols,
   mapWrappedSpanToBufferRange,
   parseTerminalPathCandidates,
+  quoteTerminalBufferTailToComposer,
   quoteTerminalSelectionToComposer,
+  readTerminalBufferTail,
+  type TerminalBufferLike,
   TerminalSearchBar,
 } from "@/features/terminal/collaboration";
 import i18n from "@/i18n";
@@ -658,7 +662,8 @@ describe("terminal collaboration enhancements", () => {
     expect(html).toContain('data-testid="terminal-split-vertical-button"');
     expect(html).toContain('data-testid="terminal-unsplit-button"');
     expect(html).toContain('data-testid="terminal-search-button"');
-    expect(html).not.toContain('data-testid="terminal-quote-selection-button"');
+    expect(html).toContain('data-testid="terminal-quote-selection-button"');
+    expect(html).toContain('data-testid="terminal-split-pane-quote-t-1"');
     expect(html).toContain('data-testid="terminal-tab-split-indicator-t-1"');
     expect(html).toContain('data-testid="terminal-tab-split-indicator-t-5"');
     expect(html).not.toContain("执行根目录");
@@ -681,5 +686,83 @@ describe("terminal collaboration enhancements", () => {
     );
     expect(slice.splitLayout).toBeNull();
     expect(slice.activeTerminalId).toBe("t-1");
+  });
+
+  test("buffer-tail quoting handles empty buffers, trims blank tails, joins wrapped lines, and truncates at MAX_TERMINAL_QUOTE_CHARS", () => {
+    const makeBuffer = (
+      rows: Array<{ text: string; isWrapped?: boolean }>,
+    ): TerminalBufferLike => ({
+      length: rows.length,
+      getLine: (y) => {
+        const entry = rows[y];
+        if (!entry) return undefined;
+        return {
+          isWrapped: Boolean(entry.isWrapped),
+          translateToString: (trimRight?: boolean) =>
+            trimRight ? entry.text.replace(/[ \t]+$/g, "") : entry.text,
+        };
+      },
+    });
+
+    // Empty and whitespace-only buffers return empty without mutating the draft queue.
+    const emptyBuf = makeBuffer([{ text: "   " }, { text: "\t  " }]);
+    expect(readTerminalBufferTail(emptyBuf)).toEqual({
+      text: "",
+      truncated: false,
+    });
+    expect(formatTerminalBufferTailQuote(emptyBuf, "pamu")).toBeNull();
+    expect(quoteTerminalBufferTailToComposer(emptyBuf, "pamu")).toEqual({
+      status: "empty",
+    });
+    expect(useDraftStore.getState().pendingComposerInserts).toHaveLength(0);
+
+    // Joins soft-wrapped lines and skips trailing blank viewport rows.
+    const wrappedBuf = makeBuffer([
+      { text: "   " },
+      { text: "$ bun test" },
+      { text: "error: expected " },
+      { text: "true to be false   ", isWrapped: true },
+      { text: "   " },
+      { text: "" },
+    ]);
+    expect(readTerminalBufferTail(wrappedBuf)).toEqual({
+      text: "$ bun test\nerror: expected true to be false",
+      truncated: false,
+    });
+
+    // Truncates to newest lines bounded by MAX_TERMINAL_QUOTE_CHARS.
+    const lineA = `old-${"a".repeat(MAX_TERMINAL_QUOTE_CHARS - 20)}`;
+    const lineB = "newest-error-line";
+    const oversizedBuf = makeBuffer([{ text: lineA }, { text: lineB }]);
+    const tail = readTerminalBufferTail(oversizedBuf, MAX_TERMINAL_QUOTE_CHARS);
+    expect(tail.truncated).toBe(true);
+    expect(tail.text).toBe(lineB);
+    expect(tail.text.length).toBeLessThanOrEqual(MAX_TERMINAL_QUOTE_CHARS);
+
+    const formatted = formatTerminalBufferTailQuote(
+      oversizedBuf,
+      "pamu 1",
+      MAX_TERMINAL_QUOTE_CHARS,
+    );
+    expect(formatted?.truncated).toBe(true);
+    expect(formatted?.text).toContain("```terminal (pamu 1)");
+    expect(formatted?.text).toContain("... [truncated]");
+    expect(formatted?.text).toContain(lineB);
+
+    // Publishes recent output quote into an active composer without manual text selection.
+    const detach = useDraftStore.getState().attachComposerReferenceTarget();
+    try {
+      const outcome = quoteTerminalBufferTailToComposer(wrappedBuf, "pamu 1");
+      expect(outcome).toEqual({ status: "inserted", truncated: false });
+      const pending = useDraftStore.getState().pendingComposerInserts[0];
+      expect(pending?.kind).toBe("text");
+      if (pending?.kind === "text") {
+        expect(pending.source).toBe("terminal");
+        expect(pending.text).toContain("```terminal (pamu 1)");
+        expect(pending.text).toContain("error: expected true to be false");
+      }
+    } finally {
+      detach();
+    }
   });
 });

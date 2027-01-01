@@ -159,6 +159,57 @@ export interface WorkbenchSyncStoreState {
   setHostUpdateMetadata: (meta: HostUpdateMetadata) => void;
 }
 
+export interface TerminalTailSnapshot {
+  text: string;
+  label: string;
+  truncated: boolean;
+}
+
+export interface TerminalTailReaderEntry {
+  rootKey: string;
+  terminalId: string;
+  label: string;
+  isFocused: boolean;
+  readTail: () => { text: string; truncated: boolean };
+}
+
+const terminalTailReaders = new Map<string, TerminalTailReaderEntry>();
+
+// Registers an active terminal viewport's scrollback tail reader and returns a cleanup disposer.
+export function registerTerminalTailReader(
+  entry: TerminalTailReaderEntry,
+): () => void {
+  terminalTailReaders.set(entry.terminalId, entry);
+  return () => {
+    if (terminalTailReaders.get(entry.terminalId) === entry) {
+      terminalTailReaders.delete(entry.terminalId);
+    }
+  };
+}
+
+// Reads the active terminal scrollback tail for `rootKey` (preferring the focused pane), or `null` when no terminal is open.
+export function readActiveTerminalTail(
+  rootKey: string | null,
+): TerminalTailSnapshot | null {
+  let fallback: TerminalTailReaderEntry | null = null;
+  let focused: TerminalTailReaderEntry | null = null;
+  for (const entry of terminalTailReaders.values()) {
+    if (rootKey && entry.rootKey !== rootKey) continue;
+    if (entry.isFocused) {
+      focused = entry;
+    }
+    fallback = entry;
+  }
+  const selected = focused ?? fallback;
+  if (!selected) return null;
+  const tail = selected.readTail();
+  return {
+    text: tail.text,
+    label: selected.label,
+    truncated: tail.truncated,
+  };
+}
+
 const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
   currentVersion: null,
   packagingKind: null,

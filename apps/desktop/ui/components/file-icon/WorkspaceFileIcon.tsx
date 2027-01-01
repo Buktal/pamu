@@ -5,7 +5,14 @@
 
 import type { WorkspaceReferenceKind } from "@pamu/contracts";
 import { cn } from "cn";
-import { File, Folder, FolderOpen } from "lucide-react";
+import {
+  File,
+  FileDiff,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  Terminal,
+} from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useResolvedThemeMode } from "@/lib/theme";
 import {
@@ -43,6 +50,31 @@ export function WorkspaceFileIcon({
       });
     }
   }, [manifestVersion]);
+  if (kind === "git_diff") {
+    return (
+      <FileDiff
+        aria-hidden="true"
+        className={cn("size-4 shrink-0 text-muted-foreground", className)}
+      />
+    );
+  }
+  if (kind === "git_branch") {
+    return (
+      <GitBranch
+        aria-hidden="true"
+        className={cn("size-4 shrink-0 text-muted-foreground", className)}
+      />
+    );
+  }
+  if (kind === "terminal") {
+    return (
+      <Terminal
+        aria-hidden="true"
+        className={cn("size-4 shrink-0 text-muted-foreground", className)}
+      />
+    );
+  }
+
   const iconUrl =
     manifestVersion > 0
       ? resolveMaterialIconUrl({

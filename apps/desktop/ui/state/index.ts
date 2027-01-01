@@ -178,6 +178,8 @@ export {
 } from "./useProviderCatalogQuery";
 export { useProviderRuntimeQuota } from "./useProviderRuntimeQuota";
 export {
+  readActiveTerminalTail,
+  registerTerminalTailReader,
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,
   useWorkbenchSyncStore,

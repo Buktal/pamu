@@ -38,6 +38,7 @@ import {
   buildInvalidReferenceIssueMap,
   buildWorkspaceReferenceMarkdown,
   deduplicateWorkspaceReferences,
+  normalizeWorkspaceReferenceKind,
   normalizeWorkspaceRelativePath,
   PROGRAMMATIC_UPDATE_TAG,
   workspaceReferenceIssueMessageKey,
@@ -208,7 +209,7 @@ export class WorkspaceReferenceNode extends DecoratorNode<ReactElement> {
     return $createWorkspaceReferenceNode({
       relativePath: serializedNode.relativePath,
       label: serializedNode.label,
-      kind: serializedNode.kind === "directory" ? "directory" : "file",
+      kind: normalizeWorkspaceReferenceKind(serializedNode.kind),
       invalidIssue: serializedNode.invalidIssue ?? null,
     });
   }

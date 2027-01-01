@@ -238,6 +238,49 @@ fn validate_distinguishes_valid_missing_out_of_workspace_and_unreadable() {
     assert_eq!(results[7].issue, Some(WorkspaceReferenceIssue::Unreadable));
 }
 
+/// Verifies virtual context references (`git_diff`, `git_branch`, `terminal`) skip filesystem checks.
+#[test]
+fn validate_bypasses_filesystem_checks_for_virtual_context_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let refs = vec![
+        WorkspaceReference {
+            relative_path: "@diff".into(),
+            label: "@diff".into(),
+            kind: WorkspaceReferenceKind::GitDiff,
+        },
+        WorkspaceReference {
+            relative_path: "@branch".into(),
+            label: "@branch".into(),
+            kind: WorkspaceReferenceKind::GitBranch,
+        },
+        WorkspaceReference {
+            relative_path: "@terminal".into(),
+            label: "@terminal".into(),
+            kind: WorkspaceReferenceKind::Terminal,
+        },
+        WorkspaceReference {
+            relative_path: "does-not-exist.rs".into(),
+            label: "does-not-exist.rs".into(),
+            kind: WorkspaceReferenceKind::File,
+        },
+    ];
+
+    let results = validate_workspace_references(root, &refs).unwrap();
+    assert_eq!(results.len(), 4);
+    assert!(results[0].valid);
+    assert_eq!(results[0].kind, Some(WorkspaceReferenceKind::GitDiff));
+    assert_eq!(results[0].issue, None);
+    assert!(results[1].valid);
+    assert_eq!(results[1].kind, Some(WorkspaceReferenceKind::GitBranch));
+    assert_eq!(results[1].issue, None);
+    assert!(results[2].valid);
+    assert_eq!(results[2].kind, Some(WorkspaceReferenceKind::Terminal));
+    assert_eq!(results[2].issue, None);
+    assert!(!results[3].valid);
+    assert_eq!(results[3].issue, Some(WorkspaceReferenceIssue::Missing));
+}
+
 /// Verifies local external symlinks/junctions are visible and readable in search and validation,
 /// while cyclic links terminate safely without recursive duplication.
 #[test]
