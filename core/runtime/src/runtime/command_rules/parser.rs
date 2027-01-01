@@ -2,6 +2,10 @@
 //! per-workspace command allow/deny rule evaluation.
 
 use super::matcher::{DoubleQuoteStep, enters_windows_path, step_double_quoted_char};
+use super::scanner::{
+    consume_backtick_substitution, consume_dollar_substitution, consume_redirection_operand,
+    redirection_operator_len,
+};
 use super::wrappers::{WrapperOutcome, classify_wrapper, is_unsafe_builtin};
 
 /// Maximum recursive unwrapping depth for shell wrappers (`sh -c`, `bash -c`, etc.).
@@ -119,14 +123,20 @@ fn unwrap_segment(
     has_unsafe_syntax: &mut bool,
     depth_exceeded: &mut bool,
 ) {
+    let mut accum = UnwrapAccum {
+        allow_segments,
+        deny_segments,
+        has_unsafe_syntax,
+        depth_exceeded,
+    };
     loop {
-        deny_segments.push(current.clone());
+        accum.deny_segments.push(current.clone());
         match classify_wrapper(&current) {
             WrapperOutcome::None => {
                 if is_unsafe_builtin(&current) {
-                    *has_unsafe_syntax = true;
+                    *accum.has_unsafe_syntax = true;
                 }
-                allow_segments.push(current);
+                accum.allow_segments.push(current);
                 return;
             }
             WrapperOutcome::Script {
@@ -134,12 +144,6 @@ fn unwrap_segment(
                 extra_deny_scripts,
                 force_unsafe,
             } => {
-                let mut accum = UnwrapAccum {
-                    allow_segments,
-                    deny_segments,
-                    has_unsafe_syntax,
-                    depth_exceeded,
-                };
                 unwrap_script_outcome(
                     current,
                     inner,
@@ -156,29 +160,23 @@ fn unwrap_segment(
                 tokens,
                 force_unsafe,
             } => {
-                *has_unsafe_syntax |= force_unsafe;
+                *accum.has_unsafe_syntax |= force_unsafe;
                 if depth >= MAX_SHELL_UNWRAP_DEPTH {
-                    *has_unsafe_syntax = true;
-                    *depth_exceeded = true;
-                    deny_segments.push(vec![script]);
-                    deny_segments.push(tokens);
-                    allow_segments.push(current);
+                    *accum.has_unsafe_syntax = true;
+                    *accum.depth_exceeded = true;
+                    accum.deny_segments.push(vec![script]);
+                    accum.deny_segments.push(tokens);
+                    accum.allow_segments.push(current);
                     return;
                 }
                 let nested =
                     parse_shell_command_depth(&script, depth + 1, windows_literal_backslashes);
-                *depth_exceeded |= nested.depth_exceeded;
-                deny_segments.extend(nested.deny_segments);
+                *accum.depth_exceeded |= nested.depth_exceeded;
+                accum.deny_segments.extend(nested.deny_segments);
                 current = tokens;
                 depth += 1;
             }
             WrapperOutcome::EnvSplit { payload, trailing } => {
-                let mut accum = UnwrapAccum {
-                    allow_segments,
-                    deny_segments,
-                    has_unsafe_syntax,
-                    depth_exceeded,
-                };
                 unwrap_env_split(
                     current,
                     payload,
@@ -193,25 +191,35 @@ fn unwrap_segment(
                 inner,
                 force_unsafe,
             } => {
-                *has_unsafe_syntax |= force_unsafe;
+                *accum.has_unsafe_syntax |= force_unsafe;
                 if inner.is_empty() {
-                    *has_unsafe_syntax = true;
-                    allow_segments.push(current);
+                    *accum.has_unsafe_syntax = true;
+                    accum.allow_segments.push(current);
                     return;
                 }
                 if depth >= MAX_SHELL_UNWRAP_DEPTH {
-                    *has_unsafe_syntax = true;
-                    *depth_exceeded = true;
-                    deny_segments.push(inner);
-                    allow_segments.push(current);
+                    *accum.has_unsafe_syntax = true;
+                    *accum.depth_exceeded = true;
+                    accum.deny_segments.push(inner);
+                    accum.allow_segments.push(current);
                     return;
                 }
                 current = inner;
                 depth += 1;
             }
+            WrapperOutcome::ShellPrefix { inner } => {
+                // POSIX prefix keywords/builtins strictly shrink `current`, so unwrapping chains
+                // always terminates without consuming recursive shell-script unwrap depth.
+                *accum.has_unsafe_syntax = true;
+                if inner.is_empty() {
+                    accum.allow_segments.push(current);
+                    return;
+                }
+                current = inner;
+            }
             WrapperOutcome::OpaqueUnsafe => {
-                *has_unsafe_syntax = true;
-                allow_segments.push(current);
+                *accum.has_unsafe_syntax = true;
+                accum.allow_segments.push(current);
                 return;
             }
         }
@@ -328,6 +336,7 @@ struct TokenizerState<'a> {
     embedded_substitutions: Vec<String>,
     current_segment: Vec<String>,
     current_token: String,
+    current_token_quoted: bool,
     quote: QuoteState,
     in_windows_path: bool,
     windows_literal_backslashes: bool,
@@ -344,12 +353,29 @@ impl<'a> TokenizerState<'a> {
             embedded_substitutions: Vec::new(),
             current_segment: Vec::new(),
             current_token: String::new(),
+            current_token_quoted: false,
             quote: QuoteState::None,
             in_windows_path: false,
             windows_literal_backslashes,
             has_unsafe: false,
             idx: 0,
         }
+    }
+
+    /// Flushes the active token into the current segment and resets quote provenance.
+    fn flush_current_token(&mut self) {
+        flush_token(&mut self.current_segment, &mut self.current_token);
+        self.current_token_quoted = false;
+    }
+
+    /// Flushes the active token and current segment and resets quote provenance.
+    fn flush_current_segment(&mut self) {
+        flush_segment(
+            &mut self.segments,
+            &mut self.current_segment,
+            &mut self.current_token,
+        );
+        self.current_token_quoted = false;
     }
 
     /// Advances one character inside single quotes.
@@ -439,20 +465,26 @@ impl<'a> TokenizerState<'a> {
         match ch {
             '\'' => {
                 self.quote = QuoteState::Single;
+                self.current_token_quoted = true;
                 self.idx += 1;
             }
             '"' => {
                 self.quote = QuoteState::Double;
+                self.current_token_quoted = true;
                 self.idx += 1;
             }
             '$' if self.chars.get(self.idx + 1) == Some(&'\'') => {
                 // ANSI-C quoting ($'...') can hide executable names via hex/octal escapes.
                 self.has_unsafe = true;
                 self.quote = QuoteState::AnsiC;
+                self.current_token_quoted = true;
                 self.current_token.push('$');
                 self.idx += 2;
             }
-            '\\' => self.step_unquoted_backslash(),
+            '\\' => {
+                self.current_token_quoted = true;
+                self.step_unquoted_backslash();
+            }
             '#' if self.current_token.is_empty() => {
                 self.has_unsafe = true;
                 while self.idx < self.chars.len()
@@ -464,20 +496,12 @@ impl<'a> TokenizerState<'a> {
             }
             '\n' | '\r' | ';' => {
                 self.in_windows_path = false;
-                flush_segment(
-                    &mut self.segments,
-                    &mut self.current_segment,
-                    &mut self.current_token,
-                );
+                self.flush_current_segment();
                 self.idx += 1;
             }
             '|' => {
                 self.in_windows_path = false;
-                flush_segment(
-                    &mut self.segments,
-                    &mut self.current_segment,
-                    &mut self.current_token,
-                );
+                self.flush_current_segment();
                 self.idx += if self.chars.get(self.idx + 1) == Some(&'|') {
                     2
                 } else {
@@ -488,17 +512,29 @@ impl<'a> TokenizerState<'a> {
             '(' | ')' | '`' => {
                 self.has_unsafe = true;
                 self.in_windows_path = false;
-                flush_segment(
-                    &mut self.segments,
-                    &mut self.current_segment,
-                    &mut self.current_token,
-                );
+                self.flush_current_segment();
                 self.idx += 1;
             }
-            '>' | '<' | '{' | '}' => {
+            '>' | '<' => self.step_redirection(),
+            '{' => {
                 self.has_unsafe = true;
                 self.in_windows_path = false;
-                flush_token(&mut self.current_segment, &mut self.current_token);
+                let starts_group = self.current_token.is_empty()
+                    && self
+                        .chars
+                        .get(self.idx + 1)
+                        .is_some_and(|next| next.is_whitespace());
+                if starts_group {
+                    self.flush_current_segment();
+                } else {
+                    self.flush_current_token();
+                }
+                self.idx += 1;
+            }
+            '}' => {
+                self.has_unsafe = true;
+                self.in_windows_path = false;
+                self.flush_current_token();
                 self.idx += 1;
             }
             '$' | '^' => {
@@ -508,7 +544,7 @@ impl<'a> TokenizerState<'a> {
             }
             _ if ch.is_whitespace() => {
                 self.in_windows_path = false;
-                flush_token(&mut self.current_segment, &mut self.current_token);
+                self.flush_current_token();
                 self.idx += 1;
             }
             _ => {
@@ -534,28 +570,47 @@ impl<'a> TokenizerState<'a> {
         }
     }
 
-    /// Handles `&&` chaining, `&>` redirection, and background `&`.
+    /// Consumes a POSIX redirection (`>`, `<`, `>>`, `>|`, `>&`, `<<`, `<<-`, `<<<`, `<>`, `<&`)
+    /// along with any attached unquoted numeric file descriptor and its target operand.
+    fn step_redirection(&mut self) {
+        self.has_unsafe = true;
+        self.in_windows_path = false;
+        // Leave process substitutions (`<(...)`, `>(...)`) for subshell segment splitting.
+        if self.chars.get(self.idx + 1) == Some(&'(') {
+            self.flush_current_token();
+            self.idx += 1;
+            return;
+        }
+        let is_numeric_fd = !self.current_token_quoted
+            && !self.current_token.is_empty()
+            && self.current_token.bytes().all(|b| b.is_ascii_digit());
+        if is_numeric_fd {
+            self.current_token.clear();
+            self.current_token_quoted = false;
+        } else {
+            self.flush_current_token();
+        }
+        self.idx += redirection_operator_len(self.chars, self.idx).max(1);
+        self.idx =
+            consume_redirection_operand(self.chars, self.idx, &mut self.embedded_substitutions);
+    }
+
+    /// Handles `&&` chaining, `&>`/`&>>` redirections, and background `&`.
     fn step_ampersand(&mut self) {
         self.in_windows_path = false;
         let next = self.chars.get(self.idx + 1).copied();
         if next == Some('&') {
-            flush_segment(
-                &mut self.segments,
-                &mut self.current_segment,
-                &mut self.current_token,
-            );
+            self.flush_current_segment();
             self.idx += 2;
         } else if next == Some('>') {
             self.has_unsafe = true;
-            flush_token(&mut self.current_segment, &mut self.current_token);
-            self.idx += 2;
+            self.flush_current_token();
+            self.idx += redirection_operator_len(self.chars, self.idx).max(2);
+            self.idx =
+                consume_redirection_operand(self.chars, self.idx, &mut self.embedded_substitutions);
         } else {
             self.has_unsafe = true;
-            flush_segment(
-                &mut self.segments,
-                &mut self.current_segment,
-                &mut self.current_token,
-            );
+            self.flush_current_segment();
             self.idx += 1;
         }
     }
@@ -591,176 +646,6 @@ fn tokenize_and_split(
         state.embedded_substitutions,
         state.has_unsafe,
     )
-}
-
-/// Tracks unquoted POSIX `case ... in ... esac` state so pattern `)` tokens do not close `$(...)`.
-#[derive(Default)]
-struct CaseArmState {
-    depth: usize,
-    expecting_in: bool,
-    in_pattern: bool,
-    word: String,
-}
-
-impl CaseArmState {
-    fn flush_word(&mut self) {
-        if self.word.is_empty() {
-            return;
-        }
-        match self.word.as_str() {
-            "case" => {
-                self.depth += 1;
-                self.expecting_in = true;
-            }
-            "in" if self.expecting_in => {
-                self.expecting_in = false;
-                self.in_pattern = true;
-            }
-            "esac" if self.depth > 0 => {
-                self.depth -= 1;
-                self.expecting_in = false;
-                self.in_pattern = false;
-            }
-            _ => {}
-        }
-        self.word.clear();
-    }
-}
-
-/// Scans a balanced `$(...)` body starting immediately after `$(`, respecting quotes, escapes,
-/// and unparenthesized POSIX `case` arm terminators.
-fn consume_dollar_substitution(chars: &[char], start: usize) -> (String, usize) {
-    let mut idx = start;
-    let mut depth = 1usize;
-    let mut quote: Option<char> = None;
-    let mut ansi_c = false;
-    let mut case_state = CaseArmState::default();
-    let mut body = String::new();
-    while idx < chars.len() {
-        let ch = chars[idx];
-        if let Some(q) = quote {
-            body.push(ch);
-            if ch == '\\' && (q == '"' || ansi_c) {
-                if let Some(&next) = chars.get(idx + 1) {
-                    body.push(next);
-                    idx += 2;
-                    continue;
-                }
-            } else if ch == q {
-                quote = None;
-                ansi_c = false;
-            }
-            idx += 1;
-            continue;
-        }
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            case_state.word.push(ch);
-            body.push(ch);
-            idx += 1;
-            continue;
-        }
-        case_state.flush_word();
-        if ch == '\\' {
-            body.push(ch);
-            if let Some(&next) = chars.get(idx + 1) {
-                body.push(next);
-                idx += 2;
-            } else {
-                idx += 1;
-            }
-            continue;
-        }
-        if ch == '$' && chars.get(idx + 1) == Some(&'\'') {
-            body.push('$');
-            body.push('\'');
-            quote = Some('\'');
-            ansi_c = true;
-            idx += 2;
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            body.push(ch);
-            idx += 1;
-            continue;
-        }
-        if ch == '#'
-            && (body.is_empty()
-                || body.ends_with(|c: char| {
-                    c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | '\n')
-                }))
-        {
-            while idx < chars.len() && chars[idx] != '\n' {
-                body.push(chars[idx]);
-                idx += 1;
-            }
-            continue;
-        }
-        if case_state.depth > 0 && ch == ';' {
-            let next = chars.get(idx + 1).copied();
-            if next == Some(';') || next == Some('&') {
-                case_state.in_pattern = true;
-            }
-        }
-        if ch == '(' {
-            // Optional POSIX `case` pattern opener `(pat)` pairs with the arm terminator `)`.
-            if !(case_state.depth > 0 && case_state.in_pattern) {
-                depth += 1;
-            }
-            body.push(ch);
-            idx += 1;
-            continue;
-        }
-        if ch == ')' {
-            if case_state.depth > 0 && case_state.in_pattern {
-                case_state.in_pattern = false;
-                body.push(ch);
-                idx += 1;
-                continue;
-            }
-            depth -= 1;
-            if depth == 0 {
-                return (body, idx + 1);
-            }
-            body.push(ch);
-            idx += 1;
-            continue;
-        }
-        body.push(ch);
-        idx += 1;
-    }
-    // Fail-closed on unbalanced `$(...)`: emit captured body for deny checks but resume outer
-    // scanning right after `$(` so a stray paren or comment can never swallow commands past `"`.
-    (body, start)
-}
-
-/// Scans a backtick substitution body starting immediately after `` ` ``, unescaping `` \` ``, `\\`, `\$`, and `\"`.
-fn consume_backtick_substitution(chars: &[char], start: usize) -> (String, usize) {
-    let mut idx = start;
-    let mut body = String::new();
-    while idx < chars.len() {
-        let ch = chars[idx];
-        if ch == '\\' {
-            if let Some(&next) = chars.get(idx + 1) {
-                if matches!(next, '`' | '\\' | '$' | '"') {
-                    body.push(next);
-                } else {
-                    body.push('\\');
-                    body.push(next);
-                }
-                idx += 2;
-                continue;
-            }
-            idx += 1;
-            continue;
-        }
-        if ch == '`' {
-            return (body, idx + 1);
-        }
-        body.push(ch);
-        idx += 1;
-    }
-    (body, idx)
 }
 
 /// Pushes a non-empty token into the active segment.
