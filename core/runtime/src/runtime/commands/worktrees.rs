@@ -45,7 +45,8 @@ fn build_execution_root_blockers(
     wanted_key: &str,
 ) -> ExecutionRootThreadBlockers {
     let matches_root = |thread: &Thread| {
-        normalize_identity_key(&thread.execution_root().to_string_lossy()) == wanted_key
+        let thread_key = normalize_identity_key(&thread.execution_root().to_string_lossy());
+        pamu_platform::paths::identity_keys_overlap(&thread_key, wanted_key)
     };
     let mut out = ExecutionRootThreadBlockers::default();
     for (thread_id, has_turn, request_count) in raw.conn_entries {

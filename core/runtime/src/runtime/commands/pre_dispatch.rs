@@ -151,6 +151,24 @@ impl Drop for PreDispatchTurnGuard {
     }
 }
 
+/// Rejects starting or promoting a turn while a checkpoint restore actively mutates `record`'s execution root.
+pub(in crate::runtime) fn ensure_no_active_restore(
+    inner: &RuntimeInner,
+    record: &Thread,
+) -> Result<(), crate::RuntimeError> {
+    let Some(hook) = inner.checkpoint_hook() else {
+        return Ok(());
+    };
+    let exec_key =
+        crate::workspace::normalize_identity_key(&record.execution_root().to_string_lossy());
+    if hook.has_active_restore_for_execution_root(&exec_key) {
+        return Err(crate::RuntimeError::Checkpoint(
+            crate::error::CheckpointError::RestoreBlocked,
+        ));
+    }
+    Ok(())
+}
+
 /// Acquires `WorktreeRemovalGate` for local managed-worktree threads before off-lock pre-dispatch
 /// or promoted compaction execution so removal can never race under the task.
 pub(in crate::runtime) fn enter_local_worktree_guard(
@@ -295,9 +313,13 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
         turn_id,
         record,
         input,
-        launch,
+        launch: PreDispatchLaunch {
+            runtime_launch,
+            provider,
+        },
         pre_armed_guard,
     } = request;
+    let runtime_launch = *runtime_launch;
     let checkpoint_hook = inner.checkpoint_hook();
     let mut guard = pre_armed_guard.unwrap_or_else(|| {
         PreDispatchTurnGuard::new(
@@ -307,12 +329,6 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
             checkpoint_hook.clone(),
         )
     });
-
-    let PreDispatchLaunch {
-        runtime_launch,
-        provider,
-    } = launch;
-    let runtime_launch = *runtime_launch;
     let captured_before = capture_before_if_eligible(
         checkpoint_hook.as_ref(),
         &mut guard,
@@ -346,6 +362,10 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
         if !still_starting {
             PostPreDispatch::Abort {
                 settle_as: interrupted.then_some((TurnStatus::Interrupted, None)),
+            }
+        } else if let Err(err) = ensure_no_active_restore(&inner, &record) {
+            PostPreDispatch::Abort {
+                settle_as: Some((TurnStatus::Failed, Some(err.to_string()))),
             }
         } else {
             if state

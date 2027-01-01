@@ -251,17 +251,7 @@ impl ManagedWorktreeService {
             return BulkItemOutcome::Skipped(skipped_item(worktree, BulkCleanupSkipReason::Dirty));
         }
 
-        self.inner
-            .terminals
-            .close_for_execution_root(worktree.workspace_id, exec_key)
-            .await;
-        self.inner
-            .runtime
-            .teardown_idle_connections_for_execution_root(exec_key)
-            .await;
-        self.inner
-            .watcher_control
-            .stop_watchers_for_execution_root(exec_key)
+        self.teardown_execution_root_handles(worktree.workspace_id, exec_key)
             .await;
 
         let cli = Arc::clone(&self.inner.cli);

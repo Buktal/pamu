@@ -86,6 +86,7 @@ pub(crate) fn collect_commit_log(
     let rev = validated_cursor.as_deref().unwrap_or("HEAD");
     let args = [
         "log",
+        "--first-parent",
         "-n",
         probe_str.as_str(),
         "--format=%H%x1f%h%x1f%s%x1f%an%x1f%at%x1f%P%x1e",
@@ -104,10 +105,14 @@ pub(crate) fn collect_commit_log(
     }
 
     let mut commits = parse_commit_log_records(&output.stdout_lossy());
-    if let Some(cursor_oid) = validated_cursor.as_deref()
-        && commits.first().is_some_and(|c| c.oid == cursor_oid)
-    {
-        commits.remove(0);
+    if let Some(cursor_oid) = validated_cursor.as_deref() {
+        let lower_cursor = cursor_oid.to_ascii_lowercase();
+        if commits
+            .first()
+            .is_some_and(|c| c.oid.to_ascii_lowercase().starts_with(&lower_cursor))
+        {
+            commits.remove(0);
+        }
     }
 
     let has_more = commits.len() > page_size;

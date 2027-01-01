@@ -638,6 +638,27 @@ impl ManagedWorktreeService {
         .await;
     }
 
+    /// Closes bound terminals, tears down idle provider connections, and stops file/Git watchers
+    /// on `execution_root_key` so directory handles are released before worktree deletion.
+    pub(super) async fn teardown_execution_root_handles(
+        &self,
+        workspace_id: Uuid,
+        execution_root_key: &str,
+    ) {
+        self.inner
+            .terminals
+            .close_for_execution_root(workspace_id, execution_root_key)
+            .await;
+        self.inner
+            .runtime
+            .teardown_idle_connections_for_execution_root(execution_root_key)
+            .await;
+        self.inner
+            .watcher_control
+            .stop_watchers_for_execution_root(execution_root_key)
+            .await;
+    }
+
     /// Acquires a shared read guard on `git_common_dir_key` for parallel checkouts across branches.
     pub(super) async fn read_common_dir(
         &self,

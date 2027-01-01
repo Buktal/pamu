@@ -1351,6 +1351,7 @@ mod pre_dispatch_guard {
         entered: Semaphore,
         release: Semaphore,
         aborted: AtomicUsize,
+        active_restore_root: std::sync::Mutex<Option<String>>,
     }
 
     impl PausedCheckpointHook {
@@ -1360,6 +1361,7 @@ mod pre_dispatch_guard {
                 entered: Semaphore::new(0),
                 release: Semaphore::new(0),
                 aborted: AtomicUsize::new(0),
+                active_restore_root: std::sync::Mutex::new(None),
             }
         }
     }
@@ -1431,10 +1433,55 @@ mod pre_dispatch_guard {
             false
         }
 
-        /// Reports no active restore conflict.
-        fn has_active_restore_for_execution_root(&self, _execution_root_key: &str) -> bool {
-            false
+        /// Reports whether the test simulated an active restore for `execution_root_key`.
+        fn has_active_restore_for_execution_root(&self, execution_root_key: &str) -> bool {
+            self.active_restore_root
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|active| active == execution_root_key)
         }
+    }
+
+    /// Verifies `send_turn` fails closed with `CheckpointError::RestoreBlocked` while a checkpoint
+    /// restore is actively mutating the thread's execution root.
+    #[tokio::test]
+    async fn send_turn_rejects_submission_while_checkpoint_restore_is_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        hook.release.add_permits(4);
+        let mut builder = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let record = runtime.thread_record(t1).await.unwrap();
+        let exec_key =
+            crate::workspace::normalize_identity_key(&record.execution_root().to_string_lossy());
+        *hook.active_restore_root.lock().unwrap() = Some(exec_key);
+
+        let err = runtime
+            .send_turn(t1, Uuid::new_v4(), write_input("blocked during restore"))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::RuntimeError::Checkpoint(crate::error::CheckpointError::RestoreBlocked)
+        ));
+
+        *hook.active_restore_root.lock().unwrap() = None;
+        runtime
+            .send_turn(t1, Uuid::new_v4(), write_input("allowed after restore"))
+            .await
+            .unwrap();
+        runtime.shutdown().await;
     }
 
     /// Creates a test thread in `ws` bound to `HookTestAdapter`.

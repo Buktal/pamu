@@ -11,7 +11,7 @@ use crate::{
     runtime::{
         commands::pre_dispatch::{
             PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
-            enter_local_worktree_guard,
+            ensure_no_active_restore, enter_local_worktree_guard,
         },
         state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
         work_status::ThreadSlotGuard,
@@ -368,7 +368,10 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     let resolved = inner.instance_resolver.resolve_for_turn(&record);
     let (_removal_guard, resolved) = match resolved {
         Ok(launch) => match enter_local_worktree_guard(&inner, &record, &launch) {
-            Ok(guard) => (guard, Ok(launch)),
+            Ok(guard) => match ensure_no_active_restore(&inner, &record) {
+                Ok(()) => (guard, Ok(launch)),
+                Err(err) => (guard, Err(err)),
+            },
             Err(err) => (None, Err(err)),
         },
         Err(err) => (None, Err(err)),
@@ -465,7 +468,10 @@ pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
         state.advance_thread_queues(thread_id, None);
         return None;
     };
-    let runtime_launch = match resolved {
+    let runtime_launch = match resolved.and_then(|launch| {
+        ensure_no_active_restore(inner, record)?;
+        Ok(launch)
+    }) {
         Ok(launch) => launch,
         Err(error) => {
             fail_promoted_post_compaction_turn(state, thread_id, next.turn_id, error.to_string());
