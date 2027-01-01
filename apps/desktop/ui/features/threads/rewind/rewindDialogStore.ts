@@ -39,18 +39,14 @@ import {
   type RestoreSessionAdapter,
   type RestoreSessionDataState,
 } from "@/features/threads/checkpoints/restoreSessionController";
+import { activateChildThread } from "@/features/threads/childThreadActivation";
 import {
   type EditAndResendSource,
   scheduleChildThreadComposerHydration,
 } from "@/features/threads/submission/editAndResend";
 import i18n from "@/i18n";
 import { appQueryClient } from "@/lib/queryClient";
-import {
-  THREADS_QUERY_KEY,
-  useNavigationStore,
-  useWorkbenchSyncStore,
-  WORKSPACES_QUERY_KEY,
-} from "@/state";
+import { useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitRewind,
   evaluateRewindAvailability,
@@ -123,7 +119,7 @@ const INITIAL_STATE: RewindDialogDataState = {
   ...INITIAL_RESTORE_SESSION_STATE,
 };
 
-// Upserts a newly rewound child thread into the flat threads query cache and activates it.
+// Schedules child composer hydration and activates the newly rewound child thread.
 function activateRewoundChildThread(
   result: RewindThreadResult,
   targetTurnSource: EditAndResendSource,
@@ -135,46 +131,7 @@ function activateRewoundChildThread(
     skippedAttachmentCount: result.skippedAttachmentCount,
   });
 
-  queryClient.setQueryData<Thread[]>(THREADS_QUERY_KEY, (current) => {
-    const existing = current ?? [];
-    const filtered = existing.filter((entry) => entry.id !== result.thread.id);
-    return [result.thread, ...filtered];
-  });
-
-  const invalidations: Array<Promise<void>> = [
-    queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
-  ];
-  if (result.createdWorktree) {
-    invalidations.push(
-      queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-    );
-  }
-  void Promise.all(invalidations);
-
-  useNavigationStore
-    .getState()
-    .selectThread(result.thread.id, result.thread.workspaceId);
-
-  if (
-    result.thread.workspaceId &&
-    result.createdWorktree &&
-    result.worktreeBootstrap &&
-    result.thread.worktreePath
-  ) {
-    const workspaceId = result.thread.workspaceId;
-    const workspaces =
-      queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
-    const workspaceName =
-      workspaces?.find((ws) => ws.id === workspaceId)?.name ??
-      result.thread.workspace.split(/[\\/]/).filter(Boolean).pop() ??
-      workspaceId;
-    useWorkbenchSyncStore.getState().requestWorktreeBootstrap({
-      workspaceId,
-      workspaceName,
-      worktreePath: result.thread.worktreePath,
-      bootstrap: result.worktreeBootstrap,
-    });
-  }
+  activateChildThread(result, queryClient);
 }
 
 // Notifies workbench stores after files are restored in-place on `executionRoot`.
