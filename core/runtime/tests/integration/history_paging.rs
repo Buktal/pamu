@@ -141,7 +141,8 @@ impl ProviderAdapter for PagingFixtureAdapter {
                         ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }

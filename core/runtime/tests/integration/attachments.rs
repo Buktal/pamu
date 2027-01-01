@@ -115,7 +115,8 @@ impl ProviderAdapter for AttachmentTestAdapter {
                         }
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }

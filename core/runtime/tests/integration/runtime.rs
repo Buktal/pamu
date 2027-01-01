@@ -145,7 +145,8 @@ impl ProviderAdapter for ReplayAdapter {
                         }
                         ProviderCommand::Shutdown => break,
                         ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                     }
                 }
             });

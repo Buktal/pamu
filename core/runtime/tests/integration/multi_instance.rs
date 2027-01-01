@@ -260,7 +260,8 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
                         }
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }

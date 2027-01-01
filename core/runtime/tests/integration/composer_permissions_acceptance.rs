@@ -228,7 +228,8 @@ impl ProviderAdapter for ComposerFixtureAdapter {
                         ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                     }
                 }
             });
