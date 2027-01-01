@@ -68,9 +68,9 @@ export function MarkdownLink({ href, children, className }: MarkdownLinkProps) {
   if (trimmed && classifyExternalUrl(trimmed).kind === "allowed") {
     return (
       <MarkdownExternalLink href={trimmed} className={className}>
-        <InsideMarkdownLinkContext.Provider value={true}>
+        <InsideMarkdownLinkContext value={true}>
           {children}
-        </InsideMarkdownLinkContext.Provider>
+        </InsideMarkdownLinkContext>
       </MarkdownExternalLink>
     );
   }
@@ -86,9 +86,9 @@ export function MarkdownLink({ href, children, className }: MarkdownLinkProps) {
           className,
         )}
       >
-        <InsideMarkdownLinkContext.Provider value={true}>
+        <InsideMarkdownLinkContext value={true}>
           {children}
-        </InsideMarkdownLinkContext.Provider>
+        </InsideMarkdownLinkContext>
       </a>
     );
   }
@@ -118,9 +118,9 @@ export function MarkdownLink({ href, children, className }: MarkdownLinkProps) {
             kind={iconKind}
             className="mr-1 inline-block size-3.5 shrink-0 align-[-0.15em]"
           />
-          <InsideMarkdownLinkContext.Provider value={true}>
+          <InsideMarkdownLinkContext value={true}>
             {children}
-          </InsideMarkdownLinkContext.Provider>
+          </InsideMarkdownLinkContext>
         </WorkspaceInteractiveTarget>
       );
     }

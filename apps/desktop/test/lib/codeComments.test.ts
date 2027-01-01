@@ -201,7 +201,7 @@ describe("inline code comment directive parser and path resolver", () => {
         I18nextProvider,
         { i18n },
         createElement(
-          WorkerPoolContext.Provider,
+          WorkerPoolContext,
           { value: coldPool },
           createElement(CodeView, {
             type: "file",
