@@ -190,6 +190,65 @@ fn build_deny_decision(
     }
 }
 
+/// Returns whether `text` contains Windows path or escape syntax needing the deny-only Windows parse.
+fn needs_windows_deny_view(text: &str) -> bool {
+    text.contains('\\') || text.contains('^') || text.contains('`')
+}
+
+/// Evaluates one deny candidate across primary POSIX and optional Windows/cmd.exe deny views.
+fn evaluate_deny_candidate(
+    candidate: &DenyCandidate,
+    deny_rules: &[&WorkspaceCommandRule],
+    options: &[InteractionOption],
+) -> Option<CommandRuleDecision> {
+    let mut views = Vec::with_capacity(3);
+    match candidate {
+        DenyCandidate::Shell(deny_cmd) => {
+            views.push(parse_shell_command(deny_cmd));
+            let win_needed = needs_windows_deny_view(deny_cmd);
+            if win_needed {
+                views.push(parser::parse_shell_command_windows_literal(deny_cmd));
+            }
+            if win_needed || deny_cmd.contains('\'') {
+                views.push(parser::parse_shell_command_windows_cmd(deny_cmd));
+            }
+        }
+        DenyCandidate::Argv(tokens) => {
+            views.push(parse_argv_command_for_deny(tokens));
+            let win_needed = tokens.iter().any(|tok| needs_windows_deny_view(tok));
+            if win_needed {
+                views.push(parser::parse_argv_command_for_deny_windows_literal(tokens));
+            }
+            if win_needed || tokens.iter().any(|tok| tok.contains('\'')) {
+                views.push(parser::parse_argv_command_for_deny_windows_cmd(tokens));
+            }
+        }
+    }
+    if views.iter().any(|parsed| parsed.depth_exceeded) {
+        return Some(build_deny_decision(
+            options,
+            DEPTH_LIMIT_DENY_REASON.to_string(),
+            candidate.display_command(),
+        ));
+    }
+    for rule in deny_rules {
+        let matched = views.iter().any(|parsed| {
+            parsed
+                .deny_segments
+                .iter()
+                .any(|segment| segment_matches_pattern(segment, &rule.pattern, true))
+        });
+        if matched {
+            return Some(build_deny_decision(
+                options,
+                rule.pattern.clone(),
+                candidate.display_command(),
+            ));
+        }
+    }
+    None
+}
+
 /// Evaluates an incoming `Interaction::Approval` against workspace command rules and permission mode.
 /// Precedence: `ReadOnly` never auto-allows -> `deny` rules always win -> unsafe/unmatched falls back
 /// to `Ask` -> `allow` only when every parsed subcommand matches an allow rule and a safe allow-once
@@ -213,50 +272,8 @@ pub(crate) fn evaluate_approval_command_rules(
         .collect();
     if !deny_rules.is_empty() {
         for candidate in extract_approval_commands_for_deny(title, detail, explicit_command) {
-            let (parsed_deny, win_parsed) = match &candidate {
-                DenyCandidate::Shell(deny_cmd) => (
-                    parse_shell_command(deny_cmd),
-                    deny_cmd
-                        .contains('\\')
-                        .then(|| parser::parse_shell_command_windows_literal(deny_cmd)),
-                ),
-                DenyCandidate::Argv(tokens) => (
-                    parse_argv_command_for_deny(tokens),
-                    tokens
-                        .iter()
-                        .any(|tok| tok.contains('\\'))
-                        .then(|| parser::parse_argv_command_for_deny_windows_literal(tokens)),
-                ),
-            };
-            if parsed_deny.depth_exceeded
-                || win_parsed
-                    .as_ref()
-                    .is_some_and(|parsed| parsed.depth_exceeded)
-            {
-                return build_deny_decision(
-                    options,
-                    DEPTH_LIMIT_DENY_REASON.to_string(),
-                    candidate.display_command(),
-                );
-            }
-            let win_deny_segments = win_parsed
-                .map(|parsed| parsed.deny_segments)
-                .unwrap_or_default();
-            for rule in &deny_rules {
-                let matches_primary = parsed_deny
-                    .deny_segments
-                    .iter()
-                    .any(|segment| segment_matches_pattern(segment, &rule.pattern, true));
-                let matches_win = win_deny_segments
-                    .iter()
-                    .any(|segment| segment_matches_pattern(segment, &rule.pattern, true));
-                if matches_primary || matches_win {
-                    return build_deny_decision(
-                        options,
-                        rule.pattern.clone(),
-                        candidate.display_command(),
-                    );
-                }
+            if let Some(decision) = evaluate_deny_candidate(&candidate, &deny_rules, options) {
+                return decision;
             }
         }
     }

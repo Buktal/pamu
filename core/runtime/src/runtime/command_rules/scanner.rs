@@ -17,11 +17,37 @@ pub(super) fn redirection_operator_len(chars: &[char], idx: usize) -> usize {
     }
 }
 
+/// Returns the character length of an unquoted Bash/Zsh `{ident}` automatic-FD prefix when
+/// immediately followed by a redirection operator (`>` or `<`), or `0` otherwise.
+pub(super) fn brace_redirection_fd_len(chars: &[char], idx: usize) -> usize {
+    if chars.get(idx) != Some(&'{') {
+        return 0;
+    }
+    let Some(&first) = chars.get(idx + 1) else {
+        return 0;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return 0;
+    }
+    let mut pos = idx + 2;
+    while pos < chars.len() && (chars[pos].is_ascii_alphanumeric() || chars[pos] == '_') {
+        pos += 1;
+    }
+    if chars.get(pos) == Some(&'}') && matches!(chars.get(pos + 1), Some('>' | '<')) {
+        pos + 1 - idx
+    } else {
+        0
+    }
+}
+
 /// Consumes one redirection target operand starting at `start`, extracting any embedded
 /// command substitutions into `embedded_substitutions` without adding positional tokens.
 pub(super) fn consume_redirection_operand(
     chars: &[char],
     start: usize,
+    windows_literal_backslashes: bool,
+    powershell_backtick_escape: bool,
+    single_quote_literal: bool,
     embedded_substitutions: &mut Vec<String>,
 ) -> usize {
     let mut idx = start;
@@ -38,8 +64,16 @@ pub(super) fn consume_redirection_operand(
             break;
         }
         match ch {
-            '\'' => idx = consume_single_quoted(chars, idx + 1),
-            '"' => idx = consume_double_quoted(chars, idx + 1, embedded_substitutions),
+            '\'' if !single_quote_literal => idx = consume_single_quoted(chars, idx + 1),
+            '"' => {
+                idx = consume_double_quoted(
+                    chars,
+                    idx + 1,
+                    windows_literal_backslashes,
+                    powershell_backtick_escape,
+                    embedded_substitutions,
+                );
+            }
             '$' if chars.get(idx + 1) == Some(&'\'') => idx = consume_ansi_c_quoted(chars, idx + 2),
             '$' if chars.get(idx + 1) == Some(&'(') => {
                 let (body, next_idx) = consume_dollar_substitution(chars, idx + 2);
@@ -48,15 +82,21 @@ pub(super) fn consume_redirection_operand(
                 }
                 idx = next_idx;
             }
-            '`' => {
+            '`' if !windows_literal_backslashes => {
                 let (body, next_idx) = consume_backtick_substitution(chars, idx + 1);
                 if !body.is_empty() {
                     embedded_substitutions.push(body);
                 }
                 idx = next_idx;
             }
+            '`' if powershell_backtick_escape => {
+                idx += if idx + 1 < chars.len() { 2 } else { 1 };
+            }
             '\\' => {
-                if idx + 1 < chars.len() && !matches!(chars[idx + 1], '\n' | '\r') {
+                if !windows_literal_backslashes
+                    && idx + 1 < chars.len()
+                    && !matches!(chars[idx + 1], '\n' | '\r')
+                {
                     idx += 2;
                 } else {
                     idx += 1;
@@ -98,6 +138,8 @@ fn consume_ansi_c_quoted(chars: &[char], mut idx: usize) -> usize {
 fn consume_double_quoted(
     chars: &[char],
     mut idx: usize,
+    windows_literal_backslashes: bool,
+    powershell_backtick_escape: bool,
     embedded_substitutions: &mut Vec<String>,
 ) -> usize {
     while idx < chars.len() {
@@ -106,7 +148,11 @@ fn consume_double_quoted(
             return idx + 1;
         }
         if ch == '\\' {
-            idx += if idx + 1 < chars.len() { 2 } else { 1 };
+            idx += if !windows_literal_backslashes && idx + 1 < chars.len() {
+                2
+            } else {
+                1
+            };
             continue;
         }
         if ch == '$' && chars.get(idx + 1) == Some(&'(') {
@@ -118,6 +164,14 @@ fn consume_double_quoted(
             continue;
         }
         if ch == '`' {
+            if powershell_backtick_escape {
+                idx += if idx + 1 < chars.len() { 2 } else { 1 };
+                continue;
+            }
+            if windows_literal_backslashes {
+                idx += 1;
+                continue;
+            }
             let (body, next_idx) = consume_backtick_substitution(chars, idx + 1);
             if !body.is_empty() {
                 embedded_substitutions.push(body);
