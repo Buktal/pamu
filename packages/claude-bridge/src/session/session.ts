@@ -72,6 +72,9 @@ export class ClaudeBridgeSession {
       case "start":
         await this.handleStartCommand(command);
         break;
+      case "steer":
+        await this.handleSteerCommand(command);
+        break;
       case "compact":
         await this.handleCompactCommand(command);
         break;
@@ -88,6 +91,7 @@ export class ClaudeBridgeSession {
       case "interrupt":
         if (ctx.active?.id === command.turnId) {
           ctx.active.stopping = true;
+          ctx.active.steersClosed = true;
           ctx.dismissRequests();
           ctx.current?.abort.abort();
         }
@@ -276,5 +280,80 @@ export class ClaudeBridgeSession {
         };
       },
     });
+  }
+
+  // Injects mid-turn guidance into the active Claude SDK input stream without interrupting the turn.
+  private async handleSteerCommand(
+    command: Extract<Command, { type: "steer" }>,
+  ): Promise<void> {
+    const ctx = this.state;
+    const reject = (reason: string) => {
+      ctx.emit({
+        type: "steerRejected",
+        turnId: command.turnId,
+        steerId: command.steerId,
+        reason,
+      });
+    };
+    const turn = ctx.active;
+    const run = ctx.current;
+    if (
+      ctx.closing ||
+      !turn ||
+      !run ||
+      turn.id !== command.turnId ||
+      run.boundTurnId !== command.turnId ||
+      turn.stopping ||
+      turn.steersClosed ||
+      turn.isCompaction
+    ) {
+      reject("Active Claude turn is not steerable");
+      return;
+    }
+    if (
+      command.input.skills.length > 0 ||
+      command.input.prompt.trimStart().startsWith("/")
+    ) {
+      reject("Slash commands and skills cannot steer an active turn");
+      return;
+    }
+    try {
+      const content = await buildClaudeUserContent(
+        command.input,
+        ctx.pdfBudget,
+      );
+      if (
+        ctx.closing ||
+        ctx.active !== turn ||
+        ctx.current !== run ||
+        turn.stopping ||
+        turn.steersClosed
+      ) {
+        reject("Active Claude turn ended before steer was written");
+        return;
+      }
+      turn.pendingSteers.add(command.steerId);
+      turn.steeringInFlight = true;
+      run.prompts.write({
+        type: "user",
+        message: { role: "user", content },
+        parent_tool_use_id: null,
+        session_id: ctx.nativeSession ?? "",
+        priority: "next",
+        uuid: command.steerId as SDKUserMessage["uuid"],
+        client_composed: true,
+      } as SDKUserMessage);
+      ctx.emit({
+        type: "steerAccepted",
+        turnId: command.turnId,
+        steerId: command.steerId,
+      });
+    } catch (error) {
+      turn.pendingSteers.delete(command.steerId);
+      if (turn.pendingSteers.size === 0) {
+        turn.steeringInFlight = false;
+      }
+      reject(errorText(error));
+    }
   }
 }

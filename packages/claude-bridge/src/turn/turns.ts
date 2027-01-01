@@ -69,6 +69,9 @@ export type Turn = {
   writing: boolean;
   hasEmittedText: boolean;
   needsTextSeparator: boolean;
+  pendingSteers: Set<string>;
+  steeringInFlight: boolean;
+  steersClosed: boolean;
   deferredResult: Extract<SDKMessage, { type: "result" }> | null;
   messageId?: string;
   lastAssistantModel?: string;
@@ -95,6 +98,9 @@ export function createTurn(id: string, isCompaction = false): Turn {
     writing: false,
     hasEmittedText: false,
     needsTextSeparator: false,
+    pendingSteers: new Set<string>(),
+    steeringInFlight: false,
+    steersClosed: false,
     deferredResult: null,
     streamUsage: null,
     blocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
