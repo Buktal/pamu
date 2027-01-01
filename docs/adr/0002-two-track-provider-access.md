@@ -15,7 +15,8 @@
   - Google Antigravity：`agy` 复用 `pamu-adapter-acp` 实现专属 `AcpFlavor`（零重复解包探活、全平台发现、每实例 profile 目录隔离与凭据清洗、4 种认证及应用内 OAuth、模型目录、权限映射、ACP 表单扩展 `question`、按需额度读取）。
 - **共享底座与一等端点预设**：`core/adapters/support/` 收口 `PATH` 发现、SemVer 比较、时间解析与推理强度（`reasoning_effort` / `thinking`）映射。一等 API Key、Base URL 与端点预设统一映射至加密 `env_vars` / `InstanceSecretStore`（SSOT）。
 - **通用 ACP 轨道（1 入口）**：单一 `acp` Provider（无默认实例），支持 `local`（可执行文件 + 字面参数数组）与 `registry`（官方清单校验 + 原渠道引导）。保守基线起步，`initialize` 握手动态协商能力；CLI 就绪与 `agent`/`terminal`/`env_var` 三类标准认证解耦；未知 `session/update` 静默容错。
-- **能力诚实**：对外声明真实 `ProviderCapabilities`；UI 与编排层仅消费能力字段，禁止 Provider 名称硬编码分支。
+- **能力诚实**：对外声明真实 `ProviderCapabilities`（含原生轮中引导 `steer`：`claude`/`codex`/`opencode`/`pi` 声明支持，`antigravity`/`acp` 声明不支持并由前端回退至打断并立即发送）；UI 与编排层仅消费能力字段，禁止 Provider 名称硬编码分支。
+- **无状态辅助文本生成接缝**：`ProviderAdapter::generate_text` 提供零工具、零会话落盘、受超时与输出上界约束的一次性文本生成入口，运行在空临时目录内（Codex `exec --ephemeral -s read-only`、Claude `-p --output-format json`、Pi `--mode rpc --no-session --no-tools`、OpenCode 临时会话并在结束后无条件 `DELETE`、ACP/Antigravity 临时无工具会话），供 Git 提交说明与 PR 草稿复用。
 
 ## Rejected & Trade-offs
 

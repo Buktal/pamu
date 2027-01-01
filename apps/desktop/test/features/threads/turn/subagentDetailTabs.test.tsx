@@ -17,18 +17,18 @@ import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AssistantCodeCommentCards } from "@/features/threads/code-comments";
-import { SubagentDetailPaneContent } from "@/features/threads/turn/SubagentDetailPane";
+import { SubagentDetailPaneContent } from "@/features/threads/subagents/SubagentDetailPane";
 import {
   resolveSubagentTabTitle,
   SubagentStatusAvatar,
   SubagentSummaryRow,
   type SubagentSummaryRowItem,
-} from "@/features/threads/turn/SubagentSummaryRow";
+} from "@/features/threads/subagents/SubagentSummaryRow";
 import {
   collectThreadSubagents,
   MAX_CAPSULE_SUBAGENT_ENTRIES,
   SubagentsStatusCapsule,
-} from "@/features/threads/turn/SubagentsStatusCapsule";
+} from "@/features/threads/subagents/SubagentsStatusCapsule";
 import { WorkspaceSidePaneView } from "@/features/workspace/pane";
 import i18n from "@/i18n";
 import { buildSubagentTabId, useLayoutStore } from "@/state";

@@ -25,6 +25,10 @@ import {
 } from "@/components/motion";
 import { ForkNoticeDivider } from "@/features/threads/fork";
 import { HandoffDivider } from "@/features/threads/provider-switch";
+import {
+  type SubagentRowControls,
+  SubagentSummaryRow,
+} from "@/features/threads/subagents/SubagentSummaryRow";
 import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
 import {
   resolveSearchTargetHighlight,
@@ -34,10 +38,6 @@ import type { TranslationKey } from "@/i18n";
 import { projectAssistantCodeComments } from "@/lib/code-comments";
 import { CompactionDivider } from "./CompactionDivider";
 import { PermissionRuleAuditRow } from "./PermissionRuleAuditRow";
-import {
-  type SubagentRowControls,
-  SubagentSummaryRow,
-} from "./SubagentSummaryRow";
 import {
   TOOL_KIND_LABEL_KEYS,
   ToolCallRow,
@@ -60,6 +60,7 @@ import {
   type WorkItemSummary,
   type WorkTurnItem,
 } from "./turnWorkModel";
+import { UserSteerRow } from "./UserSteerRow";
 import { useLazyTurnItemDetail } from "./useLazyTurnItemDetail";
 import { useStreamingAutoScroll } from "./useTurnWorkScroll";
 
@@ -640,6 +641,25 @@ export function TurnSegmentsList({
         if (segment.kind === "permission_rule_audit") {
           return (
             <PermissionRuleAuditRow key={segment.id} item={segment.item} />
+          );
+        }
+        if (segment.kind === "user_steer") {
+          const steerMatches =
+            matches && matches.length > 0
+              ? matches.filter(
+                  (m) =>
+                    m.targetKind === "user_steer" &&
+                    m.targetId === segment.item.id,
+                )
+              : undefined;
+          return (
+            <UserSteerRow
+              key={segment.id}
+              threadId={threadId}
+              item={segment.item}
+              matches={steerMatches}
+              activeMatchIndex={activeMatchIndex}
+            />
           );
         }
         return (

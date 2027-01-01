@@ -291,6 +291,14 @@ pub enum RuntimeCoreError {
     FollowupNotFound,
     #[error("Follow-up message payload is invalid or exceeds size limits")]
     InvalidFollowupPayload,
+    #[error("This provider does not support mid-turn steering")]
+    SteerNotSupported,
+    #[error("Mid-turn guidance limit reached for this turn (max 16)")]
+    SteerLimitReached,
+    #[error("Mid-turn guidance payload is invalid or exceeds size limits")]
+    InvalidSteerPayload,
+    #[error("AI text generation was cancelled")]
+    TextGenerationCancelled,
     #[error("Thread title cannot be empty")]
     EmptyThreadTitle,
     #[error("Thread title cannot exceed 120 characters")]
@@ -346,6 +354,10 @@ impl RuntimeCoreError {
             Self::FollowupQueueFull => CommandFailureCode::FollowupQueueFull,
             Self::FollowupNotFound => CommandFailureCode::FollowupNotFound,
             Self::InvalidFollowupPayload => CommandFailureCode::InvalidFollowupPayload,
+            Self::SteerNotSupported => CommandFailureCode::SteerNotSupported,
+            Self::SteerLimitReached => CommandFailureCode::SteerLimitReached,
+            Self::InvalidSteerPayload => CommandFailureCode::InvalidSteerPayload,
+            Self::TextGenerationCancelled => CommandFailureCode::TextGenerationCancelled,
             Self::EmptyThreadTitle => CommandFailureCode::EmptyThreadTitle,
             Self::ThreadTitleTooLong => CommandFailureCode::ThreadTitleTooLong,
             Self::ArchivedThreadCannotPin => CommandFailureCode::ArchivedThreadCannotPin,
@@ -394,6 +406,12 @@ impl RuntimeCoreError {
             Self::InvalidFollowupPayload => {
                 "Follow-up message payload is invalid or exceeds size limits"
             }
+            Self::SteerNotSupported => "This provider does not support mid-turn steering",
+            Self::SteerLimitReached => "Mid-turn guidance limit reached for this turn (max 16)",
+            Self::InvalidSteerPayload => {
+                "Mid-turn guidance payload is invalid or exceeds size limits"
+            }
+            Self::TextGenerationCancelled => "AI text generation was cancelled",
             Self::EmptyThreadTitle => "Thread title cannot be empty",
             Self::ThreadTitleTooLong => "Thread title cannot exceed 120 characters",
             Self::ArchivedThreadCannotPin => "Archived threads cannot be pinned",

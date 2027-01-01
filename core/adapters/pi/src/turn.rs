@@ -2,7 +2,7 @@
 //! deduplication to `TurnDriver`, while retaining Pi's `truncation.totalBytes` sliding-window
 //! output offset tracker and deferred `agent_settled` failure capture.
 
-use std::num::NonZeroUsize;
+use std::{collections::HashMap, num::NonZeroUsize};
 
 use lru::LruCache;
 use serde_json::Value;
@@ -23,6 +23,7 @@ use crate::events::{
 pub(crate) struct Turn {
     pub driver: TurnDriver<Value>,
     pub prompt_id: String,
+    pub pending_steers: HashMap<String, Uuid>,
     pub message_ordinal: u64,
     pub(crate) tool_output_bytes: LruCache<String, usize>,
     usage_accum: TurnUsageReport,
@@ -41,6 +42,7 @@ impl Turn {
         Self {
             driver,
             prompt_id,
+            pending_steers: HashMap::new(),
             message_ordinal: 0,
             tool_output_bytes: LruCache::new(
                 NonZeroUsize::new(MAX_TRACKED_TOOL_CALLS)

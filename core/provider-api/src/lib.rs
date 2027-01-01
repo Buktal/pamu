@@ -10,6 +10,7 @@ mod interactions;
 mod protocol;
 pub mod redaction;
 mod session_ops;
+mod text_generation;
 mod tools;
 mod turn;
 pub mod usage;
@@ -74,6 +75,10 @@ pub use session_ops::{
     NativeSessionSummary, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,
     SubagentOrigin, SubagentStatus, apply_history_import_budget, clamp_imported_turn_to_bytes,
     imported_turn_utf8_bytes,
+};
+pub use text_generation::{
+    TEXT_GENERATION_MAX_OUTPUT_BYTES, TEXT_GENERATION_MAX_PROMPT_BYTES, TEXT_GENERATION_TIMEOUT_MS,
+    TextGenerationRequest, TextGenerationResult,
 };
 pub use tools::{APPROVAL_COMMAND_JSON_KEYS, classify_tool_kind, classify_tool_kind_with_hint};
 pub use turn::{

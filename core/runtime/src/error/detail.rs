@@ -90,6 +90,10 @@ impl RuntimeCoreError {
             | Self::FollowupQueueFull
             | Self::FollowupNotFound
             | Self::InvalidFollowupPayload
+            | Self::SteerNotSupported
+            | Self::SteerLimitReached
+            | Self::InvalidSteerPayload
+            | Self::TextGenerationCancelled
             | Self::EmptyThreadTitle
             | Self::ThreadTitleTooLong
             | Self::ArchivedThreadCannotPin

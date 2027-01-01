@@ -15,7 +15,7 @@ use pamu_provider_api::{
 use uuid::Uuid;
 
 use crate::{
-    model::{ThreadChange, Turn, TurnItem, TurnItemDetail},
+    model::{MAX_STEERS_PER_TURN, SteerStatus, ThreadChange, Turn, TurnItem, TurnItemDetail},
     session_ops::{CompactionStatus, TurnKind},
     storage::TurnFlushBatch,
 };
@@ -262,6 +262,83 @@ impl LiveTurnState {
         self.dirty_item_indices.insert(idx);
         self.dirty_for_disk = true;
         item
+    }
+
+    /// Appends a `Pending` mid-turn `TurnItem::UserSteer` while enforcing `MAX_STEERS_PER_TURN`.
+    /// Pushing a non-text item automatically breaks any preceding `AssistantText` stream block.
+    pub fn record_user_steer(
+        &mut self,
+        steer_id: Uuid,
+        prompt: String,
+        attachments: Vec<TurnAttachmentMeta>,
+        references: Vec<WorkspaceReference>,
+        now_ms: i64,
+    ) -> Result<TurnItem, ()> {
+        let existing_steers = self
+            .items
+            .iter()
+            .filter(|item| matches!(item, TurnItem::UserSteer { .. }))
+            .count();
+        if existing_steers >= MAX_STEERS_PER_TURN {
+            return Err(());
+        }
+        let item = TurnItem::UserSteer {
+            id: format!("steer-{steer_id}"),
+            prompt,
+            attachments,
+            references,
+            status: SteerStatus::Pending,
+            reason: None,
+            created_at: now_ms,
+            settled_at: None,
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        Ok(item)
+    }
+
+    /// Transitions a tracked `TurnItem::UserSteer` to `Accepted` or `Rejected` (also allowing late
+    /// `Accepted -> Rejected` when a provider cancels a previously accepted steer before execution).
+    pub fn settle_user_steer(
+        &mut self,
+        steer_id: Uuid,
+        accepted: bool,
+        reason: Option<String>,
+        now_ms: i64,
+        clear_attachments: bool,
+    ) -> Option<TurnItem> {
+        let item_id = format!("steer-{steer_id}");
+        let &idx = self.item_index_by_id.get(&item_id)?;
+        let item = self.items.get_mut(idx)?;
+        if let TurnItem::UserSteer {
+            status,
+            reason: stored_reason,
+            settled_at,
+            attachments,
+            ..
+        } = item
+        {
+            if accepted {
+                if *status != SteerStatus::Pending {
+                    return None;
+                }
+                *status = SteerStatus::Accepted;
+            } else {
+                if *status == SteerStatus::Rejected {
+                    return None;
+                }
+                *status = SteerStatus::Rejected;
+                *stored_reason = reason;
+                if clear_attachments {
+                    attachments.clear();
+                }
+            }
+            *settled_at = Some(now_ms);
+        }
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        Some(self.items[idx].clone())
     }
 
     /// Upserts one single-line `TurnItem::SubagentSummary` item in place from a provider lifecycle event.
@@ -566,6 +643,19 @@ impl LiveTurnState {
                     self.dirty_for_disk = true;
                     updated.push(item.clone());
                 }
+                TurnItem::UserSteer {
+                    status,
+                    reason,
+                    settled_at,
+                    ..
+                } if *status == SteerStatus::Pending => {
+                    *status = SteerStatus::Rejected;
+                    *reason = Some("Turn finished before guidance was applied".into());
+                    *settled_at = Some(now_ms);
+                    self.dirty_item_indices.insert(idx);
+                    self.dirty_for_disk = true;
+                    updated.push(item.clone());
+                }
                 _ => {}
             }
         }
@@ -633,10 +723,8 @@ impl LiveTurnState {
         self.model_id.as_deref()
     }
 
-    /// Builds the `Turn` representation overlaid onto `ThreadSnapshot` while this turn is active
-    /// (applying `<= 4 KiB` preview truncation to already-completed items).
-    pub fn to_snapshot_turn(&self) -> Turn {
-        let is_live = !self.status.is_terminal();
+    /// Shared constructor building a `Turn` snapshot from `self` and a projected or full `items` list.
+    fn to_turn_with_items(&self, items: Vec<TurnItem>) -> Turn {
         Turn {
             id: self.turn_id,
             kind: self.kind,
@@ -652,11 +740,7 @@ impl LiveTurnState {
             references: self.references.clone(),
             skills: self.skills.clone(),
             error: self.error.clone(),
-            items: self
-                .items
-                .iter()
-                .map(|item| project_item_for_snapshot(item, is_live))
-                .collect(),
+            items,
             failure: self.failure.clone(),
             checkpoint: None,
             started_at: self.started_at,
@@ -664,30 +748,22 @@ impl LiveTurnState {
         }
     }
 
+    /// Builds the `Turn` representation overlaid onto `ThreadSnapshot` while this turn is active
+    /// (applying `<= 4 KiB` preview truncation to already-completed items).
+    pub fn to_snapshot_turn(&self) -> Turn {
+        let is_live = !self.status.is_terminal();
+        let items = self
+            .items
+            .iter()
+            .map(|item| project_item_for_snapshot(item, is_live))
+            .collect();
+        self.to_turn_with_items(items)
+    }
+
     /// Builds the full unprojected `Turn` representation for single-thread export so completed
     /// tool outputs and reasoning items retain their full payloads rather than 4 KiB previews.
     pub fn to_full_turn(&self) -> Turn {
-        Turn {
-            id: self.turn_id,
-            kind: self.kind,
-            ordinal: self.ordinal,
-            instance_id: self.instance_id.clone(),
-            provider: self.provider.clone(),
-            model_id: self.model_id.clone(),
-            prompt: self.prompt.clone(),
-            response: self.response.clone(),
-            status: self.status,
-            permission_mode: self.permission_mode,
-            attachments: self.attachments.clone(),
-            references: self.references.clone(),
-            skills: self.skills.clone(),
-            error: self.error.clone(),
-            items: self.items.clone(),
-            failure: self.failure.clone(),
-            checkpoint: None,
-            started_at: self.started_at,
-            completed_at: self.completed_at,
-        }
+        self.to_turn_with_items(self.items.clone())
     }
 
     /// Looks up the full in-memory retained payload for an item inside this live turn.

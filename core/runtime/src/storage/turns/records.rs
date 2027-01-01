@@ -262,6 +262,15 @@ impl Store {
             .optional()?)
     }
 
+    /// Reads the latest persisted `standard` turn row for `thread_id` without loading `turn_items`.
+    pub fn latest_standard_turn(&self, thread_id: Uuid) -> Result<Option<Turn>, RuntimeError> {
+        let sql = format!(
+            "SELECT {TURN_COLUMNS} FROM turns WHERE thread_id = ? AND kind = 'standard' ORDER BY ordinal DESC LIMIT 1"
+        );
+        let mut stmt = self.connection.prepare_cached(&sql)?;
+        Ok(stmt.query_row(params![thread_id], read_turn).optional()?)
+    }
+
     /// Loads the full retained payload of one persisted reasoning or tool item for on-demand expansion.
     pub fn get_turn_item_detail(
         &self,

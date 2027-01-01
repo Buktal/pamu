@@ -12,6 +12,7 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
+  CornerUpRight,
   GitFork,
   ListTodo,
   MessageSquare,
@@ -23,8 +24,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { SubagentStatusAvatar } from "@/features/threads/subagents/SubagentSummaryRow";
 import { escapeAttrValue } from "@/features/threads/timeline/timelineDomPort";
-import { SubagentStatusAvatar } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolKindIcon } from "@/features/threads/turn/ToolCallRow";
 import type { SimpleTranslateFn } from "@/i18n";
 import { formatCompactTokens } from "@/lib/format";
@@ -75,6 +76,8 @@ export function resolveTraceStepTitle(
   switch (step.kind) {
     case "user_turn":
       return t("trace.stepUserTurn");
+    case "user_steer":
+      return t("trace.stepUserSteer");
     case "reasoning":
       return t("trace.stepReasoning");
     case "assistant_text":
@@ -129,6 +132,8 @@ export function TraceStepIcon({ step }: { step: TraceStepEntry }) {
   switch (step.kind) {
     case "user_turn":
       return <MessageSquare className={iconClass} />;
+    case "user_steer":
+      return <CornerUpRight className={iconClass} />;
     case "reasoning":
       return <Brain className={iconClass} />;
     case "assistant_text":

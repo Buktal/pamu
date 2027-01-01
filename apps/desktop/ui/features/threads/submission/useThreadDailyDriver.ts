@@ -20,6 +20,7 @@ import {
   resumePausedFollowupQueue,
   sendComposerFollowupNow,
   sendQueuedFollowupNow,
+  steerActiveTurnFromComposer,
 } from "./followupQueueOperations";
 import {
   EMPTY_FOLLOWUP_QUEUE,
@@ -42,6 +43,7 @@ function buildThreadFollowupQueueControls(params: {
   pendingImmediateItemId: string | null;
   activeTurnRunning: boolean;
   canInterrupt: boolean;
+  canSteerActiveTurn: boolean;
   isArchived: boolean;
   exitSettling: boolean;
   hasPendingRequests: boolean;
@@ -62,6 +64,7 @@ function buildThreadFollowupQueueControls(params: {
     pendingImmediateItemId,
     activeTurnRunning,
     canInterrupt,
+    canSteerActiveTurn,
     isArchived,
     exitSettling,
     hasPendingRequests,
@@ -88,6 +91,7 @@ function buildThreadFollowupQueueControls(params: {
     pauseReason,
     pendingImmediateItemId,
     canSendNow: !activeTurnRunning || canInterrupt,
+    canSteerActiveTurn,
     onEnqueue: () => {
       void enqueueComposerFollowup({
         threadId,
@@ -105,6 +109,13 @@ function buildThreadFollowupQueueControls(params: {
         ...dispatchContext,
         editorHandle: composerEditorRef.current,
         onCompact,
+        messages,
+      });
+    },
+    onSteerFromComposer: () => {
+      void steerActiveTurnFromComposer({
+        ...dispatchContext,
+        editorHandle: composerEditorRef.current,
         messages,
       });
     },
@@ -156,6 +167,7 @@ export interface UseThreadDailyDriverParams {
   turns: readonly Turn[];
   activeTurnRunning: boolean;
   canInterrupt?: boolean;
+  canSteerActiveTurn?: boolean;
   isArchived: boolean;
   exitSettling: boolean;
   hasPendingRequests: boolean;
@@ -185,6 +197,7 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
   const pendingImmediateItemId =
     projection?.snapshot?.pendingImmediateFollowupId ?? null;
   const canInterrupt = params.canInterrupt ?? false;
+  const canSteerActiveTurn = params.canSteerActiveTurn ?? false;
   const hasPendingProviderSwitch = params.hasPendingProviderSwitch ?? false;
   const hasUnsentDraft = params.hasUnsentDraft ?? false;
 
@@ -207,6 +220,7 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
         pendingImmediateItemId,
         activeTurnRunning: params.activeTurnRunning,
         canInterrupt,
+        canSteerActiveTurn,
         isArchived: params.isArchived,
         exitSettling: params.exitSettling,
         hasPendingRequests: params.hasPendingRequests,
@@ -223,6 +237,7 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
       }),
     [
       canInterrupt,
+      canSteerActiveTurn,
       editingSession,
       hasPendingProviderSwitch,
       hasUnsentDraft,

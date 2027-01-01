@@ -5,11 +5,14 @@
  */
 
 import type { GitChangeEntry } from "@pamu/contracts";
-import { Trash2, Undo2 } from "lucide-react";
+import { AlertCircle, Send, Trash2, Undo2 } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { GuardedActionButton } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
+import { StatusAlert } from "@/components/StatusAlert";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -197,12 +200,65 @@ function DiscardChangeConfirmDialog({
   );
 }
 
+// Renders a compact conflict banner in the Changes pane offering one-click handoff to the active agent.
+function ChangesConflictBanner({
+  conflictedCount,
+  disabled,
+  disabledReason,
+  dispatching,
+  onResolveWithAgent,
+}: {
+  conflictedCount: number;
+  disabled: boolean;
+  disabledReason: string | null;
+  dispatching: boolean;
+  onResolveWithAgent: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <StatusAlert
+      tone="destructive"
+      density="compact"
+      flush
+      data-testid="git-changes-conflict-banner"
+      icon={<AlertCircle />}
+      description={t("git.conflictBannerTitle", { count: conflictedCount })}
+      className="shrink-0 items-center"
+      action={
+        <GuardedActionButton
+          type="button"
+          variant="outline"
+          size="xs"
+          data-testid="git-changes-resolve-conflicts-agent"
+          disabled={disabled}
+          disabledReason={disabledReason}
+          tooltipSide="bottom"
+          onClick={onResolveWithAgent}
+        >
+          {dispatching ? (
+            <AppSpinner className="size-3" />
+          ) : (
+            <Send data-icon="inline-start" />
+          )}
+          <span>
+            {dispatching
+              ? t("git.conflictSendingToAgentAction")
+              : t("git.conflictSendToAgentAction")}
+          </span>
+        </GuardedActionButton>
+      }
+    />
+  );
+}
+
 // Mounts the local Git changes list and unified `<CodeView>` diff workbench inside the right sibling sheet.
 export function WorkspaceChangesPane({
   executionRoot,
   submittingDiffReview = false,
   onSubmitDiffReview,
 }: WorkspaceChangesPaneProps) {
+  const { t } = useTranslation();
   const vm = useWorkspaceChangesPane(executionRoot);
   const rootComments = useDiffCommentStore((state) =>
     selectRootDiffComments(state, executionRoot?.rootKey ?? null),
@@ -389,6 +445,19 @@ export function WorkspaceChangesPane({
           workspaceGitStore.getState().dismissMutationError()
         }
       />
+      {!vm.historyMode && (vm.status?.summary.conflictedCount ?? 0) > 0 && (
+        <ChangesConflictBanner
+          conflictedCount={vm.status?.summary.conflictedCount ?? 0}
+          disabled={vm.conflictAgentAvailability.disabled}
+          disabledReason={
+            vm.conflictAgentAvailability.reasonKey
+              ? t(vm.conflictAgentAvailability.reasonKey)
+              : null
+          }
+          dispatching={vm.dispatchingConflict}
+          onResolveWithAgent={() => void vm.handleResolveConflictsWithAgent()}
+        />
+      )}
       <ChangesSplitLayout
         isWideLayout={vm.isWideLayout}
         totalChangeCount={

@@ -30,29 +30,29 @@
 
 ### 线程、历史分页、检索与草稿
 
-| 常量                                                                                      | 值                                  |
-| ----------------------------------------------------------------------------------------- | ----------------------------------- |
-| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                                  | `120` / `80` 字符                   |
-| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                                       | `200` 轮 / `2 MiB`                  |
-| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`                          | `500` 轮 / `400` 段                 |
-| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                                     | `64` 条                             |
-| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                                              | `50` 条                             |
-| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                                         | `200` / `3` 字符                    |
-| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                                         | `50` / `240`                        |
-| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                                            | `256 KiB` / `64` 线程               |
-| `MAX_QUEUED_FOLLOWUPS_PER_THREAD`                                                         | `64` 条 / 线程                      |
-| `MAX_FOLLOWUP_PROMPT_BYTES` / `MAX_FOLLOWUP_RICH_PROMPT_BYTES`（`followups/commands.rs`） | `256 KiB` / `512 KiB`               |
-| `MAX_FOLLOWUP_REFERENCES`（`followups/commands.rs`）                                      | `64` 条                             |
-| `MAX_EDITING_FOLLOWUP_THREADS`                                                            | `64` 线程                           |
-| `MAX_CONCURRENT_PROJECTION_STREAMS`（`ui/agent/projection/slots.ts`）                     | `16` 路                             |
-| `MAX_RETIRED_PROJECTION_GENERATIONS`（`ui/agent/projection/slots.ts`）                    | `128` 线程                          |
-| `MAX_RECOVERY_BUFFER_FRAMES`（`ui/agent/projection/slots.ts`）                            | `512` 帧                            |
-| `STREAM_RECONNECT_BACKOFF_MS`（`ui/agent/projection/slots.ts`）                           | `250 / 500 / 1000 / 2000 / 4000 ms` |
-| `MAX_TRACKED_ANCHOR_SEQUENCES`（`ui/agent/projection/historyActions.ts`）                 | `64` 线程                           |
-| `MAX_TRACKED_PERSISTED_WORKSPACES`（`workspaceExecutionPresets.ts`）                      | `128` 工作区                        |
-| `MAX_WORKSPACE_PRESET_MUTEXES`（`workspaceExecutionPresets.ts`）                          | `64` 工作区                         |
-| `MAX_ROLLBACK_SEQUENCE_KEYS`（`workspaceExecutionPresets.ts`）                            | `512` 键                            |
-| `MAX_WORKSPACES`（`storage/workspaces.rs`）                                               | `200`                               |
+| 常量                                                                                                    | 值                                  |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                                                | `120` / `80` 字符                   |
+| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                                                     | `200` 轮 / `2 MiB`                  |
+| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`                                        | `500` 轮 / `400` 段                 |
+| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                                                   | `64` 条                             |
+| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                                                            | `50` 条                             |
+| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                                                       | `200` / `3` 字符                    |
+| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                                                       | `50` / `240`                        |
+| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                                                          | `256 KiB` / `64` 线程               |
+| `MAX_QUEUED_FOLLOWUPS_PER_THREAD` / `MAX_STEERS_PER_TURN`                                               | `64` 条 / `16` 条                   |
+| `MAX_FOLLOWUP_PROMPT_BYTES` / `MAX_FOLLOWUP_RICH_PROMPT_BYTES`（`followups/commands.rs`，实时引导复用） | `256 KiB` / `512 KiB`               |
+| `MAX_FOLLOWUP_REFERENCES`（`followups/commands.rs`，实时引导复用）                                      | `64` 条                             |
+| `MAX_EDITING_FOLLOWUP_THREADS`                                                                          | `64` 线程                           |
+| `MAX_CONCURRENT_PROJECTION_STREAMS`（`ui/agent/projection/slots.ts`）                                   | `16` 路                             |
+| `MAX_RETIRED_PROJECTION_GENERATIONS`（`ui/agent/projection/slots.ts`）                                  | `128` 线程                          |
+| `MAX_RECOVERY_BUFFER_FRAMES`（`ui/agent/projection/slots.ts`）                                          | `512` 帧                            |
+| `STREAM_RECONNECT_BACKOFF_MS`（`ui/agent/projection/slots.ts`）                                         | `250 / 500 / 1000 / 2000 / 4000 ms` |
+| `MAX_TRACKED_ANCHOR_SEQUENCES`（`ui/agent/projection/historyActions.ts`）                               | `64` 线程                           |
+| `MAX_TRACKED_PERSISTED_WORKSPACES`（`workspaceExecutionPresets.ts`）                                    | `128` 工作区                        |
+| `MAX_WORKSPACE_PRESET_MUTEXES`（`workspaceExecutionPresets.ts`）                                        | `64` 工作区                         |
+| `MAX_ROLLBACK_SEQUENCE_KEYS`（`workspaceExecutionPresets.ts`）                                          | `512` 键                            |
+| `MAX_WORKSPACES`（`storage/workspaces.rs`）                                                             | `200`                               |
 
 ### 本地定时任务
 
@@ -89,22 +89,28 @@
 
 ### 受管 Worktree、检查点与远端交付
 
-| 常量                                                                                 | 值                            |
-| ------------------------------------------------------------------------------------ | ----------------------------- |
-| `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                        | `120 s` / `16`                |
-| `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                          | `64` / `16 MiB`               |
-| `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                   | `8,192` 字符                  |
-| `WORKTREE_PROBE_CONCURRENCY`（`worktrees/reconcile.rs`）                             | `4`                           |
-| `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                    | `5 s` / `30 s`                |
-| 检查点超时退避阶梯（`CHECKPOINT_TIMEOUT_BACKOFF_SCHEDULE_MS`）                       | `60 s / 120 s / 300 s`        |
-| `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                        | `64` / `500`                  |
-| `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                     | `8 MiB` / `"\n\n[truncated]"` |
-| `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                   | `16 KiB`                      |
-| `DEFAULT_GIT_LOG_LIMIT` / `MAX_GIT_LOG_LIMIT`（`git/history.rs`）                    | `50` / `200` 条               |
-| `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                         | `120 s`                       |
-| `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS` | `300 s` / `2 MiB` / `50`      |
-| `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                       | `30 s` / `4`                  |
-| `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                           | `128` / `60 s`                |
+| 常量                                                                                                  | 值                              |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                                         | `120 s` / `16`                  |
+| `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                                           | `64` / `16 MiB`                 |
+| `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                                    | `8,192` 字符                    |
+| `WORKTREE_PROBE_CONCURRENCY`（`worktrees/reconcile.rs`）                                              | `4`                             |
+| `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                                     | `5 s` / `30 s`                  |
+| 检查点超时退避阶梯（`CHECKPOINT_TIMEOUT_BACKOFF_SCHEDULE_MS`）                                        | `60 s / 120 s / 300 s`          |
+| `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                                         | `64` / `500`                    |
+| `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                                      | `8 MiB` / `"\n\n[truncated]"`   |
+| `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                                    | `16 KiB`                        |
+| `DEFAULT_GIT_LOG_LIMIT` / `MAX_GIT_LOG_LIMIT`（`git/history.rs`）                                     | `50` / `200` 条                 |
+| `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                                          | `120 s`                         |
+| `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS`                  | `300 s` / `2 MiB` / `50`        |
+| `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                                        | `30 s` / `4`                    |
+| `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                                            | `128` / `60 s`                  |
+| `TEXT_GENERATION_TIMEOUT_MS` / `MAX_CONCURRENT_TEXT_GENERATIONS`                                      | `120 s` / `4`                   |
+| `TEXT_GENERATION_MAX_PROMPT_BYTES` / `TEXT_GENERATION_MAX_OUTPUT_BYTES`                               | `64 KiB` / `32 KiB`             |
+| `GIT_AI_STAT_MAX_BYTES` / `GIT_AI_DIFF_MAX_BYTES` / `GIT_AI_COMMIT_LOG_MAX_BYTES`                     | `6 KiB` / `36 KiB` / `12 KiB`   |
+| `GIT_AI_PR_TEMPLATE_MAX_BYTES` / `GIT_AI_RECENT_SUBJECTS_LIMIT`                                       | `8 KiB` / `10` 条               |
+| `MAX_GENERATED_COMMIT_MESSAGE_BYTES` / `MAX_GENERATED_PR_TITLE_CHARS` / `MAX_GENERATED_PR_BODY_BYTES` | `4 KiB` / `200` 字符 / `16 KiB` |
+| `GIT_CONFLICT_PROMPT_MAX_CHARS` / `MAX_CONFLICT_FILES_IN_PROMPT`（`gitConflictAgentActions.ts`）      | `16,000` 字符 / `50` 个         |
 
 ### 集成终端（PTY）
 

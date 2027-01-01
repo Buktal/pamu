@@ -5,7 +5,7 @@
  */
 
 import type { WorktreeMergeStrategy } from "@pamu/contracts";
-import { AlertTriangle, GitBranch, GitMerge } from "lucide-react";
+import { AlertTriangle, GitBranch, GitMerge, Send } from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -14,6 +14,7 @@ import {
   AppSelect,
   type AppSelectOption,
 } from "@/components/FormField";
+import { GuardedActionButton } from "@/components/Overlays";
 import {
   SegmentedControl,
   type SegmentedControlOption,
@@ -26,20 +27,66 @@ import { worktreeBlockerTranslationKey } from "./worktreeManageModel";
 export interface WorktreeMergeBackPanelProps {
   panel: MergeBackPanelState;
   merging: boolean;
+  conflictAgentDisabled?: boolean;
+  conflictAgentTooltip?: string | null;
+  dispatchingConflictToAgent?: boolean;
   onTargetBranchChange: (branch: string) => void;
   onStrategyChange: (strategy: WorktreeMergeStrategy) => void;
   onRemoveAfterMergeChange: (checked: boolean) => void;
+  onResolveConflictsWithAgent?: () => void;
   onCancel: () => void;
   onSubmit: () => void;
+}
+
+// Renders the Send-to-Agent action button (with optional disabled tooltip) for merge-back conflicts.
+function MergeBackConflictAgentAction({
+  disabled,
+  tooltip,
+  dispatching,
+  onClick,
+}: {
+  disabled: boolean;
+  tooltip: string | null;
+  dispatching: boolean;
+  onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <GuardedActionButton
+      type="button"
+      variant="outline"
+      size="xs"
+      data-testid="worktree-merge-resolve-conflicts-agent"
+      disabled={disabled}
+      disabledReason={tooltip}
+      tooltipSide="top"
+      onClick={onClick}
+    >
+      {dispatching ? (
+        <AppSpinner className="size-3" />
+      ) : (
+        <Send data-icon="inline-start" />
+      )}
+      <span>
+        {dispatching
+          ? t("worktreeManage.mergeBack.resolvingWithAgentAction")
+          : t("worktreeManage.mergeBack.resolveWithAgentAction")}
+      </span>
+    </GuardedActionButton>
+  );
 }
 
 // Renders target branch select, merge strategy toggle, cleanup option, preflight alerts, and submit actions.
 export function WorktreeMergeBackPanel({
   panel,
   merging,
+  conflictAgentDisabled = false,
+  conflictAgentTooltip = null,
+  dispatchingConflictToAgent = false,
   onTargetBranchChange,
   onStrategyChange,
   onRemoveAfterMergeChange,
+  onResolveConflictsWithAgent,
   onCancel,
   onSubmit,
 }: WorktreeMergeBackPanelProps) {
@@ -145,6 +192,16 @@ export function WorktreeMergeBackPanel({
           title={t("worktreeManage.mergeBack.errorTitle")}
           description={panel.errorMessage}
           className="rounded-lg"
+          action={
+            panel.conflictFiles.length > 0 && onResolveConflictsWithAgent ? (
+              <MergeBackConflictAgentAction
+                disabled={conflictAgentDisabled || merging}
+                tooltip={conflictAgentTooltip}
+                dispatching={dispatchingConflictToAgent}
+                onClick={onResolveConflictsWithAgent}
+              />
+            ) : undefined
+          }
         >
           {panel.conflictFiles.length > 0 && (
             <ul

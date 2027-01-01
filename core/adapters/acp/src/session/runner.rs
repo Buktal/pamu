@@ -65,6 +65,23 @@ pub(crate) async fn conversation(
                 Some(ProviderCommand::Interrupt { turn_id }) => {
                     state.handle_interrupt(turn_id)?;
                 }
+                Some(ProviderCommand::Steer {
+                    turn_id,
+                    steer_id,
+                    ..
+                }) => {
+                    session::emit(
+                        &state.events,
+                        "ACP",
+                        ProviderEvent::SteerRejected {
+                            turn_id,
+                            steer_id,
+                            reason: "Provider does not support native mid-turn steering".into(),
+                        },
+                    )
+                    .await
+                    .map_err(|_| agent_client_protocol::Error::internal_error())?;
+                }
                 Some(ProviderCommand::Compact {
                     turn_id,
                     custom_instructions,

@@ -44,6 +44,14 @@ export const pullRequestsLocale = defineLocaleBundle({
       titlePlaceholder: "简要概括本次变更目标…",
       bodyLabel: "说明正文",
       bodyPlaceholder: "补充变更背景、测试验证或审查要点（可选）…",
+      generateDraftAction: "AI 生成草稿",
+      regenerateDraftAction: "重新生成",
+      generatingDraftStatus: "正在生成 PR 标题与说明…",
+      cancelGenerateDraftAction: "取消",
+      cancelGenerateDraftAria: "取消生成",
+      generateDraftDisabledNoBase:
+        "请先填写目标基础分支，再生成 PR 标题与说明。",
+      generateDraftFailed: "生成 PR 标题与说明失败，已保留现有草稿。",
       draftLabel: "创建为草稿（Draft PR）",
       draftDescription: "草稿 PR 在你准备就绪前不会自动触发正式合入。",
       createAction: "创建 PR",
@@ -231,6 +239,15 @@ export const pullRequestsLocale = defineLocaleBundle({
       bodyLabel: "Description",
       bodyPlaceholder:
         "Add context, verification notes, or review guidance (optional)…",
+      generateDraftAction: "Generate draft",
+      regenerateDraftAction: "Regenerate draft",
+      generatingDraftStatus: "Generating title & description…",
+      cancelGenerateDraftAction: "Cancel",
+      cancelGenerateDraftAria: "Cancel generation",
+      generateDraftDisabledNoBase:
+        "Enter a target base branch before generating a PR title and description.",
+      generateDraftFailed:
+        "Failed to generate PR draft. Your existing draft was preserved.",
       draftLabel: "Create as Draft PR",
       draftDescription:
         "Draft pull requests stay in work-in-progress state until marked ready for review.",

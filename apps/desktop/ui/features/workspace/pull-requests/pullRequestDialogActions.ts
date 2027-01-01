@@ -4,12 +4,16 @@
 import type { StoreApi } from "zustand/vanilla";
 import {
   cancelGitPush,
+  cancelTextGeneration,
   createPullRequest,
+  generatePullRequestDraft,
   preparePullRequest,
   previewGitPush,
   pushGitBranch,
 } from "@/agent/client";
-import i18n, { formatCommandFailureParts } from "@/i18n";
+import { isCommandFailure } from "@/agent/errors";
+import { resolveActiveGenerationProviderContext } from "@/features/workspace/delivery/generationProviderContext";
+import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import { createClientId } from "@/lib/utils";
 import { appToast } from "@/state";
 import {
@@ -379,6 +383,146 @@ async function executePushAndCreatePullRequest(
   return await executeSubmitCreatePullRequest(ctx);
 }
 
+// Cancels any active PR draft AI generation request without throwing.
+function cancelActivePrDraftGeneration(
+  ctx: PullRequestDialogActionContext,
+): void {
+  const reqId = ctx.get().generationRequestId;
+  if (!reqId) return;
+  ctx.set({ generatingDraft: false, generationRequestId: null });
+  void cancelTextGeneration(reqId).catch(() => {});
+}
+
+// Runs stateless AI PR title & body generation from branch commits/diffs, preserving draft on failure.
+async function executeGeneratePullRequestDraft(
+  ctx: PullRequestDialogActionContext,
+): Promise<boolean> {
+  const state = ctx.get();
+  const baseBranch = state.baseBranch.trim();
+  if (
+    !state.activeWorkspaceId ||
+    !baseBranch ||
+    state.preparing ||
+    state.creating ||
+    state.pushingBeforeCreate ||
+    state.generatingDraft
+  ) {
+    return false;
+  }
+  const requestId = crypto.randomUUID();
+  const expectedRootGen = ctx.gens.activeRoot;
+  const expectedDialogGen = ctx.gens.dialogSession;
+  const providerCtx = resolveActiveGenerationProviderContext();
+  ctx.set({
+    generatingDraft: true,
+    generationRequestId: requestId,
+    generationError: null,
+  });
+  try {
+    const result = await generatePullRequestDraft({
+      requestId,
+      workspaceId: state.activeWorkspaceId,
+      worktreePath: state.activeWorktreePath,
+      baseBranch,
+      targetRemote:
+        state.selectedTargetRemote ??
+        state.prepareResult?.targetRemoteName ??
+        null,
+      instanceId: providerCtx.instanceId,
+      modelId: providerCtx.modelId,
+      reasoningEffort: providerCtx.reasoningEffort,
+      locale: i18n.language,
+    });
+    if (
+      ctx.gens.activeRoot !== expectedRootGen ||
+      ctx.gens.dialogSession !== expectedDialogGen ||
+      ctx.get().generationRequestId !== requestId
+    ) {
+      return false;
+    }
+    ctx.set({
+      generatingDraft: false,
+      generationRequestId: null,
+      generationError: null,
+      title: result.title,
+      body: result.body,
+      createError: null,
+      createErrorCode: null,
+      createErrorId: null,
+    });
+    return true;
+  } catch (error) {
+    if (
+      ctx.gens.activeRoot !== expectedRootGen ||
+      ctx.gens.dialogSession !== expectedDialogGen ||
+      ctx.get().generationRequestId !== requestId
+    ) {
+      return false;
+    }
+    const cancelled =
+      isCommandFailure(error) && error.code === "text_generation_cancelled";
+    ctx.set({
+      generatingDraft: false,
+      generationRequestId: null,
+      generationError: cancelled
+        ? null
+        : extractErrorMessage(error) ||
+          String(i18n.t("pullRequests.generateDraftFailed")),
+    });
+    return false;
+  }
+}
+
+// Builds PR form-field setter and AI draft generation/cancellation actions.
+function createPullRequestFormActions(ctx: PullRequestDialogActionContext) {
+  return {
+    // Updates the target base branch input, cancelling any in-flight AI draft generation for the old base.
+    setBaseBranch: (baseBranch: string) => {
+      cancelActivePrDraftGeneration(ctx);
+      ctx.set({
+        baseBranch,
+        generatingDraft: false,
+        generationRequestId: null,
+        generationError: null,
+        createError: null,
+        createErrorCode: null,
+        createErrorId: null,
+      });
+    },
+
+    // Updates the PR title input and clears stale submission errors.
+    setTitle: (title: string) =>
+      ctx.set({
+        title,
+        generationError: null,
+        createError: null,
+        createErrorCode: null,
+        createErrorId: null,
+      }),
+
+    // Updates the PR description textarea and clears stale submission errors.
+    setBody: (body: string) =>
+      ctx.set({
+        body,
+        generationError: null,
+        createError: null,
+        createErrorCode: null,
+        createErrorId: null,
+      }),
+
+    // Toggles Draft PR mode in the creation form.
+    setDraft: (draft: boolean) => ctx.set({ draft }),
+
+    // Generates PR title and body using stateless AI text generation over branch commits and diffs.
+    generatePullRequestDraft: () => executeGeneratePullRequestDraft(ctx),
+
+    // Cancels any active PR title and body AI generation request.
+    cancelPullRequestDraftGeneration: async () => {
+      cancelActivePrDraftGeneration(ctx);
+    },
+  };
+}
+
 // Builds PR dialog lifecycle, popover toggle, form field, and creation submission actions.
 export function createPullRequestDialogActions(
   ctx: PullRequestDialogActionContext,
@@ -422,8 +566,12 @@ export function createPullRequestDialogActions(
       ) {
         return;
       }
+      cancelActivePrDraftGeneration(ctx);
       ctx.set({
         selectedTargetRemote: remoteName,
+        generatingDraft: false,
+        generationRequestId: null,
+        generationError: null,
         createError: null,
         createErrorCode: null,
         createErrorId: null,
@@ -447,6 +595,7 @@ export function createPullRequestDialogActions(
     // Closes the PR dialog unless a creation or inline push request is actively in flight.
     closePullRequestDialog: () => {
       if (ctx.get().creating || ctx.get().pushingBeforeCreate) return;
+      cancelActivePrDraftGeneration(ctx);
       ctx.gens.dialogSession += 1;
       ctx.gens.prepare += 1;
       ctx.set({ ...EMPTY_DIALOG_STATE });
@@ -469,6 +618,7 @@ export function createPullRequestDialogActions(
         !ctx.get().pushingBeforeCreate &&
         ctx.get().dialogOpen
       ) {
+        cancelActivePrDraftGeneration(ctx);
         ctx.gens.dialogSession += 1;
         ctx.gens.prepare += 1;
         ctx.set({ ...EMPTY_DIALOG_STATE, statusPopoverOpen: true });
@@ -480,35 +630,7 @@ export function createPullRequestDialogActions(
       void ctx.get().loadReviewThreads();
     },
 
-    // Updates the target base branch input and clears stale submission errors.
-    setBaseBranch: (baseBranch: string) =>
-      ctx.set({
-        baseBranch,
-        createError: null,
-        createErrorCode: null,
-        createErrorId: null,
-      }),
-
-    // Updates the PR title input and clears stale submission errors.
-    setTitle: (title: string) =>
-      ctx.set({
-        title,
-        createError: null,
-        createErrorCode: null,
-        createErrorId: null,
-      }),
-
-    // Updates the PR description textarea and clears stale submission errors.
-    setBody: (body: string) =>
-      ctx.set({
-        body,
-        createError: null,
-        createErrorCode: null,
-        createErrorId: null,
-      }),
-
-    // Toggles Draft PR mode in the creation form.
-    setDraft: (draft: boolean) => ctx.set({ draft }),
+    ...createPullRequestFormActions(ctx),
 
     // Creates a pull request (or reuses an existing open PR), updates root cache, and loads linked threads.
     submitCreatePullRequest: () => executeSubmitCreatePullRequest(ctx),

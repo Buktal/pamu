@@ -30,7 +30,7 @@ use crate::{
 /// Outcome returned after waiting out idle SSE backoff and attempting to re-subscribe.
 enum IdleReconnectOutcome {
     Reconnected,
-    Command(ProviderCommand),
+    Command(Box<ProviderCommand>),
     Shutdown,
 }
 
@@ -58,7 +58,7 @@ impl Session {
                     None if self.turn.is_none() => match self.reconnect_idle_stream(&mut input).await? {
                         IdleReconnectOutcome::Reconnected => {}
                         IdleReconnectOutcome::Command(cmd) => {
-                            if !self.handle_command(cmd).await? {
+                            if !self.handle_command(*cmd).await? {
                                 return Ok(());
                             }
                         }
@@ -80,6 +80,11 @@ impl Session {
         match command {
             ProviderCommand::Start { turn_id, input } => self.start(turn_id, input).await?,
             ProviderCommand::Interrupt { turn_id } => self.interrupt(turn_id).await?,
+            ProviderCommand::Steer {
+                turn_id,
+                steer_id,
+                input,
+            } => self.steer(turn_id, steer_id, input).await?,
             ProviderCommand::Respond { request_id, reply } => {
                 self.respond(request_id, reply).await?
             }
@@ -129,7 +134,7 @@ impl Session {
         self.stream = self.api.events().await?;
         self.stream_opened_at = Instant::now();
         Ok(match pending_cmd {
-            Some(cmd) => IdleReconnectOutcome::Command(cmd),
+            Some(cmd) => IdleReconnectOutcome::Command(Box::new(cmd)),
             None => IdleReconnectOutcome::Reconnected,
         })
     }

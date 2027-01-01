@@ -65,6 +65,11 @@ pub enum ProviderCommand {
     Interrupt {
         turn_id: Uuid,
     },
+    Steer {
+        turn_id: Uuid,
+        steer_id: Uuid,
+        input: TurnInput,
+    },
     Respond {
         request_id: Uuid,
         reply: InteractionReply,
@@ -228,6 +233,15 @@ pub enum ProviderEvent {
     SubagentItemDelta {
         turn_id: Uuid,
         delta: SubagentItemDelta,
+    },
+    SteerAccepted {
+        turn_id: Uuid,
+        steer_id: Uuid,
+    },
+    SteerRejected {
+        turn_id: Uuid,
+        steer_id: Uuid,
+        reason: String,
     },
     Disconnected {
         reason: String,

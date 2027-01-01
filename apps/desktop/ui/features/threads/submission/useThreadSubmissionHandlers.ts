@@ -37,6 +37,7 @@ import {
 import {
   ensureLatestHistoryTail,
   submitRecoveryContinuation,
+  submitRegenerateTurn,
   submitRetryTurn,
   type TurnExecutionSettings,
 } from "./turnSubmission";
@@ -410,7 +411,59 @@ export function useThreadCompactionActions(params: UseThreadCompactionParams) {
   };
 }
 
-// Wires recovery continuation and failed-turn retry callbacks with per-turn retry latching.
+// Wires latest-settled-turn regeneration under the shared per-thread TurnSubmitGuard.
+function useThreadRegenerateHandler(params: {
+  threadId: string;
+  execution: TurnExecutionSettings;
+  submitGuard: TurnSubmitGuard;
+  canRegenerateLatestTurn: boolean;
+  pendingRecoveryTurnId: string | null;
+  setIsSubmitting: (next: boolean) => void;
+  dismissRecoveryTurn: (turnId: string) => void;
+}) {
+  const {
+    threadId,
+    execution,
+    submitGuard,
+    canRegenerateLatestTurn,
+    pendingRecoveryTurnId,
+    setIsSubmitting,
+    dismissRecoveryTurn,
+  } = params;
+  const { t } = useTranslation();
+  const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
+
+  return useCallback(
+    async (sourceTurnId: string) => {
+      await submitRegenerateTurn({
+        canRegenerate: canRegenerateLatestTurn,
+        guard: submitGuard,
+        threadId,
+        sourceTurnId,
+        execution,
+        pendingRecoveryTurnId,
+        onSubmittingChange: setIsSubmitting,
+        onBeforeSend: () => setThreadSendError(threadId, null),
+        onDismissRecovery: dismissRecoveryTurn,
+        onFailure: (message) => setThreadSendError(threadId, message),
+        fallbackError: t("errors.sendTurnFailed"),
+      });
+    },
+    [
+      canRegenerateLatestTurn,
+      dismissRecoveryTurn,
+      execution,
+      pendingRecoveryTurnId,
+      setIsSubmitting,
+      setThreadSendError,
+      submitGuard,
+      t,
+      threadId,
+    ],
+  );
+}
+
+// Wires recovery continuation, failed-turn retry, and latest-turn regenerate callbacks.
 export function useThreadRecoveryAndRetryHandlers(params: {
   threadId: string;
   execution: TurnExecutionSettings;
@@ -418,6 +471,7 @@ export function useThreadRecoveryAndRetryHandlers(params: {
   latestTurnId: string | null;
   canConfirmRecovery: boolean;
   canRetryLatestFailedTurn: boolean;
+  canRegenerateLatestTurn?: boolean;
   pendingRecovery: ThreadRecoveryBannerModel | null;
   setIsSubmitting: (next: boolean) => void;
   setIsConfirmingRecovery: (next: boolean) => void;
@@ -431,6 +485,7 @@ export function useThreadRecoveryAndRetryHandlers(params: {
     latestTurnId,
     canConfirmRecovery,
     canRetryLatestFailedTurn,
+    canRegenerateLatestTurn = false,
     pendingRecovery,
     setIsSubmitting,
     setIsConfirmingRecovery,
@@ -513,7 +568,17 @@ export function useThreadRecoveryAndRetryHandlers(params: {
     ],
   );
 
-  return { handleConfirmRecovery, handleRetryTurn };
+  const handleRegenerateTurn = useThreadRegenerateHandler({
+    threadId,
+    execution,
+    submitGuard,
+    canRegenerateLatestTurn,
+    pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
+    setIsSubmitting,
+    dismissRecoveryTurn,
+  });
+
+  return { handleConfirmRecovery, handleRetryTurn, handleRegenerateTurn };
 }
 
 // Builds memoized localized copy callbacks shared by composer and queued-followup submission pipelines.
