@@ -6,7 +6,9 @@ import type { Thread, Workspace } from "@pamu/contracts";
 import {
   ARCHIVE_WORKSPACE_FILTER_ALL,
   buildArchiveWorkspaceOptions,
+  buildArchiveWorkspaceOptionsFromCounts,
   collectArchiveWorkspaceGroupKeys,
+  collectArchiveWorkspaceGroupKeysFromCounts,
   createArchiveGroupExpansionState,
   formatArchiveTimestamp,
   groupArchivedThreadsByWorkspace,
@@ -335,5 +337,42 @@ describe("archive filter and expansion helpers", () => {
       ),
     ).toBe(true);
     expect(multi.unfilteredOpenByGroup).toEqual({});
+  });
+
+  test("builds workspace options, unfiltered group keys, and group totalCount from SQLite workspaceCounts", () => {
+    const workspaceCounts = [
+      { workspaceId: "ws-beta", count: 40 },
+      { workspaceId: "ws-alpha", count: 65 },
+      { workspaceId: null, count: 3 },
+    ];
+    expect(
+      buildArchiveWorkspaceOptionsFromCounts(
+        [WS_ALPHA, WS_BETA],
+        workspaceCounts,
+      ),
+    ).toEqual([
+      { id: "ws-alpha", name: "Alpha", available: true, count: 65 },
+      { id: "ws-beta", name: "Beta", available: false, count: 40 },
+    ]);
+
+    const pageOneOnlyAlpha = [
+      makeArchivedThread({ id: "t-a1", workspaceId: "ws-alpha" }),
+    ];
+    const keys = collectArchiveWorkspaceGroupKeysFromCounts(
+      [WS_ALPHA, WS_BETA],
+      workspaceCounts,
+      pageOneOnlyAlpha,
+    );
+    expect(keys.has("ws:ws-alpha")).toBe(true);
+    expect(keys.has("ws:ws-beta")).toBe(true);
+
+    const groups = groupArchivedThreadsByWorkspace(
+      [WS_ALPHA, WS_BETA],
+      pageOneOnlyAlpha,
+      "updatedAt",
+      workspaceCounts,
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.totalCount).toBe(65);
   });
 });

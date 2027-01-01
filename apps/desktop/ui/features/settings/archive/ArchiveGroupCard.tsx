@@ -47,7 +47,7 @@ const ARCHIVE_GROUP_PAGE_SIZE = 50;
 export interface ArchiveGroupActions {
   onOpenThread: (thread: Thread) => void;
   onRestoreThread: (thread: Thread) => Promise<void>;
-  onRestoreGroup: (threads: Thread[]) => Promise<void>;
+  onRestoreGroup: (group: ArchiveWorkspaceGroup) => Promise<void>;
   onRequestDeleteThread: (thread: Thread) => void;
   onRequestDeleteGroup: (group: ArchiveWorkspaceGroup) => void;
 }
@@ -60,6 +60,9 @@ export interface ArchiveGroupCardProps {
   pendingThreadIds: ReadonlySet<string>;
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
+  canLoadMore?: boolean;
+  isFetchingMore?: boolean;
+  onLoadMore?: () => void;
   actions: ArchiveGroupActions;
 }
 
@@ -171,11 +174,22 @@ export function ArchiveGroupCard({
   pendingThreadIds,
   expanded,
   onExpandedChange,
+  canLoadMore = false,
+  isFetchingMore = false,
+  onLoadMore,
   actions,
 }: ArchiveGroupCardProps) {
   const { t } = useTranslation();
   const [limit, setLimit] = useState(ARCHIVE_GROUP_PAGE_SIZE);
   const groupMenuDisabled = busy || pendingThreadIds.size > 0;
+  const hiddenLoadedCount = Math.max(0, group.threads.length - limit);
+  const unloadedGroupCount = Math.max(
+    0,
+    group.totalCount - group.threads.length,
+  );
+  const remainingCount = hiddenLoadedCount + unloadedGroupCount;
+  const showMoreVisible =
+    hiddenLoadedCount > 0 || (unloadedGroupCount > 0 && canLoadMore);
 
   return (
     <section
@@ -225,7 +239,7 @@ export function ArchiveGroupCard({
           </h3>
 
           <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
-            {group.threads.length}
+            {group.totalCount}
           </span>
 
           <DropdownMenu>
@@ -251,7 +265,7 @@ export function ArchiveGroupCard({
                 <AppDropdownMenuItem
                   data-testid="archive-group-restore"
                   disabled={groupMenuDisabled}
-                  onClick={() => void actions.onRestoreGroup(group.threads)}
+                  onClick={() => void actions.onRestoreGroup(group)}
                   className="gap-2 px-2 py-1.5"
                 >
                   <RotateCcw className="size-3.5" />
@@ -293,18 +307,34 @@ export function ArchiveGroupCard({
                 );
               })}
 
-              {group.threads.length > limit && (
+              {showMoreVisible && (
                 <div className="py-2 pr-4 pl-9.5">
                   <Button
                     type="button"
                     data-testid="archive-show-more"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setLimit((n) => n + ARCHIVE_GROUP_PAGE_SIZE)}
+                    disabled={isFetchingMore}
+                    onClick={() => {
+                      setLimit((n) => n + ARCHIVE_GROUP_PAGE_SIZE);
+                      if (
+                        hiddenLoadedCount === 0 &&
+                        canLoadMore &&
+                        onLoadMore
+                      ) {
+                        onLoadMore();
+                      }
+                    }}
                     className="w-full text-muted-foreground hover:text-foreground"
                   >
+                    {isFetchingMore ? (
+                      <AppSpinner
+                        data-icon="inline-start"
+                        className="size-3.5"
+                      />
+                    ) : null}
                     {t("archive.showMore", {
-                      count: group.threads.length - limit,
+                      count: remainingCount,
                     })}
                   </Button>
                 </div>

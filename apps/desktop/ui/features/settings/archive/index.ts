@@ -5,7 +5,9 @@ export { ArchiveManagementSection } from "./ArchiveManagementSection";
 export {
   ARCHIVE_WORKSPACE_FILTER_ALL,
   buildArchiveWorkspaceOptions,
+  buildArchiveWorkspaceOptionsFromCounts,
   collectArchiveWorkspaceGroupKeys,
+  collectArchiveWorkspaceGroupKeysFromCounts,
   createArchiveGroupExpansionState,
   formatArchiveTimestamp,
   groupArchivedThreadsByWorkspace,

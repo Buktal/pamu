@@ -194,6 +194,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::threads::agent_archive_thread,
             commands::runtime::threads::agent_restore_thread,
             commands::runtime::threads::agent_archived_threads,
+            commands::runtime::threads::agent_archived_thread_ids,
             commands::runtime::threads::agent_preview_batch_thread_delete,
             commands::runtime::threads::agent_delete_archived_threads,
             commands::runtime::threads::agent_preview_thread_delete,

@@ -530,9 +530,12 @@ export const commands = {
 	/** Restores an archived thread back to its workspace's active thread list. */
 	agentRestoreThread: (threadId: string, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_restore_thread", { threadId }, options)),
-	/** Lists archived threads filtered by optional workspace, keyword, and sort order. */
+	/** Lists a bounded page of archived threads filtered by optional workspace, keyword, and sort order. */
 	agentArchivedThreads: (query: ArchivedThreadsQuery | null, options?: InvokeOptions) =>
-		typedError<Thread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_archived_threads", { query }, options)),
+		typedError<ArchivedThreadsPage, CommandFailureEnvelope>(__TAURI_INVOKE("agent_archived_threads", { query }, options)),
+	/** Lists all archived thread IDs matching `query` for on-demand batch delete and group restore. */
+	agentArchivedThreadIds: (query: ArchivedThreadsQuery | null, options?: InvokeOptions) =>
+		typedError<string[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_archived_thread_ids", { query }, options)),
 	/** Summarizes aggregated impact before permanently deleting a batch of threads. */
 	agentPreviewBatchThreadDelete: (threadIds: string[], options?: InvokeOptions) =>
 		typedError<BatchThreadDeletePreview, CommandFailureEnvelope>(__TAURI_INVOKE("agent_preview_batch_thread_delete", { threadIds }, options)),
@@ -923,11 +926,27 @@ export type AntigravityLoginStartResult = {
 /**  Sort order supported when listing archived threads in Archive Management. */
 export type ArchivedThreadSort = "updatedAt" | "createdAt";
 
-/**  Filter and ordering parameters for listing archived threads. */
+/**  Paginated response for archived threads with total and per-workspace counts. */
+export type ArchivedThreadsPage = {
+	items: Thread[],
+	totalCount: number,
+	hasMore: boolean,
+	workspaceCounts: ArchivedWorkspaceCount[],
+};
+
+/**  Filter, ordering, and pagination parameters for listing archived threads. */
 export type ArchivedThreadsQuery = {
 	workspaceId?: string | null,
 	query?: string | null,
 	sort?: ArchivedThreadSort,
+	limit?: number | null,
+	offset?: number | null,
+};
+
+/**  Per-workspace archived thread count entry returned alongside a paginated archive page. */
+export type ArchivedWorkspaceCount = {
+	workspaceId: string | null,
+	count: number,
 };
 
 /**  Outcome reported after batch-deleting archived threads and reclaiming freed SQLite pages. */

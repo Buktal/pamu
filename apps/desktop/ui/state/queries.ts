@@ -4,13 +4,20 @@
  */
 import type {
   ArchivedThreadSort,
+  ArchivedThreadsPage,
+  ArchivedWorkspaceCount,
   CustomModelConfig,
   ProviderLaunchSpec,
   Thread,
   UsageDateRange,
   Workspace,
 } from "@pamu/contracts";
-import { useQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   listArchivedThreads,
   listThreads,
@@ -42,8 +49,11 @@ export const WORKSPACE_EXTENSIONS_QUERY_PREFIX = [
 const USAGE_QUERY_KEY = ["usage"] as const;
 const USAGE_RUNTIME_STATUS_QUERY_KEY = ["usage", "runtime-status"] as const;
 
+export const ARCHIVE_THREADS_PAGE_SIZE = 50;
+
 const EMPTY_WORKSPACES: Workspace[] = [];
 const EMPTY_THREADS: Thread[] = [];
+const EMPTY_WORKSPACE_COUNTS: ArchivedWorkspaceCount[] = [];
 
 // Builds the filtered archived-threads React Query key sharing the `ARCHIVED_THREADS_QUERY_KEY` prefix.
 export function archivedThreadsFilteredQueryKey(params: {
@@ -239,18 +249,73 @@ export function useThreadsQuery() {
   };
 }
 
-// Subscribes to archived read-only threads across workspaces via React Query.
-export function useArchivedThreadsQuery() {
-  const query = useQuery({
-    queryKey: ARCHIVED_THREADS_QUERY_KEY,
-    queryFn: () => listArchivedThreads(),
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
+// Subscribes to paginated archived read-only threads via React Query (mounted only inside Archive Management).
+export function useArchivedThreadsQuery(params?: {
+  workspaceId?: string | null;
+  query?: string;
+  sort?: ArchivedThreadSort;
+  enabled?: boolean;
+  keepPrevious?: boolean;
+}) {
+  const workspaceId = params?.workspaceId ?? null;
+  const search = params?.query ?? "";
+  const sort = params?.sort ?? "updatedAt";
+  const isDefaultBase =
+    workspaceId === null && search.length === 0 && sort === "updatedAt";
+  const queryKey = isDefaultBase
+    ? ARCHIVED_THREADS_QUERY_KEY
+    : archivedThreadsFilteredQueryKey({ workspaceId, query: search, sort });
+
+  const infinite = useInfiniteQuery<
+    ArchivedThreadsPage,
+    Error,
+    InfiniteData<ArchivedThreadsPage, number>,
+    readonly unknown[],
+    number
+  >({
+    queryKey,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      listArchivedThreads({
+        workspaceId,
+        query: search.length > 0 ? search : null,
+        sort,
+        limit: ARCHIVE_THREADS_PAGE_SIZE,
+        offset: pageParam,
+      }),
+    getNextPageParam: (lastPage, allPages) => {
+      if (!lastPage.hasMore) return undefined;
+      return allPages.reduce((sum, page) => sum + page.items.length, 0);
+    },
+    enabled: params?.enabled ?? true,
+    staleTime: isDefaultBase ? 15_000 : 10_000,
+    refetchOnWindowFocus: false,
+    placeholderData: params?.keepPrevious ? keepPreviousData : undefined,
   });
+
+  const pages = infinite.data?.pages;
+  const archivedThreads =
+    pages && pages.length > 0
+      ? pages.length === 1
+        ? (pages[0]?.items ?? EMPTY_THREADS)
+        : pages.flatMap((page) => page.items)
+      : EMPTY_THREADS;
+  const latestPage = pages?.[pages.length - 1];
+  const firstPage = pages?.[0];
+
   return {
-    archivedThreads: query.data ?? EMPTY_THREADS,
-    isLoading: query.isLoading,
-    isError: query.isError,
-    refetch: query.refetch,
+    archivedThreads,
+    totalCount: latestPage?.totalCount ?? firstPage?.totalCount ?? 0,
+    hasMore: latestPage?.hasMore ?? false,
+    workspaceCounts:
+      latestPage?.workspaceCounts ??
+      firstPage?.workspaceCounts ??
+      EMPTY_WORKSPACE_COUNTS,
+    isLoading: infinite.isLoading,
+    isError: infinite.isError,
+    isPlaceholderData: infinite.isPlaceholderData,
+    isFetchingNextPage: infinite.isFetchingNextPage,
+    fetchNextPage: infinite.fetchNextPage,
+    refetch: infinite.refetch,
   };
 }

@@ -605,4 +605,71 @@ describe("workspaceCommands", () => {
       toastCapture.dispose();
     }
   });
+
+  test("removeWorkspaceFromList purges cached archived thread projections even when ARCHIVED_THREADS_QUERY_KEY is empty", async () => {
+    const queryClient = new QueryClient();
+    const { threadProjectionStore } = await import("@/agent/projection");
+    const archivedThread = makeThread({
+      id: "t-arch-proj",
+      workspaceId: "ws-proj-drop",
+      archivedAt: 1_500,
+    });
+    queryClient.setQueryData(THREADS_QUERY_KEY, []);
+
+    threadProjectionStore.setState((state) => ({
+      projections: {
+        ...state.projections,
+        "t-arch-proj": {
+          threadId: "t-arch-proj",
+          snapshot: {
+            seq: 1,
+            thread: archivedThread,
+            turns: [],
+            requests: [],
+            plan: null,
+            capabilities: null,
+            notices: [],
+            olderCursor: null,
+            hasMoreHistory: false,
+            totalTurnCount: 0,
+            compactionStarting: false,
+            queuedFollowups: [],
+            followupPauseReason: null,
+            pendingImmediateFollowupId: null,
+          },
+          status: "idle",
+          error: null,
+          gapRecoveries: 0,
+          itemDetails: {},
+          itemDetailOrder: [],
+          hasNewerHistory: false,
+          newerCursor: null,
+          loadingOlder: false,
+          loadingNewer: false,
+          historyError: null,
+          anchoredTurnId: null,
+          anchorNonce: 0,
+        },
+      },
+      projectionOrder: [...state.projectionOrder, "t-arch-proj"],
+    }));
+    useDraftStore.getState().setThreadDraft("t-arch-proj", "stale draft");
+
+    installTestTransports({
+      agent: {
+        removeWorkspace: async () => {},
+      },
+    });
+
+    const removed = await removeWorkspaceFromList("ws-proj-drop", {
+      queryClient,
+    });
+    expect(removed).toBe(true);
+    expect(
+      threadProjectionStore.getState().projections["t-arch-proj"],
+    ).toBeUndefined();
+    expect(
+      useDraftStore.getState().threadDrafts["t-arch-proj"],
+    ).toBeUndefined();
+  });
 });

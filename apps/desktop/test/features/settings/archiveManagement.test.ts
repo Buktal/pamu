@@ -5,8 +5,18 @@
  * and optimistic persistence of `autoArchiveEnabled` / `autoArchiveAfterDays`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { DesktopSettings, Thread, Workspace } from "@pamu/contracts";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type {
+  ArchivedThreadsPage,
+  ArchivedWorkspaceCount,
+  DesktopSettings,
+  Thread,
+  Workspace,
+} from "@pamu/contracts";
+import {
+  type InfiniteData,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -95,11 +105,37 @@ function makeArchivedThread(
   };
 }
 
+// Builds a paginated ArchivedThreadsPage fixture from a list of archived threads.
+function makeArchivedPage(
+  items: Thread[],
+  overrides?: Partial<ArchivedThreadsPage>,
+): ArchivedThreadsPage {
+  const counts = new Map<string | null, number>();
+  for (const thread of items) {
+    const key = thread.workspaceId ?? null;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const workspaceCounts: ArchivedWorkspaceCount[] = [...counts.entries()].map(
+    ([workspaceId, count]) => ({ workspaceId, count }),
+  );
+  return {
+    items,
+    totalCount: items.length,
+    hasMore: false,
+    workspaceCounts,
+    ...overrides,
+  };
+}
+
 // Renders an element in the given locale with a pre-populated React Query cache.
 async function renderArchive(
   locale: "zh-CN" | "en-US",
   element: ReactElement,
-  cache?: { workspaces: Workspace[]; archivedThreads?: Thread[] },
+  cache?: {
+    workspaces: Workspace[];
+    archivedThreads?: Thread[];
+    archivedPage?: ArchivedThreadsPage;
+  },
   options?: { simulateArchiveError?: boolean },
 ): Promise<string> {
   await i18n.changeLanguage(locale);
@@ -115,11 +151,17 @@ async function renderArchive(
   });
   if (cache) {
     queryClient.setQueryData(WORKSPACES_QUERY_KEY, cache.workspaces);
-    if (cache.archivedThreads !== undefined) {
-      queryClient.setQueryData(
-        ARCHIVED_THREADS_QUERY_KEY,
-        cache.archivedThreads,
-      );
+    const page =
+      cache.archivedPage ??
+      (cache.archivedThreads !== undefined
+        ? makeArchivedPage(cache.archivedThreads)
+        : undefined);
+    if (page !== undefined) {
+      const infiniteData: InfiniteData<ArchivedThreadsPage, number> = {
+        pages: [page],
+        pageParams: [0],
+      };
+      queryClient.setQueryData(ARCHIVED_THREADS_QUERY_KEY, infiniteData);
     }
   }
   if (options?.simulateArchiveError) {
@@ -409,5 +451,65 @@ describe("ArchiveManagementSection", () => {
       "";
     expect(toggleMarkup).not.toBe("");
     expect(toggleMarkup).not.toContain("aria-expanded:bg-hover");
+  });
+
+  test("renders group totalCount and Show more control when a single workspace spans multiple SQLite pages", async () => {
+    const html = await renderArchive(
+      "en-US",
+      createElement(ArchiveManagementSection),
+      {
+        workspaces: [WS_ONE],
+        archivedPage: {
+          items: [
+            makeArchivedThread({ id: "t-p1" }),
+            makeArchivedThread({ id: "t-p2" }),
+          ],
+          totalCount: 75,
+          hasMore: true,
+          workspaceCounts: [{ workspaceId: "ws-1", count: 75 }],
+        },
+      },
+    );
+
+    expect(html).toContain(">75<");
+    expect(html).toContain('data-testid="archive-show-more"');
+    expect(html).toContain("Show more (73 remaining)");
+    expect(html).not.toContain('data-testid="archive-load-more-page"');
+  });
+
+  test("renders workspace filter dropdown from workspaceCounts and card-level Show more when multi-workspace archive has unloaded pages", async () => {
+    const html = await renderArchive(
+      "en-US",
+      createElement(ArchiveManagementSection),
+      {
+        workspaces: [WS_ONE, WS_TWO],
+        archivedPage: {
+          items: [makeArchivedThread({ id: "t-p1", workspaceId: "ws-1" })],
+          totalCount: 80,
+          hasMore: true,
+          workspaceCounts: [
+            { workspaceId: "ws-1", count: 55 },
+            { workspaceId: "ws-2", count: 25 },
+          ],
+        },
+      },
+    );
+
+    expect(html).toContain('data-testid="archive-workspace-filter"');
+    expect(html).toContain('data-testid="archive-load-more-page"');
+    expect(html).toContain("Show more (79 remaining)");
+    // Both groups exist in unfilteredGroupKeys so WS_ONE stays collapsed by default.
+    expect(html).not.toContain('data-testid="archive-thread-row"');
+  });
+
+  test("shell stage no longer mounts useArchivedThreadsQuery so window focus triggers zero archive IPC when Archive Management is closed", async () => {
+    const shellStageSource = await Bun.file(
+      new URL(
+        "../../../ui/features/shell/useAppShellStage.ts",
+        import.meta.url,
+      ),
+    ).text();
+    expect(shellStageSource).not.toContain("useArchivedThreadsQuery");
+    expect(shellStageSource).toContain("useThreadStructuralProjection");
   });
 });
