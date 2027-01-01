@@ -17,6 +17,10 @@ import {
   listWorktreeStartRefs,
   mergeBackManagedWorktree,
 } from "@/agent/client";
+import {
+  buildWorktreeMergeConflictPrompt,
+  dispatchGitConflictPromptToActiveThread,
+} from "@/features/workspace/delivery/gitConflictAgentActions";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { appToast } from "@/state";
 import type { ManagedWorktreesDialogState } from "./managedWorktreesDialogStore";
@@ -362,6 +366,49 @@ export async function executeConfirmBulkCleanup(
   }
 }
 
+// Dispatches detected merge-back preflight conflicts to the active chat thread and closes the dialog on success.
+export async function executeResolveMergeBackConflictsWithAgent(
+  get: () => ManagedWorktreesDialogState,
+  set: StoreApi<ManagedWorktreesDialogState>["setState"],
+): Promise<boolean> {
+  const state = get();
+  const panel = state.mergeBackPanel;
+  if (
+    !panel ||
+    panel.conflictFiles.length === 0 ||
+    state.merging ||
+    state.dispatchingConflictToAgent
+  ) {
+    return false;
+  }
+  const prompt = buildWorktreeMergeConflictPrompt({
+    sourceBranch: panel.sourceBranch,
+    targetBranch: panel.targetBranch,
+    strategy: panel.strategy,
+    worktreePath: panel.worktreePath,
+    conflictFiles: panel.conflictFiles,
+  });
+  set({ dispatchingConflictToAgent: true });
+  try {
+    const ok = await dispatchGitConflictPromptToActiveThread({
+      prompt,
+      fallbackError: String(
+        i18n.t("worktreeManage.mergeBack.resolveWithAgentFailed"),
+      ),
+      targetWorkspaceId: state.workspaceId,
+    });
+    if (ok) {
+      appToast.success(
+        String(i18n.t("worktreeManage.mergeBack.resolveWithAgentSuccess")),
+      );
+      get().closeDialog();
+    }
+    return ok;
+  } finally {
+    set({ dispatchingConflictToAgent: false });
+  }
+}
+
 // Builds the Zustand action slice for inline local merge-back and safe bulk cleanup.
 export function createMergeAndBulkActions(
   get: () => ManagedWorktreesDialogState,
@@ -376,6 +423,7 @@ export function createMergeAndBulkActions(
   | "setMergeBackStrategy"
   | "setMergeBackRemoveAfterMerge"
   | "submitMergeBack"
+  | "resolveMergeBackConflictsWithAgent"
   | "requestBulkCleanup"
   | "cancelBulkCleanup"
   | "setBulkCleanupDeleteMergedBranches"
@@ -430,6 +478,8 @@ export function createMergeAndBulkActions(
     },
     submitMergeBack: () =>
       executeSubmitMergeBack(get, set, getSessionGen, callbacks),
+    resolveMergeBackConflictsWithAgent: () =>
+      executeResolveMergeBackConflictsWithAgent(get, set),
     requestBulkCleanup: () => {
       const state = get();
       if (state.removing || state.merging || state.bulkCleaning) return;

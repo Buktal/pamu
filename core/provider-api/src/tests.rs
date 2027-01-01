@@ -649,3 +649,63 @@ fn apply_history_import_budget_enforces_exact_and_over_limits() {
         crate::MAX_IMPORTED_TOOLS_PER_TURN
     );
 }
+
+/// Verifies `steer` capability defaults, baseline provider matrix, and default `generate_text` error.
+#[test]
+fn steer_capability_and_default_text_generation_contract() {
+    let default_caps = ProviderCapabilities::default();
+    assert!(!default_caps.steer);
+
+    assert!(crate::ProviderKind::Claude.baseline_capabilities().steer);
+    assert!(crate::ProviderKind::Codex.baseline_capabilities().steer);
+    assert!(crate::ProviderKind::OpenCode.baseline_capabilities().steer);
+    assert!(crate::ProviderKind::Pi.baseline_capabilities().steer);
+    assert!(
+        !crate::ProviderKind::Antigravity
+            .baseline_capabilities()
+            .steer
+    );
+    assert!(!crate::ProviderKind::Acp.baseline_capabilities().steer);
+
+    let adapter = MinimalAdapter;
+    let res = poll_ready(adapter.generate_text(
+        crate::TextGenerationRequest {
+            system_prompt: "sys".into(),
+            user_prompt: "usr".into(),
+            model_id: None,
+            reasoning_effort: None,
+            json_schema: None,
+            timeout: std::time::Duration::from_millis(crate::TEXT_GENERATION_TIMEOUT_MS),
+        },
+        ResolvedProviderLaunch::new("minimal"),
+    ));
+    assert!(matches!(res, Err(ProviderError::Protocol(_))));
+
+    let cmd = ProviderCommand::Steer {
+        turn_id: Uuid::nil(),
+        steer_id: Uuid::nil(),
+        input: crate::TurnInput {
+            prompt: "steer prompt".into(),
+            ..crate::TurnInput::default()
+        },
+    };
+    let serialized = serde_json::to_value(&cmd).expect("serialize Steer command");
+    assert_eq!(serialized["type"], "steer");
+
+    let accepted: ProviderEvent = serde_json::from_value(serde_json::json!({
+        "type": "steerAccepted",
+        "turnId": Uuid::nil(),
+        "steerId": Uuid::nil(),
+    }))
+    .expect("deserialize SteerAccepted");
+    assert!(matches!(accepted, ProviderEvent::SteerAccepted { .. }));
+
+    let rejected: ProviderEvent = serde_json::from_value(serde_json::json!({
+        "type": "steerRejected",
+        "turnId": Uuid::nil(),
+        "steerId": Uuid::nil(),
+        "reason": "turn already completed",
+    }))
+    .expect("deserialize SteerRejected");
+    assert!(matches!(rejected, ProviderEvent::SteerRejected { .. }));
+}

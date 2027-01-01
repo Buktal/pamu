@@ -216,7 +216,8 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
                         ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                     }
                 }
             });

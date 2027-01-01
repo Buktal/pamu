@@ -223,7 +223,8 @@ impl ProviderAdapter for MockForkAdapter {
                         }
                         ProviderCommand::Compact { .. }
                         | ProviderCommand::Respond { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }

@@ -7,6 +7,12 @@ import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  buildWorkingTreeConflictPrompt,
+  dispatchGitConflictPromptToActiveThread,
+  extractConflictedPathsFromStatus,
+  useConflictAgentAvailability,
+} from "@/features/workspace/delivery/gitConflictAgentActions";
+import {
   useWorkspaceGitStore,
   workspaceGitStore,
 } from "@/features/workspace/git";
@@ -382,11 +388,57 @@ function usePendingChangesFileOpen(
   ]);
 }
 
+// Coordinates active-thread availability and one-click Git conflict handoff to the active agent.
+function useConflictAgentHandoff(
+  status: ReturnType<typeof useChangesStoreState>["status"],
+  targetWorkspaceId: string | null,
+) {
+  const { t } = useTranslation();
+  const [dispatchingConflict, setDispatchingConflict] = useState(false);
+  const availability = useConflictAgentAvailability({
+    dispatching: dispatchingConflict,
+    targetWorkspaceId,
+  });
+
+  const handleResolveConflictsWithAgent = useCallback(async () => {
+    if (!status || dispatchingConflict) return;
+    const conflictedPaths = extractConflictedPathsFromStatus(status);
+    const prompt = buildWorkingTreeConflictPrompt({
+      operationInProgress: status.summary.operationInProgress,
+      currentBranch: status.summary.currentBranch,
+      conflictedFiles: conflictedPaths,
+    });
+    setDispatchingConflict(true);
+    try {
+      const ok = await dispatchGitConflictPromptToActiveThread({
+        prompt,
+        fallbackError: String(t("git.conflictSendToAgentFailed")),
+        targetWorkspaceId,
+      });
+      if (ok) {
+        appToast.success(String(t("git.conflictSendToAgentSuccess")));
+      }
+    } finally {
+      setDispatchingConflict(false);
+    }
+  }, [dispatchingConflict, status, t, targetWorkspaceId]);
+
+  return {
+    conflictAgentAvailability: availability,
+    dispatchingConflict,
+    handleResolveConflictsWithAgent,
+  };
+}
+
 // Composes all reactive state, layout measurements, and action handlers for `WorkspaceChangesPane`.
 export function useWorkspaceChangesPane(
   executionRoot: ExecutionRootContext | null,
 ) {
   const storeState = useChangesStoreState(executionRoot);
+  const conflictHandoff = useConflictAgentHandoff(
+    storeState.status,
+    executionRoot?.workspaceId ?? null,
+  );
   const { containerRef, isWideLayout } = useWideSplitPane();
   const [historyMode, setHistoryMode] = useState(false);
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
@@ -432,6 +484,7 @@ export function useWorkspaceChangesPane(
 
   return {
     ...storeState,
+    ...conflictHandoff,
     paneSource,
     historyMode,
     history,

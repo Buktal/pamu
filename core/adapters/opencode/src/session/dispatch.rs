@@ -20,6 +20,61 @@ use crate::{
 };
 
 impl Session {
+    /// Injects mid-turn guidance via OpenCode 2.x `POST /api/session/{id}/prompt` with `delivery: "steer"`.
+    pub(super) async fn steer(
+        &mut self,
+        turn_id: Uuid,
+        steer_id: Uuid,
+        input: TurnInput,
+    ) -> Result<(), String> {
+        let can_steer = self.turn.as_ref().is_some_and(|turn| {
+            turn.driver.id() == turn_id
+                && !turn.driver.is_stopping()
+                && !turn.driver.is_manual_compaction()
+        });
+        if !can_steer {
+            self.emit(ProviderEvent::SteerRejected {
+                turn_id,
+                steer_id,
+                reason: "Active OpenCode turn is not steerable".into(),
+            })
+            .await?;
+            return Ok(());
+        }
+        let inbox_id = steer_id.to_string();
+        let mut payload = build_prompt_payload(&input).await;
+        payload["id"] = Value::String(inbox_id.clone());
+        payload["delivery"] = Value::String("steer".into());
+        match self
+            .api
+            .call_raw(
+                Method::POST,
+                &["api", "session", &self.id, "prompt"],
+                &[],
+                Some(payload),
+                Duration::from_secs(15),
+            )
+            .await
+        {
+            Ok(_) => {
+                if let Some(turn) = self.turn.as_mut().filter(|t| t.driver.id() == turn_id) {
+                    turn.pending_steers.insert(inbox_id, steer_id);
+                }
+                self.emit(ProviderEvent::SteerAccepted { turn_id, steer_id })
+                    .await?;
+            }
+            Err(err) => {
+                self.emit(ProviderEvent::SteerRejected {
+                    turn_id,
+                    steer_id,
+                    reason: err.into_message(),
+                })
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Dispatches a turn either as a native OpenCode 2.x slash command (`/compact` or `/cmd`) or as a prompt.
     pub(super) async fn dispatch_turn_input(
         &mut self,
@@ -147,6 +202,29 @@ impl Session {
             }
             "permission.replied" | "form.replied" | "form.cancelled" => {
                 self.close_interaction_by_native_id(data).await?;
+            }
+            "session.inbox.delivered" => {
+                if let Some(inbox_id) = data["inboxID"].as_str()
+                    && let Some(turn) = self.turn.as_mut()
+                {
+                    turn.pending_steers.remove(inbox_id);
+                }
+            }
+            "session.inbox.cancelled" => {
+                if let Some(inbox_id) = data["inboxID"].as_str()
+                    && let Some((turn_id, steer_id)) = self.turn.as_mut().and_then(|t| {
+                        t.pending_steers
+                            .remove(inbox_id)
+                            .map(|sid| (t.driver.id(), sid))
+                    })
+                {
+                    self.emit(ProviderEvent::SteerRejected {
+                        turn_id,
+                        steer_id,
+                        reason: "OpenCode cancelled queued steer before delivery".into(),
+                    })
+                    .await?;
+                }
             }
             _ => {}
         }

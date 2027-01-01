@@ -296,6 +296,18 @@ export const interruptTurn = bindCommand("interruptTurn", (params) =>
   ),
 );
 
+export const steerTurn = bindCommand("steerTurn", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentSteerTurn(params.threadId, params.input),
+  ),
+);
+
+export const regenerateTurn = bindCommand("regenerateTurn", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentRegenerateTurn(params.threadId, params.input),
+  ),
+);
+
 export const cancelSubagent = bindCommand("cancelSubagent", (params) =>
   unwrapVoidCommand(() =>
     ipcCommands.agentCancelSubagent(params.threadId, params.nativeSubagentId),

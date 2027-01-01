@@ -7909,3 +7909,604 @@ mod session_continuity_and_reconfig_tests {
         assert!(cache.lookup_slash_commands("claude", None, None).is_empty());
     }
 }
+
+mod steer_and_regenerate {
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderSession,
+        ProviderStatus, ResolvedProviderLaunch, SessionContext, SkillReference, TurnInput,
+        TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
+    };
+    use tokio::sync::{Notify, mpsc};
+    use uuid::Uuid;
+
+    use crate::{
+        AgentRuntime, RuntimeBuilder, RuntimeError,
+        error::RuntimeCoreError,
+        model::{
+            MAX_STEERS_PER_TURN, RegenerateTurnInput, SteerStatus, SteerTurnInput, ThreadChange,
+            TurnItem,
+        },
+    };
+
+    use super::{new_thread, next_change};
+
+    /// Configurable fake adapter controlling steer acceptance/rejection and turn completion gates.
+    struct SteerTestAdapter {
+        id: &'static str,
+        steer_supported: bool,
+        hold_turn: Arc<Notify>,
+        steer_mode: Arc<Mutex<&'static str>>,
+        recorded_starts: Arc<Mutex<Vec<TurnInput>>>,
+    }
+
+    impl ProviderAdapter for SteerTestAdapter {
+        fn description(&self) -> ProviderDescription {
+            let mut capabilities = ProviderCapabilities::default();
+            capabilities.steer = self.steer_supported;
+            capabilities.interrupt = true;
+            ProviderDescription {
+                id: self.id,
+                name: self.id,
+                capabilities,
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async { ProviderStatus::unavailable("test") })
+        }
+
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            let hold = Arc::clone(&self.hold_turn);
+            let steer_mode = Arc::clone(&self.steer_mode);
+            let recorded_starts = Arc::clone(&self.recorded_starts);
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(32);
+                let (evt_tx, evt_rx) = mpsc::channel::<ProviderEvent>(64);
+                tokio::spawn(async move {
+                    let mut active_turn: Option<Uuid> = None;
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            ProviderCommand::Start { turn_id, input } => {
+                                recorded_starts.lock().unwrap().push(input);
+                                active_turn = Some(turn_id);
+                                let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TextDelta {
+                                        turn_id,
+                                        text: "working".into(),
+                                    })
+                                    .await;
+                                let hold_ref = Arc::clone(&hold);
+                                let finish_tx = evt_tx.clone();
+                                tokio::spawn(async move {
+                                    hold_ref.notified().await;
+                                    let _ = finish_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Completed,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                });
+                            }
+                            ProviderCommand::Steer {
+                                turn_id, steer_id, ..
+                            } => {
+                                let mode = *steer_mode.lock().unwrap();
+                                match mode {
+                                    "accept" => {
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::SteerAccepted {
+                                                turn_id,
+                                                steer_id,
+                                            })
+                                            .await;
+                                    }
+                                    "reject" => {
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::SteerRejected {
+                                                turn_id,
+                                                steer_id,
+                                                reason: "provider busy".into(),
+                                            })
+                                            .await;
+                                    }
+                                    _ => {
+                                        // Leave pending so turn-finish settles it.
+                                        let _ = active_turn;
+                                    }
+                                }
+                            }
+                            ProviderCommand::Interrupt { turn_id } => {
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Interrupted,
+                                        error: Some("stopped".into()),
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: evt_rx,
+                })
+            })
+        }
+    }
+
+    fn build_runtime(
+        dir: &std::path::Path,
+        adapter: Arc<dyn ProviderAdapter>,
+    ) -> Result<AgentRuntime, RuntimeError> {
+        Ok(RuntimeBuilder::new(dir.join("test.sqlite3"), vec![adapter])
+            .build_services()?
+            .runtime)
+    }
+
+    /// Verifies `steer_turn` handles accepted, rejected, pending-settled-on-finish,
+    /// `MAX_STEERS_PER_TURN` overflow, slash/skill rejection, and unsupported provider gating.
+    #[tokio::test]
+    async fn steer_turn_lifecycle_bounds_and_capability_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hold = Arc::new(Notify::new());
+        let mode = Arc::new(Mutex::new("accept"));
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let runtime = build_runtime(
+            dir.path(),
+            Arc::new(SteerTestAdapter {
+                id: "steer-ok",
+                steer_supported: true,
+                hold_turn: Arc::clone(&hold),
+                steer_mode: Arc::clone(&mode),
+                recorded_starts: Arc::clone(&starts),
+            }),
+        )
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &ws, "steer-ok").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread_id,
+                turn_id,
+                TurnInput {
+                    prompt: "Initial task".into(),
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Running,
+                    ..
+                }
+            )
+        })
+        .await;
+
+        // Slash command and skills must be rejected for mid-turn steer.
+        let slash_err = runtime
+            .steer_turn(
+                thread_id,
+                SteerTurnInput {
+                    prompt: "/compact".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            slash_err,
+            RuntimeError::Core(RuntimeCoreError::InvalidSteerPayload)
+        ));
+
+        // Accepted steer transitions to Accepted.
+        let accepted = runtime
+            .steer_turn(
+                thread_id,
+                SteerTurnInput {
+                    prompt: "Steer 1".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnItemUpserted {
+                    item: TurnItem::UserSteer { id, status: SteerStatus::Accepted, .. },
+                    ..
+                } if id == &format!("steer-{}", accepted.steer_id)
+            )
+        })
+        .await;
+
+        // Rejected steer transitions to Rejected with reason.
+        *mode.lock().unwrap() = "reject";
+        let rejected = runtime
+            .steer_turn(
+                thread_id,
+                SteerTurnInput {
+                    prompt: "Steer 2".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnItemUpserted {
+                    item: TurnItem::UserSteer {
+                        id,
+                        status: SteerStatus::Rejected,
+                        reason: Some(r),
+                        ..
+                    },
+                    ..
+                } if id == &format!("steer-{}", rejected.steer_id) && r == "provider busy"
+            )
+        })
+        .await;
+
+        // Pending steers up to MAX_STEERS_PER_TURN succeed; the 17th fails with SteerLimitReached.
+        *mode.lock().unwrap() = "pending";
+        for idx in 2..MAX_STEERS_PER_TURN {
+            runtime
+                .steer_turn(
+                    thread_id,
+                    SteerTurnInput {
+                        prompt: format!("Pending {idx}"),
+                        attachments: vec![],
+                        references: vec![],
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let overflow = runtime
+            .steer_turn(
+                thread_id,
+                SteerTurnInput {
+                    prompt: "Overflow steer".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            overflow,
+            RuntimeError::Core(RuntimeCoreError::SteerLimitReached)
+        ));
+
+        // Finishing the turn settles all remaining Pending steers to Rejected.
+        hold.notify_one();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        let turn = snap.turns.iter().find(|t| t.id == turn_id).unwrap();
+        let steers: Vec<&TurnItem> = turn
+            .items
+            .iter()
+            .filter(|i| matches!(i, TurnItem::UserSteer { .. }))
+            .collect();
+        assert_eq!(steers.len(), MAX_STEERS_PER_TURN);
+        assert!(steers.iter().all(|i| !matches!(
+            i,
+            TurnItem::UserSteer {
+                status: SteerStatus::Pending,
+                ..
+            }
+        )));
+
+        // Unsupported provider rejects steer_turn.
+        let dir2 = tempfile::tempdir().unwrap();
+        let ws2 = dir2.path().join("ws2");
+        std::fs::create_dir_all(&ws2).unwrap();
+        let hold2 = Arc::new(Notify::new());
+        let rt_no_steer = build_runtime(
+            dir2.path(),
+            Arc::new(SteerTestAdapter {
+                id: "no-steer",
+                steer_supported: false,
+                hold_turn: Arc::clone(&hold2),
+                steer_mode: Arc::new(Mutex::new("accept")),
+                recorded_starts: Arc::new(Mutex::new(Vec::new())),
+            }),
+        )
+        .unwrap();
+        let tid2 = new_thread(&rt_no_steer, &ws2, "no-steer").await;
+        let mut sub2 = rt_no_steer.subscribe(tid2).await.unwrap();
+        rt_no_steer
+            .send_turn(
+                tid2,
+                Uuid::new_v4(),
+                TurnInput {
+                    prompt: "Start".into(),
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        let _ = next_change(&mut sub2, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Running,
+                    ..
+                }
+            )
+        })
+        .await;
+        let unsupported = rt_no_steer
+            .steer_turn(
+                tid2,
+                SteerTurnInput {
+                    prompt: "Try steer".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            unsupported,
+            RuntimeError::Core(RuntimeCoreError::SteerNotSupported)
+        ));
+        hold2.notify_one();
+
+        // Verify persisted UserSteer items survive SQLite reopen cleanly (no CHECK constraint error).
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+        drop(sub);
+        drop(runtime);
+        let reopened = build_runtime(
+            dir.path(),
+            Arc::new(SteerTestAdapter {
+                id: "steer-ok",
+                steer_supported: true,
+                hold_turn: Arc::new(Notify::new()),
+                steer_mode: Arc::new(Mutex::new("accept")),
+                recorded_starts: Arc::new(Mutex::new(Vec::new())),
+            }),
+        )
+        .unwrap();
+        let reopened_snap = reopened.snapshot(thread_id).await.unwrap();
+        let reopened_turn = reopened_snap
+            .turns
+            .iter()
+            .find(|t| t.id == turn_id)
+            .unwrap();
+        let persisted_steers: Vec<&TurnItem> = reopened_turn
+            .items
+            .iter()
+            .filter(|i| matches!(i, TurnItem::UserSteer { .. }))
+            .collect();
+        assert_eq!(persisted_steers.len(), MAX_STEERS_PER_TURN);
+    }
+
+    /// Verifies `regenerate_turn` clones latest settled turn's prompt, references, and skills
+    /// under override execution settings and rejects non-latest or active-turn invocations.
+    #[tokio::test]
+    async fn regenerate_turn_clones_latest_standard_turn_and_rejects_invalid_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hold = Arc::new(Notify::new());
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let runtime = build_runtime(
+            dir.path(),
+            Arc::new(SteerTestAdapter {
+                id: "regen-ok",
+                steer_supported: true,
+                hold_turn: Arc::clone(&hold),
+                steer_mode: Arc::new(Mutex::new("accept")),
+                recorded_starts: Arc::clone(&starts),
+            }),
+        )
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &ws, "regen-ok").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let first_turn = Uuid::new_v4();
+        let ref_item = WorkspaceReference {
+            relative_path: "src/main.rs".into(),
+            label: "main.rs".into(),
+            kind: WorkspaceReferenceKind::File,
+        };
+        let skill_item = SkillReference {
+            name: "review".into(),
+            path: None,
+            resolved_path: None,
+            user_invocation_only: false,
+        };
+        runtime
+            .send_turn(
+                thread_id,
+                first_turn,
+                TurnInput {
+                    prompt: "Analyze main.rs".into(),
+                    references: vec![ref_item.clone()],
+                    skills: vec![skill_item.clone()],
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Running,
+                    ..
+                }
+            )
+        })
+        .await;
+
+        // While turn is active, regenerate must be rejected.
+        let while_active = runtime
+            .regenerate_turn(
+                thread_id,
+                RegenerateTurnInput {
+                    source_turn_id: first_turn,
+                    permission_mode: None,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            while_active,
+            RuntimeError::Core(RuntimeCoreError::TurnNotFound | RuntimeCoreError::TurnInProgress)
+        ));
+
+        hold.notify_one();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+
+        // Non-matching turn ID must be rejected.
+        let wrong_id = runtime
+            .regenerate_turn(
+                thread_id,
+                RegenerateTurnInput {
+                    source_turn_id: Uuid::new_v4(),
+                    permission_mode: None,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            wrong_id,
+            RuntimeError::Core(RuntimeCoreError::TurnNotFound)
+        ));
+
+        // Regenerate latest settled turn with overridden model/permission/reasoning.
+        let regen = runtime
+            .regenerate_turn(
+                thread_id,
+                RegenerateTurnInput {
+                    source_turn_id: first_turn,
+                    permission_mode: Some(PermissionMode::AutoEdit),
+                    model_id: Some("o3".into()),
+                    reasoning_effort: Some("high".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_ne!(regen.id, first_turn);
+        assert_eq!(regen.prompt, "Analyze main.rs");
+
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id,
+                    status: TurnStatus::Running,
+                    ..
+                } if *turn_id == regen.id
+            )
+        })
+        .await;
+        hold.notify_one();
+
+        {
+            let recorded = starts.lock().unwrap();
+            assert_eq!(recorded.len(), 2);
+            assert_eq!(recorded[1].prompt, "Analyze main.rs");
+            assert_eq!(recorded[1].references, vec![ref_item]);
+            assert_eq!(recorded[1].skills, vec![skill_item]);
+            assert_eq!(recorded[1].permission_mode, PermissionMode::AutoEdit);
+            assert_eq!(recorded[1].model_id.as_deref(), Some("o3"));
+            assert_eq!(recorded[1].reasoning_effort.as_deref(), Some("high"));
+        }
+
+        // Wait for regen turn to settle, then regenerate again resetting model/effort back to None.
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id,
+                    status: TurnStatus::Completed,
+                    ..
+                } if *turn_id == regen.id
+            )
+        })
+        .await;
+        let regen_default = runtime
+            .regenerate_turn(
+                thread_id,
+                RegenerateTurnInput {
+                    source_turn_id: regen.id,
+                    permission_mode: None,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id,
+                    status: TurnStatus::Running,
+                    ..
+                } if *turn_id == regen_default.id
+            )
+        })
+        .await;
+        hold.notify_one();
+        let recorded_after = starts.lock().unwrap();
+        assert_eq!(recorded_after.len(), 3);
+        assert_eq!(recorded_after[2].model_id, None);
+        assert_eq!(recorded_after[2].reasoning_effort, None);
+    }
+}

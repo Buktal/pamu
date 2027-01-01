@@ -54,6 +54,9 @@ export interface GitWorkflowDataState {
   commitIncludeUnstaged: boolean;
   commitConfirmDefaultBranch: boolean;
   commitMessageDraft: string;
+  commitGeneratingMessage: boolean;
+  commitGenerationRequestId: string | null;
+  commitGenerationError: string | null;
   commitErrorKey: TranslationKey | null;
   commitError: string | null;
   commitPushPartial: CommitPushPartialState | null;
@@ -105,6 +108,8 @@ export interface GitWorkflowStoreState extends GitWorkflowDataState {
   setCommitAmend: (amend: boolean) => void;
   setCommitIncludeUnstaged: (includeUnstaged: boolean) => void;
   setCommitConfirmDefaultBranch: (confirmed: boolean) => void;
+  generateCommitMessage: () => Promise<boolean>;
+  cancelCommitMessageGeneration: () => Promise<void>;
   submitCommit: () => Promise<boolean>;
   submitCommitAndPush: () => Promise<boolean>;
   retryCommitPush: () => Promise<boolean>;
@@ -177,6 +182,9 @@ export const INITIAL_GIT_WORKFLOW_STATE: GitWorkflowDataState = {
   commitIncludeUnstaged: false,
   commitConfirmDefaultBranch: false,
   commitMessageDraft: "",
+  commitGeneratingMessage: false,
+  commitGenerationRequestId: null,
+  commitGenerationError: null,
   commitErrorKey: null,
   commitError: null,
   commitPushPartial: null,

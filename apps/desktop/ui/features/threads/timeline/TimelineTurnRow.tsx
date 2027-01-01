@@ -9,8 +9,8 @@ import { memo, useMemo } from "react";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { TurnFailureRecoveryActions } from "@/features/threads/failure";
 import type { ThreadForkContext } from "@/features/threads/fork";
+import type { SubagentRowControls } from "@/features/threads/subagents/SubagentSummaryRow";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
-import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
 import {
   AssistantMessageRow,
   UserMessageRow,
@@ -30,6 +30,8 @@ export interface TimelineTurnRowProps {
   activeMatchIndex: number;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  regenerateDisabled?: boolean;
+  onRegenerateTurn?: (turnId: string) => void;
   failureRecovery?: TurnFailureRecoveryActions;
   showMarkdownFallbackRing: boolean;
   checkpointRestoreContext?: CheckpointRestoreContext;
@@ -53,6 +55,8 @@ export const TimelineTurnRow = memo(function TimelineTurnRow({
   activeMatchIndex,
   retryDisabled,
   onRetryTurn,
+  regenerateDisabled,
+  onRegenerateTurn,
   failureRecovery,
   showMarkdownFallbackRing,
   checkpointRestoreContext,
@@ -110,6 +114,9 @@ export const TimelineTurnRow = memo(function TimelineTurnRow({
         canRetry={row.canRetry}
         retryDisabled={retryDisabled}
         onRetryTurn={onRetryTurn}
+        isLatestStandardTurn={row.isLatestStandardTurn}
+        regenerateDisabled={regenerateDisabled}
+        onRegenerateTurn={onRegenerateTurn}
         failureRecovery={failureRecovery}
         matches={assistantMatches}
         activeMatchIndex={activeMatchIndex}

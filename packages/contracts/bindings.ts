@@ -353,6 +353,15 @@ export const commands = {
 	/** Cancels an in-flight controlled Git fetch or pull and reclaims its subprocess tree. */
 	agentGitCancelRemoteSync: (operationId: string, options?: InvokeOptions) =>
 		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_remote_sync", { operationId }, options)),
+	/** Generates a Git commit message using stateless read-only AI text generation. */
+	agentGitGenerateCommitMessage: (request: GenerateCommitMessageRequest, options?: InvokeOptions) =>
+		typedError<GeneratedCommitMessage, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_generate_commit_message", { request }, options)),
+	/** Generates a pull request title and Markdown body using stateless read-only AI text generation. */
+	agentPrGenerateDraft: (request: GeneratePullRequestDraftRequest, options?: InvokeOptions) =>
+		typedError<GeneratedPullRequestDraft, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_generate_draft", { request }, options)),
+	/** Cancels an active stateless AI text generation request by `request_id`. */
+	agentCancelTextGeneration: (requestId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_cancel_text_generation", { requestId }, options)),
 	/** Returns the current branch's pull-request status, review decision, and deduplicated CI checks. */
 	agentPrGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
 		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_branch_status", { request }, options)),
@@ -590,6 +599,12 @@ export const commands = {
 	/** Interrupts an in-progress turn on `thread_id`. */
 	agentInterrupt: (threadId: string, turnId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_interrupt", { threadId, turnId }, options)),
+	/** Injects mid-turn user guidance into a running steer-capable turn on `thread_id`. */
+	agentSteerTurn: (threadId: string, input: SteerTurnInput, options?: InvokeOptions) =>
+		typedError<SteerTurnResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_steer_turn", { threadId, input }, options)),
+	/** Regenerates the latest settled standard turn on `thread_id` with current execution settings. */
+	agentRegenerateTurn: (threadId: string, input: RegenerateTurnInput, options?: InvokeOptions) =>
+		typedError<Turn, CommandFailureEnvelope>(__TAURI_INVOKE("agent_regenerate_turn", { threadId, input }, options)),
 	/** Cancels one active native subagent on `thread_id` without interrupting the parent turn. */
 	agentCancelSubagent: (threadId: string, nativeSubagentId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_cancel_subagent", { threadId, nativeSubagentId }, options)),
@@ -1166,7 +1181,7 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
@@ -1685,6 +1700,42 @@ export type ForkThreadResult = {
 
 /**  Execution root destination selected when forking an existing thread. */
 export type ForkThreadTarget = "current_root" | "new_worktree";
+
+/**  Request to generate a Git commit message for the active working tree or amend scope. */
+export type GenerateCommitMessageRequest = {
+	requestId: string,
+	workspaceId: string,
+	worktreePath?: string | null,
+	includeUnstaged?: boolean,
+	amend?: boolean,
+	instanceId?: string | null,
+	modelId?: string | null,
+	reasoningEffort?: string | null,
+};
+
+/**  Request to generate a pull request title and body from the branch's commits and diff against `base_branch`. */
+export type GeneratePullRequestDraftRequest = {
+	requestId: string,
+	workspaceId: string,
+	worktreePath?: string | null,
+	baseBranch: string,
+	targetRemote?: string | null,
+	instanceId?: string | null,
+	modelId?: string | null,
+	reasoningEffort?: string | null,
+	locale?: string | null,
+};
+
+/**  Generated Git commit message returned to the local commit dialog. */
+export type GeneratedCommitMessage = {
+	message: string,
+};
+
+/**  Generated pull request title and Markdown body returned to the Create PR dialog. */
+export type GeneratedPullRequestDraft = {
+	title: string,
+	body: string,
+};
 
 /**  Request payload for `agent_get_workspace_extensions`. */
 export type GetWorkspaceExtensionsRequest = {
@@ -2611,6 +2662,7 @@ export type ProviderCapabilities = {
 	textStreaming: boolean,
 	toolProgress: boolean,
 	interrupt: boolean,
+	steer: boolean,
 	approval: boolean,
 	question: boolean,
 	resume: boolean,
@@ -2649,7 +2701,7 @@ export type ProviderCatalogSnapshot = {
 	error: string | null,
 };
 
-export type ProviderCommand = { type: "start"; turnId: string; input: TurnInput } | { type: "interrupt"; turnId: string } | { type: "respond"; requestId: string; reply: InteractionReply } | { type: "compact"; turnId: string; customInstructions: string | null } | { type: "cancelSubagent"; nativeSubagentId: string } | { type: "shutdown" };
+export type ProviderCommand = { type: "start"; turnId: string; input: TurnInput } | { type: "interrupt"; turnId: string } | { type: "steer"; turnId: string; steerId: string; input: TurnInput } | { type: "respond"; requestId: string; reply: InteractionReply } | { type: "compact"; turnId: string; customInstructions: string | null } | { type: "cancelSubagent"; nativeSubagentId: string } | { type: "shutdown" };
 
 /**  Discriminated union holding the strongly typed configuration block for one provider kind. */
 export type ProviderConfig = {
@@ -2720,7 +2772,7 @@ export type ProviderEnvVarPatch = {
 	secret?: SecretFieldPatch | null,
 };
 
-export type ProviderEvent = { type: "sessionBound"; turnId: string; nativeSessionId: string } | { type: "turnStarted"; turnId: string } | { type: "textDelta"; turnId: string; text: string } | { type: "reasoningDelta"; turnId: string; itemId: string; text: string } | { type: "reasoningCompleted"; turnId: string; itemId: string } | { type: "toolCallStarted"; turnId: string; callId: string; kind: ToolKind; toolName: string; title: string; command: string | null; input: string | null } | { type: "toolCallUpdated"; turnId: string; callId: string; kind: ToolKind | null; title: string | null; command: string | null; input: string | null; status: ToolCallStatus | null } | { type: "toolCallOutputDelta"; turnId: string; callId: string; chunk: string } | { type: "toolCallCompleted"; turnId: string; callId: string; status: ToolCallStatus; output: string | null; result: string | null; exitCode: number | null; error: string | null } | { type: "planUpdated"; turnId: string; explanation: string | null; steps: PlanStep[] } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "turnFinished"; turnId: string; status: TurnStatus; error: string | null; failure: ProviderFailure | null } | { type: "catalogUpdated"; models: ModelInfo[] | null; slashCommands: SlashCommandInfo[] | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "notice"; turnId: string | null; notice: ProviderNotice } | { type: "compactionStarted"; turnId: string; trigger: CompactionTrigger } | { type: "compactionCompleted"; turnId: string; summary: string | null; usage: ContextUsage | null } | { type: "compactionFailed"; turnId: string; message: string } | { type: "contextUsageUpdated"; turnId: string | null; usage: ContextUsage } | { type: "turnUsageRecorded"; turnId: string; usage: TurnUsageReport } | { type: "quotaWindowsUpdated"; windows: QuotaWindowSlot[] } | { type: "subagentLifecycle"; turnId: string; update: SubagentLifecycleUpdate } | { type: "subagentItemDelta"; turnId: string; delta: SubagentItemDelta } | { type: "disconnected"; reason: string };
+export type ProviderEvent = { type: "sessionBound"; turnId: string; nativeSessionId: string } | { type: "turnStarted"; turnId: string } | { type: "textDelta"; turnId: string; text: string } | { type: "reasoningDelta"; turnId: string; itemId: string; text: string } | { type: "reasoningCompleted"; turnId: string; itemId: string } | { type: "toolCallStarted"; turnId: string; callId: string; kind: ToolKind; toolName: string; title: string; command: string | null; input: string | null } | { type: "toolCallUpdated"; turnId: string; callId: string; kind: ToolKind | null; title: string | null; command: string | null; input: string | null; status: ToolCallStatus | null } | { type: "toolCallOutputDelta"; turnId: string; callId: string; chunk: string } | { type: "toolCallCompleted"; turnId: string; callId: string; status: ToolCallStatus; output: string | null; result: string | null; exitCode: number | null; error: string | null } | { type: "planUpdated"; turnId: string; explanation: string | null; steps: PlanStep[] } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "turnFinished"; turnId: string; status: TurnStatus; error: string | null; failure: ProviderFailure | null } | { type: "catalogUpdated"; models: ModelInfo[] | null; slashCommands: SlashCommandInfo[] | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "notice"; turnId: string | null; notice: ProviderNotice } | { type: "compactionStarted"; turnId: string; trigger: CompactionTrigger } | { type: "compactionCompleted"; turnId: string; summary: string | null; usage: ContextUsage | null } | { type: "compactionFailed"; turnId: string; message: string } | { type: "contextUsageUpdated"; turnId: string | null; usage: ContextUsage } | { type: "turnUsageRecorded"; turnId: string; usage: TurnUsageReport } | { type: "quotaWindowsUpdated"; windows: QuotaWindowSlot[] } | { type: "subagentLifecycle"; turnId: string; update: SubagentLifecycleUpdate } | { type: "subagentItemDelta"; turnId: string; delta: SubagentItemDelta } | { type: "steerAccepted"; turnId: string; steerId: string } | { type: "steerRejected"; turnId: string; steerId: string; reason: string } | { type: "disconnected"; reason: string };
 
 /**  Provider-reported structured failure payload prior to runtime redaction and error numbering. */
 export type ProviderFailure = {
@@ -3057,6 +3109,14 @@ export type ReconciledTurn = {
 	hasNativeSession: boolean,
 };
 
+/**  Request to regenerate the latest settled standard turn in a thread using current execution settings. */
+export type RegenerateTurnInput = {
+	sourceTurnId: string,
+	permissionMode?: PermissionMode | null,
+	modelId?: string | null,
+	reasoningEffort?: string | null,
+};
+
 /**  Request payload for removing one managed worktree through the synchronous removal gate. */
 export type RemoveManagedWorktreeRequest = {
 	workspaceId: string,
@@ -3385,6 +3445,22 @@ export type StartupRecoveryState = {
 	reconciledTurns: ReconciledTurn[],
 	uncleanExit: UncleanExitInfo | null,
 	settingsRecovery: SettingsRecoveryNotice | null,
+};
+
+/**  Lifecycle state of one mid-turn user guidance injection recorded inside `TurnItem::UserSteer`. */
+export type SteerStatus = "pending" | "accepted" | "rejected";
+
+/**  Payload submitted to inject mid-turn user guidance into a running turn without interrupting it. */
+export type SteerTurnInput = {
+	prompt: string,
+	attachments?: TurnAttachmentMeta[],
+	references?: WorkspaceReference[],
+};
+
+/**  Acknowledgement returned once a mid-turn steer item is recorded and dispatched to the provider. */
+export type SteerTurnResult = {
+	steerId: string,
+	turnId: string,
 };
 
 /**  Reason a live IPC thread event subscription terminated on the host. */
@@ -3853,7 +3929,7 @@ export type TurnInput = {
  *  For completed tool and reasoning items inside `ThreadSnapshot`, large text fields are capped
  *  to compact previews (`<= 4 KiB`) and `has_more_detail` signals on-demand IPC loading.
  */
-export type TurnItem = { kind: "assistant_text"; id: string; text: string; createdAt: number } | { kind: "reasoning"; id: string; text: string; truncated: boolean; hasMoreDetail: boolean; createdAt: number; completedAt: number | null } | { kind: "tool_call"; id: string; callId: string; toolKind: ToolKind; toolName: string; title: string; status: ToolCallStatus; command: string | null; input: string | null; inputTruncated: boolean; output: string | null; outputSpans: AnsiSpan[]; outputTruncated: boolean; result: string | null; resultTruncated: boolean; exitCode: number | null; error: string | null; hasMoreDetail: boolean; startedAt: number; completedAt: number | null } | { kind: "plan_update"; id: string; explanation: string | null; steps: PlanStep[]; createdAt: number } | { kind: "failure"; id: string; detail: FailureDetail; createdAt: number } | { kind: "compaction"; id: string; trigger: CompactionTrigger; status: CompactionStatus; summary: string | null; tokensBefore: number | null; tokensAfter: number | null; customInstructions: string | null; error: string | null; createdAt: number; completedAt: number | null } | { kind: "handoff"; id: string; handoffId: string; fromInstanceId: string; fromProviderId: string; toInstanceId: string; toProviderId: string; strategy: ContextHandoffStrategy; carriedTurnCount: number; omittedTurnCount: number; createdAt: number } | { kind: "fork_notice"; id: string; sourceThreadId: string; sourceThreadTitle: string | null; sourceTurnId: string | null; sourceTurnOrdinal: number | null; createdAt: number } | { kind: "subagent_summary"; id: string; subagentId: string; nativeSubagentId: string; name: string; role: string | null; taskTitle: string | null; promptPreview: string | null; status: SubagentStatus; canCancel: boolean; hasDetailedStream: boolean; summary: string | null; error: string | null; traceItems: SubagentTraceEntry[]; traceOmittedCount: number; startedAt: number; endedAt: number | null } | { kind: "permission_rule_audit"; id: string; effect: CommandRuleEffect; pattern: string; command: string; createdAt: number };
+export type TurnItem = { kind: "assistant_text"; id: string; text: string; createdAt: number } | { kind: "reasoning"; id: string; text: string; truncated: boolean; hasMoreDetail: boolean; createdAt: number; completedAt: number | null } | { kind: "tool_call"; id: string; callId: string; toolKind: ToolKind; toolName: string; title: string; status: ToolCallStatus; command: string | null; input: string | null; inputTruncated: boolean; output: string | null; outputSpans: AnsiSpan[]; outputTruncated: boolean; result: string | null; resultTruncated: boolean; exitCode: number | null; error: string | null; hasMoreDetail: boolean; startedAt: number; completedAt: number | null } | { kind: "plan_update"; id: string; explanation: string | null; steps: PlanStep[]; createdAt: number } | { kind: "failure"; id: string; detail: FailureDetail; createdAt: number } | { kind: "compaction"; id: string; trigger: CompactionTrigger; status: CompactionStatus; summary: string | null; tokensBefore: number | null; tokensAfter: number | null; customInstructions: string | null; error: string | null; createdAt: number; completedAt: number | null } | { kind: "handoff"; id: string; handoffId: string; fromInstanceId: string; fromProviderId: string; toInstanceId: string; toProviderId: string; strategy: ContextHandoffStrategy; carriedTurnCount: number; omittedTurnCount: number; createdAt: number } | { kind: "fork_notice"; id: string; sourceThreadId: string; sourceThreadTitle: string | null; sourceTurnId: string | null; sourceTurnOrdinal: number | null; createdAt: number } | { kind: "subagent_summary"; id: string; subagentId: string; nativeSubagentId: string; name: string; role: string | null; taskTitle: string | null; promptPreview: string | null; status: SubagentStatus; canCancel: boolean; hasDetailedStream: boolean; summary: string | null; error: string | null; traceItems: SubagentTraceEntry[]; traceOmittedCount: number; startedAt: number; endedAt: number | null } | { kind: "permission_rule_audit"; id: string; effect: CommandRuleEffect; pattern: string; command: string; createdAt: number } | { kind: "user_steer"; id: string; prompt: string; attachments: TurnAttachmentMeta[]; references: WorkspaceReference[]; status: SteerStatus; reason?: string | null; createdAt: number; settledAt?: number | null };
 
 /**  Identifies which streaming text field on a turn item is targeted by `ThreadChange::TurnItemDelta`. */
 export type TurnItemDeltaField = "reasoning_text" | "tool_output";

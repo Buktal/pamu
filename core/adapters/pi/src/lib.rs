@@ -11,6 +11,7 @@ pub(crate) mod launch;
 mod launch_args;
 pub(crate) mod session;
 pub(crate) mod sessions;
+mod text_gen;
 mod turn;
 
 #[cfg(test)]
@@ -22,7 +23,8 @@ use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderDescription, ProviderError, ProviderFuture, ProviderKind, ProviderSession,
-    ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext, TextGenerationRequest,
+    TextGenerationResult,
 };
 
 pub(crate) use self::extension::materialize_extension;
@@ -101,6 +103,15 @@ impl ProviderAdapter for PiAdapter {
     /// Returns a deterministic native session store identity key for a Pi instance.
     fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
         Some(fork::continuation_identity(launch))
+    }
+
+    /// Runs a stateless, tool-free Pi RPC generation call inside an empty temporary directory.
+    fn generate_text(
+        &self,
+        request: TextGenerationRequest,
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<TextGenerationResult, ProviderError>> {
+        Box::pin(text_gen::run_generate_text(request, launch))
     }
 
     /// Spawns a Pi RPC subprocess with validated launch arguments, instance env, and embedded extension.

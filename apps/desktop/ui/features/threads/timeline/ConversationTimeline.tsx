@@ -19,8 +19,8 @@ import { SelectionActionFloatingBar } from "@/components/selection-bar";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { TurnFailureRecoveryActions } from "@/features/threads/failure";
 import type { ThreadForkContext } from "@/features/threads/fork";
+import type { SubagentRowControls } from "@/features/threads/subagents/SubagentSummaryRow";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
-import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { LiveTailStreamRegion } from "./LiveTailStreamRegion";
 import {
@@ -40,6 +40,8 @@ interface ConversationTimelineProps {
   isSideChat?: boolean;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  regenerateDisabled?: boolean;
+  onRegenerateTurn?: (turnId: string) => void;
   latestTurnId?: string | null;
   latestTurnFailureRecovery?: TurnFailureRecoveryActions;
   searchQuery: string;
@@ -94,6 +96,8 @@ export function ConversationTimeline({
   isSideChat = false,
   retryDisabled,
   onRetryTurn,
+  regenerateDisabled = false,
+  onRegenerateTurn,
   latestTurnId = null,
   latestTurnFailureRecovery,
   searchQuery,
@@ -242,6 +246,8 @@ export function ConversationTimeline({
                       activeMatchIndex={activeMatchIndex}
                       retryDisabled={retryDisabled}
                       onRetryTurn={onRetryTurn}
+                      regenerateDisabled={regenerateDisabled}
+                      onRegenerateTurn={onRegenerateTurn}
                       failureRecovery={
                         row.turnId === latestTurnId
                           ? latestTurnFailureRecovery
@@ -275,6 +281,8 @@ export function ConversationTimeline({
               activeMatchIndex={activeMatchIndex}
               retryDisabled={retryDisabled}
               onRetryTurn={onRetryTurn}
+              regenerateDisabled={regenerateDisabled}
+              onRegenerateTurn={onRegenerateTurn}
               latestTurnId={latestTurnId}
               latestTurnFailureRecovery={latestTurnFailureRecovery}
               showMarkdownFallbackRing={showMarkdownFallbackRing}

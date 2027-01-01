@@ -271,7 +271,8 @@ function useProviderSwitchCallbacks(params: {
       const staged = useProviderSwitchStore.getState().draftsByThread[threadId];
       if (staged) {
         try {
-          await commitSwitch(threadId);
+          const committed = await commitSwitch(threadId);
+          if (!committed) return;
           persistCommittedSwitchPresets({
             workspaceId,
             permissionMode,

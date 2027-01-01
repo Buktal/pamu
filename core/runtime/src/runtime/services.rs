@@ -1,6 +1,7 @@
 //! Composition root initializing `AgentRuntime` alongside its sibling deep-module services
 //! (`TerminalManager`, `GitService`, `PullRequestService`, `WorkspaceFilesService`,
-//! `AttachmentService`, `ManagedWorktreeService`, `CheckpointService`) from one immutable build.
+//! `AttachmentService`, `ManagedWorktreeService`, `CheckpointService`, `ScheduledTaskService`,
+//! and `TextGenerationService`) from one immutable build.
 
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -13,6 +14,7 @@ use crate::{
     pull_requests::{PullRequestProvider, PullRequestService},
     scheduled_tasks::{ScheduledTaskPolicy, ScheduledTaskService},
     terminal::{TerminalManager, TerminalPolicy},
+    text_generation::TextGenerationService,
     workspace_files::WorkspaceFilesService,
     worktrees::{ExecutionRootWatcherControl, ManagedWorktreeService, WorktreePolicy},
 };
@@ -61,8 +63,9 @@ pub struct RuntimeServicesOptions {
 
 /// Sibling handles opened together from a single SQLite store.
 /// `AgentRuntime` owns conversation core while terminal, Git, pull requests, workspace files,
-/// attachment staging, managed worktrees, and workspace checkpoints operate as independent sibling
-/// modules sharing registered workspace roots and coordinated lifecycle hooks.
+/// attachment staging, managed worktrees, workspace checkpoints, scheduled tasks, and stateless
+/// text generation operate as independent sibling modules sharing registered workspace roots and
+/// coordinated lifecycle hooks.
 #[derive(Clone)]
 pub struct RuntimeServices {
     pub runtime: AgentRuntime,
@@ -74,41 +77,70 @@ pub struct RuntimeServices {
     pub worktrees: ManagedWorktreeService,
     pub checkpoints: CheckpointService,
     pub scheduled_tasks: ScheduledTaskService,
+    pub text_generation: TextGenerationService,
+}
+
+/// Borrowed sibling service handles needed to construct runtime lifecycle hooks.
+struct RuntimeLifecycleHookRefs<'a> {
+    workspace_files: &'a WorkspaceFilesService,
+    scheduled_tasks: &'a ScheduledTaskService,
+    checkpoints: &'a CheckpointService,
+    worktrees: &'a ManagedWorktreeService,
+    delivery_registry: &'a Arc<ActiveGitDeliveryRegistry>,
+    git: &'a GitService,
+    terminals: &'a TerminalManager,
+    text_generation: &'a TextGenerationService,
 }
 
 /// Builds shutdown and workspace-removed lifecycle hooks across all sibling services.
-fn build_runtime_lifecycle_hooks(
-    workspace_files: &WorkspaceFilesService,
-    scheduled_tasks: &ScheduledTaskService,
-    checkpoints: &CheckpointService,
-    worktrees: &ManagedWorktreeService,
-    delivery_registry: &Arc<ActiveGitDeliveryRegistry>,
-    git: &GitService,
-    terminals: &TerminalManager,
-) -> LifecycleHooks {
-    let clear_watches = workspace_files.weak_shutdown_callback();
+fn build_runtime_lifecycle_hooks(refs: RuntimeLifecycleHookRefs<'_>) -> LifecycleHooks {
+    let clear_watches = refs.workspace_files.weak_shutdown_callback();
+    let cancel_text_gen = refs.text_generation.weak_shutdown_callback();
     let mut lifecycle_hooks = LifecycleHooks::default();
     lifecycle_hooks.push_shutdown(Arc::new(move || {
         clear_watches();
+        cancel_text_gen();
         Box::pin(async {})
     }));
-    lifecycle_hooks.push_shutdown(Arc::new(scheduled_tasks.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(checkpoints.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(worktrees.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(delivery_registry.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(git.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(terminals.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(refs.scheduled_tasks.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(refs.checkpoints.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(refs.worktrees.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(refs.delivery_registry.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(refs.git.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(refs.terminals.weak_shutdown_callback()));
+    lifecycle_hooks.push_workspace_removing(Arc::new(
+        refs.scheduled_tasks.weak_workspace_removing_callback(),
+    ));
     lifecycle_hooks
-        .push_workspace_removing(Arc::new(scheduled_tasks.weak_workspace_removing_callback()));
-    lifecycle_hooks.push_workspace_removing(Arc::new(terminals.weak_workspace_removing_callback()));
-    lifecycle_hooks.push_workspace_removed(Arc::new(git.weak_workspace_removed_callback()));
+        .push_workspace_removing(Arc::new(refs.terminals.weak_workspace_removing_callback()));
+    lifecycle_hooks.push_workspace_removed(Arc::new(refs.git.weak_workspace_removed_callback()));
+    lifecycle_hooks.push_workspace_removed(Arc::new(
+        refs.workspace_files.weak_workspace_removed_callback(),
+    ));
     lifecycle_hooks
-        .push_workspace_removed(Arc::new(workspace_files.weak_workspace_removed_callback()));
-    lifecycle_hooks.push_threads_inactivated(scheduled_tasks.weak_threads_inactivated_callback());
+        .push_threads_inactivated(refs.scheduled_tasks.weak_threads_inactivated_callback());
     lifecycle_hooks
 }
 
-/// Wires all 8 sibling services onto an unsealed `AgentRuntime` and seals its `SiblingBindings` once.
+/// Connects cross-service git branch-sync and push-succeeded callbacks.
+fn wire_git_runtime_hooks(
+    runtime: &AgentRuntime,
+    git: &GitService,
+    pull_requests: &PullRequestService,
+) {
+    let runtime_for_branch_sync = runtime.clone();
+    git.set_worktree_branch_sync_hook(Arc::new(move |worktree_path, branch| {
+        let runtime = runtime_for_branch_sync.clone();
+        Box::pin(async move {
+            let _ = runtime
+                .sync_worktree_branch_for_path(&worktree_path, branch.as_deref())
+                .await;
+        })
+    }));
+    git.set_push_succeeded_hook(pull_requests.weak_push_succeeded_hook());
+}
+
+/// Wires all 9 sibling services onto an unsealed `AgentRuntime` and seals its `SiblingBindings` once.
 pub(super) fn assemble_runtime_services(
     runtime: AgentRuntime,
     options: RuntimeServicesOptions,
@@ -137,6 +169,11 @@ pub(super) fn assemble_runtime_services(
     );
     let pull_requests =
         PullRequestService::new(runtime.clone(), git.clone(), pull_request_provider);
+    let text_generation = TextGenerationService::new(
+        runtime.clone(),
+        workspace_roots.clone(),
+        Arc::clone(&shared_git_cli),
+    );
     let workspace_files = WorkspaceFilesService::new(workspace_roots);
     let attachments = AttachmentService::from_manager(
         runtime.attachment_manager(),
@@ -173,16 +210,7 @@ pub(super) fn assemble_runtime_services(
         shared_git_cli,
     );
 
-    let runtime_for_branch_sync = runtime.clone();
-    git.set_worktree_branch_sync_hook(Arc::new(move |worktree_path, branch| {
-        let runtime = runtime_for_branch_sync.clone();
-        Box::pin(async move {
-            let _ = runtime
-                .sync_worktree_branch_for_path(&worktree_path, branch.as_deref())
-                .await;
-        })
-    }));
-    git.set_push_succeeded_hook(pull_requests.weak_push_succeeded_hook());
+    wire_git_runtime_hooks(&runtime, &git, &pull_requests);
 
     let mut exit_blocker_sources: Vec<Arc<dyn ExitBlockerSource>> = vec![
         worktrees.weak_exit_blocker_source(),
@@ -191,15 +219,16 @@ pub(super) fn assemble_runtime_services(
     ];
     exit_blocker_sources.append(&mut extra_exit_blockers);
 
-    let lifecycle_hooks = build_runtime_lifecycle_hooks(
-        &workspace_files,
-        &scheduled_tasks,
-        &checkpoints,
-        &worktrees,
-        &delivery_registry,
-        &git,
-        &terminals,
-    );
+    let lifecycle_hooks = build_runtime_lifecycle_hooks(RuntimeLifecycleHookRefs {
+        workspace_files: &workspace_files,
+        scheduled_tasks: &scheduled_tasks,
+        checkpoints: &checkpoints,
+        worktrees: &worktrees,
+        delivery_registry: &delivery_registry,
+        git: &git,
+        terminals: &terminals,
+        text_generation: &text_generation,
+    });
 
     let _ = runtime.inner.sibling_bindings.set(SiblingBindings {
         exit_blocker_sources,
@@ -218,5 +247,6 @@ pub(super) fn assemble_runtime_services(
         worktrees,
         checkpoints,
         scheduled_tasks,
+        text_generation,
     }
 }

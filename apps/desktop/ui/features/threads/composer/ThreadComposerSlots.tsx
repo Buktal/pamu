@@ -8,6 +8,7 @@ import {
   ArrowUp,
   ArrowUpFromLine,
   Check,
+  CornerUpRight,
   ListPlus,
   Square,
   X,
@@ -104,6 +105,7 @@ export function ComposerSubmitControls({
   isSubmitting,
   exitSettling,
   followupQueue,
+  canSteerActiveTurn = false,
   hasQueueableContent,
   onInterrupt,
   onSend,
@@ -112,6 +114,7 @@ export function ComposerSubmitControls({
   isSubmitting: boolean;
   exitSettling: boolean;
   followupQueue?: ThreadFollowupQueueControls;
+  canSteerActiveTurn?: boolean;
   hasQueueableContent: boolean;
   onInterrupt: () => void;
   onSend: () => void;
@@ -215,7 +218,7 @@ export function ComposerSubmitControls({
                 </AppTooltipContent>
               </Tooltip>
             )}
-            {followupQueue.onSendNowFromComposer && (
+            {canSteerActiveTurn && followupQueue.onSteerFromComposer ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -223,24 +226,52 @@ export function ComposerSubmitControls({
                       type="button"
                       variant="outline"
                       size="icon-sm"
-                      data-testid="send-now-followup-button"
-                      aria-label={t("thread.sendNowFollowupAria")}
-                      disabled={exitSettling || !activity.canInterrupt}
-                      onClick={followupQueue.onSendNowFromComposer}
+                      data-testid="steer-turn-button"
+                      aria-label={t("thread.steerTurnAria")}
+                      disabled={exitSettling}
+                      onClick={followupQueue.onSteerFromComposer}
                       className="size-7 shrink-0 rounded-full"
                     />
                   }
                 >
-                  <ArrowUpFromLine className="size-3.5" />
+                  <CornerUpRight className="size-3.5" />
                 </TooltipTrigger>
                 <AppTooltipContent side="top">
                   <ShortcutTooltipContent
-                    label={t("thread.sendNowFollowupAria")}
+                    label={t("thread.steerTurnTooltip")}
                     shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
                     isMac={isMac}
                   />
                 </AppTooltipContent>
               </Tooltip>
+            ) : (
+              followupQueue.onSendNowFromComposer && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        data-testid="send-now-followup-button"
+                        aria-label={t("thread.sendNowFollowupAria")}
+                        disabled={exitSettling || !activity.canInterrupt}
+                        onClick={followupQueue.onSendNowFromComposer}
+                        className="size-7 shrink-0 rounded-full"
+                      />
+                    }
+                  >
+                    <ArrowUpFromLine className="size-3.5" />
+                  </TooltipTrigger>
+                  <AppTooltipContent side="top">
+                    <ShortcutTooltipContent
+                      label={t("thread.sendNowFollowupAria")}
+                      shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
+                      isMac={isMac}
+                    />
+                  </AppTooltipContent>
+                </Tooltip>
+              )
             )}
           </>
         )}

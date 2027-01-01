@@ -341,6 +341,24 @@ export const gitLocale = defineLocaleBundle({
       deleteBranchConfirmAction: "删除分支",
       deleteBranchForceConfirmAction: "强制删除分支",
       deleteBranchSuccess: "已删除本地分支 {{branch}}",
+      conflictBannerTitle: "{{count}} 个文件存在合并冲突",
+      conflictSendToAgentAction: "发给智能体解决",
+      conflictSendingToAgentAction: "正在发送…",
+      conflictSendToAgentSuccess: "已将合并冲突发送至当前对话。",
+      conflictSendToAgentFailed: "无法将合并冲突发送至当前对话。",
+      conflictAgentDisabledNoThread:
+        "请先打开或创建一个对话，再发送冲突给智能体。",
+      conflictAgentDisabledWrongWorkspace: "请先切换到当前工作区的对话。",
+      conflictAgentDisabledBusy:
+        "当前对话正在执行或等待确认，请待其空闲后再发送。",
+      conflictAgentDisabledReadOnly: "当前对话为只读状态，无法接收新消息。",
+      commitGenerateMessageAction: "AI 生成",
+      commitRegenerateMessageAction: "重新生成",
+      commitGeneratingMessageAction: "正在生成提交说明…",
+      commitCancelGenerationAction: "取消",
+      commitCancelGenerationAria: "取消生成",
+      commitGenerateDisabledNoChanges: "当前提交范围内没有可分析的变更。",
+      commitGenerateMessageFailed: "生成提交说明失败，已保留当前草稿。",
     },
   },
   "en-US": {
@@ -700,6 +718,28 @@ export const gitLocale = defineLocaleBundle({
       deleteBranchConfirmAction: "Delete branch",
       deleteBranchForceConfirmAction: "Force delete branch",
       deleteBranchSuccess: "Deleted local branch {{branch}}",
+      conflictBannerTitle: "{{count}} conflicted file(s)",
+      conflictSendToAgentAction: "Send to agent",
+      conflictSendingToAgentAction: "Sending…",
+      conflictSendToAgentSuccess: "Sent conflicts to the active chat.",
+      conflictSendToAgentFailed: "Failed to send conflicts to the active chat.",
+      conflictAgentDisabledNoThread:
+        "Open or select an active chat before sending conflicts to the agent.",
+      conflictAgentDisabledWrongWorkspace:
+        "Switch to a chat in this workspace first.",
+      conflictAgentDisabledBusy:
+        "The active chat is busy or awaiting approval. Wait until it is idle.",
+      conflictAgentDisabledReadOnly:
+        "The active chat is read-only and cannot receive new messages.",
+      commitGenerateMessageAction: "Generate",
+      commitRegenerateMessageAction: "Regenerate",
+      commitGeneratingMessageAction: "Generating commit message…",
+      commitCancelGenerationAction: "Cancel",
+      commitCancelGenerationAria: "Cancel generation",
+      commitGenerateDisabledNoChanges:
+        "No changes are in the current commit scope to summarize.",
+      commitGenerateMessageFailed:
+        "Failed to generate commit message. Your existing draft was preserved.",
     },
   },
 });

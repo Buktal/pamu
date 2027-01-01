@@ -30,6 +30,7 @@ import {
   persistStickyWorkspaceAndProviderPresets,
   useDraftStore,
 } from "@/state";
+import type { SubagentRowControls } from "./subagents/SubagentSummaryRow";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 import {
   deriveThreadActivity,
@@ -41,7 +42,6 @@ import {
   useThreadRecoveryAndRetryHandlers,
   useThreadSendHandlers,
 } from "./submission/useThreadSubmissionHandlers";
-import type { SubagentRowControls } from "./turn/SubagentSummaryRow";
 
 export interface EscapeStopContext {
   defaultPrevented: boolean;
@@ -657,6 +657,7 @@ export function useThreadActions(params: UseThreadActionsParams) {
     latestTurnId,
     canConfirmRecovery: activity.canConfirmRecovery,
     canRetryLatestFailedTurn: activity.canRetryLatestFailedTurn,
+    canRegenerateLatestTurn: activity.canAcceptTurnSubmission,
     pendingRecovery: params.pendingRecovery,
     setIsSubmitting,
     setIsConfirmingRecovery,

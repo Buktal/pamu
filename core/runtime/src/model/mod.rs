@@ -3,6 +3,7 @@
 
 mod exit;
 mod followup;
+mod steer;
 mod subagent;
 mod trace;
 
@@ -14,6 +15,9 @@ pub use followup::{
     EnqueueThreadFollowupInput, FollowupQueuePauseReason, FollowupReorderDirection,
     MAX_EDITING_FOLLOWUP_THREADS, MAX_QUEUED_FOLLOWUPS_PER_THREAD, QueuedFollowupItem,
     ThreadFollowupQueueState, UpdateThreadFollowupInput,
+};
+pub use steer::{
+    MAX_STEERS_PER_TURN, RegenerateTurnInput, SteerStatus, SteerTurnInput, SteerTurnResult,
 };
 pub use subagent::{
     MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES,
@@ -468,6 +472,20 @@ pub enum TurnItem {
         command: String,
         created_at: i64,
     },
+    UserSteer {
+        id: String,
+        prompt: String,
+        #[serde(default)]
+        attachments: Vec<TurnAttachmentMeta>,
+        #[serde(default)]
+        references: Vec<WorkspaceReference>,
+        status: SteerStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        created_at: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settled_at: Option<i64>,
+    },
 }
 
 impl TurnItem {
@@ -483,7 +501,8 @@ impl TurnItem {
             | Self::Handoff { id, .. }
             | Self::ForkNotice { id, .. }
             | Self::SubagentSummary { id, .. }
-            | Self::PermissionRuleAudit { id, .. } => id,
+            | Self::PermissionRuleAudit { id, .. }
+            | Self::UserSteer { id, .. } => id,
         }
     }
 
@@ -500,6 +519,7 @@ impl TurnItem {
             Self::ForkNotice { .. } => "fork_notice",
             Self::SubagentSummary { .. } => "subagent_summary",
             Self::PermissionRuleAudit { .. } => "permission_rule_audit",
+            Self::UserSteer { .. } => "user_steer",
         }
     }
 
@@ -513,7 +533,8 @@ impl TurnItem {
             | Self::Compaction { created_at, .. }
             | Self::Handoff { created_at, .. }
             | Self::ForkNotice { created_at, .. }
-            | Self::PermissionRuleAudit { created_at, .. } => *created_at,
+            | Self::PermissionRuleAudit { created_at, .. }
+            | Self::UserSteer { created_at, .. } => *created_at,
             Self::ToolCall { started_at, .. } | Self::SubagentSummary { started_at, .. } => {
                 *started_at
             }
@@ -527,6 +548,7 @@ impl TurnItem {
             | Self::ToolCall { completed_at, .. }
             | Self::Compaction { completed_at, .. } => *completed_at,
             Self::SubagentSummary { ended_at, .. } => *ended_at,
+            Self::UserSteer { settled_at, .. } => *settled_at,
             Self::AssistantText { .. }
             | Self::PlanUpdate { .. }
             | Self::Failure { .. }
@@ -536,12 +558,13 @@ impl TurnItem {
         }
     }
 
-    /// Returns the persisted lifecycle status string for tool/compaction/subagent items, or `None`.
+    /// Returns the persisted lifecycle status string for tool/compaction/subagent/steer items, or `None`.
     pub fn status_str(&self) -> Option<&'static str> {
         match self {
             Self::ToolCall { status, .. } => Some(status.as_str()),
             Self::Compaction { status, .. } => Some(status.as_str()),
             Self::SubagentSummary { status, .. } => Some(status.as_str()),
+            Self::UserSteer { status, .. } => Some(status.as_str()),
             _ => None,
         }
     }

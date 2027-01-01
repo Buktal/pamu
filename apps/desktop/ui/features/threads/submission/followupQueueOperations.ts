@@ -15,6 +15,7 @@ import {
   reorderThreadFollowup,
   resumeThreadFollowups,
   setThreadFollowupEditing,
+  steerTurn,
   updateThreadFollowup,
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
@@ -551,6 +552,86 @@ export async function sendQueuedFollowupNow(
     }
   } catch (error) {
     appToast.errorFromUnknown(error, "errors.sendTurnFailed");
+  } finally {
+    inFlightFollowupOps.delete(threadId);
+  }
+}
+
+// Injects mid-turn steer guidance directly into the active turn without interrupting it.
+export async function steerActiveTurnFromComposer(
+  params: FollowupDispatchContext & {
+    messages: FollowupEnqueueMessages;
+  },
+): Promise<boolean> {
+  const {
+    threadId,
+    activeTurnRunning,
+    isArchived,
+    exitSettling,
+    hasPendingRequests,
+    hasPendingProviderSwitch,
+    messages,
+  } = params;
+  const editorHandle = params.getEditorHandle?.() ?? params.editorHandle;
+  if (
+    !activeTurnRunning ||
+    isArchived ||
+    exitSettling ||
+    hasPendingRequests ||
+    hasPendingProviderSwitch ||
+    inFlightFollowupOps.has(threadId)
+  ) {
+    return false;
+  }
+  const drafts = useDraftStore.getState();
+  const snapshot = readComposerSubmissionSnapshot({
+    editorHandle,
+    fallbackText: drafts.threadDrafts[threadId] ?? "",
+    fallbackRichDraft: drafts.threadRichDrafts[threadId] ?? null,
+  });
+  const scopeAttachments =
+    useComposerAttachmentStore.getState().scopes[threadId] ?? [];
+  const scopeQuotes =
+    useSelectionQuoteStore.getState().quotesByScope[threadId] ?? [];
+  const attachmentGuard = evaluateAttachmentSubmissionGuard(scopeAttachments);
+  if (!attachmentGuard.canSubmit) {
+    drafts.setThreadSendError(threadId, messages.attachmentsBlocked);
+    return false;
+  }
+  if (
+    isSubmissionPayloadEmpty({
+      text: snapshot.prompt,
+      references: snapshot.references,
+      skills: [],
+      attachments: scopeAttachments,
+      quotes: scopeQuotes,
+    })
+  ) {
+    return false;
+  }
+  inFlightFollowupOps.add(threadId);
+  try {
+    await steerTurn({
+      threadId,
+      input: {
+        prompt: serializePromptWithQuotes(snapshot.prompt, scopeQuotes),
+        attachments: toTurnAttachmentMetas(scopeAttachments),
+        references: snapshot.references,
+      },
+    });
+    drafts.setThreadDraft(threadId, "", null);
+    drafts.setThreadSendError(threadId, null);
+    editorHandle?.clear();
+    if (scopeAttachments.length > 0) {
+      useComposerAttachmentStore.getState().replaceScopeItems(threadId, []);
+    }
+    if (scopeQuotes.length > 0) {
+      useSelectionQuoteStore.getState().clearQuotes(threadId);
+    }
+    return true;
+  } catch (error) {
+    drafts.setThreadSendError(threadId, extractErrorMessage(error));
+    return false;
   } finally {
     inFlightFollowupOps.delete(threadId);
   }

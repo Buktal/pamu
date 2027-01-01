@@ -1028,4 +1028,47 @@ mod events {
         );
         assert!(!isolated.join("state.sqlite").exists());
     }
+
+    /// Verifies `build_codex_exec_args` builds ephemeral read-only args with hooks/plugins/apps disabled
+    /// and `truncate_utf8_bytes` cuts cleanly on multi-byte UTF-8 boundaries.
+    #[test]
+    fn codex_text_gen_args_and_utf8_truncation() {
+        use std::path::Path;
+
+        let args = crate::text_gen::build_codex_exec_args(
+            &["-c".into(), "foo=bar".into()],
+            Some("o3"),
+            Some("high"),
+            Some(Path::new("/tmp/schema.json")),
+            Path::new("/tmp/out.txt"),
+        );
+        assert_eq!(args[0], "-c");
+        assert_eq!(args[1], "foo=bar");
+        assert!(args.contains(&"exec".to_string()));
+        assert!(args.contains(&"--ephemeral".to_string()));
+        assert!(args.contains(&"read-only".to_string()));
+        assert!(args.contains(&"features.hooks=false".to_string()));
+        assert!(args.contains(&"features.plugins=false".to_string()));
+        assert!(args.contains(&"features.connectors=false".to_string()));
+        assert!(args.contains(&"features.apps=false".to_string()));
+        assert!(args.contains(&"--model".to_string()));
+        assert!(args.contains(&"o3".to_string()));
+        assert!(args.contains(&"model_reasoning_effort=\"high\"".to_string()));
+        assert!(args.contains(&"--output-schema".to_string()));
+        assert!(args.contains(&"--output-last-message".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+
+        assert_eq!(
+            pamu_adapter_support::text_gen::truncate_utf8_bytes("你好世界", 7),
+            "你好"
+        );
+        assert_eq!(
+            pamu_adapter_support::text_gen::truncate_utf8_bytes("ascii", 10),
+            "ascii"
+        );
+        assert_eq!(
+            pamu_adapter_support::text_gen::combine_text_gen_prompt("sys", "usr"),
+            "sys\n\nusr"
+        );
+    }
 }

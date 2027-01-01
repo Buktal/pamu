@@ -61,6 +61,9 @@ export interface WorktreeManageRowProps {
   busy: boolean;
   mergeBackPanel?: MergeBackPanelState | null;
   merging?: boolean;
+  conflictAgentDisabled?: boolean;
+  conflictAgentTooltip?: string | null;
+  dispatchingConflictToAgent?: boolean;
   onOpenThread: (thread: ManagedWorktreeThreadRef) => void;
   onStartThreadInWorktree: (worktree: ManagedWorktreeInfo) => void;
   onRevealPath: (worktree: ManagedWorktreeInfo) => void;
@@ -71,6 +74,7 @@ export interface WorktreeManageRowProps {
   onMergeBackTargetChange?: (branch: string) => void;
   onMergeBackStrategyChange?: (strategy: WorktreeMergeStrategy) => void;
   onMergeBackRemoveAfterChange?: (checked: boolean) => void;
+  onResolveMergeBackConflictsWithAgent?: () => void;
   onSubmitMergeBack?: () => void;
 }
 
@@ -515,9 +519,15 @@ export function WorktreeManageRow(props: WorktreeManageRowProps) {
           <WorktreeMergeBackPanel
             panel={activeMergePanel}
             merging={Boolean(props.merging)}
+            conflictAgentDisabled={props.conflictAgentDisabled}
+            conflictAgentTooltip={props.conflictAgentTooltip}
+            dispatchingConflictToAgent={props.dispatchingConflictToAgent}
             onTargetBranchChange={props.onMergeBackTargetChange}
             onStrategyChange={props.onMergeBackStrategyChange}
             onRemoveAfterMergeChange={props.onMergeBackRemoveAfterChange}
+            onResolveConflictsWithAgent={
+              props.onResolveMergeBackConflictsWithAgent
+            }
             onCancel={props.onCloseMergeBack}
             onSubmit={props.onSubmitMergeBack}
           />

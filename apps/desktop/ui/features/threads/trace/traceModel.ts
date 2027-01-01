@@ -347,6 +347,7 @@ export function extractCopyableTracePayload(
     return resolveReasoningDetailOverlay(item, detailEntry).text;
   }
   if (item.kind === "assistant_text") return item.text;
+  if (item.kind === "user_steer") return item.prompt;
   if (item.kind === "subagent_summary") {
     return [item.promptPreview, item.summary, item.error]
       .filter(Boolean)

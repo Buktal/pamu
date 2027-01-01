@@ -1168,4 +1168,48 @@ mod sessions {
             );
         });
     }
+
+    /// Verifies stateless `claude -p` argument construction and JSON envelope extraction.
+    #[test]
+    fn claude_text_gen_args_and_json_output_extraction() {
+        use std::time::Duration;
+
+        use pamu_provider_api::TextGenerationRequest;
+
+        let req = TextGenerationRequest {
+            system_prompt: "You write concise commit messages.".into(),
+            user_prompt: "Diff here".into(),
+            model_id: Some("claude-sonnet-4-6".into()),
+            reasoning_effort: None,
+            json_schema: Some(r#"{"type":"object"}"#.into()),
+            timeout: Duration::from_secs(30),
+        };
+        let with_no_persist = crate::text_gen::build_claude_text_gen_args(&req, true);
+        assert!(with_no_persist.contains(&"-p".to_string()));
+        assert!(with_no_persist.contains(&"--strict-mcp-config".to_string()));
+        assert!(with_no_persist.contains(&"--no-session-persistence".to_string()));
+        assert!(with_no_persist.contains(&"--json-schema".to_string()));
+        assert!(with_no_persist.contains(&"--model".to_string()));
+
+        let without_no_persist = crate::text_gen::build_claude_text_gen_args(&req, false);
+        assert!(!without_no_persist.contains(&"--no-session-persistence".to_string()));
+
+        let structured = crate::text_gen::extract_claude_json_output(
+            r#"{"is_error":false,"structured_output":{"message":"feat: add steer"}}"#,
+        )
+        .unwrap();
+        assert!(structured.contains("feat: add steer"));
+
+        let text_res = crate::text_gen::extract_claude_json_output(
+            r#"{"is_error":false,"result":"fix: resolve edge case"}"#,
+        )
+        .unwrap();
+        assert_eq!(text_res, "fix: resolve edge case");
+
+        let err = crate::text_gen::extract_claude_json_output(
+            r#"{"is_error":true,"result":"auth expired"}"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("auth expired"));
+    }
 }

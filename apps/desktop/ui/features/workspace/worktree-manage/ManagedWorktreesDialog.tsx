@@ -27,6 +27,7 @@ import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 
 import { useWorkspacesQuery } from "@/features/workspace";
+import { useConflictAgentAvailability } from "@/features/workspace/delivery/gitConflictAgentActions";
 import { BulkCleanupConfirmDialog } from "./BulkCleanupConfirmDialog";
 import {
   type MergeBackPanelState,
@@ -48,6 +49,9 @@ export interface ManagedWorktreesDialogBodyProps {
   rowErrors: Record<string, WorktreeRowError>;
   mergeBackPanel?: MergeBackPanelState | null;
   merging?: boolean;
+  conflictAgentDisabled?: boolean;
+  conflictAgentTooltip?: string | null;
+  dispatchingConflictToAgent?: boolean;
   autoRunWorktreeSetup?: boolean;
   togglingAutoRun?: boolean;
   onToggleAutoRunWorktreeSetup?: (next: boolean) => void;
@@ -62,6 +66,7 @@ export interface ManagedWorktreesDialogBodyProps {
   onMergeBackTargetChange?: (branch: string) => void;
   onMergeBackStrategyChange?: (strategy: WorktreeMergeStrategy) => void;
   onMergeBackRemoveAfterChange?: (checked: boolean) => void;
+  onResolveMergeBackConflictsWithAgent?: () => void;
   onSubmitMergeBack?: () => void;
   onRequestBulkCleanup?: () => void;
 }
@@ -142,6 +147,9 @@ export function ManagedWorktreesDialogBody({
   rowErrors,
   mergeBackPanel,
   merging,
+  conflictAgentDisabled,
+  conflictAgentTooltip,
+  dispatchingConflictToAgent,
   autoRunWorktreeSetup,
   togglingAutoRun,
   onToggleAutoRunWorktreeSetup,
@@ -156,6 +164,7 @@ export function ManagedWorktreesDialogBody({
   onMergeBackTargetChange,
   onMergeBackStrategyChange,
   onMergeBackRemoveAfterChange,
+  onResolveMergeBackConflictsWithAgent,
   onSubmitMergeBack,
   onRequestBulkCleanup,
 }: ManagedWorktreesDialogBodyProps) {
@@ -252,6 +261,9 @@ export function ManagedWorktreesDialogBody({
                 busy={busy}
                 mergeBackPanel={mergeBackPanel}
                 merging={merging}
+                conflictAgentDisabled={conflictAgentDisabled}
+                conflictAgentTooltip={conflictAgentTooltip}
+                dispatchingConflictToAgent={dispatchingConflictToAgent}
                 onOpenThread={onOpenThread}
                 onStartThreadInWorktree={onStartThreadInWorktree}
                 onRevealPath={onRevealPath}
@@ -262,6 +274,9 @@ export function ManagedWorktreesDialogBody({
                 onMergeBackTargetChange={onMergeBackTargetChange}
                 onMergeBackStrategyChange={onMergeBackStrategyChange}
                 onMergeBackRemoveAfterChange={onMergeBackRemoveAfterChange}
+                onResolveMergeBackConflictsWithAgent={
+                  onResolveMergeBackConflictsWithAgent
+                }
                 onSubmitMergeBack={onSubmitMergeBack}
               />
             ))}
@@ -274,7 +289,12 @@ export function ManagedWorktreesDialogBody({
 
 // Store-connected Managed Worktrees dialog mounted at the app shell level and listening for open events.
 export function ManagedWorktreesDialog() {
+  const { t } = useTranslation();
   const dialog = useManagedWorktreesDialogStore();
+  const conflictAvailability = useConflictAgentAvailability({
+    dispatching: dialog.dispatchingConflictToAgent,
+    targetWorkspaceId: dialog.workspaceId,
+  });
 
   const { workspaces } = useWorkspacesQuery();
   const { handleOpenThread, handleStartThreadInWorktree, handleRevealPath } =
@@ -320,6 +340,13 @@ export function ManagedWorktreesDialog() {
             rowErrors={dialog.rowErrors}
             mergeBackPanel={dialog.mergeBackPanel}
             merging={dialog.merging}
+            conflictAgentDisabled={conflictAvailability.disabled}
+            conflictAgentTooltip={
+              conflictAvailability.reasonKey
+                ? t(conflictAvailability.reasonKey)
+                : null
+            }
+            dispatchingConflictToAgent={dialog.dispatchingConflictToAgent}
             autoRunWorktreeSetup={workspace?.autoRunWorktreeSetup ?? false}
             togglingAutoRun={dialog.togglingAutoRun}
             onToggleAutoRunWorktreeSetup={(next) =>
@@ -336,6 +363,9 @@ export function ManagedWorktreesDialog() {
             onMergeBackTargetChange={dialog.setMergeBackTargetBranch}
             onMergeBackStrategyChange={dialog.setMergeBackStrategy}
             onMergeBackRemoveAfterChange={dialog.setMergeBackRemoveAfterMerge}
+            onResolveMergeBackConflictsWithAgent={() =>
+              void dialog.resolveMergeBackConflictsWithAgent()
+            }
             onSubmitMergeBack={() => void dialog.submitMergeBack()}
             onRequestBulkCleanup={dialog.requestBulkCleanup}
           />

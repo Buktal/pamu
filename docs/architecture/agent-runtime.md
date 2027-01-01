@@ -8,7 +8,7 @@
 | ---------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `pamu-platform`        | `core/platform/`     | OS 进程树托管（`process-wrap` + JobObject / PGID）、共享出站 `reqwest::Client` 代理池、原子文件 I/O 与瞬时重试、`dirs`/symlink 安全路径原语                                               | 零内部依赖（与 `pamu-provider-api` 互不依赖）                            |
 | `pamu-provider-api`    | `core/provider-api/` | `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置、类型化错误、脱敏与共享交互/用量/配额类型                                   | 零内部依赖                                                               |
-| `pamu-agent-runtime`   | `core/runtime/`      | `RuntimeBuilder` 一次性装配不可变 `AgentRuntime` 与 `RuntimeServices`；承担并发编排、SQLite 单基线存储、`UsageCoordinator`/`ExtensionsCoordinator`、`ExitBlockerSource` 及 8 个同级子系统 | 仅向下依赖 `pamu-platform`、`pamu-provider-api`；零依赖 `core/adapters/` |
+| `pamu-agent-runtime`   | `core/runtime/`      | `RuntimeBuilder` 一次性装配不可变 `AgentRuntime` 与 `RuntimeServices`；承担并发编排、SQLite 单基线存储、`UsageCoordinator`/`ExtensionsCoordinator`、`ExitBlockerSource` 及 9 个同级子系统 | 仅向下依赖 `pamu-platform`、`pamu-provider-api`；零依赖 `core/adapters/` |
 | `pamu-adapters` 及子包 | `core/adapters/`     | 注册 5 家原生 Provider（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与通用 ACP（`acp`）；共享骨架、NDJSON 缓冲、附件/认证/路径/推理强度辅助收口 `support/`                        | 仅依赖 `pamu-provider-api`、`pamu-platform`（`antigravity` 复用 `acp`）  |
 | `pamu-runtime-testing` | `core/testing/`      | 基于真实 Runtime 驱动适配器的协议回放基座                                                                                                                                                 | 仅作 `dev-dependencies`                                                  |
 
@@ -30,7 +30,8 @@
 - **探测**：解析可执行文件/远端地址与版本，上报可用性、认证状态与结构化 `diagnostics`；可用时按需触发 `refresh_quota_windows`（零后台轮询）；后台探测仅限只读。
 - **目录读取**：按 `instanceId`、工作区与配置指纹缓存模型、推理强度与原生斜杠命令，合并 `customModels`，配置变更即时失效。
 - **打开/恢复**：传入内存水合凭据后的 `ResolvedProviderLaunch`、工作区与可选原生会话引用，输出有序事件流。
-- **轮次命令**：统一提交 `TurnInput`、取消与交互回复，按轮次、连接代次与原生请求 ID 校验。
+- **轮次命令**：统一提交 `TurnInput`、轮中原生引导（`ProviderCommand::Steer`）、末轮重生成（`regenerate_turn`）、取消与交互回复，按轮次、连接代次与原生请求 ID 校验。
+- **无状态辅助文本生成**：经 `ProviderAdapter::generate_text` 在空临时目录执行零工具、零会话落盘的一次性文本生成（供提交说明与 PR 草稿生成使用），支持取消并经 `ManagedChild` 回收子进程树。
 - **退出**：停止接新任务并经 `process-wrap` 回收派生子进程树。
 
 ## 核心编排不变量
@@ -53,6 +54,7 @@
 | 用量、定价与配额             | `usage/`、`storage/usage/`                                                                                                         | `UsageCoordinator` 维护 Pamu 单源明细与自然日滚存、`models.dev` 纳美元动态定价与三态可信度、被动带内配额窗口（ADR 0016）                                                                                                                                           |
 | 灾备、终端、文件、附件与诊断 | `storage/backup/snapshot.rs`、`storage/backup/recovery.rs`、`terminal/`、`workspace_files/`、`attachments/`、`diagnostics_bundle/` | 在线快照与冷替换、托管 PTY 与 `vte` 裁剪、只读预览（放行本机非网络 symlink/junction 及显式 `.git/*` 文件，拦截 UNC/网络路径与成环）、`nucleo-matcher` 无锁索引、ripgrep 搜索、`BatchingDebouncer` 共享防抖监听、两阶段附件、离线脱敏诊断包（ADR 0006–0009 / 0017） |
 | 本地定时任务                 | `scheduled_tasks/`                                                                                                                 | `ScheduledTaskService` 基于 `jiff` 计算单次/锚点间隔/固定时刻计划，支持唤醒稳定门禁、`gate_command` 预检、三模式会话归属与干净临时 Worktree 回收（ADR 0020）                                                                                                       |
+| 无状态文本生成               | `text_generation/`                                                                                                                 | `TextGenerationService` 以有界并发槽与 `CancellationToken` 编排提交说明与 PR 标题/正文生成；排除锁文件噪音、严控输入/输出字节上界并在取消或退出时回收全部底层进程（ADR 0013）                                                                                      |
 
 ## 验证落点
 

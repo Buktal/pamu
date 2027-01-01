@@ -174,7 +174,8 @@ impl ProviderAdapter for MockRewindAdapter {
                         }
                         ProviderCommand::Compact { .. }
                         | ProviderCommand::Respond { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }

@@ -29,6 +29,11 @@ import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { AssistantCodeCommentCards } from "@/features/threads/code-comments";
+import { startLiveElapsedTicker } from "@/features/threads/turn/liveElapsedTicker";
+import {
+  ToolKindIcon,
+  ToolProgressBar,
+} from "@/features/threads/turn/ToolCallRow";
 import {
   buildCodeReviewCommentTargets,
   type CodeReviewCommentTarget,
@@ -42,8 +47,6 @@ import {
   SubagentStatusAvatar,
   type SubagentSummaryRowItem,
 } from "./SubagentSummaryRow";
-import { ToolKindIcon, ToolProgressBar } from "./ToolCallRow";
-import { startLiveElapsedTicker } from "./TurnMessageRows";
 
 const PROMPT_COLLAPSE_THRESHOLD_PX = 108;
 const PROMPT_COLLAPSED_HEIGHT_PX = 100;

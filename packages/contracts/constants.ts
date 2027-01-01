@@ -172,6 +172,19 @@ export const PRICING_CATALOG_MAX_BYTES = 16777216;
 export const PRICING_CATALOG_TTL_SECS = 86400;
 export const PRICING_SYNC_COOLDOWN_SECS = 60;
 export const PRICING_FETCH_TIMEOUT_SECS = 15;
+export const MAX_STEERS_PER_TURN = 16;
+export const TEXT_GENERATION_TIMEOUT_MS = 120000;
+export const TEXT_GENERATION_MAX_PROMPT_BYTES = 65536;
+export const TEXT_GENERATION_MAX_OUTPUT_BYTES = 32768;
+export const MAX_CONCURRENT_TEXT_GENERATIONS = 4;
+export const GIT_AI_STAT_MAX_BYTES = 6144;
+export const GIT_AI_DIFF_MAX_BYTES = 36864;
+export const GIT_AI_COMMIT_LOG_MAX_BYTES = 12288;
+export const GIT_AI_PR_TEMPLATE_MAX_BYTES = 8192;
+export const GIT_AI_RECENT_SUBJECTS_LIMIT = 10;
+export const MAX_GENERATED_COMMIT_MESSAGE_BYTES = 4096;
+export const MAX_GENERATED_PR_TITLE_CHARS = 200;
+export const MAX_GENERATED_PR_BODY_BYTES = 16384;
 export const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 export const ACP_REGISTRY_ICON_PREFIX = "https://cdn.agentclientprotocol.com/";
 export const DEFAULT_PRICING_CATALOG_URL = "https://models.dev/api.json";
@@ -253,6 +266,10 @@ export const COMMAND_FAILURE_CODES = [
   "followup_queue_full",
   "followup_not_found",
   "invalid_followup_payload",
+  "steer_not_supported",
+  "steer_limit_reached",
+  "invalid_steer_payload",
+  "text_generation_cancelled",
   "empty_thread_title",
   "thread_title_too_long",
   "archived_thread_cannot_pin",
@@ -425,6 +442,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     textStreaming: true,
     toolProgress: true,
     interrupt: true,
+    steer: true,
     approval: true,
     question: true,
     resume: true,
@@ -451,6 +469,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     textStreaming: true,
     toolProgress: true,
     interrupt: true,
+    steer: true,
     approval: true,
     question: true,
     resume: true,
@@ -477,6 +496,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     textStreaming: true,
     toolProgress: true,
     interrupt: true,
+    steer: false,
     approval: true,
     question: true,
     resume: true,
@@ -503,6 +523,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     textStreaming: true,
     toolProgress: true,
     interrupt: true,
+    steer: true,
     approval: true,
     question: true,
     resume: true,
@@ -529,6 +550,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     textStreaming: true,
     toolProgress: true,
     interrupt: true,
+    steer: true,
     approval: true,
     question: true,
     resume: true,
@@ -555,6 +577,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     textStreaming: true,
     toolProgress: false,
     interrupt: true,
+    steer: false,
     approval: true,
     question: true,
     resume: false,

@@ -27,6 +27,10 @@ import type { TurnFailureRecoveryActions } from "./failure";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
 import { useThreadRewindHandlers } from "./rewind";
+import {
+  collectThreadSubagents,
+  SubagentsStatusCapsule,
+} from "./subagents/SubagentsStatusCapsule";
 import type { EditAndResendSource } from "./submission/editAndResend";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
 import { useThreadComposerSession } from "./submission/useThreadComposerSession";
@@ -44,15 +48,12 @@ import {
 import {
   buildThreadActionsParams,
   buildThreadComposerProps,
+  buildThreadDailyDriverParams,
   resolveThreadComposerCapabilities,
 } from "./threadViewProps";
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
 import { buildTimelineRows, type TimelineRow } from "./timeline/timelineModel";
-import {
-  collectThreadSubagents,
-  SubagentsStatusCapsule,
-} from "./turn/SubagentsStatusCapsule";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
@@ -100,6 +101,7 @@ function ThreadStageContent({
   pendingRecovery,
   dismissRecoveryTurn,
   hasDraft,
+  providerSwitch,
   onOpenCodeComment,
 }: {
   threadId: string;
@@ -126,6 +128,7 @@ function ThreadStageContent({
   pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
   dismissRecoveryTurn: (turnId: string) => void;
   hasDraft: boolean;
+  providerSwitch: ReturnType<typeof useThreadProviderSwitch>;
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }) {
   const { t } = useTranslation();
@@ -159,6 +162,14 @@ function ThreadStageContent({
       void actions.handleRetryTurn(turnId, prompt);
     },
     [actions.handleRetryTurn],
+  );
+  const handleRegenerateTurn = useCallback(
+    (turnId: string) => {
+      void providerSwitch.runWithCommittedSwitch(() =>
+        actions.handleRegenerateTurn(turnId),
+      );
+    },
+    [actions.handleRegenerateTurn, providerSwitch.runWithCommittedSwitch],
   );
   const handleCancelCompaction = useCallback(() => {
     void actions.handleCancelCompaction();
@@ -232,6 +243,15 @@ function ThreadStageContent({
             isStreaming={actions.activity.activeTurnRunning}
             retryDisabled={actions.activity.retryDisabled}
             onRetryTurn={handleRetryTurn}
+            regenerateDisabled={
+              !actions.activity.canAcceptTurnSubmission ||
+              Boolean(providerSwitch.draft?.committing)
+            }
+            onRegenerateTurn={
+              actions.activity.composerEditable
+                ? handleRegenerateTurn
+                : undefined
+            }
             latestTurnId={latestTurnId}
             latestTurnFailureRecovery={latestTurnFailureRecovery}
             searchQuery={search.searchOpen ? search.committedSearchQuery : ""}
@@ -538,8 +558,13 @@ export function ThreadView(props: ThreadViewProps) {
   const hasPendingInteraction = pendingRequests.length > 0;
   const pendingInteractionTurnId = pendingRequests[0]?.turnId ?? null;
   const rows = useMemo(
-    () => buildTimelineRows(turns, pendingInteractionTurnId),
-    [pendingInteractionTurnId, turns],
+    () =>
+      buildTimelineRows(
+        turns,
+        pendingInteractionTurnId,
+        summary.hasNewerHistory,
+      ),
+    [pendingInteractionTurnId, summary.hasNewerHistory, turns],
   );
   const driverCapabilitiesMap = useProviderCapabilitiesMap();
   const hasActiveWork =
@@ -639,43 +664,39 @@ export function ThreadView(props: ThreadViewProps) {
     ],
   );
   const threadSubagents = useMemo(() => collectThreadSubagents(turns), [turns]);
-  const dailyDriver = useThreadDailyDriver({
-    threadId: thread.id,
-    workspaceId: workspace?.id ?? thread.workspaceId ?? null,
-    worktreePath: thread.worktreePath ?? null,
-    turns,
-    activeTurnRunning: actions.activity.activeTurnRunning,
-    canInterrupt: actions.activity.canInterrupt,
-    isArchived: summary.isArchived,
-    exitSettling,
-    hasPendingRequests: hasPendingInteraction,
-    hasPendingProviderSwitch: providerSwitch.draft !== null,
-    hasUnsentDraft: session.hasUnsentDraft,
-    composerEditorRef,
-    onCompact: actions.handleCompact,
-  });
+  const dailyDriver = useThreadDailyDriver(
+    buildThreadDailyDriverParams({
+      thread,
+      workspace,
+      summary,
+      actions,
+      session,
+      hasPendingInteraction,
+      hasPendingProviderSwitch: providerSwitch.draft !== null,
+      exitSettling,
+      composerEditorRef,
+    }),
+  );
+  const latestTurn = turns.at(-1) ?? null;
   const streamError =
     projectionState.projection?.status === "error"
       ? (projectionState.projection.error ?? t("thread.streamErrorFallback"))
       : null;
-  const latestTurn = turns.length > 0 ? turns[turns.length - 1] : null;
-  const latestTurnFailureRecovery = useMemo(
-    () =>
-      buildLatestTurnFailureRecovery({
-        providerSwitcher: providerSwitch.providerSwitcher,
-        effectiveInstanceId: providerSwitch.effectiveInstanceId ?? null,
-        projectedInstanceId: projectedThread.instanceId ?? null,
-        providerId: projectedThread.provider.provider,
-        onOpenProviderSettings: openProviderSettings,
-      }),
-    [
-      openProviderSettings,
-      projectedThread.instanceId,
-      projectedThread.provider.provider,
-      providerSwitch.effectiveInstanceId,
-      providerSwitch.providerSwitcher,
-    ],
-  );
+  const latestTurnFailureRecovery = useMemo(() => {
+    return buildLatestTurnFailureRecovery({
+      providerSwitcher: providerSwitch.providerSwitcher,
+      effectiveInstanceId: providerSwitch.effectiveInstanceId ?? null,
+      projectedInstanceId: projectedThread.instanceId ?? null,
+      providerId: projectedThread.provider.provider,
+      onOpenProviderSettings: openProviderSettings,
+    });
+  }, [
+    openProviderSettings,
+    projectedThread.instanceId,
+    projectedThread.provider.provider,
+    providerSwitch.effectiveInstanceId,
+    providerSwitch.providerSwitcher,
+  ]);
   return (
     <div
       data-thread-phase={actions.activity.phase}
@@ -705,6 +726,7 @@ export function ThreadView(props: ThreadViewProps) {
         pendingRecovery={pendingRecovery}
         dismissRecoveryTurn={dismissRecoveryTurn}
         hasDraft={session.hasUnsentDraft}
+        providerSwitch={providerSwitch}
         onOpenCodeComment={props.onOpenCodeComment}
       />
       <ThreadViewBottomDock

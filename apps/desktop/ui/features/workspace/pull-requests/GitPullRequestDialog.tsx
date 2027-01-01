@@ -60,6 +60,8 @@ export interface GitPullRequestDialogBodyProps {
   title: string;
   body: string;
   draft: boolean;
+  generatingDraft?: boolean;
+  generationError?: string | null;
   pushingBeforeCreate?: boolean;
   pushError?: string | null;
   confirmDefaultBranchPush?: boolean;
@@ -75,6 +77,8 @@ export interface GitPullRequestDialogBodyProps {
   onTitleChange: (title: string) => void;
   onBodyChange: (body: string) => void;
   onDraftChange: (draft: boolean) => void;
+  onGenerateDraft?: () => void;
+  onCancelGenerateDraft?: () => void;
   onRecheck: () => void;
   onPushBranchFirst: () => void;
   onPushAndCreate?: () => void;
@@ -392,6 +396,8 @@ function GitPullRequestDialogSectionsBody(props: {
             title={dialogProps.title}
             body={dialogProps.body}
             draft={dialogProps.draft}
+            generatingDraft={dialogProps.generatingDraft}
+            generationError={dialogProps.generationError}
             disabled={
               dialogProps.creating ||
               Boolean(dialogProps.pushingBeforeCreate) ||
@@ -415,6 +421,8 @@ function GitPullRequestDialogSectionsBody(props: {
             onTitleChange={dialogProps.onTitleChange}
             onBodyChange={dialogProps.onBodyChange}
             onDraftChange={dialogProps.onDraftChange}
+            onGenerateDraft={dialogProps.onGenerateDraft}
+            onCancelGenerateDraft={dialogProps.onCancelGenerateDraft}
             onRecheck={dialogProps.onRecheck}
             onSubmitShortcut={onSubmitShortcut}
           />
@@ -428,6 +436,7 @@ function GitPullRequestDialogSectionsBody(props: {
 export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
   const { t } = useTranslation();
   const pushingBeforeCreate = Boolean(props.pushingBeforeCreate);
+  const submitBlocked = props.creating || Boolean(props.generatingDraft);
   const guard = useMemo(
     () =>
       evaluatePullRequestCreateGuard({
@@ -435,16 +444,16 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
         baseBranch: props.baseBranch,
         title: props.title,
         preparing: props.preparing,
-        creating: props.creating,
+        creating: submitBlocked,
         pushingBeforeCreate,
       }),
     [
       props.baseBranch,
-      props.creating,
       props.prepareResult,
       props.preparing,
       props.title,
       pushingBeforeCreate,
+      submitBlocked,
     ],
   );
   const canPushAndCreate = useMemo(
@@ -454,16 +463,16 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
         baseBranch: props.baseBranch,
         title: props.title,
         preparing: props.preparing,
-        creating: props.creating,
+        creating: submitBlocked,
         pushingBeforeCreate,
       }),
     [
       props.baseBranch,
-      props.creating,
       props.prepareResult,
       props.preparing,
       props.title,
       pushingBeforeCreate,
+      submitBlocked,
     ],
   );
 
@@ -533,6 +542,8 @@ export function GitPullRequestDialog() {
   const title = usePullRequestStore((state) => state.title);
   const body = usePullRequestStore((state) => state.body);
   const draft = usePullRequestStore((state) => state.draft);
+  const generatingDraft = usePullRequestStore((state) => state.generatingDraft);
+  const generationError = usePullRequestStore((state) => state.generationError);
   const pushingBeforeCreate = usePullRequestStore(
     (state) => state.pushingBeforeCreate,
   );
@@ -591,6 +602,8 @@ export function GitPullRequestDialog() {
           title={title}
           body={body}
           draft={draft}
+          generatingDraft={generatingDraft}
+          generationError={generationError}
           pushingBeforeCreate={pushingBeforeCreate}
           pushError={pushError}
           confirmDefaultBranchPush={confirmDefaultBranchPush}
@@ -612,6 +625,12 @@ export function GitPullRequestDialog() {
           onTitleChange={(value) => pullRequestStore.getState().setTitle(value)}
           onBodyChange={(value) => pullRequestStore.getState().setBody(value)}
           onDraftChange={(value) => pullRequestStore.getState().setDraft(value)}
+          onGenerateDraft={() =>
+            void pullRequestStore.getState().generatePullRequestDraft()
+          }
+          onCancelGenerateDraft={() =>
+            void pullRequestStore.getState().cancelPullRequestDraftGeneration()
+          }
           onRecheck={() =>
             void pullRequestStore.getState().recheckPreparePullRequest()
           }
