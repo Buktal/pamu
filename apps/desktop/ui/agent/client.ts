@@ -286,7 +286,13 @@ export const sendTurn = bindCommand("sendTurn", (params) =>
 
 export const respondInteraction = bindCommand("respondInteraction", (params) =>
   unwrapVoidCommand(() =>
-    ipcCommands.agentRespond(params.threadId, params.requestId, params.reply),
+    ipcCommands.agentRespond(
+      params.threadId,
+      params.requestId,
+      params.reply,
+      params.generationId ?? null,
+      params.actionId ?? null,
+    ),
   ),
 );
 

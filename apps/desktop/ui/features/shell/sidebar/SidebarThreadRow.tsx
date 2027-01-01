@@ -12,7 +12,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Archive, Pin } from "lucide-react";
+import { Archive, Pin, Plug } from "lucide-react";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
@@ -316,6 +316,36 @@ function SidebarThreadTrailingSlot({
   );
 }
 
+// Renders a subtle monochrome source icon with tooltip for threads created by external MCP clients.
+function SidebarThreadMcpSourceIndicator({ thread }: { thread: Thread }) {
+  const { t } = useTranslation();
+  if (thread.origin !== "mcp_external") return null;
+  const caller = thread.mcpCallerLabel?.trim() || null;
+  const label = caller
+    ? t("sidebar.mcpExternalSourceWithClient", { client: caller })
+    : t("sidebar.mcpExternalSource");
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            data-testid="sidebar-thread-mcp-source"
+            aria-label={label}
+            className="flex size-4 shrink-0 items-center justify-center text-subtle-foreground"
+          />
+        }
+      >
+        <Plug className="size-3" />
+      </TooltipTrigger>
+      <AppTooltipContent side="top">
+        <span className="text-sm">{label}</span>
+      </AppTooltipContent>
+    </Tooltip>
+  );
+}
+
 interface SidebarThreadRowContextMenuProps {
   thread: Thread;
   workspace?: Workspace;
@@ -491,6 +521,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
         </span>
       </Pressable>
 
+      <SidebarThreadMcpSourceIndicator thread={thread} />
       <SidebarWorktreeIndicator thread={thread} />
 
       <SidebarThreadTrailingSlot

@@ -499,6 +499,55 @@ describe("InteractionDock compact layout", () => {
     expect(compactHtml).toContain("px-2.5 pb-2.5");
     expect(defaultHtml).toContain("px-6 pb-4");
   });
+
+  test("renders URL-mode elicitation open-link control and redacted hidden-field count disclosure", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const { InteractionDock } = await import(
+      "@/features/threads/interactions/InteractionDock"
+    );
+    const urlAndRedactedReq = {
+      id: "req-elicit-url-1",
+      turnId: "turn-1",
+      kind: "approval" as const,
+      title: "MCP confirmation (github)",
+      detail: "Authorize access\nhttps://github.com/login/device",
+      url: "https://github.com/login/device",
+      redactedFieldCount: 2,
+      generationId: "gen-1",
+      actionId: "act-1",
+      options: [
+        {
+          id: "accept",
+          label: "Allow",
+          description: null,
+          kind: "allowOnce" as const,
+        },
+        {
+          id: "decline",
+          label: "Decline",
+          description: null,
+          kind: "denyOnce" as const,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(InteractionDock, {
+          threadId: "thread-elicit-1",
+          requests: [urlAndRedactedReq],
+          snapshotHydrated: true,
+        }),
+      ),
+    );
+    expect(html).toContain('data-testid="approval-open-url-button"');
+    expect(html).toContain('data-testid="approval-redacted-fields-notice"');
+    expect(html).toContain("2");
+  });
 });
 
 describe("approval option selection and shell rule syntax guards", () => {

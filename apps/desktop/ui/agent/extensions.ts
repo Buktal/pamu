@@ -63,3 +63,21 @@ export const setWorkspaceExtensionOverride = bindCommand(
 export const probeExternalMcp = bindCommand("probeExternalMcp", (request) =>
   unwrapCommand(() => ipcCommands.agentProbeExternalMcp(request)),
 );
+
+export const startExternalMcpOAuthLogin = bindCommand(
+  "startExternalMcpOAuthLogin",
+  (serverId) =>
+    unwrapCommand(() => ipcCommands.shellStartExternalMcpOauthLogin(serverId)),
+);
+
+export const cancelExternalMcpOAuthLogin = bindCommand(
+  "cancelExternalMcpOAuthLogin",
+  (serverId) =>
+    unwrapCommand(() => ipcCommands.shellCancelExternalMcpOauthLogin(serverId)),
+);
+
+export const signOutExternalMcpOAuth = bindCommand(
+  "signOutExternalMcpOAuth",
+  (serverId) =>
+    unwrapVoidCommand(() => ipcCommands.shellSignOutExternalMcpOauth(serverId)),
+);

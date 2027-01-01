@@ -113,7 +113,12 @@ export function InteractionDock({
                   ? responseError.message
                   : null
               }
-              onRespond={(reply) => void handleRespond(activeRequest.id, reply)}
+              onRespond={(reply) =>
+                void handleRespond(activeRequest.id, reply, {
+                  generationId: activeRequest.generationId ?? null,
+                  actionId: activeRequest.actionId ?? null,
+                })
+              }
               onSaveCommandRule={
                 trimmedWorkspacePath !== null
                   ? (effect, pattern, reply) =>
@@ -122,6 +127,10 @@ export function InteractionDock({
                         effect,
                         pattern,
                         reply,
+                        {
+                          generationId: activeRequest.generationId ?? null,
+                          actionId: activeRequest.actionId ?? null,
+                        },
                       )
                   : undefined
               }
@@ -141,7 +150,12 @@ export function InteractionDock({
               onDraftChange={(nextDraft) =>
                 setQuestionDraft(threadId, activeRequest.id, nextDraft)
               }
-              onRespond={(reply) => void handleRespond(activeRequest.id, reply)}
+              onRespond={(reply) =>
+                void handleRespond(activeRequest.id, reply, {
+                  generationId: activeRequest.generationId ?? null,
+                  actionId: activeRequest.actionId ?? null,
+                })
+              }
             />
           ))}
       </div>

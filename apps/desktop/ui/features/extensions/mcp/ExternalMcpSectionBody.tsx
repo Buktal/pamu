@@ -44,6 +44,7 @@ export interface ExternalMcpSectionBodyProps {
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
   probingServerIds?: ReadonlySet<string>;
+  signingInServerIds?: ReadonlySet<string>;
   busy?: boolean;
   onRefresh: () => void;
   onAddServer: () => void;
@@ -53,6 +54,9 @@ export interface ExternalMcpSectionBodyProps {
   onToggleServer: (server: McpServerState, nextEnabled: boolean) => void;
   onProbeServer: (server: McpServerState) => void;
   onImportNativeServer?: (server: McpServerState) => void;
+  onOAuthSignIn?: (server: McpServerState) => void;
+  onOAuthCancelSignIn?: (server: McpServerState) => void;
+  onOAuthSignOut?: (server: McpServerState) => void;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -89,6 +93,7 @@ interface ConfiguredMcpSectionProps {
   servers: readonly McpServerState[];
   userConfigById: ReadonlyMap<string, ExternalMcpServerConfig>;
   probingServerIds: ReadonlySet<string>;
+  signingInServerIds: ReadonlySet<string>;
   isFetching: boolean;
   busy: boolean;
   hasImportableNative: boolean;
@@ -99,6 +104,9 @@ interface ConfiguredMcpSectionProps {
   onEditServer: (server: McpServerState) => void;
   onCloneServer: (server: McpServerState) => void;
   onDeleteServer: (server: McpServerState) => void;
+  onOAuthSignIn?: (server: McpServerState) => void;
+  onOAuthCancelSignIn?: (server: McpServerState) => void;
+  onOAuthSignOut?: (server: McpServerState) => void;
 }
 
 // Renders the user-configured MCP section with group header actions, card list, or dashed empty state.
@@ -106,6 +114,7 @@ function ConfiguredMcpSection({
   servers,
   userConfigById,
   probingServerIds,
+  signingInServerIds,
   isFetching,
   busy,
   hasImportableNative,
@@ -116,6 +125,9 @@ function ConfiguredMcpSection({
   onEditServer,
   onCloneServer,
   onDeleteServer,
+  onOAuthSignIn,
+  onOAuthCancelSignIn,
+  onOAuthSignOut,
 }: ConfiguredMcpSectionProps) {
   const { t } = useTranslation();
 
@@ -158,12 +170,16 @@ function ConfiguredMcpSection({
               server={server}
               userConfig={userConfigById.get(server.id)}
               isProbing={probingServerIds.has(server.id)}
+              isSigningIn={signingInServerIds.has(server.id)}
               disabledActions={busy}
               onToggleEnabled={onToggleServer}
               onProbe={onProbeServer}
               onEdit={onEditServer}
               onClone={onCloneServer}
               onDelete={onDeleteServer}
+              onOAuthSignIn={onOAuthSignIn}
+              onOAuthCancelSignIn={onOAuthCancelSignIn}
+              onOAuthSignOut={onOAuthSignOut}
             />
           ))}
         </SettingsCard>
@@ -209,6 +225,7 @@ export function ExternalMcpSectionBody({
   snapshot,
   isFetching = false,
   probingServerIds = EMPTY_SET,
+  signingInServerIds = EMPTY_SET,
   busy = false,
   onRefresh,
   onAddServer,
@@ -218,6 +235,9 @@ export function ExternalMcpSectionBody({
   onToggleServer,
   onProbeServer,
   onImportNativeServer,
+  onOAuthSignIn,
+  onOAuthCancelSignIn,
+  onOAuthSignOut,
 }: ExternalMcpSectionBodyProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -319,6 +339,7 @@ export function ExternalMcpSectionBody({
               servers={grouped.userPamu}
               userConfigById={userConfigById}
               probingServerIds={probingServerIds}
+              signingInServerIds={signingInServerIds}
               isFetching={isFetching}
               busy={busy}
               hasImportableNative={hasImportableNative}
@@ -329,6 +350,9 @@ export function ExternalMcpSectionBody({
               onEditServer={onEditServer}
               onCloneServer={onCloneServer}
               onDeleteServer={onDeleteServer}
+              onOAuthSignIn={onOAuthSignIn}
+              onOAuthCancelSignIn={onOAuthCancelSignIn}
+              onOAuthSignOut={onOAuthSignOut}
             />
           )}
 

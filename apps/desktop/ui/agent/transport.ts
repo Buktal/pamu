@@ -352,6 +352,8 @@ export interface AgentTransport {
     threadId: string;
     requestId: string;
     reply: InteractionReply;
+    generationId?: string | null;
+    actionId?: string | null;
   }): Promise<void>;
   interruptTurn(params: { threadId: string; turnId: string }): Promise<void>;
   steerTurn(params: {

@@ -44,10 +44,15 @@ export interface ExternalMcpFormDraft {
   args: string[];
   envRows: EditableKeyValueRow[];
   url: string;
-  authKind: "none" | "bearer" | "custom_headers";
+  authKind: "none" | "bearer" | "custom_headers" | "oauth";
   bearerToken: string;
   hasStoredBearerToken: boolean;
   bearerAction: SecretEditAction;
+  oauthClientId: string;
+  oauthClientSecret: string;
+  hasStoredOAuthClientSecret: boolean;
+  oauthClientSecretAction: SecretEditAction;
+  oauthScopes: string;
   headerRows: EditableKeyValueRow[];
 }
 
@@ -72,6 +77,11 @@ export function createEmptyExternalMcpDraft(): ExternalMcpFormDraft {
     bearerToken: "",
     hasStoredBearerToken: false,
     bearerAction: "set",
+    oauthClientId: "",
+    oauthClientSecret: "",
+    hasStoredOAuthClientSecret: false,
+    oauthClientSecretAction: "set",
+    oauthScopes: "",
     headerRows: [],
   };
 }
@@ -100,6 +110,11 @@ export function draftFromExternalMcpConfig(
       bearerToken: "",
       hasStoredBearerToken: false,
       bearerAction: "set",
+      oauthClientId: "",
+      oauthClientSecret: "",
+      hasStoredOAuthClientSecret: false,
+      oauthClientSecretAction: "set",
+      oauthScopes: "",
       headerRows: [],
     };
   }
@@ -110,9 +125,13 @@ export function draftFromExternalMcpConfig(
       ? "bearer"
       : auth.kind === "custom_headers"
         ? "custom_headers"
-        : "none";
+        : auth.kind === "oauth"
+          ? "oauth"
+          : "none";
   const hasStoredBearer =
     auth.kind === "bearer" && Boolean(auth.tokenSecretRef);
+  const hasStoredOAuthSecret =
+    auth.kind === "oauth" && Boolean(auth.clientSecretRef);
 
   return {
     name: config.name,
@@ -126,6 +145,11 @@ export function draftFromExternalMcpConfig(
     bearerToken: "",
     hasStoredBearerToken: hasStoredBearer,
     bearerAction: hasStoredBearer ? "keep" : "set",
+    oauthClientId: auth.kind === "oauth" ? (auth.clientId ?? "") : "",
+    oauthClientSecret: "",
+    hasStoredOAuthClientSecret: hasStoredOAuthSecret,
+    oauthClientSecretAction: hasStoredOAuthSecret ? "keep" : "set",
+    oauthScopes: auth.kind === "oauth" ? auth.scopes.join(" ") : "",
     headerRows: config.transport.headers.map((entry, idx) => ({
       rowId: `hdr-${idx}-${entry.name}`,
       name: entry.name,
@@ -263,7 +287,7 @@ function buildTransportInput(
   }
 
   const headers: ExternalMcpHeaderPatch[] =
-    draft.authKind === "none"
+    draft.authKind === "none" || draft.authKind === "oauth"
       ? []
       : draft.headerRows
           .filter((row) => row.name.trim().length > 0)
@@ -287,6 +311,11 @@ function buildTransportInput(
                 },
           );
 
+  const oauthScopes = draft.oauthScopes
+    .split(/\s+/)
+    .map((scope) => scope.trim())
+    .filter((scope) => scope.length > 0);
+
   const auth: ExternalMcpAuthPatch =
     draft.authKind === "bearer"
       ? {
@@ -297,9 +326,20 @@ function buildTransportInput(
             inputValue: draft.bearerToken,
           }),
         }
-      : draft.authKind === "custom_headers"
-        ? { kind: "custom_headers" }
-        : { kind: "none" };
+      : draft.authKind === "oauth"
+        ? {
+            kind: "oauth",
+            clientId: draft.oauthClientId.trim() || null,
+            clientSecret: compileSecretFieldPatch({
+              hasStoredSecret: draft.hasStoredOAuthClientSecret,
+              mode: draft.oauthClientSecretAction,
+              inputValue: draft.oauthClientSecret,
+            }),
+            scopes: oauthScopes,
+          }
+        : draft.authKind === "custom_headers"
+          ? { kind: "custom_headers" }
+          : { kind: "none" };
 
   return {
     type: draft.transportKind,
@@ -371,7 +411,33 @@ function buildMcpSearchText(
   return parts.filter(Boolean).join(" ");
 }
 
-// Groups and fuzzy-filters external MCP servers across Pamu User, Workspace `.mcp.json`, and Provider Native sections.
+// Assigns attention priority rank so needs-auth (0) and other failures (1) pin stably above normal rows (2).
+export function getMcpServerAttentionRank(server: McpServerState): number {
+  if (
+    server.enabled &&
+    (server.oauthStatus === "signed_out" || server.oauthStatus === "expired")
+  ) {
+    return 0;
+  }
+  if (server.status !== "failed") return 2;
+  const kind = server.lastDiagnostic?.kind;
+  if (kind === "http_unauthorized" || kind === "missing_credentials") {
+    return 0;
+  }
+  return 1;
+}
+
+// Stably sorts servers so needs-auth and failed entries pin to the top without duplicating sections.
+export function sortMcpServersAttentionFirst(
+  servers: readonly McpServerState[],
+): McpServerState[] {
+  return [...servers].sort(
+    (left, right) =>
+      getMcpServerAttentionRank(left) - getMcpServerAttentionRank(right),
+  );
+}
+
+// Groups, fuzzy-filters, and stably sorts external MCP servers across User, Workspace, and Provider Native sections.
 export function groupMcpServers(
   servers: readonly McpServerState[],
   searchQuery: string,
@@ -395,7 +461,11 @@ export function groupMcpServers(
     }
   }
 
-  return { userPamu, workspaceDeclaration, providerNative };
+  return {
+    userPamu: sortMcpServersAttentionFirst(userPamu),
+    workspaceDeclaration: sortMcpServersAttentionFirst(workspaceDeclaration),
+    providerNative: sortMcpServersAttentionFirst(providerNative),
+  };
 }
 
 // Returns the structured failure kind key guaranteed to match `extensions.mcp.failureHint.<kind>`.

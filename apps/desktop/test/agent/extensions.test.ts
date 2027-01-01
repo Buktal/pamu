@@ -27,6 +27,7 @@ import {
 } from "#test/support/transportHarness";
 import { CommandFailure, decodeCommandFailure } from "@/agent/errors";
 import {
+  cancelExternalMcpOAuthLogin,
   cloneExternalMcpServer,
   createExternalMcpServer,
   deleteExternalMcpServer,
@@ -34,6 +35,8 @@ import {
   listExternalMcpServers,
   probeExternalMcp,
   setWorkspaceExtensionOverride,
+  signOutExternalMcpOAuth,
+  startExternalMcpOAuthLogin,
   updateExternalMcpServer,
 } from "@/agent/extensions";
 
@@ -52,7 +55,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
     expect(MAX_WORKSPACE_SKILLS).toBe(128);
     expect(MAX_SKILL_DESCRIPTION_CHARS).toBe(250);
     expect(EXTERNAL_MCP_STDERR_MAX_BYTES).toBe(4 * 1024);
-    expect(EXTERNAL_MCP_PROBE_TIMEOUT_MS).toBe(30_000);
+    expect(EXTERNAL_MCP_PROBE_TIMEOUT_MS).toBe(20_000);
     expect(EXTERNAL_MCP_PING_TIMEOUT_MS).toBe(5_000);
     expect(EXTERNAL_MCP_PROBE_MAX_CONCURRENCY).toBe(4);
 
@@ -93,6 +96,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         shell_update_external_mcp_server: () => ({}),
         shell_clone_external_mcp_server: () => ({}),
         shell_delete_external_mcp_server: () => undefined,
+        shell_start_external_mcp_oauth_login: () => "signed_in",
+        shell_cancel_external_mcp_oauth_login: () => undefined,
+        shell_sign_out_external_mcp_oauth: () => undefined,
         agent_get_workspace_extensions: () => ({}),
         agent_set_workspace_extension_override: () => ({}),
         agent_probe_external_mcp: () => ({}),
@@ -119,6 +125,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       newName: "GitHub Staging",
     });
     await deleteExternalMcpServer("github");
+    await startExternalMcpOAuthLogin("github");
+    await cancelExternalMcpOAuthLogin("github");
+    await signOutExternalMcpOAuth("github");
 
     await getWorkspaceExtensions({
       workspaceId: "ws-1",
@@ -141,6 +150,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       "shell_update_external_mcp_server",
       "shell_clone_external_mcp_server",
       "shell_delete_external_mcp_server",
+      "shell_start_external_mcp_oauth_login",
+      "shell_cancel_external_mcp_oauth_login",
+      "shell_sign_out_external_mcp_oauth",
       "agent_get_workspace_extensions",
       "agent_set_workspace_extension_override",
       "agent_probe_external_mcp",
@@ -185,6 +197,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
           },
         }),
         deleteExternalMcpServer: async () => {},
+        startExternalMcpOAuthLogin: async () => "signed_in",
+        cancelExternalMcpOAuthLogin: async () => true,
+        signOutExternalMcpOAuth: async () => {},
       },
       agent: {
         getWorkspaceExtensions: async () => ({
@@ -240,6 +255,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       "github-copy",
     );
     await deleteExternalMcpServer("github");
+    expect(await startExternalMcpOAuthLogin("github")).toBe("signed_in");
+    await cancelExternalMcpOAuthLogin("github");
+    await signOutExternalMcpOAuth("github");
 
     const snap = await getWorkspaceExtensions({ workspaceId: "ws-1" });
     expect(snap.workspaceId).toBe("ws-1");

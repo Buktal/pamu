@@ -240,6 +240,8 @@ const zhErrorCodes = {
     "外部 MCP 测试连接失败，请展开诊断详情查看失败阶段与日志。",
   external_mcp_probe_timeout:
     "外部 MCP 测试连接超时，请检查目标命令或网络连通性后重试。",
+  local_mcp_config_write_failed:
+    "无法安全写入外部客户端配置文件，请检查文件格式与写入权限后重试。",
   followup_queue_full:
     "当前对话待发队列已满（最多 64 条），请发送或移除部分条目后重试。",
   followup_not_found: "找不到指定的待发追问条目，可能已发送或移除。",
@@ -558,6 +560,8 @@ const enErrorCodes = {
     "External MCP connection test failed. Open diagnostics to inspect the failure stage and error output.",
   external_mcp_probe_timeout:
     "External MCP connection test timed out. Check the server command or network reachability and retry.",
+  local_mcp_config_write_failed:
+    "Could not safely update the external client config file. Check its syntax and write permissions, then try again.",
   followup_queue_full:
     "This chat's follow-up queue is full (up to 64 items). Send or remove items before adding more.",
   followup_not_found:
