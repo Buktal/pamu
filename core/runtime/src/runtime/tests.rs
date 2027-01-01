@@ -7358,6 +7358,223 @@ mod session_continuity_and_reconfig_tests {
     }
 
     #[tokio::test]
+    async fn workspace_deny_rule_auto_denies_redirection_and_shell_prefix_variants() {
+        use crate::host_contracts::{CommandRuleEffect, WorkspaceCommandRule};
+        use crate::runtime::WorkspaceCommandRulesProvider;
+        use crate::runtime::tests::ProviderCapabilitiesTestExt;
+        use pamu_provider_api::{
+            Interaction, InteractionOption, InteractionReply, InteractionRequest,
+            ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription,
+            ProviderError, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+            ResolvedProviderLaunch, SessionContext, TurnStatus,
+        };
+        use tokio::sync::{Mutex, mpsc};
+
+        struct StaticRulesProvider {
+            rules: Vec<WorkspaceCommandRule>,
+        }
+
+        impl WorkspaceCommandRulesProvider for StaticRulesProvider {
+            fn command_rules_for_repo(&self, _repo_root_key: &str) -> Vec<WorkspaceCommandRule> {
+                self.rules.clone()
+            }
+        }
+
+        struct PrefixApprovalAdapter {
+            recorded_replies: Arc<Mutex<Vec<InteractionReply>>>,
+        }
+
+        impl ProviderAdapter for PrefixApprovalAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "prefix-deny-test",
+                    name: "Prefix Deny Test",
+                    supports_server_url: false,
+                    capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                        caps.text_streaming = true;
+                        caps.approval = true;
+                    }),
+                }
+            }
+
+            fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async {
+                    ProviderStatus::available(
+                        "1.0.0",
+                        None,
+                        ProviderAuthStatus::Unknown { detail: None },
+                    )
+                })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let recorded_replies = Arc::clone(&self.recorded_replies);
+                Box::pin(async move {
+                    let (commands, mut cmd_rx) = mpsc::channel(16);
+                    let (evt_tx, events) = mpsc::channel(32);
+                    tokio::spawn(async move {
+                        let mut active_turn = None;
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, input, .. } => {
+                                    active_turn = Some(turn_id);
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::InteractionOpened {
+                                            request: InteractionRequest {
+                                                id: Uuid::new_v4(),
+                                                turn_id,
+                                                interaction: Interaction::Approval {
+                                                    title: "Run command".into(),
+                                                    detail: serde_json::json!({
+                                                        "command": input.prompt
+                                                    })
+                                                    .to_string(),
+                                                    command: None,
+                                                    options: vec![
+                                                        InteractionOption {
+                                                            id: "allow".into(),
+                                                            label: "Allow once".into(),
+                                                            description: None,
+                                                            kind: None,
+                                                        },
+                                                        InteractionOption {
+                                                            id: "deny".into(),
+                                                            label: "Deny".into(),
+                                                            description: None,
+                                                            kind: None,
+                                                        },
+                                                    ],
+                                                },
+                                                subagent_origin: None,
+                                            },
+                                        })
+                                        .await;
+                                }
+                                ProviderCommand::Respond { reply, .. } => {
+                                    recorded_replies.lock().await.push(reply);
+                                    if let Some(turn_id) = active_turn.take() {
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::TurnFinished {
+                                                turn_id,
+                                                status: TurnStatus::Completed,
+                                                error: None,
+                                                failure: None,
+                                            })
+                                            .await;
+                                    }
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession { commands, events })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("repo");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let recorded_replies = Arc::new(Mutex::new(Vec::new()));
+        let rules_provider = Arc::new(StaticRulesProvider {
+            rules: vec![WorkspaceCommandRule {
+                id: "r-deny-echo".into(),
+                effect: CommandRuleEffect::Deny,
+                pattern: "echo".into(),
+                created_at: 1,
+            }],
+        });
+
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(PrefixApprovalAdapter {
+                recorded_replies: Arc::clone(&recorded_replies),
+            }) as Arc<dyn ProviderAdapter>],
+        )
+        .workspace_command_rules_provider(rules_provider)
+        .build()
+        .unwrap();
+
+        let thread_id = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("prefix-deny-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::default()),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap()
+            .id;
+
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let cases = [
+            ">/dev/null echo hello",
+            "2>/dev/null echo hello",
+            "&>/dev/null echo hello",
+            "! echo hello",
+            "time echo hello",
+            "if true; then echo hello; fi",
+            "builtin echo hello",
+            "coproc echo hello",
+        ];
+
+        for (idx, cmd) in cases.iter().enumerate() {
+            let turn_id = Uuid::new_v4();
+            runtime
+                .send(thread_id, turn_id, (*cmd).into())
+                .await
+                .unwrap();
+
+            let mut saw_interaction_opened = false;
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while let Ok(evt) = sub.events.recv().await {
+                    match evt.change {
+                        ThreadChange::InteractionOpened { .. } => saw_interaction_opened = true,
+                        ThreadChange::TurnState {
+                            turn_id: finished_turn_id,
+                            status: TurnStatus::Completed,
+                            ..
+                        } if finished_turn_id == turn_id => break,
+                        _ => {}
+                    }
+                }
+            })
+            .await
+            .unwrap();
+
+            assert!(
+                !saw_interaction_opened,
+                "prefixed denied command `{cmd}` must not broadcast InteractionOpened"
+            );
+            let replies = recorded_replies.lock().await;
+            assert_eq!(replies.len(), idx + 1);
+            assert!(
+                matches!(
+                    replies.last(),
+                    Some(InteractionReply::Choose { option_id }) if option_id == "deny"
+                ),
+                "expected auto-deny reply for `{cmd}`, got {:?}",
+                replies.last()
+            );
+        }
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn threads_flushes_committing_turns_before_reading_updated_at() {
         /// Minimal stub adapter registered so thread creation passes provider lookup.
         struct ThreadsFlushStub;
