@@ -232,6 +232,100 @@ describe("registerGlobalShellShortcuts", () => {
       dispose();
     }
   });
+
+  test("dispatches adjacent thread switching and history navigation shortcuts cleanly", () => {
+    const activateSpy = spyOn(
+      threadProjectionStore.getState(),
+      "activateThread",
+    ).mockImplementation(async () => {});
+    const registry = createShortcutRegistry();
+    let cachedThreads: Thread[] = [
+      { ...makeCleanupThread("t-1"), workspaceId: "ws-1" },
+      { ...makeCleanupThread("t-2"), workspaceId: "ws-2" },
+      {
+        ...makeCleanupThread("t-archived"),
+        workspaceId: "ws-3",
+        archivedAt: 5,
+      },
+      { ...makeCleanupThread("t-3"), workspaceId: "ws-3" },
+    ];
+    const dispose = registerGlobalShellShortcuts({
+      registry,
+      canShowTerminal: () => false,
+      getActiveExecutionRoot: () => null,
+      getCachedThreads: () => cachedThreads,
+    });
+
+    try {
+      useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+
+      // Next thread from no active thread selects the first active thread.
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "ArrowDown", metaKey: true, altKey: true }),
+          { platform: "macos", modalOpen: false },
+        ),
+      ).toBe("next-thread");
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-1");
+
+      // Next thread steps to t-2, then skips archived thread to t-3, then wraps to t-1.
+      registry.dispatch(
+        keyEvent({ key: "ArrowDown", metaKey: true, altKey: true }),
+        { platform: "macos", modalOpen: false },
+      );
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-2");
+
+      registry.dispatch(
+        keyEvent({ key: "ArrowDown", metaKey: true, altKey: true }),
+        { platform: "macos", modalOpen: false },
+      );
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-3");
+
+      // Previous thread wraps back to t-2.
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "ArrowUp", ctrlKey: true, altKey: true }),
+          { platform: "windows", modalOpen: false },
+        ),
+      ).toBe("previous-thread");
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-2");
+
+      // Mod+[ steps back through visited history (t-3), Mod+] steps forward (t-2).
+      expect(
+        registry.dispatch(keyEvent({ key: "[", metaKey: true }), {
+          platform: "macos",
+          modalOpen: false,
+        }),
+      ).toBe("navigate-thread-back");
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-3");
+
+      expect(
+        registry.dispatch(keyEvent({ key: "]", ctrlKey: true }), {
+          platform: "linux",
+          modalOpen: false,
+        }),
+      ).toBe("navigate-thread-forward");
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-2");
+
+      // With fewer than 2 active threads, adjacent switching is a clean no-op.
+      cachedThreads = [{ ...makeCleanupThread("t-2"), workspaceId: "ws-2" }];
+      const singleThreadEvent = keyEvent({
+        key: "ArrowDown",
+        metaKey: true,
+        altKey: true,
+      });
+      expect(
+        registry.dispatch(singleThreadEvent, {
+          platform: "macos",
+          modalOpen: false,
+        }),
+      ).toBeNull();
+      expect(singleThreadEvent.prevented).toBe(false);
+    } finally {
+      dispose();
+      activateSpy.mockRestore();
+    }
+  });
 });
 
 describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuActions", () => {

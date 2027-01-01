@@ -24,6 +24,7 @@ import {
 import { THREADS_QUERY_KEY } from "@/features/workspace/workspaceCommands";
 import { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
+import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
@@ -47,7 +48,32 @@ export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;
   canShowTerminal: () => boolean;
   getActiveExecutionRoot: () => TerminalExecutionRootRef | null;
+  getCachedThreads?: () => readonly Thread[] | undefined;
   onRequestExit?: () => Promise<void>;
+}
+
+// Resolves the previous or next non-archived thread relative to `activeThreadId` with clean wrap-around.
+function resolveAdjacentActiveThread(
+  threads: readonly Thread[] | undefined,
+  activeThreadId: string | null,
+  direction: -1 | 1,
+): Thread | null {
+  const activeThreads = (threads ?? []).filter(
+    (thread) => thread.archivedAt === null,
+  );
+  if (activeThreads.length === 0) return null;
+  const currentIndex = activeThreadId
+    ? activeThreads.findIndex((thread) => thread.id === activeThreadId)
+    : -1;
+  if (currentIndex === -1) {
+    return direction === 1
+      ? activeThreads[0]
+      : activeThreads[activeThreads.length - 1];
+  }
+  if (activeThreads.length < 2) return null;
+  const nextIndex =
+    (currentIndex + direction + activeThreads.length) % activeThreads.length;
+  return activeThreads[nextIndex] ?? null;
 }
 
 // Registers all global shell-level shortcut actions on `registry` and returns a single cleanup disposer.
@@ -56,6 +82,33 @@ export function registerGlobalShellShortcuts(
 ): () => void {
   const registry = params.registry ?? appShortcutRegistry;
   const requestExit = params.onRequestExit ?? requestAppExit;
+  const getCachedThreads =
+    params.getCachedThreads ??
+    (() => appQueryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY));
+
+  const switchAdjacentThread = (direction: -1 | 1): boolean | undefined => {
+    const nav = useNavigationStore.getState();
+    const target = resolveAdjacentActiveThread(
+      getCachedThreads(),
+      nav.activeThreadId,
+      direction,
+    );
+    if (!target) return false;
+    nav.selectThread(target.id, target.workspaceId);
+    return undefined;
+  };
+
+  const navigateThreadHistory = (direction: -1 | 1): boolean | undefined => {
+    const availableThreads = getCachedThreads();
+    const options = availableThreads ? { availableThreads } : undefined;
+    const nav = useNavigationStore.getState();
+    const targetId =
+      direction === -1
+        ? nav.navigateThreadBack(options)
+        : nav.navigateThreadForward(options);
+    return targetId === null ? false : undefined;
+  };
+
   const disposers: Array<() => void> = [
     registry.register("new-thread", () => {
       useNavigationStore.getState().startNewThread();
@@ -64,6 +117,12 @@ export function registerGlobalShellShortcuts(
       const dialogs = useDialogStore.getState();
       dialogs.setCommandPaletteOpen(!dialogs.commandPaletteOpen);
     }),
+    registry.register("previous-thread", () => switchAdjacentThread(-1)),
+    registry.register("next-thread", () => switchAdjacentThread(1)),
+    registry.register("navigate-thread-back", () => navigateThreadHistory(-1)),
+    registry.register("navigate-thread-forward", () =>
+      navigateThreadHistory(1),
+    ),
     registry.register("toggle-sidebar", () => {
       useLayoutStore
         .getState()
@@ -260,6 +319,8 @@ export function useShellRuntime(params: {
     const stopShortcuts = registerGlobalShellShortcuts({
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
+      getCachedThreads: () =>
+        queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
     });
     const stopWindowKeydown = appShortcutRegistry.attachWindowListener(() => {
       const { hostInfo, settings } = useSettingsStore.getState();

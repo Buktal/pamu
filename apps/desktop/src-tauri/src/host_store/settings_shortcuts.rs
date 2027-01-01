@@ -11,6 +11,10 @@ use super::settings::SettingsError;
 const REBINDABLE_SHORTCUT_IDS: &[&str] = &[
     "new-thread",
     "search-threads",
+    "previous-thread",
+    "next-thread",
+    "navigate-thread-back",
+    "navigate-thread-forward",
     "toggle-sidebar",
     "toggle-side-pane",
     "toggle-terminal",

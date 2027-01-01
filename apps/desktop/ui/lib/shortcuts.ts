@@ -13,6 +13,10 @@ export type ShortcutScope = "global" | "thread" | "composer";
 export type ShortcutLabelKey =
   | "settings.shortcutNewThread"
   | "settings.shortcutSearchThreads"
+  | "settings.shortcutPreviousThread"
+  | "settings.shortcutNextThread"
+  | "settings.shortcutNavigateThreadBack"
+  | "settings.shortcutNavigateThreadForward"
   | "settings.shortcutToggleSidebar"
   | "settings.shortcutToggleSidePane"
   | "settings.shortcutToggleTerminal"
@@ -31,6 +35,10 @@ export type ShortcutLabelKey =
 export type ShortcutId =
   | "new-thread"
   | "search-threads"
+  | "previous-thread"
+  | "next-thread"
+  | "navigate-thread-back"
+  | "navigate-thread-forward"
   | "toggle-sidebar"
   | "toggle-side-pane"
   | "toggle-terminal"
@@ -51,6 +59,7 @@ export interface ShortcutSpec {
   labelKey: ShortcutLabelKey;
   key: string;
   requiresMod: boolean;
+  requiresAlt?: boolean;
   requiresShift?: boolean;
   scope: ShortcutScope;
   /** Whether the integrated terminal lets this chord bubble out to the app shortcut dispatcher. */
@@ -127,6 +136,36 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
     id: "search-threads",
     labelKey: "settings.shortcutSearchThreads",
     key: "k",
+    requiresMod: true,
+    scope: "global",
+  },
+  {
+    id: "previous-thread",
+    labelKey: "settings.shortcutPreviousThread",
+    key: "ArrowUp",
+    requiresMod: true,
+    requiresAlt: true,
+    scope: "global",
+  },
+  {
+    id: "next-thread",
+    labelKey: "settings.shortcutNextThread",
+    key: "ArrowDown",
+    requiresMod: true,
+    requiresAlt: true,
+    scope: "global",
+  },
+  {
+    id: "navigate-thread-back",
+    labelKey: "settings.shortcutNavigateThreadBack",
+    key: "[",
+    requiresMod: true,
+    scope: "global",
+  },
+  {
+    id: "navigate-thread-forward",
+    labelKey: "settings.shortcutNavigateThreadForward",
+    key: "]",
     requiresMod: true,
     scope: "global",
   },
@@ -313,6 +352,7 @@ export function resolveShortcutSpec(
     ...spec,
     key: override.key,
     requiresMod: override.requiresMod,
+    requiresAlt: false,
     requiresShift: override.requiresShift,
   };
 }
@@ -329,7 +369,8 @@ export function isShortcutOverridden(
   return (
     override.key !== base.key ||
     override.requiresMod !== base.requiresMod ||
-    Boolean(override.requiresShift) !== Boolean(base.requiresShift)
+    Boolean(override.requiresShift) !== Boolean(base.requiresShift) ||
+    Boolean(base.requiresAlt)
   );
 }
 
@@ -418,6 +459,7 @@ export function findShortcutConflict(
     if (
       resolved.key === candidate.key &&
       resolved.requiresMod === candidate.requiresMod &&
+      !resolved.requiresAlt &&
       Boolean(resolved.requiresShift) === Boolean(candidate.requiresShift)
     ) {
       return spec.id;
@@ -466,12 +508,19 @@ export function formatShortcutKeys(
       ? "Esc"
       : resolved.key === "Enter"
         ? "↵"
-        : resolved.key.length === 1
-          ? resolved.key.toUpperCase()
-          : resolved.key;
+        : resolved.key === "ArrowUp"
+          ? "↑"
+          : resolved.key === "ArrowDown"
+            ? "↓"
+            : resolved.key.length === 1
+              ? resolved.key.toUpperCase()
+              : resolved.key;
   const keys: string[] = [];
   if (resolved.requiresMod) {
     keys.push(platform === "macos" ? "⌘" : "Ctrl");
+  }
+  if (resolved.requiresAlt) {
+    keys.push(platform === "macos" ? "⌥" : "Alt");
   }
   if (resolved.requiresShift) {
     keys.push(platform === "macos" ? "⇧" : "Shift");
@@ -496,7 +545,7 @@ export function matchAppShortcut(
   platform: HostPlatform,
   overrides?: ShortcutOverridesMap,
 ): ShortcutId | null {
-  if (isImeComposing(event) || event.altKey) return null;
+  if (isImeComposing(event)) return null;
   const modPressed = isModKeyPressed(event, platform);
   const normalizedKey =
     event.key.length === 1 ? event.key.toLowerCase() : event.key;
@@ -504,6 +553,7 @@ export function matchAppShortcut(
   for (const baseSpec of APP_SHORTCUTS) {
     const spec = resolveShortcutSpec(baseSpec, overrides);
     if (spec.requiresMod !== modPressed) continue;
+    if (Boolean(spec.requiresAlt) !== event.altKey) continue;
     // Windows relies on Alt+F4 instead of Ctrl+Q to close or exit the window.
     if (spec.id === "quit-app" && platform === "windows") continue;
     if (event.repeat && spec.id !== "zoom-in" && spec.id !== "zoom-out") {

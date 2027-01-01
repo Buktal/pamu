@@ -655,4 +655,121 @@ describe("shortcuts", () => {
       ),
     ).toBeNull();
   });
+
+  test("matches Alt-modified thread shortcuts, bracket history shortcuts, and formats macOS/non-macOS keycaps", () => {
+    // Alt-modified shortcuts match only when Alt is pressed alongside Mod.
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "ArrowUp", metaKey: true, altKey: true }),
+        "macos",
+      ),
+    ).toBe("previous-thread");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "ArrowDown", ctrlKey: true, altKey: true }),
+        "windows",
+      ),
+    ).toBe("next-thread");
+    expect(
+      matchAppShortcut(keyEvent({ key: "ArrowUp", metaKey: true }), "macos"),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "ArrowDown", ctrlKey: true }),
+        "windows",
+      ),
+    ).toBeNull();
+
+    // Non-Alt shortcuts must still reject events with Alt pressed.
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "n", ctrlKey: true, altKey: true }),
+        "windows",
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "=", ctrlKey: true, altKey: true }),
+        "windows",
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "/", metaKey: true, altKey: true }),
+        "macos",
+      ),
+    ).toBeNull();
+
+    // Mod+[ and Mod+] match history navigation and do not bubble out of terminals.
+    expect(
+      matchAppShortcut(keyEvent({ key: "[", metaKey: true }), "macos"),
+    ).toBe("navigate-thread-back");
+    expect(
+      matchAppShortcut(keyEvent({ key: "]", ctrlKey: true }), "linux"),
+    ).toBe("navigate-thread-forward");
+    expect(
+      shouldBubbleShortcutFromTerminal("navigate-thread-back", "windows"),
+    ).toBe(false);
+    expect(
+      shouldBubbleShortcutFromTerminal("navigate-thread-back", "linux"),
+    ).toBe(false);
+    expect(
+      shouldBubbleShortcutFromTerminal("navigate-thread-forward", "macos"),
+    ).toBe(false);
+
+    // Keycap and label formatting for Alt + arrow keys on macOS and Windows/Linux.
+    expect(
+      formatShortcutKeys(getShortcutSpec("previous-thread"), "macos"),
+    ).toEqual(["⌘", "⌥", "↑"]);
+    expect(
+      formatShortcutKeys(getShortcutSpec("previous-thread"), "windows"),
+    ).toEqual(["Ctrl", "Alt", "↑"]);
+    expect(formatShortcutLabel(getShortcutSpec("next-thread"), "macos")).toBe(
+      "⌘⌥↓",
+    );
+    expect(formatShortcutLabel(getShortcutSpec("next-thread"), "linux")).toBe(
+      "Ctrl+Alt+↓",
+    );
+    expect(
+      formatShortcutLabel(getShortcutSpec("navigate-thread-back"), "macos"),
+    ).toBe("⌘[");
+    expect(
+      formatShortcutLabel(
+        getShortcutSpec("navigate-thread-forward"),
+        "windows",
+      ),
+    ).toBe("Ctrl+]");
+
+    // Non-Alt candidate does not conflict with an Alt-default shortcut, and overriding clears requiresAlt.
+    expect(
+      findShortcutConflict(
+        "search-threads",
+        { key: "ArrowUp", requiresMod: true, requiresShift: false },
+        "macos",
+        {},
+      ),
+    ).toBeNull();
+    const altOverride = {
+      "previous-thread": {
+        key: "ArrowUp",
+        requiresMod: true,
+        requiresShift: false,
+      },
+    };
+    expect(isShortcutOverridden("previous-thread", altOverride)).toBe(true);
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "ArrowUp", metaKey: true }),
+        "macos",
+        altOverride,
+      ),
+    ).toBe("previous-thread");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "ArrowUp", metaKey: true, altKey: true }),
+        "macos",
+        altOverride,
+      ),
+    ).toBeNull();
+  });
 });

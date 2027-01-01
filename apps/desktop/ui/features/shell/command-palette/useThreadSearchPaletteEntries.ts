@@ -7,6 +7,13 @@ import type { TFunction } from "i18next";
 import { useCallback, useMemo } from "react";
 import { openInExternalEditor } from "@/agent/shell";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
+import {
+  openCommitDialog,
+  openPullRequestAction,
+  openPushDialog,
+} from "@/features/workspace/delivery/executionRootDelivery";
+import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import {
@@ -31,6 +38,11 @@ function buildPaletteLabels(t: SearchTranslator) {
     toggleSidePane: t("threadSearch.actionToggleSidePane"),
     openFilesPane: t("threadSearch.actionOpenFilesPane"),
     openChangesPane: t("threadSearch.actionOpenChangesPane"),
+    gitCommit: t("threadSearch.actionGitCommit"),
+    gitPush: t("threadSearch.actionGitPush"),
+    gitCreateBranch: t("threadSearch.actionGitCreateBranch"),
+    gitPullRequest: t("threadSearch.actionGitPullRequest"),
+    manageWorktrees: t("threadSearch.actionManageWorktrees"),
     toggleTerminal: t("threadSearch.actionToggleTerminal"),
     openInExternalEditor: t("threadSearch.actionOpenInExternalEditor"),
     cycleTheme: t("threadSearch.actionCycleTheme"),
@@ -57,6 +69,40 @@ function buildPaletteLabels(t: SearchTranslator) {
   };
 }
 
+// Builds Git, pull request, and worktree palette handlers only when the active workspace is a Git repository.
+function buildGitPaletteHandlers(params: {
+  activeWorkspace: Workspace | null;
+  closeAndRun: (action: () => void) => void;
+}) {
+  const { activeWorkspace, closeAndRun } = params;
+  if (!activeWorkspace?.isGitRepo) {
+    return {};
+  }
+  const workspaceId = activeWorkspace.id;
+  return {
+    onGitCommit: () =>
+      closeAndRun(() => {
+        openCommitDialog();
+      }),
+    onGitPush: () =>
+      closeAndRun(() => {
+        void openPushDialog();
+      }),
+    onGitCreateBranch: () =>
+      closeAndRun(() => {
+        gitWorkflowStore.getState().openCreateBranchDialog();
+      }),
+    onGitPullRequest: () =>
+      closeAndRun(() => {
+        void openPullRequestAction();
+      }),
+    onManageWorktrees: () =>
+      closeAndRun(() => {
+        openManagedWorktreesDialog(workspaceId);
+      }),
+  };
+}
+
 // Builds command palette action handlers that close the dialog before invoking each action.
 function buildPaletteHandlers(params: {
   activeView: ShellView;
@@ -67,6 +113,7 @@ function buildPaletteHandlers(params: {
   const { activeView, activeWorkspace, activeWorktreePath, closeAndRun } =
     params;
   return {
+    ...buildGitPaletteHandlers({ activeWorkspace, closeAndRun }),
     onNewThread: () =>
       closeAndRun(() => useNavigationStore.getState().startNewThread()),
     onOpenSchedules: () =>
