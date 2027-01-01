@@ -9,19 +9,19 @@ import { useTranslation } from "react-i18next";
 import { useThreadStructuralProjection } from "@/agent/projection";
 import { Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { projectAssistantCodeComments } from "@/lib/code-comments";
+import { formatRelativeTime } from "@/lib/format";
+import { useLayoutStore } from "@/state";
 import {
   isSubagentActiveStatus,
   resolveSubagentTabTitle,
   SUBAGENT_STATUS_LABEL_KEYS,
   SubagentStatusAvatar,
-} from "@/features/threads/turn/SubagentSummaryRow";
+} from "./SubagentSummaryRow";
 import {
   collectThreadSubagents,
   type SubagentCapsuleEntry,
-} from "@/features/threads/turn/SubagentsStatusCapsule";
-import { projectAssistantCodeComments } from "@/lib/code-comments";
-import { formatRelativeTime } from "@/lib/format";
-import { useLayoutStore } from "@/state";
+} from "./SubagentsStatusCapsule";
 
 // Extracts one clean preview line from the latest assistant text trace entry or summary.
 function resolveDirectoryPreview(entry: SubagentCapsuleEntry): string | null {

@@ -25,6 +25,7 @@ export type PermissionRuleAuditTurnItem = Extract<
   TurnItem,
   { kind: "permission_rule_audit" }
 >;
+export type UserSteerTurnItem = Extract<TurnItem, { kind: "user_steer" }>;
 
 export interface WorkItemSummary {
   counts: Record<ToolKind, number>;
@@ -81,6 +82,7 @@ export type TurnContentSegment =
       id: string;
       item: PermissionRuleAuditTurnItem;
     }
+  | { kind: "user_steer"; id: string; item: UserSteerTurnItem }
   | {
       kind: "activity_group";
       id: string;
@@ -163,6 +165,8 @@ function computeTurnContentLength(turn: Turn): number {
       total += item.steps.length * 8;
     } else if (item.kind === "compaction") {
       total += (item.summary?.length ?? 0) + (item.error?.length ?? 0);
+    } else if (item.kind === "user_steer") {
+      total += item.prompt.length;
     }
   }
   return total;
@@ -362,58 +366,29 @@ function segmentItems(
       continue;
     }
 
-    if (item.kind === "compaction") {
+    if (
+      item.kind === "compaction" ||
+      item.kind === "handoff" ||
+      item.kind === "fork_notice" ||
+      item.kind === "subagent_summary" ||
+      item.kind === "permission_rule_audit" ||
+      item.kind === "user_steer"
+    ) {
       flushWorkRun(turnId, pendingWork, segments);
       pendingWork = [];
-      segments.push({
-        kind: "compaction",
-        id: item.id,
-        item,
-      });
-      continue;
-    }
-
-    if (item.kind === "handoff") {
-      flushWorkRun(turnId, pendingWork, segments);
-      pendingWork = [];
-      segments.push({
-        kind: "handoff",
-        id: item.id,
-        item,
-      });
-      continue;
-    }
-
-    if (item.kind === "fork_notice") {
-      flushWorkRun(turnId, pendingWork, segments);
-      pendingWork = [];
-      segments.push({
-        kind: "fork_notice",
-        id: item.id,
-        item,
-      });
-      continue;
-    }
-
-    if (item.kind === "subagent_summary") {
-      flushWorkRun(turnId, pendingWork, segments);
-      pendingWork = [];
-      segments.push({
-        kind: "subagent_summary",
-        id: item.id,
-        item,
-      });
-      continue;
-    }
-
-    if (item.kind === "permission_rule_audit") {
-      flushWorkRun(turnId, pendingWork, segments);
-      pendingWork = [];
-      segments.push({
-        kind: "permission_rule_audit",
-        id: item.id,
-        item,
-      });
+      if (item.kind === "compaction") {
+        segments.push({ kind: "compaction", id: item.id, item });
+      } else if (item.kind === "handoff") {
+        segments.push({ kind: "handoff", id: item.id, item });
+      } else if (item.kind === "fork_notice") {
+        segments.push({ kind: "fork_notice", id: item.id, item });
+      } else if (item.kind === "subagent_summary") {
+        segments.push({ kind: "subagent_summary", id: item.id, item });
+      } else if (item.kind === "permission_rule_audit") {
+        segments.push({ kind: "permission_rule_audit", id: item.id, item });
+      } else {
+        segments.push({ kind: "user_steer", id: item.id, item });
+      }
       continue;
     }
 
@@ -462,7 +437,8 @@ function countWorkItemsInSegments(
       segment.kind !== "handoff" &&
       segment.kind !== "fork_notice" &&
       segment.kind !== "subagent_summary" &&
-      segment.kind !== "permission_rule_audit"
+      segment.kind !== "permission_rule_audit" &&
+      segment.kind !== "user_steer"
     ) {
       total += 1;
     }

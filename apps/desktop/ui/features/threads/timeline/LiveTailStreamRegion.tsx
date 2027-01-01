@@ -11,8 +11,8 @@ import { useLiveTailTurns } from "@/agent/projection";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { TurnFailureRecoveryActions } from "@/features/threads/failure";
 import type { ThreadForkContext } from "@/features/threads/fork";
+import type { SubagentRowControls } from "@/features/threads/subagents/SubagentSummaryRow";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
-import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { EMPTY_TIMELINE_MATCHES, TimelineTurnRow } from "./TimelineTurnRow";
 import {
@@ -32,6 +32,8 @@ export interface LiveTailStreamRegionProps {
   activeMatchIndex: number;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  regenerateDisabled?: boolean;
+  onRegenerateTurn?: (turnId: string) => void;
   latestTurnId: string | null;
   latestTurnFailureRecovery?: TurnFailureRecoveryActions;
   showMarkdownFallbackRing: boolean;
@@ -58,6 +60,7 @@ function resolveLiveTailRow(
     liveTurn,
     row.hasPendingInteraction,
     row.canRetry,
+    row.isLatestStandardTurn,
   );
 }
 
@@ -72,6 +75,8 @@ export const LiveTailStreamRegion = memo(function LiveTailStreamRegion({
   activeMatchIndex,
   retryDisabled,
   onRetryTurn,
+  regenerateDisabled,
+  onRegenerateTurn,
   latestTurnId,
   latestTurnFailureRecovery,
   showMarkdownFallbackRing,
@@ -122,6 +127,8 @@ export const LiveTailStreamRegion = memo(function LiveTailStreamRegion({
               activeMatchIndex={activeMatchIndex}
               retryDisabled={retryDisabled}
               onRetryTurn={onRetryTurn}
+              regenerateDisabled={regenerateDisabled}
+              onRegenerateTurn={onRegenerateTurn}
               failureRecovery={
                 effectiveRow.turnId === latestTurnId
                   ? latestTurnFailureRecovery
