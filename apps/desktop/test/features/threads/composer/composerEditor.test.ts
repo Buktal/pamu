@@ -6,9 +6,13 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  $createNodeSelection,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $isElementNode,
+  $isTextNode,
+  $setSelection,
   createEditor,
 } from "lexical";
 import { createElement } from "react";
@@ -37,6 +41,10 @@ import {
   shouldFreezeTriggerWhileComposing,
   shouldSubmitComposerEnter,
 } from "@/features/threads/composer-editor/tokenTriggers";
+import {
+  $readCollapsedTextSelection,
+  createReconciledTokenReader,
+} from "@/features/threads/composer-editor/useLexicalTokenPopover";
 import {
   $applyWorkspaceReferenceIssues,
   $collectWorkspaceReferenceNodes,
@@ -770,5 +778,226 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
     expect(controller.escape(null)).toBe(true);
     expect(committed).toBe(1);
     expect(dismissed).toBe(1);
+  });
+
+  test("$readCollapsedTextSelection guards null, expanded, and non-text selections and snapshots collapsed TextNodes", () => {
+    const editor = createHeadlessComposerEditor();
+    let textKey = "";
+    let chipKey = "";
+
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const paragraph = $createParagraphNode();
+        const textNode = $createTextNode("open @src/app.ts");
+        const chipNode = $createWorkspaceReferenceNode({
+          relativePath: "src/app.ts",
+          label: "app.ts",
+          kind: "file",
+        });
+        textKey = textNode.getKey();
+        chipKey = chipNode.getKey();
+        paragraph.append(textNode, chipNode);
+        root.append(paragraph);
+        $setSelection(null);
+      },
+      { discrete: true },
+    );
+
+    // Null selection returns null.
+    expect(
+      editor.getEditorState().read(() => $readCollapsedTextSelection()),
+    ).toBeNull();
+
+    // Expanded range selection returns null.
+    editor.update(
+      () => {
+        const paragraph = $getRoot().getFirstChild();
+        const textNode = $isElementNode(paragraph)
+          ? paragraph.getFirstChild()
+          : null;
+        if ($isTextNode(textNode)) {
+          textNode.select(5, 9);
+        }
+      },
+      { discrete: true },
+    );
+    expect(
+      editor.getEditorState().read(() => $readCollapsedTextSelection()),
+    ).toBeNull();
+
+    // Element-anchored collapsed selection returns null.
+    editor.update(
+      () => {
+        const paragraph = $getRoot().getFirstChild();
+        if ($isElementNode(paragraph)) {
+          paragraph.select(0, 0);
+        }
+      },
+      { discrete: true },
+    );
+    expect(
+      editor.getEditorState().read(() => $readCollapsedTextSelection()),
+    ).toBeNull();
+
+    // NodeSelection on a decorator chip returns null.
+    editor.update(
+      () => {
+        const nodeSelection = $createNodeSelection();
+        nodeSelection.add(chipKey);
+        $setSelection(nodeSelection);
+      },
+      { discrete: true },
+    );
+    expect(
+      editor.getEditorState().read(() => $readCollapsedTextSelection()),
+    ).toBeNull();
+
+    // Collapsed TextNode selection returns the node and exact snapshot.
+    editor.update(
+      () => {
+        const paragraph = $getRoot().getFirstChild();
+        const textNode = $isElementNode(paragraph)
+          ? paragraph.getFirstChild()
+          : null;
+        if ($isTextNode(textNode)) {
+          textNode.select(9, 9);
+        }
+      },
+      { discrete: true },
+    );
+    editor.getEditorState().read(() => {
+      const current = $readCollapsedTextSelection();
+      expect(current).not.toBeNull();
+      expect(current?.node.getKey()).toBe(textKey);
+      expect(current?.snapshot).toEqual({
+        cursorOffset: 9,
+        nodeKey: textKey,
+        text: "open @src/app.ts",
+        textBeforeCursor: "open @src",
+      });
+    });
+  });
+
+  test("createReconciledTokenReader reconciles @ and $ triggers and clears on expanded or non-text selections", () => {
+    const editor = createHeadlessComposerEditor();
+    const readMention = createReconciledTokenReader(["@"]);
+    const readSkill = createReconciledTokenReader(["$"]);
+
+    let textKey = "";
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const paragraph = $createParagraphNode();
+        const textNode = $createTextNode("open @src/app");
+        textKey = textNode.getKey();
+        paragraph.append(textNode);
+        root.append(paragraph);
+        textNode.select(9, 9);
+      },
+      { discrete: true },
+    );
+
+    const initial = readMention({
+      editorState: editor.getEditorState(),
+      previousToken: null,
+      selectionOnly: false,
+      isComposing: false,
+    });
+    expect(initial.nextToken).toEqual({
+      trigger: "@",
+      query: "src",
+      nodeKey: textKey,
+      tokenStart: 5,
+      tokenEnd: 9,
+      tokenText: "@src",
+    });
+
+    // A `$` reader ignores `@` tokens.
+    expect(
+      readSkill({
+        editorState: editor.getEditorState(),
+        previousToken: null,
+        selectionOnly: false,
+        isComposing: false,
+      }),
+    ).toEqual({ nextToken: null });
+
+    // Selection-only caret move inside `@src` preserves the previous token snapshot reference.
+    editor.update(
+      () => {
+        const paragraph = $getRoot().getFirstChild();
+        const textNode = $isElementNode(paragraph)
+          ? paragraph.getFirstChild()
+          : null;
+        if ($isTextNode(textNode)) {
+          textNode.select(7, 7);
+        }
+      },
+      { discrete: true },
+    );
+    const reconciled = readMention({
+      editorState: editor.getEditorState(),
+      previousToken: initial.nextToken,
+      selectionOnly: true,
+      isComposing: false,
+    });
+    expect(reconciled.nextToken).toBe(initial.nextToken);
+
+    // Expanded selection clears the active token.
+    editor.update(
+      () => {
+        const paragraph = $getRoot().getFirstChild();
+        const textNode = $isElementNode(paragraph)
+          ? paragraph.getFirstChild()
+          : null;
+        if ($isTextNode(textNode)) {
+          textNode.select(5, 9);
+        }
+      },
+      { discrete: true },
+    );
+    expect(
+      readMention({
+        editorState: editor.getEditorState(),
+        previousToken: initial.nextToken,
+        selectionOnly: true,
+        isComposing: false,
+      }),
+    ).toEqual({ nextToken: null });
+
+    // `$` trigger extraction works via the shared reader.
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const paragraph = $createParagraphNode();
+        const textNode = $createTextNode("run $deploy");
+        textKey = textNode.getKey();
+        paragraph.append(textNode);
+        root.append(paragraph);
+        textNode.select(11, 11);
+      },
+      { discrete: true },
+    );
+    expect(
+      readSkill({
+        editorState: editor.getEditorState(),
+        previousToken: null,
+        selectionOnly: false,
+        isComposing: false,
+      }),
+    ).toEqual({
+      nextToken: {
+        trigger: "$",
+        query: "deploy",
+        nodeKey: textKey,
+        tokenStart: 4,
+        tokenEnd: 11,
+        tokenText: "$deploy",
+      },
+    });
   });
 });
