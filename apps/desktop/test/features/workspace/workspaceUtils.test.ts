@@ -1,5 +1,5 @@
 /**
- * Unit tests for workspace grouping, filtering, relative timestamps, and middle path truncation.
+ * Unit tests for workspace grouping, filtering, and relative timestamps.
  */
 import { describe, expect, test } from "bun:test";
 import { arrayMove } from "@dnd-kit/sortable";
@@ -11,7 +11,6 @@ import {
   selectNextActiveThreadAfterRemoval,
   sliceVisibleWorkspaceThreads,
   sortWorkspaceThreads,
-  truncatePathMiddle,
   validateThreadTitleInput,
 } from "@/features/workspace/workspaceUtils";
 import { formatRelativeTime } from "@/lib/format";
@@ -183,21 +182,6 @@ describe("formatRelativeTime", () => {
     expect(formatRelativeTime(now - 5 * 60_000, "zh-CN", now)).toBe("5分钟");
     expect(formatRelativeTime(now - 3 * 3600_000, "en-US", now)).toBe("3h");
     expect(formatRelativeTime(now - 2 * 86_400_000, "zh-CN", now)).toBe("2天");
-  });
-});
-
-describe("truncatePathMiddle", () => {
-  test("preserves short paths and compresses long paths with an ellipsis", () => {
-    expect(truncatePathMiddle("D:\\Project\\Pamu", 30)).toBe(
-      "D:\\Project\\Pamu",
-    );
-    const shortened = truncatePathMiddle(
-      "C:\\Users\\Developer\\Workspaces\\Organization\\SuperLongProjectName",
-      28,
-    );
-    expect(shortened.length).toBe(28);
-    expect(shortened.includes("…")).toBe(true);
-    expect(shortened.endsWith("ProjectName")).toBe(true);
   });
 });
 

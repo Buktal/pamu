@@ -19,9 +19,9 @@ import i18n from "@/i18n";
 import { writeClipboardText } from "@/lib/clipboard";
 import {
   joinWorkspaceAbsolutePath,
-  normalizeExecutionRootPathKey,
   normalizeWorktreePath,
   resolveRevealInFileManagerKey,
+  resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
 
 import {
@@ -32,7 +32,7 @@ import {
   useNavigationStore,
 } from "@/state";
 
-export { resolveRevealInFileManagerKey };
+export { resolveRevealInFileManagerKey, resolveThreadExecutionPath };
 
 const ACTIVE_LOG_FILE_NAME = "pamu.log";
 
@@ -44,23 +44,6 @@ export type CopiedThreadValueKey =
 // Returns whether quick or menu archiving must stay blocked because a turn or interaction is active.
 export function isThreadArchiveBlocked(liveStatus: ThreadLiveStatus): boolean {
   return liveStatus === "running" || liveStatus === "pending-approval";
-}
-
-// Resolves the physical execution directory bound to a thread, honoring monorepo worktree subdirectories.
-export function resolveThreadExecutionPath(
-  thread: Pick<Thread, "workspace" | "worktreePath">,
-): string {
-  const worktree = normalizeWorktreePath(thread.worktreePath);
-  if (!worktree) return thread.workspace;
-  const workspaceKey = normalizeExecutionRootPathKey(thread.workspace);
-  const worktreeKey = normalizeExecutionRootPathKey(worktree);
-  if (
-    workspaceKey === worktreeKey ||
-    workspaceKey.startsWith(`${worktreeKey}/`)
-  ) {
-    return thread.workspace;
-  }
-  return worktree;
 }
 
 // Joins the host-provided log directory with the active rolling log filename.

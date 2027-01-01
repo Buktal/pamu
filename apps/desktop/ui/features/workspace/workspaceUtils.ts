@@ -185,16 +185,6 @@ function threadMatchesQuery(thread: Thread, query: string): boolean {
   );
 }
 
-// Shortens long filesystem paths from the middle so drive/root and leaf folder remain visible.
-export function truncatePathMiddle(path: string, maxLength = 42): string {
-  if (path.length <= maxLength || maxLength < 10) {
-    return path;
-  }
-  const head = Math.ceil((maxLength - 1) * 0.4);
-  const tail = maxLength - 1 - head;
-  return `${path.slice(0, head)}…${path.slice(path.length - tail)}`;
-}
-
 // Computes the next workspace ID order after shifting `workspaceId` by `offset` positions, or null if unchanged.
 export function moveWorkspaceByOffset(
   workspaceIds: readonly string[],
