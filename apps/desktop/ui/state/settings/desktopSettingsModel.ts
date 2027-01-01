@@ -97,6 +97,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   disabledUserSkills: [],
   workspaceReasoningEfforts: {},
   workspaceCommandRules: {},
+  composerSendKey: "enter",
+  shortcutOverrides: {},
 };
 
 // Trims whitespace and one outer pair of matching quotes from a user-entered path.
@@ -351,5 +353,10 @@ export function applySettingsPatch(
         : current.disabledUserSkills,
     workspaceReasoningEfforts,
     workspaceCommandRules,
+    composerSendKey: patch.composerSendKey ?? current.composerSendKey,
+    shortcutOverrides:
+      patch.shortcutOverrides !== undefined && patch.shortcutOverrides !== null
+        ? { ...patch.shortcutOverrides }
+        : current.shortcutOverrides,
   };
 }

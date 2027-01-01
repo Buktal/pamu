@@ -2408,4 +2408,139 @@ mod external_mcp_store_tests {
             .expect("claude instance must exist");
         assert_eq!(claude.last_permission_mode, Some(PermissionMode::Ask));
     }
+
+    #[test]
+    fn settings_patch_validates_and_persists_send_key_and_shortcut_overrides() {
+        use std::collections::BTreeMap;
+
+        use pamu_agent_runtime::host_contracts::{
+            ComposerSendKey, DesktopSettingsPatch, ShortcutBindingOverride,
+        };
+
+        use super::super::{
+            settings::SettingsError,
+            settings_patch::{SettingsPatchError, apply_desktop_settings_patch},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+
+        assert_eq!(store.current().composer_send_key, ComposerSendKey::Enter);
+        assert!(store.current().shortcut_overrides.is_empty());
+
+        let mut valid_overrides = BTreeMap::new();
+        valid_overrides.insert(
+            "search-threads".to_string(),
+            ShortcutBindingOverride {
+                key: "P".to_string(),
+                requires_mod: true,
+                requires_shift: true,
+            },
+        );
+        valid_overrides.insert(
+            "toggle-terminal".to_string(),
+            ShortcutBindingOverride {
+                key: "F12".to_string(),
+                requires_mod: false,
+                requires_shift: false,
+            },
+        );
+        let saved = store
+            .update(|settings| {
+                apply_desktop_settings_patch(
+                    settings,
+                    DesktopSettingsPatch {
+                        composer_send_key: Some(ComposerSendKey::ModEnter),
+                        shortcut_overrides: Some(valid_overrides.clone()),
+                        ..DesktopSettingsPatch::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        assert_eq!(saved.composer_send_key, ComposerSendKey::ModEnter);
+        assert_eq!(
+            saved.shortcut_overrides.get("search-threads"),
+            Some(&ShortcutBindingOverride {
+                key: "p".to_string(),
+                requires_mod: true,
+                requires_shift: true,
+            })
+        );
+        assert_eq!(
+            saved.shortcut_overrides.get("toggle-terminal"),
+            Some(&ShortcutBindingOverride {
+                key: "F12".to_string(),
+                requires_mod: false,
+                requires_shift: false,
+            })
+        );
+
+        let reloaded = SettingsStore::load(dir.path()).unwrap();
+        assert_eq!(
+            reloaded.current().composer_send_key,
+            ComposerSendKey::ModEnter
+        );
+        assert_eq!(reloaded.current().shortcut_overrides.len(), 2);
+
+        // Reject locked `close-view`, unknown IDs, bare printable keys, and reserved Mod+Q.
+        let invalid_cases = [
+            (
+                "close-view",
+                ShortcutBindingOverride {
+                    key: "x".to_string(),
+                    requires_mod: true,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "nonexistent-action",
+                ShortcutBindingOverride {
+                    key: "x".to_string(),
+                    requires_mod: true,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "a".to_string(),
+                    requires_mod: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "q".to_string(),
+                    requires_mod: true,
+                    requires_shift: false,
+                },
+            ),
+        ];
+        for (id, binding) in invalid_cases {
+            let mut overrides = BTreeMap::new();
+            overrides.insert(id.to_string(), binding);
+            let mut candidate = store.current();
+            let err = apply_desktop_settings_patch(
+                &mut candidate,
+                DesktopSettingsPatch {
+                    shortcut_overrides: Some(overrides),
+                    ..DesktopSettingsPatch::default()
+                },
+                None,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    SettingsPatchError::Settings(SettingsError::InvalidSettings)
+                ),
+                "expected InvalidSettings for {id}, got {err:?}"
+            );
+        }
+    }
 }

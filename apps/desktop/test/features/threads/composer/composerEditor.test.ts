@@ -35,6 +35,7 @@ import {
   reconcileActiveTokenSnapshot,
   resolveDroppedWorkspacePaths,
   shouldFreezeTriggerWhileComposing,
+  shouldInterruptSubmitComposerEnter,
   shouldSubmitComposerEnter,
 } from "@/features/threads/composer-editor/tokenTriggers";
 import {
@@ -218,6 +219,74 @@ describe("@ trigger extraction, CJK prefix, email exemption, IME safety, and key
       shouldSubmitComposerEnter({
         isComposing: false,
         popoverOpen: false,
+        hasContent: true,
+      }),
+    ).toBe(true);
+
+    // Mod+Enter mode: plain Enter inserts newline, Mod+Enter submits, Mod+Shift+Enter interrupts.
+    expect(
+      shouldSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "macos",
+        hasContent: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "macos",
+        metaKey: true,
+        hasContent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "windows",
+        ctrlKey: true,
+        hasContent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "macos",
+        metaKey: true,
+        shiftKey: true,
+        hasContent: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterruptSubmitComposerEnter({
+        sendKey: "enter",
+        platform: "macos",
+        metaKey: true,
+        hasContent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterruptSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "macos",
+        metaKey: true,
+        hasContent: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldInterruptSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "macos",
+        metaKey: true,
+        shiftKey: true,
+        hasContent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldInterruptSubmitComposerEnter({
+        sendKey: "mod_enter",
+        platform: "windows",
+        ctrlKey: true,
+        shiftKey: true,
         hasContent: true,
       }),
     ).toBe(true);

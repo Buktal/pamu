@@ -5,6 +5,7 @@
  */
 
 import {
+  type ComposerSendKey,
   type CreateProviderInstanceInput,
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
@@ -16,6 +17,7 @@ import {
   type OutboundProxySettingsPatch,
   type PermissionMode,
   type ProviderInstanceConfig,
+  type ShortcutBindingOverride,
   type ThemePreference,
   type UpdateProviderInstanceInput,
   type WorkspaceCommandRule,
@@ -73,6 +75,12 @@ export interface SettingsStoreState {
   setOutboundProxy: (
     outboundProxy: OutboundProxySettingsPatch,
   ) => Promise<boolean>;
+  setComposerSendKey: (composerSendKey: ComposerSendKey) => Promise<boolean>;
+  setShortcutOverride: (
+    shortcutId: string,
+    binding: ShortcutBindingOverride | null,
+  ) => Promise<boolean>;
+  resetAllShortcuts: () => Promise<boolean>;
   setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
   setWorkspaceReasoningEffort: (
     scopeKey: string,
@@ -416,6 +424,24 @@ function commitDeleteProviderInstance(
   });
 }
 
+// Updates or clears a single user shortcut override inside the serialized settings write queue.
+function commitShortcutOverride(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  shortcutId: string,
+  binding: ShortcutBindingOverride | null,
+): Promise<boolean> {
+  return enqueueSettingsMutation(async () => {
+    const nextOverrides = { ...get().settings.shortcutOverrides };
+    if (binding === null) {
+      delete nextOverrides[shortcutId];
+    } else {
+      nextOverrides[shortcutId] = binding;
+    }
+    return runSettingsPatch(get, set, { shortcutOverrides: nextOverrides });
+  });
+}
+
 // Requests the desktop host to open the writable local log directory.
 async function openSettingsLogDir(): Promise<void> {
   try {
@@ -468,6 +494,15 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setCodeFontSize: (codeFontSize) => commitCodeFontSize(get, set, codeFontSize),
   setOutboundProxy: (outboundProxy) =>
     commitSettingsPatch(get, set, { outboundProxy }),
+  setComposerSendKey: (composerSendKey) =>
+    commitSettingsPatch(get, set, { composerSendKey }),
+  setShortcutOverride: (shortcutId, binding) =>
+    commitShortcutOverride(get, set, shortcutId, binding),
+  resetAllShortcuts: () =>
+    commitSettingsPatch(get, set, {
+      composerSendKey: "enter",
+      shortcutOverrides: {},
+    }),
   setDisabledUserSkills: (disabledUserSkills) =>
     commitSettingsPatch(get, set, { disabledUserSkills }),
   setWorkspaceReasoningEffort: (scopeKey, reasoningEffort) =>

@@ -40,6 +40,7 @@ import {
   isBlockingModalOpen,
   selectIsBlockingModalOpen,
   useDialogStore,
+  useSettingsStore,
 } from "@/state";
 import {
   createTerminalPathValidator,
@@ -222,6 +223,7 @@ export function attachTerminalKeyboardPolicy(
       allowEscapeFocusInModal: Boolean(
         handlers.allowEscapeFocusInModalRef?.current,
       ),
+      shortcutOverrides: useSettingsStore.getState().settings.shortcutOverrides,
     });
     if (decision.preventDefault) {
       event.preventDefault();

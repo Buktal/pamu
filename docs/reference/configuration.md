@@ -30,6 +30,8 @@
 | `disabledUserSkills`           | `string[]`                                                                                        | `[]`（上限 `256`）                     | 用户全局禁用的技能标识列表                                                                           |
 | `workspaceReasoningEfforts`    | `Record<string, string>`                                                                          | `{}`（上限 `256`）                     | 按 `<workspaceId>:<instanceId>` 记忆的思考强度                                                       |
 | `workspaceCommandRules`        | `Record<string, WorkspaceCommandRule[]>`                                                          | `{}`（上限 `128` 仓库 × `128` 条规则） | 按规范仓库根键持久化并跨 Git Worktree 共享的命令允许/拒绝规则                                        |
+| `composerSendKey`              | `"enter" \| "mod_enter"`                                                                          | `"enter"`                              | 对话输入框发送消息快捷键偏好（`Enter` 或 `Mod+Enter`）                                               |
+| `shortcutOverrides`            | `Record<string, ShortcutBindingOverride>`                                                         | `{}`（仅限可重绑快捷键 ID）            | 用户自定义的快捷键覆盖映射（不含锁定的 `close-view`）                                                |
 
 ## 仓库与工作区配置文件
 

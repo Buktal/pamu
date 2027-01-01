@@ -261,10 +261,14 @@ export function useShellRuntime(params: {
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
     });
-    const stopWindowKeydown = appShortcutRegistry.attachWindowListener(() => ({
-      platform: useSettingsStore.getState().hostInfo.platform,
-      modalOpen: isBlockingModalOpen(),
-    }));
+    const stopWindowKeydown = appShortcutRegistry.attachWindowListener(() => {
+      const { hostInfo, settings } = useSettingsStore.getState();
+      return {
+        platform: hostInfo.platform,
+        modalOpen: isBlockingModalOpen(),
+        shortcutOverrides: settings.shortcutOverrides,
+      };
+    });
 
     return () => {
       for (const dispose of asyncDisposers) dispose();

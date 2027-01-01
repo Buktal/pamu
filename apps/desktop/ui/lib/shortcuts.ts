@@ -5,7 +5,7 @@
  * bindings through one window listener with scope priority and unified modal-blocking support.
  */
 
-import type { HostPlatform } from "@pamu/contracts";
+import type { HostPlatform, ShortcutBindingOverride } from "@pamu/contracts";
 import { useEffect, useRef } from "react";
 
 export type ShortcutScope = "global" | "thread" | "composer";
@@ -68,9 +68,20 @@ export interface RegisterShortcutOptions {
   allowWhenModalOpen?: boolean;
 }
 
+export type ShortcutOverridesMap = Readonly<
+  Record<string, ShortcutBindingOverride | undefined>
+>;
+
+export type ShortcutCaptureResult =
+  | { status: "ignore" }
+  | { status: "cancel" }
+  | { status: "error"; reason: "missing-modifier" | "reserved" }
+  | { status: "captured"; binding: ShortcutBindingOverride };
+
 export interface ShortcutDispatchContext {
   platform: HostPlatform;
   modalOpen: boolean;
+  shortcutOverrides?: ShortcutOverridesMap;
 }
 
 interface RegisteredShortcutEntry {
@@ -285,6 +296,136 @@ export function getShortcutSpec(id: ShortcutId): ShortcutSpec {
   return spec;
 }
 
+// Returns whether `id` allows user keybinding overrides (`close-view` stays locked to Escape).
+export function isShortcutRebindable(id: ShortcutId): boolean {
+  return id !== "close-view";
+}
+
+// Merges a static shortcut spec with an optional user override map while keeping locked shortcuts unchanged.
+export function resolveShortcutSpec(
+  spec: ShortcutSpec,
+  overrides?: ShortcutOverridesMap,
+): ShortcutSpec {
+  if (!isShortcutRebindable(spec.id)) return spec;
+  const override = overrides?.[spec.id];
+  if (!override) return spec;
+  return {
+    ...spec,
+    key: override.key,
+    requiresMod: override.requiresMod,
+    requiresShift: override.requiresShift,
+  };
+}
+
+// Returns whether `id` currently has an active override differing from its default `APP_SHORTCUTS` chord.
+export function isShortcutOverridden(
+  id: ShortcutId,
+  overrides?: ShortcutOverridesMap,
+): boolean {
+  if (!isShortcutRebindable(id)) return false;
+  const override = overrides?.[id];
+  if (!override) return false;
+  const base = getShortcutSpec(id);
+  return (
+    override.key !== base.key ||
+    override.requiresMod !== base.requiresMod ||
+    Boolean(override.requiresShift) !== Boolean(base.requiresShift)
+  );
+}
+
+const MODIFIER_ONLY_KEYS = new Set([
+  "Shift",
+  "Control",
+  "Meta",
+  "Alt",
+  "OS",
+  "Process",
+  "Dead",
+  "Unidentified",
+]);
+
+// Returns whether `key` is a function key (`F1`–`F12`) that may be bound without `Mod`.
+function isFunctionKeyToken(key: string): boolean {
+  if (!key.startsWith("F")) return false;
+  const num = Number(key.slice(1));
+  return Number.isInteger(num) && num >= 1 && num <= 12;
+}
+
+// Captures a validated shortcut override from a recording keydown event with IME, Escape, and OS-chord guards.
+export function captureShortcutFromKeyboardEvent(
+  event: KeyboardEvent,
+  platform: HostPlatform,
+  targetId: ShortcutId,
+): ShortcutCaptureResult {
+  if (isImeComposing(event) || MODIFIER_ONLY_KEYS.has(event.key)) {
+    return { status: "ignore" };
+  }
+  const normalizedKey =
+    event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (
+    normalizedKey === "Escape" &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey
+  ) {
+    return { status: "cancel" };
+  }
+  if (normalizedKey === "Escape") {
+    return { status: "error", reason: "reserved" };
+  }
+  // Reject Alt chords (including Windows Alt+F4) because persisted overrides model Mod/Shift chords.
+  if (event.altKey) {
+    return {
+      status: "error",
+      reason:
+        normalizedKey.toLowerCase() === "f4" ? "reserved" : "missing-modifier",
+    };
+  }
+  const modPressed = isModKeyPressed(event, platform);
+  if (!modPressed && !isFunctionKeyToken(normalizedKey)) {
+    return { status: "error", reason: "missing-modifier" };
+  }
+  if (
+    targetId !== "quit-app" &&
+    modPressed &&
+    !event.shiftKey &&
+    normalizedKey === "q"
+  ) {
+    return { status: "error", reason: "reserved" };
+  }
+  return {
+    status: "captured",
+    binding: {
+      key: normalizedKey,
+      requiresMod: modPressed,
+      requiresShift: Boolean(event.shiftKey),
+    },
+  };
+}
+
+// Finds another active shortcut on `platform` whose effective chord conflicts with `candidate`.
+export function findShortcutConflict(
+  targetId: ShortcutId,
+  candidate: ShortcutBindingOverride,
+  platform: HostPlatform,
+  overrides?: ShortcutOverridesMap,
+): ShortcutId | null {
+  for (const spec of APP_SHORTCUTS) {
+    if (spec.id === targetId) continue;
+    if (spec.id === "quit-app" && platform === "windows") continue;
+    const resolved = resolveShortcutSpec(spec, overrides);
+    if (
+      resolved.key === candidate.key &&
+      resolved.requiresMod === candidate.requiresMod &&
+      Boolean(resolved.requiresShift) === Boolean(candidate.requiresShift)
+    ) {
+      return spec.id;
+    }
+  }
+  return null;
+}
+
 // Detects active IME composition across WebView2, WKWebView, and WebKitGTK (`isComposing`, `keyCode === 229`, or `Process` key).
 export function isImeComposing(
   event: Pick<KeyboardEvent, "isComposing" | "keyCode" | "key">,
@@ -313,22 +454,26 @@ export function isModEnterSubmit(
   return isModKeyPressed(event, platform);
 }
 
-// Formats a shortcut spec into platform-conventional key labels for UI display.
+// Formats a shortcut spec (with optional user overrides) into platform-conventional key labels for UI display.
 export function formatShortcutKeys(
   spec: ShortcutSpec,
   platform: HostPlatform,
+  overrides?: ShortcutOverridesMap,
 ): string[] {
+  const resolved = resolveShortcutSpec(spec, overrides);
   const keyLabel =
-    spec.key === "Escape"
+    resolved.key === "Escape"
       ? "Esc"
-      : spec.key === "Enter"
+      : resolved.key === "Enter"
         ? "↵"
-        : spec.key.toUpperCase();
+        : resolved.key.length === 1
+          ? resolved.key.toUpperCase()
+          : resolved.key;
   const keys: string[] = [];
-  if (spec.requiresMod) {
+  if (resolved.requiresMod) {
     keys.push(platform === "macos" ? "⌘" : "Ctrl");
   }
-  if (spec.requiresShift) {
+  if (resolved.requiresShift) {
     keys.push(platform === "macos" ? "⇧" : "Shift");
   }
   keys.push(keyLabel);
@@ -339,37 +484,47 @@ export function formatShortcutKeys(
 export function formatShortcutLabel(
   spec: ShortcutSpec,
   platform: HostPlatform,
+  overrides?: ShortcutOverridesMap,
 ): string {
-  const keys = formatShortcutKeys(spec, platform);
+  const keys = formatShortcutKeys(spec, platform, overrides);
   return platform === "macos" ? keys.join("") : keys.join("+");
 }
 
-// Matches a keyboard event against the registered application shortcuts.
+// Matches a keyboard event against the registered application shortcuts with optional user overrides.
 export function matchAppShortcut(
   event: KeyboardEvent,
   platform: HostPlatform,
+  overrides?: ShortcutOverridesMap,
 ): ShortcutId | null {
   if (isImeComposing(event) || event.altKey) return null;
   const modPressed = isModKeyPressed(event, platform);
   const normalizedKey =
     event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
-  for (const spec of APP_SHORTCUTS) {
+  for (const baseSpec of APP_SHORTCUTS) {
+    const spec = resolveShortcutSpec(baseSpec, overrides);
     if (spec.requiresMod !== modPressed) continue;
     // Windows relies on Alt+F4 instead of Ctrl+Q to close or exit the window.
     if (spec.id === "quit-app" && platform === "windows") continue;
     if (event.repeat && spec.id !== "zoom-in" && spec.id !== "zoom-out") {
       continue;
     }
-    // Allow Shift+`=` (`+`) to match `zoom-in` on layouts where `+` requires Shift.
+    // Allow Shift+`=` (`+`) to match default `zoom-in` on layouts where `+` requires Shift.
     if (
       spec.id === "zoom-in" &&
+      spec.key === "=" &&
+      !spec.requiresShift &&
       (normalizedKey === "=" || normalizedKey === "+")
     ) {
       return spec.id;
     }
     // Allow Shift+`/` on non-US keyboard layouts where `/` requires Shift.
-    if (spec.id === "open-model-picker" && normalizedKey === "/") {
+    if (
+      spec.id === "open-model-picker" &&
+      spec.key === "/" &&
+      !spec.requiresShift &&
+      normalizedKey === "/"
+    ) {
       return spec.id;
     }
     if (Boolean(spec.requiresShift) !== event.shiftKey) continue;
@@ -389,7 +544,11 @@ export function createShortcutRegistry(): ShortcutRegistry {
     context: ShortcutDispatchContext,
   ): ShortcutId | null => {
     if (event.defaultPrevented) return null;
-    const matched = matchAppShortcut(event, context.platform);
+    const matched = matchAppShortcut(
+      event,
+      context.platform,
+      context.shortcutOverrides,
+    );
     if (!matched) return null;
 
     const list = entriesById.get(matched);

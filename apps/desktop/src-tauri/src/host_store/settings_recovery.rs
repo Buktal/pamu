@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, HashSet};
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS,
     host_contracts::{
-        AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DesktopSettings, LanguagePreference,
-        MAX_CODE_FONT_SIZE, MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS,
-        MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+        AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, ComposerSendKey, DesktopSettings,
+        LanguagePreference, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULES_PER_WORKSPACE,
+        MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
         MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
         MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings,
-        SettingsRecoveryKind, SettingsRecoveryNotice, ThemePreference, WindowState,
-        WorkspaceCommandRule,
+        SettingsRecoveryKind, SettingsRecoveryNotice, ShortcutBindingOverride, ThemePreference,
+        WindowState, WorkspaceCommandRule,
     },
     is_valid_terminal_shell, is_valid_worktrees_directory,
 };
@@ -229,6 +229,9 @@ fn apply_shell_preferences(
     if let Some(v) = decode_field::<bool>(map, "closeToTray", tracker) {
         settings.close_to_tray = v;
     }
+    if let Some(send_key) = decode_field::<ComposerSendKey>(map, "composerSendKey", tracker) {
+        settings.composer_send_key = send_key;
+    }
 }
 
 /// Applies clamped zoom/typography, preferred external editor, and outbound proxy settings.
@@ -297,9 +300,47 @@ fn apply_collection_fields(
     parse_disabled_user_skills(map, settings, tracker);
     parse_workspace_reasoning_efforts(map, settings, tracker);
     parse_workspace_command_rules(map, settings, tracker);
+    parse_shortcut_overrides(map, settings, tracker);
     settings.provider_instances =
         parse_provider_instances(map, settings.provider_instances.clone(), tracker);
     settings.external_mcp_servers = parse_external_mcp_servers(map, tracker);
+}
+
+/// Filters `shortcutOverrides` entries, keeping only valid rebindable chords and recording drops.
+fn parse_shortcut_overrides(
+    map: &Map<String, Value>,
+    settings: &mut DesktopSettings,
+    tracker: &mut RecoveryTracker,
+) {
+    let Some(raw) = map.get("shortcutOverrides") else {
+        return;
+    };
+    let Some(obj) = raw.as_object() else {
+        tracker.drop_key("shortcutOverrides");
+        return;
+    };
+    let mut kept = BTreeMap::new();
+    let mut dropped_any = false;
+    for (id, entry) in obj {
+        let Ok(binding) = serde_json::from_value::<ShortcutBindingOverride>(entry.clone()) else {
+            dropped_any = true;
+            continue;
+        };
+        let mut single = BTreeMap::new();
+        single.insert(id.clone(), binding);
+        match super::settings::normalize_and_validate_shortcut_overrides(&single) {
+            Ok(mut normalized) => {
+                kept.append(&mut normalized);
+            }
+            Err(_) => {
+                dropped_any = true;
+            }
+        }
+    }
+    settings.shortcut_overrides = kept;
+    if dropped_any {
+        tracker.drop_key("shortcutOverrides");
+    }
 }
 
 /// Filters `previousWorktreesDirectories` entries and enforces `MAX_PREVIOUS_WORKTREE_DIRS`.
