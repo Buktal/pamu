@@ -391,6 +391,7 @@ describe("worktreeCreationFlow", () => {
         prunable: false,
         prunableReason: null,
         hasSubmodules: false,
+        mergedIntoTarget: false,
         dirty: null,
         probePending: false,
         threads: [],

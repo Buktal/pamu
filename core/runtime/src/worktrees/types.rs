@@ -73,6 +73,8 @@ pub struct ManagedWorktreeInfo {
     pub has_submodules: bool,
     pub dirty: Option<WorktreeDirtySummary>,
     #[serde(default)]
+    pub merged_into_target: bool,
+    #[serde(default)]
     pub probe_pending: bool,
     pub threads: Vec<ManagedWorktreeThreadRef>,
     pub active_operation_id: Option<Uuid>,
@@ -89,6 +91,8 @@ pub struct WorktreeProbeUpdate {
     pub path: String,
     pub dirty: Option<WorktreeDirtySummary>,
     pub has_submodules: bool,
+    #[serde(default)]
+    pub merged_into_target: bool,
 }
 
 /// Reconciled managed worktree listing for one workspace derived directly from local Git metadata.
@@ -350,6 +354,117 @@ pub struct RemoveManagedWorktreeResult {
 pub struct PruneManagedWorktreesResult {
     pub workspace_id: Uuid,
     pub pruned_count: usize,
+}
+
+/// Local merge strategy supported when merging a managed worktree branch back into a target branch.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeMergeStrategy {
+    FastForward,
+    MergeCommit,
+    Squash,
+}
+
+/// Request payload for merging a managed worktree branch locally back into a target branch.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeBackManagedWorktreeRequest {
+    pub workspace_id: Uuid,
+    pub worktree_path: String,
+    #[serde(default)]
+    pub target_branch: Option<String>,
+    pub strategy: WorktreeMergeStrategy,
+    #[serde(default)]
+    pub remove_after_merge: bool,
+}
+
+/// Outcome classification returned by `ManagedWorktreeService::merge_back`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeBackWorktreeStatus {
+    Merged,
+    AlreadyMerged,
+    MainCheckoutDirty,
+    Conflicts,
+    FastForwardNotPossible,
+    WorktreeDirty,
+    Blocked,
+    InvalidTarget,
+    Failed,
+}
+
+/// Structured outcome returned after attempting to merge a managed worktree branch back locally.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeBackManagedWorktreeResult {
+    pub status: MergeBackWorktreeStatus,
+    pub worktree_path: String,
+    pub source_branch: Option<String>,
+    pub target_branch: Option<String>,
+    pub strategy: WorktreeMergeStrategy,
+    pub merged_commit_oid: Option<String>,
+    #[serde(default)]
+    pub removed_worktree: bool,
+    #[serde(default)]
+    pub deleted_branch: Option<String>,
+    #[serde(default)]
+    pub branch_retention_reason: Option<WorktreeBranchRetentionReason>,
+    #[serde(default)]
+    pub conflict_files: Vec<String>,
+    #[serde(default)]
+    pub blockers: Vec<WorktreeRemovalBlocker>,
+    pub dirty: Option<WorktreeDirtySummary>,
+    pub main_dirty: Option<WorktreeDirtySummary>,
+    pub failure_code: Option<CommandFailureCode>,
+    #[serde(default)]
+    pub error_message: Option<String>,
+}
+
+/// Request payload for cleaning up all eligible merged, unlinked, and missing worktrees in one workspace.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCleanupManagedWorktreesRequest {
+    pub workspace_id: Uuid,
+    #[serde(default)]
+    pub delete_merged_branches: bool,
+}
+
+/// Reason one managed worktree candidate was skipped during bulk cleanup.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkCleanupSkipReason {
+    Busy,
+    Dirty,
+    Locked,
+    HasSubmodules,
+    Removing,
+    Failed,
+}
+
+/// Per-worktree skip entry reported inside `BulkCleanupManagedWorktreesResult`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCleanupSkippedItem {
+    pub path: String,
+    pub branch: Option<String>,
+    pub reason: BulkCleanupSkipReason,
+    #[serde(default)]
+    pub error_message: Option<String>,
+}
+
+/// Aggregated outcome returned by `ManagedWorktreeService::bulk_cleanup`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkCleanupManagedWorktreesResult {
+    pub workspace_id: Uuid,
+    #[serde(default)]
+    pub removed_paths: Vec<String>,
+    #[serde(default)]
+    pub pruned_paths: Vec<String>,
+    #[serde(default)]
+    pub deleted_branches: Vec<String>,
+    #[serde(default)]
+    pub skipped: Vec<BulkCleanupSkippedItem>,
 }
 
 /// Outcome returned after explicitly rebuilding a missing managed worktree from a thread's preserved branch.

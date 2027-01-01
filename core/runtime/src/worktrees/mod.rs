@@ -5,8 +5,10 @@
 
 mod bootstrap;
 mod branch_merge_proof;
+mod bulk_cleanup;
 mod creation;
 mod git_ops;
+mod merge_back;
 mod reconcile;
 mod removal;
 pub mod removal_gate;
@@ -31,15 +33,18 @@ pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
 pub(crate) use self::thread_ops::AllocatedWorktree;
 pub use self::types::{
-    ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
-    CreateThreadResult, DeleteThreadOptions, ExclusiveWorktreeDeletePreview,
-    MAX_RETAINED_WORKTREE_CREATIONS, ManagedWorktreeHealth, ManagedWorktreeInfo,
-    ManagedWorktreeListResult, ManagedWorktreeThreadRef, PAMU_CREATE_LOCK_REASON_PREFIX,
-    PruneManagedWorktreesResult, RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest,
-    RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, StartWorktreeSetupRequest,
-    ThreadWorktreeStrategy, WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeBootstrapSummary,
-    WorktreeBranchRetentionReason, WorktreeCreationPhase, WorktreeCreationProgressEvent,
-    WorktreeCreationRecord, WorktreeDirtySummary, WorktreeProbeUpdate, WorktreeRemovalBlocker,
+    ActiveWorktreeCreationSummary, BulkCleanupManagedWorktreesRequest,
+    BulkCleanupManagedWorktreesResult, BulkCleanupSkipReason, BulkCleanupSkippedItem,
+    CreateManagedWorktreeRequest, CreateManagedWorktreeResult, CreateThreadResult,
+    DeleteThreadOptions, ExclusiveWorktreeDeletePreview, MAX_RETAINED_WORKTREE_CREATIONS,
+    ManagedWorktreeHealth, ManagedWorktreeInfo, ManagedWorktreeListResult,
+    ManagedWorktreeThreadRef, MergeBackManagedWorktreeRequest, MergeBackManagedWorktreeResult,
+    MergeBackWorktreeStatus, PAMU_CREATE_LOCK_REASON_PREFIX, PruneManagedWorktreesResult,
+    RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
+    RemoveManagedWorktreeStatus, StartWorktreeSetupRequest, ThreadWorktreeStrategy,
+    WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeBootstrapSummary, WorktreeBranchRetentionReason,
+    WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord,
+    WorktreeDirtySummary, WorktreeMergeStrategy, WorktreeProbeUpdate, WorktreeRemovalBlocker,
     WorktreeRemovalBlockerKind, WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode,
     WorktreeSetupHookInfo, WorktreeSetupStartResult, WorktreeSetupWaitResult, WorktreeStartHead,
     WorktreeStartRefsResult,

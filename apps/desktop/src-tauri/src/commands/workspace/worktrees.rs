@@ -3,9 +3,11 @@
 //! stale metadata pruning, and explicit branch rebuild recovery.
 
 use pamu_agent_runtime::worktrees::{
-    ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
-    RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, StartWorktreeSetupRequest,
-    WorktreeCreationRecord, WorktreeProbeUpdate, WorktreeSetupStartResult, WorktreeSetupWaitResult,
+    BulkCleanupManagedWorktreesRequest, BulkCleanupManagedWorktreesResult,
+    ManagedWorktreeListResult, MergeBackManagedWorktreeRequest, MergeBackManagedWorktreeResult,
+    PruneManagedWorktreesResult, RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest,
+    RemoveManagedWorktreeResult, StartWorktreeSetupRequest, WorktreeCreationRecord,
+    WorktreeProbeUpdate, WorktreeSetupStartResult, WorktreeSetupWaitResult,
     WorktreeStartRefsResult,
 };
 use tauri::{State, ipc::Channel};
@@ -112,6 +114,36 @@ pub async fn agent_prune_managed_worktrees(
     host.require_services()?
         .worktrees
         .prune(workspace_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Merges a clean managed worktree branch locally back into its target branch with conflict preflight
+/// and optional post-merge worktree removal and merged branch deletion.
+#[tauri::command]
+pub async fn agent_merge_back_managed_worktree(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: MergeBackManagedWorktreeRequest,
+) -> HostResult<MergeBackManagedWorktreeResult> {
+    host.require_services()?
+        .worktrees
+        .merge_back(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Cleans up all eligible clean merged, clean unlinked, and unlocked missing/prunable worktrees
+/// for `request.workspace_id` while safely skipping dirty, locked, submodule-containing, or busy entries.
+#[tauri::command]
+pub async fn agent_bulk_cleanup_managed_worktrees(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: BulkCleanupManagedWorktreesRequest,
+) -> HostResult<BulkCleanupManagedWorktreesResult> {
+    host.require_services()?
+        .worktrees
+        .bulk_cleanup(request)
         .await
         .map_err(HostCommandError::from)
 }

@@ -25,6 +25,7 @@ export function applyWorktreeProbeUpdate(
       ...item,
       dirty: update.dirty,
       hasSubmodules: update.hasSubmodules,
+      mergedIntoTarget: update.mergedIntoTarget,
       probePending: false,
     };
   });

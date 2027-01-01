@@ -27,6 +27,7 @@ import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import { type HostEventName, listenEvent } from "@/agent/bridge";
 import {
   archiveThread,
+  bulkCleanupManagedWorktrees,
   cancelGitPush,
   cancelGitRemoteSync,
   cancelStagedAttachment,
@@ -69,6 +70,7 @@ import {
   listWorkspaceDirectory,
   listWorkspaces,
   listWorktreeCreations,
+  mergeBackManagedWorktree,
   preparePullRequest,
   previewCheckpointRestore,
   previewGitPush,
@@ -444,6 +446,17 @@ describe("generated IPC bindings dispatch coverage", () => {
       worktreePath: "/worktrees/a",
     });
     await pruneManagedWorktrees("ws-1");
+    await mergeBackManagedWorktree({
+      workspaceId: "ws-1",
+      worktreePath: "/worktrees/a",
+      targetBranch: "main",
+      strategy: "fast_forward",
+      removeAfterMerge: false,
+    });
+    await bulkCleanupManagedWorktrees({
+      workspaceId: "ws-1",
+      deleteMergedBranches: true,
+    });
     await rebuildThreadWorktree("th-1");
     await startWorktreeSetup({
       workspaceId: "ws-1",
@@ -480,6 +493,8 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_list_worktree_creations",
       "agent_remove_managed_worktree",
       "agent_prune_managed_worktrees",
+      "agent_merge_back_managed_worktree",
+      "agent_bulk_cleanup_managed_worktrees",
       "agent_rebuild_thread_worktree",
       "agent_start_worktree_setup",
       "agent_wait_worktree_setup",

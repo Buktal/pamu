@@ -17,6 +17,8 @@ import type {
   BrowserMoreMenuItem,
   BrowserPreviewEventPayload,
   BrowserViewportBounds,
+  BulkCleanupManagedWorktreesRequest,
+  BulkCleanupManagedWorktreesResult,
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
@@ -83,6 +85,8 @@ import type {
   MarketplaceCatalogSnapshot,
   McpProbeResult,
   MenuAction,
+  MergeBackManagedWorktreeRequest,
+  MergeBackManagedWorktreeResult,
   NotificationClickedEvent,
   PermissionMode,
   PreparePullRequestRequest,
@@ -482,6 +486,12 @@ export interface AgentTransport {
   pruneManagedWorktrees(
     workspaceId: string,
   ): Promise<PruneManagedWorktreesResult>;
+  mergeBackManagedWorktree(
+    request: MergeBackManagedWorktreeRequest,
+  ): Promise<MergeBackManagedWorktreeResult>;
+  bulkCleanupManagedWorktrees(
+    request: BulkCleanupManagedWorktreesRequest,
+  ): Promise<BulkCleanupManagedWorktreesResult>;
   rebuildThreadWorktree(threadId: string): Promise<RebuildThreadWorktreeResult>;
   startWorktreeSetup(
     request: StartWorktreeSetupRequest,

@@ -8,6 +8,7 @@
 import type {
   ManagedWorktreeInfo,
   ManagedWorktreeThreadRef,
+  WorktreeMergeStrategy,
 } from "@pamu/contracts";
 import {
   Check,
@@ -15,6 +16,7 @@ import {
   Copy,
   FolderOpen,
   GitBranch,
+  GitMerge,
   MoreHorizontal,
   Plus,
   Trash2,
@@ -38,9 +40,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { truncatePathMiddle } from "@/lib/executionRoot";
-import type { WorktreeRowError } from "./managedWorktreesDialogStore";
+import type {
+  MergeBackPanelState,
+  WorktreeRowError,
+} from "./managedWorktreesDialogStore";
+import { WorktreeMergeBackPanel } from "./WorktreeMergeBackPanel";
 import {
   formatManagedWorktreeLabel,
+  isWorktreeMergeable,
   isWorktreePrunable,
   isWorktreeRemovable,
   isWorktreeUsableForNewThread,
@@ -52,11 +59,19 @@ export interface WorktreeManageRowProps {
   error?: WorktreeRowError;
   pruning: boolean;
   busy: boolean;
+  mergeBackPanel?: MergeBackPanelState | null;
+  merging?: boolean;
   onOpenThread: (thread: ManagedWorktreeThreadRef) => void;
   onStartThreadInWorktree: (worktree: ManagedWorktreeInfo) => void;
   onRevealPath: (worktree: ManagedWorktreeInfo) => void;
   onRequestRemove: (worktree: ManagedWorktreeInfo) => void;
   onPrune: (worktree: ManagedWorktreeInfo) => void;
+  onOpenMergeBack?: (worktree: ManagedWorktreeInfo) => void;
+  onCloseMergeBack?: () => void;
+  onMergeBackTargetChange?: (branch: string) => void;
+  onMergeBackStrategyChange?: (strategy: WorktreeMergeStrategy) => void;
+  onMergeBackRemoveAfterChange?: (checked: boolean) => void;
+  onSubmitMergeBack?: () => void;
 }
 
 // Renders health, dirty, locked, and submodule badges for one managed worktree row.
@@ -129,6 +144,11 @@ function WorktreeStatusBadges({ worktree }: { worktree: ManagedWorktreeInfo }) {
       {worktree.hasSubmodules && (
         <StatusBadge tone="neutral" data-testid="worktree-badge-submodules">
           {t("worktreeManage.badgeSubmodules")}
+        </StatusBadge>
+      )}
+      {worktree.mergedIntoTarget && !worktree.probePending && (
+        <StatusBadge tone="success" data-testid="worktree-badge-merged">
+          {t("worktreeManage.badgeMerged")}
         </StatusBadge>
       )}
     </>
@@ -287,29 +307,35 @@ function WorktreeRowActions({
   copied,
   pruning,
   busy,
+  mergeBackOpen,
   onCopyPath,
   onOpenThread,
   onStartThreadInWorktree,
   onRevealPath,
   onRequestRemove,
   onPrune,
+  onOpenMergeBack,
 }: {
   worktree: ManagedWorktreeInfo;
   displayPath: string;
   copied: boolean;
   pruning: boolean;
   busy: boolean;
+  mergeBackOpen: boolean;
   onCopyPath: (path: string) => void;
   onOpenThread: (thread: ManagedWorktreeThreadRef) => void;
   onStartThreadInWorktree: (worktree: ManagedWorktreeInfo) => void;
   onRevealPath: (worktree: ManagedWorktreeInfo) => void;
   onRequestRemove: (worktree: ManagedWorktreeInfo) => void;
   onPrune: (worktree: ManagedWorktreeInfo) => void;
+  onOpenMergeBack?: (worktree: ManagedWorktreeInfo) => void;
 }) {
   const { t } = useTranslation();
   const canReveal = worktree.health !== "missing";
   const canPrune = isWorktreePrunable(worktree);
   const canRemove = isWorktreeRemovable(worktree);
+  const canMergeBack =
+    Boolean(onOpenMergeBack) && isWorktreeMergeable(worktree);
 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -317,6 +343,21 @@ function WorktreeRowActions({
         threads={worktree.threads}
         onOpenThread={onOpenThread}
       />
+
+      {canMergeBack && onOpenMergeBack && (
+        <Button
+          type="button"
+          variant={mergeBackOpen ? "secondary" : "outline"}
+          size="sm"
+          data-testid="managed-worktree-merge-back"
+          disabled={busy}
+          onClick={() => onOpenMergeBack(worktree)}
+          className="rounded-lg"
+        >
+          <GitMerge data-icon="inline-start" />
+          <span>{t("worktreeManage.mergeBack.action")}</span>
+        </Button>
+      )}
 
       {isWorktreeUsableForNewThread(worktree) && (
         <Tooltip>
@@ -427,36 +468,60 @@ function WorktreeRowActions({
   );
 }
 
-// Renders one managed worktree row with metadata, status badges, actions, and inline error feedback.
+// Renders one managed worktree row with metadata, status badges, actions, and optional inline merge-back panel.
 export function WorktreeManageRow(props: WorktreeManageRowProps) {
   const [copied, copyPath] = useCopyFeedback();
   const displayPath = props.worktree.executionPath || props.worktree.path;
+  const activeMergePanel =
+    props.mergeBackPanel?.worktreePath === props.worktree.path
+      ? props.mergeBackPanel
+      : null;
 
   return (
     <li
       data-testid="managed-worktree-row"
       data-path={props.worktree.path}
       data-health={props.worktree.health}
-      className="flex min-w-0 flex-col gap-2.5 px-3.5 py-3 sm:flex-row sm:items-start sm:gap-3"
+      className="flex min-w-0 flex-col px-3.5 py-3"
     >
-      <WorktreeRowMetadata
-        worktree={props.worktree}
-        displayPath={displayPath}
-        error={props.error}
-      />
-      <WorktreeRowActions
-        worktree={props.worktree}
-        displayPath={displayPath}
-        copied={copied}
-        pruning={props.pruning}
-        busy={props.busy}
-        onCopyPath={(path) => void copyPath(path)}
-        onOpenThread={props.onOpenThread}
-        onStartThreadInWorktree={props.onStartThreadInWorktree}
-        onRevealPath={props.onRevealPath}
-        onRequestRemove={props.onRequestRemove}
-        onPrune={props.onPrune}
-      />
+      <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-start sm:gap-3">
+        <WorktreeRowMetadata
+          worktree={props.worktree}
+          displayPath={displayPath}
+          error={props.error}
+        />
+        <WorktreeRowActions
+          worktree={props.worktree}
+          displayPath={displayPath}
+          copied={copied}
+          pruning={props.pruning}
+          busy={props.busy}
+          mergeBackOpen={activeMergePanel !== null}
+          onCopyPath={(path) => void copyPath(path)}
+          onOpenThread={props.onOpenThread}
+          onStartThreadInWorktree={props.onStartThreadInWorktree}
+          onRevealPath={props.onRevealPath}
+          onRequestRemove={props.onRequestRemove}
+          onPrune={props.onPrune}
+          onOpenMergeBack={props.onOpenMergeBack}
+        />
+      </div>
+      {activeMergePanel &&
+        props.onMergeBackTargetChange &&
+        props.onMergeBackStrategyChange &&
+        props.onMergeBackRemoveAfterChange &&
+        props.onCloseMergeBack &&
+        props.onSubmitMergeBack && (
+          <WorktreeMergeBackPanel
+            panel={activeMergePanel}
+            merging={Boolean(props.merging)}
+            onTargetBranchChange={props.onMergeBackTargetChange}
+            onStrategyChange={props.onMergeBackStrategyChange}
+            onRemoveAfterMergeChange={props.onMergeBackRemoveAfterChange}
+            onCancel={props.onCloseMergeBack}
+            onSubmit={props.onSubmitMergeBack}
+          />
+        )}
     </li>
   );
 }

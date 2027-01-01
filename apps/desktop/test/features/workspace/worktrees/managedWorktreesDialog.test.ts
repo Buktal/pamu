@@ -29,6 +29,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
+  BulkCleanupConfirmDialogBody,
   createManagedWorktreesDialogStore,
   ManagedWorktreesDialogBody,
   RemoveWorktreeConfirmDialogBody,
@@ -63,6 +64,7 @@ function makeWorktree(
     prunable: false,
     prunableReason: null,
     hasSubmodules: false,
+    mergedIntoTarget: false,
     dirty: {
       stagedCount: 0,
       unstagedCount: 0,
@@ -1062,6 +1064,7 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
         path: string;
         dirty: ManagedWorktreeInfo["dirty"];
         hasSubmodules: boolean;
+        mergedIntoTarget: boolean;
       }) => void
     >();
     let resolveSecondReload!: (value: ManagedWorktreeListResult) => void;
@@ -1089,6 +1092,7 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
                 isDirty: false,
               },
               hasSubmodules: false,
+              mergedIntoTarget: false,
             });
             return makeListResult([wtA, wtB]);
           }
@@ -1195,9 +1199,14 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
         isDirty: false,
       },
       hasSubmodules: false,
+      mergedIntoTarget: true,
     });
     expect(store.getState().confirmTarget?.probePending).toBe(false);
     expect(store.getState().confirmTarget?.dirty?.isDirty).toBe(false);
+    expect(
+      store.getState().list?.worktrees.find((w) => w.path === wtB.path)
+        ?.mergedIntoTarget,
+    ).toBe(true);
 
     // Stale sequence updates after a new reload starts are discarded.
     const secondReloadPromise = store.getState().reload();
@@ -1213,6 +1222,7 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
         isDirty: true,
       },
       hasSubmodules: true,
+      mergedIntoTarget: false,
     });
     expect(
       store.getState().list?.worktrees.find((w) => w.path === wtA.path)
@@ -1221,5 +1231,251 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
 
     resolveSecondReload(makeListResult([wtA]));
     await secondReloadPromise;
+  });
+
+  test("inline merge-back lazily loads target branches, surfaces conflicts inline, and cleans up after merge", async () => {
+    const wt = makeWorktree({
+      bucket: "merge001",
+      branch: "feat/inline-merge",
+      mergedIntoTarget: false,
+    });
+    let startRefCalls = 0;
+    let mergeCalls = 0;
+    let listCalls = 0;
+
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => {
+          listCalls += 1;
+          return makeListResult(listCalls === 1 ? [wt] : []);
+        },
+        listWorktreeStartRefs: async () => {
+          startRefCalls += 1;
+          return {
+            workspaceId: "ws-1",
+            isGitRepo: true,
+            head: { oid: "aaa", shortOid: "aaa", branch: "main" },
+            localBranches: ["main", "develop", "feat/inline-merge"],
+            remoteBranches: [],
+          };
+        },
+        mergeBackManagedWorktree: async (req) => {
+          mergeCalls += 1;
+          if (mergeCalls === 1) {
+            return {
+              status: "conflicts",
+              worktreePath: req.worktreePath,
+              sourceBranch: "feat/inline-merge",
+              targetBranch: req.targetBranch ?? "main",
+              strategy: req.strategy,
+              mergedCommitOid: null,
+              removedWorktree: false,
+              deletedBranch: null,
+              branchRetentionReason: null,
+              conflictFiles: ["src/app.ts"],
+              blockers: [],
+              dirty: null,
+              mainDirty: null,
+              failureCode: null,
+              errorMessage: "Conflicts detected.",
+            };
+          }
+          return {
+            status: "merged",
+            worktreePath: req.worktreePath,
+            sourceBranch: "feat/inline-merge",
+            targetBranch: req.targetBranch ?? "main",
+            strategy: req.strategy,
+            mergedCommitOid: "deadbeef1234",
+            removedWorktree: Boolean(req.removeAfterMerge),
+            deletedBranch: req.removeAfterMerge ? "feat/inline-merge" : null,
+            branchRetentionReason: null,
+            conflictFiles: [],
+            blockers: [],
+            dirty: null,
+            mainDirty: null,
+            failureCode: null,
+            errorMessage: null,
+          };
+        },
+      },
+    });
+
+    const store = createManagedWorktreesDialogStore();
+    await store.getState().openDialog("ws-1");
+    expect(startRefCalls).toBe(0);
+
+    await store.getState().openMergeBack(wt);
+    expect(startRefCalls).toBe(1);
+    expect(store.getState().mergeBackPanel?.targetBranch).toBe("main");
+    expect(store.getState().mergeBackPanel?.targetOptions).toEqual([
+      "main",
+      "develop",
+    ]);
+
+    // First attempt returns conflicts and renders conflict files inline.
+    const firstOk = await store.getState().submitMergeBack();
+    expect(firstOk).toBe(false);
+    expect(store.getState().mergeBackPanel?.conflictFiles).toEqual([
+      "src/app.ts",
+    ]);
+
+    const markupWithConflict = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "pamu",
+        list: store.getState().list,
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        mergeBackPanel: store.getState().mergeBackPanel,
+        merging: false,
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+        onOpenMergeBack: () => {},
+        onCloseMergeBack: () => {},
+        onMergeBackTargetChange: () => {},
+        onMergeBackStrategyChange: () => {},
+        onMergeBackRemoveAfterChange: () => {},
+        onSubmitMergeBack: () => {},
+      }),
+    );
+    expect(markupWithConflict).toContain("worktree-merge-back-panel");
+    expect(markupWithConflict).toContain("src/app.ts");
+
+    // Second attempt with squash + removeAfterMerge succeeds and reloads.
+    store.getState().setMergeBackStrategy("squash");
+    store.getState().setMergeBackRemoveAfterMerge(true);
+    const secondOk = await store.getState().submitMergeBack();
+    expect(secondOk).toBe(true);
+    expect(store.getState().mergeBackPanel).toBeNull();
+    expect(store.getState().list?.worktrees).toEqual([]);
+  });
+
+  test("bulk cleanup renders Merged badge, header count, confirmation lists, and executes cleanup", async () => {
+    const mergedWt = makeWorktree({
+      bucket: "merged01",
+      branch: "feat/merged",
+      mergedIntoTarget: true,
+    });
+    const dirtyOrphanWt = makeWorktree({
+      bucket: "dirty001",
+      branch: "feat/dirty",
+      health: "orphan",
+      threads: [],
+      dirty: {
+        stagedCount: 1,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        totalCount: 1,
+        isDirty: true,
+      },
+    });
+    const missingWt = makeWorktree({
+      bucket: "missing1",
+      branch: "feat/missing",
+      health: "missing",
+      prunable: true,
+      threads: [],
+    });
+
+    let bulkCalls = 0;
+    let listCalls = 0;
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => {
+          listCalls += 1;
+          return makeListResult(
+            listCalls === 1
+              ? [mergedWt, dirtyOrphanWt, missingWt]
+              : [dirtyOrphanWt],
+          );
+        },
+        bulkCleanupManagedWorktrees: async (req) => {
+          bulkCalls += 1;
+          expect(req.deleteMergedBranches).toBe(true);
+          return {
+            workspaceId: req.workspaceId,
+            removedPaths: [mergedWt.path],
+            prunedPaths: [missingWt.path],
+            deletedBranches: ["feat/merged"],
+            skipped: [
+              {
+                path: dirtyOrphanWt.path,
+                branch: dirtyOrphanWt.branch,
+                reason: "dirty",
+                errorMessage: null,
+              },
+            ],
+          };
+        },
+      },
+    });
+
+    const store = createManagedWorktreesDialogStore();
+    await store.getState().openDialog("ws-1");
+
+    const dialogMarkup = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "pamu",
+        list: store.getState().list,
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+        onRequestBulkCleanup: () => {},
+      }),
+    );
+    expect(dialogMarkup).toContain("worktree-badge-merged");
+    expect(dialogMarkup).toContain("managed-worktrees-bulk-cleanup");
+    expect(dialogMarkup).toContain("Clean up merged &amp; stale (2)");
+
+    store.getState().requestBulkCleanup();
+    const bulkConfirm = store.getState().bulkCleanupConfirm;
+    expect(bulkConfirm?.deleteMergedBranches).toBe(true);
+    if (!bulkConfirm) return;
+
+    const confirmMarkup = await renderInLocale(
+      "en-US",
+      createElement(BulkCleanupConfirmDialogBody, {
+        confirm: bulkConfirm,
+        plan: {
+          eligible: [
+            { worktree: mergedWt, kind: "merged" },
+            { worktree: missingWt, kind: "missing" },
+          ],
+          skipped: [{ worktree: dirtyOrphanWt, kind: "dirty" }],
+        },
+        cleaning: false,
+        onDeleteMergedBranchesChange: () => {},
+        onCancel: () => {},
+        onConfirm: () => {},
+      }),
+    );
+    expect(confirmMarkup).toContain("bulk-cleanup-eligible-list");
+    expect(confirmMarkup).toContain("bulk-cleanup-skipped-list");
+    expect(confirmMarkup).toContain("feat/merged");
+
+    const ok = await store.getState().confirmBulkCleanup();
+    expect(ok).toBe(true);
+    expect(bulkCalls).toBe(1);
+    expect(store.getState().bulkCleanupConfirm).toBeNull();
+    expect(store.getState().list?.worktrees.map((w) => w.path)).toEqual([
+      dirtyOrphanWt.path,
+    ]);
   });
 });

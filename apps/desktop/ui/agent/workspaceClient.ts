@@ -392,6 +392,18 @@ export const pruneManagedWorktrees = bindCommand(
     unwrapCommand(() => ipcCommands.agentPruneManagedWorktrees(workspaceId)),
 );
 
+export const mergeBackManagedWorktree = bindCommand(
+  "mergeBackManagedWorktree",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentMergeBackManagedWorktree(request)),
+);
+
+export const bulkCleanupManagedWorktrees = bindCommand(
+  "bulkCleanupManagedWorktrees",
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentBulkCleanupManagedWorktrees(request)),
+);
+
 export const rebuildThreadWorktree = bindCommand(
   "rebuildThreadWorktree",
   (threadId) =>
