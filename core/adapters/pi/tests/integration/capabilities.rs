@@ -1496,3 +1496,311 @@ async fn pi_turn2_catalog_failure_refuses_unlisted_multi_slash_even_after_prior_
 
     runtime.shutdown().await;
 }
+
+/// Starts a minimal Streamable HTTP MCP test server verifying Bearer auth and serving one
+/// read-only tool (`pamu_list_agents`) and one mutating tool (`pamu_delegate`).
+async fn spawn_mock_internal_mcp_http_server(
+    expected_bearer: String,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let url = format!("http://127.0.0.1:{port}/mcp");
+    let handle = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let expected = expected_bearer.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+                    return;
+                };
+                let auth_ok = head.lines().any(|line| {
+                    line.to_ascii_lowercase().starts_with("authorization:")
+                        && line.contains(&format!("Bearer {expected}"))
+                });
+                if !auth_ok {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                }
+                let Ok(rpc) = serde_json::from_str::<Value>(body.trim()) else {
+                    return;
+                };
+                let method = rpc["method"].as_str().unwrap_or("");
+                let id = rpc.get("id").cloned();
+                let resp_body = match method {
+                    "initialize" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": { "tools": {} },
+                            "serverInfo": { "name": "pamu", "version": "1.0.0" }
+                        }
+                    })
+                    .to_string(),
+                    "notifications/initialized" => String::new(),
+                    "tools/list" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "tools": [
+                                {
+                                    "name": "pamu_list_agents",
+                                    "description": "List ready Pamu agents",
+                                    "inputSchema": { "type": "object", "properties": {} },
+                                    "annotations": { "readOnlyHint": true, "destructiveHint": false }
+                                },
+                                {
+                                    "name": "pamu_delegate",
+                                    "description": "Delegate a write task",
+                                    "inputSchema": {
+                                        "type": "object",
+                                        "properties": { "prompt": { "type": "string" } }
+                                    },
+                                    "annotations": { "readOnlyHint": false, "destructiveHint": true }
+                                }
+                            ]
+                        }
+                    })
+                    .to_string(),
+                    "tools/call" => {
+                        let tool = rpc["params"]["name"].as_str().unwrap_or("");
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": [{ "type": "text", "text": format!("ok:{tool}") }],
+                                "isError": false
+                            }
+                        })
+                        .to_string()
+                    }
+                    _ => String::new(),
+                };
+                let resp = if resp_body.is_empty() {
+                    "HTTP/1.1 202 Accepted\r\nMcp-Session-Id: pi-sess-1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: pi-sess-1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    )
+                };
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    (url, handle)
+}
+
+/// Verifies Pi advertises `external_mcp: true`, dynamically discovers and registers Pamu internal
+/// MCP tools via `extension.js`, executes HTTP MCP tool calls, and enforces 4-tier permissions.
+#[tokio::test]
+async fn pi_extension_dynamically_registers_mcp_tools_and_enforces_four_tier_permissions() {
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    assert!(
+        adapter.description().capabilities.external_mcp,
+        "Pi baseline capabilities must advertise external_mcp: true"
+    );
+
+    let token = "pamu_int_pi_test_token_1234567890".to_string();
+    let (mcp_url, server_handle) = spawn_mock_internal_mcp_http_server(token.clone()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let launch = pi_settings(None, vec![], vec![]);
+
+    let policy = pamu_provider_api::SessionMcpPolicy {
+        external_mcp_servers: vec![pamu_provider_api::ResolvedExternalMcpServer {
+            id: "internal:pamu".into(),
+            name: "pamu".into(),
+            enabled: true,
+            transport: pamu_provider_api::HydratedExternalMcpTransport::StreamableHttp(
+                pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                    url: mcp_url,
+                    headers: Vec::new(),
+                    bearer_token: Some(token.clone()),
+                },
+            ),
+            secret_values: vec![token],
+        }],
+        ..Default::default()
+    };
+
+    // Helper running one prompt on a fresh Pi connection under `mode`, returning `(prompted, response_text)`.
+    let run_pi_prompt = |mode: PermissionMode,
+                         prompt: String,
+                         allow_if_prompted: bool,
+                         launch: ResolvedProviderLaunch,
+                         policy: pamu_provider_api::SessionMcpPolicy,
+                         workspace: PathBuf| {
+        let adapter = Arc::clone(&adapter);
+        async move {
+            let mut session = adapter
+                .connect(pamu_provider_api::SessionContext {
+                    workspace,
+                    launch,
+                    native_session_id: None,
+                    permission_mode: mode,
+                    model_id: None,
+                    reasoning_effort: None,
+                    workspace_trust: policy,
+                })
+                .await
+                .unwrap();
+            let turn_id = Uuid::new_v4();
+            session
+                .commands
+                .send(pamu_provider_api::ProviderCommand::Start {
+                    turn_id,
+                    input: pamu_provider_api::TurnInput {
+                        prompt,
+                        permission_mode: mode,
+                        ..Default::default()
+                    },
+                })
+                .await
+                .unwrap();
+            let mut text = String::new();
+            let mut prompted = false;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let event = tokio::time::timeout(remaining, session.events.recv())
+                    .await
+                    .expect("pi mcp turn timed out")
+                    .expect("pi session closed");
+                match event {
+                    pamu_provider_api::ProviderEvent::TextDelta { text: chunk, .. } => {
+                        text.push_str(&chunk);
+                    }
+                    pamu_provider_api::ProviderEvent::InteractionOpened { request } => {
+                        prompted = true;
+                        let option_id = if allow_if_prompted { "allow" } else { "deny" };
+                        session
+                            .commands
+                            .send(pamu_provider_api::ProviderCommand::Respond {
+                                request_id: request.id,
+                                reply: pamu_provider_api::InteractionReply::Choose {
+                                    option_id: option_id.into(),
+                                },
+                            })
+                            .await
+                            .unwrap();
+                    }
+                    pamu_provider_api::ProviderEvent::TurnFinished { status, error, .. } => {
+                        assert_eq!(status, TurnStatus::Completed, "{error:?}");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let _ = session
+                .commands
+                .send(pamu_provider_api::ProviderCommand::Shutdown)
+                .await;
+            (prompted, text)
+        }
+    };
+
+    // 1. Dynamically registered tools appear in `list-registered-tools`.
+    let (_, list_raw) = run_pi_prompt(
+        PermissionMode::ReadOnly,
+        "list-registered-tools".into(),
+        false,
+        launch.clone(),
+        policy.clone(),
+        dir.path().to_path_buf(),
+    )
+    .await;
+    let listed: Value = serde_json::from_str(&list_raw).unwrap();
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"mcp__pamu__pamu_list_agents"), "{names:?}");
+    assert!(names.contains(&"mcp__pamu__pamu_delegate"), "{names:?}");
+
+    // 2. ReadOnly allows read-only internal MCP tool (`pamu_list_agents`) without prompt,
+    //    and blocks mutating MCP tool (`pamu_delegate`) without prompt.
+    let (ro_read_prompted, ro_read_raw) = run_pi_prompt(
+        PermissionMode::ReadOnly,
+        format!(
+            "tool:{}",
+            serde_json::json!({ "toolName": "mcp__pamu__pamu_list_agents", "input": {} })
+        ),
+        false,
+        launch.clone(),
+        policy.clone(),
+        dir.path().to_path_buf(),
+    )
+    .await;
+    let ro_read: Value = serde_json::from_str(&ro_read_raw).unwrap();
+    assert!(!ro_read_prompted);
+    assert_eq!(ro_read["blocked"], false);
+    assert_eq!(ro_read["output"], "ok:pamu_list_agents");
+
+    let (ro_write_prompted, ro_write_raw) = run_pi_prompt(
+        PermissionMode::ReadOnly,
+        format!(
+            "tool:{}",
+            serde_json::json!({ "toolName": "mcp__pamu__pamu_delegate", "input": { "prompt": "edit" } })
+        ),
+        false,
+        launch.clone(),
+        policy.clone(),
+        dir.path().to_path_buf(),
+    )
+    .await;
+    let ro_write: Value = serde_json::from_str(&ro_write_raw).unwrap();
+    assert!(!ro_write_prompted);
+    assert_eq!(ro_write["blocked"], true);
+
+    // 3. Ask mode prompts for mutating MCP tool; allowing executes against Listener A.
+    let (ask_prompted, ask_raw) = run_pi_prompt(
+        PermissionMode::Ask,
+        format!(
+            "tool:{}",
+            serde_json::json!({ "toolName": "mcp__pamu__pamu_delegate", "input": { "prompt": "edit" } })
+        ),
+        true,
+        launch.clone(),
+        policy.clone(),
+        dir.path().to_path_buf(),
+    )
+    .await;
+    let ask_out: Value = serde_json::from_str(&ask_raw).unwrap();
+    assert!(ask_prompted);
+    assert_eq!(ask_out["blocked"], false);
+    assert_eq!(ask_out["output"], "ok:pamu_delegate");
+
+    // 4. FullAccess executes mutating MCP tool without prompting.
+    let (full_prompted, full_raw) = run_pi_prompt(
+        PermissionMode::FullAccess,
+        format!(
+            "tool:{}",
+            serde_json::json!({ "toolName": "mcp__pamu__pamu_delegate", "input": { "prompt": "edit" } })
+        ),
+        false,
+        launch,
+        policy,
+        dir.path().to_path_buf(),
+    )
+    .await;
+    let full_out: Value = serde_json::from_str(&full_raw).unwrap();
+    assert!(!full_prompted);
+    assert_eq!(full_out["blocked"], false);
+    assert_eq!(full_out["output"], "ok:pamu_delegate");
+
+    server_handle.abort();
+}

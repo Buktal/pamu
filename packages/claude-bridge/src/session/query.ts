@@ -27,6 +27,7 @@ import {
   type ClaudeCompactionSystemMessage,
   extractModelContextWindow,
 } from "@/turn/compaction";
+import { createOnElicitation } from "@/turn/elicitation";
 import { createCanUseTool } from "@/turn/interactions";
 import { consumeStructuredMessage } from "@/turn/structured";
 import {
@@ -571,6 +572,7 @@ export function openQuery(
       ...(ctx.mcpServers ? { mcpServers: ctx.mcpServers } : {}),
       persistSession: true,
       canUseTool: createCanUseTool(ctx),
+      onElicitation: createOnElicitation(ctx),
       env: childEnv,
     },
   });

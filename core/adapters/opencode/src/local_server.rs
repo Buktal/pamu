@@ -36,6 +36,9 @@ use crate::http::{
 /// Startup readiness deadline for a locally spawned `opencode serve` process.
 const LOCAL_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Bounded liveness probe deadline when validating a cached local `opencode serve` process.
+const LOCAL_LIVENESS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Idle TTL keeping recently used local `opencode serve` processes warm for follow-up queries.
 const IDLE_LOCAL_SERVER_TTL: Duration = Duration::from_secs(30);
 
@@ -386,10 +389,25 @@ pub(crate) struct LocalServer {
 }
 
 impl LocalServer {
-    /// Checks whether the managed child process is still running, logging a redacted stderr tail if exited.
+    /// Checks whether the managed child process is running and its HTTP endpoint responds, logging
+    /// a redacted stderr tail if it has exited or stopped accepting connections.
     pub(crate) async fn is_alive(&self, secret_values: &[String]) -> bool {
         match self.child.lock().await.try_wait() {
-            Ok(None) => true,
+            Ok(None) => {
+                if tokio::time::timeout(
+                    LOCAL_LIVENESS_PROBE_TIMEOUT,
+                    self.endpoint.probe_v2_version(),
+                )
+                .await
+                .is_ok_and(|res| res.is_ok())
+                {
+                    return true;
+                }
+                if let Some(tail) = self.stderr.redacted_snippet(secret_values).await {
+                    log::warn!("Shared local OpenCode server became unreachable; stderr: {tail}");
+                }
+                false
+            }
             Ok(Some(status)) => {
                 if let Some(tail) = self.stderr.redacted_snippet(secret_values).await {
                     log::warn!("Shared local OpenCode server exited ({status}); stderr: {tail}");

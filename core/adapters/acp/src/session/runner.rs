@@ -1,7 +1,10 @@
 //! Active ACP v1 connection runner: `initialize` handshake, live command/update select loop,
 //! dynamic capability refinement, and session notification decoding.
 
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use agent_client_protocol::v1::{
     self,
@@ -38,12 +41,14 @@ use super::{
 pub(crate) async fn conversation(
     cx: v1::ConnectionTo<Peer>,
     flavor: Arc<dyn AcpFlavor>,
+    mcp_stdio_bridge: Option<PathBuf>,
     context: SessionContext,
     mut input: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
     dead: Arc<AtomicBool>,
 ) -> Result<(), agent_client_protocol::Error> {
-    let mut state = initialize_conversation(cx, flavor, context, events, dead).await?;
+    let mut state =
+        initialize_conversation(cx, flavor, mcp_stdio_bridge, context, events, dead).await?;
 
     loop {
         let next = async {
@@ -106,6 +111,7 @@ pub(crate) async fn conversation(
 async fn initialize_conversation(
     cx: v1::ConnectionTo<Peer>,
     flavor: Arc<dyn AcpFlavor>,
+    mcp_stdio_bridge: Option<PathBuf>,
     context: SessionContext,
     events: mpsc::Sender<ProviderEvent>,
     dead: Arc<AtomicBool>,
@@ -140,6 +146,7 @@ async fn initialize_conversation(
     Ok(AcpConversation {
         cx,
         flavor,
+        mcp_stdio_bridge,
         context,
         events,
         dead,

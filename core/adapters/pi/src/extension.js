@@ -1,9 +1,16 @@
-// Embedded Pi approval extension enforcing Pamu's four PermissionMode tiers
-// (`read_only`, `ask`, `auto_edit`, `full_access`) with symlink-safe workspace boundary checks.
+// Embedded Pi extension enforcing Pamu's four PermissionMode tiers (`read_only`, `ask`,
+// `auto_edit`, `full_access`) with symlink-safe workspace boundary checks and dynamic MCP tool
+// discovery/registration against Pamu Internal Listener A and authorized external MCP servers.
 // Mirrors `APPROVAL_COMMAND_JSON_KEYS` from `core/provider-api/src/tools.rs` and command-list keys
 // from `core/runtime/src/runtime/command_rules/mod.rs` so approval previews never truncate commands.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  buildRegisteredMcpToolName,
+  discoverAndRegisterMcpTools,
+} from "./mcp_client.js";
+
+export { buildRegisteredMcpToolName };
 
 const PERMISSION_MODE_ENV = "PAMU_PI_PERMISSION_MODE";
 const WORKSPACE_ROOT_ENV = "PAMU_PI_WORKSPACE";
@@ -130,7 +137,6 @@ export function formatToolInput(input) {
 }
 
 // Collects candidate file paths declared in a file-mutation tool's input object.
-// Strips Pi's optional leading `@` file-path prefix before workspace containment checks.
 function collectInputPaths(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return [];
@@ -171,7 +177,7 @@ function isWithinCanonicalRoot(canonicalRoot, candidate) {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-// Strips Windows extended-length prefixes (`\\?\` / `\\?\UNC\`) returned by `fs.readlinkSync`.
+// Strips Windows extended-length prefixes returned by `fs.readlinkSync`.
 function stripWindowsExtendedPrefix(raw) {
   if (raw.startsWith("\\\\?\\UNC\\")) {
     return `\\\\${raw.slice(8)}`;
@@ -182,12 +188,12 @@ function stripWindowsExtendedPrefix(raw) {
   return raw;
 }
 
-// Returns whether `raw` is a Windows drive-relative path (e.g. `C:foo`) without a root separator.
+// Returns whether `raw` is a Windows drive-relative path without a root separator.
 function isWindowsDriveRelative(raw) {
   return process.platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(raw);
 }
 
-// Splits a raw path into `{ root, segments }` without performing any lexical `..` folding.
+// Splits a raw path into `{ root, segments }` without performing lexical `..` folding.
 function splitRawPath(rawPath) {
   const parsed = path.parse(rawPath);
   const rest = rawPath.slice(parsed.root.length);
@@ -195,7 +201,7 @@ function splitRawPath(rawPath) {
   return { root: parsed.root, segments };
 }
 
-// Appends a single non-navigational segment onto `base` without calling `path.join` normalization.
+// Appends a single non-navigational segment onto `base` without calling `path.join`.
 function appendRawSegment(base, segment) {
   if (base.endsWith("/") || base.endsWith("\\")) {
     return `${base}${segment}`;
@@ -204,7 +210,6 @@ function appendRawSegment(base, segment) {
 }
 
 // Expands one symbolic link target at `linkPath` into `queue` without lexical folding.
-// Returns the updated current base directory on success, or `null` when expansion is invalid.
 function expandSymlinkIntoQueue(linkPath, current, queue) {
   let linkTarget;
   try {
@@ -233,8 +238,7 @@ function expandSymlinkIntoQueue(linkPath, current, queue) {
 }
 
 // Resolves `rawCandidate` relative to `canonicalRoot`, walking every segment with `lstatSync`
-// and `readlinkSync` BEFORE evaluating `..` so `dir/link/../evil.txt` (relative or absolute)
-// cannot lexically fold away symlinks or Windows junctions and escape the workspace root.
+// and `readlinkSync` BEFORE evaluating `..` so symlinks or junctions cannot escape the workspace.
 export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
   if (
     typeof rawCandidate !== "string" ||
@@ -244,7 +248,6 @@ export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
   ) {
     return false;
   }
-
   let current;
   let queue;
   if (path.isAbsolute(rawCandidate)) {
@@ -256,10 +259,8 @@ export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
     current = canonicalRoot;
     queue = rawCandidate.split(/[\\/]+/).filter((part) => part.length > 0);
   }
-
   let missingDepth = 0;
   let hops = 0;
-
   while (queue.length > 0) {
     const segment = queue.shift();
     if (!segment || segment === ".") continue;
@@ -278,13 +279,11 @@ export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
       }
       continue;
     }
-
     if (missingDepth > 0) {
       current = appendRawSegment(current, segment);
       missingDepth += 1;
       continue;
     }
-
     const next = appendRawSegment(current, segment);
     let stat;
     try {
@@ -297,7 +296,6 @@ export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
       }
       return false;
     }
-
     if (stat.isSymbolicLink()) {
       if (hops >= MAX_SYMLINK_HOPS) return false;
       hops += 1;
@@ -305,14 +303,12 @@ export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
       if (current === null) return false;
       continue;
     }
-
     try {
       current = fs.realpathSync(next);
     } catch {
       return false;
     }
   }
-
   return isWithinCanonicalRoot(canonicalRoot, current);
 }
 
@@ -331,15 +327,30 @@ function areAllTargetsWithinWorkspace(workspaceDir, input) {
   );
 }
 
-// Registers the Pi `tool_call` hook enforcing Pamu's four permission modes.
-export default function activate(pi) {
+// Registers Pamu's 4-tier `tool_call` permission gate and dynamically registers MCP tools.
+export default async function activate(pi) {
   const mode = resolvePermissionMode();
+  const readOnlyInternalMcpTools = new Set();
+  const activeClients = [];
+
+  const cleanupClients = () => {
+    for (const client of activeClients) {
+      client.close();
+    }
+  };
+  if (typeof pi?.on === "function") {
+    pi.on("session_shutdown", cleanupClients);
+  }
+  process.once("exit", cleanupClients);
 
   pi.on("tool_call", async (event, context) => {
     const toolName = String(event?.toolName || "")
       .trim()
       .toLowerCase();
-    if (READ_ONLY_TOOLS.has(toolName)) {
+    if (
+      READ_ONLY_TOOLS.has(toolName) ||
+      readOnlyInternalMcpTools.has(toolName)
+    ) {
       return;
     }
     if (mode === "full_access") {
@@ -374,4 +385,10 @@ export default function activate(pi) {
       };
     }
   });
+
+  await discoverAndRegisterMcpTools(
+    pi,
+    readOnlyInternalMcpTools,
+    activeClients,
+  );
 }

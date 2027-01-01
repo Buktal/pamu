@@ -16,16 +16,24 @@ pub(crate) const CLAUDE_RESTRICTED_SETTINGS_FILE_ENV: &str = "PAMU_CLAUDE_RESTRI
 pub(crate) const CLAUDE_MCP_SERVERS_ENV: &str = "PAMU_CLAUDE_MCP_SERVERS_JSON";
 
 /// Builds the native Claude Agent SDK `mcpServers` map value from authorized servers.
-/// Returns `None` when no external MCP servers are authorized for this session.
+/// Preserves Claude's native `.mcp.json` loader (`settingSources: ["project"]`) by skipping only
+/// workspace entries declared in `.mcp.json`, while delivering `.cursor/mcp.json`,
+/// `.vscode/mcp.json`, user-level, and Pamu internal MCP servers cleanly.
 pub(crate) fn build_claude_mcp_servers_value(policy: &SessionMcpPolicy) -> Option<Value> {
     if policy.external_mcp_servers.is_empty() {
         return None;
     }
     let mut map = Map::new();
     for server in &policy.external_mcp_servers {
-        // Skip workspace `.mcp.json` entries so Claude's native `settingSources: ["project"]`
+        // Skip only workspace `.mcp.json` entries so Claude's native `settingSources: ["project"]`
         // remains their single loader (disabled/shadowed entries are blocked via `disabledMcpjsonServers`).
-        if server.id.starts_with("workspace:") {
+        // Workspace servers from `.cursor/mcp.json` and `.vscode/mcp.json` are delivered here.
+        if let Some(ws_name) = server.id.strip_prefix("workspace:")
+            && policy
+                .native_mcp_json_names
+                .iter()
+                .any(|native| native == ws_name)
+        {
             continue;
         }
         let entry = match &server.transport {

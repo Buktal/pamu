@@ -602,6 +602,95 @@ mod trust {
         assert_eq!(headers["Authorization"], "Bearer lin_live_tok");
         assert_eq!(headers["X-Team"], "core");
     }
+
+    /// Verifies Claude skips only `.mcp.json` workspace servers (loaded natively by Claude CLI)
+    /// while delivering `.cursor/mcp.json` and `.vscode/mcp.json` servers cleanly and preserving
+    /// `disabledMcpjsonServers` for disabled/shadowed `.mcp.json` entries.
+    #[test]
+    fn claude_delivers_cursor_and_vscode_workspace_mcp_while_preserving_native_mcp_json() {
+        use pamu_provider_api::{HydratedExternalMcpTransport, ResolvedExternalMcpServer};
+
+        let policy = SessionMcpPolicy {
+            disabled_workspace_mcp_names: vec!["disabled-native".into()],
+            native_mcp_json_names: vec!["native-srv".into(), "disabled-native".into()],
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "workspace:native-srv".into(),
+                    name: "native-srv".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec!["native-mcp".into()],
+                        env: Vec::new(),
+                    },
+                    secret_values: Vec::new(),
+                },
+                ResolvedExternalMcpServer {
+                    id: "workspace:cursor-srv".into(),
+                    name: "cursor-srv".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec!["cursor-mcp".into()],
+                        env: Vec::new(),
+                    },
+                    secret_values: Vec::new(),
+                },
+                ResolvedExternalMcpServer {
+                    id: "workspace:vscode-srv".into(),
+                    name: "vscode-srv".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.vscode.local/mcp".into(),
+                            headers: Vec::new(),
+                            bearer_token: None,
+                        },
+                    ),
+                    secret_values: Vec::new(),
+                },
+                ResolvedExternalMcpServer {
+                    id: "internal:pamu".into(),
+                    name: "pamu".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "http://127.0.0.1:41234/mcp".into(),
+                            headers: Vec::new(),
+                            bearer_token: Some("pamu_int_tok".into()),
+                        },
+                    ),
+                    secret_values: vec!["pamu_int_tok".into()],
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mcp_servers =
+            build_claude_mcp_servers_value(&policy).expect("must build mcpServers payload");
+        assert!(
+            mcp_servers.get("native-srv").is_none(),
+            "native .mcp.json server must not be duplicated into mcpServers"
+        );
+        assert_eq!(mcp_servers["cursor-srv"]["command"], "npx");
+        assert_eq!(
+            mcp_servers["cursor-srv"]["args"],
+            serde_json::json!(["cursor-mcp"])
+        );
+        assert_eq!(mcp_servers["vscode-srv"]["type"], "http");
+        assert_eq!(
+            mcp_servers["vscode-srv"]["url"],
+            "https://mcp.vscode.local/mcp"
+        );
+        assert_eq!(mcp_servers["pamu"]["url"], "http://127.0.0.1:41234/mcp");
+
+        let restricted =
+            build_restricted_settings_payload(&policy).expect("must emit disabledMcpjsonServers");
+        assert_eq!(
+            restricted["disabledMcpjsonServers"],
+            serde_json::json!(["disabled-native"])
+        );
+    }
 }
 
 mod sessions {
@@ -979,6 +1068,7 @@ mod sessions {
         };
 
         let policy = SessionMcpPolicy {
+            native_mcp_json_names: vec!["local-fs".into()],
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
                     id: "workspace:local-fs".into(),

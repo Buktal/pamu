@@ -9,7 +9,7 @@ use uuid::Uuid;
 use pamu_adapter_support::turn::MAX_PENDING_INTERACTION_REQUESTS;
 
 use crate::{
-    elicitation::{ElicitationFormSpec, cancelled_elicitation_response},
+    elicitation::{ElicitationSpec, cancelled_elicitation_response},
     policy::cancelled_permission_response,
 };
 
@@ -20,7 +20,7 @@ pub(crate) const MAX_PENDING_ACP_INTERACTIONS: usize = MAX_PENDING_INTERACTION_R
 pub(super) enum PendingInteraction {
     Permission(agent_client_protocol::Responder<RequestPermissionResponse>),
     Elicitation {
-        spec: ElicitationFormSpec,
+        spec: ElicitationSpec,
         responder: agent_client_protocol::Responder<CreateElicitationResponse>,
     },
 }

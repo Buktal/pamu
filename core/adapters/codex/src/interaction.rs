@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use pamu_adapter_support::{
     elicitation::{
-        ElicitationFormSpec, build_json_elicitation_content, parse_json_schema_elicitation_form,
-        validate_elicitation_url,
+        ElicitationFormSpec, build_json_elicitation_content, build_url_elicitation_interaction,
+        parse_json_schema_elicitation_form,
     },
     session,
 };
@@ -100,6 +100,8 @@ fn approval(
             detail,
             options,
             command,
+            url: None,
+            redacted_field_count: 0,
         },
         PendingKind::Approval { dismiss },
     ))
@@ -133,6 +135,8 @@ fn permissions_approval(params: &Value) -> Option<(Interaction, PendingKind)> {
             detail,
             options,
             command: None,
+            url: None,
+            redacted_field_count: 0,
         },
         PendingKind::PermissionsApproval { requested },
     ))
@@ -144,25 +148,9 @@ fn mcp_elicitation(params: &Value) -> Option<(Interaction, PendingKind)> {
     let message = params["message"].as_str().unwrap_or("").trim();
     if mode.eq_ignore_ascii_case("url") {
         let raw_url = params["url"].as_str()?;
-        let valid_url = validate_elicitation_url(raw_url)?;
-        let detail = if message.is_empty() {
-            valid_url
-        } else {
-            format!("{message}\n{valid_url}")
-        };
-        let options = vec![
-            session::option_with_kind("accept", "Allow", None, InteractionOptionKind::AllowOnce),
-            session::option_with_kind("decline", "Decline", None, InteractionOptionKind::DenyOnce),
-        ];
-        return Some((
-            Interaction::Approval {
-                title: "MCP confirmation".into(),
-                detail,
-                options,
-                command: None,
-            },
-            PendingKind::ElicitationUrl,
-        ));
+        let server_name = params["serverName"].as_str();
+        let interaction = build_url_elicitation_interaction(server_name, message, raw_url)?;
+        return Some((interaction, PendingKind::ElicitationUrl));
     }
     let schema = params.get("requestedSchema")?;
     let (interaction, spec) = parse_json_schema_elicitation_form(message, schema)?;

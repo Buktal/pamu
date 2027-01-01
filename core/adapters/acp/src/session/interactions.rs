@@ -10,9 +10,7 @@ use pamu_adapter_support::session;
 use pamu_provider_api::{InteractionReply, InteractionRequest, ProviderEvent};
 
 use crate::{
-    elicitation::{
-        build_elicitation_response, cancelled_elicitation_response, parse_elicitation_form,
-    },
+    elicitation::{build_elicitation_response, cancelled_elicitation_response, parse_elicitation},
     policy::{
         GateDecision, build_acp_interaction, build_permission_response,
         cancelled_permission_response, evaluate_permission_request,
@@ -93,7 +91,7 @@ impl AcpConversation {
         .await
     }
 
-    /// Handles an incoming standard ACP `elicitation/create` form request, declining unsupported modes/schemas.
+    /// Handles an incoming standard ACP `elicitation/create` form or URL request, declining invalid payloads.
     pub(super) async fn handle_elicitation_request(
         &mut self,
         request: CreateElicitationRequest,
@@ -104,7 +102,7 @@ impl AcpConversation {
             return Ok(());
         };
         let turn_id = current.driver.id();
-        let Some((interaction_payload, spec)) = parse_elicitation_form(&request) else {
+        let Some((interaction_payload, spec)) = parse_elicitation(&request) else {
             responder.respond(CreateElicitationResponse::new(ElicitationAction::Decline))?;
             return Ok(());
         };
@@ -128,6 +126,8 @@ impl AcpConversation {
             turn_id,
             interaction: payload,
             subagent_origin: None,
+            generation_id: None,
+            action_id: None,
         };
         if let Err(overflow) = self.pending.try_insert(interaction.id, pending) {
             log::warn!(

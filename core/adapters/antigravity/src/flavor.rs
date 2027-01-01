@@ -181,6 +181,10 @@ impl AcpFlavor for AntigravityFlavor {
         true
     }
 
+    fn requires_strict_mcp_tool_schema(&self) -> bool {
+        true
+    }
+
     /// Returns the deterministic isolated `--gemini-dir` profile directory for native MCP discovery.
     fn native_config_dir(&self, launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
         Some(resolve_profile_dir(launch))

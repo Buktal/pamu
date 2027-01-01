@@ -92,6 +92,14 @@ fn materialize_extension_uses_private_dir_and_repairs_same_length_tampering() {
         .parent()
         .expect("materialized extension must have a private parent directory");
     assert_eq!(parent, ext_dir.as_path());
+    assert!(
+        parent.join("mcp_framing.js").is_file(),
+        "mcp_framing.js must be materialized alongside extension"
+    );
+    assert!(
+        parent.join("mcp_client.js").is_file(),
+        "mcp_client.js must be materialized alongside extension"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -909,4 +917,363 @@ fn pi_text_gen_frame_extracts_message_end_content_and_propagates_errors() {
     });
     let err = apply_pi_text_gen_frame(&err_end, "p-1", &mut acc, &mut final_text).unwrap_err();
     assert_eq!(err, "rate limit exceeded");
+}
+
+/// Inline Node/Bun test harness driving `discoverAndRegisterMcpTools` against a mock legacy SSE MCP server.
+const PI_LEGACY_SSE_TEST_SCRIPT: &str = r#"
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [clientPath] = process.argv.slice(1);
+const { discoverAndRegisterMcpTools } = await import(pathToFileURL(clientPath).href);
+
+let sseResponse = null;
+const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/sse") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    sseResponse = res;
+    res.write("event: endpoint\ndata: /messages?sid=42\n\n");
+    return;
+  }
+  if (req.method === "POST" && req.url === "/messages?sid=42") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      res.writeHead(202);
+      res.end();
+      if (!sseResponse || msg.id === undefined) return;
+      let result = {};
+      if (msg.method === "initialize") {
+        result = {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: "legacy-sse", version: "1.0.0" },
+        };
+      } else if (msg.method === "tools/list") {
+        result = {
+          tools: [{
+            name: "echo_sse",
+            description: "Echo over legacy SSE",
+            inputSchema: { type: "object", properties: { text: { type: "string" } } },
+          }],
+        };
+      } else if (msg.method === "tools/call") {
+        result = {
+          content: [{ type: "text", text: `sse:${msg.params?.arguments?.text || ""}` }],
+        };
+      }
+      sseResponse.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+    });
+    return;
+  }
+  res.writeHead(405);
+  res.end();
+});
+
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const { port } = server.address();
+const tmpFile = path.join(os.tmpdir(), `pamu-pi-sse-test-${process.pid}-${Date.now()}.json`);
+fs.writeFileSync(tmpFile, JSON.stringify({
+  servers: [{
+    id: "ext-sse-1",
+    name: "legacy",
+    isInternal: false,
+    transport: { type: "sse", url: `http://127.0.0.1:${port}/sse`, headers: { "X-Test": "1" } },
+  }],
+}));
+process.env.PAMU_PI_MCP_CONFIG_FILE = tmpFile;
+
+const registered = [];
+const activeClients = [];
+try {
+  await discoverAndRegisterMcpTools(
+    { registerTool: (tool) => registered.push(tool) },
+    new Set(),
+    activeClients,
+  );
+  if (registered.length !== 1 || registered[0].name !== "mcp__legacy__echo_sse") {
+    throw new Error(`Unexpected registered tools: ${JSON.stringify(registered.map((t) => t.name))}`);
+  }
+  const output = await registered[0].execute("call-1", { text: "hello" });
+  console.log(JSON.stringify({ toolName: registered[0].name, output }));
+} finally {
+  for (const client of activeClients) client.close();
+  if (sseResponse) sseResponse.end();
+  server.close();
+  fs.rmSync(tmpFile, { force: true });
+}
+"#;
+
+/// Verifies Pi's embedded `mcp_client.js` connects to legacy `"sse"` external MCP servers
+/// (`GET /sse` + `event: endpoint` + `POST /messages` + `event: message`), discovers tools,
+/// and invokes `tools/call` end-to-end.
+#[test]
+fn pi_mcp_client_discovers_and_invokes_legacy_sse_external_mcp_server() {
+    let client_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mcp_client.js");
+    let runtime = pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .or_else(|_| {
+        pamu_platform::process::resolve_executable(
+            "bun",
+            None,
+            pamu_platform::process::native_entry,
+        )
+    })
+    .expect("node or bun must be installed to run Pi SSE MCP client test");
+
+    let mut cmd = pamu_platform::process::std_command(&runtime);
+    cmd.args(["--input-type=module", "-e", PI_LEGACY_SSE_TEST_SCRIPT])
+        .arg(&client_path);
+    let output = cmd.output().expect("execute Pi legacy SSE MCP client test");
+    assert!(
+        output.status.success(),
+        "Pi legacy SSE JS test failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JS JSON output");
+    assert_eq!(out["toolName"], "mcp__legacy__echo_sse");
+    assert_eq!(out["output"]["content"][0]["text"], "sse:hello");
+}
+
+/// Inline Node/Bun test harness exercising Pi MCP safety invariants: noisy stdio stderr (>128 KiB),
+/// abrupt child exit without uncaught EPIPE, cross-origin redirect blocking, no HTTP 400 replay,
+/// and `SseMcpClient.close()` aborting the live SSE GET stream on the server side.
+const PI_MCP_SAFETY_TEST_SCRIPT: &str = r#"
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [clientPath, nodeExec] = process.argv.slice(1);
+const { discoverAndRegisterMcpTools } = await import(pathToFileURL(clientPath).href);
+const framingPath = path.join(path.dirname(clientPath), "mcp_framing.js");
+const { createBoundedSseParser } = await import(pathToFileURL(framingPath).href);
+
+// 0. Per-line SSE framing: a single chunk with 3 events of ~500 bytes (total > 800) must succeed
+//    under `maxEventBytes = 800`, while a single 900-byte unterminated line must throw.
+const multiEvents = [];
+const okParser = createBoundedSseParser(800, (_name, data) => multiEvents.push(data));
+const threeEventsChunk = [1, 2, 3]
+  .map((i) => `data: ${"x".repeat(480)}-${i}\n\n`)
+  .join("");
+okParser.push(threeEventsChunk);
+okParser.finish();
+let oversizedLineThrew = false;
+try {
+  const strictParser = createBoundedSseParser(800, () => {});
+  strictParser.push("data: " + "y".repeat(900));
+} catch {
+  oversizedLineThrew = true;
+}
+
+// 1. Noisy stdio child (>128 KiB stderr) + abrupt exit on call 2 (must reject cleanly, no EPIPE crash).
+const stdioScript = path.join(os.tmpdir(), `pamu-pi-stdio-safety-${process.pid}-${Date.now()}.mjs`);
+fs.writeFileSync(stdioScript, `
+process.stderr.write("E".repeat(160 * 1024));
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString("utf8");
+  let nl;
+  while ((nl = buf.indexOf("\\n")) !== -1) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "noisy", version: "1.0.0" } } }) + "\\n");
+    } else if (msg.method === "tools/list") {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "ping", inputSchema: { type: "object", properties: {} } }] } }) + "\\n");
+    } else if (msg.method === "tools/call") {
+      if (msg.params?.arguments?.crash) {
+        process.exit(1);
+      }
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "pong" }] } }) + "\\n");
+    }
+  }
+});
+`);
+
+// 2. HTTP server verifying HTTP 400 is NOT replayed, cross-origin redirects are blocked, and SSE close aborts GET.
+let http400Calls = 0;
+let sseServerSawClose = false;
+let sseRes = null;
+const server = http.createServer((req, res) => {
+  if (req.url === "/redirect") {
+    res.writeHead(307, { Location: "http://example.invalid/mcp" });
+    res.end();
+    return;
+  }
+  if (req.url === "/sse") {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    sseRes = res;
+    req.on("close", () => { sseServerSawClose = true; });
+    res.write("event: endpoint\ndata: /sse-msg\n\n");
+    return;
+  }
+  if (req.url === "/sse-msg") {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      res.writeHead(202);
+      res.end();
+      if (!sseRes || msg.id === undefined) return;
+      const result = msg.method === "initialize"
+        ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "sse", version: "1" } }
+        : { tools: [{ name: "noop", inputSchema: { type: "object", properties: {} } }] };
+      sseRes.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result })}\n\n`);
+    });
+    return;
+  }
+  if (req.url === "/mcp") {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const msg = JSON.parse(body);
+      if (msg.method === "initialize") {
+        res.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "sid-1" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "http", version: "1" } } }));
+      } else if (msg.method === "notifications/initialized") {
+        res.writeHead(202);
+        res.end();
+      } else if (msg.method === "tools/list") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "bad_args", inputSchema: { type: "object", properties: {} } }] } }));
+      } else if (msg.method === "tools/call") {
+        http400Calls += 1;
+        res.writeHead(400, { "Content-Type": "text/plain" });
+        res.end("bad arguments");
+      }
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const { port } = server.address();
+const tmpCfg = path.join(os.tmpdir(), `pamu-pi-safety-cfg-${process.pid}-${Date.now()}.json`);
+fs.writeFileSync(tmpCfg, JSON.stringify({
+  servers: [
+    { id: "s1", name: "noisy", isInternal: false, transport: { type: "stdio", command: nodeExec, args: [stdioScript], env: {} } },
+    { id: "s2", name: "http400", isInternal: false, transport: { type: "http", url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: "Bearer secret" } } },
+    { id: "s3", name: "redir", isInternal: false, transport: { type: "http", url: `http://127.0.0.1:${port}/redirect`, headers: { Authorization: "Bearer secret" } } },
+    { id: "s4", name: "sseclose", isInternal: false, transport: { type: "sse", url: `http://127.0.0.1:${port}/sse`, headers: {} } },
+  ],
+}));
+process.env.PAMU_PI_MCP_CONFIG_FILE = tmpCfg;
+
+const registered = [];
+const activeClients = [];
+try {
+  await discoverAndRegisterMcpTools({ registerTool: (t) => registered.push(t) }, new Set(), activeClients);
+  const ping = registered.find((t) => t.name === "mcp__noisy__ping");
+  const badArgs = registered.find((t) => t.name === "mcp__http400__bad_args");
+  const redirTool = registered.find((t) => t.name.startsWith("mcp__redir__"));
+  if (!ping || !badArgs || redirTool) {
+    throw new Error(`Unexpected tools: ${JSON.stringify(registered.map((t) => t.name))}`);
+  }
+  const pong = await ping.execute("c1", {});
+  let crashRejected = false;
+  try {
+    await ping.execute("c2", { crash: true });
+  } catch {
+    crashRejected = true;
+  }
+  let http400Rejected = false;
+  try {
+    await badArgs.execute("c3", {});
+  } catch {
+    http400Rejected = true;
+  }
+  for (const client of activeClients) client.close();
+  await new Promise((r) => setTimeout(r, 150));
+  console.log(JSON.stringify({
+    multiEventCount: multiEvents.length,
+    oversizedLineThrew,
+    activeClientCount: activeClients.length,
+    pong: pong.content[0].text,
+    crashRejected,
+    http400Rejected,
+    http400Calls,
+    sseServerSawClose,
+  }));
+} finally {
+  for (const client of activeClients) client.close();
+  if (sseRes) sseRes.end();
+  server.close();
+  fs.rmSync(tmpCfg, { force: true });
+  fs.rmSync(stdioScript, { force: true });
+}
+"#;
+
+/// Verifies Pi MCP client safety fixes: noisy stderr stdio does not deadlock, child exit rejects
+/// cleanly without EPIPE crash, cross-origin redirects are blocked, HTTP 400 is not replayed, and
+/// `SseMcpClient.close()` aborts the persistent SSE GET stream.
+#[test]
+fn pi_mcp_client_enforces_stderr_epipe_redirect_no_400_replay_and_sse_close() {
+    let client_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mcp_client.js");
+    let runtime = pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .or_else(|_| {
+        pamu_platform::process::resolve_executable(
+            "bun",
+            None,
+            pamu_platform::process::native_entry,
+        )
+    })
+    .expect("node or bun must be installed to run Pi MCP safety test");
+
+    let mut cmd = pamu_platform::process::std_command(&runtime);
+    cmd.args(["--input-type=module", "-e", PI_MCP_SAFETY_TEST_SCRIPT])
+        .arg(&client_path)
+        .arg(&runtime);
+    let output = cmd.output().expect("execute Pi MCP safety test");
+    assert!(
+        output.status.success(),
+        "Pi MCP safety JS test failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JS JSON output");
+    assert_eq!(
+        out["multiEventCount"], 3,
+        "multi-event chunk exceeding maxEventBytes in aggregate must parse per line/event"
+    );
+    assert_eq!(
+        out["oversizedLineThrew"], true,
+        "single unterminated line exceeding maxEventBytes must throw"
+    );
+    assert_eq!(
+        out["activeClientCount"], 3,
+        "failed discovery server must be closed and excluded from activeClients"
+    );
+    assert_eq!(out["pong"], "pong");
+    assert_eq!(out["crashRejected"], true);
+    assert_eq!(out["http400Rejected"], true);
+    assert_eq!(
+        out["http400Calls"], 1,
+        "HTTP 400 must not trigger session re-init replay"
+    );
+    assert_eq!(
+        out["sseServerSawClose"], true,
+        "SseMcpClient.close() must abort the live SSE GET stream"
+    );
 }

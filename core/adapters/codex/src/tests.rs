@@ -412,6 +412,7 @@ mod subagents_tests {
 
         let enabled = SessionMcpPolicy {
             disabled_workspace_mcp_names: Vec::new(),
+            native_mcp_json_names: Vec::new(),
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
                     id: "srv-http".into(),
@@ -445,6 +446,7 @@ mod subagents_tests {
                 },
             ],
             external_mcp_fingerprint: "fp-codex".into(),
+            is_subagent: false,
         };
         let launch = crate::home::build_codex_mcp_launch(&enabled);
         assert!(!launch.args.iter().any(|arg| arg.contains("trust_level")));
@@ -894,7 +896,13 @@ mod events {
             }),
         )
         .expect("url elicitation decoded");
-        assert!(matches!(url_ix, Interaction::Approval { .. }));
+        assert!(matches!(
+            &url_ix,
+            Interaction::Approval {
+                url: Some(url),
+                ..
+            } if url == "https://example.com/auth"
+        ));
         assert_eq!(
             url_req.result(InteractionReply::Choose {
                 option_id: "accept".into()

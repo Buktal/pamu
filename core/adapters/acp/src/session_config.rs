@@ -19,7 +19,9 @@ use tokio::{
 
 use pamu_adapter_support::session;
 use pamu_provider_api::{
-    HydratedExternalMcpTransport, PermissionMode, ProviderCatalog, ProviderEvent, ProviderNotice,
+    HydratedExternalMcpTransport, INTERNAL_PAMU_MCP_SERVER_ID, OUTBOUND_GATEWAY_TOKEN_PREFIX,
+    OUTBOUND_OAUTH_GATEWAY_PREFIX, PAMU_MCP_HTTP_PROXY_FLAG, PAMU_MCP_PROXY_TOKEN_ENV,
+    PAMU_MCP_SUBCOMMAND, PermissionMode, ProviderCatalog, ProviderEvent, ProviderNotice,
     SessionMcpPolicy, TurnInput,
 };
 
@@ -61,7 +63,11 @@ impl AcpConversation {
     /// Translates authorized external MCP servers when the peer supports external MCP.
     fn build_gated_mcp_servers(&self) -> BuiltAcpMcpServers {
         if self.negotiated.external_mcp {
-            build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities)
+            build_acp_mcp_servers_with_bridge(
+                &self.context.workspace_trust,
+                &self.capabilities,
+                self.mcp_stdio_bridge.as_deref(),
+            )
         } else {
             BuiltAcpMcpServers {
                 servers: Vec::new(),
@@ -452,11 +458,14 @@ impl AcpConversation {
     }
 }
 
-/// Translates Pamu's authorized external MCP servers into native ACP `McpServer` entries and records
-/// visible `ExternalMcpTransportUnsupported` notices when HTTP/SSE capabilities are absent on the peer.
-pub(crate) fn build_acp_mcp_servers(
+/// Translates Pamu's authorized external MCP servers into native ACP `McpServer` entries.
+/// When an ACP/Antigravity peer lacks HTTP MCP capabilities, Pamu's own internal loopback server
+/// and Listener A gateway endpoints are automatically bridged via windowless `pamu mcp --http-proxy`
+/// Stdio, while unsupported third-party remote HTTP/SSE servers continue emitting notices.
+pub(crate) fn build_acp_mcp_servers_with_bridge(
     policy: &SessionMcpPolicy,
     capabilities: &AgentCapabilities,
+    bridge_override: Option<&Path>,
 ) -> BuiltAcpMcpServers {
     let mut servers = Vec::new();
     let mut notices = Vec::new();
@@ -484,6 +493,15 @@ pub(crate) fn build_acp_mcp_servers(
                     .headers(http_headers);
                 servers.push(McpServer::Http(http));
             }
+            HydratedExternalMcpTransport::StreamableHttp(remote)
+                if is_pamu_loopback_http_server(server, remote) =>
+            {
+                servers.push(build_pamu_stdio_bridge_entry(
+                    &server.name,
+                    remote,
+                    bridge_override,
+                ));
+            }
             HydratedExternalMcpTransport::Sse(remote) if capabilities.mcp_capabilities.sse => {
                 let http_headers = remote
                     .resolved_http_headers()
@@ -509,6 +527,63 @@ pub(crate) fn build_acp_mcp_servers(
         }
     }
     BuiltAcpMcpServers { servers, notices }
+}
+
+/// Returns whether `server` targets Pamu's internal loopback MCP server or Listener A gateway.
+pub(crate) fn is_pamu_loopback_http_server(
+    server: &pamu_provider_api::ResolvedExternalMcpServer,
+    remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
+) -> bool {
+    if server.id == INTERNAL_PAMU_MCP_SERVER_ID {
+        return true;
+    }
+    let Some(rest) = remote.url.trim().strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some((port_str, path)) = rest.split_once('/') else {
+        return false;
+    };
+    port_str.parse::<u16>().is_ok()
+        && path.starts_with(OUTBOUND_OAUTH_GATEWAY_PREFIX.trim_start_matches('/'))
+        && remote
+            .effective_bearer_token()
+            .is_some_and(|tok| tok.starts_with(OUTBOUND_GATEWAY_TOKEN_PREFIX))
+}
+
+/// Builds a windowless `pamu mcp --http-proxy <url>` Stdio ACP MCP entry with loopback `NO_PROXY`
+/// and optional `PAMU_MCP_PROXY_TOKEN` credentials.
+fn build_pamu_stdio_bridge_entry(
+    server_name: &str,
+    remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
+    bridge_override: Option<&Path>,
+) -> McpServer {
+    let command = bridge_override
+        .map(|path| dunce::simplified(path).to_string_lossy().into_owned())
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|exe| dunce::simplified(&exe).to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "pamu".to_string());
+    let mut env_vars = Vec::new();
+    if let Some(token) = remote.effective_bearer_token() {
+        env_vars.push(EnvVariable::new(PAMU_MCP_PROXY_TOKEN_ENV, token));
+    }
+    let upper = std::env::var("NO_PROXY").ok();
+    let lower = std::env::var("no_proxy").ok();
+    for (key, val) in
+        pamu_platform::http::loopback_no_proxy_env_overrides(upper.as_deref(), lower.as_deref())
+    {
+        env_vars.push(EnvVariable::new(key, val));
+    }
+    let stdio = McpServerStdio::new(server_name.to_string(), command)
+        .args(vec![
+            PAMU_MCP_SUBCOMMAND.to_string(),
+            PAMU_MCP_HTTP_PROXY_FLAG.to_string(),
+            remote.url.clone(),
+        ])
+        .env(env_vars);
+    McpServer::Stdio(stdio)
 }
 
 /// Emits connection-scoped `ProviderNotice` events to the runtime event stream without borrowing `AcpConversation`.

@@ -568,6 +568,8 @@ impl Session {
             turn_id,
             interaction,
             subagent_origin,
+            generation_id: None,
+            action_id: None,
         };
         if let Some(turn) = self.turn.as_mut() {
             turn.driver.open_request(request.id, pending);
