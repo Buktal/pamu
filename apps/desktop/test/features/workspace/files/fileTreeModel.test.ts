@@ -13,7 +13,9 @@ import {
   applyDirectoryError,
   applyDirectoryListing,
   buildTreeNodes,
+  buildVirtualizedTreeRows,
   computeDirsToRefreshOnWatchEvent,
+  computeRenameSelectionRange,
   computeTabsToRefreshOnWatchEvent,
   createEmptyFileTreeState,
   dispatchTreeRowClick,
@@ -27,10 +29,13 @@ import {
   joinWorkspaceAbsolutePath,
   MAX_WATCHED_EXPANDED_DIRS,
   markDirectoryLoading,
+  resolveCreateTargetDir,
+  resolveNextFocusPathAfterTrash,
   resolveTreeEntryColorClass,
   resolveTreeKeyAction,
   revealPathInTreeState,
   toggleExpandedDirectorySet,
+  validateInlineEntryName,
 } from "@/features/workspace/file-tree/fileTreeModel";
 
 describe("fileTreeModel", () => {
@@ -590,5 +595,195 @@ describe("fileTreeModel", () => {
     expect(
       findTreeTypeaheadMatch({ rows, activeIndex: 0, query: "zzz" }),
     ).toBeNull();
+  });
+
+  test("resolves F2 rename, Delete/Cmd+Backspace trash, and suppresses keys while editing", () => {
+    let state = createEmptyFileTreeState({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: "ws-1::",
+    });
+    state = applyDirectoryListing(state, {
+      relativeDir: "",
+      truncated: false,
+      maxEntries: 2000,
+      entries: [
+        {
+          relativePath: "src",
+          name: "src",
+          kind: "directory",
+          sizeBytes: null,
+          hidden: false,
+          ignored: false,
+          isSymlink: false,
+        },
+        {
+          relativePath: "README.md",
+          name: "README.md",
+          kind: "file",
+          sizeBytes: 10,
+          hidden: false,
+          ignored: false,
+          isSymlink: false,
+        },
+      ],
+    });
+    const rows = flattenVisibleTreeRows(buildTreeNodes(state));
+
+    expect(
+      resolveTreeKeyAction({
+        key: "F2",
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "rename", path: "README.md" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "Delete",
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "trash", path: "README.md" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "Backspace",
+        metaKey: true,
+        rows,
+        activeIndex: 0,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "trash", path: "src" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "Backspace",
+        metaKey: false,
+        rows,
+        activeIndex: 0,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveTreeKeyAction({
+        key: "F2",
+        isEditing: true,
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toBeNull();
+  });
+
+  test("validates inline entry names, stem selection, target dirs, virtual rows, and post-trash focus", () => {
+    expect(computeRenameSelectionRange("App.tsx", "file")).toEqual([0, 3]);
+    expect(computeRenameSelectionRange(".env", "file")).toEqual([0, 4]);
+    expect(computeRenameSelectionRange("components", "directory")).toEqual([
+      0, 10,
+    ]);
+
+    expect(
+      validateInlineEntryName("components/cards/EmptyCard.tsx", "create"),
+    ).toEqual({ ok: true, normalized: "components/cards/EmptyCard.tsx" });
+    expect(validateInlineEntryName("", "create")).toEqual({
+      ok: false,
+      errorKey: "files.invalidEntryNameEmpty",
+    });
+    expect(validateInlineEntryName("../secret.txt", "create")).toEqual({
+      ok: false,
+      errorKey: "files.invalidEntryNameSegment",
+    });
+    expect(validateInlineEntryName("sub/file.ts", "rename")).toEqual({
+      ok: false,
+      errorKey: "files.invalidEntryNameSlash",
+    });
+    expect(validateInlineEntryName(".git/config", "create")).toEqual({
+      ok: false,
+      errorKey: "files.invalidEntryNameGit",
+    });
+    expect(validateInlineEntryName("GIT~1", "rename")).toEqual({
+      ok: false,
+      errorKey: "files.invalidEntryNameGit",
+    });
+
+    const childrenByDir = {
+      "": [
+        {
+          relativePath: "src",
+          name: "src",
+          kind: "directory" as const,
+          sizeBytes: null,
+          hidden: false,
+          ignored: false,
+          isSymlink: false,
+        },
+        {
+          relativePath: "README.md",
+          name: "README.md",
+          kind: "file" as const,
+          sizeBytes: 10,
+          hidden: false,
+          ignored: false,
+          isSymlink: false,
+        },
+      ],
+      src: [
+        {
+          relativePath: "src/main.ts",
+          name: "main.ts",
+          kind: "file" as const,
+          sizeBytes: 12,
+          hidden: false,
+          ignored: false,
+          isSymlink: false,
+        },
+      ],
+    };
+    expect(resolveCreateTargetDir(null, childrenByDir)).toBe("");
+    expect(resolveCreateTargetDir("src", childrenByDir)).toBe("src");
+    expect(resolveCreateTargetDir("src/main.ts", childrenByDir)).toBe("src");
+    expect(resolveCreateTargetDir("README.md", childrenByDir)).toBe("");
+
+    let state = createEmptyFileTreeState({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: "ws-1::",
+    });
+    state = applyDirectoryListing(state, {
+      relativeDir: "",
+      truncated: false,
+      maxEntries: 2000,
+      entries: childrenByDir[""],
+    });
+    state = applyDirectoryListing(state, {
+      relativeDir: "src",
+      truncated: false,
+      maxEntries: 2000,
+      entries: childrenByDir.src,
+    });
+    state = { ...state, expandedDirs: new Set(["src"]) };
+    const rows = flattenVisibleTreeRows(buildTreeNodes(state));
+
+    const withNestedCreate = buildVirtualizedTreeRows(rows, {
+      mode: "create",
+      kind: "file",
+      parentDir: "src",
+    });
+    expect(withNestedCreate[1]).toEqual({
+      kind: "inlineCreate",
+      id: "__inline_create__:src:file",
+      parentDir: "src",
+      entryKind: "file",
+      level: 2,
+    });
+
+    expect(resolveNextFocusPathAfterTrash(rows, "src")).toBe("README.md");
+    expect(resolveNextFocusPathAfterTrash(rows, "README.md")).toBe(
+      "src/main.ts",
+    );
   });
 });

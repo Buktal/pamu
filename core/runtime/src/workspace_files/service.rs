@@ -17,13 +17,15 @@ use crate::{
 
 use super::{
     WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher, WorkspaceFileIndexCache,
-    grep_workspace_files, list_workspace_directory, read_workspace_file_preview,
+    create_workspace_directory, create_workspace_file, grep_workspace_files,
+    list_workspace_directory, read_workspace_file_preview, rename_workspace_entry,
     resolve_workspace_entry,
     search_cache::search_workspace_files_unlocked,
+    trash_workspace_entry,
     types::{
-        WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryListing, WorkspaceFilePreview,
-        WorkspaceFileSearchResponse, WorkspaceFileWriteRequest, WorkspaceGrepRequest,
-        WorkspaceGrepResponse, WorkspaceReferenceValidation,
+        WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryListing, WorkspaceEntryMutationResult,
+        WorkspaceFilePreview, WorkspaceFileSearchResponse, WorkspaceFileWriteRequest,
+        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceValidation,
     },
     validate_workspace_references, write_workspace_file,
 };
@@ -249,6 +251,111 @@ impl WorkspaceFilesService {
         tokio::task::spawn_blocking(move || write_workspace_file(&execution_root, &request))
             .await
             .map_err(|_| task_failed("workspace file write task failed"))?
+    }
+
+    /// Creates a new empty file inside a validated `ExecutionRoot` and invalidates the file index cache.
+    pub async fn create_file(
+        &self,
+        target: ExecutionRoot,
+        relative_path: String,
+    ) -> Result<WorkspaceEntryMutationResult, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved.execution_path;
+        let cache_root = execution_root.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            create_workspace_file(&execution_root, &relative_path)
+        })
+        .await
+        .map_err(|_| task_failed("workspace file create task failed"))??;
+        self.inner
+            .index
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_root(&cache_root);
+        Ok(result)
+    }
+
+    /// Creates a new directory inside a validated `ExecutionRoot` and invalidates the file index cache.
+    pub async fn create_directory(
+        &self,
+        target: ExecutionRoot,
+        relative_path: String,
+    ) -> Result<WorkspaceEntryMutationResult, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved.execution_path;
+        let cache_root = execution_root.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            create_workspace_directory(&execution_root, &relative_path)
+        })
+        .await
+        .map_err(|_| task_failed("workspace directory create task failed"))??;
+        self.inner
+            .index
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_root(&cache_root);
+        Ok(result)
+    }
+
+    /// Renames a contained file or directory inside a validated `ExecutionRoot` and invalidates the file index cache.
+    pub async fn rename_entry(
+        &self,
+        target: ExecutionRoot,
+        from_relative_path: String,
+        to_relative_path: String,
+    ) -> Result<WorkspaceEntryMutationResult, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved.execution_path;
+        let cache_root = execution_root.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            rename_workspace_entry(&execution_root, &from_relative_path, &to_relative_path)
+        })
+        .await
+        .map_err(|_| task_failed("workspace entry rename task failed"))??;
+        self.inner
+            .index
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_root(&cache_root);
+        Ok(result)
+    }
+
+    /// Moves a contained file or directory inside a validated `ExecutionRoot` to OS trash and invalidates the file index cache.
+    pub async fn trash_entry(
+        &self,
+        target: ExecutionRoot,
+        relative_path: String,
+    ) -> Result<WorkspaceEntryMutationResult, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved.execution_path;
+        let cache_root = execution_root.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            trash_workspace_entry(&execution_root, &relative_path)
+        })
+        .await
+        .map_err(|_| task_failed("workspace entry trash task failed"))??;
+        self.inner
+            .index
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_root(&cache_root);
+        Ok(result)
     }
 
     /// Resolves an entry inside a validated `ExecutionRoot` to its canonical host path under the

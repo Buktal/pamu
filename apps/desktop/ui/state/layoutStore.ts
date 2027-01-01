@@ -150,6 +150,8 @@ export interface LayoutStoreState {
   setProtectedFileTabIds: (tabIds: readonly string[]) => void;
   openFileTab: (input: OpenFileTabInput) => string | null;
   closeFileTab: (tabId: string, options?: { recordClosed?: boolean }) => void;
+  retargetFileTabs: (rootKey: string, fromPath: string, toPath: string) => void;
+  closeFileTabsForPath: (rootKey: string, targetPath: string) => void;
   openDiffTab: (input: OpenDiffTabInput) => string;
   closeDiffTab: (tabId: string) => void;
   openSubagentTab: (input: OpenSubagentTabInput) => string;

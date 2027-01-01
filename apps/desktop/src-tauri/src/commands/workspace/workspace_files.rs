@@ -7,9 +7,9 @@ use uuid::Uuid;
 use pamu_agent_runtime::{
     ExecutionRoot,
     workspace_files::{
-        WorkspaceDirectoryListing, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceFileWriteRequest, WorkspaceGrepRequest, WorkspaceGrepResponse,
-        WorkspaceReferenceValidation,
+        WorkspaceDirectoryListing, WorkspaceEntryMutationResult, WorkspaceFilePreview,
+        WorkspaceFileSearchResponse, WorkspaceFileWriteRequest, WorkspaceGrepRequest,
+        WorkspaceGrepResponse, WorkspaceReferenceValidation,
     },
 };
 use pamu_provider_api::WorkspaceReference;
@@ -140,6 +140,84 @@ pub async fn agent_watch_workspace_directories(
         .watch_execution_root_directories(
             workspace_id.map(|id| ExecutionRoot::new(id, worktree_path)),
             relative_dirs,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Creates a new empty file (creating intermediate parents if needed) inside a validated execution root.
+#[tauri::command]
+pub async fn agent_create_workspace_file(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceEntryMutationResult> {
+    host.require_services()?
+        .workspace_files
+        .create_file(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            relative_path,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Creates a new directory (creating intermediate parents if needed) inside a validated execution root.
+#[tauri::command]
+pub async fn agent_create_workspace_directory(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceEntryMutationResult> {
+    host.require_services()?
+        .workspace_files
+        .create_directory(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            relative_path,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Renames a contained file or directory inside a validated execution root without overwriting existing entries.
+#[tauri::command]
+pub async fn agent_rename_workspace_entry(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    from_relative_path: String,
+    to_relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceEntryMutationResult> {
+    host.require_services()?
+        .workspace_files
+        .rename_entry(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            from_relative_path,
+            to_relative_path,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Moves a contained file or directory inside a validated execution root to the OS trash.
+#[tauri::command]
+pub async fn agent_trash_workspace_entry(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceEntryMutationResult> {
+    host.require_services()?
+        .workspace_files
+        .trash_entry(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            relative_path,
         )
         .await
         .map_err(HostCommandError::from)

@@ -184,3 +184,12 @@ pub struct WorkspaceFileWriteRequest {
     #[serde(default)]
     pub force_overwrite: bool,
 }
+
+/// Result returned after creating, renaming, or moving a contained workspace entry to OS trash.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceEntryMutationResult {
+    pub relative_path: String,
+    pub parent_dir: String,
+    pub kind: WorkspaceReferenceKind,
+}

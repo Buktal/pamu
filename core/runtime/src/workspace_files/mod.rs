@@ -2,6 +2,7 @@
 
 mod directory;
 mod grep;
+mod mutate;
 mod preview;
 mod search;
 mod search_cache;
@@ -33,9 +34,9 @@ pub use self::{
     service::WorkspaceFilesService,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
-        WorkspaceDocumentPreviewKind, WorkspaceFileEntry, WorkspaceFilePreview,
-        WorkspaceFileSearchResponse, WorkspaceFileWriteRequest, WorkspaceGrepMatch,
-        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceIssue,
+        WorkspaceDocumentPreviewKind, WorkspaceEntryMutationResult, WorkspaceFileEntry,
+        WorkspaceFilePreview, WorkspaceFileSearchResponse, WorkspaceFileWriteRequest,
+        WorkspaceGrepMatch, WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceIssue,
         WorkspaceReferenceValidation,
     },
     watcher::MAX_WATCHED_DIRS,
@@ -43,6 +44,10 @@ pub use self::{
 pub(crate) use self::{
     directory::list_workspace_directory,
     grep::grep_workspace_files,
+    mutate::{
+        create_workspace_directory, create_workspace_file, rename_workspace_entry,
+        trash_workspace_entry,
+    },
     preview::read_workspace_file_preview,
     search_cache::WorkspaceFileIndexCache,
     validate::{

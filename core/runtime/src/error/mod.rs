@@ -20,6 +20,8 @@ pub enum WorkspaceFileError {
     InvalidQuery,
     #[error("Workspace file or directory was not found")]
     EntryNotFound,
+    #[error("A workspace file or directory already exists at the target path")]
+    EntryAlreadyExists,
     #[error("Target path is not a directory")]
     PathNotDirectory,
     #[error("Target path is not a file")]
@@ -41,6 +43,7 @@ impl WorkspaceFileError {
             Self::InvalidPath => CommandFailureCode::InvalidWorkspacePath,
             Self::InvalidQuery => CommandFailureCode::HostCommandFailed,
             Self::EntryNotFound => CommandFailureCode::WorkspaceEntryNotFound,
+            Self::EntryAlreadyExists => CommandFailureCode::WorkspaceEntryAlreadyExists,
             Self::PathNotDirectory => CommandFailureCode::WorkspacePathNotDirectory,
             Self::PathNotFile => CommandFailureCode::WorkspacePathNotFile,
             Self::EntryUnreadable => CommandFailureCode::WorkspaceEntryUnreadable,
@@ -56,6 +59,9 @@ impl WorkspaceFileError {
             Self::InvalidPath => "Workspace path is invalid or out of bounds",
             Self::InvalidQuery => "Search query is invalid or exceeds the maximum length",
             Self::EntryNotFound => "Workspace file or directory does not exist",
+            Self::EntryAlreadyExists => {
+                "A workspace file or directory already exists at the target path"
+            }
             Self::PathNotDirectory => "Target path is not a directory",
             Self::PathNotFile => "Target path is not a file",
             Self::EntryUnreadable => "Unable to read workspace file or directory",

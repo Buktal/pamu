@@ -145,6 +145,55 @@ export const writeWorkspaceFile = bindCommand("writeWorkspaceFile", (params) =>
   ),
 );
 
+export const createWorkspaceFile = bindCommand(
+  "createWorkspaceFile",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentCreateWorkspaceFile(
+        params.workspaceId,
+        params.relativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
+export const createWorkspaceDirectory = bindCommand(
+  "createWorkspaceDirectory",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentCreateWorkspaceDirectory(
+        params.workspaceId,
+        params.relativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
+export const renameWorkspaceEntry = bindCommand(
+  "renameWorkspaceEntry",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentRenameWorkspaceEntry(
+        params.workspaceId,
+        params.fromRelativePath,
+        params.toRelativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
+export const trashWorkspaceEntry = bindCommand(
+  "trashWorkspaceEntry",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentTrashWorkspaceEntry(
+        params.workspaceId,
+        params.relativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
 export const watchWorkspaceDirectories = bindCommand(
   "watchWorkspaceDirectories",
   (params) =>

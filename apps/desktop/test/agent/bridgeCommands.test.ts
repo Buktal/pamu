@@ -32,6 +32,8 @@ import {
   cancelSubagent,
   cancelThreadCompaction,
   compactThread,
+  createWorkspaceDirectory,
+  createWorkspaceFile,
   exportThread,
   forkThread,
   getAttachmentPreview,
@@ -46,11 +48,13 @@ import {
   readWorkspaceFilePreview,
   relocateWorkspace,
   renameThread,
+  renameWorkspaceEntry,
   respondInteraction,
   rewindThread,
   searchWorkspaceFiles,
   setThreadPinned,
   setWorkspaceAutoRunWorktreeSetup,
+  trashWorkspaceEntry,
   updateWorkspaceDefaults,
   watchWorkspaceGit,
   writeWorkspaceFile,
@@ -430,6 +434,26 @@ describe("In-memory desktop bridge command wrappers", () => {
         agent_grep_workspace_files: () => grepResp,
         agent_read_workspace_file_preview: () => previewResp,
         agent_write_workspace_file: () => writtenPreviewResp,
+        agent_create_workspace_file: () => ({
+          relativePath: "src/new.ts",
+          parentDir: "src",
+          kind: "file",
+        }),
+        agent_create_workspace_directory: () => ({
+          relativePath: "src/components",
+          parentDir: "src",
+          kind: "directory",
+        }),
+        agent_rename_workspace_entry: () => ({
+          relativePath: "src/renamed.ts",
+          parentDir: "src",
+          kind: "file",
+        }),
+        agent_trash_workspace_entry: () => ({
+          relativePath: "src/renamed.ts",
+          parentDir: "src",
+          kind: "file",
+        }),
         agent_git_watch_workspace: () => undefined,
         agent_list_worktree_start_refs: () => startRefs,
         agent_pr_list_thread_links: () => prLinks,
@@ -491,6 +515,47 @@ describe("In-memory desktop bridge command wrappers", () => {
         },
       }),
     ).toEqual(writtenPreviewResp);
+    expect(
+      await createWorkspaceFile({
+        workspaceId: "ws-1",
+        relativePath: "src/new.ts",
+      }),
+    ).toEqual({
+      relativePath: "src/new.ts",
+      parentDir: "src",
+      kind: "file",
+    });
+    expect(
+      await createWorkspaceDirectory({
+        workspaceId: "ws-1",
+        relativePath: "src/components",
+      }),
+    ).toEqual({
+      relativePath: "src/components",
+      parentDir: "src",
+      kind: "directory",
+    });
+    expect(
+      await renameWorkspaceEntry({
+        workspaceId: "ws-1",
+        fromRelativePath: "src/new.ts",
+        toRelativePath: "src/renamed.ts",
+      }),
+    ).toEqual({
+      relativePath: "src/renamed.ts",
+      parentDir: "src",
+      kind: "file",
+    });
+    expect(
+      await trashWorkspaceEntry({
+        workspaceId: "ws-1",
+        relativePath: "src/renamed.ts",
+      }),
+    ).toEqual({
+      relativePath: "src/renamed.ts",
+      parentDir: "src",
+      kind: "file",
+    });
     await watchWorkspaceGit("ws-1");
     await watchWorkspaceGit("ws-1", "D:/WT/b1");
     expect(await listWorktreeStartRefs("ws-1")).toEqual(startRefs);
@@ -568,6 +633,39 @@ describe("In-memory desktop bridge command wrappers", () => {
             expectedSha256: "sha256-initial",
             forceOverwrite: false,
           },
+          worktreePath: null,
+        },
+      },
+      {
+        command: "agent_create_workspace_file",
+        args: {
+          workspaceId: "ws-1",
+          relativePath: "src/new.ts",
+          worktreePath: null,
+        },
+      },
+      {
+        command: "agent_create_workspace_directory",
+        args: {
+          workspaceId: "ws-1",
+          relativePath: "src/components",
+          worktreePath: null,
+        },
+      },
+      {
+        command: "agent_rename_workspace_entry",
+        args: {
+          workspaceId: "ws-1",
+          fromRelativePath: "src/new.ts",
+          toRelativePath: "src/renamed.ts",
+          worktreePath: null,
+        },
+      },
+      {
+        command: "agent_trash_workspace_entry",
+        args: {
+          workspaceId: "ws-1",
+          relativePath: "src/renamed.ts",
           worktreePath: null,
         },
       },

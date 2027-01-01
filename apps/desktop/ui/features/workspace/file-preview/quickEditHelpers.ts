@@ -226,3 +226,96 @@ export function findOldestEvictableTab<TTab extends EvictablePreviewTab>(
   );
   return minBy(evictable, (entry) => entry.tab.lastUsed);
 }
+
+// Rewrites `candidate` if it equals `fromPath` or descends from `fromPath/`, returning null when unchanged.
+export function remapRelativePathPrefix(
+  candidate: string,
+  fromPath: string,
+  toPath: string,
+): string | null {
+  if (candidate === fromPath) return toPath;
+  if (candidate.startsWith(`${fromPath}/`)) {
+    return `${toPath}${candidate.slice(fromPath.length)}`;
+  }
+  return null;
+}
+
+// Returns whether `candidate` equals `targetPath` or descends from `targetPath/`.
+export function matchesRelativePathOrDescendant(
+  candidate: string,
+  targetPath: string,
+): boolean {
+  return candidate === targetPath || candidate.startsWith(`${targetPath}/`);
+}
+
+// Retargets open preview tabs in one execution root after a file or directory rename.
+export function retargetPreviewRootPaths<
+  TTab extends { relativePath: string },
+  TRoot extends { tabs: TTab[]; activeTabPath: string | null },
+>(
+  byRoot: Record<string, TRoot>,
+  rootKey: string,
+  fromPath: string,
+  toPath: string,
+): Record<string, TRoot> {
+  const root = byRoot[rootKey];
+  if (!root || fromPath === toPath) return byRoot;
+  let changed = false;
+  const nextTabs = root.tabs.map((tab) => {
+    const remapped = remapRelativePathPrefix(
+      tab.relativePath,
+      fromPath,
+      toPath,
+    );
+    if (!remapped) return tab;
+    changed = true;
+    return { ...tab, relativePath: remapped };
+  });
+  const nextActive = root.activeTabPath
+    ? (remapRelativePathPrefix(root.activeTabPath, fromPath, toPath) ??
+      root.activeTabPath)
+    : null;
+  if (!changed && nextActive === root.activeTabPath) return byRoot;
+  return {
+    ...byRoot,
+    [rootKey]: { ...root, tabs: nextTabs, activeTabPath: nextActive },
+  };
+}
+
+// Removes preview tabs in one execution root matching a trashed file or directory subtree.
+export function removePreviewRootPaths<
+  TTab extends { relativePath: string },
+  TRoot extends { tabs: TTab[]; activeTabPath: string | null },
+>(
+  byRoot: Record<string, TRoot>,
+  rootKey: string,
+  targetPath: string,
+): { byRoot: Record<string, TRoot>; removedPaths: string[] } {
+  const root = byRoot[rootKey];
+  if (!root) return { byRoot, removedPaths: [] };
+  const removedPaths: string[] = [];
+  const nextTabs = root.tabs.filter((tab) => {
+    if (matchesRelativePathOrDescendant(tab.relativePath, targetPath)) {
+      removedPaths.push(tab.relativePath);
+      return false;
+    }
+    return true;
+  });
+  if (removedPaths.length === 0) return { byRoot, removedPaths };
+  const activeRemoved =
+    root.activeTabPath !== null &&
+    matchesRelativePathOrDescendant(root.activeTabPath, targetPath);
+  return {
+    removedPaths,
+    byRoot: {
+      ...byRoot,
+      [rootKey]: {
+        ...root,
+        tabs: nextTabs,
+        activeTabPath: activeRemoved
+          ? (nextTabs[nextTabs.length - 1]?.relativePath ?? null)
+          : root.activeTabPath,
+      },
+    },
+  };
+}

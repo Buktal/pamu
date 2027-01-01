@@ -8,8 +8,15 @@ import type {
   WorkspaceFileEntry,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { FolderOpen, RefreshCw, Search, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import {
+  FilePlus,
+  FolderOpen,
+  FolderPlus,
+  RefreshCw,
+  Search,
+  X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
@@ -27,7 +34,9 @@ import {
   type WorkspaceFilePreviewStoreState,
 } from "@/features/workspace/file-preview";
 import { useWorkspaceFileTree } from "@/features/workspace/file-tree/useWorkspaceFileTree";
+import { useWorkspaceFileTreeCrud } from "@/features/workspace/file-tree/useWorkspaceFileTreeCrud";
 import { WorkspaceFileSearchBar } from "@/features/workspace/file-tree/WorkspaceFileSearchBar";
+import { WorkspaceFileTrashDialog } from "@/features/workspace/file-tree/WorkspaceFileTrashDialog";
 import { WorkspaceFileTree } from "@/features/workspace/file-tree/WorkspaceFileTree";
 import { WorkspaceGrepPanel } from "@/features/workspace/file-tree/WorkspaceGrepPanel";
 import type {
@@ -43,12 +52,14 @@ export interface WorkspaceFilesPaneProps {
   gitStatusByPath?: ReadonlyMap<string, GitFileStatusKind>;
 }
 
-// Renders the file search bar alongside grep-panel toggle and manual refresh controls.
+// Renders the file search bar alongside new file/folder, grep-panel toggle, and refresh controls.
 function FilesTreeHeader({
   executionRoot,
   grepOpen,
   isRefreshing,
   onRevealMatch,
+  onNewFile,
+  onNewFolder,
   onToggleGrep,
   onRefresh,
 }: {
@@ -56,12 +67,14 @@ function FilesTreeHeader({
   grepOpen: boolean;
   isRefreshing: boolean;
   onRevealMatch: (entry: WorkspaceFileEntry) => Promise<void>;
+  onNewFile: () => void;
+  onNewFolder: () => void;
   onToggleGrep: () => void;
   onRefresh: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5">
+    <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border-subtle px-2.5">
       {grepOpen ? (
         <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground">
           {t("files.grepToggleLabel")}
@@ -72,6 +85,50 @@ function FilesTreeHeader({
           executionRoot={executionRoot}
           onRevealMatch={onRevealMatch}
         />
+      )}
+      {!grepOpen && (
+        <>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-testid="workspace-files-new-file"
+                  aria-label={t("files.newFile")}
+                  onClick={onNewFile}
+                  className="shrink-0 text-muted-foreground"
+                />
+              }
+            >
+              <FilePlus />
+            </TooltipTrigger>
+            <AppTooltipContent side="bottom">
+              <span className="text-sm">{t("files.newFile")}</span>
+            </AppTooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-testid="workspace-files-new-folder"
+                  aria-label={t("files.newFolder")}
+                  onClick={onNewFolder}
+                  className="shrink-0 text-muted-foreground"
+                />
+              }
+            >
+              <FolderPlus />
+            </TooltipTrigger>
+            <AppTooltipContent side="bottom">
+              <span className="text-sm">{t("files.newFolder")}</span>
+            </AppTooltipContent>
+          </Tooltip>
+        </>
       )}
       <Tooltip>
         <TooltipTrigger
@@ -132,6 +189,7 @@ export function WorkspaceFilesPane({
 }: WorkspaceFilesPaneProps) {
   const { t } = useTranslation();
   const [grepOpen, setGrepOpen] = useState(false);
+  const treeContainerRef = useRef<HTMLDivElement | null>(null);
 
   const byRoot = previewStore((state) => state.byRoot);
   const openFileTab = previewStore((state) => state.openFileTab);
@@ -178,6 +236,17 @@ export function WorkspaceFilesPane({
     executionRoot,
     previewStore,
     onSelectFile: handleSelectFile,
+  });
+
+  const handleRestoreTreeFocus = useCallback(() => {
+    requestAnimationFrame(() => treeContainerRef.current?.focus());
+  }, []);
+
+  const crud = useWorkspaceFileTreeCrud({
+    executionRoot,
+    tree,
+    previewStore,
+    onRestoreTreeFocus: handleRestoreTreeFocus,
   });
 
   const pendingFolderReveal = useWorkbenchSyncStore(
@@ -270,6 +339,8 @@ export function WorkspaceFilesPane({
         grepOpen={grepOpen}
         isRefreshing={tree.isRefreshing}
         onRevealMatch={tree.revealMatch}
+        onNewFile={() => crud.startCreate("file")}
+        onNewFolder={() => crud.startCreate("directory")}
         onToggleGrep={() => setGrepOpen((open) => !open)}
         onRefresh={() => void tree.refreshAll()}
       />
@@ -294,6 +365,16 @@ export function WorkspaceFilesPane({
           rootError={tree.rootError}
           rootTruncated={tree.rootTruncated}
           gitStatusByPath={gitStatusByPath}
+          treeContainerRef={treeContainerRef}
+          editSession={crud.editSession}
+          inlineError={crud.inlineError}
+          inlineSubmitting={crud.submitting}
+          onClearInlineError={crud.clearInlineError}
+          onSubmitInlineEdit={crud.submitInlineEdit}
+          onCancelInlineEdit={crud.cancelInlineEdit}
+          onStartCreate={crud.startCreate}
+          onStartRename={crud.startRename}
+          onRequestTrash={crud.requestTrash}
           onToggleDirectory={tree.toggleDirectory}
           onSelectFile={handleSelectFile}
           onSelectPath={tree.selectPath}
@@ -313,6 +394,13 @@ export function WorkspaceFilesPane({
           onRetryRoot={() => void tree.refreshAll()}
         />
       )}
+      <WorkspaceFileTrashDialog
+        target={crud.pendingTrashTarget}
+        dirtyTabCount={crud.pendingTrashDirtyCount}
+        busy={crud.trashing}
+        onConfirm={crud.confirmTrash}
+        onCancel={crud.cancelTrash}
+      />
     </div>
   );
 }
