@@ -27,10 +27,17 @@ import type {
   HostInfo,
   ImportNativeMcpServerRequest,
   ImportNativeMcpServerResult,
+  LocalMcpClientConfigPreview,
+  LocalMcpClientConfigWriteResult,
+  LocalMcpClientTarget,
+  LocalMcpSettingsPatch,
+  LocalMcpStateSnapshot,
+  LocalMcpTokenReadResult,
   LocalStorageInfo,
   ManagedWorktreeRootsInfo,
   MarketplaceAgentEntry,
   MarketplaceCatalogSnapshot,
+  McpOAuthStatus,
   MenuAction,
   NotificationClickedEvent,
   ProviderAuthChangedEvent,
@@ -101,6 +108,22 @@ export interface ShellTransport {
   importNativeMcpServer(
     request: ImportNativeMcpServerRequest,
   ): Promise<ImportNativeMcpServerResult>;
+  startExternalMcpOAuthLogin(serverId: string): Promise<McpOAuthStatus>;
+  cancelExternalMcpOAuthLogin(serverId: string): Promise<boolean>;
+  signOutExternalMcpOAuth(serverId: string): Promise<void>;
+  getLocalMcpState(): Promise<LocalMcpStateSnapshot>;
+  updateLocalMcpSettings(
+    patch: LocalMcpSettingsPatch,
+  ): Promise<LocalMcpStateSnapshot>;
+  rebindLocalMcpHttpPort(): Promise<LocalMcpStateSnapshot>;
+  readLocalMcpHttpToken(): Promise<LocalMcpTokenReadResult>;
+  regenerateLocalMcpHttpToken(): Promise<LocalMcpStateSnapshot>;
+  previewLocalMcpClientConfig(
+    client: LocalMcpClientTarget,
+  ): Promise<LocalMcpClientConfigPreview>;
+  writeLocalMcpClientConfig(
+    client: LocalMcpClientTarget,
+  ): Promise<LocalMcpClientConfigWriteResult>;
   startAntigravityLogin(
     instanceId: string,
   ): Promise<AntigravityLoginStartResult>;

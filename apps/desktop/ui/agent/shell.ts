@@ -62,6 +62,43 @@ export const getWorktreesDirectoryInfo = bindCommand(
   () => unwrapCommand(() => ipcCommands.shellGetWorktreesDirectoryInfo()),
 );
 
+// Local MCP Service
+export const getLocalMcpState = bindCommand("getLocalMcpState", () =>
+  unwrapCommand(() => ipcCommands.shellGetLocalMcpState()),
+);
+
+export const updateLocalMcpSettings = bindCommand(
+  "updateLocalMcpSettings",
+  (patch) =>
+    unwrapCommand(() => ipcCommands.shellUpdateLocalMcpSettings(patch)),
+);
+
+export const rebindLocalMcpHttpPort = bindCommand(
+  "rebindLocalMcpHttpPort",
+  () => unwrapCommand(() => ipcCommands.shellRebindLocalMcpHttpPort()),
+);
+
+export const readLocalMcpHttpToken = bindCommand("readLocalMcpHttpToken", () =>
+  unwrapCommand(() => ipcCommands.shellReadLocalMcpHttpToken()),
+);
+
+export const regenerateLocalMcpHttpToken = bindCommand(
+  "regenerateLocalMcpHttpToken",
+  () => unwrapCommand(() => ipcCommands.shellRegenerateLocalMcpHttpToken()),
+);
+
+export const previewLocalMcpClientConfig = bindCommand(
+  "previewLocalMcpClientConfig",
+  (client) =>
+    unwrapCommand(() => ipcCommands.shellPreviewLocalMcpClientConfig(client)),
+);
+
+export const writeLocalMcpClientConfig = bindCommand(
+  "writeLocalMcpClientConfig",
+  (client) =>
+    unwrapCommand(() => ipcCommands.shellWriteLocalMcpClientConfig(client)),
+);
+
 export const createProviderInstance = bindCommand(
   "createProviderInstance",
   (input) =>

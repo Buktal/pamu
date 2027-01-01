@@ -81,16 +81,20 @@ export function createCopyFeedbackController(
   };
 }
 
-// Copies text to the system clipboard and exposes a short-lived copied flag with unmount safety.
+// Copies text to the system clipboard (or custom async writer) with short-lived unmount-safe feedback.
 export function useCopyFeedback(
   durationMs = COPY_FEEDBACK_DURATION_MS,
-): [boolean, (text: string) => Promise<boolean>] {
+  writeText?: (text: string) => Promise<boolean>,
+): [boolean, (text?: string) => Promise<boolean>] {
   const [copied, setCopied] = useState(false);
   const controllerRef = useRef<CopyFeedbackController | null>(null);
+  const writeTextRef = useRef(writeText);
+  writeTextRef.current = writeText;
 
   useEffect(() => {
     const controller = createCopyFeedbackController({
       durationMs,
+      writeText: (text) => (writeTextRef.current ?? writeClipboardText)(text),
       onCopiedChange: setCopied,
     });
     controllerRef.current = controller;
@@ -102,7 +106,7 @@ export function useCopyFeedback(
     };
   }, [durationMs]);
 
-  const copy = useCallback(async (text: string): Promise<boolean> => {
+  const copy = useCallback(async (text = ""): Promise<boolean> => {
     const active = controllerRef.current;
     if (!active) return false;
     return active.copy(text);
