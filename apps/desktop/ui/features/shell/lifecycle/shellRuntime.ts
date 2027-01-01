@@ -5,7 +5,7 @@
  * Keeps `DesktopShell.tsx` strictly focused on layout composition and view mounting.
  */
 
-import type { Thread } from "@pamu/contracts";
+import type { Thread, Workspace } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { threadProjectionStore } from "@/agent/projection";
@@ -22,8 +22,10 @@ import {
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
 import { THREADS_QUERY_KEY } from "@/features/workspace/workspaceCommands";
+import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
 import { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
+import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
@@ -47,7 +49,48 @@ export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;
   canShowTerminal: () => boolean;
   getActiveExecutionRoot: () => TerminalExecutionRootRef | null;
+  getCachedThreads?: () => readonly Thread[] | undefined;
+  getCachedWorkspaces?: () => readonly Workspace[] | undefined;
   onRequestExit?: () => Promise<void>;
+}
+
+// Resolves the previous or next non-archived thread in sidebar visual order with wrap-around.
+function resolveAdjacentActiveThread(
+  threads: readonly Thread[] | undefined,
+  workspaces: readonly Workspace[] | undefined,
+  activeThreadId: string | null,
+  direction: -1 | 1,
+): Thread | null {
+  const activeThreads = (threads ?? []).filter(
+    (thread) => thread.archivedAt === null,
+  );
+  if (activeThreads.length === 0) return null;
+  const orderedThreads =
+    workspaces && workspaces.length > 0
+      ? (() => {
+          const grouped = groupThreadsByWorkspace(
+            [...workspaces],
+            activeThreads,
+            "",
+          );
+          return [
+            ...grouped.groups.flatMap((group) => group.threads),
+            ...grouped.unmatchedThreads,
+          ];
+        })()
+      : activeThreads;
+  const currentIndex = activeThreadId
+    ? orderedThreads.findIndex((thread) => thread.id === activeThreadId)
+    : -1;
+  if (currentIndex === -1) {
+    return direction === 1
+      ? orderedThreads[0]
+      : orderedThreads[orderedThreads.length - 1];
+  }
+  if (orderedThreads.length < 2) return null;
+  const nextIndex =
+    (currentIndex + direction + orderedThreads.length) % orderedThreads.length;
+  return orderedThreads[nextIndex] ?? null;
 }
 
 // Registers all global shell-level shortcut actions on `registry` and returns a single cleanup disposer.
@@ -56,6 +99,39 @@ export function registerGlobalShellShortcuts(
 ): () => void {
   const registry = params.registry ?? appShortcutRegistry;
   const requestExit = params.onRequestExit ?? requestAppExit;
+  const getCachedThreads =
+    params.getCachedThreads ??
+    (() => appQueryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY));
+  const getCachedWorkspaces =
+    params.getCachedWorkspaces ??
+    (() => appQueryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY));
+
+  const switchAdjacentThread = (direction: -1 | 1): boolean | undefined => {
+    const nav = useNavigationStore.getState();
+    if (nav.activeView !== "home") return false;
+    const target = resolveAdjacentActiveThread(
+      getCachedThreads(),
+      getCachedWorkspaces(),
+      nav.activeThreadId,
+      direction,
+    );
+    if (!target) return false;
+    nav.selectThread(target.id, target.workspaceId);
+    return undefined;
+  };
+
+  const navigateThreadHistory = (direction: -1 | 1): boolean | undefined => {
+    const nav = useNavigationStore.getState();
+    if (nav.activeView !== "home") return false;
+    const availableThreads = getCachedThreads();
+    const options = availableThreads ? { availableThreads } : undefined;
+    const targetId =
+      direction === -1
+        ? nav.navigateThreadBack(options)
+        : nav.navigateThreadForward(options);
+    return targetId === null ? false : undefined;
+  };
+
   const disposers: Array<() => void> = [
     registry.register("new-thread", () => {
       useNavigationStore.getState().startNewThread();
@@ -64,6 +140,12 @@ export function registerGlobalShellShortcuts(
       const dialogs = useDialogStore.getState();
       dialogs.setCommandPaletteOpen(!dialogs.commandPaletteOpen);
     }),
+    registry.register("previous-thread", () => switchAdjacentThread(-1)),
+    registry.register("next-thread", () => switchAdjacentThread(1)),
+    registry.register("navigate-thread-back", () => navigateThreadHistory(-1)),
+    registry.register("navigate-thread-forward", () =>
+      navigateThreadHistory(1),
+    ),
     registry.register("toggle-sidebar", () => {
       useLayoutStore
         .getState()
@@ -260,6 +342,8 @@ export function useShellRuntime(params: {
     const stopShortcuts = registerGlobalShellShortcuts({
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
+      getCachedThreads: () =>
+        queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
     });
     const stopWindowKeydown = appShortcutRegistry.attachWindowListener(() => {
       const { hostInfo, settings } = useSettingsStore.getState();

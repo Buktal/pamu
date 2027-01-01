@@ -68,6 +68,11 @@ export interface CommandPaletteActionLabels {
   toggleSidePane: string;
   openFilesPane: string;
   openChangesPane: string;
+  gitCommit: string;
+  gitPush: string;
+  gitCreateBranch: string;
+  gitPullRequest: string;
+  manageWorktrees: string;
   toggleTerminal: string;
   openInExternalEditor: string;
   cycleTheme: string;
@@ -87,6 +92,11 @@ export interface CommandPaletteActionHandlers {
   onToggleSidePane: () => void;
   onOpenFilesPane: () => void;
   onOpenChangesPane: () => void;
+  onGitCommit?: () => void;
+  onGitPush?: () => void;
+  onGitCreateBranch?: () => void;
+  onGitPullRequest?: () => void;
+  onManageWorktrees?: () => void;
   onToggleTerminal?: () => void;
   onOpenInExternalEditor?: () => void;
   onCycleTheme: () => void;
@@ -194,6 +204,61 @@ const ACTION_SPECS: readonly ActionSpec[] = [
     labelKey: "openChangesPane",
     keywords: ["changes", "git", "diff", "commit", "变更"],
     resolveHandler: (h) => h.onOpenChangesPane,
+  },
+  {
+    id: "action:git-commit",
+    labelKey: "gitCommit",
+    keywords: ["git", "commit", "stage", "changes", "提交", "变更"],
+    resolveHandler: (h) => h.onGitCommit,
+  },
+  {
+    id: "action:git-push",
+    labelKey: "gitPush",
+    keywords: ["git", "push", "remote", "upstream", "推送", "远端"],
+    resolveHandler: (h) => h.onGitPush,
+  },
+  {
+    id: "action:git-create-branch",
+    labelKey: "gitCreateBranch",
+    keywords: [
+      "git",
+      "branch",
+      "create",
+      "new",
+      "checkout",
+      "分支",
+      "新建分支",
+    ],
+    resolveHandler: (h) => h.onGitCreateBranch,
+  },
+  {
+    id: "action:git-pull-request",
+    labelKey: "gitPullRequest",
+    keywords: [
+      "git",
+      "pr",
+      "pull",
+      "request",
+      "github",
+      "gitlab",
+      "拉取请求",
+      "合并请求",
+    ],
+    resolveHandler: (h) => h.onGitPullRequest,
+  },
+  {
+    id: "action:manage-worktrees",
+    labelKey: "manageWorktrees",
+    keywords: [
+      "git",
+      "worktree",
+      "worktrees",
+      "manage",
+      "copy",
+      "工作副本",
+      "管理工作副本",
+    ],
+    resolveHandler: (h) => h.onManageWorktrees,
   },
   {
     id: "action:cycle-theme",

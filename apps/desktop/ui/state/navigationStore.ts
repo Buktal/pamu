@@ -46,6 +46,18 @@ export interface OpenThreadAtTurnParams {
   turnId?: string | null;
 }
 
+export interface NavigableThreadRef {
+  id: string;
+  workspaceId?: string | null;
+  archivedAt?: number | null;
+}
+
+export interface NavigateThreadHistoryOptions {
+  availableThreads?: readonly NavigableThreadRef[];
+}
+
+export const MAX_THREAD_HISTORY_ENTRIES = 50;
+
 export interface OpenMarketplaceOptions {
   view?: MarketplaceView;
   agentId?: string | null;
@@ -66,6 +78,8 @@ export interface SessionStage {
 }
 
 export interface NavigationStoreState extends SessionStage {
+  threadHistory: string[];
+  threadHistoryIndex: number;
   marketplaceView: MarketplaceView;
   selectedMarketplaceAgentId: string | null;
   settingsSection: SettingsSection;
@@ -81,6 +95,10 @@ export interface NavigationStoreState extends SessionStage {
   selectMarketplaceAgent: (agentId: string | null) => void;
   selectWorkspace: (workspaceId: string | null) => void;
   selectThread: (threadId: string | null, workspaceId?: string | null) => void;
+  navigateThreadBack: (options?: NavigateThreadHistoryOptions) => string | null;
+  navigateThreadForward: (
+    options?: NavigateThreadHistoryOptions,
+  ) => string | null;
   setThreadStageMode: (mode: ThreadStageMode) => void;
   openThreadTrace: (threadId: string, workspaceId?: string | null) => void;
   startNewThread: (workspaceId?: string | null) => void;
@@ -122,6 +140,8 @@ const INITIAL_NAVIGATION_STATE = {
   searchOpen: false,
   searchFocusNonce: 0,
   primedSearch: null as PrimedThreadSearch | null,
+  threadHistory: [] as string[],
+  threadHistoryIndex: -1,
   marketplaceView: "manage" as MarketplaceView,
   selectedMarketplaceAgentId: null as string | null,
   settingsSection: "appearance" as SettingsSection,
@@ -131,6 +151,86 @@ const INITIAL_NAVIGATION_STATE = {
   editingSettingsInstanceId: null as string | null,
   settingsSearch: "",
 };
+
+// Appends `threadId` to the bounded navigation history stack, truncating any forward entries.
+function recordThreadHistoryVisit(
+  state: Pick<NavigationStoreState, "threadHistory" | "threadHistoryIndex">,
+  threadId: string | null,
+): Pick<NavigationStoreState, "threadHistory" | "threadHistoryIndex"> {
+  if (!threadId) {
+    return {
+      threadHistory: state.threadHistory,
+      threadHistoryIndex: state.threadHistoryIndex,
+    };
+  }
+  if (state.threadHistory[state.threadHistoryIndex] === threadId) {
+    return {
+      threadHistory: state.threadHistory,
+      threadHistoryIndex: state.threadHistoryIndex,
+    };
+  }
+  const prefix = state.threadHistory.slice(0, state.threadHistoryIndex + 1);
+  const appended = [...prefix, threadId];
+  const bounded =
+    appended.length > MAX_THREAD_HISTORY_ENTRIES
+      ? appended.slice(appended.length - MAX_THREAD_HISTORY_ENTRIES)
+      : appended;
+  return {
+    threadHistory: bounded,
+    threadHistoryIndex: bounded.length - 1,
+  };
+}
+
+// Steps backward or forward through recent-thread history, skipping deleted or archived threads.
+function stepThreadHistory(
+  state: NavigationStoreState,
+  direction: -1 | 1,
+  options?: NavigateThreadHistoryOptions,
+): {
+  targetThreadId: string;
+  targetWorkspaceId: string | null;
+  nextIndex: number;
+} | null {
+  const { threadHistory, threadHistoryIndex, activeThreadId } = state;
+  if (threadHistory.length === 0) return null;
+
+  const activeById = options?.availableThreads
+    ? new Map(
+        options.availableThreads
+          .filter((thread) => thread.archivedAt == null)
+          .map((thread) => [thread.id, thread]),
+      )
+    : null;
+
+  const startIndex =
+    direction === -1 && activeThreadId === null
+      ? threadHistoryIndex
+      : threadHistoryIndex + direction;
+
+  for (
+    let index = startIndex;
+    index >= 0 && index < threadHistory.length;
+    index += direction
+  ) {
+    const candidateId = threadHistory[index];
+    if (!candidateId || candidateId === activeThreadId) continue;
+    if (activeById) {
+      const match = activeById.get(candidateId);
+      if (!match) continue;
+      return {
+        targetThreadId: candidateId,
+        targetWorkspaceId: match.workspaceId ?? null,
+        nextIndex: index,
+      };
+    }
+    return {
+      targetThreadId: candidateId,
+      targetWorkspaceId: null,
+      nextIndex: index,
+    };
+  }
+  return null;
+}
 
 // Synchronizes the primary stage's projection lease whenever top-level view or active thread changes.
 function syncPrimaryStageProjection(
@@ -267,6 +367,7 @@ function createStageSearchAndModeActions(
     openThreadTrace: (activeThreadId, workspaceId) => {
       const prev = get();
       set((state) => ({
+        ...recordThreadHistoryVisit(state, activeThreadId),
         activeView: "home",
         activeThreadId,
         threadStageMode: "trace",
@@ -293,6 +394,7 @@ function createStageSearchAndModeActions(
       }
 
       set((state) => ({
+        ...recordThreadHistoryVisit(state, threadId),
         activeView: "home",
         activeThreadId: threadId,
         threadStageMode: "chat",
@@ -319,6 +421,7 @@ function createStageSearchAndModeActions(
     openThreadAtTurn: ({ threadId, workspaceId, turnId }) => {
       const prev = get();
       set((state) => ({
+        ...recordThreadHistoryVisit(state, threadId),
         activeView: "home",
         activeThreadId: threadId,
         threadStageMode: "chat",
@@ -407,6 +510,7 @@ function createSessionStageActions(
       const unchanged =
         prev.activeView === "home" && prev.activeThreadId === activeThreadId;
       set((state) => ({
+        ...(unchanged ? {} : recordThreadHistoryVisit(state, activeThreadId)),
         activeView: "home",
         activeThreadId,
         threadStageMode: unchanged ? state.threadStageMode : "chat",
@@ -531,9 +635,46 @@ function createSettingsNavigationActions(
   };
 }
 
+// Builds recent-thread history back/forward actions on the shared SessionStage.
+function createThreadHistoryActions(
+  set: NavigationSet,
+  get: NavigationGet,
+): Pick<NavigationStoreState, "navigateThreadBack" | "navigateThreadForward"> {
+  const navigateBy = (
+    direction: -1 | 1,
+    options?: NavigateThreadHistoryOptions,
+  ): string | null => {
+    const prev = get();
+    const step = stepThreadHistory(prev, direction, options);
+    if (!step) return null;
+    set((state) => ({
+      activeView: "home",
+      activeThreadId: step.targetThreadId,
+      threadStageMode: "chat",
+      activeWorkspaceId: step.targetWorkspaceId ?? state.activeWorkspaceId,
+      searchOpen: false,
+      primedSearch: null,
+      threadHistoryIndex: step.nextIndex,
+    }));
+    syncPrimaryStageProjection(prev, {
+      activeView: "home",
+      activeThreadId: step.targetThreadId,
+    });
+    return step.targetThreadId;
+  };
+
+  return {
+    // Steps backward to the previous valid thread in recent navigation history.
+    navigateThreadBack: (options) => navigateBy(-1, options),
+    // Steps forward to the next valid thread in recent navigation history.
+    navigateThreadForward: (options) => navigateBy(1, options),
+  };
+}
+
 // Single authoritative Zustand store managing SessionStage, workspace/thread navigation, and settings views.
 export const useNavigationStore = create<NavigationStoreState>((set, get) => ({
   ...INITIAL_NAVIGATION_STATE,
   ...createSessionStageActions(set, get),
+  ...createThreadHistoryActions(set, get),
   ...createSettingsNavigationActions(set, get),
 }));

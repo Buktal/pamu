@@ -7,6 +7,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { resetTestTransports } from "#test/support/transportHarness";
 import { threadProjectionStore } from "@/agent/projection";
 import { useDialogStore, useNavigationStore } from "@/state";
+import { MAX_THREAD_HISTORY_ENTRIES } from "@/state/navigationStore";
 
 afterEach(() => {
   resetTestTransports();
@@ -196,5 +197,86 @@ describe("SessionStage on useNavigationStore", () => {
     useNavigationStore.getState().toggleSearch();
     expect(useNavigationStore.getState().searchOpen).toBe(false);
     expect(useNavigationStore.getState().searchFocusNonce).toBe(2);
+  });
+
+  test("tracks recent-thread history across thread openers, supports back/forward, skips deleted/archived threads, and enforces upper bound", () => {
+    const activateSpy = spyOn(
+      threadProjectionStore.getState(),
+      "activateThread",
+    ).mockImplementation(async () => {});
+
+    try {
+      const nav = useNavigationStore.getState();
+      nav.selectThread("t-1", "ws-1");
+      nav.openSearchHit({
+        threadId: "t-2",
+        workspaceId: "ws-2",
+        turnId: null,
+        query: "alpha",
+      });
+      nav.openThreadAtTurn({ threadId: "t-3", workspaceId: "ws-3" });
+      nav.openThreadTrace("t-4", "ws-4");
+
+      expect(useNavigationStore.getState().threadHistory).toEqual([
+        "t-1",
+        "t-2",
+        "t-3",
+        "t-4",
+      ]);
+      expect(useNavigationStore.getState().threadHistoryIndex).toBe(3);
+
+      // Stepping back skips deleted (t-3) and archived (t-2) threads to reach t-1.
+      const availableThreads = [
+        { id: "t-1", workspaceId: "ws-1", archivedAt: null },
+        { id: "t-2", workspaceId: "ws-2", archivedAt: 1000 },
+        { id: "t-4", workspaceId: "ws-4", archivedAt: null },
+      ];
+      expect(
+        useNavigationStore.getState().navigateThreadBack({ availableThreads }),
+      ).toBe("t-1");
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-1");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-1");
+      expect(useNavigationStore.getState().threadHistoryIndex).toBe(0);
+
+      // At the beginning of history, navigateThreadBack returns null cleanly.
+      expect(
+        useNavigationStore.getState().navigateThreadBack({ availableThreads }),
+      ).toBeNull();
+
+      // Stepping forward skips archived/deleted threads and returns to t-4.
+      expect(
+        useNavigationStore
+          .getState()
+          .navigateThreadForward({ availableThreads }),
+      ).toBe("t-4");
+      expect(useNavigationStore.getState().activeThreadId).toBe("t-4");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-4");
+
+      // Navigating to a new thread after stepping back truncates forward history.
+      expect(useNavigationStore.getState().navigateThreadBack()).toBe("t-3");
+      useNavigationStore.getState().selectThread("t-5", "ws-5");
+      expect(useNavigationStore.getState().threadHistory).toEqual([
+        "t-1",
+        "t-2",
+        "t-3",
+        "t-5",
+      ]);
+      expect(useNavigationStore.getState().navigateThreadForward()).toBeNull();
+
+      // History enforces MAX_THREAD_HISTORY_ENTRIES bound.
+      useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+      for (let i = 1; i <= MAX_THREAD_HISTORY_ENTRIES + 10; i += 1) {
+        useNavigationStore.getState().selectThread(`thread-${i}`, "ws-1");
+      }
+      const bounded = useNavigationStore.getState();
+      expect(bounded.threadHistory).toHaveLength(MAX_THREAD_HISTORY_ENTRIES);
+      expect(bounded.threadHistory[0]).toBe("thread-11");
+      expect(bounded.threadHistory[MAX_THREAD_HISTORY_ENTRIES - 1]).toBe(
+        `thread-${MAX_THREAD_HISTORY_ENTRIES + 10}`,
+      );
+      expect(bounded.threadHistoryIndex).toBe(MAX_THREAD_HISTORY_ENTRIES - 1);
+    } finally {
+      activateSpy.mockRestore();
+    }
   });
 });

@@ -351,7 +351,7 @@ describe("i18n domain locality, parity, and terminology", () => {
     const conflicts: string[] = [];
 
     for (const spec of APP_SHORTCUTS) {
-      const combo = `${spec.requiresMod ? "Mod+" : ""}${spec.requiresShift ? "Shift+" : ""}${spec.key.toLowerCase()}`;
+      const combo = `${spec.requiresMod ? "Mod+" : ""}${spec.requiresAlt ? "Alt+" : ""}${spec.requiresShift ? "Shift+" : ""}${spec.key.toLowerCase()}`;
       const existing = seenCombos.get(combo);
       if (existing) {
         conflicts.push(`${combo}: ${existing} vs ${spec.id}`);
