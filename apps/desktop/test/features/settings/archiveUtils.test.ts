@@ -5,8 +5,8 @@ import { describe, expect, test } from "bun:test";
 import type { Thread, Workspace } from "@pamu/contracts";
 import {
   ARCHIVE_WORKSPACE_FILTER_ALL,
-  buildArchiveWorkspaceOptions,
-  collectArchiveWorkspaceGroupKeys,
+  buildArchiveWorkspaceOptionsFromCounts,
+  collectArchiveWorkspaceGroupKeysFromCounts,
   createArchiveGroupExpansionState,
   formatArchiveTimestamp,
   groupArchivedThreadsByWorkspace,
@@ -154,26 +154,6 @@ describe("groupArchivedThreadsByWorkspace", () => {
   });
 });
 
-describe("buildArchiveWorkspaceOptions", () => {
-  test("returns unique workspace filter options with archived counts ordered by count and name", () => {
-    const threads = [
-      makeArchivedThread({ id: "t-1", workspaceId: "ws-alpha" }),
-      makeArchivedThread({ id: "t-2", workspaceId: "ws-alpha" }),
-      makeArchivedThread({
-        id: "t-3",
-        workspaceId: "ws-beta",
-        workspace: WS_BETA.path,
-      }),
-    ];
-
-    const options = buildArchiveWorkspaceOptions([WS_ALPHA, WS_BETA], threads);
-    expect(options).toEqual([
-      { id: "ws-alpha", name: "Alpha", available: true, count: 2 },
-      { id: "ws-beta", name: "Beta", available: false, count: 1 },
-    ]);
-  });
-});
-
 describe("formatArchiveTimestamp", () => {
   test("formats valid timestamps non-emptily for zh-CN and en-US and handles zero gracefully", () => {
     const sample = Date.UTC(2026, 4, 15, 9, 30);
@@ -253,8 +233,9 @@ describe("archive filter and expansion helpers", () => {
   });
 
   test("preserves manual single-group collapse and multi-group expansion across filter sessions and resets on shrink-to-one", () => {
-    const singleGroup = collectArchiveWorkspaceGroupKeys(
+    const singleGroup = collectArchiveWorkspaceGroupKeysFromCounts(
       [WS_ALPHA],
+      [{ workspaceId: "ws-alpha", count: 1 }],
       [makeArchivedThread({ id: "t-1", workspaceId: "ws-alpha" })],
     );
     let state = createArchiveGroupExpansionState(singleGroup.size, false);
@@ -284,8 +265,12 @@ describe("archive filter and expansion helpers", () => {
     ).toBe(false);
 
     // Multi-group manual expansion survives a filter session where the group is absent, and filter overrides do not leak.
-    const twoGroups = collectArchiveWorkspaceGroupKeys(
+    const twoGroups = collectArchiveWorkspaceGroupKeysFromCounts(
       [WS_ALPHA, WS_BETA],
+      [
+        { workspaceId: "ws-alpha", count: 1 },
+        { workspaceId: "ws-beta", count: 1 },
+      ],
       [
         makeArchivedThread({ id: "t-a", workspaceId: "ws-alpha" }),
         makeArchivedThread({
@@ -335,5 +320,42 @@ describe("archive filter and expansion helpers", () => {
       ),
     ).toBe(true);
     expect(multi.unfilteredOpenByGroup).toEqual({});
+  });
+
+  test("builds workspace options, unfiltered group keys, and group totalCount from SQLite workspaceCounts", () => {
+    const workspaceCounts = [
+      { workspaceId: "ws-beta", count: 40 },
+      { workspaceId: "ws-alpha", count: 65 },
+      { workspaceId: null, count: 3 },
+    ];
+    expect(
+      buildArchiveWorkspaceOptionsFromCounts(
+        [WS_ALPHA, WS_BETA],
+        workspaceCounts,
+      ),
+    ).toEqual([
+      { id: "ws-alpha", name: "Alpha", available: true, count: 65 },
+      { id: "ws-beta", name: "Beta", available: false, count: 40 },
+    ]);
+
+    const pageOneOnlyAlpha = [
+      makeArchivedThread({ id: "t-a1", workspaceId: "ws-alpha" }),
+    ];
+    const keys = collectArchiveWorkspaceGroupKeysFromCounts(
+      [WS_ALPHA, WS_BETA],
+      workspaceCounts,
+      pageOneOnlyAlpha,
+    );
+    expect(keys.has("ws:ws-alpha")).toBe(true);
+    expect(keys.has("ws:ws-beta")).toBe(true);
+
+    const groups = groupArchivedThreadsByWorkspace(
+      [WS_ALPHA, WS_BETA],
+      pageOneOnlyAlpha,
+      "updatedAt",
+      workspaceCounts,
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.totalCount).toBe(65);
   });
 });

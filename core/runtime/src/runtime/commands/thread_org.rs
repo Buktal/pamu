@@ -11,7 +11,8 @@ use crate::{
     RuntimeError,
     host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS,
     model::{
-        ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord, UpsertThreadDraftInput,
+        ArchivedThreadsPage, ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord,
+        UpsertThreadDraftInput,
     },
     runtime::{AgentRuntime, work_status::ThreadSlotGuard},
     storage::{PendingStoreWrite, normalize_and_validate_title},
@@ -458,18 +459,29 @@ impl AgentRuntime {
         Ok(archived_threads)
     }
 
-    /// Lists archived threads filtered by workspace, keyword, and sort order.
+    /// Lists a bounded page of archived threads filtered by workspace, keyword, and sort order.
     pub async fn list_archived_threads(
         &self,
         query: ArchivedThreadsQuery,
-    ) -> Result<Vec<Thread>, RuntimeError> {
-        let mut threads = self
+    ) -> Result<ArchivedThreadsPage, RuntimeError> {
+        let mut page = self
             .inner
             .store
             .read(move |store| store.list_archived_threads(&query))
             .await?;
-        self.annotate_threads_instance_status(&mut threads).await;
-        Ok(threads)
+        self.annotate_threads_instance_status(&mut page.items).await;
+        Ok(page)
+    }
+
+    /// Lists all archived thread IDs matching `query` for on-demand batch delete and group restore.
+    pub async fn list_archived_thread_ids(
+        &self,
+        query: ArchivedThreadsQuery,
+    ) -> Result<Vec<Uuid>, RuntimeError> {
+        self.inner
+            .store
+            .read(move |store| store.list_archived_thread_ids(&query))
+            .await
     }
 
     /// Resolves and sanitizes a provider instance launch spec for scheduled task validation/dispatch.

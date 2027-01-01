@@ -6,8 +6,9 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
-        ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview, CreateThread,
-        DeleteThreadResult, Thread, ThreadDeletePreview, ThreadDraftRecord, UpsertThreadDraftInput,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchDeleteThreadsResult,
+        BatchThreadDeletePreview, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
+        ThreadDraftRecord, UpsertThreadDraftInput,
     },
     worktrees::{CreateThreadResult, DeleteThreadOptions},
 };
@@ -177,16 +178,30 @@ pub async fn agent_restore_thread(
         .map_err(HostCommandError::from)
 }
 
-/// Lists archived threads filtered by optional workspace, keyword, and sort order.
+/// Lists a bounded page of archived threads filtered by optional workspace, keyword, and sort order.
 #[tauri::command]
 pub async fn agent_archived_threads(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     query: Option<ArchivedThreadsQuery>,
-) -> HostResult<Vec<Thread>> {
+) -> HostResult<ArchivedThreadsPage> {
     host.require_services()?
         .runtime
         .list_archived_threads(query.unwrap_or_default())
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Lists all archived thread IDs matching `query` for on-demand batch delete and group restore.
+#[tauri::command]
+pub async fn agent_archived_thread_ids(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    query: Option<ArchivedThreadsQuery>,
+) -> HostResult<Vec<Uuid>> {
+    host.require_services()?
+        .runtime
+        .list_archived_thread_ids(query.unwrap_or_default())
         .await
         .map_err(HostCommandError::from)
 }

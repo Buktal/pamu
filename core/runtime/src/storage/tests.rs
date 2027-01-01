@@ -3969,12 +3969,12 @@ fn isolates_side_chat_threads_from_primary_lists_archive_search_and_cascades_del
     assert!(search.hits.is_empty());
 
     store.archive_thread(side_id, 2_000, 2).unwrap();
-    assert!(
-        store
-            .list_archived_threads(&crate::model::ArchivedThreadsQuery::default())
-            .unwrap()
-            .is_empty()
-    );
+    let archived_page = store
+        .list_archived_threads(&crate::model::ArchivedThreadsQuery::default())
+        .unwrap();
+    assert!(archived_page.items.is_empty());
+    assert_eq!(archived_page.total_count, 0);
+    assert!(!archived_page.has_more);
 
     store.delete_thread(parent_id).unwrap();
     assert!(matches!(
@@ -5200,4 +5200,284 @@ fn list_scheduled_tasks_keeps_stable_order_across_enable_toggles() {
         .collect();
     assert_eq!(after_pause_all, expected_order);
     assert_eq!(after_pause_ws, expected_order);
+}
+
+/// Verifies paginated archive listing across 2,000 rows uses partial archive indexes,
+/// returns bounded slices with accurate workspace counts, and skips `instance_config_json` decoding.
+#[test]
+fn list_archived_threads_paginates_2000_rows_uses_indexes_and_skips_config_json() {
+    use crate::model::{ArchivedThreadSort, ArchivedThreadsQuery};
+    use std::collections::HashMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("archive-bench.sqlite3")).unwrap();
+    let ws_a = Uuid::new_v4();
+    let ws_b = Uuid::new_v4();
+    {
+        let tx = store.connection.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, '/repos/alpha', '/repos/alpha', 'Alpha', 1000, 1000, 1000),
+                    (?2, '/repos/beta', '/repos/beta', 'Beta', 1000, 1000, 1000)",
+            params![ws_a, ws_b],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     instance_config_json, title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, 'codex', 'codex', '{\"not_valid_provider_config\":true}', ?4, 'read_only', ?5, ?6, ?7)",
+            )
+            .unwrap();
+        for i in 0..2_000_i64 {
+            let ws_id = if i < 1_200 { ws_a } else { ws_b };
+            let root = if i < 1_200 {
+                "/repos/alpha"
+            } else {
+                "/repos/beta"
+            };
+            let title = format!("Archived thread #{i}");
+            let created_at = 10_000 + i;
+            let updated_at = 20_000 + i;
+            let archived_at = 30_000 + i;
+            insert
+                .execute(params![
+                    Uuid::new_v4(),
+                    ws_id,
+                    root,
+                    title,
+                    archived_at,
+                    created_at,
+                    updated_at
+                ])
+                .unwrap();
+        }
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    // Verify SQLite uses the partial archive indexes for both sort orders.
+    let updated_plan: String = store
+        .connection
+        .query_row(
+            "EXPLAIN QUERY PLAN
+             SELECT t.id FROM threads t
+              WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL
+              ORDER BY t.updated_at DESC, t.archived_at DESC, t.id DESC
+              LIMIT 50 OFFSET 0",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(
+        updated_plan.contains("idx_threads_archived_updated"),
+        "expected idx_threads_archived_updated in plan, got: {updated_plan}"
+    );
+    let created_plan: String = store
+        .connection
+        .query_row(
+            "EXPLAIN QUERY PLAN
+             SELECT t.id FROM threads t
+              WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL
+              ORDER BY t.created_at DESC, t.archived_at DESC, t.id DESC
+              LIMIT 50 OFFSET 0",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(
+        created_plan.contains("idx_threads_archived_created"),
+        "expected idx_threads_archived_created in plan, got: {created_plan}"
+    );
+
+    // Page 1 reads at most 50 rows, skips instance_config_json (provider_config is None), and reports full totals.
+    let page1 = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::UpdatedAt,
+            limit: Some(50),
+            offset: Some(0),
+        })
+        .unwrap();
+    assert_eq!(page1.items.len(), 50);
+    assert_eq!(page1.total_count, 2_000);
+    assert!(page1.has_more);
+    assert!(
+        page1
+            .items
+            .iter()
+            .all(|t| t.provider.provider_config.is_none()),
+        "archive list reads must skip ProviderConfig JSON decoding"
+    );
+    assert_eq!(
+        page1.items[0].title.as_deref(),
+        Some("Archived thread #1999")
+    );
+    assert_eq!(
+        page1.items[49].title.as_deref(),
+        Some("Archived thread #1950")
+    );
+    let ws_count_map: HashMap<Option<Uuid>, u64> = page1
+        .workspace_counts
+        .iter()
+        .map(|entry| (entry.workspace_id, entry.count))
+        .collect();
+    assert_eq!(ws_count_map.get(&Some(ws_a)), Some(&1_200));
+    assert_eq!(ws_count_map.get(&Some(ws_b)), Some(&800));
+
+    // Final page sets has_more = false.
+    let last_page = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::UpdatedAt,
+            limit: Some(50),
+            offset: Some(1_950),
+        })
+        .unwrap();
+    assert_eq!(last_page.items.len(), 50);
+    assert_eq!(last_page.total_count, 2_000);
+    assert!(!last_page.has_more);
+    assert_eq!(
+        last_page.items[49].title.as_deref(),
+        Some("Archived thread #0")
+    );
+
+    // limit = 0 acts as a lightweight summary query reading 0 thread rows.
+    let summary_only = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::CreatedAt,
+            limit: Some(0),
+            offset: Some(0),
+        })
+        .unwrap();
+    assert!(summary_only.items.is_empty());
+    assert_eq!(summary_only.total_count, 2_000);
+    assert!(summary_only.has_more);
+    assert_eq!(summary_only.workspace_counts.len(), 2);
+}
+
+/// Verifies SQL LIKE keyword matching escapes `%`, `_`, and `\` literally across
+/// title, provider_id, execution_root_path, and joined workspaces.name.
+#[test]
+fn list_archived_threads_sql_keyword_escaping_matches_literals_across_fields() {
+    use crate::model::{ArchivedThreadSort, ArchivedThreadsQuery};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = Store::open(&dir.path().join("archive-escape.sqlite3")).unwrap();
+    let ws_special = Uuid::new_v4();
+    let ws_plain = Uuid::new_v4();
+    let t_percent = Uuid::new_v4();
+    let t_underscore = Uuid::new_v4();
+    let t_backslash = Uuid::new_v4();
+    let t_ws_name = Uuid::new_v4();
+    let t_plain = Uuid::new_v4();
+
+    store
+        .connection
+        .execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, '/repos/special', '/repos/special', 'Org_100%_Name', 1000, 1000, 1000),
+                    (?2, '/repos/plain', '/repos/plain', 'PlainWorkspace', 1000, 1000, 1000)",
+            params![ws_special, ws_plain],
+        )
+        .unwrap();
+    let rows = [
+        (
+            t_percent,
+            ws_plain,
+            "/repos/plain",
+            "codex",
+            "Discount 50% off",
+            100_i64,
+        ),
+        (
+            t_underscore,
+            ws_plain,
+            "/repos/plain",
+            "claude_code",
+            "Normal title",
+            200,
+        ),
+        (
+            t_backslash,
+            ws_plain,
+            r"C:\Projects\Acme\App",
+            "codex",
+            "Windows path thread",
+            300,
+        ),
+        (
+            t_ws_name,
+            ws_special,
+            "/repos/special",
+            "codex",
+            "Unrelated title",
+            400,
+        ),
+        (
+            t_plain,
+            ws_plain,
+            "/repos/plain",
+            "codex",
+            "Discount 500 off",
+            500,
+        ),
+    ];
+    for (id, ws_id, root, provider, title, ts) in rows {
+        store
+            .connection
+            .execute(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?4, ?5, 'read_only', ?6, ?6, ?6)",
+                params![id, ws_id, root, provider, title, ts],
+            )
+            .unwrap();
+    }
+
+    // Literal '%' must match "50%" and "Org_100%_Name", NOT "500".
+    let percent_hits = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            query: Some("50%".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let percent_ids: Vec<Uuid> = percent_hits.items.iter().map(|t| t.id).collect();
+    assert_eq!(percent_ids, vec![t_percent]);
+
+    // Literal '_' must match "claude_code" provider, NOT arbitrary single characters.
+    let underscore_hits = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            query: Some("claude_code".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let underscore_ids: Vec<Uuid> = underscore_hits.items.iter().map(|t| t.id).collect();
+    assert_eq!(underscore_ids, vec![t_underscore]);
+
+    // Literal '\' must match Windows execution_root_path.
+    let backslash_hits = store
+        .list_archived_threads(&ArchivedThreadsQuery {
+            query: Some(r"\acme\".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let backslash_ids: Vec<Uuid> = backslash_hits.items.iter().map(|t| t.id).collect();
+    assert_eq!(backslash_ids, vec![t_backslash]);
+
+    // Joined workspaces.name matches case-insensitively with escaped '_' and '%'.
+    let ws_name_hits = store
+        .list_archived_thread_ids(&ArchivedThreadsQuery {
+            query: Some("org_100%_name".into()),
+            sort: ArchivedThreadSort::UpdatedAt,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(ws_name_hits, vec![t_ws_name]);
 }

@@ -9,21 +9,35 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { getThreadHistoryPage, listArchivedThreads } from "@/agent/client";
+import {
+  getThreadHistoryPage,
+  listArchivedThreadIds,
+  listArchivedThreads,
+} from "@/agent/client";
 
 afterEach(() => {
   resetTestTransports();
 });
 
 describe("client entry defaults", () => {
-  test("normalizes listArchivedThreads and getThreadHistoryPage arguments before delegating", async () => {
+  test("normalizes listArchivedThreads, listArchivedThreadIds, and getThreadHistoryPage arguments before delegating", async () => {
     const archivedQueries: ArchivedThreadsQuery[] = [];
+    const archivedIdQueries: ArchivedThreadsQuery[] = [];
     const historyDirections: Array<string | undefined> = [];
 
     installTestTransports({
       agent: {
         listArchivedThreads: async (query) => {
           archivedQueries.push(query);
+          return {
+            items: [],
+            totalCount: 0,
+            hasMore: false,
+            workspaceCounts: [],
+          };
+        },
+        listArchivedThreadIds: async (query) => {
+          archivedIdQueries.push(query);
           return [];
         },
         getThreadHistoryPage: async (params) => {
@@ -44,7 +58,13 @@ describe("client entry defaults", () => {
     });
 
     await listArchivedThreads();
-    await listArchivedThreads({ workspaceId: "ws-2", sort: "createdAt" });
+    await listArchivedThreads({
+      workspaceId: "ws-2",
+      sort: "createdAt",
+      limit: 50,
+      offset: 100,
+    });
+    await listArchivedThreadIds({ workspaceId: "ws-2", query: "pay" });
     await getThreadHistoryPage({ threadId: "t-1", cursor: "c-1" });
     await getThreadHistoryPage({
       threadId: "t-1",
@@ -53,8 +73,29 @@ describe("client entry defaults", () => {
     });
 
     expect(archivedQueries).toEqual([
-      { workspaceId: null, query: null, sort: "updatedAt" },
-      { workspaceId: "ws-2", query: null, sort: "createdAt" },
+      {
+        workspaceId: null,
+        query: null,
+        sort: "updatedAt",
+        limit: null,
+        offset: null,
+      },
+      {
+        workspaceId: "ws-2",
+        query: null,
+        sort: "createdAt",
+        limit: 50,
+        offset: 100,
+      },
+    ]);
+    expect(archivedIdQueries).toEqual([
+      {
+        workspaceId: "ws-2",
+        query: "pay",
+        sort: "updatedAt",
+        limit: null,
+        offset: null,
+      },
     ]);
     expect(historyDirections).toEqual(["older", "newer"]);
   });

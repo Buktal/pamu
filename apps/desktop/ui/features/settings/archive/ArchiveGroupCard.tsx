@@ -12,7 +12,6 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -41,13 +40,10 @@ import {
   formatArchiveTimestamp,
 } from "./archiveUtils";
 
-/** Number of archived rows rendered per workspace group before showing "Show more". */
-const ARCHIVE_GROUP_PAGE_SIZE = 50;
-
 export interface ArchiveGroupActions {
   onOpenThread: (thread: Thread) => void;
   onRestoreThread: (thread: Thread) => Promise<void>;
-  onRestoreGroup: (threads: Thread[]) => Promise<void>;
+  onRestoreGroup: (group: ArchiveWorkspaceGroup) => Promise<void>;
   onRequestDeleteThread: (thread: Thread) => void;
   onRequestDeleteGroup: (group: ArchiveWorkspaceGroup) => void;
 }
@@ -174,7 +170,6 @@ export function ArchiveGroupCard({
   actions,
 }: ArchiveGroupCardProps) {
   const { t } = useTranslation();
-  const [limit, setLimit] = useState(ARCHIVE_GROUP_PAGE_SIZE);
   const groupMenuDisabled = busy || pendingThreadIds.size > 0;
 
   return (
@@ -225,7 +220,7 @@ export function ArchiveGroupCard({
           </h3>
 
           <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
-            {group.threads.length}
+            {group.totalCount}
           </span>
 
           <DropdownMenu>
@@ -251,7 +246,7 @@ export function ArchiveGroupCard({
                 <AppDropdownMenuItem
                   data-testid="archive-group-restore"
                   disabled={groupMenuDisabled}
-                  onClick={() => void actions.onRestoreGroup(group.threads)}
+                  onClick={() => void actions.onRestoreGroup(group)}
                   className="gap-2 px-2 py-1.5"
                 >
                   <RotateCcw className="size-3.5" />
@@ -278,7 +273,7 @@ export function ArchiveGroupCard({
         <SmoothCollapsibleContent>
           {expanded ? (
             <div className="divide-y divide-border-subtle bg-card">
-              {group.threads.slice(0, limit).map((thread) => {
+              {group.threads.map((thread) => {
                 const rowPending = pendingThreadIds.has(thread.id);
                 return (
                   <ArchiveThreadRow
@@ -292,23 +287,6 @@ export function ArchiveGroupCard({
                   />
                 );
               })}
-
-              {group.threads.length > limit && (
-                <div className="py-2 pr-4 pl-9.5">
-                  <Button
-                    type="button"
-                    data-testid="archive-show-more"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setLimit((n) => n + ARCHIVE_GROUP_PAGE_SIZE)}
-                    className="w-full text-muted-foreground hover:text-foreground"
-                  >
-                    {t("archive.showMore", {
-                      count: group.threads.length - limit,
-                    })}
-                  </Button>
-                </div>
-              )}
             </div>
           ) : null}
         </SmoothCollapsibleContent>

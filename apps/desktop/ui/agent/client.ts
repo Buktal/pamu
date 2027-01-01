@@ -4,12 +4,12 @@
  * re-exporting workspace/Git/PR/worktree/terminal commands from `workspaceClient.ts`.
  */
 import {
+  type ArchivedThreadsPage,
   type ArchivedThreadsQuery,
   type HistoryPageDirection,
   commands as ipcCommands,
   SCHEDULED_TASKS_CHANGED_EVENT,
   type StreamMessage,
-  type Thread,
   type ThreadExecutionSettingsPatch,
   type ThreadHistoryPage,
 } from "@pamu/contracts";
@@ -187,15 +187,36 @@ const invokeListArchivedThreads = bindCommand("listArchivedThreads", (query) =>
   unwrapCommand(() => ipcCommands.agentArchivedThreads(query)),
 );
 
-// Lists archived threads with normalized optional workspace, keyword, and sort defaults.
-export function listArchivedThreads(
+const invokeListArchivedThreadIds = bindCommand(
+  "listArchivedThreadIds",
+  (query) => unwrapCommand(() => ipcCommands.agentArchivedThreadIds(query)),
+);
+
+// Normalizes optional archived-thread filter, sort, and pagination defaults.
+function normalizeArchivedThreadsQuery(
   query?: Partial<ArchivedThreadsQuery>,
-): Promise<Thread[]> {
-  return invokeListArchivedThreads({
+): ArchivedThreadsQuery {
+  return {
     workspaceId: query?.workspaceId ?? null,
     query: query?.query ?? null,
     sort: query?.sort ?? "updatedAt",
-  });
+    limit: query?.limit ?? null,
+    offset: query?.offset ?? null,
+  };
+}
+
+// Lists a bounded page of archived threads with normalized optional workspace, keyword, sort, and pagination defaults.
+export function listArchivedThreads(
+  query?: Partial<ArchivedThreadsQuery>,
+): Promise<ArchivedThreadsPage> {
+  return invokeListArchivedThreads(normalizeArchivedThreadsQuery(query));
+}
+
+// Lists all archived thread IDs matching the given filter for on-demand batch delete and group restore.
+export function listArchivedThreadIds(
+  query?: Partial<ArchivedThreadsQuery>,
+): Promise<string[]> {
+  return invokeListArchivedThreadIds(normalizeArchivedThreadsQuery(query));
 }
 
 export const previewBatchThreadDelete = bindCommand(

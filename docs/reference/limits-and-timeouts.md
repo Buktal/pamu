@@ -34,6 +34,7 @@
 | ------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                                                | `120` / `80` 字符                   |
 | `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                                                     | `200` 轮 / `2 MiB`                  |
+| `DEFAULT_ARCHIVED_THREADS_PAGE_SIZE` / `MAX_ARCHIVED_THREADS_PAGE_SIZE`（`model/archive.rs`）           | `50` / `200` 条                     |
 | `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`                                        | `500` 轮 / `400` 段                 |
 | `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                                                   | `64` 条                             |
 | `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                                                            | `50` 条                             |

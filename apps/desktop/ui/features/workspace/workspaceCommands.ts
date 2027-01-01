@@ -292,23 +292,25 @@ export async function removeWorkspaceFromList(
     async () => {
       const activeThreads =
         queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY) ?? [];
-      const archivedThreads =
-        queryClient.getQueryData<Thread[]>(ARCHIVED_THREADS_QUERY_KEY) ?? [];
-      const ownedThreadIds = [...activeThreads, ...archivedThreads]
-        .filter((thread) => thread.workspaceId === workspaceId)
-        .map((thread) => thread.id);
-      const ownedIdSet = new Set(ownedThreadIds);
-      // Include cached side-chat projections belonging to the workspace or cascaded parents.
-      for (const projection of Object.values(
+      const ownedIdSet = new Set(
+        activeThreads
+          .filter((thread) => thread.workspaceId === workspaceId)
+          .map((thread) => thread.id),
+      );
+      // Include cached archived/active thread projections and cascaded side-chat projections for this workspace.
+      const projections = Object.values(
         threadProjectionStore.getState().projections,
-      )) {
+      );
+      for (const projection of projections) {
         const thread = projection.snapshot?.thread;
-        if (!thread) continue;
-        const parentId = thread.sideChatParentThreadId ?? null;
-        if (
-          thread.workspaceId === workspaceId ||
-          (parentId !== null && ownedIdSet.has(parentId))
-        ) {
+        if (thread?.workspaceId === workspaceId) {
+          ownedIdSet.add(thread.id);
+        }
+      }
+      for (const projection of projections) {
+        const thread = projection.snapshot?.thread;
+        const parentId = thread?.sideChatParentThreadId ?? null;
+        if (thread && parentId !== null && ownedIdSet.has(parentId)) {
           ownedIdSet.add(thread.id);
         }
       }

@@ -85,7 +85,6 @@ export {
 } from "./navigationStore";
 export {
   ARCHIVED_THREADS_QUERY_KEY,
-  archivedThreadsFilteredQueryKey,
   EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
   MARKETPLACE_CATALOG_QUERY_KEY,
   PROVIDER_CAPABILITIES_QUERY_KEY,
