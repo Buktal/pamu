@@ -1,16 +1,29 @@
 /**
- * Safe removal confirmation modal for a Pamu-managed Git worktree.
+ * Safe removal confirmation view for a Pamu-managed Git worktree rendered inline inside
+ * `ManagedWorktreesDialog` so removal never stacks a second modal backdrop or focus trap.
  * Clearly lists permanent directory deletion, preserved local Git branch, and read-only session impact,
  * gates dirty/locked/submodule/crash-leftover removal behind an explicit opt-in checkbox, renders
  * structured occupancy blockers when rejected, and locks dismissal while removal executes.
  */
 
-import { AlertTriangle, GitBranch, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  GitBranch,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
+import { ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { AppCheckbox } from "@/components/FormField";
+import {
+  AppDialogDescription,
+  AppDialogFooter,
+  AppDialogHeader,
+  AppDialogTitle,
+} from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { truncatePathMiddle } from "@/features/workspace/workspaceUtils";
@@ -23,15 +36,6 @@ import {
 
 export interface RemoveWorktreeConfirmDialogBodyProps {
   target: RemoveWorktreeConfirmState;
-  removing: boolean;
-  onForceConfirmedChange: (checked: boolean) => void;
-  onDeleteMergedBranchChange?: (checked: boolean) => void;
-  onCancel: () => void;
-  onConfirm: () => void;
-}
-
-export interface RemoveWorktreeConfirmDialogProps {
-  target: RemoveWorktreeConfirmState | null;
   removing: boolean;
   onForceConfirmedChange: (checked: boolean) => void;
   onDeleteMergedBranchChange?: (checked: boolean) => void;
@@ -353,57 +357,62 @@ export function RemoveWorktreeConfirmDialogBody({
   );
 }
 
-// Modal AlertDialog locking dismissal during removal and gating dirty/locked removal behind checkbox confirmation.
-export function RemoveWorktreeConfirmDialog({
+// Inline removal confirmation step rendered inside ManagedWorktreesDialog's single AppDialogContent surface.
+export function RemoveWorktreeInlineConfirm({
   target,
   removing,
   onForceConfirmedChange,
   onDeleteMergedBranchChange,
   onCancel,
   onConfirm,
-}: RemoveWorktreeConfirmDialogProps) {
+}: RemoveWorktreeConfirmDialogBodyProps) {
   const { t } = useTranslation();
-  const needsForce = target
-    ? requiresWorktreeForceConfirmation({
-        health: target.worktree.health,
-        dirty: target.dirty,
-        locked: target.locked,
-        hasSubmodules: target.hasSubmodules,
-        probePending: target.probePending,
-        serverRequiresForce: target.serverRequiresForce,
-      })
-    : false;
-  const confirmDisabled =
-    !target || removing || (needsForce && !target.forceConfirmed);
-  const name = target ? formatManagedWorktreeLabel(target.worktree) : "";
+  const needsForce = requiresWorktreeForceConfirmation({
+    health: target.worktree.health,
+    dirty: target.dirty,
+    locked: target.locked,
+    hasSubmodules: target.hasSubmodules,
+    probePending: target.probePending,
+    serverRequiresForce: target.serverRequiresForce,
+  });
+  const confirmDisabled = removing || (needsForce && !target.forceConfirmed);
+  const name = formatManagedWorktreeLabel(target.worktree);
 
   return (
-    <ConfirmDialog
-      open={target !== null}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen && !removing) {
-          onCancel();
-        }
-      }}
-      locked={removing}
-      tone="destructive"
-      busy={removing}
-      icon={<Trash2 />}
-      contentTestId="remove-worktree-confirm-dialog"
-      contentClassName="sm:max-w-lg"
-      title={t("worktreeManage.confirm.title", { name })}
-      description={t("worktreeManage.confirm.description")}
-      footer={
-        <RemoveWorktreeConfirmFooter
-          removing={removing}
-          needsForce={needsForce}
-          confirmDisabled={confirmDisabled}
-          onCancel={onCancel}
-          onConfirm={onConfirm}
-        />
-      }
+    <div
+      data-testid="remove-worktree-inline-confirm"
+      className="flex min-h-0 flex-1 flex-col"
     >
-      {target && (
+      <AppDialogHeader flush>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-testid="remove-worktree-back-action"
+            disabled={removing}
+            aria-label={t("worktreeManage.confirm.backToList")}
+            onClick={onCancel}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft />
+          </Button>
+          <span
+            aria-hidden="true"
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-destructive-surface text-destructive-surface-foreground [&_svg]:size-4"
+          >
+            <Trash2 />
+          </span>
+          <AppDialogTitle className="min-w-0 truncate text-xl font-semibold">
+            {t("worktreeManage.confirm.title", { name })}
+          </AppDialogTitle>
+        </div>
+        <AppDialogDescription className="break-words">
+          {t("worktreeManage.confirm.description")}
+        </AppDialogDescription>
+      </AppDialogHeader>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4">
         <RemoveWorktreeConfirmDetails
           target={target}
           removing={removing}
@@ -411,7 +420,17 @@ export function RemoveWorktreeConfirmDialog({
           onForceConfirmedChange={onForceConfirmedChange}
           onDeleteMergedBranchChange={onDeleteMergedBranchChange}
         />
-      )}
-    </ConfirmDialog>
+      </div>
+
+      <AppDialogFooter flush={false}>
+        <RemoveWorktreeConfirmFooter
+          removing={removing}
+          needsForce={needsForce}
+          confirmDisabled={confirmDisabled}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
+      </AppDialogFooter>
+    </div>
   );
 }

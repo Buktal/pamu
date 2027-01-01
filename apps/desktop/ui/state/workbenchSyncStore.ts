@@ -33,6 +33,7 @@ export interface TerminalSessionAdoptionRequest {
 
 export interface WorktreeBootstrapRequest {
   seq: number;
+  threadId?: string;
   workspaceId: string;
   workspaceName: string;
   worktreePath: string;
@@ -117,6 +118,7 @@ export interface WorkbenchSyncStoreState {
   }) => void;
   consumePendingTerminalSessionAdoption: (seq: number) => void;
   requestWorktreeBootstrap: (params: {
+    threadId?: string;
     workspaceId: string;
     workspaceName: string;
     worktreePath: string;
@@ -312,11 +314,13 @@ function createTerminalAndBootstrapSyncActions(
 
     // Queues post-creation worktree bootstrap notices and managed setup execution across feature domains.
     requestWorktreeBootstrap: ({
+      threadId,
       workspaceId,
       workspaceName,
       worktreePath,
       bootstrap,
     }: {
+      threadId?: string;
       workspaceId: string;
       workspaceName: string;
       worktreePath: string;
@@ -325,6 +329,7 @@ function createTerminalAndBootstrapSyncActions(
       set((state) => ({
         pendingWorktreeBootstrap: {
           seq: (state.pendingWorktreeBootstrap?.seq ?? 0) + 1,
+          threadId,
           workspaceId,
           workspaceName,
           worktreePath,

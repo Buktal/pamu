@@ -99,6 +99,7 @@ export const worktreeManageLocale = defineLocaleBundle({
         forceCheckboxDirty: "我已确认丢弃未提交改动并强制移除",
         forceCheckboxProtected: "我已确认强制解锁并移除该工作副本",
         blockersTitle: "当前被以下活动资源占用，无法移除",
+        backToList: "返回列表",
         cancel: "取消",
         action: "确认移除",
         forceAction: "强制移除",
@@ -212,6 +213,7 @@ export const worktreeManageLocale = defineLocaleBundle({
         forceCheckboxProtected:
           "I confirm unlocking and force-removing this worktree copy",
         blockersTitle: "Cannot remove while active resources remain",
+        backToList: "Back to worktrees",
         cancel: "Cancel",
         action: "Remove",
         forceAction: "Force remove",

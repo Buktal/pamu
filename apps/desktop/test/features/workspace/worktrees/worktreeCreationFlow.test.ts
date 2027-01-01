@@ -26,6 +26,7 @@ import {
   useComposerAttachmentStore,
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
+import { executePendingWorktreeSetup } from "@/features/threads/threadStatusModel";
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
@@ -33,10 +34,10 @@ import {
   requestCancelWorktreeCreation,
   runWorktreeBootstrap,
 } from "@/features/workspace/worktree-creation/worktreeCreationFlow";
-import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import i18n from "@/i18n";
 import {
   useDraftStore,
+  useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
   useWorkbenchSyncStore,
@@ -607,7 +608,7 @@ describe("worktreeCreationFlow", () => {
     }
   });
 
-  test("prompts once for Worktree Setup, persists auto_run_worktree_setup when checked, and auto-runs when enabled", async () => {
+  test("queues non-blocking thread-scoped Worktree Setup banner, persists auto_run_worktree_setup on Always run, and auto-runs when enabled", async () => {
     const savedPreferences: Array<{
       workspaceId: string;
       autoRunWorktreeSetup: boolean;
@@ -660,34 +661,49 @@ describe("worktreeCreationFlow", () => {
     };
 
     try {
-      // 1. First encounter (autoRunEnabled = false) opens confirmation dialog; checking auto-run saves preference and runs Setup PTY.
-      const firstRun = runWorktreeBootstrap({
+      // 1. First encounter (autoRunEnabled = false) resolves immediately as pending_confirmation and stores thread-scoped setup banner.
+      const firstOutcome = await runWorktreeBootstrap({
         workspaceId: "ws-1",
         workspaceName: makeWorkspace().name,
         worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+        threadId: "thread-setup-1",
         bootstrap: {
           ...baseBootstrap,
           setupHook: { command: "bun install", autoRunEnabled: false },
         },
       });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
-        "bun install",
-      );
-      useWorktreeSetupConfirmStore
-        .getState()
-        .respond({ run: true, rememberAutoRun: true });
-      const firstOutcome = await firstRun;
-      expect(firstOutcome.outcome).toBe("completed");
+      expect(firstOutcome.outcome).toBe("pending_confirmation");
+      const pending =
+        useLifecycleStore.getState().pendingWorktreeSetupByThreadId[
+          "thread-setup-1"
+        ];
+      expect(pending).toMatchObject({
+        threadId: "thread-setup-1",
+        workspaceId: "ws-1",
+        worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+        command: "bun install",
+      });
+
+      // Clicking "Always run" persists workspace autoRunWorktreeSetup, starts setup PTY, and clears pending setup.
+      if (!pending) throw new Error("expected pending worktree setup");
+      const started = await executePendingWorktreeSetup(pending, {
+        rememberAutoRun: true,
+      });
+      expect(started).toBe(true);
       expect(savedPreferences).toEqual([
         { workspaceId: "ws-1", autoRunWorktreeSetup: true },
       ]);
+      expect(
+        useLifecycleStore.getState().pendingWorktreeSetupByThreadId[
+          "thread-setup-1"
+        ],
+      ).toBeUndefined();
       expect(
         useWorkbenchSyncStore.getState().pendingTerminalSessionAdoption?.session
           .terminalId,
       ).toBe("term-setup-1");
 
-      // 2. Subsequent Worktree with autoRunEnabled = true runs immediately without prompting.
+      // 2. Subsequent Worktree with autoRunEnabled = true runs immediately without queuing a banner.
       const adopted =
         useWorkbenchSyncStore.getState().pendingTerminalSessionAdoption;
       if (!adopted) throw new Error("expected pending terminal adoption");
@@ -698,6 +714,7 @@ describe("worktreeCreationFlow", () => {
         workspaceId: "ws-1",
         workspaceName: makeWorkspace().name,
         worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+        threadId: "thread-setup-2",
         bootstrap: {
           ...baseBootstrap,
           setupHook: {
@@ -707,7 +724,11 @@ describe("worktreeCreationFlow", () => {
         },
       });
       expect(secondOutcome.outcome).toBe("completed");
-      expect(useWorktreeSetupConfirmStore.getState().pending).toBeNull();
+      expect(
+        useLifecycleStore.getState().pendingWorktreeSetupByThreadId[
+          "thread-setup-2"
+        ],
+      ).toBeUndefined();
       expect(
         useWorkbenchSyncStore.getState().pendingTerminalSessionAdoption?.session
           .terminalId,
@@ -717,36 +738,40 @@ describe("worktreeCreationFlow", () => {
     }
   });
 
-  test("useWorktreeSetupConfirmStore queues concurrent confirmation prompts in FIFO order", async () => {
-    const store = useWorktreeSetupConfirmStore.getState();
-    store.reset();
-    const first = store.requestConfirmation({
+  test("pendingWorktreeSetupByThreadId tracks independent thread setups and supports Skip without running setup", async () => {
+    const lifecycle = useLifecycleStore.getState();
+    lifecycle.setPendingWorktreeSetup({
+      threadId: "thread-a",
       workspaceId: "ws-1",
       workspaceName: "repo-a",
+      worktreePath: "/data/worktrees/a/repo-a",
       command: "npm ci",
     });
-    const second = store.requestConfirmation({
+    lifecycle.setPendingWorktreeSetup({
+      threadId: "thread-b",
       workspaceId: "ws-2",
       workspaceName: "repo-b",
+      worktreePath: "/data/worktrees/b/repo-b",
       command: "pnpm install",
     });
 
-    expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
-      "npm ci",
-    );
-    useWorktreeSetupConfirmStore
-      .getState()
-      .respond({ run: true, rememberAutoRun: false });
-    expect(await first).toEqual({ run: true, rememberAutoRun: false });
+    expect(
+      useLifecycleStore.getState().pendingWorktreeSetupByThreadId["thread-a"]
+        ?.command,
+    ).toBe("npm ci");
+    expect(
+      useLifecycleStore.getState().pendingWorktreeSetupByThreadId["thread-b"]
+        ?.command,
+    ).toBe("pnpm install");
 
-    expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
-      "pnpm install",
-    );
-    useWorktreeSetupConfirmStore
-      .getState()
-      .respond({ run: false, rememberAutoRun: false });
-    expect(await second).toEqual({ run: false, rememberAutoRun: false });
-    expect(useWorktreeSetupConfirmStore.getState().pending).toBeNull();
+    useLifecycleStore.getState().clearPendingWorktreeSetup("thread-a");
+    expect(
+      useLifecycleStore.getState().pendingWorktreeSetupByThreadId["thread-a"],
+    ).toBeUndefined();
+    expect(
+      useLifecycleStore.getState().pendingWorktreeSetupByThreadId["thread-b"]
+        ?.command,
+    ).toBe("pnpm install");
   });
 
   test("consumes worktreeBootstrap directly without listWorktreeCreations, surfaces notices, supports skip-wait, and keeps draft on setup failure", async () => {

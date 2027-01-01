@@ -14,7 +14,6 @@ import { useGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkfl
 import { usePullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
 import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
-import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import {
   useDialogStore,
@@ -44,11 +43,6 @@ const WorkspaceTrustDialog = lazy(() =>
   import("@/features/workspace/WorkspaceTrustDialog").then((m) => ({
     default: m.WorkspaceTrustDialog,
   })),
-);
-const WorktreeSetupConfirmDialog = lazy(() =>
-  import(
-    "@/features/workspace/worktree-creation/WorktreeSetupConfirmDialog"
-  ).then((m) => ({ default: m.WorktreeSetupConfirmDialog })),
 );
 const CommandPaletteDialog = lazy(() =>
   import("./command-palette/CommandPaletteDialog").then((m) => ({
@@ -115,9 +109,6 @@ export function ShellDialogsHost({
   const trustDialogOpen = useWorkspaceTrustStore(
     (state) => state.pending !== null,
   );
-  const worktreeSetupConfirmOpen = useWorktreeSetupConfirmStore(
-    (state) => state.pending !== null,
-  );
   const gitWorkflowDialogOpen = useGitWorkflowStore(
     (state) =>
       state.createBranchOpen ||
@@ -155,7 +146,6 @@ export function ShellDialogsHost({
       {diagnosticBundleOpen && <DiagnosticBundleDialog />}
       {exitPromptOpen && <ExitConfirmDialog />}
       {trustDialogOpen && <WorkspaceTrustDialog />}
-      {worktreeSetupConfirmOpen && <WorktreeSetupConfirmDialog />}
       {commandPaletteOpen && <CommandPaletteDialog />}
       {(gitWorkflowDialogOpen || pullRequestDialogOpen) && (
         <ExecutionRootDeliveryHost />

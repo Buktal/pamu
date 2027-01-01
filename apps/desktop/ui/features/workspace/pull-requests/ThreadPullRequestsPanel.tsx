@@ -20,7 +20,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useThreadProjection } from "@/agent/projection";
 import { openExternalUrl } from "@/agent/shell";
@@ -29,7 +29,12 @@ import { GuardedActionButton } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { isThreadWritable } from "@/lib/utils";
-import { appToast, useLayoutStore, useThreadActivityStore } from "@/state";
+import {
+  appToast,
+  useLayoutStore,
+  useLifecycleStore,
+  useThreadActivityStore,
+} from "@/state";
 import {
   type AgentDispatchAvailability,
   resolveAgentDispatchAvailability,
@@ -452,6 +457,17 @@ export function ThreadPullRequestsPanel({
 }: ThreadPullRequestsPanelProps) {
   const { t } = useTranslation();
   const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
+  const hasElevatedTopAlert = useLifecycleStore((state) =>
+    Boolean(state.elevatedTopAlertThreadIds[threadId]),
+  );
+  const prevElevatedRef = useRef(hasElevatedTopAlert);
+  useEffect(() => {
+    const wasElevated = prevElevatedRef.current;
+    prevElevatedRef.current = hasElevatedTopAlert;
+    if (hasElevatedTopAlert && !wasElevated) {
+      setExpandedThreadId(null);
+    }
+  }, [hasElevatedTopAlert]);
   const collapsed = expandedThreadId !== threadId;
 
   const threadLinksByThreadId = usePullRequestStore(

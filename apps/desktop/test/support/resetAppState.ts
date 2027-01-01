@@ -34,7 +34,6 @@ import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowS
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import { useWorkspaceCommandStore } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
-import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry } from "@/lib/shortcuts";
@@ -182,7 +181,6 @@ export function resetAppStateForTests(): void {
   useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
   useWorkspaceTrustStore.getState().reset();
-  useWorktreeSetupConfirmStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
   useFollowupQueueStore.getState().reset();
   useComposerAttachmentStore.getState().resetAll();

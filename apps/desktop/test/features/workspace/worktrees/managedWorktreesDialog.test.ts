@@ -849,6 +849,82 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
     expect(dirtyHtml).toContain("Refactor");
     expect(dirtyHtml).toContain("disabled");
   });
+
+  test("ManagedWorktreesDialogBody transitions inline into RemoveWorktreeInlineConfirm with Back button and safety warnings", async () => {
+    const dirtyLocked = makeWorktree({
+      bucket: "inline99",
+      locked: true,
+      lockReason: "in use",
+      hasSubmodules: true,
+      dirty: {
+        stagedCount: 2,
+        unstagedCount: 1,
+        untrackedCount: 0,
+        totalCount: 3,
+        isDirty: true,
+      },
+    });
+    const inlineHtml = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: makeListResult([dirtyLocked]),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        confirmTarget: {
+          worktree: dirtyLocked,
+          dirty: dirtyLocked.dirty,
+          locked: true,
+          lockReason: "in use",
+          hasSubmodules: true,
+          probePending: true,
+          serverRequiresForce: false,
+          forceConfirmed: false,
+          deleteMergedBranch: false,
+          blockers: [],
+          errorMessage: null,
+        },
+        removing: false,
+        onForceConfirmedChange: () => {},
+        onDeleteMergedBranchChange: () => {},
+        onCancelRemove: () => {},
+        onConfirmRemove: () => {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+
+    expect(inlineHtml).toContain(
+      'data-testid="remove-worktree-inline-confirm"',
+    );
+    expect(inlineHtml).toContain('data-testid="remove-worktree-back-action"');
+    expect(inlineHtml).toContain('data-testid="remove-worktree-dirty-warning"');
+    expect(inlineHtml).toContain("3 uncommitted change(s)");
+    expect(inlineHtml).toContain("This worktree is locked (reason: in use).");
+    expect(inlineHtml).toContain(
+      "This worktree contains initialized Git submodules.",
+    );
+    expect(inlineHtml).toContain(
+      'data-testid="remove-worktree-probe-pending-notice"',
+    );
+    expect(inlineHtml).toContain(
+      'data-testid="remove-worktree-delete-merged-branch-checkbox"',
+    );
+    expect(inlineHtml).toContain(
+      'data-testid="remove-worktree-force-checkbox"',
+    );
+    // List view is replaced by inline confirmation step inside the same dialog.
+    expect(inlineHtml).not.toContain(
+      'data-testid="managed-worktree-more-actions"',
+    );
+  });
 });
 
 describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", () => {

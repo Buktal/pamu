@@ -70,8 +70,10 @@ export {
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "./layoutStore";
 export {
+  MAX_DISMISSED_IMPORTED_ORIGIN_THREAD_IDS,
   MAX_DISMISSED_PROVIDER_NOTICE_KEYS,
   MAX_DISMISSED_RECOVERY_IDS,
+  type PendingWorktreeSetup,
   providerNoticeDismissKey,
   useLifecycleStore,
 } from "./lifecycleStore";

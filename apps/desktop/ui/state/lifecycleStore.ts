@@ -24,6 +24,17 @@ import { appToast } from "./toast";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;
 export const MAX_DISMISSED_PROVIDER_NOTICE_KEYS = 256;
+export const MAX_DISMISSED_IMPORTED_ORIGIN_THREAD_IDS = 256;
+export const MAX_PENDING_WORKTREE_SETUPS = 64;
+export const MAX_ELEVATED_TOP_ALERT_THREADS = 128;
+
+export interface PendingWorktreeSetup {
+  threadId: string;
+  workspaceId: string;
+  workspaceName: string;
+  worktreePath: string;
+  command: string;
+}
 
 // Builds a scoped storage key for one thread's dismissed runtime provider notice.
 export function providerNoticeDismissKey(
@@ -56,6 +67,12 @@ interface LifecycleStoreState {
   dismissedRecoveryTurnIds: Record<string, true>;
   dismissedProviderNoticeOrder: string[];
   dismissedProviderNoticeKeys: Record<string, true>;
+  dismissedImportedOriginOrder: string[];
+  dismissedImportedOriginThreadIds: Record<string, true>;
+  pendingWorktreeSetupOrder: string[];
+  pendingWorktreeSetupByThreadId: Record<string, PendingWorktreeSetup>;
+  elevatedTopAlertOrder: string[];
+  elevatedTopAlertThreadIds: Record<string, true>;
   loadStartupRecovery: () => Promise<void>;
   subscribe: () => Promise<() => void>;
   openExitPrompt: (summary: RuntimeExitSummary) => void;
@@ -66,6 +83,10 @@ interface LifecycleStoreState {
   dismissUncleanExit: () => void;
   dismissRecoveryTurn: (turnId: string) => void;
   dismissProviderNotice: (threadId: string, noticeKey: string) => void;
+  dismissImportedOrigin: (threadId: string) => void;
+  setPendingWorktreeSetup: (setup: PendingWorktreeSetup) => void;
+  clearPendingWorktreeSetup: (threadId: string) => void;
+  setThreadTopAlertElevated: (threadId: string, elevated: boolean) => void;
 }
 
 // Subscribes to host exit-prompt and exit-settling events, cleaning up partial listeners on failure.
@@ -120,6 +141,123 @@ function notifySettingsRecoveryOnce(
   appToast.infoKey(noticeKey, { timeout: 8_000 });
 }
 
+// Pure state-transition helpers for bounded lifecycle maps so the store creator stays compact.
+function applyDismissRecoveryTurn(
+  state: LifecycleStoreState,
+  turnId: string,
+): Partial<LifecycleStoreState> | LifecycleStoreState {
+  const next = recordBoundedDismissal(
+    state.dismissedRecoveryOrder,
+    state.dismissedRecoveryTurnIds,
+    turnId,
+    MAX_DISMISSED_RECOVERY_IDS,
+  );
+  if (!next) return state;
+  return {
+    dismissedRecoveryOrder: next.order,
+    dismissedRecoveryTurnIds: next.entries,
+  };
+}
+
+function applyDismissProviderNotice(
+  state: LifecycleStoreState,
+  threadId: string,
+  noticeKey: string,
+): Partial<LifecycleStoreState> | LifecycleStoreState {
+  const next = recordBoundedDismissal(
+    state.dismissedProviderNoticeOrder,
+    state.dismissedProviderNoticeKeys,
+    providerNoticeDismissKey(threadId, noticeKey),
+    MAX_DISMISSED_PROVIDER_NOTICE_KEYS,
+  );
+  if (!next) return state;
+  return {
+    dismissedProviderNoticeOrder: next.order,
+    dismissedProviderNoticeKeys: next.entries,
+  };
+}
+
+function applyDismissImportedOrigin(
+  state: LifecycleStoreState,
+  threadId: string,
+): Partial<LifecycleStoreState> | LifecycleStoreState {
+  const next = recordBoundedDismissal(
+    state.dismissedImportedOriginOrder,
+    state.dismissedImportedOriginThreadIds,
+    threadId,
+    MAX_DISMISSED_IMPORTED_ORIGIN_THREAD_IDS,
+  );
+  if (!next) return state;
+  return {
+    dismissedImportedOriginOrder: next.order,
+    dismissedImportedOriginThreadIds: next.entries,
+  };
+}
+
+function applySetPendingWorktreeSetup(
+  state: LifecycleStoreState,
+  setup: PendingWorktreeSetup,
+): Partial<LifecycleStoreState> {
+  const next = upsertLruRecord(
+    state.pendingWorktreeSetupByThreadId,
+    state.pendingWorktreeSetupOrder,
+    setup.threadId,
+    setup,
+    setup.threadId,
+    MAX_PENDING_WORKTREE_SETUPS,
+  );
+  return {
+    pendingWorktreeSetupOrder: next.order,
+    pendingWorktreeSetupByThreadId: next.record,
+  };
+}
+
+function applyClearPendingWorktreeSetup(
+  state: LifecycleStoreState,
+  threadId: string,
+): Partial<LifecycleStoreState> | LifecycleStoreState {
+  if (!(threadId in state.pendingWorktreeSetupByThreadId)) return state;
+  const nextByThread = { ...state.pendingWorktreeSetupByThreadId };
+  delete nextByThread[threadId];
+  return {
+    pendingWorktreeSetupByThreadId: nextByThread,
+    pendingWorktreeSetupOrder: state.pendingWorktreeSetupOrder.filter(
+      (id) => id !== threadId,
+    ),
+  };
+}
+
+function applySetThreadTopAlertElevated(
+  state: LifecycleStoreState,
+  threadId: string,
+  elevated: boolean,
+): Partial<LifecycleStoreState> | LifecycleStoreState {
+  const currentlyElevated = Boolean(state.elevatedTopAlertThreadIds[threadId]);
+  if (currentlyElevated === elevated) return state;
+  if (!elevated) {
+    const nextEntries = { ...state.elevatedTopAlertThreadIds };
+    delete nextEntries[threadId];
+    return {
+      elevatedTopAlertThreadIds: nextEntries,
+      elevatedTopAlertOrder: state.elevatedTopAlertOrder.filter(
+        (id) => id !== threadId,
+      ),
+    };
+  }
+  const next = upsertLruRecord(
+    state.elevatedTopAlertThreadIds,
+    state.elevatedTopAlertOrder,
+    threadId,
+    true,
+    threadId,
+    MAX_ELEVATED_TOP_ALERT_THREADS,
+  );
+  return {
+    elevatedTopAlertOrder: next.order,
+    elevatedTopAlertThreadIds: next.record,
+  };
+}
+
 export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitSettling: false,
@@ -131,6 +269,12 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   dismissedRecoveryTurnIds: {},
   dismissedProviderNoticeOrder: [],
   dismissedProviderNoticeKeys: {},
+  dismissedImportedOriginOrder: [],
+  dismissedImportedOriginThreadIds: {},
+  pendingWorktreeSetupOrder: [],
+  pendingWorktreeSetupByThreadId: {},
+  elevatedTopAlertOrder: [],
+  elevatedTopAlertThreadIds: {},
   loadStartupRecovery: async () => {
     try {
       const recovery = await getStartupRecovery();
@@ -211,31 +355,15 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       .catch(() => {});
   },
   dismissRecoveryTurn: (turnId) =>
-    set((state) => {
-      const next = recordBoundedDismissal(
-        state.dismissedRecoveryOrder,
-        state.dismissedRecoveryTurnIds,
-        turnId,
-        MAX_DISMISSED_RECOVERY_IDS,
-      );
-      if (!next) return state;
-      return {
-        dismissedRecoveryOrder: next.order,
-        dismissedRecoveryTurnIds: next.entries,
-      };
-    }),
+    set((state) => applyDismissRecoveryTurn(state, turnId)),
   dismissProviderNotice: (threadId, noticeKey) =>
-    set((state) => {
-      const next = recordBoundedDismissal(
-        state.dismissedProviderNoticeOrder,
-        state.dismissedProviderNoticeKeys,
-        providerNoticeDismissKey(threadId, noticeKey),
-        MAX_DISMISSED_PROVIDER_NOTICE_KEYS,
-      );
-      if (!next) return state;
-      return {
-        dismissedProviderNoticeOrder: next.order,
-        dismissedProviderNoticeKeys: next.entries,
-      };
-    }),
+    set((state) => applyDismissProviderNotice(state, threadId, noticeKey)),
+  dismissImportedOrigin: (threadId) =>
+    set((state) => applyDismissImportedOrigin(state, threadId)),
+  setPendingWorktreeSetup: (setup) =>
+    set((state) => applySetPendingWorktreeSetup(state, setup)),
+  clearPendingWorktreeSetup: (threadId) =>
+    set((state) => applyClearPendingWorktreeSetup(state, threadId)),
+  setThreadTopAlertElevated: (threadId, elevated) =>
+    set((state) => applySetThreadTopAlertElevated(state, threadId, elevated)),
 }));

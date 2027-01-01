@@ -1,23 +1,10 @@
 /**
- * Thread status and recovery banners: post-restart recovery confirmation card, read-only imported
- * session provenance strip, and top alerts for deleted instances, missing workspaces, and stream errors.
+ * Post-restart recovery confirmation card docked above the composer.
  */
-import type { Thread, Workspace } from "@pamu/contracts";
-import {
-  AlertCircle,
-  AlertTriangle,
-  Download,
-  History,
-  Play,
-  RefreshCw,
-  X,
-} from "lucide-react";
-import { useState } from "react";
+import { History, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusAlert } from "@/components/StatusAlert";
-import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 
 interface ThreadRecoveryBannerProps {
@@ -94,128 +81,5 @@ export function ThreadRecoveryBanner({
         </div>
       </div>
     </div>
-  );
-}
-
-// Quiet dismissible provenance strip indicating when a thread was imported read-only from a native CLI session.
-export function ImportedThreadOriginBanner({
-  thread,
-  providerLabel,
-}: {
-  thread: Thread;
-  providerLabel: string;
-}) {
-  const { t } = useTranslation();
-  const [dismissed, setDismissed] = useState(false);
-  if (dismissed) return null;
-
-  return (
-    <div
-      data-testid="imported-thread-origin-banner"
-      className="shrink-0 border-b border-border-subtle bg-surface px-6 py-1.5 text-xs text-muted-foreground"
-    >
-      <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Download className="size-3.5 shrink-0 text-subtle-foreground" />
-          <span className="truncate">
-            {t("sessionImport.threadOriginBanner", {
-              provider: thread.importSourceProviderId
-                ? providerDisplayLabel(thread.importSourceProviderId)
-                : providerLabel,
-            })}
-            {thread.isImportHistoryTruncated
-              ? ` ${t("sessionImport.threadOriginTruncatedHint")}`
-              : ""}
-          </span>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={t("errors.dismiss")}
-          onClick={() => setDismissed(true)}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          <X className="size-3" />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-export interface ThreadTopStatusAlertsProps {
-  workspaceMissing: boolean;
-  workspace: Workspace | null;
-  onRelocateWorkspace: (workspaceId: string) => void;
-  streamError: string | null;
-  onRetryStream: () => void;
-}
-
-// Renders top-of-thread alerts for missing workspaces and disconnected streams, centered to the timeline column.
-export function ThreadTopStatusAlerts({
-  workspaceMissing,
-  workspace,
-  onRelocateWorkspace,
-  streamError,
-  onRetryStream,
-}: ThreadTopStatusAlertsProps) {
-  const { t } = useTranslation();
-
-  return (
-    <>
-      {workspaceMissing && workspace && (
-        <div className="shrink-0 px-6 pt-3">
-          <div className="mx-auto w-full max-w-4xl">
-            <StatusAlert
-              tone="warning"
-              icon={<AlertTriangle />}
-              title={t("thread.workspaceMissingTitle")}
-              description={t("thread.workspaceMissingDescription", {
-                path: workspace.path,
-              })}
-              className="rounded-xl px-4 py-2.5"
-              action={
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onRelocateWorkspace(workspace.id)}
-                  className="gap-1.5"
-                >
-                  <RefreshCw />
-                  <span>{t("thread.relocateAction")}</span>
-                </Button>
-              }
-            />
-          </div>
-        </div>
-      )}
-
-      {streamError !== null && (
-        <div className="shrink-0 px-6 pt-3">
-          <div className="mx-auto w-full max-w-4xl">
-            <StatusAlert
-              tone="destructive"
-              icon={<AlertCircle />}
-              title={t("thread.streamErrorTitle")}
-              description={streamError.length > 0 ? streamError : undefined}
-              className="rounded-xl px-4 py-2.5"
-              action={
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onRetryStream}
-                  className="gap-1.5"
-                >
-                  <RefreshCw />
-                  <span>{t("thread.streamRetryAction")}</span>
-                </Button>
-              }
-            />
-          </div>
-        </div>
-      )}
-    </>
   );
 }

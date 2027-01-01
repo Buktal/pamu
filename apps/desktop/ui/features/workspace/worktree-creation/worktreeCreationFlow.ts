@@ -22,7 +22,6 @@ import {
   onWorktreeCreationProgress,
   rebuildThreadWorktree,
   sendTurn,
-  setWorkspaceAutoRunWorktreeSetup,
   startWorktreeSetup,
   stopTerminal,
   waitWorktreeSetup,
@@ -43,6 +42,7 @@ import {
   clampGlobalSeedPermissionMode,
   THREADS_QUERY_KEY,
   useDraftStore,
+  useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
   useWorkbenchSyncStore,
@@ -52,7 +52,6 @@ import {
   type PendingCreationExecutionSettings,
   worktreeSetupDiagnosticTranslationKey,
 } from "./worktreeCreationModel";
-import { requestWorktreeSetupConfirmation } from "./worktreeSetupConfirmStore";
 
 /** Payload handed off when the initial Home turn fails after a managed worktree thread is created. */
 export interface FailedWorktreeTurnHandoffParams {
@@ -278,6 +277,7 @@ async function createThreadWithStrategy(params: {
 export interface WorktreeBootstrapOutcome {
   outcome:
     | "none"
+    | "pending_confirmation"
     | "skipped"
     | "completed"
     | "skipped_wait"
@@ -287,6 +287,7 @@ export interface WorktreeBootstrapOutcome {
 }
 
 export interface RunWorktreeBootstrapParams {
+  threadId?: string;
   workspaceId: string;
   workspaceName: string;
   worktreePath: string | null;
@@ -391,29 +392,19 @@ export async function runWorktreeBootstrap(
   notifyWorktreeBootstrapSummaries(bootstrap);
   if (!bootstrap.setupHook || !worktreePath) return { outcome: "none" };
 
-  const queryClient = params.queryClient ?? appQueryClient;
   if (!bootstrap.setupHook.autoRunEnabled) {
-    const decision = await requestWorktreeSetupConfirmation({
-      workspaceId,
-      workspaceName,
-      command: bootstrap.setupHook.command,
-    });
-    if (!decision.run) return { outcome: "skipped" };
-    if (decision.rememberAutoRun) {
-      try {
-        await setWorkspaceAutoRunWorktreeSetup({
-          workspaceId,
-          autoRunWorktreeSetup: true,
-        });
-        void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-      } catch (error) {
-        appToast.error(
-          extractErrorMessage(error) ||
-            String(i18n.t("worktreeManage.confirm.setupHookAutoRunError")),
-        );
-        return { outcome: "failed" };
-      }
+    const targetThreadId =
+      params.threadId ?? useNavigationStore.getState().activeThreadId ?? null;
+    if (targetThreadId) {
+      useLifecycleStore.getState().setPendingWorktreeSetup({
+        threadId: targetThreadId,
+        workspaceId,
+        workspaceName,
+        worktreePath,
+        command: bootstrap.setupHook.command,
+      });
     }
+    return { outcome: "pending_confirmation" };
   }
 
   try {
@@ -495,6 +486,7 @@ export async function executeNewWorktreeThreadLaunch(
     }
 
     const bootstrapOutcome = await runWorktreeBootstrap({
+      threadId: created.thread.id,
       workspaceId: params.workspace.id,
       workspaceName: params.workspace.name,
       worktreePath: created.thread.worktreePath,
@@ -628,6 +620,7 @@ export async function rebuildMissingThreadWorktree(
         workspaces?.find((ws) => ws.id === result.thread.workspaceId)?.name ??
         result.worktree.repoName;
       void runWorktreeBootstrap({
+        threadId: result.thread.id,
         workspaceId: result.thread.workspaceId,
         workspaceName,
         worktreePath: result.worktree.path,

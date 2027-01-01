@@ -30,6 +30,7 @@ import {
 import {
   useDraftStore,
   useLayoutStore,
+  useLifecycleStore,
   useSelectionQuoteStore,
   useThreadActivityStore,
   useWorkbenchSyncStore,
@@ -95,6 +96,8 @@ function cleanupClearedThread(threadId: string): void {
 
   useProviderSwitchStore.getState().cancelSwitch(threadId);
   useThreadActivityStore.getState().clearThreadActivity(threadId);
+  useLifecycleStore.getState().clearPendingWorktreeSetup(threadId);
+  useLifecycleStore.getState().setThreadTopAlertElevated(threadId, false);
 }
 
 // Wires all cross-store desktop lifecycle subscriptions and returns a single idempotent disposer.
@@ -174,6 +177,7 @@ export function bootShellLifecycle(): () => void {
           .getState()
           .consumePendingWorktreeBootstrap(bootstrap.seq);
         void runWorktreeBootstrap({
+          threadId: bootstrap.threadId,
           workspaceId: bootstrap.workspaceId,
           workspaceName: bootstrap.workspaceName,
           worktreePath: bootstrap.worktreePath,

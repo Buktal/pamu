@@ -84,6 +84,7 @@ export async function executeForkThread(
         result.thread.workspace.split(/[\\/]/).filter(Boolean).pop() ??
         workspaceId;
       useWorkbenchSyncStore.getState().requestWorktreeBootstrap({
+        threadId: result.thread.id,
         workspaceId,
         workspaceName,
         worktreePath: result.thread.worktreePath,

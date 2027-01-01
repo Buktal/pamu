@@ -44,6 +44,8 @@ export interface ThreadBottomDockProps {
   executionPlan: ExecutionPlan | null;
   showExecutionPlanCapsule: boolean;
   showComposerGitPill: boolean;
+  /** Suppresses the transient expired-interaction strip while a higher-priority recovery banner is visible. */
+  suppressExpiredNotice?: boolean;
   composerGitSlot?: ReactNode;
   subagentsSlot?: ReactNode;
   composerProps: ThreadComposerAreaProps;
@@ -57,6 +59,7 @@ export function ThreadBottomDock({
   executionPlan,
   showExecutionPlanCapsule,
   showComposerGitPill,
+  suppressExpiredNotice = false,
   composerGitSlot,
   subagentsSlot,
   composerProps,
@@ -161,32 +164,34 @@ export function ThreadBottomDock({
         </div>
       )}
 
-      {activity.showInteractionDock && expiredNoticeVisible && (
-        <div className="shrink-0 px-6 pb-2">
-          <div className="mx-auto w-full max-w-4xl">
-            <StatusAlert
-              tone="neutral"
-              density="compact"
-              data-testid="interaction-expired-notice"
-              icon={<Info className="text-info-surface-foreground" />}
-              description={t("thread.interactionExpiredNotice")}
-              className="rounded-xl text-muted-foreground"
-              action={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("errors.dismiss")}
-                  onClick={() => setExpiredNoticeVisible(false)}
-                  className="text-muted-foreground"
-                >
-                  <X />
-                </Button>
-              }
-            />
+      {activity.showInteractionDock &&
+        expiredNoticeVisible &&
+        !suppressExpiredNotice && (
+          <div className="shrink-0 px-6 pb-2">
+            <div className="mx-auto w-full max-w-4xl">
+              <StatusAlert
+                tone="neutral"
+                density="compact"
+                data-testid="interaction-expired-notice"
+                icon={<Info className="text-info-surface-foreground" />}
+                description={t("thread.interactionExpiredNotice")}
+                className="rounded-xl text-muted-foreground"
+                action={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("errors.dismiss")}
+                    onClick={() => setExpiredNoticeVisible(false)}
+                    className="text-muted-foreground"
+                  >
+                    <X />
+                  </Button>
+                }
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
       {showingInteraction && hasQueuedFollowups && followupQueue && (
         <div className="shrink-0 px-6">

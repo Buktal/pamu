@@ -25,7 +25,6 @@ import { useNavigationStore } from "@/state";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import type { TurnFailureRecoveryActions } from "./failure";
 import { useThreadForkContext } from "./fork";
-import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
 import { useThreadRewindHandlers } from "./rewind";
 import type { EditAndResendSource } from "./submission/editAndResend";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
@@ -36,11 +35,8 @@ import {
   useThreadProjectionState,
 } from "./submission/useThreadProjectionState";
 import { ThreadBottomDock } from "./ThreadBottomDock";
-import {
-  ImportedThreadOriginBanner,
-  ThreadRecoveryBanner,
-  ThreadTopStatusAlerts,
-} from "./ThreadRecoveryBanner";
+import { ThreadRecoveryBanner } from "./ThreadRecoveryBanner";
+import { ThreadStatusCoordinator } from "./ThreadStatusCoordinator";
 import {
   buildThreadActionsParams,
   buildThreadComposerProps,
@@ -166,24 +162,16 @@ function ThreadStageContent({
 
   return (
     <MarkdownWorkspaceContext.Provider value={markdownWorkspaceCtx}>
-      {projectedThread.importedAt !== null && (
-        <ImportedThreadOriginBanner
-          thread={projectedThread}
-          providerLabel={summary.providerLabel}
-        />
-      )}
-
-      <ThreadTopStatusAlerts
+      <ThreadStatusCoordinator
+        threadId={threadId}
+        thread={projectedThread}
+        providerLabel={summary.providerLabel}
         workspaceMissing={summary.workspaceMissing}
         workspace={workspace}
-        onRelocateWorkspace={(id) => void onRelocateWorkspace(id)}
         streamError={streamError}
-        onRetryStream={projectionActions.retryActiveSubscription}
-      />
-
-      <ProviderNoticeBanner
-        threadId={threadId}
         notices={summary.snapshot?.notices}
+        onRelocateWorkspace={(id) => void onRelocateWorkspace(id)}
+        onRetryStream={projectionActions.retryActiveSubscription}
       />
       {threadPullRequestsSlot}
 
@@ -417,6 +405,9 @@ function ThreadViewBottomDock(params: {
         !summary.worktreeMissing &&
         props.workspace !== null &&
         (props.composerGitSlot ?? null) !== null
+      }
+      suppressExpiredNotice={
+        actions.activity.showRecoveryBanner && params.hasPendingRecovery
       }
       composerGitSlot={props.composerGitSlot ?? null}
       subagentsSlot={

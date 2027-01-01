@@ -29,7 +29,7 @@ interface ProviderNoticeBannerProps {
 }
 
 // Formats a single ProviderNotice variant into localized alert title and body text.
-function formatProviderNotice(
+export function formatProviderNotice(
   notice: ProviderNotice,
   t: TFunction,
 ): { title: string; description: string } {
@@ -123,7 +123,7 @@ function formatProviderNotice(
 }
 
 // Identifies external MCP configuration notices that link directly to Settings -> External MCP.
-function isExternalMcpSettingsNotice(notice: ProviderNotice): boolean {
+export function isExternalMcpSettingsNotice(notice: ProviderNotice): boolean {
   return (
     notice.kind === "external_mcp_registration_failed" ||
     notice.kind === "external_mcp_transport_unsupported" ||
@@ -132,7 +132,7 @@ function isExternalMcpSettingsNotice(notice: ProviderNotice): boolean {
 }
 
 // Opens Settings directly on the External MCP section so users can repair failing server configs.
-function openExternalMcpSettings(): void {
+export function openExternalMcpSettings(): void {
   const nav = useNavigationStore.getState();
   nav.setSettingsSection("extensions-mcp");
   nav.setActiveView("settings");
