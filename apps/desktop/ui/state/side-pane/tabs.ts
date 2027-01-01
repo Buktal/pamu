@@ -44,6 +44,8 @@ export interface BrowserSidePaneTab {
   url: string;
   title: string;
   isLoading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
   sourceFile?: BrowserSourceFileRef | null;
   navigationSeq: number;
   openedAt: number;
@@ -248,6 +250,8 @@ function createBrowserTabActions(set: LayoutSet) {
             url,
             title: input.title?.trim() || (url === "about:blank" ? "" : url),
             isLoading: false,
+            canGoBack: false,
+            canGoForward: false,
             sourceFile: input.sourceFile ?? null,
             navigationSeq: accessSeq,
             openedAt: now,
@@ -273,7 +277,13 @@ function createBrowserTabActions(set: LayoutSet) {
       patch: Partial<
         Pick<
           BrowserSidePaneTab,
-          "url" | "title" | "isLoading" | "navigationSeq" | "sourceFile"
+          | "url"
+          | "title"
+          | "isLoading"
+          | "canGoBack"
+          | "canGoForward"
+          | "navigationSeq"
+          | "sourceFile"
         >
       >,
     ) =>

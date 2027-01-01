@@ -21,6 +21,7 @@ import {
   popupBrowserMoreMenu,
   reloadBrowserPreview,
   startBrowserElementPicker,
+  stopBrowserPreview,
   subscribeBrowserPreviewEvents,
   syncBrowserPreviewBounds,
 } from "@/agent/shell";
@@ -55,12 +56,7 @@ import {
 let explicitNavCounter = 1;
 
 // Tracks host picker events and manages element-picker active state for one browser tab.
-function useBrowserPickerState(
-  tabId: string,
-  canInteract: boolean,
-  onError: (message: string) => void,
-) {
-  const { t } = useTranslation();
+function useBrowserPickerState(tabId: string, canInteract: boolean) {
   const [isPickingElement, setIsPickingElement] = useState(false);
 
   useEffect(
@@ -84,15 +80,21 @@ function useBrowserPickerState(
     if (!canInteract) return;
     if (isPickingElement) {
       setIsPickingElement(false);
-      void cancelBrowserElementPicker(tabId).catch(() => {});
+      void cancelBrowserElementPicker(tabId).catch((error) => {
+        appToast.errorFromUnknown(
+          error,
+          "browserPreview.errorCancelPickerFailed",
+        );
+      });
       return;
     }
     setIsPickingElement(true);
-    void startBrowserElementPicker(tabId).catch(() => {
+    void startBrowserElementPicker(tabId).catch((error) => {
       setIsPickingElement(false);
-      onError(t("browserPreview.errorPickerFailed"));
+      // Keep the active native WebView visible on transient picker startup failures.
+      appToast.errorFromUnknown(error, "browserPreview.errorPickerFailed");
     });
-  }, [canInteract, isPickingElement, onError, t, tabId]);
+  }, [canInteract, isPickingElement, tabId]);
 
   return { isPickingElement, setIsPickingElement, toggleElementPicker };
 }
@@ -306,7 +308,12 @@ function useBrowserNavigationEffect(params: {
     lastHandledSeqRef.current = tab.navigationSeq;
     onError(null);
     if (tab.url === DEFAULT_BROWSER_URL) {
-      void cancelBrowserElementPicker(tab.tabId).catch(() => {});
+      void cancelBrowserElementPicker(tab.tabId).catch((error) => {
+        appToast.errorFromUnknown(
+          error,
+          "browserPreview.errorCancelPickerFailed",
+        );
+      });
       void navigateBrowserPreview({
         tabId: tab.tabId,
         url: DEFAULT_BROWSER_URL,
@@ -373,7 +380,9 @@ function useBrowserMoreMenuController(
 ) {
   const openCurrentExternal = useCallback(() => {
     if (tabUrl !== DEFAULT_BROWSER_URL) {
-      void openExternalUrl(tabUrl).catch(() => {});
+      void openExternalUrl(tabUrl).catch((error) => {
+        appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
+      });
     }
   }, [tabUrl]);
 
@@ -390,12 +399,43 @@ function useBrowserMoreMenuController(
         x: anchor.x,
         y: anchor.y,
         items,
-      }).catch(() => {});
+      }).catch((error) => {
+        appToast.errorFromUnknown(error, "browserPreview.errorMoreMenuFailed");
+      });
     },
     [tabId],
   );
 
   return { openCurrentExternal, openNativeMoreMenu };
+}
+
+function createBrowserNavActions(
+  tabId: string,
+  setIsPickingElement: (active: boolean) => void,
+) {
+  return {
+    goBack: () => {
+      void browserPreviewGoBack(tabId).catch((error) => {
+        appToast.errorFromUnknown(error, "browserPreview.errorGoBackFailed");
+      });
+    },
+    goForward: () => {
+      void browserPreviewGoForward(tabId).catch((error) => {
+        appToast.errorFromUnknown(error, "browserPreview.errorGoForwardFailed");
+      });
+    },
+    reload: () => {
+      setIsPickingElement(false);
+      void reloadBrowserPreview(tabId).catch((error) => {
+        appToast.errorFromUnknown(error, "browserPreview.errorReloadFailed");
+      });
+    },
+    stop: () => {
+      void stopBrowserPreview(tabId).catch((error) => {
+        appToast.errorFromUnknown(error, "browserPreview.errorStopFailed");
+      });
+    },
+  };
 }
 
 // Manages native child WebView bounds sync, navigation commands, and picker state for one tab.
@@ -440,7 +480,6 @@ export function useBrowserPaneController(
   const picker = useBrowserPickerState(
     tab.tabId,
     tab.url !== DEFAULT_BROWSER_URL && errorMessage === null,
-    setErrorMessage,
   );
   useBrowserViewportSync(tab.tabId, viewportRef, canRenderNative, zoomFactor);
   useBrowserNavigationEffect({
@@ -489,6 +528,10 @@ export function useBrowserPaneController(
 
   const { openCurrentExternal, openNativeMoreMenu } =
     useBrowserMoreMenuController(tab.tabId, tab.url, fileHandlers);
+  const navActions = createBrowserNavActions(
+    tab.tabId,
+    picker.setIsPickingElement,
+  );
 
   return {
     viewportRef,
@@ -506,12 +549,7 @@ export function useBrowserPaneController(
       setAddressError(false);
     },
     retry: () => navigateToRaw(addressDraft || tab.url),
-    goBack: () => void browserPreviewGoBack(tab.tabId).catch(() => {}),
-    goForward: () => void browserPreviewGoForward(tab.tabId).catch(() => {}),
-    reload: () => {
-      picker.setIsPickingElement(false);
-      void reloadBrowserPreview(tab.tabId).catch(() => {});
-    },
+    ...navActions,
     toggleElementPicker: picker.toggleElementPicker,
     openCurrentExternal,
     openNativeMoreMenu,

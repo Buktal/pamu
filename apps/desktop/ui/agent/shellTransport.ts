@@ -228,6 +228,7 @@ export interface ShellTransport {
     bounds: BrowserViewportBounds;
   }): Promise<void>;
   reloadBrowserPreview(tabId: string): Promise<void>;
+  stopBrowserPreview(tabId: string): Promise<void>;
   browserPreviewGoBack(tabId: string): Promise<void>;
   browserPreviewGoForward(tabId: string): Promise<void>;
   startBrowserElementPicker(tabId: string): Promise<void>;

@@ -16,6 +16,7 @@ import {
   MoreHorizontal,
   MousePointerClick,
   RotateCw,
+  X,
 } from "lucide-react";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,6 +48,8 @@ export interface BrowserToolbarProps {
   addressDraft: string;
   addressError?: boolean;
   canInteractWithPage: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
   isLoading: boolean;
   isPickingElement: boolean;
   onAddressChange: (value: string) => void;
@@ -55,6 +58,7 @@ export interface BrowserToolbarProps {
   onGoBack: () => void;
   onGoForward: () => void;
   onReload: () => void;
+  onStop: () => void;
   onTogglePicker: () => void;
   onOpenExternal: () => void;
   onViewSource?: () => void;
@@ -226,6 +230,8 @@ export function BrowserToolbar({
   addressDraft,
   addressError = false,
   canInteractWithPage,
+  canGoBack,
+  canGoForward,
   isLoading,
   isPickingElement,
   onAddressChange,
@@ -234,6 +240,7 @@ export function BrowserToolbar({
   onGoBack,
   onGoForward,
   onReload,
+  onStop,
   onTogglePicker,
   onOpenExternal,
   onViewSource,
@@ -261,24 +268,29 @@ export function BrowserToolbar({
     >
       <ToolbarIconButton
         label={t("browserPreview.back")}
-        disabled={!canInteractWithPage}
+        testId="browser-back"
+        disabled={!canInteractWithPage || !canGoBack}
         onClick={onGoBack}
       >
         <ArrowLeft />
       </ToolbarIconButton>
       <ToolbarIconButton
         label={t("browserPreview.forward")}
-        disabled={!canInteractWithPage}
+        testId="browser-forward"
+        disabled={!canInteractWithPage || !canGoForward}
         onClick={onGoForward}
       >
         <ArrowRight />
       </ToolbarIconButton>
       <ToolbarIconButton
-        label={t("browserPreview.reload")}
+        label={
+          isLoading ? t("browserPreview.stop") : t("browserPreview.reload")
+        }
+        testId={isLoading ? "browser-stop" : "browser-reload"}
         disabled={!canInteractWithPage}
-        onClick={onReload}
+        onClick={isLoading ? onStop : onReload}
       >
-        <RotateCw />
+        {isLoading ? <X /> : <RotateCw />}
       </ToolbarIconButton>
 
       <Input

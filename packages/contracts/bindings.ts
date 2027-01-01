@@ -116,6 +116,9 @@ export const commands = {
 	/** Reloads the current page inside the browser preview child WebView for `tab_id`. */
 	shellBrowserReload: (tabId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_reload", { tabId }, options)),
+	/** Stops an in-flight page load inside the browser preview child WebView for `tab_id`. */
+	shellBrowserStop: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_stop", { tabId }, options)),
 	/** Navigates back one history entry inside the browser preview child WebView for `tab_id`. */
 	shellBrowserGoBack: (tabId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_go_back", { tabId }, options)),
@@ -981,7 +984,7 @@ export type BrowserMoreMenuItem = {
 };
 
 /**  Backend push event emitted on `pamu://browser-preview-event` for one browser preview tab. */
-export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction };
+export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean; canGoBack: boolean; canGoForward: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction };
 
 /**  Typed backend push event for `pamu://browser-preview-event`. */
 export type BrowserPreviewPushEvent = BrowserPreviewEventPayload;

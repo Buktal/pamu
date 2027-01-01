@@ -307,6 +307,8 @@ describe("browser UI and Markdown external link routing SSR", () => {
       <BrowserToolbar
         addressDraft="http://localhost:5173/"
         canInteractWithPage
+        canGoBack={false}
+        canGoForward={false}
         isLoading={false}
         isPickingElement
         onAddressChange={() => {}}
@@ -315,13 +317,55 @@ describe("browser UI and Markdown external link routing SSR", () => {
         onGoBack={() => {}}
         onGoForward={() => {}}
         onReload={() => {}}
+        onStop={() => {}}
         onTogglePicker={() => {}}
         onOpenExternal={() => {}}
       />,
     );
+    const getButtonTag = (html: string, testId: string) => {
+      const match = html.match(
+        new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`),
+      );
+      return match?.[0] ?? "";
+    };
     expect(toolbarHtml).toContain('aria-pressed="true"');
     expect(toolbarHtml).toContain('data-testid="browser-more-actions"');
     expect(toolbarHtml).toContain('data-menu-mode="dom"');
+    expect(toolbarHtml).toContain('data-testid="browser-back"');
+    expect(toolbarHtml).toContain('data-testid="browser-forward"');
+    expect(toolbarHtml).toContain('data-testid="browser-reload"');
+    expect(getButtonTag(toolbarHtml, "browser-back")).toContain('disabled=""');
+    expect(getButtonTag(toolbarHtml, "browser-forward")).toContain(
+      'disabled=""',
+    );
+
+    const loadingToolbarHtml = renderToStaticMarkup(
+      <BrowserToolbar
+        addressDraft="http://localhost:5173/dashboard"
+        canInteractWithPage
+        canGoBack
+        canGoForward={false}
+        isLoading
+        isPickingElement={false}
+        onAddressChange={() => {}}
+        onSubmitAddress={() => {}}
+        onResetAddress={() => {}}
+        onGoBack={() => {}}
+        onGoForward={() => {}}
+        onReload={() => {}}
+        onStop={() => {}}
+        onTogglePicker={() => {}}
+        onOpenExternal={() => {}}
+      />,
+    );
+    expect(loadingToolbarHtml).toContain('data-testid="browser-stop"');
+    expect(loadingToolbarHtml).not.toContain('data-testid="browser-reload"');
+    expect(getButtonTag(loadingToolbarHtml, "browser-back")).not.toContain(
+      'disabled=""',
+    );
+    expect(getButtonTag(loadingToolbarHtml, "browser-forward")).toContain(
+      'disabled=""',
+    );
 
     const fakeBridge = installFakeTauriBridge();
     try {
@@ -329,6 +373,8 @@ describe("browser UI and Markdown external link routing SSR", () => {
         <BrowserToolbar
           addressDraft="http://localhost:5173/"
           canInteractWithPage
+          canGoBack
+          canGoForward
           isLoading={false}
           isPickingElement={false}
           onAddressChange={() => {}}
@@ -337,6 +383,7 @@ describe("browser UI and Markdown external link routing SSR", () => {
           onGoBack={() => {}}
           onGoForward={() => {}}
           onReload={() => {}}
+          onStop={() => {}}
           onTogglePicker={() => {}}
           onOpenExternal={() => {}}
           onOpenNativeMoreMenu={() => {}}

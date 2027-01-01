@@ -122,6 +122,8 @@ pub enum BrowserPreviewEventPayload {
         tab_id: String,
         url: String,
         is_loading: bool,
+        can_go_back: bool,
+        can_go_forward: bool,
     },
     #[serde(rename_all = "camelCase")]
     TitleChanged { tab_id: String, title: String },

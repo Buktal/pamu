@@ -69,6 +69,18 @@ pub async fn shell_browser_reload(
         .map_err(|msg| browser_err(CommandFailureCode::HostCommandFailed, msg))
 }
 
+/// Stops an in-flight page load inside the browser preview child WebView for `tab_id`.
+#[tauri::command]
+pub async fn shell_browser_stop(
+    main: MainWindow,
+    host: State<'_, DesktopHost>,
+    tab_id: String,
+) -> HostResult<()> {
+    host.browser_preview
+        .stop_loading(main.app_handle().clone(), &tab_id)
+        .map_err(|msg| browser_err(CommandFailureCode::HostCommandFailed, msg))
+}
+
 /// Navigates back one history entry inside the browser preview child WebView for `tab_id`.
 #[tauri::command]
 pub async fn shell_browser_go_back(

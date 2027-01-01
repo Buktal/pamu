@@ -146,6 +146,7 @@ import {
   resetLocalData,
   restoreDatabaseSnapshot,
   startBrowserElementPicker,
+  stopBrowserPreview,
   syncBrowserPreviewBounds,
   updateDesktopSettings,
   updateProviderInstance,
@@ -200,6 +201,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       bounds: { x: 0, y: 0, width: 400, height: 300, visible: false },
     });
     await reloadBrowserPreview("browser:1");
+    await stopBrowserPreview("browser:1");
     await browserPreviewGoBack("browser:1");
     await browserPreviewGoForward("browser:1");
     await startBrowserElementPicker("browser:1");
@@ -266,6 +268,7 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_browser_navigate",
         "shell_browser_sync_bounds",
         "shell_browser_reload",
+        "shell_browser_stop",
         "shell_browser_go_back",
         "shell_browser_go_forward",
         "shell_browser_start_element_picker",

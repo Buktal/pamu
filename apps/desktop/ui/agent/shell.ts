@@ -405,6 +405,12 @@ export const reloadBrowserPreview = bindCommand(
     unwrapVoidCommand(() => ipcCommands.shellBrowserReload(tabId)),
 );
 
+export const stopBrowserPreview = bindCommand(
+  "stopBrowserPreview",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserStop(tabId)),
+);
+
 export const browserPreviewGoBack = bindCommand(
   "browserPreviewGoBack",
   (tabId: string) =>

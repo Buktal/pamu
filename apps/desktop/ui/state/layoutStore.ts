@@ -170,7 +170,13 @@ export interface LayoutStoreState {
     patch: Partial<
       Pick<
         BrowserSidePaneTab,
-        "url" | "title" | "isLoading" | "navigationSeq" | "sourceFile"
+        | "url"
+        | "title"
+        | "isLoading"
+        | "canGoBack"
+        | "canGoForward"
+        | "navigationSeq"
+        | "sourceFile"
       >
     >,
   ) => void;

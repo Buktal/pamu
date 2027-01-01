@@ -3,6 +3,7 @@
 
 mod bounds;
 mod guards;
+mod history;
 mod local_server;
 mod more_menu;
 mod picker_poll;
@@ -33,6 +34,7 @@ use self::{
         effective_physical_bounds, plan_effective_bounds_ops,
     },
     guards::{CreationSlotGuard, InFlightLabelGuard, pop_excess_lru_tabs_to},
+    history::{BrowserHistoryStack, HistoryDirection},
     local_server::LocalPreviewServer,
     picker_poll::{emit_browser_event, poll_element_picker},
     picker_script::{CANCEL_ELEMENT_PICKER_SCRIPT, INSTALL_ELEMENT_PICKER_SCRIPT},
@@ -43,6 +45,7 @@ use self::{
 
 pub(super) struct BrowserTabEntry {
     webview: Webview,
+    history: Arc<Mutex<BrowserHistoryStack>>,
     last_used_seq: u64,
     last_bounds: BrowserViewportBounds,
     last_scale_factor: f64,
@@ -122,9 +125,13 @@ impl BrowserPreviewManager {
         let live_hidden = crate::lifecycle::window::is_window_minimized_or_hidden(&window);
         self.sync_window_visibility(live_hidden, scale_factor);
 
-        if let Some(existing) =
+        if let Some((existing, history)) =
             self.existing_webview_and_abort_picker(&tab_id, Some((&bounds, scale_factor)))
         {
+            history
+                .lock()
+                .expect("browser history lock poisoned")
+                .clear_pending_direction();
             existing
                 .navigate(parsed_url)
                 .map_err(|_| "Failed to navigate browser preview")?;
@@ -134,7 +141,11 @@ impl BrowserPreviewManager {
 
         let (create_gen, window_hidden, evicted) =
             match self.reserve_creation_slot(&tab_id, &label, (&bounds, scale_factor))? {
-                CreationSlot::Existing(existing) => {
+                CreationSlot::Existing((existing, history)) => {
+                    history
+                        .lock()
+                        .expect("browser history lock poisoned")
+                        .clear_pending_direction();
                     existing
                         .navigate(parsed_url)
                         .map_err(|_| "Failed to navigate browser preview")?;
@@ -164,6 +175,7 @@ impl BrowserPreviewManager {
                 label: label_for_create.clone(),
                 armed: true,
             };
+            let history = Arc::new(Mutex::new(BrowserHistoryStack::default()));
             let (created, applied_state) = create_child_webview(
                 &window,
                 &app_handle,
@@ -171,13 +183,14 @@ impl BrowserPreviewManager {
                 &label_for_create,
                 parsed_url,
                 initial_phys,
+                Arc::clone(&history),
             )?;
             // Commit inside the blocking task so caller cancellation can never orphan a live WebView.
             install_created_webview(
                 &state_for_create,
                 &tab_id_for_create,
                 create_gen,
-                created,
+                (created, history),
                 applied_state,
                 (bounds_for_create, scale_factor),
                 label_guard,
@@ -264,32 +277,85 @@ impl BrowserPreviewManager {
 
     /// Reloads the active page for `tab_id` after aborting any running element picker.
     pub(crate) fn reload(&self, tab_id: &str) -> Result<(), &'static str> {
-        let Some(webview) = self.existing_webview_and_abort_picker(tab_id, None) else {
+        let Some((webview, history)) = self.existing_webview_and_abort_picker(tab_id, None) else {
             return Ok(());
         };
+        history
+            .lock()
+            .expect("browser history lock poisoned")
+            .clear_pending_direction();
         webview
             .reload()
             .map_err(|_| "Failed to reload browser preview")
     }
 
-    /// Navigates back one history entry inside `tab_id`.
-    pub(crate) fn go_back(&self, tab_id: &str) -> Result<(), &'static str> {
-        let Some(webview) = self.existing_webview_and_abort_picker(tab_id, None) else {
+    /// Aborts an in-flight page load inside `tab_id` and emits an updated non-loading `Navigated` event.
+    pub(crate) fn stop_loading(
+        &self,
+        app_handle: AppHandle,
+        tab_id: &str,
+    ) -> Result<(), &'static str> {
+        let Some((webview, history)) = self.existing_webview_and_abort_picker(tab_id, None) else {
             return Ok(());
         };
         webview
-            .eval("window.history.back();")
-            .map_err(|_| "Failed to navigate back in browser preview")
+            .eval("window.stop();")
+            .map_err(|_| "Failed to stop browser preview load")?;
+        let (tracked_url, flags) = history
+            .lock()
+            .expect("browser history lock poisoned")
+            .record_stop();
+        if let Some(url) = tracked_url.or_else(|| webview.url().ok().map(|u| u.to_string())) {
+            emit_browser_event(
+                &app_handle,
+                BrowserPreviewEventPayload::Navigated {
+                    tab_id: tab_id.to_string(),
+                    url,
+                    is_loading: false,
+                    can_go_back: flags.can_go_back,
+                    can_go_forward: flags.can_go_forward,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Navigates back one history entry inside `tab_id`.
+    pub(crate) fn go_back(&self, tab_id: &str) -> Result<(), &'static str> {
+        let Some((webview, history)) = self.existing_webview_and_abort_picker(tab_id, None) else {
+            return Ok(());
+        };
+        history
+            .lock()
+            .expect("browser history lock poisoned")
+            .set_pending_direction(HistoryDirection::Back);
+        if webview.eval("window.history.back();").is_err() {
+            history
+                .lock()
+                .expect("browser history lock poisoned")
+                .clear_pending_direction();
+            return Err("Failed to navigate back in browser preview");
+        }
+        Ok(())
     }
 
     /// Navigates forward one history entry inside `tab_id`.
     pub(crate) fn go_forward(&self, tab_id: &str) -> Result<(), &'static str> {
-        let Some(webview) = self.existing_webview_and_abort_picker(tab_id, None) else {
+        let Some((webview, history)) = self.existing_webview_and_abort_picker(tab_id, None) else {
             return Ok(());
         };
-        webview
-            .eval("window.history.forward();")
-            .map_err(|_| "Failed to navigate forward in browser preview")
+        history
+            .lock()
+            .expect("browser history lock poisoned")
+            .set_pending_direction(HistoryDirection::Forward);
+        if webview.eval("window.history.forward();").is_err() {
+            history
+                .lock()
+                .expect("browser history lock poisoned")
+                .clear_pending_direction();
+            return Err("Failed to navigate forward in browser preview");
+        }
+        Ok(())
     }
 
     /// Installs the cross-origin element picker overlay and starts generation-guarded polling.
@@ -298,7 +364,7 @@ impl BrowserPreviewManager {
         app_handle: AppHandle,
         tab_id: String,
     ) -> Result<(), &'static str> {
-        let Some(webview) = self.existing_webview_and_abort_picker(&tab_id, None) else {
+        let Some((webview, _)) = self.existing_webview_and_abort_picker(&tab_id, None) else {
             return Err("Browser preview tab is not loaded");
         };
         webview
@@ -336,7 +402,7 @@ impl BrowserPreviewManager {
 
     /// Cancels an active element picker poll and removes its overlay from `tab_id`.
     pub(crate) fn cancel_element_picker(&self, tab_id: &str) -> Result<(), &'static str> {
-        if let Some(webview) = self.existing_webview_and_abort_picker(tab_id, None) {
+        if let Some((webview, _)) = self.existing_webview_and_abort_picker(tab_id, None) {
             let _ = webview.eval(CANCEL_ELEMENT_PICKER_SCRIPT);
         }
         Ok(())
@@ -393,20 +459,20 @@ impl BrowserPreviewManager {
         self.local_server.shutdown();
     }
 
-    /// Returns the existing child WebView for `tab_id`, updating LRU order and aborting its picker.
+    /// Returns the existing child WebView and history handle for `tab_id`, updating LRU and aborting its picker.
     fn existing_webview_and_abort_picker(
         &self,
         tab_id: &str,
         next_bounds: Option<(&BrowserViewportBounds, f64)>,
-    ) -> Option<Webview> {
-        let (webview, abort) = {
+    ) -> Option<(Webview, Arc<Mutex<BrowserHistoryStack>>)> {
+        let (webview, history, abort) = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
             claim_existing_webview_locked(&mut guard, tab_id, next_bounds)?
         };
         if let Some(handle) = abort {
             handle.abort();
         }
-        Some(webview)
+        Some((webview, history))
     }
 
     /// Claims the bounds-applier slot if idle and applies any pending bounds for `tab_id`.
@@ -489,11 +555,11 @@ impl BrowserPreviewManager {
             if guard.shutting_down {
                 return Err("Browser preview is shutting down");
             }
-            if let Some((existing, abort)) =
+            if let Some((existing, history, abort)) =
                 claim_existing_webview_locked(&mut guard, incoming_tab_id, Some(next_bounds))
             {
                 existing_abort = abort;
-                Ok(CreationSlot::Existing(Box::new(existing)))
+                Ok(CreationSlot::Existing((Box::new(existing), history)))
             } else if guard.creating.contains_key(incoming_tab_id)
                 || guard.in_flight_labels.contains(label)
             {
@@ -529,11 +595,12 @@ fn install_created_webview(
     state: &Arc<Mutex<BrowserPreviewState>>,
     tab_id: &str,
     create_gen: u64,
-    created: Webview,
+    created_tab: (Webview, Arc<Mutex<BrowserHistoryStack>>),
     applied_state: AppliedWebviewState,
     viewport: (BrowserViewportBounds, f64),
     mut label_guard: InFlightLabelGuard,
 ) -> Result<(), &'static str> {
+    let (created, history) = created_tab;
     let (bounds, scale_factor) = viewport;
     let outcome = {
         let mut guard = state.lock().expect("browser preview lock poisoned");
@@ -554,6 +621,7 @@ fn install_created_webview(
                 tab_id.to_string(),
                 BrowserTabEntry {
                     webview: created,
+                    history,
                     last_used_seq: seq,
                     last_bounds,
                     last_scale_factor,
@@ -597,7 +665,11 @@ fn claim_existing_webview_locked(
     guard: &mut BrowserPreviewState,
     tab_id: &str,
     next_bounds: Option<(&BrowserViewportBounds, f64)>,
-) -> Option<(Webview, Option<AbortHandle>)> {
+) -> Option<(
+    Webview,
+    Arc<Mutex<BrowserHistoryStack>>,
+    Option<AbortHandle>,
+)> {
     if !guard.tabs.contains_key(tab_id) {
         return None;
     }
@@ -612,11 +684,11 @@ fn claim_existing_webview_locked(
     }
     entry.picker_gen = entry.picker_gen.wrapping_add(1);
     let abort = entry.picker_poll_abort.take();
-    Some((entry.webview.clone(), abort))
+    Some((entry.webview.clone(), Arc::clone(&entry.history), abort))
 }
 
 enum CreationSlot {
-    Existing(Box<Webview>),
+    Existing((Box<Webview>, Arc<Mutex<BrowserHistoryStack>>)),
     Reserved((u64, bool, Vec<BrowserTabEntry>)),
 }
 
@@ -674,11 +746,13 @@ fn create_child_webview(
     label: &str,
     parsed_url: Url,
     initial_phys: Option<PhysicalBoundsRect>,
+    history: Arc<Mutex<BrowserHistoryStack>>,
 ) -> Result<(Webview, AppliedWebviewState), &'static str> {
     let title_app = app_handle.clone();
     let title_tab_id = tab_id.to_string();
     let load_app = app_handle.clone();
     let load_tab_id = tab_id.to_string();
+    let load_history = history;
 
     let builder = WebviewBuilder::new(label, tauri::WebviewUrl::External(parsed_url))
         .focused(false)
@@ -695,12 +769,19 @@ fn create_child_webview(
         })
         .on_page_load(move |_, payload| {
             let is_loading = matches!(payload.event(), PageLoadEvent::Started);
+            let url = payload.url().to_string();
+            let flags = load_history
+                .lock()
+                .expect("browser history lock poisoned")
+                .record_page_load(is_loading, url.clone());
             emit_browser_event(
                 &load_app,
                 BrowserPreviewEventPayload::Navigated {
                     tab_id: load_tab_id.clone(),
-                    url: payload.url().to_string(),
+                    url,
                     is_loading,
+                    can_go_back: flags.can_go_back,
+                    can_go_forward: flags.can_go_forward,
                 },
             );
         });

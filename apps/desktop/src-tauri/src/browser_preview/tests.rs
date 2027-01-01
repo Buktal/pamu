@@ -536,3 +536,150 @@ fn round8_plan_effective_bounds_ops_hides_visible_webview_when_force_reapply_and
     let hide_after_failed_show = plan_effective_bounds_ops(&bounds, 1.0, true, applied, false);
     assert!(hide_after_failed_show.hide);
 }
+
+#[test]
+fn browser_history_stack_tracks_back_forward_redirects_reloads_and_stop() {
+    use super::history::{BrowserHistoryStack, HistoryDirection, NavigationFlags};
+
+    let mut stack = BrowserHistoryStack::default();
+    assert_eq!(
+        stack.flags(),
+        NavigationFlags {
+            can_go_back: false,
+            can_go_forward: false,
+        }
+    );
+
+    // Initial load stays at index 0 with both directions disabled; redirect replaces current entry.
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/".into()),
+        NavigationFlags {
+            can_go_back: false,
+            can_go_forward: false,
+        }
+    );
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/dashboard".into()),
+        NavigationFlags {
+            can_go_back: false,
+            can_go_forward: false,
+        }
+    );
+    assert_eq!(
+        stack.record_page_load(false, "http://localhost:5173/dashboard".into()),
+        NavigationFlags {
+            can_go_back: false,
+            can_go_forward: false,
+        }
+    );
+
+    // Navigating to a second page enables Back while keeping Forward disabled; reload preserves flags.
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/settings".into()),
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+    assert_eq!(
+        stack.record_page_load(false, "http://localhost:5173/settings".into()),
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/settings".into()),
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+    assert_eq!(
+        stack.record_page_load(false, "http://localhost:5173/settings".into()),
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+
+    // Stepping back disables Back at index 0 and enables Forward.
+    stack.set_pending_direction(HistoryDirection::Back);
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/dashboard".into()),
+        NavigationFlags {
+            can_go_back: false,
+            can_go_forward: true,
+        }
+    );
+    assert_eq!(
+        stack.record_page_load(false, "http://localhost:5173/dashboard".into()),
+        NavigationFlags {
+            can_go_back: false,
+            can_go_forward: true,
+        }
+    );
+
+    // Stepping forward restores Back and stopping reports current URL and flags cleanly.
+    stack.set_pending_direction(HistoryDirection::Forward);
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/settings".into()),
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+    let (stopped_url, stopped_flags) = stack.record_stop();
+    assert_eq!(
+        stopped_url.as_deref(),
+        Some("http://localhost:5173/settings")
+    );
+    assert_eq!(
+        stopped_flags,
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+}
+
+#[test]
+fn browser_history_stack_truncates_forward_branch_and_caps_depth() {
+    use super::history::{
+        BrowserHistoryStack, HistoryDirection, MAX_BROWSER_HISTORY_ENTRIES, NavigationFlags,
+    };
+
+    let mut stack = BrowserHistoryStack::default();
+    stack.record_page_load(true, "http://localhost:5173/dashboard".into());
+    stack.record_page_load(false, "http://localhost:5173/dashboard".into());
+    stack.record_page_load(true, "http://localhost:5173/settings".into());
+    stack.record_page_load(false, "http://localhost:5173/settings".into());
+
+    // Navigating to a new page after going back truncates forward history.
+    stack.set_pending_direction(HistoryDirection::Back);
+    stack.record_page_load(true, "http://localhost:5173/dashboard".into());
+    stack.record_page_load(false, "http://localhost:5173/dashboard".into());
+    assert_eq!(
+        stack.record_page_load(true, "http://localhost:5173/logs".into()),
+        NavigationFlags {
+            can_go_back: true,
+            can_go_forward: false,
+        }
+    );
+    stack.record_page_load(false, "http://localhost:5173/logs".into());
+
+    // Bounded history eviction keeps the stack capped at MAX_BROWSER_HISTORY_ENTRIES.
+    for i in 0..(MAX_BROWSER_HISTORY_ENTRIES + 10) {
+        let url = format!("http://localhost:5173/page-{i}");
+        stack.record_page_load(true, url.clone());
+        stack.record_page_load(false, url);
+    }
+    let mut back_steps = 0;
+    while stack.flags().can_go_back {
+        stack.set_pending_direction(HistoryDirection::Back);
+        stack.record_page_load(true, format!("http://localhost:5173/back-{back_steps}"));
+        stack.record_page_load(false, format!("http://localhost:5173/back-{back_steps}"));
+        back_steps += 1;
+    }
+    assert_eq!(back_steps, MAX_BROWSER_HISTORY_ENTRIES - 1);
+}

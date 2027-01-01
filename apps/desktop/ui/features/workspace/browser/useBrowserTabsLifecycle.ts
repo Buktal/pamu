@@ -62,6 +62,8 @@ function handleBrowserHostEvent(
     layout.updateBrowserTabState(event.tabId, {
       url: event.url,
       isLoading: event.isLoading,
+      canGoBack: event.canGoBack,
+      canGoForward: event.canGoForward,
       ...(shouldClearSource ? { sourceFile: null } : {}),
       title: formatBrowserTabTitle({
         title: current?.url === event.url ? current.title : null,

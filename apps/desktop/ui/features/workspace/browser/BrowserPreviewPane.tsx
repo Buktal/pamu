@@ -66,6 +66,8 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
         addressDraft={ctrl.addressDraft}
         addressError={ctrl.addressError}
         canInteractWithPage={canInteractWithPage}
+        canGoBack={tab.canGoBack}
+        canGoForward={tab.canGoForward}
         isLoading={tab.isLoading}
         isPickingElement={ctrl.isPickingElement}
         onAddressChange={ctrl.setAddressDraft}
@@ -74,6 +76,7 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
         onGoBack={ctrl.goBack}
         onGoForward={ctrl.goForward}
         onReload={ctrl.reload}
+        onStop={ctrl.stop}
         onTogglePicker={ctrl.toggleElementPicker}
         onOpenExternal={ctrl.openCurrentExternal}
         onViewSource={handleViewSource}
