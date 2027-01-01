@@ -112,7 +112,7 @@ export function GitDiffViewerHeader({
         {commitShortOid && (
           <span
             data-testid="git-diff-commit-oid"
-            className="shrink-0 rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-[11px] text-subtle-foreground"
+            className="shrink-0 rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
           >
             {commitShortOid}
           </span>

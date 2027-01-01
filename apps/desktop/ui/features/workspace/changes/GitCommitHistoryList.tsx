@@ -71,7 +71,7 @@ function CommitFileRow({
     >
       <span
         className={cn(
-          "w-3.5 shrink-0 text-center font-mono text-[11px] font-semibold",
+          "w-3.5 shrink-0 text-center font-mono text-xs font-semibold",
           badge.colorClass,
         )}
       >
@@ -85,12 +85,12 @@ function CommitFileRow({
           {fileName}
         </span>
         {parentDir && (
-          <span className="truncate font-mono text-[11px] text-muted-foreground">
+          <span className="truncate font-mono text-xs text-muted-foreground">
             {parentDir}
           </span>
         )}
       </span>
-      <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+      <span className="flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums">
         {file.isBinary ? (
           <span className="text-muted-foreground">{t("git.binaryShort")}</span>
         ) : (
@@ -157,12 +157,12 @@ function CommitHistoryRow({
             <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
               {commit.subject}
             </span>
-            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
               {relTime}
             </span>
           </div>
           <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-[11px] text-subtle-foreground">
+            <span className="rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs text-subtle-foreground">
               {commit.shortOid}
             </span>
             <span className="truncate">{commit.authorName}</span>
