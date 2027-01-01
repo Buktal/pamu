@@ -375,6 +375,15 @@ pub(crate) fn apply_desktop_settings_patch(
     if let Some(command_rules_patch) = patch.workspace_command_rules {
         apply_workspace_command_rules_patch(settings, command_rules_patch, precomputed_rule_scope)?;
     }
+    if let Some(send_key) = patch.composer_send_key {
+        settings.composer_send_key = send_key;
+    }
+    if let Some(shortcut_overrides) = patch.shortcut_overrides {
+        settings.shortcut_overrides =
+            super::settings_shortcuts::normalize_and_validate_shortcut_overrides(
+                &shortcut_overrides,
+            )?;
+    }
     Ok(())
 }
 

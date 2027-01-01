@@ -187,6 +187,10 @@ describe("desktop settings extensions", () => {
     expect(shortcutsHtml).toContain("对话与输入");
     expect(shortcutsHtml).toContain("shortcut-row-composer-send");
     expect(shortcutsHtml).toContain("shortcut-row-composer-newline");
+    expect(shortcutsHtml).toContain("composer-send-key-control");
+    expect(shortcutsHtml).toContain("shortcuts-reset-all-button");
+    expect(shortcutsHtml).toContain("shortcut-record-search-threads");
+    expect(shortcutsHtml).not.toContain("shortcut-record-close-view");
     expect(shortcutsHtml).toContain("lg:grid-cols-2");
     expect(shortcutsHtml).toContain("pamu-kbd");
 

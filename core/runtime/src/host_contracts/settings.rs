@@ -86,6 +86,25 @@ pub enum OutboundProxyMode {
     Custom,
 }
 
+/// Composer keyboard submission mode persisted in `settings.json` and mirrored to `@pamu/contracts`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ComposerSendKey {
+    #[default]
+    Enter,
+    ModEnter,
+}
+
+/// User-defined keyboard shortcut chord overriding a single rebindable desktop action.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutBindingOverride {
+    pub key: String,
+    pub requires_mod: bool,
+    #[serde(default)]
+    pub requires_shift: bool,
+}
+
 /// Configured outbound network proxy settings applied to shared HTTP clients and spawned CLI processes.
 /// Plaintext passwords are never stored here; only opaque `sec_*` vault references may be persisted.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -282,6 +301,10 @@ pub struct DesktopSettings {
     pub workspace_reasoning_efforts: BTreeMap<String, String>,
     #[serde(default)]
     pub workspace_command_rules: BTreeMap<String, Vec<WorkspaceCommandRule>>,
+    #[serde(default)]
+    pub composer_send_key: ComposerSendKey,
+    #[serde(default)]
+    pub shortcut_overrides: BTreeMap<String, ShortcutBindingOverride>,
 }
 
 impl Default for DesktopSettings {
@@ -312,6 +335,8 @@ impl Default for DesktopSettings {
             disabled_user_skills: Vec::new(),
             workspace_reasoning_efforts: BTreeMap::new(),
             workspace_command_rules: BTreeMap::new(),
+            composer_send_key: ComposerSendKey::default(),
+            shortcut_overrides: BTreeMap::new(),
         }
     }
 }
@@ -401,4 +426,8 @@ pub struct DesktopSettingsPatch {
     pub workspace_reasoning_effort: Option<WorkspaceReasoningEffortPatch>,
     #[serde(default)]
     pub workspace_command_rules: Option<WorkspaceCommandRulesPatch>,
+    #[serde(default)]
+    pub composer_send_key: Option<ComposerSendKey>,
+    #[serde(default)]
+    pub shortcut_overrides: Option<BTreeMap<String, ShortcutBindingOverride>>,
 }

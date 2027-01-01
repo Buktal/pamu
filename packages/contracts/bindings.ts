@@ -1137,6 +1137,9 @@ export type CompactionStatus = "queued" | "running" | "completed" | "failed" | "
 /**  Origin that triggered a context compaction operation. */
 export type CompactionTrigger = "manual" | "slash_command" | "auto";
 
+/**  Composer keyboard submission mode persisted in `settings.json` and mirrored to `@pamu/contracts`. */
+export type ComposerSendKey = "enter" | "mod_enter";
+
 /**  Lifecycle status of a cross-provider context handoff snapshot. */
 export type ContextHandoffStatus = "pending" | "delivered" | "failed";
 
@@ -1342,6 +1345,8 @@ export type DesktopSettings = {
 	disabledUserSkills: string[],
 	workspaceReasoningEfforts: { [key in string]: string },
 	workspaceCommandRules: { [key in string]: WorkspaceCommandRule[] },
+	composerSendKey: ComposerSendKey,
+	shortcutOverrides: { [key in string]: ShortcutBindingOverride },
 };
 
 /**
@@ -1369,6 +1374,8 @@ export type DesktopSettingsPatch = {
 	disabledUserSkills?: string[] | null,
 	workspaceReasoningEffort?: WorkspaceReasoningEffortPatch | null,
 	workspaceCommandRules?: WorkspaceCommandRulesPatch | null,
+	composerSendKey?: ComposerSendKey | null,
+	shortcutOverrides?: { [key in string]: ShortcutBindingOverride } | null,
 };
 
 /**  Streaming byte progress reported while downloading an update artifact. */
@@ -3136,6 +3143,13 @@ export type SettingsRecoveryNotice = {
 
 /**  Supported host-resolved setup actions executed inside a workspace-free provider setup PTY. */
 export type SetupTerminalAction = "install" | "upgrade" | "login";
+
+/**  User-defined keyboard shortcut chord overriding a single rebindable desktop action. */
+export type ShortcutBindingOverride = {
+	key: string,
+	requiresMod: boolean,
+	requiresShift: boolean,
+};
 
 /**  Read-only metadata for one discovered skill (`SKILL.md` or provider-native). */
 export type SkillEntry = {

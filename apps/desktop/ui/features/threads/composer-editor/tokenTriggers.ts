@@ -2,7 +2,12 @@
  * Pure trigger extraction, token reconciliation, keyboard wrap-navigation, IME submit gating,
  * and workspace drag-drop path resolution shared across `@` references and `/` slash commands.
  */
-import type { WorkspaceReference } from "@pamu/contracts";
+import type {
+  ComposerSendKey,
+  HostPlatform,
+  WorkspaceReference,
+} from "@pamu/contracts";
+import { isModKeyPressed } from "@/lib/shortcuts";
 
 export type ComposerTokenTrigger = "@" | "/" | "$";
 
@@ -33,6 +38,8 @@ export interface ComposerEnterSubmitOptions {
   isComposing?: boolean;
   popoverOpen?: boolean;
   hasContent: boolean;
+  sendKey?: ComposerSendKey;
+  platform?: HostPlatform;
 }
 
 // Triggers `@` at line start, after whitespace, or immediately after CJK characters/punctuation,
@@ -265,21 +272,53 @@ export function shouldFreezeTriggerWhileComposing(
   return isComposing;
 }
 
-// Decides whether Enter should submit the composer turn, yielding to Shift+Enter, modifiers, IME, and open popovers.
+// Decides whether Enter should submit the composer turn according to `sendKey` (`enter` or `mod_enter`).
 export function shouldSubmitComposerEnter(
   options: ComposerEnterSubmitOptions,
 ): boolean {
   if (
     options.isComposing ||
     options.popoverOpen ||
-    options.shiftKey ||
-    options.ctrlKey ||
-    options.metaKey ||
-    options.altKey
+    options.altKey ||
+    !options.hasContent
   ) {
     return false;
   }
-  return options.hasContent;
+  const sendKey = options.sendKey ?? "enter";
+  if (sendKey === "mod_enter") {
+    if (options.shiftKey) return false;
+    return isModKeyPressed(
+      { metaKey: Boolean(options.metaKey), ctrlKey: Boolean(options.ctrlKey) },
+      options.platform ?? "linux",
+    );
+  }
+  if (options.shiftKey || options.ctrlKey || options.metaKey) {
+    return false;
+  }
+  return true;
+}
+
+// Decides whether Enter should trigger interrupt-and-send-now (`Mod+Enter` in enter mode, `Mod+Shift+Enter` in mod_enter mode).
+export function shouldInterruptSubmitComposerEnter(
+  options: ComposerEnterSubmitOptions,
+): boolean {
+  if (
+    options.isComposing ||
+    options.popoverOpen ||
+    options.altKey ||
+    !options.hasContent
+  ) {
+    return false;
+  }
+  const modPressed = isModKeyPressed(
+    { metaKey: Boolean(options.metaKey), ctrlKey: Boolean(options.ctrlKey) },
+    options.platform ?? "linux",
+  );
+  if (!modPressed) return false;
+  const sendKey = options.sendKey ?? "enter";
+  return sendKey === "mod_enter"
+    ? Boolean(options.shiftKey)
+    : !options.shiftKey;
 }
 
 // Strips `file://` URI wrappers and decodes percent-encoded host paths from drag-and-drop payloads.

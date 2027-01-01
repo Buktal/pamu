@@ -47,7 +47,7 @@ import {
 } from "react";
 import { stepPromptHistory } from "@/features/threads/submission/turnHistory";
 import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
-import { isImeComposing, isModEnterSubmit } from "@/lib/shortcuts";
+import { isImeComposing } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import {
@@ -59,7 +59,10 @@ import {
   SkillMentionNode,
 } from "./SkillMentionNode";
 import { SkillMentionPlugin } from "./SkillMentionPlugin";
-import { shouldSubmitComposerEnter } from "./tokenTriggers";
+import {
+  shouldInterruptSubmitComposerEnter,
+  shouldSubmitComposerEnter,
+} from "./tokenTriggers";
 import { WorkspaceMentionPlugin } from "./WorkspaceMentionPlugin";
 import {
   $applyWorkspaceReferenceIssues,
@@ -525,7 +528,7 @@ function ComposerInnerBridge({
     };
   }, [disabled, editor, popoverOpenRef]);
 
-  // Submits on plain Enter while yielding to Shift+Enter, modifiers, open popovers, and CJK IME composition.
+  // Submits according to persisted `composerSendKey` while yielding to newlines, open popovers, and CJK IME composition.
   useEffect(() => {
     return editor.registerCommand(
       KEY_ENTER_COMMAND,
@@ -542,22 +545,8 @@ function ComposerInnerBridge({
           snapshot.text.trim().length > 0 ||
           snapshot.references.length > 0 ||
           snapshot.skills.length > 0;
-        const platform = useSettingsStore.getState().hostInfo.platform;
-        const isModEnter = Boolean(
-          event && isModEnterSubmit(event, platform) && !event.shiftKey,
-        );
-        if (
-          isModEnter &&
-          !composing &&
-          !popoverOpenRef.current &&
-          hasContent &&
-          onModEnterSubmitRef.current
-        ) {
-          event?.preventDefault();
-          onModEnterSubmitRef.current();
-          return true;
-        }
-        const shouldSubmit = shouldSubmitComposerEnter({
+        const { hostInfo, settings } = useSettingsStore.getState();
+        const enterOptions = {
           shiftKey: event?.shiftKey,
           ctrlKey: event?.ctrlKey,
           metaKey: event?.metaKey,
@@ -565,8 +554,18 @@ function ComposerInnerBridge({
           isComposing: composing,
           popoverOpen: popoverOpenRef.current,
           hasContent,
-        });
-        if (!shouldSubmit) return false;
+          sendKey: settings.composerSendKey,
+          platform: hostInfo.platform,
+        };
+        if (
+          onModEnterSubmitRef.current &&
+          shouldInterruptSubmitComposerEnter(enterOptions)
+        ) {
+          event?.preventDefault();
+          onModEnterSubmitRef.current();
+          return true;
+        }
+        if (!shouldSubmitComposerEnter(enterOptions)) return false;
         event?.preventDefault();
         onSubmitRef.current();
         return true;
