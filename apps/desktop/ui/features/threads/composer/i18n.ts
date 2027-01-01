@@ -34,13 +34,13 @@ export const composerLocale = defineLocaleBundle({
       pickFailed: "无法打开系统文件选择对话框，请重试。",
       pasteReadFailed: "无法读取剪贴板中的文件或图片，请重试。",
       warningInlineLimitLower:
-        "{{provider}} 原生内联上限为 {{limit}}（低于 50 MB）；超出内联上限的附件将自动降级为本地路径传递。",
+        "{{provider}} 直接上传上限为 {{limit}}（低于 50 MB）；超出上限的附件将自动改用本地文件路径传递。",
       warningOversizedInlineFallback:
-        "当前附件超出 {{provider}} 原生内联上限（{{limit}}），超出部分将自动降级为本地路径传递。",
+        "当前附件超出 {{provider}} 直接上传上限（{{limit}}），超出部分将自动改用本地文件路径传递。",
       warningPdfPathFallback:
-        "{{provider}} 暂不支持 PDF 原生内联，PDF 附件将自动通过本地文件路径传递。",
+        "{{provider}} 暂不支持直接上传 PDF，PDF 附件将自动通过本地文件路径传递。",
       warningImagePathFallback:
-        "{{provider}} 当前不支持图片原生内联，图片附件将自动通过本地文件路径传递。",
+        "{{provider}} 当前不支持直接上传图片，图片附件将自动通过本地文件路径传递。",
     },
     composer: {
       mentionPopoverTitle: "工作区文件与目录",
@@ -147,13 +147,13 @@ export const composerLocale = defineLocaleBundle({
       pasteReadFailed:
         "Could not read the pasted file or image from the clipboard.",
       warningInlineLimitLower:
-        "{{provider}} supports native inline uploads up to {{limit}} (below 50 MB); larger items fall back to local file paths.",
+        "{{provider}} supports direct uploads up to {{limit}} (below 50 MB); larger files will be passed as local file paths.",
       warningOversizedInlineFallback:
-        "Attachments exceed {{provider}}'s native inline cap ({{limit}}); over-cap items will be passed as local file paths.",
+        "Attachments exceed {{provider}}'s direct upload limit ({{limit}}); larger files will be passed as local file paths.",
       warningPdfPathFallback:
-        "{{provider}} does not support native inline PDFs; PDF files will be passed via local file path.",
+        "{{provider}} does not support direct PDF uploads; PDF files will be passed via local file path.",
       warningImagePathFallback:
-        "{{provider}} does not support native inline images; image files will be passed via local file path.",
+        "{{provider}} does not support direct image uploads; image files will be passed via local file path.",
     },
     composer: {
       mentionPopoverTitle: "Workspace files & folders",

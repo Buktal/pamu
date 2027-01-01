@@ -16,8 +16,8 @@ const zhErrorCodes = {
   backup_path_not_regular_file: "指定的路径不是有效的快照文件。",
   backup_file_truncated: "快照文件为空或已损坏截断。",
   backup_file_too_large: "快照文件超过 2 GB 恢复上限。",
-  backup_invalid_magic: "快照文件格式无效，不是有效的 SQLite 数据库。",
-  backup_sqlite_open_failed: "无法以 SQLite 数据库打开该快照。",
+  backup_invalid_magic: "快照文件格式无效，不是有效的 Pamu 备份文件。",
+  backup_sqlite_open_failed: "无法打开该备份快照文件，文件可能已损坏。",
   backup_incompatible_version: "快照版本与当前数据库版本不一致。",
   backup_integrity_check_failed: "快照数据库完整性校验失败。",
   backup_missing_baseline_tables: "快照数据库缺少必需的数据表。",
@@ -293,13 +293,13 @@ const enErrorCodes = {
   backup_file_truncated: "The snapshot file is empty or truncated.",
   backup_file_too_large: "The snapshot file exceeds the 2 GB restore limit.",
   backup_invalid_magic:
-    "The snapshot file format is invalid and is not a valid SQLite database.",
+    "The snapshot file format is invalid and is not a valid backup file.",
   backup_sqlite_open_failed:
-    "Could not open the selected snapshot as a SQLite database.",
+    "Could not open the selected backup file; it may be corrupted.",
   backup_incompatible_version:
     "The snapshot version does not match the current database version.",
   backup_integrity_check_failed:
-    "The snapshot database failed SQLite integrity verification.",
+    "The backup file failed integrity verification.",
   backup_missing_baseline_tables:
     "The snapshot database is missing required tables.",
   git_unavailable: "No usable local git CLI was detected on this machine.",
@@ -525,9 +525,9 @@ const enErrorCodes = {
   session_operation_not_ready:
     "This external chat operation is not currently available.",
   marketplace_registry_unavailable:
-    "Could not reach the official ACP Registry; falling back to the cached catalog or built-in agents.",
+    "Could not reach the official agent catalog; falling back to the cached catalog or built-in agents.",
   marketplace_registry_invalid:
-    "The official ACP Registry payload failed validation; the last valid offline cache has been kept.",
+    "The official agent catalog data failed validation; the last valid offline cache has been kept.",
   marketplace_agent_not_found:
     "The requested agent was not found in Settings → Agent Marketplace.",
   acp_auth_method_unsupported:

@@ -66,7 +66,7 @@ export const diffCommentsLocale = defineLocaleBundle({
         "Queued {{queued}} review comments in the Home composer; {{omitted}} exceeded the limit and remain pending",
       sentReviewNotice: "Sent {{count}} review comments",
       truncatedReviewNotice:
-        "Sent {{sent}} review comments; {{omitted}} exceeded the per-turn limit and remain pending",
+        "Sent {{sent}} review comments; {{omitted}} exceeded the per-message limit and remain pending",
       errorEmptyComment: "Review comment cannot be empty",
       errorCommentTooLong: "Comment exceeds the maximum length ({{max}} chars)",
       errorCountLimit:
@@ -75,7 +75,7 @@ export const diffCommentsLocale = defineLocaleBundle({
         "Pending review comments reached the total payload limit",
       errorSubmitFailed: "Failed to submit review comments",
       errorThreadReadOnly:
-        "Active thread is read-only and cannot accept review comments",
+        "Active chat is read-only and cannot accept review comments",
       fileCommentCountAria: "{{count}} pending review comments",
     },
   },

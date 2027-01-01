@@ -445,7 +445,7 @@ export const threadsLocale = defineLocaleBundle({
       editAndResendAction: "Rewind & edit",
       editAndResendConfirmTitle: "Replace current draft?",
       editAndResendConfirmDescription:
-        "Your composer currently has an unsent draft or staged attachments. Loading this prompt will replace them without forking the thread or altering history.",
+        "Your composer currently has an unsent draft or staged attachments. Loading this prompt will replace them without forking the chat or altering history.",
       editAndResendConfirmAction: "Replace draft",
       editAndResendCancel: "Cancel",
       editAndResendAttachmentsNotice:

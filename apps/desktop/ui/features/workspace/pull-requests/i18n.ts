@@ -320,11 +320,11 @@ export const pullRequestsLocale = defineLocaleBundle({
       autoFixAllAction: "Auto-fix all",
       autoFixAllSending: "Sending…",
       sendToAgentDisabledNoThread:
-        "Open or select an active chat thread before sending PR feedback to the agent.",
+        "Open or select an active chat before sending PR feedback to the agent.",
       sendToAgentDisabledBusy:
-        "The active chat thread is busy or awaiting approval. Wait until it finishes before sending.",
+        "The active chat is busy or awaiting approval. Wait until it finishes before sending.",
       sendToAgentDisabledReadOnly:
-        "The active chat thread is read-only (archived, missing worktree, or unavailable agent) and cannot receive PR feedback.",
+        "The active chat is read-only (archived, missing worktree, or unavailable agent) and cannot receive PR feedback.",
       sendToAgentSuccess: "Sent PR feedback to the active chat.",
       sendToAgentFailed: "Failed to send PR feedback to the active chat.",
       sectionLinkedThreadsTitle: "Linked chats",

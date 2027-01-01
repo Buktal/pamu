@@ -173,7 +173,7 @@ export const usageLocale = defineLocaleBundle({
       recoveryRetry: "Retry",
       recoverySwitchProvider: "Switch agent",
       recoveryReprobe: "Re-check connection",
-      recoveryOpenProviderSettings: "Provider settings",
+      recoveryOpenProviderSettings: "Agent settings",
       recoveryDismiss: "Dismiss",
       recoveryReprobeOk: "Connection check succeeded. Ready to retry.",
       recoveryReprobeFailed: "Connection still unavailable: {{reason}}",
