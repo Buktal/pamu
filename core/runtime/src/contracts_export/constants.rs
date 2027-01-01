@@ -776,6 +776,7 @@ pub fn render_constants_ts() -> String {
     );
     push_core_number_consts(&mut out);
     push_session_ops_number_consts(&mut out);
+    super::text_gen::push_text_gen_and_steer_consts(&mut out);
     push_host_string_consts(&mut out);
     push_auto_archive_allowed_days(&mut out);
     push_desktop_settings_keys(&mut out);

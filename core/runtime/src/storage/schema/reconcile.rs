@@ -10,7 +10,7 @@ use rusqlite::{Transaction, params};
 use uuid::Uuid;
 
 use crate::{
-    model::{ReconciledTurn, TurnItem},
+    model::{ReconciledTurn, SteerStatus, TurnItem},
     session_ops::CompactionStatus,
     support::now_epoch_millis,
 };
@@ -257,7 +257,8 @@ fn settle_open_turn_items(tx: &Transaction<'_>, now_ms: i64) -> Result<(), rusql
          WHERE t.status IN {ACTIVE_TURN_STATUS_SQL_LIST}
            AND ((ti.kind = 'tool_call' AND ti.status = 'running')
                 OR (ti.kind = 'compaction' AND ti.status IN ('queued', 'running'))
-                OR (ti.kind = 'reasoning' AND ti.completed_at IS NULL))"
+                OR (ti.kind = 'reasoning' AND ti.completed_at IS NULL)
+                OR (ti.kind = 'user_steer' AND ti.status = 'pending'))"
     );
     let mut item_stmt = tx.prepare_cached(&select_items_sql)?;
     let open_items: Vec<(Uuid, String, String)> = item_stmt
@@ -295,6 +296,16 @@ fn settle_open_turn_items(tx: &Transaction<'_>, now_ms: i64) -> Result<(), rusql
             } => {
                 *status = CompactionStatus::Cancelled;
                 *completed_at = Some(now_ms);
+            }
+            TurnItem::UserSteer {
+                status,
+                reason,
+                settled_at,
+                ..
+            } if *status == SteerStatus::Pending => {
+                *status = SteerStatus::Rejected;
+                *reason = Some("Turn interrupted before guidance was applied".into());
+                *settled_at = Some(now_ms);
             }
             _ => {}
         }

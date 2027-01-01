@@ -876,6 +876,7 @@ mod service_tests {
                             }
                             ProviderCommand::Shutdown => break,
                             ProviderCommand::Respond { .. }
+                            | ProviderCommand::Steer { .. }
                             | ProviderCommand::Compact { .. }
                             | ProviderCommand::CancelSubagent { .. } => {}
                         }
