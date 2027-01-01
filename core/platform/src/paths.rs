@@ -626,3 +626,73 @@ pub fn ensure_file_link(link: &Path, target: &Path) -> Result<(), String> {
 fn files_share_identity(a: &Path, b: &Path) -> bool {
     same_file::is_same_file(a, b).unwrap_or(false)
 }
+
+/// Subdirectory inside Pamu's user data directory reserved as an empty read-only execution root
+/// for workspace-less local MCP advisory queries (`pamu_ask`).
+pub const MCP_SCRATCH_DIR_NAME: &str = "mcp-scratch";
+
+/// Returns the `<data_dir>/mcp-scratch` path for `data_dir`.
+pub fn mcp_scratch_dir_for_data_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(MCP_SCRATCH_DIR_NAME)
+}
+
+/// Ensures `<data_dir>/mcp-scratch` exists as a real (non-symlink), owner-private (`0700` on Unix),
+/// strictly empty directory and returns its canonical path.
+pub fn ensure_mcp_scratch_dir(data_dir: &Path) -> io::Result<PathBuf> {
+    let scratch_dir = mcp_scratch_dir_for_data_dir(data_dir);
+    match fs::symlink_metadata(&scratch_dir) {
+        Ok(meta) => {
+            if is_symlink_or_name_surrogate(&scratch_dir, &meta).unwrap_or(true) || !meta.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "mcp-scratch path must be a real directory",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&scratch_dir)?;
+            }
+            #[cfg(not(unix))]
+            {
+                fs::create_dir_all(&scratch_dir)?;
+            }
+        }
+        Err(err) => return Err(err),
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&scratch_dir, fs::Permissions::from_mode(0o700))?;
+    }
+
+    // Sweep any unexpected entries without following symlinks or junctions so the directory stays empty.
+    for entry in fs::read_dir(&scratch_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if is_symlink_or_name_surrogate(&path, &meta).unwrap_or(true) {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::FileTypeExt;
+                if meta.file_type().is_symlink_dir() || meta.file_type().is_dir() {
+                    fs::remove_dir(&path)?;
+                    continue;
+                }
+            }
+            fs::remove_file(&path)?;
+        } else if meta.is_dir() {
+            fs::remove_dir_all(&path)?;
+        } else {
+            fs::remove_file(&path)?;
+        }
+    }
+
+    dunce::canonicalize(&scratch_dir)
+}

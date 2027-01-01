@@ -368,9 +368,36 @@ pub fn cli_command(path: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
+/// Injects loopback bypass entries (`localhost,127.0.0.1,::1`) into `NO_PROXY`/`no_proxy` on a Tokio command.
+pub fn apply_loopback_no_proxy_tokio_env(command: &mut Command) {
+    let upper = env::var("NO_PROXY").ok();
+    let lower = env::var("no_proxy").ok();
+    for (key, val) in
+        crate::http::loopback_no_proxy_env_overrides(upper.as_deref(), lower.as_deref())
+    {
+        command.env(key, val);
+    }
+}
+
+/// Injects loopback bypass entries (`localhost,127.0.0.1,::1`) into `NO_PROXY`/`no_proxy` on a std command.
+pub fn apply_loopback_no_proxy_std_env(command: &mut std::process::Command) {
+    let upper = env::var("NO_PROXY").ok();
+    let lower = env::var("no_proxy").ok();
+    for (key, val) in
+        crate::http::loopback_no_proxy_env_overrides(upper.as_deref(), lower.as_deref())
+    {
+        command.env(key, val);
+    }
+}
+
 /// Applies configured global outbound proxy environment overrides (`Direct` / `Custom`) onto a Tokio command.
 fn apply_outbound_proxy_tokio_env(command: &mut Command) {
-    for (key, value) in crate::http::current_outbound_proxy_child_env_overrides() {
+    let overrides = crate::http::current_outbound_proxy_child_env_overrides();
+    let mut set_no_proxy = false;
+    for (key, value) in overrides {
+        if key.eq_ignore_ascii_case("NO_PROXY") {
+            set_no_proxy = true;
+        }
         match value {
             Some(val) => {
                 command.env(key, val);
@@ -380,11 +407,19 @@ fn apply_outbound_proxy_tokio_env(command: &mut Command) {
             }
         }
     }
+    if !set_no_proxy && crate::http::has_inherited_proxy_env() {
+        apply_loopback_no_proxy_tokio_env(command);
+    }
 }
 
 /// Applies configured global outbound proxy environment overrides (`Direct` / `Custom`) onto a std command.
 fn apply_outbound_proxy_std_env(command: &mut std::process::Command) {
-    for (key, value) in crate::http::current_outbound_proxy_child_env_overrides() {
+    let overrides = crate::http::current_outbound_proxy_child_env_overrides();
+    let mut set_no_proxy = false;
+    for (key, value) in overrides {
+        if key.eq_ignore_ascii_case("NO_PROXY") {
+            set_no_proxy = true;
+        }
         match value {
             Some(val) => {
                 command.env(key, val);
@@ -393,6 +428,9 @@ fn apply_outbound_proxy_std_env(command: &mut std::process::Command) {
                 command.env_remove(key);
             }
         }
+    }
+    if !set_no_proxy && crate::http::has_inherited_proxy_env() {
+        apply_loopback_no_proxy_std_env(command);
     }
 }
 

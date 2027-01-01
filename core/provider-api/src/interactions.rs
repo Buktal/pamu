@@ -147,6 +147,11 @@ impl Question {
     }
 }
 
+/// Serde skip helper omitting `redacted_field_count` when zero.
+const fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 // Discriminated interaction payload representing either an approval prompt or a question form.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(
@@ -161,13 +166,17 @@ pub enum Interaction {
         options: Vec<InteractionOption>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        redacted_field_count: u32,
     },
     Question {
         questions: Vec<Question>,
     },
 }
 
-// Provider-emitted interaction request bound to a specific turn and correlation identifier.
+// Provider-emitted interaction request bound to a specific turn, connection generation, and action ID.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct InteractionRequest {
@@ -177,6 +186,10 @@ pub struct InteractionRequest {
     pub interaction: Interaction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_origin: Option<SubagentOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<Uuid>,
 }
 
 // User response to one question inside an `Interaction::Question` prompt.

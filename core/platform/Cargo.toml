@@ -24,6 +24,7 @@ runtime-primitives = [
     "dep:arc-swap",
     "dep:dirs",
     "dep:dunce",
+    "dep:hex",
     "dep:junction",
     "dep:libc",
     "dep:percent-encoding",
@@ -32,6 +33,7 @@ runtime-primitives = [
     "dep:same-file",
     "dep:semver",
     "dep:serde",
+    "dep:sha2",
     "dep:tempfile",
     "dep:thiserror",
     "dep:tokio",
@@ -45,14 +47,16 @@ runtime-primitives = [
 arc-swap = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 dunce = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 process-wrap = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"], optional = true }
+tokio = { workspace = true, features = ["io-util", "net", "process", "rt", "sync", "time"], optional = true }
 tokio-util = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
@@ -60,7 +64,17 @@ zeroize = { workspace = true, optional = true }
 [target.'cfg(windows)'.dependencies]
 junction = { workspace = true, optional = true }
 same-file = { workspace = true, optional = true }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true, optional = true }

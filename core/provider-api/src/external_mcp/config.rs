@@ -17,6 +17,36 @@ use crate::{
 /// Maximum UTF-8 byte length permitted for one non-sensitive HTTP header value.
 pub const MAX_HTTP_HEADER_VALUE_BYTES: usize = MAX_ENV_VAR_VALUE_BYTES;
 
+/// Stable internal MCP server ID injected into eligible Pamu thread sessions.
+pub const INTERNAL_PAMU_MCP_SERVER_ID: &str = "internal:pamu";
+
+/// Canonical server name exposed to Pamu's internal threads for self-delegation and workbench tools.
+pub const INTERNAL_PAMU_MCP_SERVER_NAME: &str = "pamu";
+
+/// CLI subcommand invoking Pamu's windowless single-binary MCP stdio bridge.
+pub const PAMU_MCP_SUBCOMMAND: &str = "mcp";
+
+/// Prefix marking ephemeral per-thread Bearer tokens restricted exclusively to internal Listener A.
+pub const INTERNAL_MCP_TOKEN_PREFIX: &str = "pamu_int_";
+
+/// Prefix identifying scoped Listener A outbound gateway Bearer tokens (rejected on Listener B and `/mcp`).
+pub const OUTBOUND_GATEWAY_TOKEN_PREFIX: &str = "pamu_gw_";
+
+/// Path prefix for Listener A's outbound OAuth 2.1 credential-injection gateway.
+pub const OUTBOUND_OAUTH_GATEWAY_PREFIX: &str = "/mcp/up/";
+
+/// CLI flag instructing `pamu mcp` to proxy NDJSON stdio onto a Pamu loopback HTTP endpoint.
+pub const PAMU_MCP_HTTP_PROXY_FLAG: &str = "--http-proxy";
+
+/// Environment variable carrying the per-thread Bearer token into `pamu mcp --http-proxy <url>`.
+pub const PAMU_MCP_PROXY_TOKEN_ENV: &str = "PAMU_MCP_PROXY_TOKEN";
+
+/// CLI subcommand invoking Pamu's on-demand windowless strict-schema MCP compatibility shim.
+pub const PAMU_MCP_COMPAT_SHIM_SUBCOMMAND: &str = "mcp-compat-shim";
+
+/// Environment variable passing JSON-encoded HTTP headers into `pamu mcp-compat-shim --http/--sse`.
+pub const PAMU_MCP_SHIM_HEADERS_ENV: &str = "PAMU_MCP_SHIM_HEADERS_JSON";
+
 /// Upper bound on user-level external MCP server definitions persisted in `settings.json`.
 pub const MAX_USER_EXTERNAL_MCP_SERVERS: usize = 64;
 
@@ -38,8 +68,8 @@ pub const MAX_SKILL_DESCRIPTION_CHARS: usize = 250;
 /// Maximum ring-tail byte capacity retained for external MCP diagnostic stderr (4 KiB).
 pub const EXTERNAL_MCP_STDERR_MAX_BYTES: usize = 4 * 1024;
 
-/// Timeout in milliseconds for external MCP explicit probe / initialize / `tools/list`.
-pub const EXTERNAL_MCP_PROBE_TIMEOUT_MS: u64 = 30_000;
+/// Shared startup deadline in milliseconds for external MCP probe (`initialize`, paginated `tools/list`, and initial `list_changed`).
+pub const EXTERNAL_MCP_PROBE_TIMEOUT_MS: u64 = 20_000;
 
 /// Timeout in milliseconds for external MCP liveness `ping` probe on an active connection.
 pub const EXTERNAL_MCP_PING_TIMEOUT_MS: u64 = 5_000;
@@ -82,6 +112,22 @@ pub enum ExternalMcpTransportKind {
     Sse,
 }
 
+/// Maximum number of OAuth scopes configured on a remote external MCP server.
+pub const MAX_EXTERNAL_MCP_OAUTH_SCOPES: usize = 32;
+
+/// Maximum length in characters of an OAuth client ID or individual scope value.
+pub const MAX_EXTERNAL_MCP_OAUTH_FIELD_LEN: usize = 256;
+
+/// OAuth 2.1 sign-in state for user-managed remote external MCP servers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum McpOAuthStatus {
+    SignedOut,
+    SigningIn,
+    SignedIn,
+    Expired,
+}
+
 /// Persisted, secret-free authentication configuration for remote external MCP transports.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -94,6 +140,17 @@ pub enum ExternalMcpAuthConfig {
         token_secret_ref: Option<String>,
     },
     CustomHeaders,
+    #[serde(rename = "oauth", rename_all = "camelCase")]
+    OAuth {
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        client_secret_ref: Option<String>,
+        #[serde(default)]
+        scopes: Vec<String>,
+        #[serde(default)]
+        credentials_secret_ref: Option<String>,
+    },
 }
 
 /// Persisted HTTP header entry on a remote external MCP server.
@@ -196,6 +253,15 @@ pub struct ExternalMcpServerConfig {
 }
 
 impl ExternalMcpServerConfig {
+    /// Returns whether this user-managed external MCP server uses OAuth 2.1 authentication.
+    pub const fn uses_oauth(&self) -> bool {
+        matches!(
+            &self.transport,
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+                if matches!(remote.auth, ExternalMcpAuthConfig::OAuth { .. })
+        )
+    }
+
     /// Collects every opaque `sec_*` reference owned by this server across auth, headers, and env.
     pub fn owned_secret_refs(&self) -> Vec<String> {
         let mut refs = Vec::new();
@@ -209,11 +275,27 @@ impl ExternalMcpServerConfig {
             }
             ExternalMcpTransportConfig::StreamableHttp(remote)
             | ExternalMcpTransportConfig::Sse(remote) => {
-                if let ExternalMcpAuthConfig::Bearer {
-                    token_secret_ref: Some(secret_ref),
-                } = &remote.auth
-                {
-                    refs.push(secret_ref.clone());
+                match &remote.auth {
+                    ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some(secret_ref),
+                    } => refs.push(secret_ref.clone()),
+                    ExternalMcpAuthConfig::OAuth {
+                        client_secret_ref,
+                        credentials_secret_ref,
+                        ..
+                    } => {
+                        if let Some(secret_ref) = client_secret_ref {
+                            refs.push(secret_ref.clone());
+                        }
+                        if let Some(secret_ref) = credentials_secret_ref {
+                            refs.push(secret_ref.clone());
+                        }
+                    }
+                    ExternalMcpAuthConfig::None
+                    | ExternalMcpAuthConfig::CustomHeaders
+                    | ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: None,
+                    } => {}
                 }
                 for entry in &remote.headers {
                     if let Some(secret_ref) = &entry.secret_ref {
@@ -321,10 +403,18 @@ pub fn validate_external_mcp_config(
         ExternalMcpTransportConfig::Stdio { command, args, env } => {
             validate_stdio_transport(command, args, env)
         }
-        ExternalMcpTransportConfig::StreamableHttp(remote)
-        | ExternalMcpTransportConfig::Sse(remote) => {
-            validate_remote_transport(&remote.url, &remote.headers, &remote.auth)
-        }
+        ExternalMcpTransportConfig::StreamableHttp(remote) => validate_remote_transport(
+            ExternalMcpTransportKind::StreamableHttp,
+            &remote.url,
+            &remote.headers,
+            &remote.auth,
+        ),
+        ExternalMcpTransportConfig::Sse(remote) => validate_remote_transport(
+            ExternalMcpTransportKind::Sse,
+            &remote.url,
+            &remote.headers,
+            &remote.auth,
+        ),
     }
 }
 
@@ -433,6 +523,7 @@ fn validate_stdio_transport(
 
 /// Validates remote HTTP/SSE endpoint URL, headers, and auth secret references.
 fn validate_remote_transport(
+    kind: ExternalMcpTransportKind,
     url: &str,
     headers: &[ExternalMcpHeaderEntry],
     auth: &ExternalMcpAuthConfig,
@@ -496,17 +587,98 @@ fn validate_remote_transport(
             }
         }
     }
-    if let ExternalMcpAuthConfig::Bearer { token_secret_ref } = auth {
-        if seen_headers.contains("authorization") {
-            return Err(ExternalMcpConfigError::new(
-                "Bearer auth cannot be combined with a custom Authorization HTTP header",
-            ));
+    match auth {
+        ExternalMcpAuthConfig::Bearer { token_secret_ref } => {
+            if seen_headers.contains("authorization") {
+                return Err(ExternalMcpConfigError::new(
+                    "Bearer auth cannot be combined with a custom Authorization HTTP header",
+                ));
+            }
+            if let Some(secret_ref) = token_secret_ref
+                && !is_valid_secret_ref(secret_ref)
+            {
+                return Err(ExternalMcpConfigError::new(
+                    "Invalid secretRef on bearer auth token",
+                ));
+            }
         }
-        if let Some(secret_ref) = token_secret_ref
-            && !is_valid_secret_ref(secret_ref)
+        ExternalMcpAuthConfig::OAuth {
+            client_id,
+            client_secret_ref,
+            scopes,
+            credentials_secret_ref,
+        } => {
+            if kind == ExternalMcpTransportKind::Sse {
+                return Err(ExternalMcpConfigError::new(
+                    "OAuth 2.1 authentication is supported only for Streamable HTTP remote MCP servers",
+                ));
+            }
+            validate_oauth_auth_config(
+                &seen_headers,
+                client_id.as_deref(),
+                client_secret_ref.as_deref(),
+                scopes,
+                credentials_secret_ref.as_deref(),
+            )?;
+        }
+        ExternalMcpAuthConfig::None | ExternalMcpAuthConfig::CustomHeaders => {}
+    }
+    Ok(())
+}
+
+/// Validates OAuth 2.1 auth fields, secret references, and absence of conflicting `Authorization` headers.
+fn validate_oauth_auth_config(
+    seen_headers: &HashSet<String>,
+    client_id: Option<&str>,
+    client_secret_ref: Option<&str>,
+    scopes: &[String],
+    credentials_secret_ref: Option<&str>,
+) -> Result<(), ExternalMcpConfigError> {
+    if seen_headers.contains("authorization") {
+        return Err(ExternalMcpConfigError::new(
+            "OAuth auth cannot be combined with a custom Authorization HTTP header",
+        ));
+    }
+    if let Some(id) = client_id {
+        let trimmed = id.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > MAX_EXTERNAL_MCP_OAUTH_FIELD_LEN
+            || trimmed.chars().any(char::is_control)
         {
             return Err(ExternalMcpConfigError::new(
-                "Invalid secretRef on bearer auth token",
+                "OAuth clientId must be 1..=256 printable characters",
+            ));
+        }
+    }
+    if let Some(secret_ref) = client_secret_ref
+        && !is_valid_secret_ref(secret_ref)
+    {
+        return Err(ExternalMcpConfigError::new(
+            "Invalid secretRef on OAuth client secret",
+        ));
+    }
+    if let Some(secret_ref) = credentials_secret_ref
+        && !is_valid_secret_ref(secret_ref)
+    {
+        return Err(ExternalMcpConfigError::new(
+            "Invalid secretRef on OAuth credentials",
+        ));
+    }
+    if scopes.len() > MAX_EXTERNAL_MCP_OAUTH_SCOPES {
+        return Err(ExternalMcpConfigError::new(format!(
+            "OAuth scopes cannot exceed {MAX_EXTERNAL_MCP_OAUTH_SCOPES} entries"
+        )));
+    }
+    for scope in scopes {
+        let trimmed = scope.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > MAX_EXTERNAL_MCP_OAUTH_FIELD_LEN
+            || trimmed
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(ExternalMcpConfigError::new(
+                "OAuth scope entries must be non-empty tokens without whitespace or control characters",
             ));
         }
     }
@@ -530,7 +702,7 @@ fn strip_header_secret_refs(headers: &[ExternalMcpHeaderEntry]) -> Vec<ExternalM
         .collect()
 }
 
-/// Clears `token_secret_ref` from an auth config while preserving structural shape.
+/// Clears all `secret_ref` handles from an auth config while preserving non-secret fields.
 fn strip_auth_secret_ref(auth: &ExternalMcpAuthConfig) -> ExternalMcpAuthConfig {
     match auth {
         ExternalMcpAuthConfig::None => ExternalMcpAuthConfig::None,
@@ -538,5 +710,13 @@ fn strip_auth_secret_ref(auth: &ExternalMcpAuthConfig) -> ExternalMcpAuthConfig 
             token_secret_ref: None,
         },
         ExternalMcpAuthConfig::CustomHeaders => ExternalMcpAuthConfig::CustomHeaders,
+        ExternalMcpAuthConfig::OAuth {
+            client_id, scopes, ..
+        } => ExternalMcpAuthConfig::OAuth {
+            client_id: client_id.clone(),
+            client_secret_ref: None,
+            scopes: scopes.clone(),
+            credentials_secret_ref: None,
+        },
     }
 }

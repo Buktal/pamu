@@ -171,6 +171,12 @@ pub trait ProviderAdapter: Send + Sync {
         false
     }
 
+    /// Returns whether this provider rejects relaxed MCP tool JSON Schemas (such as arrays missing
+    /// `items` or non-RE2 regex patterns) and therefore needs on-demand schema normalization.
+    fn requires_strict_mcp_tool_schema(&self) -> bool {
+        false
+    }
+
     /// Returns an adapter-owned isolated profile/config directory for native extension discovery, if any.
     fn native_config_dir(&self, _launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
         None
@@ -202,13 +208,17 @@ pub enum WorkspaceBinding {
     Remote,
 }
 
-/// Per-session external MCP payload and explicitly disabled workspace `.mcp.json` server names
-/// resolved by the runtime before opening a provider session.
+/// Per-session external MCP payload, explicitly disabled workspace `.mcp.json` server names,
+/// native `.mcp.json` server names (so Claude avoids duplicating native `.mcp.json` servers while
+/// delivering `.cursor/mcp.json` and `.vscode/mcp.json` servers), and internal subagent
+/// anti-recursion flag resolved by the runtime before opening a session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionMcpPolicy {
     pub disabled_workspace_mcp_names: Vec<String>,
+    pub native_mcp_json_names: Vec<String>,
     pub external_mcp_servers: Vec<crate::ResolvedExternalMcpServer>,
     pub external_mcp_fingerprint: String,
+    pub is_subagent: bool,
 }
 
 /// Context needed to open a session: workspace, hydrated launch parameters, optional native session ID,

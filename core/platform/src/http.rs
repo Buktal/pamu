@@ -111,8 +111,8 @@ pub fn normalize_custom_proxy_url(raw: &str) -> String {
     }
 }
 
-/// Merges `localhost,127.0.0.1,::1` with any user-specified `no_proxy` entries (deduplicated).
-fn merged_custom_no_proxy(raw: Option<&str>) -> String {
+/// Merges `localhost,127.0.0.1,::1` with any caller-supplied `no_proxy` entries (deduplicated).
+pub fn merge_loopback_no_proxy(raw: Option<&str>) -> String {
     let mut entries: Vec<String> = DEFAULT_LOOPBACK_NO_PROXY
         .iter()
         .map(|s| (*s).to_string())
@@ -128,6 +128,29 @@ fn merged_custom_no_proxy(raw: Option<&str>) -> String {
         }
     }
     entries.join(",")
+}
+
+/// Computes `NO_PROXY`/`no_proxy` environment pairs ensuring loopback addresses always bypass
+/// proxies while preserving any existing upper- or lower-case bypass entries.
+pub fn loopback_no_proxy_env_overrides(
+    existing_upper: Option<&str>,
+    existing_lower: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let combined = match (existing_upper, existing_lower) {
+        (Some(a), Some(b)) => Some(format!("{a},{b}")),
+        (Some(a), None) => Some(a.to_string()),
+        (None, Some(b)) => Some(b.to_string()),
+        (None, None) => None,
+    };
+    let merged = merge_loopback_no_proxy(combined.as_deref());
+    vec![("NO_PROXY", merged.clone()), ("no_proxy", merged)]
+}
+
+/// Reports whether any standard HTTP/HTTPS/ALL proxy environment variable is non-empty.
+pub fn has_inherited_proxy_env() -> bool {
+    PROXY_ENV_KEYS
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
 }
 
 /// RFC 3986 unreserved-only percent-encoding set for proxy credential components.
@@ -198,7 +221,7 @@ impl OutboundProxyConfig {
                 {
                     proxy = proxy.basic_auth(&creds.username, &creds.password);
                 }
-                proxy = proxy.no_proxy(NoProxy::from_string(&merged_custom_no_proxy(
+                proxy = proxy.no_proxy(NoProxy::from_string(&merge_loopback_no_proxy(
                     self.no_proxy.as_deref(),
                 )));
                 Ok(Some(proxy))
@@ -241,7 +264,7 @@ impl OutboundProxyConfig {
                     .iter()
                     .map(|&key| (key, Some(effective_url.clone())))
                     .collect();
-                let no_proxy = merged_custom_no_proxy(self.no_proxy.as_deref());
+                let no_proxy = merge_loopback_no_proxy(self.no_proxy.as_deref());
                 overrides.push(("NO_PROXY", Some(no_proxy.clone())));
                 overrides.push(("no_proxy", Some(no_proxy)));
                 overrides

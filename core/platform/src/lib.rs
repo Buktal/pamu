@@ -16,6 +16,8 @@ pub mod host;
 #[cfg(feature = "runtime-primitives")]
 pub mod http;
 #[cfg(feature = "runtime-primitives")]
+pub mod local_ipc;
+#[cfg(feature = "runtime-primitives")]
 pub mod paths;
 #[cfg(feature = "runtime-primitives")]
 pub mod process;
