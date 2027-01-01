@@ -135,6 +135,7 @@ export function ImageLightboxDialog({
         editor.editing &&
         (editor.tool !== "select" || editor.draggingAnnotation)
       }
+      panControlsDisabled={editor.draggingAnnotation || editor.pendingDiscard}
       onKeyDown={editor.handleDialogKeyDown}
       cursorClassName={resolveAnnotationCursor(
         editor.editing,

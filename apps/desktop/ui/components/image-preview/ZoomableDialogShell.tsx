@@ -1,10 +1,16 @@
 /**
  * Shared fullscreen dialog shell providing standardized zoom controls (`ZoomControls`),
- * optional extra action buttons, close trigger, and a wheel/drag-pannable viewport.
+ * optional extra action buttons, close trigger, and a wheel/drag/keyboard/button-pannable viewport.
  */
 import { cn } from "cn";
 import { X } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
@@ -13,8 +19,11 @@ import { ZoomControls } from "@/components/ZoomControls";
 import {
   MAX_LIGHTBOX_ZOOM,
   MIN_LIGHTBOX_ZOOM,
+  measureViewportBounds,
+  resolveViewportPanAction,
   useImageZoomPan,
 } from "./useImageZoomPan";
+import { ViewportPanPad } from "./ViewportPanPad";
 
 interface ZoomableDialogShellProps {
   open: boolean;
@@ -29,6 +38,7 @@ interface ZoomableDialogShellProps {
   toolbarActions?: ReactNode;
   viewportOverlay?: ReactNode;
   panDisabled?: boolean;
+  panControlsDisabled?: boolean;
   cursorClassName?: string;
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
@@ -48,18 +58,58 @@ export function ZoomableDialogShell({
   toolbarActions,
   viewportOverlay,
   panDisabled = false,
+  panControlsDisabled = false,
   cursorClassName,
   onKeyDown,
   children,
 }: ZoomableDialogShellProps) {
   const { t } = useTranslation();
-  const zoom = useImageZoomPan({ resetKey });
+  const viewportRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+
+  const getBounds = useCallback(
+    (scale: number) =>
+      measureViewportBounds(viewportRef.current, contentRef.current, scale),
+    [],
+  );
+
+  const zoom = useImageZoomPan({ resetKey, getBounds });
+
+  useEffect(() => {
+    const viewportEl = viewportRef.current;
+    if (
+      !open ||
+      zoom.scale <= 1 ||
+      !viewportEl ||
+      typeof ResizeObserver === "undefined"
+    ) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      zoom.clampCurrentOffset();
+    });
+    observer.observe(viewportEl);
+    return () => observer.disconnect();
+  }, [open, zoom.clampCurrentOffset, zoom.scale]);
+
   const requestOrClose = () => {
     if (onRequestClose) {
       onRequestClose();
       return;
     }
     onOpenChange(false);
+  };
+
+  const handleViewportKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (panControlsDisabled || zoom.scale <= 1) return;
+    const action = resolveViewportPanAction(event);
+    if (!action) return;
+    event.preventDefault();
+    if (action.type === "reset") {
+      zoom.resetPan();
+    } else {
+      zoom.panBy(action.dx, action.dy);
+    }
   };
 
   return (
@@ -128,8 +178,14 @@ export function ZoomableDialogShell({
         </header>
 
         <section
+          ref={viewportRef}
+          // biome-ignore lint/a11y/noRedundantRoles: Explicit region role preserves landmark semantics across WebKit/Chromium accessibility trees for the focusable pan viewport.
+          role="region"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Focusable viewport region enables keyboard arrow panning and Home/0 recentering when zoomed (WCAG 2.2 SC 2.1.1 / 2.4.7).
+          tabIndex={0}
           data-testid={viewportTestId}
           aria-label={title}
+          onKeyDown={handleViewportKeyDown}
           onWheel={zoom.handleWheel}
           onPointerDown={panDisabled ? undefined : zoom.handlePointerDown}
           onPointerMove={panDisabled ? undefined : zoom.handlePointerMove}
@@ -137,7 +193,7 @@ export function ZoomableDialogShell({
           onPointerCancel={panDisabled ? undefined : zoom.handlePointerUp}
           onDoubleClick={panDisabled ? undefined : zoom.toggleDoubleClickZoom}
           className={cn(
-            "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6 select-none",
+            "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-6 select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
             viewportBgClassName,
             cursorClassName ??
               (zoom.scale > 1
@@ -148,6 +204,7 @@ export function ZoomableDialogShell({
           )}
         >
           <div
+            ref={contentRef}
             style={{
               transform: `translate3d(${zoom.offset.x}px, ${zoom.offset.y}px, 0) scale(${zoom.scale})`,
             }}
@@ -156,6 +213,13 @@ export function ZoomableDialogShell({
             {children}
           </div>
           {viewportOverlay}
+          {zoom.scale > 1 && (
+            <ViewportPanPad
+              disabled={panControlsDisabled}
+              onPan={zoom.panBy}
+              onResetPan={zoom.resetPan}
+            />
+          )}
         </section>
       </AppDialogContent>
     </Dialog>
