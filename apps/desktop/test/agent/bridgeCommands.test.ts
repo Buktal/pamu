@@ -185,6 +185,8 @@ describe("In-memory desktop bridge command wrappers", () => {
       threadId: "t-1",
       requestId: "req-1",
       reply: approvalReply,
+      generationId: "gen-1",
+      actionId: "act-1",
     });
     await respondInteraction({
       threadId: "t-1",
@@ -228,11 +230,23 @@ describe("In-memory desktop bridge command wrappers", () => {
     expect(fake.invokes).toEqual([
       {
         command: "agent_respond",
-        args: { threadId: "t-1", requestId: "req-1", reply: approvalReply },
+        args: {
+          threadId: "t-1",
+          requestId: "req-1",
+          reply: approvalReply,
+          generationId: "gen-1",
+          actionId: "act-1",
+        },
       },
       {
         command: "agent_respond",
-        args: { threadId: "t-1", requestId: "req-2", reply: questionReply },
+        args: {
+          threadId: "t-1",
+          requestId: "req-2",
+          reply: questionReply,
+          generationId: null,
+          actionId: null,
+        },
       },
       {
         command: "agent_cancel_subagent",

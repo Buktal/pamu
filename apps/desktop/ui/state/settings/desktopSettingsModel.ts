@@ -99,6 +99,18 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   workspaceCommandRules: {},
   composerSendKey: "enter",
   shortcutOverrides: {},
+  localMcp: {
+    enabled: false,
+    httpEnabled: false,
+    httpBindMode: "loopback",
+    httpPort: null,
+    httpAuthTokenSecretRef: null,
+    defaultProviderInstanceId: null,
+    allowModelOverride: false,
+    maxPermissionMode: "auto_edit",
+    defaultUseWorktree: true,
+    internalAgentBridgeEnabled: false,
+  },
 };
 
 // Trims whitespace and one outer pair of matching quotes from a user-entered path.

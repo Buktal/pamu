@@ -12,6 +12,7 @@ import { SettingsPageContainer } from "@/components/SettingsLayout";
 import { AppearanceSettingsSection } from "@/features/settings/appearance";
 import { ArchiveManagementSection } from "@/features/settings/archive";
 import { GeneralSettingsSection } from "@/features/settings/general";
+import { LocalMcpSettingsSection } from "@/features/settings/local-mcp";
 import { PermissionsSettingsSection } from "@/features/settings/permissions";
 import { DataStorageSection } from "@/features/settings/storage";
 import {
@@ -79,6 +80,8 @@ export function SettingsView({
         {section === "shortcuts" && <ShortcutsSettingsSection />}
 
         {section === "extensions-mcp" && extensionsMcpSlot}
+
+        {section === "local-mcp" && <LocalMcpSettingsSection />}
 
         {section === "extensions-skills" && extensionsSkillsSlot}
 

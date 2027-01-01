@@ -18,6 +18,7 @@ import {
   Palette,
   Plug,
   Search,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   WandSparkles,
@@ -107,6 +108,12 @@ const SETTINGS_NAV_ITEM_MAP: Readonly<
     group: "agents",
     labelKey: "extensions.navExternalMcp",
     icon: Plug,
+  },
+  "local-mcp": {
+    id: "local-mcp",
+    group: "agents",
+    labelKey: "localMcp.navLabel",
+    icon: Server,
   },
   "extensions-skills": {
     id: "extensions-skills",

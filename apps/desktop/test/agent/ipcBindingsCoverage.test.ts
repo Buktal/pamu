@@ -127,6 +127,7 @@ import {
   exportDiagnosticBundle,
   getDesktopSettings,
   getHostInfo,
+  getLocalMcpState,
   getLocalStorageInfo,
   getPendingExitSummary,
   getTerminalShellInfo,
@@ -142,13 +143,19 @@ import {
   pickWorkspaceDirectory,
   popupBrowserMoreMenu,
   prepareBrowserWorkspaceFile,
+  previewLocalMcpClientConfig,
+  readLocalMcpHttpToken,
+  rebindLocalMcpHttpPort,
+  regenerateLocalMcpHttpToken,
   reloadBrowserPreview,
   resetLocalData,
   restoreDatabaseSnapshot,
   startBrowserElementPicker,
   syncBrowserPreviewBounds,
   updateDesktopSettings,
+  updateLocalMcpSettings,
   updateProviderInstance,
+  writeLocalMcpClientConfig,
 } from "@/agent/shell";
 
 let restoreBridge: (() => void) | null = null;
@@ -176,6 +183,13 @@ describe("generated IPC bindings dispatch coverage", () => {
     await updateDesktopSettings({ theme: "dark" });
     await getTerminalShellInfo();
     await getWorktreesDirectoryInfo();
+    await getLocalMcpState();
+    await updateLocalMcpSettings({ enabled: true, httpEnabled: false });
+    await rebindLocalMcpHttpPort();
+    await readLocalMcpHttpToken();
+    await regenerateLocalMcpHttpToken();
+    await previewLocalMcpClientConfig("antigravity");
+    await writeLocalMcpClientConfig("codex");
     await getHostInfo();
     await openInExternalEditor({
       workspaceId: "ws-1",
@@ -258,6 +272,13 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_update_settings",
         "shell_get_terminal_shell_info",
         "shell_get_worktrees_directory_info",
+        "shell_get_local_mcp_state",
+        "shell_update_local_mcp_settings",
+        "shell_rebind_local_mcp_http_port",
+        "shell_read_local_mcp_http_token",
+        "shell_regenerate_local_mcp_http_token",
+        "shell_preview_local_mcp_client_config",
+        "shell_write_local_mcp_client_config",
         "shell_host_info",
         "shell_open_in_external_editor",
         "shell_pick_terminal_shell",

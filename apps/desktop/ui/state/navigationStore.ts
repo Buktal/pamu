@@ -18,6 +18,7 @@ export type SettingsSection =
   | "shortcuts"
   | "permissions"
   | "extensions-mcp"
+  | "local-mcp"
   | "extensions-skills"
   | "extensions-rules"
   | "usage"

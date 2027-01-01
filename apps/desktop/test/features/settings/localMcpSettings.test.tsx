@@ -1,0 +1,338 @@
+/**
+ * Black-box frontend tests for Settings -> Agents -> Local MCP Service:
+ * sidebar navigation & bilingual fuzzy search, port bounds validation,
+ * DESIGN.md static invariants (bare H1, 2 flat SettingsCards, zero collapsibles,
+ * zero healthy-state diagnostics, single filled primary button, AppSelect pickers),
+ * inline error rendering strictly on failure, and Layer-B zh-CN/en-US copy.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  LocalMcpClientConfigPreview,
+  LocalMcpStateSnapshot,
+} from "@pamu/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX,
+  LOCAL_MCP_STATE_QUERY_KEY,
+  LocalMcpPolicyCard,
+  LocalMcpServiceCard,
+  LocalMcpSettingsSection,
+  parseLocalMcpHttpPortInput,
+} from "@/features/settings/local-mcp";
+import type { LocalMcpSettingsController } from "@/features/settings/local-mcp/useLocalMcpSettings";
+import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
+import { SettingsView } from "@/features/settings/SettingsView";
+import i18n from "@/i18n";
+import { DEFAULT_DESKTOP_SETTINGS } from "@/state/settings/desktopSettingsModel";
+
+function makeState(
+  overrides: Partial<LocalMcpStateSnapshot> = {},
+): LocalMcpStateSnapshot {
+  return {
+    settings: {
+      ...DEFAULT_DESKTOP_SETTINGS.localMcp,
+      enabled: true,
+      httpEnabled: true,
+      httpBindMode: "loopback",
+      httpPort: 41234,
+      httpAuthTokenSecretRef: "sec_00000000000000000000000000000001",
+      maxPermissionMode: "auto_edit",
+      defaultUseWorktree: true,
+    },
+    httpRunning: true,
+    httpUrl: "http://127.0.0.1:41234/mcp",
+    httpBoundPort: 41234,
+    hasHttpAuthToken: true,
+    httpAuthTokenMasked: "pamu_mcp_••••••abcd",
+    httpError: null,
+    httpPortInUse: null,
+    stdioCommand: "/usr/local/bin/pamu",
+    stdioArgs: ["mcp"],
+    ...overrides,
+  };
+}
+
+function makePreview(
+  overrides: Partial<LocalMcpClientConfigPreview> = {},
+): LocalMcpClientConfigPreview {
+  return {
+    client: "antigravity",
+    configPath: "/home/user/.gemini/antigravity/mcp_config.json",
+    format: "json",
+    snippet:
+      '{\n  "mcpServers": {\n    "pamu": {\n      "command": "/usr/local/bin/pamu",\n      "args": ["mcp"]\n    }\n  }\n}',
+    alreadyConfigured: false,
+    ...overrides,
+  };
+}
+
+function makeController(
+  overrides: Partial<LocalMcpSettingsController> = {},
+): LocalMcpSettingsController {
+  const state = overrides.state ?? makeState();
+  return {
+    state,
+    loadError: null,
+    retryLoad: () => {},
+    selectedClient: "antigravity",
+    onSelectClient: () => {},
+    clientPreview: makePreview(),
+    writeError: null,
+    dismissWriteError: () => {},
+    busy: false,
+    writingConfig: false,
+    portDraft: state.httpBoundPort ? String(state.httpBoundPort) : "",
+    portError: null,
+    portDirty: false,
+    onPortDraftChange: () => {},
+    onCommitPort: async () => {},
+    onPatchSettings: async () => {},
+    onRebindFreePort: async () => {},
+    onCopyHttpToken: async () => true,
+    onRegenerateHttpToken: async () => {},
+    onWriteClientConfig: async () => {},
+    ...overrides,
+  };
+}
+
+function renderWithQuery(
+  node: React.ReactElement,
+  seed?: {
+    state?: LocalMcpStateSnapshot;
+    preview?: LocalMcpClientConfigPreview;
+  },
+): string {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  if (seed?.state) {
+    queryClient.setQueryData(LOCAL_MCP_STATE_QUERY_KEY, seed.state);
+  }
+  if (seed?.preview) {
+    queryClient.setQueryData(
+      [...LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX, seed.preview.client],
+      seed.preview,
+    );
+  }
+  return renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>{node}</TooltipProvider>
+      </I18nextProvider>
+    </QueryClientProvider>,
+  );
+}
+
+let restoreTransports: (() => void) | null = null;
+
+afterEach(async () => {
+  restoreTransports?.();
+  restoreTransports = null;
+  resetAppStateForTests();
+  await i18n.changeLanguage("zh-CN");
+});
+
+describe("Settings -> Agents -> Local MCP Service", () => {
+  test("appears under Settings -> Agents navigation and matches bilingual fuzzy search", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const zhAll = filterSettingsNavItems("", (key) => i18n.t(key));
+    const localMcpNav = zhAll.find((item) => item.id === "local-mcp");
+    expect(localMcpNav?.group).toBe("agents");
+
+    const zhSearch = filterSettingsNavItems("本地 MCP", (key) => i18n.t(key));
+    expect(zhSearch.some((item) => item.id === "local-mcp")).toBe(true);
+
+    await i18n.changeLanguage("en-US");
+    const enSearch = filterSettingsNavItems("local mcp", (key) => i18n.t(key));
+    expect(enSearch.some((item) => item.id === "local-mcp")).toBe(true);
+    const clientSearch = filterSettingsNavItems("cursor", (key) => i18n.t(key));
+    expect(clientSearch.some((item) => item.id === "local-mcp")).toBe(true);
+  });
+
+  test("validates TCP HTTP port inputs strictly within 1024..65535", () => {
+    expect(parseLocalMcpHttpPortInput("1024")).toBe(1024);
+    expect(parseLocalMcpHttpPortInput("41234")).toBe(41234);
+    expect(parseLocalMcpHttpPortInput("65535")).toBe(65535);
+    expect(parseLocalMcpHttpPortInput("80")).toBeNull();
+    expect(parseLocalMcpHttpPortInput("1023")).toBeNull();
+    expect(parseLocalMcpHttpPortInput("65536")).toBeNull();
+    expect(parseLocalMcpHttpPortInput("abc")).toBeNull();
+    expect(parseLocalMcpHttpPortInput("")).toBeNull();
+  });
+
+  test("enforces DESIGN.md flat layout: bare H1, 2 flat SettingsCards, zero collapsibles, zero healthy diagnostics, single filled primary button, AppSelect pickers", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const state = makeState();
+    const preview = makePreview();
+    restoreTransports = installTestTransports({
+      shell: {
+        getLocalMcpState: async () => state,
+        previewLocalMcpClientConfig: async () => preview,
+      },
+    });
+
+    const html = renderWithQuery(<SettingsView section="local-mcp" />, {
+      state,
+      preview,
+    });
+
+    // Bare H1 title with zero buttons in the header.
+    const headerMatch = /<header[^>]*>([\s\S]*?)<\/header>/.exec(html);
+    expect(headerMatch?.[1]).toContain("本地 MCP 服务");
+    expect(headerMatch?.[1]).not.toContain("<button");
+
+    // Exactly 2 flat SettingsCards, zero Collapsibles, zero SegmentedControls.
+    expect(html).toContain('data-testid="local-mcp-service-card"');
+    expect(html).toContain('data-testid="local-mcp-policy-card"');
+    expect(html).not.toContain('data-slot="collapsible"');
+    expect(html).not.toContain('data-slot="toggle-group"');
+
+    // Healthy state renders zero error alerts and zero internal target file path diagnostics.
+    expect(html).not.toContain('data-testid="local-mcp-http-error-alert"');
+    expect(html).not.toContain('data-testid="local-mcp-write-error-alert"');
+    expect(html).not.toContain(preview.configPath);
+
+    // Explicit 127.0.0.1 URL and masked token render cleanly without plaintext secrets.
+    expect(html).toContain("http://127.0.0.1:41234/mcp");
+    expect(html).toContain("pamu_mcp_••••••abcd");
+
+    // Single filled primary (`bg-primary`) button on the entire screen (Write config CTA).
+    const primaryMatches = html.match(/bg-primary(?:\s|")/g) ?? [];
+    expect(primaryMatches.length).toBe(1);
+    expect(html).toContain('data-testid="local-mcp-write-config-button"');
+
+    // Layer B Chinese copy avoids internal Layer A engineering jargon.
+    expect(html).not.toContain("Provider 实例");
+    expect(html).not.toContain("受管 Worktree");
+    expect(html).toContain("工作副本");
+    expect(html).toContain("智能体");
+  });
+
+  test("renders actionable inline errors strictly on port conflict or client config write failure", async () => {
+    await i18n.changeLanguage("en-US");
+    const controller = makeController({
+      state: makeState({
+        httpRunning: false,
+        httpPortInUse: 41234,
+        httpError: "Local MCP HTTP port 41234 is already in use",
+      }),
+      writeError: "Existing JSON config has an invalid structure",
+    });
+
+    const html = renderWithQuery(
+      <>
+        <LocalMcpServiceCard controller={controller} settingsSearch="" />
+        <LocalMcpPolicyCard
+          settings={controller.state.settings}
+          providerInstances={Object.values(
+            DEFAULT_DESKTOP_SETTINGS.providerInstances,
+          )}
+          settingsSearch=""
+          busy={false}
+          onPatchSettings={async () => {}}
+        />
+      </>,
+    );
+
+    expect(html).toContain('data-testid="local-mcp-http-error-alert"');
+    expect(html).toContain("Port 41234 is already in use");
+    expect(html).toContain('data-testid="local-mcp-rebind-port-button"');
+    expect(html).toContain("Use free port");
+
+    expect(html).toContain('data-testid="local-mcp-write-error-alert"');
+    expect(html).toContain("Existing JSON config has an invalid structure");
+    expect(html).toContain("Maximum permission level");
+    expect(html).toContain("Use worktree copy for write tasks");
+  });
+
+  test("renders cleanly in en-US with LocalMcpSettingsSection", async () => {
+    await i18n.changeLanguage("en-US");
+    const state = makeState({
+      settings: {
+        ...DEFAULT_DESKTOP_SETTINGS.localMcp,
+        enabled: false,
+        httpEnabled: false,
+      },
+      httpRunning: false,
+      httpUrl: null,
+      httpBoundPort: null,
+    });
+    const preview = makePreview({
+      client: "codex",
+      format: "toml",
+      snippet:
+        '[mcp_servers.pamu]\ncommand = "/usr/local/bin/pamu"\nargs = ["mcp"]',
+    });
+
+    const html = renderWithQuery(<LocalMcpSettingsSection />, {
+      state,
+      preview,
+    });
+
+    expect(html).toContain("Local MCP service");
+    expect(html).toContain("Service &amp; access");
+    expect(html).toContain("Execution policy");
+    expect(html).not.toContain('data-testid="local-mcp-bind-mode-row"');
+  });
+
+  test("renders the internal agent collaboration switch in LocalMcpPolicyCard with checked state and bilingual search", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const offHtml = renderWithQuery(
+      <LocalMcpPolicyCard
+        settings={{
+          ...DEFAULT_DESKTOP_SETTINGS.localMcp,
+          internalAgentBridgeEnabled: false,
+        }}
+        providerInstances={Object.values(
+          DEFAULT_DESKTOP_SETTINGS.providerInstances,
+        )}
+        settingsSearch=""
+        busy={false}
+        onPatchSettings={async () => {}}
+      />,
+    );
+    expect(offHtml).toContain('data-testid="local-mcp-internal-bridge-row"');
+    expect(offHtml).toContain('data-testid="local-mcp-internal-bridge-toggle"');
+    expect(offHtml).toContain("启用内部智能体协同");
+    expect(offHtml).toContain('aria-checked="false"');
+
+    const onHtml = renderWithQuery(
+      <LocalMcpPolicyCard
+        settings={{
+          ...DEFAULT_DESKTOP_SETTINGS.localMcp,
+          internalAgentBridgeEnabled: true,
+        }}
+        providerInstances={Object.values(
+          DEFAULT_DESKTOP_SETTINGS.providerInstances,
+        )}
+        settingsSearch="委派"
+        busy={false}
+        onPatchSettings={async () => {}}
+      />,
+    );
+    expect(onHtml).toContain('aria-checked="true"');
+
+    await i18n.changeLanguage("en-US");
+    const enHtml = renderWithQuery(
+      <LocalMcpPolicyCard
+        settings={{
+          ...DEFAULT_DESKTOP_SETTINGS.localMcp,
+          internalAgentBridgeEnabled: true,
+        }}
+        providerInstances={Object.values(
+          DEFAULT_DESKTOP_SETTINGS.providerInstances,
+        )}
+        settingsSearch="workbench"
+        busy={false}
+        onPatchSettings={async () => {}}
+      />,
+    );
+    expect(enHtml).toContain("Enable internal agent collaboration");
+    expect(enHtml).toContain('aria-checked="true"');
+  });
+});
