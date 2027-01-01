@@ -380,7 +380,9 @@ pub(crate) fn apply_desktop_settings_patch(
     }
     if let Some(shortcut_overrides) = patch.shortcut_overrides {
         settings.shortcut_overrides =
-            super::settings::normalize_and_validate_shortcut_overrides(&shortcut_overrides)?;
+            super::settings_shortcuts::normalize_and_validate_shortcut_overrides(
+                &shortcut_overrides,
+            )?;
     }
     Ok(())
 }

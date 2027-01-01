@@ -328,7 +328,7 @@ fn parse_shortcut_overrides(
         };
         let mut single = BTreeMap::new();
         single.insert(id.clone(), binding);
-        match super::settings::normalize_and_validate_shortcut_overrides(&single) {
+        match super::settings_shortcuts::normalize_and_validate_shortcut_overrides(&single) {
             Ok(mut normalized) => {
                 kept.append(&mut normalized);
             }
