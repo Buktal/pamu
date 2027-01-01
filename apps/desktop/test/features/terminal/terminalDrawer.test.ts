@@ -40,6 +40,7 @@ import {
 } from "@/features/terminal/terminalViewportController";
 import i18n from "@/i18n";
 import { deriveExecutionRootContext } from "@/lib/executionRoot";
+import { useDialogStore } from "@/state";
 
 const SAMPLE_WORKSPACE: Workspace = {
   id: "ws-pamu",
@@ -438,6 +439,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
     const handleKey = keyHandlerBox.current;
     if (!handleKey) throw new Error("Expected custom key handler to attach");
     let prevented = false;
+    let stopped = false;
     const shiftEscEvent = {
       type: "keydown",
       key: "Escape",
@@ -450,11 +452,15 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
       preventDefault() {
         prevented = true;
       },
+      stopPropagation() {
+        stopped = true;
+      },
     } as unknown as KeyboardEvent;
 
     const allowed = handleKey(shiftEscEvent);
     expect(allowed).toBe(false);
     expect(prevented).toBe(true);
+    expect(stopped).toBe(true);
     expect(blurCount).toBe(1);
     expect(activeTabFocusCount).toBe(1);
     expect(collapseButtonFocusCount).toBe(0);
@@ -464,6 +470,120 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
     handleKey(shiftEscEvent);
     expect(blurCount).toBe(2);
     expect(collapseButtonFocusCount).toBe(1);
+  });
+
+  test("attachTerminalKeyboardPolicy blocks Shift+Escape in a modal by default and allows opt-in modal focus escape with stopPropagation", () => {
+    const scopeId = "test-setup-terminal-modal";
+    useDialogStore.getState().enterModalScope(scopeId);
+    try {
+      const drawerHandlerBox: {
+        current: ((e: KeyboardEvent) => boolean) | null;
+      } = { current: null };
+      let drawerBlurs = 0;
+      let drawerEscapes = 0;
+      const platformRef: { current: HostPlatform } = { current: "macos" };
+
+      attachTerminalKeyboardPolicy(
+        {
+          attachCustomKeyEventHandler(handler) {
+            drawerHandlerBox.current = handler;
+          },
+          hasSelection: () => false,
+          getSelection: () => "",
+          blur() {
+            drawerBlurs += 1;
+          },
+        },
+        { writeInput: async () => {} },
+        platformRef,
+        {
+          onOpenFind: () => {},
+          onEscapeFocus: () => {
+            drawerEscapes += 1;
+          },
+        },
+      );
+
+      let drawerPrevented = false;
+      let drawerStopped = false;
+      const drawerAllowed = drawerHandlerBox.current?.({
+        type: "keydown",
+        key: "Escape",
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        isComposing: false,
+        keyCode: 27,
+        preventDefault() {
+          drawerPrevented = true;
+        },
+        stopPropagation() {
+          drawerStopped = true;
+        },
+      } as unknown as KeyboardEvent);
+
+      expect(drawerAllowed).toBe(true);
+      expect(drawerPrevented).toBe(false);
+      expect(drawerStopped).toBe(false);
+      expect(drawerBlurs).toBe(0);
+      expect(drawerEscapes).toBe(0);
+
+      const modalHandlerBox: {
+        current: ((e: KeyboardEvent) => boolean) | null;
+      } = { current: null };
+      let modalBlurs = 0;
+      let modalEscapes = 0;
+
+      attachTerminalKeyboardPolicy(
+        {
+          attachCustomKeyEventHandler(handler) {
+            modalHandlerBox.current = handler;
+          },
+          hasSelection: () => false,
+          getSelection: () => "",
+          blur() {
+            modalBlurs += 1;
+          },
+        },
+        { writeInput: async () => {} },
+        platformRef,
+        {
+          onOpenFind: () => {},
+          onEscapeFocus: () => {
+            modalEscapes += 1;
+          },
+          allowEscapeFocusInModalRef: { current: true },
+        },
+      );
+
+      let modalPrevented = false;
+      let modalStopped = false;
+      const modalAllowed = modalHandlerBox.current?.({
+        type: "keydown",
+        key: "Escape",
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        isComposing: false,
+        keyCode: 27,
+        preventDefault() {
+          modalPrevented = true;
+        },
+        stopPropagation() {
+          modalStopped = true;
+        },
+      } as unknown as KeyboardEvent);
+
+      expect(modalAllowed).toBe(false);
+      expect(modalPrevented).toBe(true);
+      expect(modalStopped).toBe(true);
+      expect(modalBlurs).toBe(1);
+      expect(modalEscapes).toBe(1);
+    } finally {
+      useDialogStore.getState().leaveModalScope(scopeId);
+    }
   });
 });
 
