@@ -470,6 +470,38 @@ export function buildItemStep(
   if (item.kind === "permission_rule_audit") {
     return buildPermissionRuleAuditStep(id, turn, ordinal, item, usage);
   }
+  if (item.kind === "user_steer") {
+    const parsed = parsePromptSelectionQuotes(item.prompt);
+    const completedAt =
+      item.status === "pending" && !isTurnTerminal(turn.status)
+        ? null
+        : (item.settledAt ?? item.createdAt);
+    return {
+      id,
+      turnId: turn.id,
+      turnOrdinal: ordinal,
+      kind: "user_steer",
+      item,
+      turn,
+      status:
+        item.status === "rejected"
+          ? "failed"
+          : item.status === "pending"
+            ? "running"
+            : "completed",
+      isAnomaly: item.status === "rejected",
+      startedAt: item.createdAt,
+      completedAt,
+      durationMs: Math.max(0, (completedAt ?? nowMs) - item.createdAt),
+      title: "user_steer",
+      preview: formatTracePromptPreview(item.prompt),
+      searchText: [parsed.visiblePrompt, item.reason]
+        .filter(Boolean)
+        .join("\n")
+        .toLowerCase(),
+      usage,
+    };
+  }
   return buildLifecycleItemStep(id, turn, ordinal, item, nowMs, usage);
 }
 

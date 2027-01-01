@@ -4,14 +4,15 @@
  * and structured failure alerts without nested card-in-card cages.
  */
 
-import type { Thread, Turn } from "@pamu/contracts";
+import type { Thread, Turn, TurnItem } from "@pamu/contracts";
 import { cn } from "cn";
-import { CheckCircle2, Circle } from "lucide-react";
+import { AlertCircle, CheckCircle2, Circle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownContent } from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
+import { StatusAlert } from "@/components/StatusAlert";
 import { SentSelectionQuotesList } from "@/features/threads/selection-quotes";
 import { AnsiOutputBox } from "@/features/threads/turn/AnsiOutputBox";
 import {
@@ -28,6 +29,89 @@ import {
   TraceFailureAlert,
 } from "./TracePayloadSections";
 import type { TraceStepEntry } from "./traceModel";
+
+// Renders a mid-turn user steer item with its prompt, attachments, references, and optional rejection reason.
+function UserSteerPayload({
+  item,
+}: {
+  item: Extract<TurnItem, { kind: "user_steer" }>;
+}) {
+  const { t } = useTranslation();
+  const parsed = parsePromptSelectionQuotes(item.prompt);
+  const hasExtra = item.references.length > 0 || item.attachments.length > 0;
+  const promptBody = (
+    <>
+      <SentSelectionQuotesList quotes={parsed.quotes} />
+      {parsed.visiblePrompt ? (
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground">
+          {parsed.visiblePrompt}
+        </p>
+      ) : parsed.quotes.length === 0 ? (
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-subtle-foreground">
+          {t("trace.emptyPayload")}
+        </p>
+      ) : null}
+    </>
+  );
+  return (
+    <>
+      {item.status === "rejected" && item.reason && (
+        <StatusAlert
+          tone="destructive"
+          icon={<AlertCircle />}
+          description={item.reason}
+          className="mb-3"
+        />
+      )}
+      {hasExtra ? (
+        <PayloadSection
+          title={t("trace.sectionPrompt")}
+          first={item.status !== "rejected" || !item.reason}
+          copyText={parsed.visiblePrompt || null}
+        >
+          {promptBody}
+        </PayloadSection>
+      ) : (
+        <div className="w-full min-w-0">{promptBody}</div>
+      )}
+      {item.references.length > 0 && (
+        <PayloadSection title={t("trace.sectionReferences")}>
+          <ul className="m-0 list-none space-y-1 p-0 font-mono text-sm text-muted-foreground">
+            {item.references.map((ref) => (
+              <li
+                key={`${ref.kind}:${ref.relativePath}`}
+                className="flex items-center gap-2"
+              >
+                <WorkspaceFileIcon
+                  name={ref.relativePath}
+                  kind={ref.kind === "directory" ? "directory" : "file"}
+                  className="size-3.5 shrink-0"
+                />
+                <span className="min-w-0 truncate">{ref.relativePath}</span>
+              </li>
+            ))}
+          </ul>
+        </PayloadSection>
+      )}
+      {item.attachments.length > 0 && (
+        <PayloadSection title={t("trace.sectionAttachments")}>
+          <ul className="m-0 list-none space-y-1 p-0 font-mono text-sm text-muted-foreground">
+            {item.attachments.map((att) => (
+              <li key={att.id} className="flex items-center gap-2">
+                <WorkspaceFileIcon
+                  name={att.fileName}
+                  kind="file"
+                  className="size-3.5 shrink-0"
+                />
+                <span className="min-w-0 truncate">{att.fileName}</span>
+              </li>
+            ))}
+          </ul>
+        </PayloadSection>
+      )}
+    </>
+  );
+}
 
 // Renders prompt, failure banner, references, and attachments for a `user_turn` step.
 function UserTurnPayload({
@@ -512,6 +596,8 @@ export function TraceInspectorPayload({
       );
     case "permission_rule_audit":
       return <RuleAuditPayload item={item} />;
+    case "user_steer":
+      return <UserSteerPayload item={item} />;
     default:
       return (
         <p className="m-0 text-sm text-subtle-foreground">
