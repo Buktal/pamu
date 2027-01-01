@@ -167,7 +167,7 @@ export {
   TOAST_PERSISTENT_TIMEOUT_MS,
   unmountToastHost,
 } from "./toast";
-export { useTraceToolbarStore } from "./traceToolbarStore";
+export { useTraceToolbarStore } from "./trace/traceToolbarStore";
 export {
   buildProviderCatalogKeyForInstance,
   prefetchProviderCatalog,
