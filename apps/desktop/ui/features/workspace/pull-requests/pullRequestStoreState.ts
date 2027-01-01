@@ -109,6 +109,9 @@ export interface PullRequestStoreState {
   title: string;
   body: string;
   draft: boolean;
+  generatingDraft: boolean;
+  generationRequestId: string | null;
+  generationError: string | null;
   pushingBeforeCreate: boolean;
   pushOperationId: string | null;
   pushError: string | null;
@@ -152,6 +155,8 @@ export interface PullRequestStoreState {
   setTitle: (title: string) => void;
   setBody: (body: string) => void;
   setDraft: (draft: boolean) => void;
+  generatePullRequestDraft: () => Promise<boolean>;
+  cancelPullRequestDraftGeneration: () => Promise<void>;
   submitCreatePullRequest: () => Promise<boolean>;
   pushAndCreatePullRequest: () => Promise<boolean>;
   cancelPushBeforeCreate: () => Promise<void>;
@@ -207,6 +212,9 @@ export const EMPTY_DIALOG_STATE = {
   title: "",
   body: "",
   draft: false,
+  generatingDraft: false,
+  generationRequestId: null as string | null,
+  generationError: null as string | null,
   pushingBeforeCreate: false,
   pushOperationId: null as string | null,
   pushError: null as string | null,

@@ -15,6 +15,7 @@ import { Semaphore } from "es-toolkit";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
+  cancelTextGeneration,
   getBranchPullRequestStatus,
   getPullRequestCheckLog,
   listPullRequestLinkedThreads,
@@ -166,6 +167,9 @@ function executeSyncExecutionRoot(
     !rootChanged && current.activeBranch !== params.branchName;
 
   if (rootChanged) {
+    if (current.generationRequestId) {
+      void cancelTextGeneration(current.generationRequestId).catch(() => {});
+    }
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;
@@ -197,6 +201,9 @@ function executeSyncExecutionRoot(
   }
 
   if (branchChanged && params.rootKey) {
+    if (current.generationRequestId) {
+      void cancelTextGeneration(current.generationRequestId).catch(() => {});
+    }
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;

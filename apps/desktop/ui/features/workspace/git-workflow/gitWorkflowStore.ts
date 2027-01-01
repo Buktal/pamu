@@ -6,17 +6,21 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
+  cancelTextGeneration,
   commitGitChanges,
   createGitBranch,
   deleteGitBranch,
+  generateCommitMessage,
   listGitBranches,
   switchGitBranch,
 } from "@/agent/client";
+import { isCommandFailure } from "@/agent/errors";
+import { resolveActiveGenerationProviderContext } from "@/features/workspace/delivery/generationProviderContext";
 import {
   type WorkspaceGitStoreState,
   workspaceGitStore,
 } from "@/features/workspace/git/workspaceGitStore";
-import { extractErrorMessage } from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,
@@ -78,6 +82,7 @@ function executeSyncWorkspaceGitSnapshot(
         ? buildExecutionRootKey(workspaceId, normalizedWorktree)
         : null;
   if (current.rootKey !== resolvedRootKey) {
+    cancelActiveCommitGeneration(ctx);
     ctx.gens.workspace += 1;
     ctx.gens.branchRequest += 1;
     ctx.set({
@@ -92,6 +97,9 @@ function executeSyncWorkspaceGitSnapshot(
   }
 
   const branchChanged = current.syncedBranch !== currentBranch;
+  if (branchChanged) {
+    cancelActiveCommitGeneration(ctx);
+  }
   const branchOrRevisionChanged =
     current.syncedRevision !== revision || branchChanged;
   if (branchOrRevisionChanged) {
@@ -100,7 +108,13 @@ function executeSyncWorkspaceGitSnapshot(
       syncedRevision: revision,
       syncedBranch: currentBranch,
       branchesResult: null,
-      ...(branchChanged ? { commitConfirmDefaultBranch: false } : {}),
+      ...(branchChanged
+        ? {
+            commitConfirmDefaultBranch: false,
+            commitGeneratingMessage: false,
+            commitGenerationRequestId: null,
+          }
+        : {}),
     });
   }
 }
@@ -373,6 +387,86 @@ async function executeSubmitDeleteBranch(
   }
 }
 
+// Cancels any active commit-message generation request on the host without throwing.
+function cancelActiveCommitGeneration(ctx: WorkflowRuntimeContext): void {
+  const reqId = ctx.get().commitGenerationRequestId;
+  if (!reqId) return;
+  ctx.set({
+    commitGeneratingMessage: false,
+    commitGenerationRequestId: null,
+  });
+  void cancelTextGeneration(reqId).catch(() => {});
+}
+
+// Runs stateless AI commit message generation for the current commit scope, preserving user draft on failure.
+async function executeGenerateCommitMessage(
+  ctx: WorkflowRuntimeContext,
+): Promise<boolean> {
+  const root = ctx.activeExecutionRoot();
+  const state = ctx.get();
+  if (
+    !root ||
+    state.mutationPending ||
+    state.pushing ||
+    state.commitGeneratingMessage
+  ) {
+    return false;
+  }
+  const requestId = crypto.randomUUID();
+  const expectedWsGen = ctx.gens.workspace;
+  const providerCtx = resolveActiveGenerationProviderContext();
+  ctx.set({
+    commitGeneratingMessage: true,
+    commitGenerationRequestId: requestId,
+    commitGenerationError: null,
+  });
+  try {
+    const result = await generateCommitMessage({
+      requestId,
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      includeUnstaged: state.commitIncludeUnstaged,
+      amend: state.commitAmend,
+      instanceId: providerCtx.instanceId,
+      modelId: providerCtx.modelId,
+      reasoningEffort: providerCtx.reasoningEffort,
+    });
+    if (
+      ctx.gens.workspace !== expectedWsGen ||
+      ctx.get().commitGenerationRequestId !== requestId
+    ) {
+      return false;
+    }
+    ctx.set({
+      commitGeneratingMessage: false,
+      commitGenerationRequestId: null,
+      commitGenerationError: null,
+      commitMessageDraft: result.message,
+      commitErrorKey: null,
+      commitError: null,
+    });
+    return true;
+  } catch (error) {
+    if (
+      ctx.gens.workspace !== expectedWsGen ||
+      ctx.get().commitGenerationRequestId !== requestId
+    ) {
+      return false;
+    }
+    const cancelled =
+      isCommandFailure(error) && error.code === "text_generation_cancelled";
+    ctx.set({
+      commitGeneratingMessage: false,
+      commitGenerationRequestId: null,
+      commitGenerationError: cancelled
+        ? null
+        : extractErrorMessage(error) ||
+          String(i18n.t("git.commitGenerateMessageFailed")),
+    });
+    return false;
+  }
+}
+
 // Submits a local Git commit in the active execution root, preserving the draft on failure.
 async function executeSubmitCommit(
   ctx: WorkflowRuntimeContext,
@@ -543,13 +637,17 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
     },
 
     // Closes the local Commit Dialog (blocked while pushing), preserving or clearing the draft as requested.
-    closeCommitDialog: (options?: { clearDraft?: boolean }) =>
+    closeCommitDialog: (options?: { clearDraft?: boolean }) => {
+      cancelActiveCommitGeneration(ctx);
       ctx.set((state) => {
         if (state.pushing || state.mutationPending) return state;
         return {
           commitDialogOpen: false,
           commitAmend: false,
           commitConfirmDefaultBranch: false,
+          commitGeneratingMessage: false,
+          commitGenerationRequestId: null,
+          commitGenerationError: null,
           commitErrorKey: null,
           commitError: null,
           commitPushPartial: null,
@@ -557,18 +655,21 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
             ? ""
             : state.commitMessageDraft,
         };
-      }),
+      });
+    },
 
     // Updates the multiline commit message draft and clears prior submission errors.
     setCommitMessage: (message: string) =>
       ctx.set({
         commitMessageDraft: message,
+        commitGenerationError: null,
         commitErrorKey: null,
         commitError: null,
       }),
 
-    // Toggles amend mode, prefilling the HEAD commit message when the draft is currently empty.
+    // Toggles amend mode, cancelling any stale AI draft generation and prefilling HEAD when empty.
     setCommitAmend: (amend: boolean) => {
+      cancelActiveCommitGeneration(ctx);
       const headMsg =
         ctx.gitStore.getState().status?.summary.headCommitMessage?.trim() ?? "";
       ctx.set((state) => ({
@@ -577,18 +678,26 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
           amend && state.commitMessageDraft.trim().length === 0 && headMsg
             ? headMsg
             : state.commitMessageDraft,
+        commitGeneratingMessage: false,
+        commitGenerationRequestId: null,
+        commitGenerationError: null,
         commitErrorKey: null,
         commitError: null,
       }));
     },
 
-    // Toggles whether unstaged working-tree edits are included in the pending commit.
-    setCommitIncludeUnstaged: (includeUnstaged: boolean) =>
+    // Toggles whether unstaged working-tree edits are included in the pending commit, cancelling stale generation.
+    setCommitIncludeUnstaged: (includeUnstaged: boolean) => {
+      cancelActiveCommitGeneration(ctx);
       ctx.set({
         commitIncludeUnstaged: includeUnstaged,
+        commitGeneratingMessage: false,
+        commitGenerationRequestId: null,
+        commitGenerationError: null,
         commitErrorKey: null,
         commitError: null,
-      }),
+      });
+    },
 
     // Updates inline default-branch push confirmation inside the Commit dialog.
     setCommitConfirmDefaultBranch: (confirmed: boolean) =>
@@ -650,10 +759,15 @@ export function createGitWorkflowStore(
         executeRequestSwitchBranch(ctx, branchName),
       submitCreateBranch: () => executeSubmitCreateBranch(ctx),
       submitDeleteBranch: (force) => executeSubmitDeleteBranch(ctx, force),
+      generateCommitMessage: () => executeGenerateCommitMessage(ctx),
+      cancelCommitMessageGeneration: async () => {
+        cancelActiveCommitGeneration(ctx);
+      },
       submitCommit: () => executeSubmitCommit(ctx),
 
       // Resets all Git workflow state cleanly (used in test isolation).
       reset: () => {
+        cancelActiveCommitGeneration(ctx);
         gens.workspace += 1;
         gens.branchRequest += 1;
         set({ ...INITIAL_GIT_WORKFLOW_STATE });

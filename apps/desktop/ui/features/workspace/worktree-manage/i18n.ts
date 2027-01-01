@@ -138,6 +138,10 @@ export const worktreeManageLocale = defineLocaleBundle({
         errorFastForwardNotPossible:
           "目标分支已有新提交，无法执行快进合并，请改用「合并提交」或「压缩提交」。",
         errorConflicts: "检测到合并冲突（未改动主工作区）：",
+        resolveWithAgentAction: "发给智能体解决",
+        resolvingWithAgentAction: "正在发送…",
+        resolveWithAgentSuccess: "已将合并冲突发送至当前对话。",
+        resolveWithAgentFailed: "无法将合并冲突发送至当前对话。",
         errorBlocked: "当前工作副本存在活动占用，暂不可合并。",
         errorInvalidTarget: "所选目标分支不可用或已在其他工作副本中检出。",
         errorFailed: "合并回分支失败，请重试。",
@@ -311,6 +315,11 @@ export const worktreeManageLocale = defineLocaleBundle({
         errorFastForwardNotPossible:
           "Target branch has diverged; fast-forward is not possible. Choose Merge commit or Squash.",
         errorConflicts: "Merge conflicts detected (main checkout untouched):",
+        resolveWithAgentAction: "Send to agent",
+        resolvingWithAgentAction: "Sending…",
+        resolveWithAgentSuccess: "Sent merge conflicts to the active chat.",
+        resolveWithAgentFailed:
+          "Failed to send merge conflicts to the active chat.",
         errorBlocked:
           "This worktree has active tasks and cannot be merged right now.",
         errorInvalidTarget:
