@@ -138,7 +138,8 @@ impl ProviderAdapter for CapacityFixtureAdapter {
                         }
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::Steer { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }
