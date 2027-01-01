@@ -2218,4 +2218,266 @@ setTimeout(() => process.exit(0), 15000);
                 .any(|r| r.display_path.contains("too-deep.mdc"))
         );
     }
+
+    /// Verifies identical `stdio` MCP fingerprints and trimming across user, workspace, JSON, and Codex TOML.
+    #[test]
+    fn mcp_fingerprint_parity_stdio_across_all_sources() {
+        use std::{collections::BTreeMap, fs};
+
+        use pamu_provider_api::{
+            ExternalMcpServerConfig, ExternalMcpTransportConfig, ExternalMcpTransportKind,
+        };
+
+        use crate::extensions::{
+            ProviderConfigRoots, WorkspaceMcpDeclaration, discover_provider_native_mcps_with_roots,
+            fingerprint_user_mcp_config, fingerprint_workspace_mcp,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        fs::write(
+            home.path().join(".claude.json"),
+            r#"{"mcpServers":{"stdio-srv":{"command":"  npx  ","args":["-y","@mcp/server"]}}}"#,
+        )
+        .unwrap();
+        let codex_dir = home.path().join(".codex");
+        fs::create_dir_all(&codex_dir).unwrap();
+        fs::write(
+            codex_dir.join("config.toml"),
+            "[mcp_servers.stdio-srv]\ncommand = \" npx \"\nargs = [\"-y\", \"@mcp/server\"]\n\n[mcp_servers.empty-srv]\nenabled = true\n",
+        )
+        .unwrap();
+
+        let natives = discover_provider_native_mcps_with_roots(
+            &ProviderConfigRoots::from_home(Some(home.path())),
+            None,
+        );
+        let native_fp = |provider: &str, name: &str| {
+            natives
+                .iter()
+                .find(|entry| entry.provider == provider && entry.name == name)
+                .map(|entry| entry.fingerprint.clone())
+        };
+
+        let user_stdio = ExternalMcpServerConfig {
+            id: "u-stdio".into(),
+            name: "stdio-srv".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::Stdio {
+                command: "\tnpx ".into(),
+                args: vec!["-y".into(), "@mcp/server".into()],
+                env: vec![],
+            },
+        };
+        let ws_stdio = WorkspaceMcpDeclaration {
+            name: "stdio-srv".into(),
+            source_path: ".mcp.json".into(),
+            transport_kind: ExternalMcpTransportKind::Stdio,
+            command: Some("  npx".into()),
+            args: vec!["-y".into(), "@mcp/server".into()],
+            url: None,
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+        };
+        let stdio_fp = fingerprint_user_mcp_config(&user_stdio);
+        assert_eq!(stdio_fp, fingerprint_workspace_mcp(&ws_stdio));
+        assert_eq!(Some(stdio_fp.clone()), native_fp("claude", "stdio-srv"));
+        assert_eq!(Some(stdio_fp), native_fp("codex", "stdio-srv"));
+        assert!(native_fp("codex", "empty-srv").is_none());
+    }
+
+    /// Verifies identical `streamable_http` and `sse` MCP fingerprints with URL redaction across all sources.
+    #[test]
+    fn mcp_fingerprint_parity_remote_transports_and_url_redaction() {
+        use std::{collections::BTreeMap, fs};
+
+        use pamu_provider_api::{
+            ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpServerConfig,
+            ExternalMcpTransportConfig, ExternalMcpTransportKind,
+        };
+
+        use crate::extensions::{
+            ProviderConfigRoots, WorkspaceMcpDeclaration, discover_provider_native_mcps_with_roots,
+            fingerprint_user_mcp_config, fingerprint_workspace_mcp,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        fs::write(
+            home.path().join(".claude.json"),
+            r#"{
+              "mcpServers": {
+                "http-srv": { "type": "http", "url": "https://user:secret@mcp.example.com/v1?token=abc#frag" },
+                "sse-srv": { "type": "sse", "url": "https://sse.example.com/events?api_key=one" }
+              }
+            }"#,
+        )
+        .unwrap();
+        let codex_dir = home.path().join(".codex");
+        fs::create_dir_all(&codex_dir).unwrap();
+        fs::write(
+            codex_dir.join("config.toml"),
+            "[mcp_servers.http-srv]\nurl = \"https://other:pw@mcp.example.com/v1?token=xyz\"\n",
+        )
+        .unwrap();
+
+        let natives = discover_provider_native_mcps_with_roots(
+            &ProviderConfigRoots::from_home(Some(home.path())),
+            None,
+        );
+        let native_fp = |provider: &str, name: &str| {
+            natives
+                .iter()
+                .find(|entry| entry.provider == provider && entry.name == name)
+                .map(|entry| entry.fingerprint.clone())
+        };
+        let remote_cfg = |url: &str| ExternalMcpRemoteTransportConfig {
+            url: url.into(),
+            headers: vec![],
+            auth: ExternalMcpAuthConfig::None,
+        };
+
+        let user_http = ExternalMcpServerConfig {
+            id: "u-http".into(),
+            name: "http-srv".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::StreamableHttp(remote_cfg(
+                "https://mcp.example.com/v1?different=1",
+            )),
+        };
+        let ws_http = WorkspaceMcpDeclaration {
+            name: "http-srv".into(),
+            source_path: ".mcp.json".into(),
+            transport_kind: ExternalMcpTransportKind::StreamableHttp,
+            command: None,
+            args: vec![],
+            url: Some("https://mcp.example.com/v1".into()),
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+        };
+        let http_fp = fingerprint_user_mcp_config(&user_http);
+        assert_eq!(http_fp, fingerprint_workspace_mcp(&ws_http));
+        assert_eq!(Some(http_fp.clone()), native_fp("claude", "http-srv"));
+        assert_eq!(Some(http_fp), native_fp("codex", "http-srv"));
+
+        let user_sse = ExternalMcpServerConfig {
+            id: "u-sse".into(),
+            name: "sse-srv".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::Sse(remote_cfg(
+                "https://sse.example.com/events?api_key=two",
+            )),
+        };
+        let ws_sse = WorkspaceMcpDeclaration {
+            name: "sse-srv".into(),
+            source_path: ".mcp.json".into(),
+            transport_kind: ExternalMcpTransportKind::Sse,
+            command: None,
+            args: vec![],
+            url: Some("https://sse.example.com/events".into()),
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+        };
+        let sse_fp = fingerprint_user_mcp_config(&user_sse);
+        assert_eq!(sse_fp, fingerprint_workspace_mcp(&ws_sse));
+        assert_eq!(Some(sse_fp), native_fp("claude", "sse-srv"));
+    }
+
+    /// Verifies empty-string vs `None` command serialization and `DedupedIdentical` conflict reconciliation.
+    #[test]
+    fn mcp_fingerprint_empty_vs_none_and_deduped_identical_reconciliation() {
+        use std::{
+            collections::{BTreeMap, BTreeSet, HashMap},
+            fs,
+        };
+
+        use pamu_provider_api::{
+            ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpServerConfig,
+            ExternalMcpTransportConfig, ExternalMcpTransportKind,
+        };
+
+        use crate::extensions::{
+            McpConflictState, McpServerSource, ProviderConfigRoots, WorkspaceMcpDeclaration,
+            discover_provider_native_mcps_with_roots, fingerprint_user_mcp_config,
+            fingerprint_workspace_mcp, project_user_mcp_state, reconcile_conflict_states,
+        };
+
+        let user_blank = ExternalMcpServerConfig {
+            id: "u-blank".into(),
+            name: "blank".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::Stdio {
+                command: "   ".into(),
+                args: vec![],
+                env: vec![],
+            },
+        };
+        let ws_empty = WorkspaceMcpDeclaration {
+            name: "blank".into(),
+            source_path: ".mcp.json".into(),
+            transport_kind: ExternalMcpTransportKind::Stdio,
+            command: Some(String::new()),
+            args: vec![],
+            url: None,
+            env: BTreeMap::new(),
+            headers: BTreeMap::new(),
+        };
+        let ws_none = WorkspaceMcpDeclaration {
+            command: None,
+            ..ws_empty.clone()
+        };
+        assert_eq!(
+            fingerprint_user_mcp_config(&user_blank),
+            fingerprint_workspace_mcp(&ws_empty)
+        );
+        assert_ne!(
+            fingerprint_workspace_mcp(&ws_empty),
+            fingerprint_workspace_mcp(&ws_none)
+        );
+
+        let home = tempfile::tempdir().unwrap();
+        let codex_dir = home.path().join(".codex");
+        fs::create_dir_all(&codex_dir).unwrap();
+        fs::write(
+            codex_dir.join("config.toml"),
+            r#"
+[mcp_servers.remote-api]
+url = "https://user:token@api.example.com/mcp?secret=1"
+"#,
+        )
+        .unwrap();
+        let natives = discover_provider_native_mcps_with_roots(
+            &ProviderConfigRoots::from_home(Some(home.path())),
+            Some("codex"),
+        );
+
+        let user_remote = ExternalMcpServerConfig {
+            id: "user:remote-api".into(),
+            name: "remote-api".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: "https://api.example.com/mcp?other=2".into(),
+                    headers: vec![],
+                    auth: ExternalMcpAuthConfig::None,
+                },
+            ),
+        };
+        let mut states = vec![project_user_mcp_state(&user_remote, &[])];
+        let pamu_fingerprints = HashMap::from([(
+            user_remote.id.clone(),
+            fingerprint_user_mcp_config(&user_remote),
+        )]);
+        reconcile_conflict_states(
+            &mut states,
+            &pamu_fingerprints,
+            &natives,
+            true,
+            &BTreeSet::from(["codex".to_string()]),
+        );
+
+        assert_eq!(states.len(), 2);
+        assert_eq!(states[0].source, McpServerSource::UserPamu);
+        assert_eq!(states[0].conflict_state, McpConflictState::DedupedIdentical);
+        assert_eq!(states[1].source, McpServerSource::ProviderNative);
+        assert_eq!(states[1].conflict_state, McpConflictState::DedupedIdentical);
+    }
 }
