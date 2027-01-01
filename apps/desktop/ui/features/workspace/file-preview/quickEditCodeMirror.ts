@@ -94,7 +94,8 @@ export function buildQuickEditorTheme() {
       lineHeight: "var(--code-line-height)",
     },
     "&.cm-focused": {
-      outline: "none",
+      outline: "2px solid var(--ring)",
+      outlineOffset: "-2px",
     },
     ".cm-scroller": {
       fontFamily: "var(--font-mono)",
