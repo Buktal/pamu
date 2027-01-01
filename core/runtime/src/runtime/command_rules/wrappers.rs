@@ -24,20 +24,29 @@ pub(super) enum WrapperOutcome {
         inner: Vec<String>,
         force_unsafe: bool,
     },
+    ShellPrefix {
+        inner: Vec<String>,
+    },
     OpaqueUnsafe,
 }
 
-/// Classifies POSIX shells, Windows `cmd`/`powershell`, and launcher wrappers.
+/// Classifies POSIX shells, shell prefix keywords/builtins, Windows `cmd`/`powershell`, and launcher wrappers.
 pub(super) fn classify_wrapper(segment: &[String]) -> WrapperOutcome {
     let tokens = strip_leading_env_assignments(segment);
     let had_leading_env = tokens.len() != segment.len();
     let Some(first) = tokens.first() else {
         return WrapperOutcome::None;
     };
+    if let Some(outcome) = classify_shell_prefix(first, &tokens[1..]) {
+        return outcome;
+    }
     let Some(exe) = executable_basename(first) else {
         return WrapperOutcome::None;
     };
     let exe = exe.strip_suffix(".exe").unwrap_or(&exe);
+    if exe == "time" {
+        return classify_time_prefix(&tokens[1..]);
+    }
     if matches!(exe, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish") {
         return classify_posix_shell(&tokens[1..], had_leading_env);
     }
@@ -590,15 +599,67 @@ pub(super) fn strip_leading_env_assignments(segment: &[String]) -> &[String] {
     }
 }
 
-/// Returns whether a token has the form `VALID_IDENT=...`.
-fn is_env_assignment(token: &str) -> bool {
-    let Some((key, _)) = token.split_once('=') else {
-        return false;
+const TIME_VALUE_FLAGS: &[&str] = &["-f", "--format", "-o", "--output"];
+
+/// Unwraps POSIX shell reserved words and prefix builtins (`!`, `if`, `then`, `else`, `elif`,
+/// `while`, `until`, `do`, `builtin`, `coproc`) while forcing `has_unsafe_syntax = true`.
+fn classify_shell_prefix(first: &str, args: &[String]) -> Option<WrapperOutcome> {
+    match first {
+        "!" | "if" | "then" | "else" | "elif" | "while" | "until" | "do" => {
+            Some(WrapperOutcome::ShellPrefix {
+                inner: args.to_vec(),
+            })
+        }
+        "builtin" => {
+            let Some(i) = skip_launcher_flags(args, &[], false) else {
+                return Some(WrapperOutcome::OpaqueUnsafe);
+            };
+            Some(WrapperOutcome::ShellPrefix {
+                inner: args.get(i..).unwrap_or_default().to_vec(),
+            })
+        }
+        "coproc" => {
+            let has_name_before_compound = args.len() >= 2
+                && is_shell_identifier(&args[0])
+                && matches!(
+                    args[1].as_str(),
+                    "if" | "while" | "until" | "for" | "select" | "case" | "[["
+                );
+            let inner = if has_name_before_compound {
+                args[1..].to_vec()
+            } else {
+                args.to_vec()
+            };
+            Some(WrapperOutcome::ShellPrefix { inner })
+        }
+        _ => None,
+    }
+}
+
+/// Unwraps POSIX `time` (with optional `-p`) and external `time` utilities while keeping allow fail-closed.
+fn classify_time_prefix(args: &[String]) -> WrapperOutcome {
+    let Some(i) = skip_launcher_flags(args, TIME_VALUE_FLAGS, false) else {
+        return WrapperOutcome::OpaqueUnsafe;
     };
-    let mut chars = key.chars();
+    WrapperOutcome::ShellPrefix {
+        inner: args.get(i..).unwrap_or_default().to_vec(),
+    }
+}
+
+/// Returns whether a token is a valid POSIX shell identifier (`[A-Za-z_][A-Za-z0-9_]*`).
+fn is_shell_identifier(token: &str) -> bool {
+    let mut chars = token.chars();
     let Some(first) = chars.next() else {
         return false;
     };
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Returns whether a token has the form `VALID_IDENT=...`.
+fn is_env_assignment(token: &str) -> bool {
+    let Some((key, _)) = token.split_once('=') else {
+        return false;
+    };
+    is_shell_identifier(key)
 }

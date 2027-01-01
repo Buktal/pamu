@@ -8,6 +8,7 @@
 
 mod matcher;
 mod parser;
+mod scanner;
 mod wrappers;
 
 #[cfg(test)]

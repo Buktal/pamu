@@ -1204,3 +1204,162 @@ fn round13_argv_windows_backslash_case_in_sub_and_positional_powershell_deny() {
         );
     }
 }
+
+#[test]
+fn leading_redirections_and_shell_prefixes_match_deny_rules() {
+    let deny_echo = vec![rule("d1", CommandRuleEffect::Deny, "echo")];
+    for cmd in [
+        ">/dev/null echo hello",
+        "> /dev/null echo hello",
+        "2>/dev/null echo hello",
+        "&>/dev/null echo hello",
+        "&>>/dev/null echo hello",
+        "</dev/null echo hello",
+        "1>&2 echo hello",
+        "2>&1 echo hello",
+        ">|/dev/null echo hello",
+        ">>/dev/null echo hello",
+        "<>/dev/null echo hello",
+        "<&0 echo hello",
+        r#"<<<"input" echo hello"#,
+        r#"> "/dev/null" 2>&1 echo hello"#,
+        "> '/dev/null' echo hello",
+        r"> $'/dev/null' echo hello",
+        "! echo hello",
+        "time echo hello",
+        "time -p echo hello",
+        "time -- echo hello",
+        "/usr/bin/time -p echo hello",
+        "if true; then echo hello; fi",
+        "if echo hello; then true; fi",
+        "else echo hello",
+        "elif echo hello",
+        "while echo hello; do true; done",
+        "until echo hello; do true; done",
+        "do echo hello",
+        "builtin echo hello",
+        "builtin -- echo hello",
+        "coproc echo hello",
+        "coproc myproc { echo hello; }",
+        "coproc myproc (echo hello)",
+        "coproc myproc if echo hello; then true; fi",
+        "! 2>/dev/null time builtin echo hello",
+        "! time >/dev/null builtin echo hello",
+        "bash -c 'if true; then ! 2>/dev/null time builtin echo hello; fi'",
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &deny_echo,
+                ),
+                CommandRuleDecision::Deny { matched_pattern, .. } if matched_pattern == "echo"
+            ),
+            "expected Deny matching 'echo' for {cmd}"
+        );
+    }
+}
+
+#[test]
+fn redirection_edge_cases_preserve_non_fd_tokens_quotes_and_embedded_substitutions() {
+    // Non-numeric token attached to `>` stays at index 0; redirection target is not a command.
+    let deny_foo = vec![rule("d1", CommandRuleEffect::Deny, "foo")];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Command",
+            "foo>bar",
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &deny_foo,
+        ),
+        CommandRuleDecision::Deny { .. }
+    ));
+    let deny_bar = vec![rule("d2", CommandRuleEffect::Deny, "bar")];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Command",
+            "foo>bar",
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &deny_bar,
+        ),
+        CommandRuleDecision::Ask
+    ));
+
+    // Embedded substitutions inside redirection targets and process substitutions still trigger Deny.
+    let deny_rm = vec![rule("d3", CommandRuleEffect::Deny, "rm -rf")];
+    for cmd in [
+        ">/tmp/$(rm -rf /) echo hello",
+        r#">"/tmp/$(rm -rf /)" echo hello"#,
+        ">/tmp/`rm -rf /` echo hello",
+        "echo >$(rm -rf /) hi",
+        "cat <(rm -rf /)",
+        "echo hi >(rm -rf /)",
+        "echo hi >; rm -rf /",
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &deny_rm,
+                ),
+                CommandRuleDecision::Deny { .. }
+            ),
+            "expected Deny for {cmd}"
+        );
+    }
+
+    // Quoted `>` is a literal argument, not a redirection, so Allow still succeeds.
+    let allow_echo = vec![rule("a1", CommandRuleEffect::Allow, "echo")];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Bash",
+            r#"{"command":"echo \">\" hello"}"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &allow_echo,
+        ),
+        CommandRuleDecision::Allow { .. }
+    ));
+
+    // Redirections and unwrapped shell prefixes always remain fail-closed (`Ask`) under Allow rules.
+    for cmd in [
+        ">/dev/null echo hello",
+        "2>/dev/null echo hello",
+        "&>/dev/null echo hello",
+        "! echo hello",
+        "time echo hello",
+        "time -p echo hello",
+        "time -o",
+        "if true; then echo hello; fi",
+        "builtin echo hello",
+        "coproc echo hello",
+        "! 2>/dev/null time builtin echo hello",
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &allow_echo,
+                ),
+                CommandRuleDecision::Ask
+            ),
+            "expected fail-closed Ask for {cmd}"
+        );
+    }
+}
