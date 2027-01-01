@@ -231,7 +231,7 @@ beforeEach(async () => {
   const globals = globalThis as Record<string, unknown>;
   previousActEnv = globals.IS_REACT_ACT_ENVIRONMENT;
   globals.IS_REACT_ACT_ENVIRONMENT = true;
-  hadWindow = "window" in globals;
+  hadWindow = "window" in globals && globals.window !== undefined;
   previousWindow = globals.window;
   if (!hadWindow) {
     globals.window = {

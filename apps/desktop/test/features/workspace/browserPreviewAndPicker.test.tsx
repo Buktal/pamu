@@ -763,26 +763,28 @@ describe("browser viewport geometry, overlay occlusion, and bounds pump", () => 
       expect(docListeners.get("visibilitychange")?.size ?? 0).toBe(0);
       expect(winListeners.get("focus")?.size ?? 0).toBe(0);
     } finally {
-      Object.defineProperty(globalThis, "document", {
-        configurable: true,
-        writable: true,
-        value: originalDocument,
-      });
-      Object.defineProperty(globalThis, "window", {
-        configurable: true,
-        writable: true,
-        value: originalWindow,
-      });
-      Object.defineProperty(globalThis, "requestAnimationFrame", {
-        configurable: true,
-        writable: true,
-        value: originalRaf,
-      });
-      Object.defineProperty(globalThis, "cancelAnimationFrame", {
-        configurable: true,
-        writable: true,
-        value: originalCancelRaf,
-      });
+      const restoreGlobal = (
+        key:
+          | "document"
+          | "window"
+          | "requestAnimationFrame"
+          | "cancelAnimationFrame",
+        originalValue: unknown,
+      ) => {
+        if (originalValue === undefined) {
+          Reflect.deleteProperty(globalThis, key);
+        } else {
+          Object.defineProperty(globalThis, key, {
+            configurable: true,
+            writable: true,
+            value: originalValue,
+          });
+        }
+      };
+      restoreGlobal("document", originalDocument);
+      restoreGlobal("window", originalWindow);
+      restoreGlobal("requestAnimationFrame", originalRaf);
+      restoreGlobal("cancelAnimationFrame", originalCancelRaf);
     }
   });
 
