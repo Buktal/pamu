@@ -22,8 +22,8 @@ use crate::mcp_host::{
         normalize_ndjson_response_line, post_shim_http_frame,
     },
     framing::{
-        BRIDGE_UPSTREAM_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES, SseEvent,
-        read_bounded_ndjson_line, write_ndjson_line,
+        BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES, SameOriginRequestError, SseEvent,
+        read_bounded_ndjson_line, send_same_origin_request, write_ndjson_line,
     },
 };
 
@@ -43,40 +43,29 @@ async fn open_sse_stream_same_origin(
     initial_url: &reqwest::Url,
     headers: &[(String, String)],
 ) -> Result<(reqwest::Url, reqwest::Response), String> {
-    let mut current_url = initial_url.clone();
-    for hop in 0..=MAX_SHIM_SAME_ORIGIN_REDIRECTS {
-        let mut req = client
-            .get(current_url.clone())
-            .header("Accept", "text/event-stream");
-        for (name, value) in headers {
-            req = req.header(name.as_str(), value.as_str());
-        }
-        let resp = tokio::time::timeout(BRIDGE_UPSTREAM_HEADER_TIMEOUT, req.send())
-            .await
-            .map_err(|_| "Timed out waiting for legacy SSE GET headers".to_string())?
-            .map_err(|err| err.to_string())?;
-        if resp.status().is_redirection() {
-            if hop == MAX_SHIM_SAME_ORIGIN_REDIRECTS {
-                return Err("Too many same-origin redirects".into());
+    let (effective_url, resp) = send_same_origin_request(
+        client,
+        reqwest::Method::GET,
+        initial_url,
+        MAX_SHIM_SAME_ORIGIN_REDIRECTS,
+        |mut req| {
+            req = req.header("Accept", "text/event-stream");
+            for (name, value) in headers {
+                req = req.header(name.as_str(), value.as_str());
             }
-            let loc = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| "Redirect missing Location header".to_string())?;
-            let next = current_url.join(loc).map_err(|err| err.to_string())?;
-            if !is_same_origin(initial_url.as_str(), next.as_str()) {
-                return Err("Cross-origin redirect blocked".into());
-            }
-            current_url = next;
-            continue;
+            req
+        },
+    )
+    .await
+    .map_err(|err| match err {
+        SameOriginRequestError::RedirectBlocked(msg) | SameOriginRequestError::Transport(msg) => {
+            msg
         }
-        if !resp.status().is_success() {
-            return Err(format!("Legacy SSE GET failed with HTTP {}", resp.status()));
-        }
-        return Ok((current_url, resp));
+    })?;
+    if !resp.status().is_success() {
+        return Err(format!("Legacy SSE GET failed with HTTP {}", resp.status()));
     }
-    Err("Redirect limit exceeded".into())
+    Ok((effective_url, resp))
 }
 
 /// Pumps a legacy SSE HTTP response byte stream into bounded `(endpoint | message)` events.

@@ -1404,17 +1404,14 @@ async fn http_rejects_browser_origin_disallowed_host_and_oversized_4mib_body() {
     }
 
     // Oversized (> 4 MiB) POST body with Content-Length must return 413 Payload Too Large.
-    let oversized = vec![b'a'; MAX_EXTERNAL_HTTP_BODY_BYTES + 1];
-    let resp_len = client
-        .post(&url)
-        .bearer_auth(&*token)
-        .header("Accept", "application/json, text/event-stream")
-        .header("Content-Type", "application/json")
-        .body(oversized)
-        .send()
-        .await
-        .expect("send oversized Content-Length");
-    assert_eq!(resp_len.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    // Send headers only via raw TCP so Linux loopback does not race into EPIPE while writing 4 MiB
+    // after the server rejects on Content-Length early.
+    let oversized_len = MAX_EXTERNAL_HTTP_BODY_BYTES + 1;
+    let raw_oversized = format!(
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token_str}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nContent-Length: {oversized_len}\r\nConnection: close\r\n\r\n"
+    );
+    let oversized_code = send_raw_http_request(port, raw_oversized.as_bytes()).await;
+    assert_eq!(oversized_code, 413);
 
     // Oversized (> 4 MiB) chunked POST body without Content-Length must also return 413.
     let stream = TcpStream::connect(("127.0.0.1", port))

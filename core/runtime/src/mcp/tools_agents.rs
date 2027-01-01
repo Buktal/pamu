@@ -327,19 +327,15 @@ pub(crate) async fn handle_ask(
     )
     .await;
 
-    let mut archived = false;
-    if wait_outcome.is_terminal {
-        archived = session
-            .core
-            .services
-            .runtime
-            .archive_thread(dispatch.thread_id)
+    let archived = if wait_outcome.is_terminal {
+        tokio::time::timeout(std::time::Duration::from_secs(5), dispatch.archived_rx)
             .await
-            .is_ok();
-        if archived {
-            session.core.bump_thread_cursor(dispatch.thread_id);
-        }
-    }
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false)
+    } else {
+        false
+    };
 
     Ok(build_ask_receipt(
         dispatch.thread_id,
@@ -418,6 +414,7 @@ struct AskDispatchHandle {
     thread_id: Uuid,
     turn_id: Uuid,
     wait_events: tokio::sync::broadcast::Receiver<crate::model::ThreadEvent>,
+    archived_rx: tokio::sync::oneshot::Receiver<bool>,
 }
 
 /// Runs the under-lock TOCTOU policy recheck, creates the `read_only` thread, subscribes,
@@ -510,7 +507,7 @@ async fn dispatch_ask_turn(
         return Err(runtime_err(&err));
     }
 
-    session
+    let archived_rx = session
         .core
         .spawn_ask_auto_archiver(thread.id, turn_id, archiver_events);
 
@@ -518,6 +515,7 @@ async fn dispatch_ask_turn(
         thread_id: thread.id,
         turn_id,
         wait_events: sub.events,
+        archived_rx,
     })
 }
 

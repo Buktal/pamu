@@ -4,6 +4,7 @@
 
 use std::{io, time::Duration};
 
+use pamu_agent_runtime::extensions::is_same_origin;
 use pamu_platform::http::read_bounded_response;
 use pamu_provider_api::redaction::redact_secrets;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
@@ -210,6 +211,78 @@ pub(crate) async fn read_bounded_http_text(
         .await
         .map_err(|err| format!("HTTP response read failed: {err}"))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Classification for failures returned by [`send_same_origin_request`].
+pub(crate) enum SameOriginRequestError {
+    RedirectBlocked(String),
+    Transport(String),
+}
+
+/// Sends one HTTP request following at most `max_redirects` strictly same-origin hops
+/// (restricting `POST` redirects to HTTP 307/308) with a bounded upstream header timeout.
+pub(crate) async fn send_same_origin_request(
+    client: &reqwest::Client,
+    method: reqwest::Method,
+    initial_url: &reqwest::Url,
+    max_redirects: usize,
+    mut configure: impl FnMut(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(reqwest::Url, reqwest::Response), SameOriginRequestError> {
+    let mut current_url = initial_url.clone();
+    for hop in 0..=max_redirects {
+        let req = configure(client.request(method.clone(), current_url.clone()));
+        let resp = tokio::time::timeout(BRIDGE_UPSTREAM_HEADER_TIMEOUT, req.send())
+            .await
+            .map_err(|_| {
+                SameOriginRequestError::Transport(
+                    "Timed out waiting for upstream MCP HTTP headers".to_string(),
+                )
+            })?
+            .map_err(|err| SameOriginRequestError::Transport(err.to_string()))?;
+
+        if !resp.status().is_redirection() {
+            return Ok((current_url, resp));
+        }
+        if hop == max_redirects {
+            return Err(SameOriginRequestError::RedirectBlocked(format!(
+                "Upstream exceeded {max_redirects} same-origin redirects"
+            )));
+        }
+        if method == reqwest::Method::POST
+            && !matches!(
+                resp.status(),
+                reqwest::StatusCode::TEMPORARY_REDIRECT | reqwest::StatusCode::PERMANENT_REDIRECT
+            )
+        {
+            return Err(SameOriginRequestError::RedirectBlocked(format!(
+                "Blocked HTTP {} redirect on JSON-RPC POST",
+                resp.status().as_u16()
+            )));
+        }
+        let Some(location) = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        else {
+            return Err(SameOriginRequestError::RedirectBlocked(
+                "Redirect missing Location header".to_string(),
+            ));
+        };
+        let next = current_url
+            .join(location)
+            .map_err(|err| SameOriginRequestError::RedirectBlocked(err.to_string()))?;
+        if !is_same_origin(initial_url.as_str(), next.as_str()) {
+            return Err(SameOriginRequestError::RedirectBlocked(
+                "Blocked cross-origin redirect from upstream MCP server".to_string(),
+            ));
+        }
+        current_url = next;
+    }
+    Err(SameOriginRequestError::RedirectBlocked(
+        "Redirect limit exceeded".to_string(),
+    ))
 }
 
 /// Formats a scrubbed, UTF-8-safely truncated upstream HTTP error string for JSON-RPC errors.

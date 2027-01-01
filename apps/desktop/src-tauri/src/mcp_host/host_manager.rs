@@ -367,12 +367,25 @@ impl LocalMcpHost {
 
         if let Some(bound_port) = port_to_persist {
             let settings = Arc::clone(&self.settings);
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = settings.update(|desktop| {
+            match tokio::task::spawn_blocking(move || {
+                settings.update(|desktop| {
                     desktop.local_mcp.http_port = Some(bound_port);
-                });
+                })
             })
-            .await;
+            .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    log::warn!(
+                        "failed to persist auto-allocated local MCP HTTP port {bound_port}: {err:?}"
+                    );
+                }
+                Err(err) => {
+                    log::warn!(
+                        "settings persistence task aborted while saving local MCP HTTP port {bound_port}: {err}"
+                    );
+                }
+            }
         }
         Ok(Some(status))
     }
@@ -383,12 +396,21 @@ impl LocalMcpHost {
     ) -> Result<ExternalHttpStatus, ExternalHttpError> {
         self.stop_external_http().await;
         let settings = Arc::clone(&self.settings);
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = settings.update(|desktop| {
+        match tokio::task::spawn_blocking(move || {
+            settings.update(|desktop| {
                 desktop.local_mcp.http_port = None;
-            });
+            })
         })
-        .await;
+        .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                log::warn!("failed to clear local MCP HTTP port before rebind: {err:?}");
+            }
+            Err(err) => {
+                log::warn!("settings persistence task aborted before rebind: {err}");
+            }
+        }
         self.sync_external_http().await?.ok_or_else(|| {
             ExternalHttpError::BindFailed("external local MCP HTTP is disabled".to_string())
         })

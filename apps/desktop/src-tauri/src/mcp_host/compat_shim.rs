@@ -8,10 +8,8 @@
 use std::{collections::HashSet, io, process::Stdio};
 
 use futures_util::StreamExt;
-use http::StatusCode;
 use pamu_agent_runtime::{
-    extensions::{PAMU_MCP_SHIM_HEADERS_ENV, is_same_origin},
-    mcp::normalize_tools_list_jsonrpc_value,
+    extensions::PAMU_MCP_SHIM_HEADERS_ENV, mcp::normalize_tools_list_jsonrpc_value,
 };
 use pamu_platform::{
     http::{is_loopback_url, shared_loopback_http_client, shared_no_redirect_http_client},
@@ -24,9 +22,9 @@ use crate::mcp_host::{
     bridge::JSONRPC_DISCONNECTED_CODE,
     compat_shim_sse::run_sse_compat_shim,
     framing::{
-        BRIDGE_UPSTREAM_HEADER_TIMEOUT, BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES,
+        BoundedSseEventParser, MAX_BRIDGE_LINE_BYTES, SameOriginRequestError,
         format_scrubbed_http_error, read_bounded_http_text, read_bounded_ndjson_line,
-        write_ndjson_line,
+        send_same_origin_request, write_ndjson_line,
     },
 };
 
@@ -297,51 +295,32 @@ async fn send_shim_http_post(
     session_id: Option<&str>,
     body: &str,
 ) -> Result<reqwest::Response, String> {
-    let mut current_url = initial_url.clone();
-    for hop in 0..=MAX_SHIM_SAME_ORIGIN_REDIRECTS {
-        let mut req = client
-            .post(current_url.clone())
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json, text/event-stream")
-            .body(body.to_string());
-        for (name, value) in headers {
-            req = req.header(name.as_str(), value.as_str());
-        }
-        if let Some(sid) = session_id {
-            req = req.header("Mcp-Session-Id", sid);
-        }
-        let resp = tokio::time::timeout(BRIDGE_UPSTREAM_HEADER_TIMEOUT, req.send())
-            .await
-            .map_err(|_| "Timed out waiting for upstream MCP HTTP headers".to_string())?
-            .map_err(|err| err.to_string())?;
-        if resp.status().is_redirection() {
-            if hop == MAX_SHIM_SAME_ORIGIN_REDIRECTS {
-                return Err("Too many same-origin redirects".into());
+    let (_, resp) = send_same_origin_request(
+        client,
+        reqwest::Method::POST,
+        initial_url,
+        MAX_SHIM_SAME_ORIGIN_REDIRECTS,
+        |mut req| {
+            req = req
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .body(body.to_string());
+            for (name, value) in headers {
+                req = req.header(name.as_str(), value.as_str());
             }
-            if !matches!(
-                resp.status(),
-                StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-            ) {
-                return Err(format!(
-                    "Blocked HTTP {} redirect on JSON-RPC POST",
-                    resp.status().as_u16()
-                ));
+            if let Some(sid) = session_id {
+                req = req.header("Mcp-Session-Id", sid);
             }
-            let loc = resp
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| "Redirect missing Location header".to_string())?;
-            let next = current_url.join(loc).map_err(|err| err.to_string())?;
-            if !is_same_origin(initial_url.as_str(), next.as_str()) {
-                return Err("Cross-origin redirect blocked".into());
-            }
-            current_url = next;
-            continue;
+            req
+        },
+    )
+    .await
+    .map_err(|err| match err {
+        SameOriginRequestError::RedirectBlocked(msg) | SameOriginRequestError::Transport(msg) => {
+            msg
         }
-        return Ok(resp);
-    }
-    Err("Redirect limit exceeded".into())
+    })?;
+    Ok(resp)
 }
 
 /// Posts one JSON-RPC payload and streams SSE `data:` frames incrementally onto `writer`.
@@ -519,8 +498,14 @@ fn canonical_id_key(id: &Value) -> Option<String> {
 
 /// Loads optional HTTP headers passed into `pamu mcp-compat-shim` via `PAMU_MCP_SHIM_HEADERS_JSON`.
 fn load_shim_headers_from_env() -> Vec<(String, String)> {
-    std::env::var(PAMU_MCP_SHIM_HEADERS_ENV)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<(String, String)>>(&raw).ok())
-        .unwrap_or_default()
+    let Ok(raw) = std::env::var(PAMU_MCP_SHIM_HEADERS_ENV) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<Vec<(String, String)>>(&raw) {
+        Ok(headers) => headers,
+        Err(err) => {
+            eprintln!("pamu mcp-compat-shim: invalid {PAMU_MCP_SHIM_HEADERS_ENV}: {err}");
+            Vec::new()
+        }
+    }
 }
