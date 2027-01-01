@@ -191,39 +191,34 @@ function countDirtyTabsForTarget(
   ).length;
 }
 
-// Connects inline create, rename, and OS trash actions to backend IPC, tree state, and open tabs.
-export function useWorkspaceFileTreeCrud(params: {
+interface TreeCrudParams {
   executionRoot: ExecutionRootContext | null;
   tree: UseWorkspaceFileTreeResult;
   previewStore: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
   onRestoreTreeFocus?: () => void;
-}): UseWorkspaceFileTreeCrudResult {
-  const { executionRoot, tree, previewStore, onRestoreTreeFocus } = params;
+}
+
+// Manages inline create and rename sessions for the workspace file tree.
+function useInlineTreeEdit({
+  executionRoot,
+  tree,
+  previewStore,
+  onRestoreTreeFocus,
+}: TreeCrudParams) {
   const { t } = useTranslation();
   const [editSession, setEditSession] = useState<InlineTreeEditSession | null>(
     null,
   );
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [pendingTrashTarget, setPendingTrashTarget] =
-    useState<WorkspaceDirectoryEntry | null>(null);
-  const [trashing, setTrashing] = useState(false);
-  const byRoot = previewStore((state) => state.byRoot);
-  const pendingTrashDirtyCount = useMemo(
-    () =>
-      countDirtyTabsForTarget(
-        byRoot,
-        executionRoot?.rootKey,
-        pendingTrashTarget,
-      ),
-    [byRoot, executionRoot?.rootKey, pendingTrashTarget],
-  );
+
   const clearInlineError = useCallback(() => setInlineError(null), []);
   const cancelInlineEdit = useCallback(() => {
     setEditSession(null);
     setInlineError(null);
     onRestoreTreeFocus?.();
   }, [onRestoreTreeFocus]);
+
   const startCreate = useCallback(
     (kind: "file" | "directory", explicitParentDir?: string) => {
       if (!executionRoot) return;
@@ -242,6 +237,7 @@ export function useWorkspaceFileTreeCrud(params: {
     },
     [executionRoot, tree],
   );
+
   const startRename = useCallback(
     (entry: WorkspaceDirectoryEntry) => {
       if (!executionRoot) return;
@@ -257,6 +253,7 @@ export function useWorkspaceFileTreeCrud(params: {
     },
     [executionRoot],
   );
+
   const submitInlineEdit = useCallback(
     async (rawValue: string) => {
       if (!executionRoot || !editSession || submitting) return;
@@ -310,16 +307,54 @@ export function useWorkspaceFileTreeCrud(params: {
       tree,
     ],
   );
+
+  return {
+    editSession,
+    inlineError,
+    submitting,
+    clearInlineError,
+    startCreate,
+    startRename,
+    cancelInlineEdit,
+    submitInlineEdit,
+  };
+}
+
+// Manages OS trash confirmation state, dirty-tab counts, and post-trash focus restoration.
+function useTrashTreeEntry({
+  executionRoot,
+  tree,
+  previewStore,
+  onRestoreTreeFocus,
+}: TreeCrudParams) {
+  const { t } = useTranslation();
+  const [pendingTrashTarget, setPendingTrashTarget] =
+    useState<WorkspaceDirectoryEntry | null>(null);
+  const [trashing, setTrashing] = useState(false);
+  const byRoot = previewStore((state) => state.byRoot);
+
+  const pendingTrashDirtyCount = useMemo(
+    () =>
+      countDirtyTabsForTarget(
+        byRoot,
+        executionRoot?.rootKey,
+        pendingTrashTarget,
+      ),
+    [byRoot, executionRoot?.rootKey, pendingTrashTarget],
+  );
+
   const requestTrash = useCallback(
     (entry: WorkspaceDirectoryEntry) => setPendingTrashTarget(entry),
     [],
   );
+
   const cancelTrash = useCallback(() => {
     if (!trashing) {
       setPendingTrashTarget(null);
       onRestoreTreeFocus?.();
     }
   }, [onRestoreTreeFocus, trashing]);
+
   const confirmTrash = useCallback(async () => {
     if (!executionRoot || !pendingTrashTarget || trashing) return;
     const target = pendingTrashTarget;
@@ -353,20 +388,22 @@ export function useWorkspaceFileTreeCrud(params: {
     trashing,
     tree,
   ]);
+
   return {
-    editSession,
-    inlineError,
-    submitting,
     pendingTrashTarget,
     pendingTrashDirtyCount,
     trashing,
-    clearInlineError,
-    startCreate,
-    startRename,
-    cancelInlineEdit,
-    submitInlineEdit,
     requestTrash,
     cancelTrash,
     confirmTrash,
   };
+}
+
+// Connects inline create, rename, and OS trash actions to backend IPC, tree state, and open tabs.
+export function useWorkspaceFileTreeCrud(
+  params: TreeCrudParams,
+): UseWorkspaceFileTreeCrudResult {
+  const inlineEdit = useInlineTreeEdit(params);
+  const trash = useTrashTreeEntry(params);
+  return { ...inlineEdit, ...trash };
 }

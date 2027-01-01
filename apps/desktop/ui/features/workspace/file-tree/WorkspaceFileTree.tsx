@@ -359,6 +359,170 @@ function WorkspaceFileTreeVirtualItem({
   );
 }
 
+interface HandleTreeKeyDownParams {
+  event: KeyboardEvent<HTMLDivElement>;
+  editSession: InlineTreeEditSession | null;
+  rows: FlattenedFileTreeRow[];
+  selectedIndex: number;
+  expandedDirs: ReadonlySet<string>;
+  typeaheadBufferRef: RefObject<string>;
+  typeaheadTimerRef: RefObject<ReturnType<typeof setTimeout> | null>;
+  onSelectPath: (relativePath: string) => void;
+  onSelectFile: (relativePath: string) => void;
+  onToggleDirectory: (relativeDir: string) => void;
+  onStartRename?: (entry: WorkspaceDirectoryEntry) => void;
+  onRequestTrash?: (entry: WorkspaceDirectoryEntry) => void;
+  scrollToIndex: (index: number) => void;
+}
+
+// Handles WAI-ARIA TreeView keyboard navigation, CRUD shortcuts, and buffered typeahead.
+function handleWorkspaceFileTreeKeyDown({
+  event,
+  editSession,
+  rows,
+  selectedIndex,
+  expandedDirs,
+  typeaheadBufferRef,
+  typeaheadTimerRef,
+  onSelectPath,
+  onSelectFile,
+  onToggleDirectory,
+  onStartRename,
+  onRequestTrash,
+  scrollToIndex,
+}: HandleTreeKeyDownParams): void {
+  if (editSession || isImeComposing(event.nativeEvent)) return;
+  if (
+    event.target instanceof Node &&
+    !event.currentTarget.contains(event.target)
+  ) {
+    return;
+  }
+
+  const action = resolveTreeKeyAction({
+    key: event.key,
+    metaKey: event.metaKey,
+    isEditing: Boolean(editSession),
+    rows,
+    activeIndex: selectedIndex,
+    expandedDirs,
+  });
+  if (action) {
+    event.preventDefault();
+    if (action.type === "focus") {
+      onSelectPath(action.path);
+      scrollToIndex(action.index);
+    } else if (action.type === "toggleDir") {
+      onSelectPath(action.path);
+      onToggleDirectory(action.path);
+    } else if (action.type === "rename") {
+      const targetRow = rows.find((r) => r.node.id === action.path);
+      if (targetRow && onStartRename) onStartRename(targetRow.node.entry);
+    } else if (action.type === "trash") {
+      const targetRow = rows.find((r) => r.node.id === action.path);
+      if (targetRow && onRequestTrash) onRequestTrash(targetRow.node.entry);
+    } else {
+      onSelectPath(action.path);
+      onSelectFile(action.path);
+    }
+    return;
+  }
+
+  // Printable single-character WAI-ARIA typeahead without modifier keys.
+  if (
+    event.key.length === 1 &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    (event.key !== " " || typeaheadBufferRef.current.length > 0)
+  ) {
+    const nextQuery = `${typeaheadBufferRef.current}${event.key}`;
+    typeaheadBufferRef.current = nextQuery;
+    if (typeaheadTimerRef.current !== null) {
+      clearTimeout(typeaheadTimerRef.current);
+    }
+    typeaheadTimerRef.current = setTimeout(() => {
+      typeaheadBufferRef.current = "";
+      typeaheadTimerRef.current = null;
+    }, TYPEAHEAD_RESET_MS);
+
+    const match =
+      findTreeTypeaheadMatch({
+        rows,
+        activeIndex: selectedIndex,
+        query: nextQuery,
+      }) ??
+      (nextQuery.length > 1
+        ? findTreeTypeaheadMatch({
+            rows,
+            activeIndex: selectedIndex,
+            query: event.key,
+          })
+        : null);
+    if (match) {
+      event.preventDefault();
+      onSelectPath(match.path);
+      scrollToIndex(match.index);
+    }
+  }
+}
+
+// Renders loading, error, or empty placeholder states when no tree rows are shown.
+function WorkspaceFileTreeStatusPlaceholder({
+  rootLoading,
+  rootError,
+  onRetryRoot,
+}: {
+  rootLoading: boolean;
+  rootError: string | null;
+  onRetryRoot: () => void;
+}) {
+  const { t } = useTranslation();
+  if (rootLoading) {
+    return (
+      <div
+        data-testid="workspace-file-tree-loading"
+        className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground"
+      >
+        <AppSpinner className="size-4" />
+        <span>{t("files.loadingDirectory")}</span>
+      </div>
+    );
+  }
+  if (rootError) {
+    return (
+      <EmptyState
+        compact
+        data-testid="workspace-file-tree-error"
+        icon={
+          <AlertCircle className="size-4 text-destructive-surface-foreground" />
+        }
+        title={rootError}
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={onRetryRoot}
+          >
+            {t("files.retry")}
+          </Button>
+        }
+        className="min-h-0 flex-1"
+      />
+    );
+  }
+  return (
+    <EmptyState
+      compact
+      data-testid="workspace-file-tree-empty"
+      title={t("files.emptyDirectoryTitle")}
+      description={t("files.emptyDirectoryDescription")}
+      className="min-h-0 flex-1"
+    />
+  );
+}
+
 // Virtualized ARIA tree rendering lazy-loaded workspace folders and files with a hoisted context menu.
 export function WorkspaceFileTree({
   workspaceName,
@@ -466,84 +630,24 @@ export function WorkspaceFileTree({
     }
   }, [editSession, virtualRows, virtualizer]);
 
-  // Handles standard WAI-ARIA TreeView keyboard navigation and buffered typeahead while ignoring portaled menus and IME.
   const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
-      if (editSession || isImeComposing(event.nativeEvent)) return;
-      if (
-        event.target instanceof Node &&
-        !event.currentTarget.contains(event.target)
-      ) {
-        return;
-      }
-
-      const action = resolveTreeKeyAction({
-        key: event.key,
-        metaKey: event.metaKey,
-        isEditing: Boolean(editSession),
+    (event: KeyboardEvent<HTMLDivElement>) =>
+      handleWorkspaceFileTreeKeyDown({
+        event,
+        editSession,
         rows,
-        activeIndex: selectedIndex,
+        selectedIndex,
         expandedDirs,
-      });
-      if (action) {
-        event.preventDefault();
-        if (action.type === "focus") {
-          onSelectPath(action.path);
-          virtualizer.scrollToIndex(action.index, { align: "auto" });
-        } else if (action.type === "toggleDir") {
-          onSelectPath(action.path);
-          onToggleDirectory(action.path);
-        } else if (action.type === "rename") {
-          const targetRow = rows.find((r) => r.node.id === action.path);
-          if (targetRow && onStartRename) onStartRename(targetRow.node.entry);
-        } else if (action.type === "trash") {
-          const targetRow = rows.find((r) => r.node.id === action.path);
-          if (targetRow && onRequestTrash) onRequestTrash(targetRow.node.entry);
-        } else {
-          onSelectPath(action.path);
-          onSelectFile(action.path);
-        }
-        return;
-      }
-
-      // Printable single-character WAI-ARIA typeahead without modifier keys.
-      if (
-        event.key.length === 1 &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        (event.key !== " " || typeaheadBufferRef.current.length > 0)
-      ) {
-        const nextQuery = `${typeaheadBufferRef.current}${event.key}`;
-        typeaheadBufferRef.current = nextQuery;
-        if (typeaheadTimerRef.current !== null) {
-          clearTimeout(typeaheadTimerRef.current);
-        }
-        typeaheadTimerRef.current = setTimeout(() => {
-          typeaheadBufferRef.current = "";
-          typeaheadTimerRef.current = null;
-        }, TYPEAHEAD_RESET_MS);
-
-        const match =
-          findTreeTypeaheadMatch({
-            rows,
-            activeIndex: selectedIndex,
-            query: nextQuery,
-          }) ??
-          (nextQuery.length > 1
-            ? findTreeTypeaheadMatch({
-                rows,
-                activeIndex: selectedIndex,
-                query: event.key,
-              })
-            : null);
-        if (match) {
-          event.preventDefault();
-          onSelectPath(match.path);
-          virtualizer.scrollToIndex(match.index, { align: "auto" });
-        }
-      }
-    },
+        typeaheadBufferRef,
+        typeaheadTimerRef,
+        onSelectPath,
+        onSelectFile,
+        onToggleDirectory,
+        onStartRename,
+        onRequestTrash,
+        scrollToIndex: (index) =>
+          virtualizer.scrollToIndex(index, { align: "auto" }),
+      }),
     [
       editSession,
       expandedDirs,
@@ -558,50 +662,12 @@ export function WorkspaceFileTree({
     ],
   );
 
-  if (rootLoading) {
+  if (rootLoading || rootError || virtualRows.length === 0) {
     return (
-      <div
-        data-testid="workspace-file-tree-loading"
-        className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground"
-      >
-        <AppSpinner className="size-4" />
-        <span>{t("files.loadingDirectory")}</span>
-      </div>
-    );
-  }
-
-  if (rootError) {
-    return (
-      <EmptyState
-        compact
-        data-testid="workspace-file-tree-error"
-        icon={
-          <AlertCircle className="size-4 text-destructive-surface-foreground" />
-        }
-        title={rootError}
-        action={
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={onRetryRoot}
-          >
-            {t("files.retry")}
-          </Button>
-        }
-        className="min-h-0 flex-1"
-      />
-    );
-  }
-
-  if (virtualRows.length === 0) {
-    return (
-      <EmptyState
-        compact
-        data-testid="workspace-file-tree-empty"
-        title={t("files.emptyDirectoryTitle")}
-        description={t("files.emptyDirectoryDescription")}
-        className="min-h-0 flex-1"
+      <WorkspaceFileTreeStatusPlaceholder
+        rootLoading={rootLoading}
+        rootError={rootError}
+        onRetryRoot={onRetryRoot}
       />
     );
   }
