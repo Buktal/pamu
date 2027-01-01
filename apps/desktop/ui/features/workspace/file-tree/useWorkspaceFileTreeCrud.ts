@@ -1,0 +1,372 @@
+/**
+ * Orchestrates inline file/folder creation, inline rename, and OS trash confirmation
+ * for `WorkspaceFilesPane`, keeping preview tabs, layout tabs, expanded folders, and focus in sync.
+ */
+import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
+import { useCallback, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { StoreApi, UseBoundStore } from "zustand";
+import {
+  createWorkspaceDirectory,
+  createWorkspaceFile,
+  renameWorkspaceEntry,
+  trashWorkspaceEntry,
+} from "@/agent/client";
+import {
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "@/features/workspace/file-preview";
+import {
+  isTabDirty,
+  matchesRelativePathOrDescendant,
+} from "@/features/workspace/file-preview/quickEditHelpers";
+import { extractErrorMessage } from "@/i18n";
+import {
+  type ExecutionRootContext,
+  extractPathBasename,
+  getAncestorDirs,
+  getParentRelativeDir,
+  normalizeRelativePath,
+} from "@/lib/executionRoot";
+import { appToast, useLayoutStore } from "@/state";
+import {
+  flattenVisibleTreeRows,
+  type InlineTreeEditSession,
+  resolveCreateTargetDir,
+  resolveNextFocusPathAfterTrash,
+  validateInlineEntryName,
+} from "./fileTreeModel";
+import type { UseWorkspaceFileTreeResult } from "./useWorkspaceFileTree";
+
+export interface UseWorkspaceFileTreeCrudResult {
+  editSession: InlineTreeEditSession | null;
+  inlineError: string | null;
+  submitting: boolean;
+  pendingTrashTarget: WorkspaceDirectoryEntry | null;
+  pendingTrashDirtyCount: number;
+  trashing: boolean;
+  clearInlineError: () => void;
+  startCreate: (kind: "file" | "directory", explicitParentDir?: string) => void;
+  startRename: (entry: WorkspaceDirectoryEntry) => void;
+  cancelInlineEdit: () => void;
+  submitInlineEdit: (rawValue: string) => Promise<void>;
+  requestTrash: (entry: WorkspaceDirectoryEntry) => void;
+  cancelTrash: () => void;
+  confirmTrash: () => Promise<void>;
+}
+
+// Rewrites expanded directory keys when a folder is renamed so open subtrees stay expanded.
+function remapExpandedDirs(
+  expandedDirs: ReadonlySet<string>,
+  fromPath: string,
+  toPath: string,
+): Set<string> {
+  const next = new Set<string>();
+  for (const dir of expandedDirs) {
+    if (dir === fromPath) next.add(toPath);
+    else if (dir.startsWith(`${fromPath}/`))
+      next.add(`${toPath}${dir.slice(fromPath.length)}`);
+    else next.add(dir);
+  }
+  return next;
+}
+
+// Executes a file/folder creation IPC call, refreshes loaded ancestors, and reveals the new entry.
+async function executeCreateMutation(params: {
+  executionRoot: ExecutionRootContext;
+  kind: "file" | "directory";
+  fullPath: string;
+  tree: UseWorkspaceFileTreeResult;
+}): Promise<void> {
+  const { executionRoot, kind, fullPath, tree } = params;
+  const result =
+    kind === "directory"
+      ? await createWorkspaceDirectory({
+          workspaceId: executionRoot.workspaceId,
+          relativePath: fullPath,
+          worktreePath: executionRoot.worktreePath,
+        })
+      : await createWorkspaceFile({
+          workspaceId: executionRoot.workspaceId,
+          relativePath: fullPath,
+          worktreePath: executionRoot.worktreePath,
+        });
+  const loadedAncestors = getAncestorDirs(result.relativePath).filter((dir) =>
+    tree.state.loadedDirs.has(dir),
+  );
+  if (loadedAncestors.length > 0) {
+    await tree.refreshDirectories(loadedAncestors, true);
+  }
+  await tree.revealMatch({
+    relativePath: result.relativePath,
+    label: extractPathBasename(result.relativePath),
+    kind: result.kind,
+  });
+}
+
+// Executes a rename IPC call, retargets open preview/layout tabs, and refreshes the parent folder.
+async function executeRenameMutation(params: {
+  executionRoot: ExecutionRootContext;
+  session: Extract<InlineTreeEditSession, { mode: "rename" }>;
+  fullPath: string;
+  tree: UseWorkspaceFileTreeResult;
+  previewStore: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
+}): Promise<void> {
+  const { executionRoot, session, fullPath, tree, previewStore } = params;
+  const result = await renameWorkspaceEntry({
+    workspaceId: executionRoot.workspaceId,
+    fromRelativePath: session.targetPath,
+    toRelativePath: fullPath,
+    worktreePath: executionRoot.worktreePath,
+  });
+  previewStore
+    .getState()
+    .retargetPaths(
+      executionRoot.rootKey,
+      session.targetPath,
+      result.relativePath,
+    );
+  if (previewStore === useWorkspaceFilePreviewStore) {
+    useLayoutStore
+      .getState()
+      .retargetFileTabs(
+        executionRoot.rootKey,
+        session.targetPath,
+        result.relativePath,
+      );
+  }
+  if (session.kind === "directory") {
+    tree.setExpandedDirs(
+      remapExpandedDirs(
+        tree.state.expandedDirs,
+        session.targetPath,
+        result.relativePath,
+      ),
+    );
+  }
+  await tree.refreshDirectories([result.parentDir], true);
+  tree.selectPath(result.relativePath);
+}
+
+// Executes an OS trash IPC call, closes affected preview/layout tabs, and refreshes the parent folder.
+async function executeTrashMutation(params: {
+  executionRoot: ExecutionRootContext;
+  target: WorkspaceDirectoryEntry;
+  nextFocusPath: string | null;
+  tree: UseWorkspaceFileTreeResult;
+  previewStore: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
+}): Promise<void> {
+  const { executionRoot, target, nextFocusPath, tree, previewStore } = params;
+  const result = await trashWorkspaceEntry({
+    workspaceId: executionRoot.workspaceId,
+    relativePath: target.relativePath,
+    worktreePath: executionRoot.worktreePath,
+  });
+  previewStore
+    .getState()
+    .closeTabsForPath(executionRoot.rootKey, result.relativePath);
+  if (previewStore === useWorkspaceFilePreviewStore) {
+    useLayoutStore
+      .getState()
+      .closeFileTabsForPath(executionRoot.rootKey, result.relativePath);
+  }
+  await tree.refreshDirectories([result.parentDir], true);
+  if (nextFocusPath) tree.selectPath(nextFocusPath);
+}
+
+// Counts dirty open preview tabs matching `target` or its descendants in `rootKey`.
+function countDirtyTabsForTarget(
+  byRoot: WorkspaceFilePreviewStoreState["byRoot"],
+  rootKey: string | undefined,
+  target: WorkspaceDirectoryEntry | null,
+): number {
+  if (!rootKey || !target) return 0;
+  const root = byRoot[rootKey];
+  if (!root) return 0;
+  const clean = normalizeRelativePath(target.relativePath);
+  return root.tabs.filter(
+    (tab) =>
+      matchesRelativePathOrDescendant(tab.relativePath, clean) &&
+      isTabDirty(tab),
+  ).length;
+}
+
+// Connects inline create, rename, and OS trash actions to backend IPC, tree state, and open tabs.
+export function useWorkspaceFileTreeCrud(params: {
+  executionRoot: ExecutionRootContext | null;
+  tree: UseWorkspaceFileTreeResult;
+  previewStore: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
+  onRestoreTreeFocus?: () => void;
+}): UseWorkspaceFileTreeCrudResult {
+  const { executionRoot, tree, previewStore, onRestoreTreeFocus } = params;
+  const { t } = useTranslation();
+  const [editSession, setEditSession] = useState<InlineTreeEditSession | null>(
+    null,
+  );
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [pendingTrashTarget, setPendingTrashTarget] =
+    useState<WorkspaceDirectoryEntry | null>(null);
+  const [trashing, setTrashing] = useState(false);
+  const byRoot = previewStore((state) => state.byRoot);
+  const pendingTrashDirtyCount = useMemo(
+    () =>
+      countDirtyTabsForTarget(
+        byRoot,
+        executionRoot?.rootKey,
+        pendingTrashTarget,
+      ),
+    [byRoot, executionRoot?.rootKey, pendingTrashTarget],
+  );
+  const clearInlineError = useCallback(() => setInlineError(null), []);
+  const cancelInlineEdit = useCallback(() => {
+    setEditSession(null);
+    setInlineError(null);
+    onRestoreTreeFocus?.();
+  }, [onRestoreTreeFocus]);
+  const startCreate = useCallback(
+    (kind: "file" | "directory", explicitParentDir?: string) => {
+      if (!executionRoot) return;
+      const parentDir =
+        explicitParentDir !== undefined
+          ? normalizeRelativePath(explicitParentDir)
+          : resolveCreateTargetDir(
+              tree.state.selectedPath,
+              tree.state.childrenByDir,
+            );
+      if (parentDir && !tree.state.expandedDirs.has(parentDir)) {
+        tree.setExpandedDirs(new Set([...tree.state.expandedDirs, parentDir]));
+      }
+      setInlineError(null);
+      setEditSession({ mode: "create", kind, parentDir });
+    },
+    [executionRoot, tree],
+  );
+  const startRename = useCallback(
+    (entry: WorkspaceDirectoryEntry) => {
+      if (!executionRoot) return;
+      const targetPath = normalizeRelativePath(entry.relativePath);
+      setInlineError(null);
+      setEditSession({
+        mode: "rename",
+        kind: entry.kind,
+        targetPath,
+        parentDir: getParentRelativeDir(targetPath),
+        initialName: entry.name,
+      });
+    },
+    [executionRoot],
+  );
+  const submitInlineEdit = useCallback(
+    async (rawValue: string) => {
+      if (!executionRoot || !editSession || submitting) return;
+      const v = validateInlineEntryName(rawValue, editSession.mode);
+      if (!v.ok) return setInlineError(t(v.errorKey));
+      if (
+        editSession.mode === "rename" &&
+        v.normalized === editSession.initialName
+      ) {
+        return cancelInlineEdit();
+      }
+      const fullPath = editSession.parentDir
+        ? `${editSession.parentDir}/${v.normalized}`
+        : v.normalized;
+      setSubmitting(true);
+      setInlineError(null);
+      try {
+        if (editSession.mode === "create") {
+          await executeCreateMutation({
+            executionRoot,
+            kind: editSession.kind,
+            fullPath,
+            tree,
+          });
+          setEditSession(null);
+        } else {
+          await executeRenameMutation({
+            executionRoot,
+            session: editSession,
+            fullPath,
+            tree,
+            previewStore,
+          });
+          setEditSession(null);
+          onRestoreTreeFocus?.();
+        }
+      } catch (error) {
+        setInlineError(extractErrorMessage(error) ?? String(error));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      cancelInlineEdit,
+      editSession,
+      executionRoot,
+      onRestoreTreeFocus,
+      previewStore,
+      submitting,
+      t,
+      tree,
+    ],
+  );
+  const requestTrash = useCallback(
+    (entry: WorkspaceDirectoryEntry) => setPendingTrashTarget(entry),
+    [],
+  );
+  const cancelTrash = useCallback(() => {
+    if (!trashing) {
+      setPendingTrashTarget(null);
+      onRestoreTreeFocus?.();
+    }
+  }, [onRestoreTreeFocus, trashing]);
+  const confirmTrash = useCallback(async () => {
+    if (!executionRoot || !pendingTrashTarget || trashing) return;
+    const target = pendingTrashTarget;
+    const nextFocusPath = resolveNextFocusPathAfterTrash(
+      flattenVisibleTreeRows(tree.nodes),
+      target.relativePath,
+    );
+    setTrashing(true);
+    try {
+      await executeTrashMutation({
+        executionRoot,
+        target,
+        nextFocusPath,
+        tree,
+        previewStore,
+      });
+      setPendingTrashTarget(null);
+      onRestoreTreeFocus?.();
+      appToast.info(t("files.trashedNotice", { name: target.name }));
+    } catch (error) {
+      appToast.error(extractErrorMessage(error) ?? String(error));
+    } finally {
+      setTrashing(false);
+    }
+  }, [
+    executionRoot,
+    onRestoreTreeFocus,
+    pendingTrashTarget,
+    previewStore,
+    t,
+    trashing,
+    tree,
+  ]);
+  return {
+    editSession,
+    inlineError,
+    submitting,
+    pendingTrashTarget,
+    pendingTrashDirtyCount,
+    trashing,
+    clearInlineError,
+    startCreate,
+    startRename,
+    cancelInlineEdit,
+    submitInlineEdit,
+    requestTrash,
+    cancelTrash,
+    confirmTrash,
+  };
+}

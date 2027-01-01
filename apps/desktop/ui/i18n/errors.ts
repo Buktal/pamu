@@ -95,6 +95,7 @@ const zhErrorCodes = {
   terminal_invalid_size: "终端行列尺寸无效。",
   terminal_invalid_shell: "终端 Shell 配置无效，请检查设置中的路径。",
   workspace_entry_not_found: "找不到指定的工作区文件或目录。",
+  workspace_entry_already_exists: "目标路径已存在同名文件或目录。",
   workspace_path_not_file: "目标路径不是文件。",
   workspace_path_not_directory: "目标路径不是目录。",
   workspace_entry_unreadable: "无法读取指定的工作区文件或目录。",
@@ -364,6 +365,8 @@ const enErrorCodes = {
     "Terminal shell configuration is invalid. Check the shell path in Settings.",
   workspace_entry_not_found:
     "The requested workspace file or directory could not be found.",
+  workspace_entry_already_exists:
+    "A file or folder already exists at that path.",
   workspace_path_not_file: "The target workspace path is not a file.",
   workspace_path_not_directory: "The target workspace path is not a directory.",
   workspace_entry_unreadable:

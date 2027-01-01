@@ -38,6 +38,7 @@ r2d2_sqlite = { workspace = true }
 reqwest = { workspace = true }
 rmcp = { workspace = true }
 rusqlite = { workspace = true, features = ["backup"] }
+same-file = { workspace = true }
 sanitize-filename = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -49,6 +50,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 toml = { workspace = true }
+trash = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 vte = { workspace = true }

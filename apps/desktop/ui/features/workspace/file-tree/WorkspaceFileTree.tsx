@@ -8,18 +8,10 @@ import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
 import { WORKSPACE_DIR_MAX_ENTRIES } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import {
-  AlertCircle,
-  AtSign,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  FolderOpen,
-  Globe,
-  Link2,
-} from "lucide-react";
+import { AlertCircle, ChevronRight, Link2 } from "lucide-react";
 import {
   type KeyboardEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -31,30 +23,26 @@ import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import {
-  AppContextMenuContent,
-  AppContextMenuItem,
-} from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import {
-  ContextMenu,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { isHtmlWorkspacePath } from "@/lib/browser-preview";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
+  buildVirtualizedTreeRows,
   dispatchTreeRowClick,
   type FlattenedFileTreeRow,
   findTreeTypeaheadMatch,
   flattenVisibleTreeRows,
   type GitFileStatusKind,
+  type InlineTreeEditSession,
   resolveTreeEntryColorClass,
   resolveTreeKeyAction,
+  type VirtualizedTreeRow,
   type WorkspaceFileTreeNode,
 } from "./fileTreeModel";
+import { WorkspaceFileTreeContextMenu } from "./WorkspaceFileTreeContextMenu";
+import { WorkspaceFileTreeInlineInput } from "./WorkspaceFileTreeInlineInput";
 import type { RevealTarget } from "./workspaceFileTreeController";
 
 const TREE_ROW_HEIGHT = 28;
@@ -84,6 +72,16 @@ export interface WorkspaceFileTreeProps {
   onPreviewHtml?: (entry: WorkspaceDirectoryEntry) => void;
   onInsertMention: (entry: WorkspaceDirectoryEntry) => void;
   onRetryRoot: () => void;
+  treeContainerRef?: RefObject<HTMLDivElement | null>;
+  editSession?: InlineTreeEditSession | null;
+  inlineError?: string | null;
+  inlineSubmitting?: boolean;
+  onClearInlineError?: () => void;
+  onSubmitInlineEdit?: (value: string) => Promise<void>;
+  onCancelInlineEdit?: () => void;
+  onStartCreate?: (kind: "file" | "directory", parentDir?: string) => void;
+  onStartRename?: (entry: WorkspaceDirectoryEntry) => void;
+  onRequestTrash?: (entry: WorkspaceDirectoryEntry) => void;
 }
 
 // Maps optional Git status to a compact single-letter semantic indicator for tree rows.
@@ -267,81 +265,97 @@ function WorkspaceFileTreeRow({
   );
 }
 
-// Renders the hoisted context menu actions for a workspace tree entry.
-function WorkspaceFileTreeContextMenu({
-  entry,
-  onCopyRelativePath,
-  onCopyAbsolutePath,
-  onRevealInFileManager,
-  onOpenExternal,
-  onPreviewHtml,
-  onInsertMention,
+// Renders one virtualized item: either an inline create/rename input or a standard tree row.
+function WorkspaceFileTreeVirtualItem({
+  item,
+  virtualIndex,
+  translateY,
+  treeId,
+  selectedPath,
+  expandedDirs,
+  highlightedPath,
+  gitStatusByPath,
+  editSession,
+  inlineError,
+  inlineSubmitting,
+  onClearInlineError,
+  onSubmitInlineEdit,
+  onCancelInlineEdit,
+  onToggleDirectory,
+  onSelectFile,
+  onSelectPath,
+  onOpenContextMenu,
 }: {
-  entry: WorkspaceDirectoryEntry;
-  onCopyRelativePath: (entry: WorkspaceDirectoryEntry) => void;
-  onCopyAbsolutePath: (entry: WorkspaceDirectoryEntry) => void;
-  onRevealInFileManager: (entry: WorkspaceDirectoryEntry) => void;
-  onOpenExternal: (entry: WorkspaceDirectoryEntry) => void;
-  onPreviewHtml?: (entry: WorkspaceDirectoryEntry) => void;
-  onInsertMention: (entry: WorkspaceDirectoryEntry) => void;
+  item: VirtualizedTreeRow;
+  virtualIndex: number;
+  translateY: number;
+  treeId: string;
+  selectedPath: string | null;
+  expandedDirs: ReadonlySet<string>;
+  highlightedPath: string | null;
+  gitStatusByPath?: ReadonlyMap<string, GitFileStatusKind>;
+  editSession: InlineTreeEditSession | null;
+  inlineError: string | null;
+  inlineSubmitting: boolean;
+  onClearInlineError?: () => void;
+  onSubmitInlineEdit?: (value: string) => Promise<void>;
+  onCancelInlineEdit?: () => void;
+  onToggleDirectory: (relativeDir: string) => void;
+  onSelectFile: (relativePath: string) => void;
+  onSelectPath: (relativePath: string) => void;
+  onOpenContextMenu: (entry: WorkspaceDirectoryEntry) => void;
 }) {
-  const { t } = useTranslation();
-  const canPreviewHtml =
-    Boolean(onPreviewHtml) &&
-    entry.kind === "file" &&
-    isHtmlWorkspacePath(entry.relativePath);
+  if (item.kind === "inlineCreate") {
+    return (
+      <WorkspaceFileTreeInlineInput
+        mode="create"
+        entryKind={item.entryKind}
+        level={item.level}
+        translateY={translateY}
+        rowHeight={TREE_ROW_HEIGHT}
+        error={inlineError}
+        submitting={inlineSubmitting}
+        onClearError={onClearInlineError ?? (() => {})}
+        onSubmit={onSubmitInlineEdit ?? (async () => {})}
+        onCancel={onCancelInlineEdit ?? (() => {})}
+      />
+    );
+  }
+  const { row } = item;
+  if (
+    editSession?.mode === "rename" &&
+    editSession.targetPath === row.node.id
+  ) {
+    return (
+      <WorkspaceFileTreeInlineInput
+        mode="rename"
+        entryKind={row.node.entry.kind}
+        level={row.level}
+        translateY={translateY}
+        rowHeight={TREE_ROW_HEIGHT}
+        initialValue={editSession.initialName}
+        error={inlineError}
+        submitting={inlineSubmitting}
+        onClearError={onClearInlineError ?? (() => {})}
+        onSubmit={onSubmitInlineEdit ?? (async () => {})}
+        onCancel={onCancelInlineEdit ?? (() => {})}
+      />
+    );
+  }
   return (
-    <AppContextMenuContent className="min-w-52">
-      {canPreviewHtml && onPreviewHtml && (
-        <>
-          <AppContextMenuItem
-            onClick={() => onPreviewHtml(entry)}
-            className="text-sm"
-          >
-            <Globe className="size-3.5" />
-            <span>{t("markdown.previewHtmlInBrowser")}</span>
-          </AppContextMenuItem>
-          <ContextMenuSeparator />
-        </>
-      )}
-      <AppContextMenuItem
-        onClick={() => onCopyRelativePath(entry)}
-        className="text-sm"
-      >
-        <Copy className="size-3.5" />
-        <span>{t("files.copyRelativePath")}</span>
-      </AppContextMenuItem>
-      <AppContextMenuItem
-        onClick={() => onCopyAbsolutePath(entry)}
-        className="text-sm"
-      >
-        <Copy className="size-3.5" />
-        <span>{t("files.copyAbsolutePath")}</span>
-      </AppContextMenuItem>
-      <ContextMenuSeparator />
-      <AppContextMenuItem
-        onClick={() => onRevealInFileManager(entry)}
-        className="text-sm"
-      >
-        <FolderOpen className="size-3.5" />
-        <span>{t("files.revealInFileManager")}</span>
-      </AppContextMenuItem>
-      <AppContextMenuItem
-        onClick={() => onOpenExternal(entry)}
-        className="text-sm"
-      >
-        <ExternalLink className="size-3.5" />
-        <span>{t("files.openExternal")}</span>
-      </AppContextMenuItem>
-      <ContextMenuSeparator />
-      <AppContextMenuItem
-        onClick={() => onInsertMention(entry)}
-        className="text-sm"
-      >
-        <AtSign className="size-3.5" />
-        <span>{t("files.insertMention")}</span>
-      </AppContextMenuItem>
-    </AppContextMenuContent>
+    <WorkspaceFileTreeRow
+      row={row}
+      rowDomId={`${treeId}-row-${virtualIndex}`}
+      translateY={translateY}
+      isSelected={selectedPath === row.node.id}
+      isExpanded={expandedDirs.has(row.node.id)}
+      isHighlighted={highlightedPath === row.node.id}
+      gitStatus={gitStatusByPath?.get(row.node.id)}
+      onToggleDirectory={onToggleDirectory}
+      onSelectFile={onSelectFile}
+      onSelectPath={onSelectPath}
+      onOpenContextMenu={onOpenContextMenu}
+    />
   );
 }
 
@@ -367,24 +381,50 @@ export function WorkspaceFileTree({
   onPreviewHtml,
   onInsertMention,
   onRetryRoot,
+  treeContainerRef,
+  editSession = null,
+  inlineError = null,
+  inlineSubmitting = false,
+  onClearInlineError,
+  onSubmitInlineEdit,
+  onCancelInlineEdit,
+  onStartCreate,
+  onStartRename,
+  onRequestTrash,
 }: WorkspaceFileTreeProps) {
   const { t } = useTranslation();
   const treeId = useId();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const internalScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = treeContainerRef ?? internalScrollRef;
   const typeaheadBufferRef = useRef("");
   const typeaheadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextEntry, setContextEntry] =
     useState<WorkspaceDirectoryEntry | null>(null);
 
   const rows = useMemo(() => flattenVisibleTreeRows(nodes), [nodes]);
+  const virtualRows = useMemo(
+    () => buildVirtualizedTreeRows(rows, editSession),
+    [editSession, rows],
+  );
   const selectedIndex = useMemo(
     () =>
       selectedPath ? rows.findIndex((row) => row.node.id === selectedPath) : -1,
     [rows, selectedPath],
   );
+  const selectedVirtualIndex = useMemo(
+    () =>
+      selectedPath
+        ? virtualRows.findIndex(
+            (item) =>
+              item.kind === "entry" && item.row.node.id === selectedPath,
+          )
+        : -1,
+    [selectedPath, virtualRows],
+  );
 
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: virtualRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => TREE_ROW_HEIGHT,
     overscan: TREE_OVERSCAN,
@@ -403,15 +443,33 @@ export function WorkspaceFileTree({
   // Scrolls the virtualized tree cleanly to a search-revealed node even when far outside the viewport.
   useEffect(() => {
     if (!revealTarget) return;
-    const index = rows.findIndex((row) => row.node.id === revealTarget.path);
+    const index = virtualRows.findIndex(
+      (item) => item.kind === "entry" && item.row.node.id === revealTarget.path,
+    );
     if (index === -1) return;
     virtualizer.scrollToIndex(index, { align: "center" });
-  }, [revealTarget, rows, virtualizer]);
+  }, [revealTarget, virtualRows, virtualizer]);
+
+  // Scrolls the virtualized tree to an inline create or rename row when editing starts.
+  useEffect(() => {
+    if (!editSession) return;
+    const index =
+      editSession.mode === "create"
+        ? virtualRows.findIndex((item) => item.kind === "inlineCreate")
+        : virtualRows.findIndex(
+            (item) =>
+              item.kind === "entry" &&
+              item.row.node.id === editSession.targetPath,
+          );
+    if (index !== -1) {
+      virtualizer.scrollToIndex(index, { align: "auto" });
+    }
+  }, [editSession, virtualRows, virtualizer]);
 
   // Handles standard WAI-ARIA TreeView keyboard navigation and buffered typeahead while ignoring portaled menus and IME.
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (isImeComposing(event.nativeEvent)) return;
+      if (editSession || isImeComposing(event.nativeEvent)) return;
       if (
         event.target instanceof Node &&
         !event.currentTarget.contains(event.target)
@@ -421,6 +479,8 @@ export function WorkspaceFileTree({
 
       const action = resolveTreeKeyAction({
         key: event.key,
+        metaKey: event.metaKey,
+        isEditing: Boolean(editSession),
         rows,
         activeIndex: selectedIndex,
         expandedDirs,
@@ -433,6 +493,12 @@ export function WorkspaceFileTree({
         } else if (action.type === "toggleDir") {
           onSelectPath(action.path);
           onToggleDirectory(action.path);
+        } else if (action.type === "rename") {
+          const targetRow = rows.find((r) => r.node.id === action.path);
+          if (targetRow && onStartRename) onStartRename(targetRow.node.entry);
+        } else if (action.type === "trash") {
+          const targetRow = rows.find((r) => r.node.id === action.path);
+          if (targetRow && onRequestTrash) onRequestTrash(targetRow.node.entry);
         } else {
           onSelectPath(action.path);
           onSelectFile(action.path);
@@ -479,9 +545,12 @@ export function WorkspaceFileTree({
       }
     },
     [
+      editSession,
       expandedDirs,
+      onRequestTrash,
       onSelectFile,
       onSelectPath,
+      onStartRename,
       onToggleDirectory,
       rows,
       selectedIndex,
@@ -525,7 +594,7 @@ export function WorkspaceFileTree({
     );
   }
 
-  if (rows.length === 0) {
+  if (virtualRows.length === 0) {
     return (
       <EmptyState
         compact
@@ -539,10 +608,12 @@ export function WorkspaceFileTree({
 
   const virtualItems = virtualizer.getVirtualItems();
   const isSelectedMounted =
-    selectedIndex >= 0 &&
-    virtualItems.some((virtualRow) => virtualRow.index === selectedIndex);
+    selectedVirtualIndex >= 0 &&
+    virtualItems.some(
+      (virtualRow) => virtualRow.index === selectedVirtualIndex,
+    );
   const activeDescendantId = isSelectedMounted
-    ? `${treeId}-row-${selectedIndex}`
+    ? `${treeId}-row-${selectedVirtualIndex}`
     : undefined;
 
   return (
@@ -559,8 +630,9 @@ export function WorkspaceFileTree({
         />
       )}
       <ContextMenu
-        open={contextEntry !== null}
+        open={contextMenuOpen}
         onOpenChange={(open) => {
+          setContextMenuOpen(open);
           if (!open) setContextEntry(null);
         }}
       >
@@ -572,6 +644,7 @@ export function WorkspaceFileTree({
               !event.target.closest("[data-tree-row-path]")
             ) {
               setContextEntry(null);
+              if (onStartCreate) setContextMenuOpen(true);
             }
           }}
         >
@@ -590,22 +663,39 @@ export function WorkspaceFileTree({
               style={{ height: virtualizer.getTotalSize() }}
             >
               {virtualItems.map((virtualRow) => {
-                const row = rows[virtualRow.index];
-                if (!row) return null;
+                const item = virtualRows[virtualRow.index];
+                if (!item) return null;
+                const key =
+                  item.kind === "inlineCreate"
+                    ? item.id
+                    : editSession?.mode === "rename" &&
+                        editSession.targetPath === item.row.node.id
+                      ? `rename:${item.row.node.id}`
+                      : item.row.node.id;
                 return (
-                  <WorkspaceFileTreeRow
-                    key={row.node.id}
-                    row={row}
-                    rowDomId={`${treeId}-row-${virtualRow.index}`}
+                  <WorkspaceFileTreeVirtualItem
+                    key={key}
+                    item={item}
+                    virtualIndex={virtualRow.index}
                     translateY={virtualRow.start}
-                    isSelected={selectedPath === row.node.id}
-                    isExpanded={expandedDirs.has(row.node.id)}
-                    isHighlighted={highlightedPath === row.node.id}
-                    gitStatus={gitStatusByPath?.get(row.node.id)}
+                    treeId={treeId}
+                    selectedPath={selectedPath}
+                    expandedDirs={expandedDirs}
+                    highlightedPath={highlightedPath}
+                    gitStatusByPath={gitStatusByPath}
+                    editSession={editSession}
+                    inlineError={inlineError}
+                    inlineSubmitting={inlineSubmitting}
+                    onClearInlineError={onClearInlineError}
+                    onSubmitInlineEdit={onSubmitInlineEdit}
+                    onCancelInlineEdit={onCancelInlineEdit}
                     onToggleDirectory={onToggleDirectory}
                     onSelectFile={onSelectFile}
                     onSelectPath={onSelectPath}
-                    onOpenContextMenu={setContextEntry}
+                    onOpenContextMenu={(entry) => {
+                      setContextEntry(entry);
+                      setContextMenuOpen(true);
+                    }}
                   />
                 );
               })}
@@ -613,9 +703,12 @@ export function WorkspaceFileTree({
           </div>
         </ContextMenuTrigger>
 
-        {contextEntry && (
+        {(contextEntry !== null || Boolean(onStartCreate)) && (
           <WorkspaceFileTreeContextMenu
             entry={contextEntry}
+            onStartCreate={onStartCreate}
+            onStartRename={onStartRename}
+            onRequestTrash={onRequestTrash}
             onCopyRelativePath={onCopyRelativePath}
             onCopyAbsolutePath={onCopyAbsolutePath}
             onRevealInFileManager={onRevealInFileManager}

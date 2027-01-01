@@ -32,6 +32,8 @@ import {
   MAX_FILE_PREVIEW_TABS,
   type OpenFileTabResult,
   previewPayloadBytes,
+  removePreviewRootPaths,
+  retargetPreviewRootPaths,
   type SaveFileTabResult,
   type WorkspaceFileEditState,
 } from "./quickEditHelpers";
@@ -77,6 +79,8 @@ export interface WorkspaceFilePreviewStoreState {
   clearTabReviewComment: (rootKey: string, relativePath: string) => void;
   selectFileTab: (rootKey: string, relativePath: string) => Promise<void>;
   closeFileTab: (rootKey: string, relativePath: string) => void;
+  retargetPaths: (rootKey: string, fromPath: string, toPath: string) => void;
+  closeTabsForPath: (rootKey: string, targetPath: string) => void;
   closeExecutionRootTabs: (rootKey: string) => void;
   closeWorkspaceTabs: (workspaceId: string) => void;
   refreshExecutionRoot: (
@@ -727,6 +731,20 @@ export function createWorkspaceFilePreviewStore() {
       openFileTab: actions.openFileTab,
       selectFileTab: actions.selectFileTab,
       closeFileTab: actions.closeFileTab,
+      retargetPaths: (rootKey, fromPath, toPath) =>
+        set({
+          byRoot: retargetPreviewRootPaths(
+            get().byRoot,
+            rootKey,
+            fromPath,
+            toPath,
+          ),
+        }),
+      closeTabsForPath: (rootKey, targetPath) =>
+        set({
+          byRoot: removePreviewRootPaths(get().byRoot, rootKey, targetPath)
+            .byRoot,
+        }),
       closeExecutionRootTabs: actions.closeExecutionRootTabs,
       closeWorkspaceTabs: actions.closeWorkspaceTabs,
       refreshExecutionRoot: actions.refreshExecutionRoot,

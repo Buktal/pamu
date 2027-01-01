@@ -303,6 +303,7 @@ export const COMMAND_FAILURE_CODES = [
   "attachment_invalid",
   "invalid_workspace_path",
   "workspace_entry_not_found",
+  "workspace_entry_already_exists",
   "workspace_path_not_directory",
   "workspace_path_not_file",
   "workspace_entry_unreadable",

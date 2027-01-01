@@ -55,7 +55,37 @@ export interface FlattenedFileTreeRow {
 export type TreeKeyAction =
   | { type: "focus"; index: number; path: string }
   | { type: "toggleDir"; path: string }
-  | { type: "openFile"; path: string };
+  | { type: "openFile"; path: string }
+  | { type: "rename"; path: string }
+  | { type: "trash"; path: string };
+
+/** Active inline create or rename session mounted inside the virtualized file tree. */
+export type InlineTreeEditSession =
+  | { mode: "create"; kind: "file" | "directory"; parentDir: string }
+  | {
+      mode: "rename";
+      kind: "file" | "directory";
+      targetPath: string;
+      parentDir: string;
+      initialName: string;
+    };
+
+/** Virtualized tree row representing either a filesystem entry or an inline creation input. */
+export type VirtualizedTreeRow =
+  | { kind: "entry"; row: FlattenedFileTreeRow }
+  | {
+      kind: "inlineCreate";
+      id: string;
+      parentDir: string;
+      entryKind: "file" | "directory";
+      level: number;
+    };
+
+export type InlineEntryNameErrorKey =
+  | "files.invalidEntryNameEmpty"
+  | "files.invalidEntryNameSegment"
+  | "files.invalidEntryNameSlash"
+  | "files.invalidEntryNameGit";
 
 /** Pure immutable snapshot of lazy-loaded directory children, expansion state, and selection. */
 export interface WorkspaceFileTreeState {
@@ -385,12 +415,14 @@ export function flattenVisibleNodeIds(
 // Resolves one WAI-ARIA TreeView keyboard command against the flattened visible rows.
 export function resolveTreeKeyAction(params: {
   key: string;
+  metaKey?: boolean;
+  isEditing?: boolean;
   rows: readonly FlattenedFileTreeRow[];
   activeIndex: number;
   expandedDirs: ReadonlySet<string>;
 }): TreeKeyAction | null {
   const { key, rows, expandedDirs } = params;
-  if (rows.length === 0) return null;
+  if (params.isEditing || rows.length === 0) return null;
   const hasActive = params.activeIndex >= 0 && params.activeIndex < rows.length;
 
   if (key === "ArrowDown") {
@@ -457,6 +489,12 @@ export function resolveTreeKeyAction(params: {
     return isDir
       ? { type: "toggleDir", path: current.node.id }
       : { type: "openFile", path: current.node.id };
+  }
+  if (key === "F2") {
+    return { type: "rename", path: current.node.id };
+  }
+  if (key === "Delete" || (key === "Backspace" && params.metaKey)) {
+    return { type: "trash", path: current.node.id };
   }
   return null;
 }
@@ -586,4 +624,131 @@ export function dispatchTreeRowClick(params: {
     params.onSelectFile(params.nodeId);
   }
   return true;
+}
+
+// Resolves the target parent directory for a header-triggered New File / New Folder action.
+export function resolveCreateTargetDir(
+  selectedPath: string | null,
+  childrenByDir: Record<string, WorkspaceDirectoryEntry[]>,
+): string {
+  const clean = selectedPath ? normalizeRelativePath(selectedPath) : "";
+  if (!clean) return "";
+  const parent = getParentRelativeDir(clean);
+  const siblings = childrenByDir[parent] ?? [];
+  const match = siblings.find(
+    (entry) => normalizeRelativePath(entry.relativePath) === clean,
+  );
+  if (match?.kind === "directory") return clean;
+  return parent;
+}
+
+// Computes the initial text selection range for inline rename (stem only for files with extensions).
+export function computeRenameSelectionRange(
+  name: string,
+  kind: "file" | "directory",
+): [number, number] {
+  if (kind === "directory") return [0, name.length];
+  const lastDot = name.lastIndexOf(".");
+  if (lastDot <= 0) return [0, name.length];
+  return [0, lastDot];
+}
+
+// Checks whether a single path segment aliases `.git` (including NTFS trailing-dot/short-name forms).
+function isGitMetadataSegment(segment: string): boolean {
+  const lowered = segment.trimEnd().replace(/\.+$/, "").toLowerCase();
+  if (lowered === ".git") return true;
+  if (/^git~\d+$/.test(lowered)) return true;
+  return false;
+}
+
+// Validates a user-typed inline entry name or nested create path before invoking backend IPC.
+export function validateInlineEntryName(
+  rawInput: string,
+  mode: "create" | "rename",
+):
+  | { ok: true; normalized: string }
+  | { ok: false; errorKey: InlineEntryNameErrorKey } {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { ok: false, errorKey: "files.invalidEntryNameEmpty" };
+  if (trimmed.includes("\\") || trimmed.includes("\0")) {
+    return { ok: false, errorKey: "files.invalidEntryNameSegment" };
+  }
+  if (mode === "rename" && trimmed.includes("/")) {
+    return { ok: false, errorKey: "files.invalidEntryNameSlash" };
+  }
+  if (trimmed.startsWith("/") || trimmed.endsWith("/")) {
+    return { ok: false, errorKey: "files.invalidEntryNameSegment" };
+  }
+  const segments = trimmed.split("/");
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") {
+      return { ok: false, errorKey: "files.invalidEntryNameSegment" };
+    }
+    if (isGitMetadataSegment(seg)) {
+      return { ok: false, errorKey: "files.invalidEntryNameGit" };
+    }
+  }
+  return { ok: true, normalized: segments.join("/") };
+}
+
+// Picks the next tree row path to focus after `trashedPath` is removed from the visible list.
+export function resolveNextFocusPathAfterTrash(
+  rows: readonly FlattenedFileTreeRow[],
+  trashedPath: string,
+): string | null {
+  const clean = normalizeRelativePath(trashedPath);
+  const index = rows.findIndex((row) => row.node.id === clean);
+  if (index === -1) return null;
+  const isUnderTrashed = (id: string) =>
+    id === clean || id.startsWith(`${clean}/`);
+  for (let i = index + 1; i < rows.length; i += 1) {
+    const candidate = rows[i];
+    if (candidate && !isUnderTrashed(candidate.node.id)) {
+      return candidate.node.id;
+    }
+  }
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const candidate = rows[i];
+    if (candidate && !isUnderTrashed(candidate.node.id)) {
+      return candidate.node.id;
+    }
+  }
+  return null;
+}
+
+// Injects an inline creation row into the flattened virtualized list at its target folder position.
+export function buildVirtualizedTreeRows(
+  rows: readonly FlattenedFileTreeRow[],
+  editSession: InlineTreeEditSession | null,
+): VirtualizedTreeRow[] {
+  const items: VirtualizedTreeRow[] = rows.map((row) => ({
+    kind: "entry",
+    row,
+  }));
+  if (editSession?.mode !== "create") return items;
+  const parentDir = normalizeRelativePath(editSession.parentDir);
+  const inlineRow: VirtualizedTreeRow = {
+    kind: "inlineCreate",
+    id: `__inline_create__:${parentDir}:${editSession.kind}`,
+    parentDir,
+    entryKind: editSession.kind,
+    level: 1,
+  };
+  if (!parentDir) {
+    return [inlineRow, ...items];
+  }
+  const parentIndex = rows.findIndex((row) => row.node.id === parentDir);
+  if (parentIndex === -1) {
+    return [inlineRow, ...items];
+  }
+  const parentRow = rows[parentIndex];
+  const nestedRow: VirtualizedTreeRow = {
+    ...inlineRow,
+    level: (parentRow?.level ?? 1) + 1,
+  };
+  return [
+    ...items.slice(0, parentIndex + 1),
+    nestedRow,
+    ...items.slice(parentIndex + 1),
+  ];
 }

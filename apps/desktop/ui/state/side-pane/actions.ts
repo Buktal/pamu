@@ -439,6 +439,97 @@ function openFileTabPatch(
   };
 }
 
+// Retargets open file tabs, order, active tab, and dirty-protection IDs after a file or directory rename.
+function retargetFileTabsPatch(
+  state: LayoutStoreState,
+  rootKey: string,
+  fromPath: string,
+  toPath: string,
+): Partial<LayoutStoreState> | LayoutStoreState {
+  if (fromPath === toPath) return state;
+  const idMap = new Map<string, string>();
+  let changed = false;
+  const nextFileTabs = state.fileTabs.map((tab) => {
+    if (tab.rootKey !== rootKey) return tab;
+    const isExact = tab.relativePath === fromPath;
+    const isChild = tab.relativePath.startsWith(`${fromPath}/`);
+    if (!isExact && !isChild) return tab;
+    const nextRelativePath = isExact
+      ? toPath
+      : `${toPath}${tab.relativePath.slice(fromPath.length)}`;
+    const nextTabId = buildFileSidePaneTabId(rootKey, nextRelativePath);
+    idMap.set(tab.tabId, nextTabId);
+    changed = true;
+    return {
+      ...tab,
+      tabId: nextTabId,
+      relativePath: nextRelativePath,
+      title: extractPathBasename(nextRelativePath),
+    };
+  });
+  if (!changed) return state;
+  const nextProtected: Record<string, true> = {};
+  for (const id of Object.keys(state.protectedFileTabIds)) {
+    nextProtected[idMap.get(id) ?? id] = true;
+  }
+  return {
+    fileTabs: nextFileTabs,
+    sidePaneTabOrder: state.sidePaneTabOrder.map((id) => idMap.get(id) ?? id),
+    activeSidePaneTabId:
+      idMap.get(state.activeSidePaneTabId) ?? state.activeSidePaneTabId,
+    protectedFileTabIds: nextProtected,
+  };
+}
+
+// Closes open and recently closed file tabs matching a trashed file or directory subtree.
+function closeFileTabsForPathPatch(
+  state: LayoutStoreState,
+  rootKey: string,
+  targetPath: string,
+): Partial<LayoutStoreState> | LayoutStoreState {
+  const matches = (path: string) =>
+    path === targetPath || path.startsWith(`${targetPath}/`);
+  const removedIds = new Set<string>();
+  const nextFileTabs = state.fileTabs.filter((tab) => {
+    if (tab.rootKey === rootKey && matches(tab.relativePath)) {
+      removedIds.add(tab.tabId);
+      return false;
+    }
+    return true;
+  });
+  const nextRecent = state.recentClosedTabs.filter(
+    (entry) =>
+      !(
+        entry.payload?.kind === "file" &&
+        entry.payload.input.rootKey === rootKey &&
+        matches(entry.payload.input.relativePath)
+      ),
+  );
+  if (
+    removedIds.size === 0 &&
+    nextRecent.length === state.recentClosedTabs.length
+  ) {
+    return state;
+  }
+  const nextOrder = removeTabsFromOrder(state.sidePaneTabOrder, removedIds);
+  const nextProtected: Record<string, true> = {};
+  for (const id of Object.keys(state.protectedFileTabIds)) {
+    if (!removedIds.has(id)) nextProtected[id] = true;
+  }
+  return {
+    fileTabs: nextFileTabs,
+    sidePaneTabOrder: nextOrder,
+    activeSidePaneTabId: resolveActiveAfterClose(
+      state.sidePaneTabOrder,
+      nextOrder,
+      state.activeSidePaneTabId,
+      removedIds,
+    ),
+    recentClosedTabs: nextRecent,
+    protectedFileTabIds: nextProtected,
+  };
+}
+
 // Builds top-level file and checkpoint diff tab actions for `useLayoutStore`.
 export function createFileAndDiffTabActions(set: LayoutSet) {
   return {
@@ -476,6 +567,10 @@ export function createFileAndDiffTabActions(set: LayoutSet) {
           opts?.recordClosed ?? true,
         ),
       ),
+    retargetFileTabs: (rootKey: string, fromPath: string, toPath: string) =>
+      set((state) => retargetFileTabsPatch(state, rootKey, fromPath, toPath)),
+    closeFileTabsForPath: (rootKey: string, targetPath: string) =>
+      set((state) => closeFileTabsForPathPatch(state, rootKey, targetPath)),
     openDiffTab: (input: OpenDiffTabInput) => {
       const tabId = buildDiffSidePaneTabId(
         input.threadId,
