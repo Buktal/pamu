@@ -7,13 +7,7 @@
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { WorkspaceFileEntry } from "@pamu/contracts";
 import { debounce } from "es-toolkit";
-import {
-  $createTextNode,
-  $getSelection,
-  $isRangeSelection,
-  $isTextNode,
-  type EditorState,
-} from "lexical";
+import { $createTextNode } from "lexical";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchWorkspaceFiles } from "@/agent/client";
@@ -26,11 +20,13 @@ import {
 } from "./ComposerTokenPopover";
 import {
   type ActiveComposerTokenSnapshot,
-  type ComposerTextSelectionSnapshot,
   getTokenReplacementRange,
-  reconcileActiveTokenSnapshot,
 } from "./tokenTriggers";
-import { useLexicalTokenPopover } from "./useLexicalTokenPopover";
+import {
+  $readCollapsedTextSelection,
+  createReconciledTokenReader,
+  useLexicalTokenPopover,
+} from "./useLexicalTokenPopover";
 import { $createWorkspaceReferenceNode } from "./WorkspaceReferenceNode";
 
 export interface WorkspaceMentionPluginProps {
@@ -41,42 +37,14 @@ export interface WorkspaceMentionPluginProps {
 }
 
 const SEARCH_DEBOUNCE_MS = 60;
-
-// Reads the current collapsed TextNode selection from Lexical, or null when selection is non-text or expanded.
-function readCurrentTextSelection(): {
-  node: ReturnType<typeof $createTextNode>;
-  snapshot: ComposerTextSelectionSnapshot;
-} | null {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
-    return null;
-  }
-  const { anchor } = selection;
-  if (anchor.type !== "text") {
-    return null;
-  }
-  const node = anchor.getNode();
-  if (!$isTextNode(node)) {
-    return null;
-  }
-  const text = node.getTextContent();
-  return {
-    node,
-    snapshot: {
-      cursorOffset: anchor.offset,
-      nodeKey: node.getKey(),
-      text,
-      textBeforeCursor: text.slice(0, anchor.offset),
-    },
-  };
-}
+const READ_WORKSPACE_MENTION_TOKEN = createReconciledTokenReader(["@"]);
 
 // Replaces the active `@query` span with an atomic workspace reference chip followed by a space.
 function insertWorkspaceRefChipInSelection(
   snapshot: ActiveComposerTokenSnapshot,
   entry: WorkspaceFileEntry,
 ): void {
-  const current = readCurrentTextSelection();
+  const current = $readCollapsedTextSelection();
   if (!current) return;
   const range = getTokenReplacementRange(snapshot, current.snapshot);
   if (!range) return;
@@ -142,40 +110,11 @@ export function WorkspaceMentionPlugin({
   const commitCandidateRef = useRef<(index: number) => void>(() => {});
   const entriesRef = useRef<WorkspaceFileEntry[]>([]);
 
-  const readNextToken = useCallback(
-    ({
-      editorState,
-      previousToken,
-      selectionOnly,
-    }: {
-      editorState: EditorState;
-      previousToken: ActiveComposerTokenSnapshot | null;
-      selectionOnly: boolean;
-    }) => {
-      let nextToken: ActiveComposerTokenSnapshot | null = null;
-      editorState.read(() => {
-        const current = readCurrentTextSelection();
-        if (!current) {
-          nextToken = null;
-          return;
-        }
-        nextToken = reconcileActiveTokenSnapshot(
-          previousToken,
-          current.snapshot,
-          selectionOnly,
-          ["@"],
-        );
-      });
-      return { nextToken };
-    },
-    [],
-  );
-
   const popover = useLexicalTokenPopover({
     trigger: "@",
     enabled: !disabled && Boolean(workspaceId?.trim()),
     getItemCount: () => entriesRef.current.length,
-    readNextToken,
+    readNextToken: READ_WORKSPACE_MENTION_TOKEN,
     onCommitIndex: (index) => commitCandidateRef.current(index),
     onOpenChange,
   });

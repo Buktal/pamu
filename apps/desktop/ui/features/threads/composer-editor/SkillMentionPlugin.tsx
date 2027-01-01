@@ -5,14 +5,7 @@
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { SkillEntry } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import {
-  $getSelection,
-  $isRangeSelection,
-  $isTextNode,
-  type EditorState,
-  type LexicalEditor,
-  type TextNode,
-} from "lexical";
+import type { LexicalEditor } from "lexical";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { filterEnabledSkills, rankComposerSkills } from "@/lib/skillUtils";
@@ -30,11 +23,13 @@ import {
 } from "./SkillMentionNode";
 import {
   type ActiveComposerTokenSnapshot,
-  type ComposerTextSelectionSnapshot,
   getTokenReplacementRange,
-  reconcileActiveTokenSnapshot,
 } from "./tokenTriggers";
-import { useLexicalTokenPopover } from "./useLexicalTokenPopover";
+import {
+  $readCollapsedTextSelection,
+  createReconciledTokenReader,
+  useLexicalTokenPopover,
+} from "./useLexicalTokenPopover";
 
 export interface SkillMentionPluginProps {
   workspaceId: string | null;
@@ -45,36 +40,8 @@ export interface SkillMentionPluginProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-// Reads the current collapsed Lexical TextNode selection for `$` skill trigger extraction.
-function readCollapsedTextSelection(): {
-  textNode: TextNode;
-  snapshot: ComposerTextSelectionSnapshot;
-} | null {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
-    return null;
-  }
-  const { anchor } = selection;
-  if (anchor.type !== "text") {
-    return null;
-  }
-  const node = anchor.getNode();
-  if (!$isTextNode(node)) {
-    return null;
-  }
-  const text = node.getTextContent();
-  return {
-    textNode: node,
-    snapshot: {
-      cursorOffset: anchor.offset,
-      nodeKey: node.getKey(),
-      text,
-      textBeforeCursor: text.slice(0, anchor.offset),
-    },
-  };
-}
-
 const EMPTY_SKILLS: readonly SkillEntry[] = [];
+const READ_SKILL_MENTION_TOKEN = createReconciledTokenReader(["$"]);
 
 // Replaces the active `$query` token in Lexical with an atomic SkillMentionNode pill.
 function commitSkillCandidateInEditor(
@@ -83,13 +50,13 @@ function commitSkillCandidateInEditor(
   tokenSnapshot: ActiveComposerTokenSnapshot,
 ): void {
   editor.update(() => {
-    const current = readCollapsedTextSelection();
+    const current = $readCollapsedTextSelection();
     if (!current) return;
     const range = getTokenReplacementRange(tokenSnapshot, current.snapshot);
     if (!range) return;
 
     replaceTextTokenWithSkillMention(
-      current.textNode,
+      current.node,
       range.start,
       range.end,
       skill,
@@ -120,40 +87,11 @@ export function SkillMentionPlugin({
   const rankedSkillsRef = useRef<SkillEntry[]>([]);
   const [hasDraftSkills, setHasDraftSkills] = useState(false);
 
-  const readNextToken = useCallback(
-    ({
-      editorState,
-      previousToken,
-      selectionOnly,
-    }: {
-      editorState: EditorState;
-      previousToken: ActiveComposerTokenSnapshot | null;
-      selectionOnly: boolean;
-    }) => {
-      let nextToken: ActiveComposerTokenSnapshot | null = null;
-      editorState.read(() => {
-        const current = readCollapsedTextSelection();
-        if (!current) {
-          nextToken = null;
-          return;
-        }
-        nextToken = reconcileActiveTokenSnapshot(
-          previousToken,
-          current.snapshot,
-          selectionOnly,
-          ["$"],
-        );
-      });
-      return { nextToken };
-    },
-    [],
-  );
-
   const popover = useLexicalTokenPopover({
     trigger: "$",
     enabled: !disabled,
     getItemCount: () => rankedSkillsRef.current.length,
-    readNextToken,
+    readNextToken: READ_SKILL_MENTION_TOKEN,
     onCommitIndex: (index) => commitCandidateRef.current(index),
     onOpenChange,
   });

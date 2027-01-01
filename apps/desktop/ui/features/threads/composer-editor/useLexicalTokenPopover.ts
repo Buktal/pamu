@@ -1,12 +1,17 @@
 /**
- * Shared Lexical token-popover controller hook reused by both `/` (`SlashCommandPlugin`)
- * and `@` (`WorkspaceMentionPlugin`) completion plugins.
- * Centralizes IME composition freezing, blur dismissal, Escape signature memory,
+ * Shared Lexical token-popover controller hook and selection helpers reused by `/`
+ * (`SlashCommandPlugin`), `@` (`WorkspaceMentionPlugin`), and `$` (`SkillMentionPlugin`)
+ * completion plugins.
+ * Centralizes collapsed TextNode selection reading, token snapshot reconciliation,
+ * IME composition freezing, blur dismissal, Escape signature memory,
  * wrap-around ArrowUp/ArrowDown navigation, and Enter/Tab selection handling.
  */
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { clamp } from "es-toolkit";
 import {
+  $getSelection,
+  $isRangeSelection,
+  $isTextNode,
   BLUR_COMMAND,
   COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_LOW,
@@ -18,6 +23,7 @@ import {
   KEY_ENTER_COMMAND,
   KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
+  type TextNode,
 } from "lexical";
 import {
   type CSSProperties,
@@ -31,9 +37,11 @@ import { createImeCompositionGuard } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   type ActiveComposerTokenSnapshot,
+  type ComposerTextSelectionSnapshot,
   type ComposerTokenTrigger,
   getComposerTriggerSignature,
   getWrappedPopoverIndex,
+  reconcileActiveTokenSnapshot,
   shouldFreezeTriggerWhileComposing,
 } from "./tokenTriggers";
 
@@ -62,6 +70,58 @@ export interface UseLexicalTokenPopoverResult {
   selectedIndex: number;
   setSelectedIndex: (index: number) => void;
   clearActiveToken: () => void;
+}
+
+// Reads the current collapsed Lexical TextNode selection, or null when selection is non-text or expanded.
+export function $readCollapsedTextSelection(): {
+  node: TextNode;
+  snapshot: ComposerTextSelectionSnapshot;
+} | null {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+    return null;
+  }
+  const { anchor } = selection;
+  if (anchor.type !== "text") {
+    return null;
+  }
+  const node = anchor.getNode();
+  if (!$isTextNode(node)) {
+    return null;
+  }
+  const text = node.getTextContent();
+  return {
+    node,
+    snapshot: {
+      cursorOffset: anchor.offset,
+      nodeKey: node.getKey(),
+      text,
+      textBeforeCursor: text.slice(0, anchor.offset),
+    },
+  };
+}
+
+// Creates a Lexical token reader reconciling collapsed TextNode triggers for the given trigger set.
+export function createReconciledTokenReader(
+  enabledTriggers: readonly ComposerTokenTrigger[],
+): UseLexicalTokenPopoverOptions["readNextToken"] {
+  return ({ editorState, previousToken, selectionOnly }) => {
+    let nextToken: ActiveComposerTokenSnapshot | null = null;
+    editorState.read(() => {
+      const current = $readCollapsedTextSelection();
+      if (!current) {
+        nextToken = null;
+        return;
+      }
+      nextToken = reconcileActiveTokenSnapshot(
+        previousToken,
+        current.snapshot,
+        selectionOnly,
+        enabledTriggers,
+      );
+    });
+    return { nextToken };
+  };
 }
 
 // Clamps a candidate index to the valid bounds of the current candidate list.
