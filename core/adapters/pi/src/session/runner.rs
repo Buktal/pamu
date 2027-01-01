@@ -28,6 +28,7 @@ use super::{init::initialize_session, state::Session};
 pub(crate) async fn run(
     process: JsonProcess,
     context: SessionContext,
+    _mcp_config_guard: Option<crate::mcp_config::PiMcpConfigGuard>,
     input: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
 ) {
@@ -466,6 +467,8 @@ impl Session {
             turn_id: turn.driver.id(),
             interaction: interaction::decode(&event),
             subagent_origin: None,
+            generation_id: None,
+            action_id: None,
         };
         turn.driver.open_request(request.id, id.clone());
         self.emit(ProviderEvent::InteractionOpened { request })

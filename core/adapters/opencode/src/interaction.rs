@@ -88,6 +88,8 @@ pub(crate) fn decode_permission(
         detail,
         options,
         command,
+        url: None,
+        redacted_field_count: 0,
     };
     Some((
         interaction,

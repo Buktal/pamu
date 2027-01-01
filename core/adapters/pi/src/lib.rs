@@ -9,6 +9,7 @@ mod fork;
 mod interaction;
 pub(crate) mod launch;
 mod launch_args;
+mod mcp_config;
 pub(crate) mod session;
 pub(crate) mod sessions;
 mod text_gen;

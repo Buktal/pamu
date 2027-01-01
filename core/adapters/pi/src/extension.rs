@@ -11,6 +11,12 @@ use pamu_provider_api::util::sha256_hex;
 /// Embedded approval extension materialized into a private directory and injected via `--extension`.
 pub(crate) const EXTENSION_SOURCE: &str = include_str!("extension.js");
 
+/// Embedded MCP client module imported by `extension.js` from the same private directory.
+pub(crate) const MCP_CLIENT_SOURCE: &str = include_str!("mcp_client.js");
+
+/// Embedded bounded framing module imported by `mcp_client.js` from the same private directory.
+pub(crate) const MCP_FRAMING_SOURCE: &str = include_str!("mcp_framing.js");
+
 /// Backing directory holding Pamu's materialized Pi approval extension.
 enum ExtensionDir {
     Persistent(PathBuf),
@@ -49,24 +55,6 @@ fn is_valid_materialized_extension(path: &Path, expected: &[u8]) -> bool {
     std::fs::read(path).is_ok_and(|bytes| bytes == expected)
 }
 
-/// Checks whether `dir` exists as a non-symlink directory with `0700` permissions on Unix.
-fn is_valid_private_dir(dir: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(dir) else {
-        return false;
-    };
-    let is_regular_dir = !platform_paths::is_symlink_or_name_surrogate(dir, &meta).unwrap_or(true)
-        && meta.file_type().is_dir();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        is_regular_dir && (meta.permissions().mode() & 0o777) == 0o700
-    }
-    #[cfg(not(unix))]
-    {
-        is_regular_dir
-    }
-}
-
 /// Creates or verifies a non-symlink private directory (`0700` on Unix) without following reparse points.
 fn ensure_private_extension_dir(dir: &Path) -> std::io::Result<()> {
     if let Some(parent) = dir.parent() {
@@ -102,9 +90,12 @@ pub(crate) fn resolve_private_extension_dir() -> Option<PathBuf> {
     Some(base.join("Pamu").join("runtime").join("pi-ext"))
 }
 
-/// Materializes `extension.js` inside `dir`, verifying directory/file safety and full bytes on every call.
+/// Materializes `extension.js`, `mcp_client.js`, and `mcp_framing.js` inside `dir`, verifying
+/// directory/file safety and full bytes on every call.
 pub(crate) fn materialize_extension_in(dir: &Path) -> Result<PathBuf, String> {
     let expected = EXTENSION_SOURCE.as_bytes();
+    let expected_mcp = MCP_CLIENT_SOURCE.as_bytes();
+    let expected_framing = MCP_FRAMING_SOURCE.as_bytes();
     if let Some(base) = dir.parent().filter(|p| !p.as_os_str().is_empty())
         && let Some(leaf) = dir.file_name()
         && fs_atomic::has_symlink_or_reparse_ancestor(base, Path::new(leaf))
@@ -113,10 +104,22 @@ pub(crate) fn materialize_extension_in(dir: &Path) -> Result<PathBuf, String> {
     }
     ensure_private_extension_dir(dir)
         .map_err(|error| format!("Failed to prepare private Pi extension directory: {error}"))?;
-    if !is_valid_private_dir(dir) {
-        return Err("Pi approval extension directory permission verification failed".into());
+    let framing_target = dir.join("mcp_framing.js");
+    if !is_valid_materialized_extension(&framing_target, expected_framing) {
+        fs_atomic::write_bytes_atomic_private(&framing_target, expected_framing)
+            .map_err(|error| format!("Failed to write Pi MCP framing helper: {error}"))?;
     }
-    let digest = &sha256_hex(expected)[..16];
+    let mcp_target = dir.join("mcp_client.js");
+    if !is_valid_materialized_extension(&mcp_target, expected_mcp) {
+        fs_atomic::write_bytes_atomic_private(&mcp_target, expected_mcp)
+            .map_err(|error| format!("Failed to write Pi MCP client helper: {error}"))?;
+    }
+    let mut combined =
+        Vec::with_capacity(expected.len() + expected_mcp.len() + expected_framing.len());
+    combined.extend_from_slice(expected);
+    combined.extend_from_slice(expected_mcp);
+    combined.extend_from_slice(expected_framing);
+    let digest = &sha256_hex(&combined)[..16];
     let target = dir.join(format!("pamu-pi-approval-extension-{digest}.js"));
     if is_valid_materialized_extension(&target, expected) {
         return Ok(target);

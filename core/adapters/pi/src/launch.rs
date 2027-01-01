@@ -18,6 +18,7 @@ use crate::{
     launch_args::{
         apply_instance_environment, inspect_local_auth, pi_config, resolve_settings_launch_args,
     },
+    mcp_config::{MCP_CONFIG_FILE_ENV, materialize_pi_mcp_config},
     session,
 };
 
@@ -84,23 +85,27 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
         resolve_settings_launch_args(&context.launch.spec).map_err(ProviderError::InvalidConfig)?;
     let native_session_id = context.native_session_id.clone();
     let workspace = context.workspace.clone();
-    let (extension, canonical_workspace) = tokio::task::spawn_blocking(move || {
-        if let Some(session_path) = native_session_id.as_deref()
-            && !Path::new(session_path).is_file()
-        {
-            return Err(ProviderError::InvalidConfig(format!(
-                "Pi native session file does not exist or is unreadable: {session_path}"
-            )));
-        }
-        let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
-        let canonical_workspace =
-            dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
-        Ok((extension, canonical_workspace))
-    })
-    .await
-    .map_err(|err| {
-        ProviderError::ConnectionFailed(format!("Pi launch preparation task failed: {err}"))
-    })??;
+    let mcp_policy = context.workspace_trust.clone();
+    let (extension, canonical_workspace, mcp_config_guard) =
+        tokio::task::spawn_blocking(move || {
+            if let Some(session_path) = native_session_id.as_deref()
+                && !Path::new(session_path).is_file()
+            {
+                return Err(ProviderError::InvalidConfig(format!(
+                    "Pi native session file does not exist or is unreadable: {session_path}"
+                )));
+            }
+            let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
+            let canonical_workspace =
+                dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
+            let mcp_config_guard =
+                materialize_pi_mcp_config(&mcp_policy).map_err(ProviderError::ConnectionFailed)?;
+            Ok((extension, canonical_workspace, mcp_config_guard))
+        })
+        .await
+        .map_err(|err| {
+            ProviderError::ConnectionFailed(format!("Pi launch preparation task failed: {err}"))
+        })??;
     let path = locate(&context.launch.spec)?;
     let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
     let args = build_pi_connect_args(
@@ -110,14 +115,29 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
     );
     command.args(&args).current_dir(&context.workspace);
     apply_instance_environment(&mut command, &context.launch);
+    process::apply_loopback_no_proxy_tokio_env(&mut command);
     command
         .env(PERMISSION_MODE_ENV, context.permission_mode.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);
-    let process =
-        JsonProcess::spawn_with_secrets(command, context.launch.runtime.secret_values.clone())
-            .map_err(ProviderError::ConnectionFailed)?;
+    if let Some(ref guard) = mcp_config_guard {
+        command.env(MCP_CONFIG_FILE_ENV, guard.path());
+    } else {
+        command.env_remove(MCP_CONFIG_FILE_ENV);
+    }
+    let mut all_secrets = context.launch.runtime.secret_values.clone();
+    for server in &context.workspace_trust.external_mcp_servers {
+        all_secrets.extend(server.secret_values.iter().cloned());
+    }
+    let process = JsonProcess::spawn_with_secrets(command, all_secrets)
+        .map_err(ProviderError::ConnectionFailed)?;
     let (session, input, output) = support_session::session_channels();
-    tokio::spawn(session::run(process, context, input, output));
+    tokio::spawn(session::run(
+        process,
+        context,
+        mcp_config_guard,
+        input,
+        output,
+    ));
     Ok(session)
 }
 

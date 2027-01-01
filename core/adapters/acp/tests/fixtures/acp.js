@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -98,6 +99,7 @@ let session = null;
 let currentMode = "default";
 let authenticatedMethodId = null;
 let lastInitializeParams = null;
+let lastMcpServers = [];
 let cancelled = null;
 let cancellers = [];
 
@@ -430,6 +432,86 @@ async function runPrompt(id, text) {
       chunk(JSON.stringify(urlRes));
       return result(id, { stopReason: "end_turn" });
     }
+    if (text === "elicit-url-bad") {
+      const urlRes = await askElicitation({
+        sessionId: session,
+        mode: "url",
+        elicitationId: "elic-url-bad",
+        url: "javascript:alert(1)",
+        message: "Unsafe link",
+      });
+      chunk(JSON.stringify(urlRes));
+      return result(id, { stopReason: "end_turn" });
+    }
+    if (text === "inspect-mcp-servers") {
+      chunk(JSON.stringify({ mcpServers: lastMcpServers }));
+      return result(id, { stopReason: "end_turn" });
+    }
+    if (text === "call-stdio-pamu-mcp") {
+      const target = lastMcpServers.find((srv) => srv && srv.name === "pamu" && typeof srv.command === "string");
+      if (!target) {
+        chunk(JSON.stringify({ error: "missing stdio pamu mcp server", mcpServers: lastMcpServers }));
+        return result(id, { stopReason: "end_turn" });
+      }
+      const env = { ...process.env };
+      if (Array.isArray(target.env)) {
+        for (const item of target.env) {
+          if (item && typeof item.name === "string" && typeof item.value === "string") {
+            env[item.name] = item.value;
+          }
+        }
+      }
+      const outcome = await new Promise((resolveCall, rejectCall) => {
+        const isWinBatch =
+          process.platform === "win32" && /\.(cmd|bat)$/i.test(target.command);
+        const spawnCmd = isWinBatch ? process.env.ComSpec || "cmd.exe" : target.command;
+        const spawnArgs = isWinBatch
+          ? ["/d", "/c", target.command, ...(target.args ?? [])]
+          : (target.args ?? []);
+        const child = spawn(spawnCmd, spawnArgs, {
+          stdio: ["pipe", "pipe", "pipe"],
+          env,
+          windowsHide: true,
+        });
+        const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+        const responses = [];
+        rl.on("line", (line) => {
+          if (!line.trim()) return;
+          responses.push(JSON.parse(line));
+          if (responses.length === 1) {
+            child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+            child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n");
+          } else if (responses.length === 2) {
+            child.stdin.write(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: 3,
+                method: "tools/call",
+                params: { name: "pamu_list_agents", arguments: {} },
+              }) + "\n",
+            );
+          } else if (responses.length >= 3) {
+            child.kill();
+            resolveCall({ init: responses[0], list: responses[1], call: responses[2] });
+          }
+        });
+        child.once("error", rejectCall);
+        child.stdin.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-03-26",
+              capabilities: {},
+              clientInfo: { name: "acp-fixture", version: "1.0.0" },
+            },
+          }) + "\n",
+        );
+      });
+      chunk(JSON.stringify(outcome));
+      return result(id, { stopReason: "end_turn" });
+    }
     if (text === "inspect-init") {
       chunk(JSON.stringify(lastInitializeParams));
       return result(id, { stopReason: "end_turn" });
@@ -495,6 +577,7 @@ if (process.argv.includes("--version")) {
           currentMode = "default";
           currentModel = "gemini-2.5-pro";
           currentThought = "medium";
+          lastMcpServers = Array.isArray(message.params?.mcpServers) ? message.params.mcpServers : [];
           result(message.id, buildSessionSetupPayload({ sessionId: session }));
           sendAvailableCommands();
           break;

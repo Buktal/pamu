@@ -7,7 +7,8 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, ClientCapabilities, ClientSessionCapabilities, ElicitationCapabilities,
-        ElicitationFormCapabilities, InitializeRequest, TokenUsageCapabilities,
+        ElicitationFormCapabilities, ElicitationUrlCapabilities, InitializeRequest,
+        TokenUsageCapabilities,
     },
 };
 
@@ -83,6 +84,12 @@ pub trait AcpFlavor: Send + Sync {
 
     /// Returns whether this flavor persists an instance-level disk catalog cache across workspaces.
     fn persists_instance_catalog_cache(&self) -> bool {
+        false
+    }
+
+    /// Returns whether this flavor enforces strict MCP tool JSON Schema rules (such as array
+    /// `items` and Go RE2 regex patterns) requiring on-demand schema normalization.
+    fn requires_strict_mcp_tool_schema(&self) -> bool {
         false
     }
 
@@ -244,12 +251,16 @@ pub fn refine_capabilities_with_slash_commands(
 }
 
 /// Builds the ACP `InitializeRequest` advertising standard client capabilities including
-/// form-based elicitation and `terminal-auth`.
+/// form- and URL-based elicitation and `terminal-auth`.
 pub fn build_initialize_request() -> InitializeRequest {
     let mut meta = serde_json::Map::new();
     meta.insert("terminal-auth".into(), serde_json::Value::Bool(true));
     let client_caps = ClientCapabilities::default()
-        .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()))
+        .elicitation(
+            ElicitationCapabilities::new()
+                .form(ElicitationFormCapabilities::new())
+                .url(ElicitationUrlCapabilities::new()),
+        )
         .session(ClientSessionCapabilities::new().token_usage(TokenUsageCapabilities::new()))
         .meta(meta);
     InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_caps)

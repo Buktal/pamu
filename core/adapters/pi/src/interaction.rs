@@ -40,6 +40,8 @@ pub(super) fn decode(event: &Value) -> Interaction {
                 session::option_with_kind("deny", "Deny", None, InteractionOptionKind::DenyOnce),
             ],
             command,
+            url: None,
+            redacted_field_count: 0,
         };
     }
     let choices = event["options"]

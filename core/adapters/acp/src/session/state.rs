@@ -1,6 +1,9 @@
 //! Shared ACP conversation state decoupling `interactions`, `prompt`, and `runner` into an acyclic graph.
 
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use agent_client_protocol::v1::{
     self,
@@ -21,6 +24,7 @@ pub(crate) type Active = v1::ActiveSession<'static, Peer>;
 pub(crate) struct AcpConversation {
     pub(crate) cx: v1::ConnectionTo<Peer>,
     pub(crate) flavor: Arc<dyn AcpFlavor>,
+    pub(crate) mcp_stdio_bridge: Option<PathBuf>,
     pub(crate) context: SessionContext,
     pub(crate) events: mpsc::Sender<ProviderEvent>,
     pub(super) dead: Arc<AtomicBool>,

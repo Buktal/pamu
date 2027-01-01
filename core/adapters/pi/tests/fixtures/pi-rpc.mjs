@@ -66,8 +66,9 @@ if (!ephemeral) {
   }
 }
 
-// Load and activate the real materialized Pamu approval extension when provided.
+// Load and activate the real materialized Pamu approval + MCP extension when provided.
 const toolCallHandlers = [];
+const registeredTools = new Map();
 const pendingUi = new Map();
 let uiCounter = 0;
 
@@ -79,6 +80,11 @@ if (extensionPath) {
       on(eventName, handler) {
         if (eventName === "tool_call") {
           toolCallHandlers.push(handler);
+        }
+      },
+      registerTool(def) {
+        if (def && typeof def.name === "string") {
+          registeredTools.set(def.name, def);
         }
       },
     });
@@ -132,6 +138,44 @@ async function runToolThroughExtension(toolCallId, toolName, input) {
         },
       });
       return { blocked: true, reason };
+    }
+  }
+
+  const registered = registeredTools.get(toolName);
+  if (registered && typeof registered.execute === "function") {
+    try {
+      const execResult = await registered.execute(
+        toolCallId,
+        input,
+        controller.signal,
+        undefined,
+        context,
+      );
+      const outputText = Array.isArray(execResult?.content)
+        ? execResult.content.map((c) => c.text ?? JSON.stringify(c)).join("\n")
+        : JSON.stringify(execResult ?? {});
+      emit({
+        type: "tool_execution_end",
+        toolCallId,
+        toolName,
+        isError: false,
+        result: {
+          content: [{ type: "text", text: outputText }],
+        },
+      });
+      return { blocked: false, reason: null, output: outputText };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      emit({
+        type: "tool_execution_end",
+        toolCallId,
+        toolName,
+        isError: true,
+        result: {
+          content: [{ type: "text", text: reason }],
+        },
+      });
+      return { blocked: false, isError: true, reason };
     }
   }
 
@@ -442,6 +486,19 @@ async function handleCommand(command) {
           },
         });
         emit({ type: "agent_settled" });
+        return;
+      }
+
+      if (message === "list-registered-tools") {
+        finishText(
+          JSON.stringify({
+            tools: [...registeredTools.values()].map((tool) => ({
+              name: tool.name,
+              label: tool.label,
+              description: tool.description,
+            })),
+          }),
+        );
         return;
       }
 

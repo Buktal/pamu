@@ -3,6 +3,7 @@
 
 use std::{
     io,
+    path::PathBuf,
     pin::Pin,
     sync::{
         Arc,
@@ -43,6 +44,7 @@ pub(crate) async fn run(
     stdout: ChildStdout,
     stderr: StderrCapture,
     flavor: Arc<dyn AcpFlavor>,
+    mcp_stdio_bridge: Option<PathBuf>,
     context: SessionContext,
     input: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
@@ -56,7 +58,16 @@ pub(crate) async fn run(
     let peer = bridge_with_eof_flag(stdin, stdout, Some(dead.clone()));
     let session_dead = dead.clone();
     let mut protocol = Box::pin(Client.v1().name("Pamu").connect_with(peer, async |cx| {
-        session::conversation(cx, flavor, context, input, events.clone(), session_dead).await
+        session::conversation(
+            cx,
+            flavor,
+            mcp_stdio_bridge,
+            context,
+            input,
+            events.clone(),
+            session_dead,
+        )
+        .await
     }));
     enum RunEvent {
         Protocol(Result<(), agent_client_protocol::Error>),

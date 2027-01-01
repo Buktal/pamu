@@ -136,6 +136,10 @@ async fn acp_live_and_fork_send_full_client_initialize_capabilities() {
         live_init["clientCapabilities"]["elicitation"]["form"].is_object(),
         "live session initialize must advertise elicitation.form: {live_init}"
     );
+    assert!(
+        live_init["clientCapabilities"]["elicitation"]["url"].is_object(),
+        "live session initialize must advertise elicitation.url: {live_init}"
+    );
     assert_eq!(
         live_init["clientCapabilities"]["_meta"]["terminal-auth"],
         true
@@ -160,6 +164,10 @@ async fn acp_live_and_fork_send_full_client_initialize_capabilities() {
     assert!(
         recorded["clientCapabilities"]["elicitation"]["form"].is_object(),
         "fork initialize must advertise elicitation.form: {recorded}"
+    );
+    assert!(
+        recorded["clientCapabilities"]["elicitation"]["url"].is_object(),
+        "fork initialize must advertise elicitation.url: {recorded}"
     );
     assert_eq!(
         recorded["clientCapabilities"]["_meta"]["terminal-auth"],
@@ -294,8 +302,53 @@ async fn acp_handles_standard_form_elicitation_and_declines_url_mode() {
     assert_eq!(reply_json["content"]["notes"], "ship v1");
     assert_eq!(reply_json["content"]["confirm"], true);
 
-    // Unsupported URL elicitation must auto-decline immediately without hanging the turn.
-    let url_turn = send_complete(&runtime, thread, Uuid::new_v4(), "elicit-url", limit).await;
+    // Valid HTTPS URL elicitation opens an Approval card carrying `url` and accepts user confirmation.
+    let url_turn_id = Uuid::new_v4();
+    runtime
+        .send(thread, url_turn_id, "elicit-url".into())
+        .await
+        .unwrap();
+    let ThreadChange::InteractionOpened {
+        request: url_request,
+    } = next_change(&mut sub, limit, |change| {
+        matches!(
+            change,
+            ThreadChange::InteractionOpened { request } if request.turn_id == url_turn_id
+        )
+    })
+    .await
+    else {
+        unreachable!("predicate matched ThreadChange::InteractionOpened");
+    };
+    assert!(matches!(
+        &url_request.interaction,
+        Interaction::Approval { url: Some(u), .. } if u == "https://example.com/auth"
+    ));
+    runtime
+        .respond_guarded(
+            thread,
+            url_request.id,
+            InteractionReply::Choose {
+                option_id: "accept".into(),
+            },
+            url_request.generation_id,
+            url_request.action_id,
+        )
+        .await
+        .unwrap();
+    next_change(&mut sub, limit, |change| {
+        matches!(
+            change,
+            ThreadChange::TurnState {
+                turn_id: id,
+                status,
+                ..
+            } if *id == url_turn_id && status.is_terminal()
+        )
+    })
+    .await;
+    let url_snap = runtime.snapshot(thread).await.unwrap();
+    let url_turn = url_snap.turns.iter().find(|t| t.id == url_turn_id).unwrap();
     assert_eq!(
         url_turn.status,
         TurnStatus::Completed,
@@ -303,7 +356,19 @@ async fn acp_handles_standard_form_elicitation_and_declines_url_mode() {
         url_turn.error
     );
     let url_json: serde_json::Value = serde_json::from_str(&url_turn.response).unwrap();
-    assert_eq!(url_json["action"], "decline");
+    assert_eq!(url_json["action"], "accept");
+
+    // Unsafe javascript: URL elicitation must auto-decline immediately without hanging the turn.
+    let bad_url_turn =
+        send_complete(&runtime, thread, Uuid::new_v4(), "elicit-url-bad", limit).await;
+    assert_eq!(
+        bad_url_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        bad_url_turn.error
+    );
+    let bad_url_json: serde_json::Value = serde_json::from_str(&bad_url_turn.response).unwrap();
+    assert_eq!(bad_url_json["action"], "decline");
 
     runtime.shutdown().await;
 }
@@ -578,4 +643,258 @@ async fn acp_emits_visible_notice_for_unsupported_http_and_sse_external_mcp() {
     );
 
     runtime.shutdown().await;
+}
+
+/// Verifies that a Stdio-only ACP peer (`mcpCapabilities: {}`) automatically bridges Pamu's
+/// internal loopback HTTP MCP server via Stdio (`<bridge> mcp --http-proxy <url>`) without
+/// emitting `ExternalMcpTransportUnsupported` and completes a real `tools/list` + `tools/call`.
+#[tokio::test]
+async fn acp_stdio_only_peer_auto_bridges_pamu_loopback_mcp_and_executes_tool_call() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+
+    // 1. Start a local loopback HTTP MCP server standing in for Internal Listener A.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let loopback_url = format!("http://127.0.0.1:{port}/mcp");
+    let expected_token = "pamu_int_acp_bridge_tok_123456";
+    let http_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+                    return;
+                };
+                let authed = head.lines().any(|line| {
+                    line.to_ascii_lowercase().starts_with("authorization:")
+                        && line.contains(&format!("Bearer {expected_token}"))
+                });
+                if !authed {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                }
+                let Ok(rpc) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+                    return;
+                };
+                let method = rpc["method"].as_str().unwrap_or("");
+                let id = rpc.get("id").cloned();
+                let resp_body = match method {
+                    "initialize" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": { "tools": {} },
+                            "serverInfo": { "name": "pamu", "version": "1.0.0" }
+                        }
+                    })
+                    .to_string(),
+                    "tools/list" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "tools": [{ "name": "pamu_list_agents", "description": "List agents", "inputSchema": { "type": "object" } }]
+                        }
+                    })
+                    .to_string(),
+                    "tools/call" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "content": [{ "type": "text", "text": "acp-stdio-bridge-ok" }],
+                            "isError": false
+                        }
+                    })
+                    .to_string(),
+                    _ => String::new(),
+                };
+                let resp = if resp_body.is_empty() {
+                    "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    )
+                };
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    // 2. Write a tiny executable bridge wrapper validating `mcp --http-proxy <url>` + `PAMU_MCP_PROXY_TOKEN`.
+    let bridge_script = folder.path().join("fake-pamu-bridge.mjs");
+    std::fs::write(
+        &bridge_script,
+        r#"import { createInterface } from "node:readline";
+const [sub, flag, targetUrl] = process.argv.slice(2);
+if (sub !== "mcp" || flag !== "--http-proxy" || !targetUrl) {
+  process.stderr.write("invalid bridge args\n");
+  process.exit(2);
+}
+const token = process.env.PAMU_MCP_PROXY_TOKEN || "";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const resp = await fetch(targetUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/event-stream",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: line,
+  });
+  const text = await resp.text();
+  if (text.trim()) {
+    process.stdout.write(text.trim() + "\n");
+  }
+}
+"#,
+    )
+    .unwrap();
+    #[cfg(windows)]
+    let bridge_cmd = {
+        let cmd_path = folder.path().join("fake-pamu-bridge.cmd");
+        std::fs::write(
+            &cmd_path,
+            format!("@echo off\r\nnode \"{}\" %*\r\n", bridge_script.display()),
+        )
+        .unwrap();
+        cmd_path
+    };
+    #[cfg(not(windows))]
+    let bridge_cmd = {
+        use std::os::unix::fs::PermissionsExt;
+        let sh_path = folder.path().join("fake-pamu-bridge.sh");
+        std::fs::write(
+            &sh_path,
+            format!(
+                "#!/bin/sh\nexec node \"{}\" \"$@\"\n",
+                bridge_script.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&sh_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh_path
+    };
+
+    struct InternalPamuBridgeResolver {
+        url: String,
+        token: String,
+    }
+    impl ExternalMcpResolver for InternalPamuBridgeResolver {
+        fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+            vec![ExternalMcpServerConfig {
+                id: "internal:pamu".into(),
+                name: "pamu".into(),
+                enabled: true,
+                transport: ExternalMcpTransportConfig::StreamableHttp(
+                    ExternalMcpRemoteTransportConfig {
+                        url: self.url.clone(),
+                        headers: Vec::new(),
+                        auth: ExternalMcpAuthConfig::None,
+                    },
+                ),
+            }]
+        }
+        fn resolve_for_connection(
+            &self,
+            server_id: &str,
+        ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+            if server_id != "internal:pamu" {
+                return Err(ExternalMcpResolveError::InvalidConfig("not found".into()));
+            }
+            Ok(ResolvedExternalMcpServer {
+                id: "internal:pamu".into(),
+                name: "pamu".into(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: self.url.clone(),
+                        headers: Vec::new(),
+                        bearer_token: Some(self.token.clone()),
+                    },
+                ),
+                secret_values: vec![self.token.clone()],
+            })
+        }
+        fn collect_active_secret_values(&self) -> Vec<String> {
+            vec![self.token.clone()]
+        }
+    }
+
+    let adapter = AcpAdapter::generic().with_mcp_stdio_bridge(bridge_cmd);
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &database,
+        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .external_mcp_resolver(Arc::new(InternalPamuBridgeResolver {
+        url: loopback_url,
+        token: expected_token.to_string(),
+    }))
+    .build()
+    .unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: acp_settings(&peer, "acp-stdio-bridge", vec![]),
+            instance_id: Some("acp-stdio-bridge".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let turn = send_complete(
+        &runtime,
+        thread,
+        Uuid::new_v4(),
+        "call-stdio-pamu-mcp",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    let outcome: serde_json::Value = serde_json::from_str(&turn.response).unwrap();
+    assert_eq!(outcome["init"]["result"]["serverInfo"]["name"], "pamu");
+    assert_eq!(
+        outcome["list"]["result"]["tools"][0]["name"],
+        "pamu_list_agents"
+    );
+    assert_eq!(
+        outcome["call"]["result"]["content"][0]["text"],
+        "acp-stdio-bridge-ok"
+    );
+
+    let snap = runtime.snapshot(thread).await.unwrap();
+    assert!(
+        !snap.notices.iter().any(|n| matches!(
+            n,
+            ProviderNotice::ExternalMcpTransportUnsupported { server_name, .. } if server_name == "pamu"
+        )),
+        "auto-bridged Pamu loopback server must not emit ExternalMcpTransportUnsupported: {:?}",
+        snap.notices
+    );
+
+    runtime.shutdown().await;
+    http_task.abort();
 }

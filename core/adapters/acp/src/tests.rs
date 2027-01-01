@@ -342,13 +342,17 @@ mod policy {
         };
 
         let untrusted = SessionMcpPolicy::default();
-        let untrusted_built =
-            crate::session_config::build_acp_mcp_servers(&untrusted, &AgentCapabilities::default());
+        let untrusted_built = crate::session_config::build_acp_mcp_servers_with_bridge(
+            &untrusted,
+            &AgentCapabilities::default(),
+            None,
+        );
         assert!(untrusted_built.servers.is_empty());
         assert!(untrusted_built.notices.is_empty());
 
         let authorized = SessionMcpPolicy {
             disabled_workspace_mcp_names: Vec::new(),
+            native_mcp_json_names: Vec::new(),
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
                     id: "srv-stdio".into(),
@@ -392,11 +396,13 @@ mod policy {
                 },
             ],
             external_mcp_fingerprint: "fp-1".into(),
+            is_subagent: false,
         };
 
         let all_caps = AgentCapabilities::default()
             .mcp_capabilities(McpCapabilities::default().http(true).sse(true));
-        let all_built = crate::session_config::build_acp_mcp_servers(&authorized, &all_caps);
+        let all_built =
+            crate::session_config::build_acp_mcp_servers_with_bridge(&authorized, &all_caps, None);
         assert!(all_built.notices.is_empty());
         let all_servers = all_built.servers;
         assert_eq!(all_servers.len(), 3);
@@ -405,8 +411,11 @@ mod policy {
         assert!(matches!(&all_servers[2], McpServer::Sse(s) if s.name == "legacy-sse"));
 
         let stdio_only_caps = AgentCapabilities::default();
-        let stdio_built =
-            crate::session_config::build_acp_mcp_servers(&authorized, &stdio_only_caps);
+        let stdio_built = crate::session_config::build_acp_mcp_servers_with_bridge(
+            &authorized,
+            &stdio_only_caps,
+            None,
+        );
         assert_eq!(stdio_built.servers.len(), 1);
         assert!(matches!(&stdio_built.servers[0], McpServer::Stdio(s) if s.name == "github"));
         assert_eq!(
@@ -677,7 +686,7 @@ mod policy {
         };
         let caps = AgentCapabilities::default()
             .mcp_capabilities(McpCapabilities::default().http(true).sse(true));
-        let built = crate::session_config::build_acp_mcp_servers(&policy, &caps);
+        let built = crate::session_config::build_acp_mcp_servers_with_bridge(&policy, &caps, None);
         assert_eq!(built.servers.len(), 2);
         match &built.servers[0] {
             McpServer::Http(http) => {
@@ -893,11 +902,7 @@ mod elicitation {
         let init = build_initialize_request();
         let json = serde_json::to_value(&init).unwrap();
         assert!(json["clientCapabilities"]["elicitation"]["form"].is_object());
-        assert!(
-            json["clientCapabilities"]["elicitation"]
-                .get("url")
-                .is_none()
-        );
+        assert!(json["clientCapabilities"]["elicitation"]["url"].is_object());
         assert_eq!(json["clientCapabilities"]["_meta"]["terminal-auth"], true);
     }
 
@@ -1047,7 +1052,7 @@ mod elicitation {
             "Configure run",
         );
 
-        let (interaction, spec) = parse_elicitation_form(&req).expect("valid form schema");
+        let (interaction, spec) = parse_elicitation(&req).expect("valid form schema");
         let Interaction::Question { questions } = &interaction else {
             panic!("expected Question interaction");
         };
@@ -1226,8 +1231,8 @@ mod elicitation {
         assert!(!interaction.accepts(&out_of_range_reply));
     }
 
-    /// Verifies exact `MAX_ELICITATION_QUESTIONS` bound, over-limit rejection, URL mode decline,
-    /// and unknown custom property schema decline.
+    /// Verifies exact `MAX_ELICITATION_QUESTIONS` bound, over-limit rejection, valid vs invalid
+    /// URL mode handling, and unknown custom property schema decline.
     #[test]
     fn enforces_max_question_bound_and_declines_unsupported_schemas() {
         let mut at_limit = ElicitationSchema::new();
@@ -1238,24 +1243,62 @@ mod elicitation {
             ElicitationFormMode::new(ElicitationSessionScope::new("s1"), at_limit.clone()),
             "Limit check",
         );
-        assert!(parse_elicitation_form(&req_ok).is_some());
+        assert!(parse_elicitation(&req_ok).is_some());
 
         let over_limit = at_limit.string("q_overflow", false);
         let req_over = CreateElicitationRequest::new(
             ElicitationFormMode::new(ElicitationSessionScope::new("s1"), over_limit),
             "Over limit",
         );
-        assert!(parse_elicitation_form(&req_over).is_none());
+        assert!(parse_elicitation(&req_over).is_none());
 
         let req_url = CreateElicitationRequest::new(
             ElicitationUrlMode::new(
                 ElicitationSessionScope::new("s1"),
                 "e1",
-                "https://example.com",
+                "https://example.com/oauth",
             ),
-            "URL mode",
+            "Authorize in browser",
         );
-        assert!(parse_elicitation_form(&req_url).is_none());
+        let (url_ix, url_spec) = parse_elicitation(&req_url).expect("valid https URL must parse");
+        assert!(matches!(
+            url_ix,
+            Interaction::Approval { url: Some(ref u), .. } if u == "https://example.com/oauth"
+        ));
+        assert!(matches!(
+            build_elicitation_response(
+                &url_spec,
+                InteractionReply::Choose {
+                    option_id: "accept".into()
+                }
+            )
+            .action,
+            ElicitationAction::Accept(_)
+        ));
+        assert!(matches!(
+            build_elicitation_response(
+                &url_spec,
+                InteractionReply::Choose {
+                    option_id: "decline".into()
+                }
+            )
+            .action,
+            ElicitationAction::Decline
+        ));
+        assert!(matches!(
+            build_elicitation_response(&url_spec, InteractionReply::Dismiss).action,
+            ElicitationAction::Cancel
+        ));
+
+        let req_bad_url = CreateElicitationRequest::new(
+            ElicitationUrlMode::new(
+                ElicitationSessionScope::new("s1"),
+                "e2",
+                "javascript:alert(1)",
+            ),
+            "Unsafe URL",
+        );
+        assert!(parse_elicitation(&req_bad_url).is_none());
 
         let unknown_schema = ElicitationSchema::new().property(
             "loc",
@@ -1269,7 +1312,7 @@ mod elicitation {
             ElicitationFormMode::new(ElicitationSessionScope::new("s1"), unknown_schema),
             "Unknown schema",
         );
-        assert!(parse_elicitation_form(&req_unknown).is_none());
+        assert!(parse_elicitation(&req_unknown).is_none());
     }
 }
 
@@ -1430,5 +1473,48 @@ mod replay_history_budget {
             crate::flavor::derive_acp_auth_status(&[], &[]),
             pamu_provider_api::ProviderAuthStatus::NotRequired { label: None }
         );
+    }
+
+    /// Verifies `is_pamu_loopback_http_server` only matches Pamu-managed internal/gateway servers
+    /// and never intercepts arbitrary user-configured loopback HTTP MCP servers.
+    #[test]
+    fn is_pamu_loopback_http_server_excludes_user_loopback_servers() {
+        use pamu_provider_api::{
+            HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+            ResolvedExternalMcpServer,
+        };
+
+        let user_remote = HydratedExternalMcpRemoteTransport {
+            url: "http://127.0.0.1:9999/mcp".into(),
+            headers: vec![("X-Custom-Key".into(), "val".into())],
+            bearer_token: None,
+        };
+        let user_srv = ResolvedExternalMcpServer {
+            id: "user-local".into(),
+            name: "User Local".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(user_remote.clone()),
+            secret_values: Vec::new(),
+        };
+        assert!(!crate::session_config::is_pamu_loopback_http_server(
+            &user_srv,
+            &user_remote
+        ));
+
+        let gw_remote = HydratedExternalMcpRemoteTransport {
+            url: "http://127.0.0.1:41234/mcp/up/linear".into(),
+            headers: Vec::new(),
+            bearer_token: Some("pamu_gw_abc123".into()),
+        };
+        let gw_srv = ResolvedExternalMcpServer {
+            id: "linear".into(),
+            name: "Linear".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(gw_remote.clone()),
+            secret_values: Vec::new(),
+        };
+        assert!(crate::session_config::is_pamu_loopback_http_server(
+            &gw_srv, &gw_remote
+        ));
     }
 }

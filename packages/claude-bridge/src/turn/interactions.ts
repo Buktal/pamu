@@ -33,7 +33,7 @@ export interface InteractionHostContext {
 }
 
 // Reply, interrupt, and shutdown are three racing settle paths; whichever arrives first settles the request.
-function collectReply(
+export function collectReply(
   ctx: InteractionHostContext,
   request: InteractionRequest,
   signal: AbortSignal,

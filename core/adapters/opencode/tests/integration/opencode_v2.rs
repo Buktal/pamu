@@ -1568,8 +1568,10 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             reasoning_effort: None,
             workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
+                native_mcp_json_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github"), make_mcp("broken_srv")],
                 external_mcp_fingerprint: "fp-1".into(),
+                is_subagent: false,
             },
         })
         .await
@@ -1686,8 +1688,10 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             reasoning_effort: None,
             workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
+                native_mcp_json_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github")],
                 external_mcp_fingerprint: "fp-a".into(),
+                is_subagent: false,
             },
         })
         .await
@@ -1707,8 +1711,10 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             reasoning_effort: None,
             workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
+                native_mcp_json_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github")],
                 external_mcp_fingerprint: "fp-a2".into(),
+                is_subagent: false,
             },
         })
         .await
@@ -1757,8 +1763,10 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             reasoning_effort: None,
             workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
+                native_mcp_json_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github")],
                 external_mcp_fingerprint: "fp-a3".into(),
+                is_subagent: false,
             },
         })
         .await
@@ -1776,8 +1784,10 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             reasoning_effort: None,
             workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: vec!["github".into()],
+                native_mcp_json_names: Vec::new(),
                 external_mcp_servers: Vec::new(),
                 external_mcp_fingerprint: "fp-b".into(),
+                is_subagent: false,
             },
         })
         .await
@@ -1818,8 +1828,10 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             reasoning_effort: None,
             workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: vec!["github".into()],
+                native_mcp_json_names: Vec::new(),
                 external_mcp_servers: Vec::new(),
                 external_mcp_fingerprint: "fp-c".into(),
+                is_subagent: false,
             },
         })
         .await

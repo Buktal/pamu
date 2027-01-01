@@ -280,6 +280,8 @@ pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Inter
         detail,
         options,
         command,
+        url: None,
+        redacted_field_count: 0,
     }
 }
 
