@@ -1471,3 +1471,77 @@ fn windows_cmd_caret_and_powershell_backtick_obfuscation_still_match_deny() {
         );
     }
 }
+
+#[test]
+fn double_quote_driver_preserves_trailing_wildcard_before_empty_quotes_and_rejects_eof_backslash() {
+    // Closing an empty double-quoted segment (`foo*""`) preserves the preceding unquoted wildcard.
+    let allow_empty_quote_after_wildcard =
+        vec![rule("w1", CommandRuleEffect::Allow, r#"echo foo*"""#)];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Bash",
+            r#"{"command":"echo foobar"}"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &allow_empty_quote_after_wildcard,
+        ),
+        CommandRuleDecision::Allow { .. }
+    ));
+
+    // Pushing a character inside double quotes after `*` clears `trailing_wildcard`.
+    let allow_nonempty_quote_after_wildcard =
+        vec![rule("w2", CommandRuleEffect::Allow, r#"echo foo*"a""#)];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Bash",
+            r#"{"command":"echo foobar"}"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &allow_nonempty_quote_after_wildcard,
+        ),
+        CommandRuleDecision::Ask
+    ));
+
+    // A rule pattern ending with a dangling EOF backslash inside double quotes is rejected.
+    let malformed_eof_backslash_deny = vec![rule("d1", CommandRuleEffect::Deny, r#"git "status\"#)];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Bash",
+            r#"{"command":"git status"}"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &malformed_eof_backslash_deny,
+        ),
+        CommandRuleDecision::Ask
+    ));
+
+    // A command ending with a dangling EOF backslash inside double quotes fails closed under Allow
+    // while still matching Deny rules on the parsed prefix.
+    let allow_echo = vec![rule("a1", CommandRuleEffect::Allow, "echo")];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Command",
+            r#"echo "hello\"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &allow_echo,
+        ),
+        CommandRuleDecision::Ask
+    ));
+    let deny_echo = vec![rule("d2", CommandRuleEffect::Deny, "echo")];
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Command",
+            r#"echo "hello\"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &deny_echo,
+        ),
+        CommandRuleDecision::Deny { .. }
+    ));
+}

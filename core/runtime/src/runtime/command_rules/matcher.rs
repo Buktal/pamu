@@ -38,8 +38,20 @@ fn enters_windows_path(chars: &[char], idx: usize, current_token: &str) -> bool 
     at_boundary && starts_windows_path(chars, idx)
 }
 
+/// Marks `in_windows_path` when a Windows drive, UNC, or relative path begins at `idx`.
+fn update_windows_path(
+    in_windows_path: &mut bool,
+    chars: &[char],
+    idx: usize,
+    current_token: &str,
+) {
+    if !*in_windows_path && enters_windows_path(chars, idx, current_token) {
+        *in_windows_path = true;
+    }
+}
+
 /// Outcome of advancing one character inside a double-quoted segment.
-pub(super) enum DoubleQuoteStep {
+enum DoubleQuoteStep {
     /// Consumed `consumed` characters and pushed `ch` (if `Some`) to the token.
     Char { ch: Option<char>, consumed: usize },
     /// Closed the enclosing double-quoted section by consuming `"`.
@@ -48,10 +60,20 @@ pub(super) enum DoubleQuoteStep {
     Unsafe { ch: Option<char>, consumed: usize },
 }
 
+/// Outcome of applying one double-quoted step to shared tokenizer state.
+pub(super) enum DoubleQuoteDriveOutcome {
+    /// Handled a normal character or escape; `pushed` is true when a char was appended.
+    Handled { pushed: bool },
+    /// Closed the enclosing double-quoted section and reset `quote` to `QuoteState::None`.
+    Closed,
+    /// Encountered an unsafe token left unhandled for the caller without advancing `idx`.
+    Unsafe { ch: Option<char>, consumed: usize },
+}
+
 /// Advances one character inside double quotes using strict POSIX escape rules when
 /// `windows_literal_backslashes` is false, or literal backslash semantics (so any following `"`
 /// closes the quote, matching Windows `cmd.exe` and PowerShell) when true.
-pub(super) fn step_double_quoted_char(
+fn step_double_quoted_char(
     chars: &[char],
     idx: usize,
     windows_literal_backslashes: bool,
@@ -95,6 +117,37 @@ pub(super) fn step_double_quoted_char(
     }
 }
 
+/// Applies one double-quoted character step to shared tokenizer state, handling `Char` and
+/// `Close` transitions directly and returning `Unsafe` steps unhandled for the caller.
+pub(super) fn drive_double_quoted_step(
+    chars: &[char],
+    idx: &mut usize,
+    current: &mut String,
+    quote: &mut QuoteState,
+    windows_literal_backslashes: bool,
+) -> DoubleQuoteDriveOutcome {
+    match step_double_quoted_char(chars, *idx, windows_literal_backslashes) {
+        DoubleQuoteStep::Char { ch, consumed } => {
+            let pushed = if let Some(c) = ch {
+                current.push(c);
+                true
+            } else {
+                false
+            };
+            *idx += consumed;
+            DoubleQuoteDriveOutcome::Handled { pushed }
+        }
+        DoubleQuoteStep::Close => {
+            *quote = QuoteState::None;
+            *idx += 1;
+            DoubleQuoteDriveOutcome::Closed
+        }
+        DoubleQuoteStep::Unsafe { ch, consumed } => {
+            DoubleQuoteDriveOutcome::Unsafe { ch, consumed }
+        }
+    }
+}
+
 struct PatternTokenizerState {
     tokens: Vec<PatternToken>,
     current: String,
@@ -133,27 +186,23 @@ impl PatternTokenizerState {
     }
 
     fn step_double_quoted(&mut self, chars: &[char]) -> Option<()> {
-        if !self.in_windows_path && enters_windows_path(chars, self.idx, &self.current) {
-            self.in_windows_path = true;
-        }
-        match step_double_quoted_char(
+        update_windows_path(&mut self.in_windows_path, chars, self.idx, &self.current);
+        match drive_double_quoted_step(
             chars,
-            self.idx,
+            &mut self.idx,
+            &mut self.current,
+            &mut self.quote,
             self.in_windows_path || self.windows_literal_backslashes,
         ) {
-            DoubleQuoteStep::Char { ch, consumed } => {
-                if let Some(c) = ch {
-                    self.current.push(c);
+            DoubleQuoteDriveOutcome::Handled { pushed } => {
+                if pushed {
                     self.trailing_wildcard = false;
                 }
-                self.idx += consumed;
             }
-            DoubleQuoteStep::Close => {
-                self.quote = QuoteState::None;
+            DoubleQuoteDriveOutcome::Closed => {
                 self.in_windows_path = false;
-                self.idx += 1;
             }
-            DoubleQuoteStep::Unsafe { ch, consumed } => {
+            DoubleQuoteDriveOutcome::Unsafe { ch, consumed } => {
                 if consumed == 1 && chars[self.idx] == '\\' && self.idx + 1 >= chars.len() {
                     return None;
                 }
@@ -168,9 +217,7 @@ impl PatternTokenizerState {
     }
 
     fn step_unquoted(&mut self, chars: &[char], ch: char) -> Option<()> {
-        if !self.in_windows_path && enters_windows_path(chars, self.idx, &self.current) {
-            self.in_windows_path = true;
-        }
+        update_windows_path(&mut self.in_windows_path, chars, self.idx, &self.current);
         match ch {
             '\'' => {
                 self.quote = QuoteState::Single;

@@ -1,7 +1,7 @@
 //! Fail-closed shell command tokenizer, segment splitter, and wrapper unwrapper for
 //! per-workspace command allow/deny rule evaluation.
 
-use super::matcher::{DoubleQuoteStep, step_double_quoted_char};
+use super::matcher::{DoubleQuoteDriveOutcome, drive_double_quoted_step};
 use super::scanner::{
     brace_redirection_fd_len, consume_backtick_substitution, consume_dollar_substitution,
     consume_redirection_operand, redirection_operator_len,
@@ -448,40 +448,34 @@ impl<'a> TokenizerState<'a> {
             // `\"`, `\$`, and `\`` are literal backslash + active syntax in Windows PowerShell/cmd.
             self.has_unsafe = true;
         }
-        match step_double_quoted_char(self.chars, self.idx, win_literal) {
-            DoubleQuoteStep::Char { ch, consumed } => {
-                if let Some(c) = ch {
-                    self.current_token.push(c);
+        if let DoubleQuoteDriveOutcome::Unsafe { ch, consumed } = drive_double_quoted_step(
+            self.chars,
+            &mut self.idx,
+            &mut self.current_token,
+            &mut self.quote,
+            win_literal,
+        ) {
+            self.has_unsafe = true;
+            if ch == Some('$') && self.chars.get(self.idx + 1) == Some(&'(') {
+                let (body, next_idx) = consume_dollar_substitution(self.chars, self.idx + 2);
+                if !body.is_empty() {
+                    self.embedded_substitutions.push(body);
                 }
-                self.idx += consumed;
+                self.idx = next_idx;
+                return;
             }
-            DoubleQuoteStep::Close => {
-                self.quote = QuoteState::None;
-                self.idx += 1;
+            if ch == Some('`') {
+                let (body, next_idx) = consume_backtick_substitution(self.chars, self.idx + 1);
+                if !body.is_empty() {
+                    self.embedded_substitutions.push(body);
+                }
+                self.idx = next_idx;
+                return;
             }
-            DoubleQuoteStep::Unsafe { ch, consumed } => {
-                self.has_unsafe = true;
-                if ch == Some('$') && self.chars.get(self.idx + 1) == Some(&'(') {
-                    let (body, next_idx) = consume_dollar_substitution(self.chars, self.idx + 2);
-                    if !body.is_empty() {
-                        self.embedded_substitutions.push(body);
-                    }
-                    self.idx = next_idx;
-                    return;
-                }
-                if ch == Some('`') {
-                    let (body, next_idx) = consume_backtick_substitution(self.chars, self.idx + 1);
-                    if !body.is_empty() {
-                        self.embedded_substitutions.push(body);
-                    }
-                    self.idx = next_idx;
-                    return;
-                }
-                if let Some(c) = ch {
-                    self.current_token.push(c);
-                }
-                self.idx += consumed;
+            if let Some(c) = ch {
+                self.current_token.push(c);
             }
+            self.idx += consumed;
         }
     }
 
