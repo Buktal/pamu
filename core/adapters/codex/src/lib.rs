@@ -12,6 +12,7 @@ mod rpc_client;
 mod session;
 mod sessions;
 mod subagents;
+mod text_gen;
 mod turn_input;
 
 #[cfg(test)]
@@ -25,7 +26,8 @@ use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderDescription, ProviderError, ProviderFuture, ProviderKind, ProviderSession,
-    ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext, TextGenerationRequest,
+    TextGenerationResult,
 };
 
 /// Protocol adapter driving OpenAI Codex CLI (`codex app-server`).
@@ -91,6 +93,14 @@ impl ProviderAdapter for CodexAdapter {
     /// Reports that Codex overrides native MCP declarations matching configured server names.
     fn overrides_native_mcp_by_name(&self) -> bool {
         true
+    }
+
+    fn generate_text(
+        &self,
+        request: TextGenerationRequest,
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<TextGenerationResult, ProviderError>> {
+        Box::pin(text_gen::run_generate_text(request, launch))
     }
 
     fn connect(

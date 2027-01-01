@@ -1621,3 +1621,37 @@ fn round12_decode_permission_recognizes_pwsh_run_shell_command_and_command_line_
             if cmd == "cargo test --lib"
     ));
 }
+
+#[test]
+fn text_gen_block_key_prefers_opencode_v2_message_and_ordinal_before_fallbacks() {
+    assert_eq!(
+        crate::text_gen::text_gen_block_key(&json!({
+            "assistantMessageID": "msg-1",
+            "ordinal": 0
+        })),
+        "msg-1:0"
+    );
+    assert_eq!(
+        crate::text_gen::text_gen_block_key(&json!({
+            "assistantMessageID": "msg-1",
+            "ordinal": 1
+        })),
+        "msg-1:1"
+    );
+    assert_eq!(
+        crate::text_gen::text_gen_block_key(&json!({
+            "assistantMessageID": "msg-2",
+            "ordinal": 0
+        })),
+        "msg-2:0"
+    );
+    assert_eq!(
+        crate::text_gen::text_gen_block_key(&json!({ "partID": "part-a" })),
+        "part-a"
+    );
+    assert_eq!(
+        crate::text_gen::text_gen_block_key(&json!({ "id": "blk-9" })),
+        "blk-9"
+    );
+    assert_eq!(crate::text_gen::text_gen_block_key(&json!({})), "default");
+}
