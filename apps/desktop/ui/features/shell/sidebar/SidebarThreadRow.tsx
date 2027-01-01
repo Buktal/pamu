@@ -9,10 +9,11 @@ import type {
   HostPlatform,
   Thread,
   ThreadExportFormat,
+  Workspace,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Archive, Pin } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
@@ -40,7 +41,10 @@ import {
   type ThreadLiveStatus,
   useThreadActivityStore,
 } from "@/state";
-import { resolveSidebarThreadTimestamp } from "./relativeTimeClock";
+import {
+  resolveSidebarThreadTimestamp,
+  useRelativeTimeNow,
+} from "./relativeTimeClock";
 
 const LIVE_STATUS_INDICATOR: Record<
   Exclude<ThreadLiveStatus, "idle">,
@@ -73,6 +77,7 @@ const LIVE_STATUS_INDICATOR: Record<
 
 interface SidebarThreadRowProps {
   thread: Thread;
+  workspace?: Workspace;
   isSelected: boolean;
   liveStatus?: ThreadLiveStatus;
   platform?: HostPlatform;
@@ -81,11 +86,15 @@ interface SidebarThreadRowProps {
   workspaceAvailable?: boolean;
   isGitRepo?: boolean;
   forkAvailability?: ForkAvailability;
+  resolveForkAvailability?: (
+    thread: Thread,
+    workspace: Workspace,
+  ) => ForkAvailability;
   isForking?: boolean;
   isExporting?: boolean;
   locale: string;
   nowMs?: number;
-  onSelect: () => void;
+  onSelect: (thread: Thread) => void;
   onRename: (thread: Thread, title: string) => Promise<boolean>;
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
@@ -161,17 +170,84 @@ function SidebarThreadLeadingIcon({
   return null;
 }
 
+const TIMESTAMP_CLASS_NAME =
+  "mr-1 font-sans text-sm text-subtle-foreground tabular-nums transition-opacity group-hover/thread:pointer-events-none group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:pointer-events-none group-has-[:focus-visible]/thread:opacity-0";
+
+// Subscribes only the timestamp leaf to the shared relative-time clock when no fixed override is supplied.
+function LiveSidebarThreadTimestamp({
+  updatedAt,
+  liveStatus,
+  locale,
+}: {
+  updatedAt: number;
+  liveStatus: ThreadLiveStatus;
+  locale: string;
+}) {
+  const nowMs = useRelativeTimeNow();
+  const effectiveUpdatedAt = resolveSidebarThreadTimestamp(
+    updatedAt,
+    liveStatus,
+    nowMs,
+  );
+  return (
+    <span
+      data-testid="sidebar-thread-timestamp"
+      className={TIMESTAMP_CLASS_NAME}
+    >
+      {formatRelativeTime(effectiveUpdatedAt, locale, nowMs)}
+    </span>
+  );
+}
+
+// Renders either a deterministic timestamp (when `nowMs` is passed) or delegates to the live-clock leaf.
+function SidebarThreadTimestamp({
+  updatedAt,
+  liveStatus,
+  locale,
+  nowMs,
+}: {
+  updatedAt: number;
+  liveStatus: ThreadLiveStatus;
+  locale: string;
+  nowMs?: number;
+}) {
+  if (nowMs === undefined) {
+    return (
+      <LiveSidebarThreadTimestamp
+        updatedAt={updatedAt}
+        liveStatus={liveStatus}
+        locale={locale}
+      />
+    );
+  }
+  const effectiveUpdatedAt = resolveSidebarThreadTimestamp(
+    updatedAt,
+    liveStatus,
+    nowMs,
+  );
+  return (
+    <span
+      data-testid="sidebar-thread-timestamp"
+      className={TIMESTAMP_CLASS_NAME}
+    >
+      {formatRelativeTime(effectiveUpdatedAt, locale, nowMs)}
+    </span>
+  );
+}
+
 // Renders the trailing timestamp swapped on hover or keyboard focus for a quick Archive button.
 function SidebarThreadTrailingSlot({
   updatedAt,
+  liveStatus,
   locale,
   nowMs,
   archiveBlocked,
   onArchive,
 }: {
   updatedAt: number;
+  liveStatus: ThreadLiveStatus;
   locale: string;
-  nowMs: number;
+  nowMs?: number;
   archiveBlocked: boolean;
   onArchive: () => void;
 }) {
@@ -182,12 +258,12 @@ function SidebarThreadTrailingSlot({
 
   return (
     <div className="relative flex min-w-7 shrink-0 items-center justify-end">
-      <span
-        data-testid="sidebar-thread-timestamp"
-        className="mr-1 font-sans text-sm text-subtle-foreground tabular-nums transition-opacity group-hover/thread:pointer-events-none group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:pointer-events-none group-has-[:focus-visible]/thread:opacity-0"
-      >
-        {formatRelativeTime(updatedAt, locale, nowMs)}
-      </span>
+      <SidebarThreadTimestamp
+        updatedAt={updatedAt}
+        liveStatus={liveStatus}
+        locale={locale}
+        nowMs={nowMs}
+      />
 
       <Tooltip>
         <TooltipTrigger
@@ -223,9 +299,95 @@ function SidebarThreadTrailingSlot({
   );
 }
 
-// Displays a single sidebar session item with inline rename, hover Archive, and shared context menu.
-export function SidebarThreadRow({
+interface SidebarThreadRowContextMenuProps {
+  thread: Thread;
+  workspace?: Workspace;
+  liveStatus: ThreadLiveStatus;
+  platform: HostPlatform;
+  logFilePath: string | null;
+  hostActionsAvailable: boolean;
+  workspaceAvailable: boolean;
+  isGitRepo: boolean;
+  forkAvailability?: ForkAvailability;
+  resolveForkAvailability?: (
+    thread: Thread,
+    workspace: Workspace,
+  ) => ForkAvailability;
+  isForking: boolean;
+  isExporting: boolean;
+  onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
+  onBeginRename: () => void;
+  onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onArchive: (thread: Thread) => Promise<void>;
+  onExport?: (thread: Thread, format: ThreadExportFormat) => void;
+  onReportBug?: () => void;
+  onRequestDelete: (thread: Thread) => void;
+}
+
+// Lazily builds shared menu callbacks and mounts context menu content only while the row menu is open.
+const SidebarThreadRowContextMenu = memo(function SidebarThreadRowContextMenu({
   thread,
+  workspace,
+  liveStatus,
+  platform,
+  logFilePath,
+  hostActionsAvailable,
+  workspaceAvailable,
+  isGitRepo,
+  forkAvailability,
+  resolveForkAvailability,
+  isForking,
+  isExporting,
+  onTogglePin,
+  onBeginRename,
+  onFork,
+  onArchive,
+  onExport,
+  onReportBug,
+  onRequestDelete,
+}: SidebarThreadRowContextMenuProps) {
+  const executionPath = resolveThreadExecutionPath(thread);
+  const sharedMenuCallbacks = buildSharedThreadMenuCallbacks({
+    thread,
+    snapshot:
+      threadProjectionStore.getState().projections[thread.id]?.snapshot ?? null,
+    executionPath,
+    logFilePath,
+    workspaceAvailable,
+    hostActionsAvailable,
+  });
+  const resolvedForkAvailability =
+    forkAvailability ??
+    (workspace ? resolveForkAvailability?.(thread, workspace) : undefined);
+
+  return (
+    <ThreadActionContextMenuContent
+      thread={thread}
+      liveStatus={liveStatus}
+      platform={platform}
+      logFilePath={logFilePath}
+      hostActionsAvailable={hostActionsAvailable}
+      workspaceAvailable={workspaceAvailable}
+      isGitRepo={isGitRepo}
+      forkAvailability={resolvedForkAvailability}
+      isForking={isForking}
+      isExporting={isExporting}
+      onTogglePin={onTogglePin}
+      onBeginRename={onBeginRename}
+      onFork={onFork}
+      onArchive={onArchive}
+      {...sharedMenuCallbacks}
+      onExport={onExport}
+      onReportBug={onReportBug ?? sharedMenuCallbacks.onReportBug}
+      onRequestDelete={onRequestDelete}
+    />
+  );
+});
+
+// Displays a single sidebar session item with inline rename, hover Archive, and lazily mounted context menu.
+export const SidebarThreadRow = memo(function SidebarThreadRow({
+  thread,
+  workspace,
   isSelected,
   liveStatus: liveStatusOverride,
   platform = "windows",
@@ -234,6 +396,7 @@ export function SidebarThreadRow({
   workspaceAvailable = true,
   isGitRepo = false,
   forkAvailability,
+  resolveForkAvailability,
   isForking = false,
   isExporting = false,
   locale,
@@ -279,23 +442,6 @@ export function SidebarThreadRow({
     );
   }
 
-  const effectiveNowMs = nowMs ?? Date.now();
-  const effectiveUpdatedAt = resolveSidebarThreadTimestamp(
-    thread.updatedAt,
-    liveStatus,
-    effectiveNowMs,
-  );
-  const executionPath = resolveThreadExecutionPath(thread);
-  const sharedMenuCallbacks = buildSharedThreadMenuCallbacks({
-    thread,
-    snapshot:
-      threadProjectionStore.getState().projections[thread.id]?.snapshot ?? null,
-    executionPath,
-    logFilePath,
-    workspaceAvailable,
-    hostActionsAvailable,
-  });
-
   const rowContent = (
     <div
       className={cn(
@@ -311,7 +457,7 @@ export function SidebarThreadRow({
         type="button"
         onClick={(event) => {
           if (event.detail > 1) return;
-          onSelect();
+          onSelect(thread);
         }}
         onDoubleClick={rename.beginRename}
         title={displayTitle}
@@ -331,9 +477,10 @@ export function SidebarThreadRow({
       <SidebarWorktreeIndicator thread={thread} />
 
       <SidebarThreadTrailingSlot
-        updatedAt={effectiveUpdatedAt}
+        updatedAt={thread.updatedAt}
+        liveStatus={liveStatus}
         locale={locale}
-        nowMs={effectiveNowMs}
+        nowMs={nowMs}
         archiveBlocked={archiveBlocked}
         onArchive={() => void onArchive(thread)}
       />
@@ -343,26 +490,29 @@ export function SidebarThreadRow({
   return (
     <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
       <ContextMenuTrigger render={rowContent} />
-      <ThreadActionContextMenuContent
-        thread={thread}
-        liveStatus={liveStatus}
-        platform={platform}
-        logFilePath={logFilePath}
-        hostActionsAvailable={hostActionsAvailable}
-        workspaceAvailable={workspaceAvailable}
-        isGitRepo={isGitRepo}
-        forkAvailability={forkAvailability}
-        isForking={isForking}
-        isExporting={isExporting}
-        onTogglePin={onTogglePin}
-        onBeginRename={rename.beginRename}
-        onFork={onFork}
-        onArchive={onArchive}
-        {...sharedMenuCallbacks}
-        onExport={onExport}
-        onReportBug={onReportBug ?? sharedMenuCallbacks.onReportBug}
-        onRequestDelete={onRequestDelete}
-      />
+      {contextMenuOpen ? (
+        <SidebarThreadRowContextMenu
+          thread={thread}
+          workspace={workspace}
+          liveStatus={liveStatus}
+          platform={platform}
+          logFilePath={logFilePath}
+          hostActionsAvailable={hostActionsAvailable}
+          workspaceAvailable={workspaceAvailable}
+          isGitRepo={isGitRepo}
+          forkAvailability={forkAvailability}
+          resolveForkAvailability={resolveForkAvailability}
+          isForking={isForking}
+          isExporting={isExporting}
+          onTogglePin={onTogglePin}
+          onBeginRename={rename.beginRename}
+          onFork={onFork}
+          onArchive={onArchive}
+          onExport={onExport}
+          onReportBug={onReportBug}
+          onRequestDelete={onRequestDelete}
+        />
+      ) : null}
     </ContextMenu>
   );
-}
+});
