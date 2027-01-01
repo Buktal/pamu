@@ -176,6 +176,19 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
 
+    /// Runs a stateless, zero-tool, non-persisted auxiliary text generation call.
+    fn generate_text(
+        &self,
+        _request: crate::TextGenerationRequest,
+        _launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<crate::TextGenerationResult, ProviderError>> {
+        Box::pin(async {
+            Err(ProviderError::Protocol(
+                "This provider does not support stateless text generation".into(),
+            ))
+        })
+    }
+
     /// Releases any adapter-owned idle background processes or pools during runtime shutdown.
     fn shutdown(&self) -> ProviderFuture<()> {
         Box::pin(async {})
@@ -317,6 +330,8 @@ pub struct ProviderCapabilities {
     #[serde(default)]
     pub tool_progress: bool,
     pub interrupt: bool,
+    #[serde(default)]
+    pub steer: bool,
     pub approval: bool,
     pub question: bool,
     pub resume: bool,
