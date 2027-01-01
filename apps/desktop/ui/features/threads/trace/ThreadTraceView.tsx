@@ -18,12 +18,16 @@ import { useThreadTraceState } from "./useThreadTraceState";
 
 interface ThreadTraceViewProps {
   thread: Thread;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 // Renders the complete Call Trace workbench for one active or archived thread.
-export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
+export function ThreadTraceView({
+  thread,
+  searchInputRef,
+}: ThreadTraceViewProps) {
   const { t } = useTranslation();
-  const state = useThreadTraceState(thread.id);
+  const state = useThreadTraceState(thread.id, searchInputRef);
   const displayThread = state.activeThread ?? thread;
 
   const selectedIndex = state.selectedStepId
@@ -40,24 +44,17 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
 
   return (
     <div
+      ref={state.containerRef}
       data-testid="thread-trace-view"
       className="@container/trace flex min-h-0 flex-1 flex-col bg-background text-foreground"
     >
       <TraceOverviewHeader
         metrics={state.model.metrics}
         waterfall={state.waterfall}
-        searchQuery={state.searchInput}
-        onSearchQueryChange={state.handleSearchInputChange}
-        onSearchCompositionChange={state.handleSearchCompositionChange}
-        searchInputRef={state.searchInputRef}
-        onlyAnomalies={state.onlyAnomalies}
-        onToggleAnomalies={() => state.setOnlyAnomalies((prev) => !prev)}
+        waterfallExpanded={state.waterfallExpanded}
+        onToggleWaterfall={state.toggleWaterfallExpanded}
         selectedStepId={state.selectedStepId}
         onSelectStep={state.revealAndSelectStep}
-        nativeSession={state.nativeSession}
-        loading={state.loading}
-        refreshing={state.refreshing}
-        onRefresh={state.refresh}
       />
 
       {state.error && state.model.groups.length > 0 && (

@@ -25,6 +25,7 @@ import { useWorkspaceGitStore } from "./workspaceGitStore";
 
 export interface GitBranchSwitcherProps {
   variant?: "titlebar" | "home" | "dialog";
+  embedded?: boolean;
   side?: "top" | "bottom";
   className?: string;
 }
@@ -32,6 +33,7 @@ export interface GitBranchSwitcherProps {
 // Renders a compact branch switcher trigger and searchable local branch popover for an active Git workspace.
 export function GitBranchSwitcher({
   variant = "titlebar",
+  embedded = false,
   side,
   className,
 }: GitBranchSwitcherProps) {
@@ -94,7 +96,9 @@ export function GitBranchSwitcher({
         "inline-flex min-w-0 cursor-pointer items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
         variant === "home"
           ? "h-7 max-w-48 rounded-lg pr-2 pl-3 text-base text-foreground hover:bg-hover"
-          : "h-6 max-w-44 rounded-md border border-border-subtle bg-surface px-2 text-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
+          : embedded
+            ? "h-7 px-2 text-xs text-muted-foreground hover:bg-surface-hover hover:text-foreground @max-[480px]/titlebar:px-1.5"
+            : "h-6 max-w-44 rounded-md border border-border-subtle bg-surface px-2 text-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
         className,
       )}
     />
@@ -109,14 +113,24 @@ export function GitBranchSwitcher({
             variant === "home" ? "size-4" : "size-3",
           )}
         />
-        <span className="min-w-0 truncate font-mono">{displayLabel}</span>
+        <span
+          className={cn(
+            "min-w-0 truncate font-mono",
+            embedded &&
+              "max-w-36 @max-[620px]/titlebar:max-w-20 @max-[480px]/titlebar:hidden",
+          )}
+        >
+          {displayLabel}
+        </span>
         {variant !== "dialog" && dirtyCount > 0 && (
           <span
             data-testid={`git-branch-dirty-count-${variant}`}
             className="inline-flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums text-git-modified"
           >
             <span className="size-1.5 rounded-full bg-git-modified" />
-            <span>{dirtyCount}</span>
+            <span className={cn(embedded && "@max-[480px]/titlebar:hidden")}>
+              {dirtyCount}
+            </span>
           </span>
         )}
         {mutationPending ? (
@@ -126,6 +140,7 @@ export function GitBranchSwitcher({
             className={cn(
               "shrink-0 text-subtle-foreground",
               variant === "home" ? "size-3.5" : "size-3",
+              embedded && "@max-[480px]/titlebar:hidden",
             )}
           />
         )}

@@ -542,16 +542,10 @@ describe("Call Trace components SSR", () => {
           <TraceOverviewHeader
             metrics={model.metrics}
             waterfall={waterfall}
-            searchQuery=""
-            onSearchQueryChange={() => {}}
-            searchInputRef={{ current: null }}
-            onlyAnomalies={false}
-            onToggleAnomalies={() => {}}
+            waterfallExpanded
+            onToggleWaterfall={() => {}}
             selectedStepId={failedTurnStep?.id ?? null}
             onSelectStep={() => {}}
-            nativeSession="ext-session-123"
-            refreshing={false}
-            onRefresh={() => {}}
           />
           <TraceStepTree
             groups={model.groups}
@@ -582,11 +576,11 @@ describe("Call Trace components SSR", () => {
     expect(html).toContain("12.0K");
     expect(html).toContain("命中 60%");
     expect(html).toContain("~$0.04");
-    expect(html).toContain("仅看异常");
     expect(html).toContain("grid-cols-[max-content_minmax(0,1fr)]");
     expect(html).toContain("whitespace-nowrap text-xs text-subtle-foreground");
     expect(html).toContain('data-testid="trace-inline-metrics"');
-    expect(html).toContain('data-testid="trace-copy-native-session"');
+    expect(html).toContain('data-testid="trace-waterfall-toggle"');
+    expect(html).toContain('aria-expanded="true"');
     expect(html).toContain('data-testid="trace-waterfall-bar"');
     expect(html).toContain('data-testid="trace-step-tree"');
     expect(html).toContain('data-testid="trace-omitted-notice"');
@@ -597,6 +591,25 @@ describe("Call Trace components SSR", () => {
     expect(html).toContain("自动编辑");
     expect(html).not.toContain("auto_edit");
     expect(html).not.toContain("→ ...");
+
+    const collapsedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <TraceOverviewHeader
+            metrics={model.metrics}
+            waterfall={waterfall}
+            waterfallExpanded={false}
+            onToggleWaterfall={() => {}}
+            selectedStepId={failedTurnStep?.id ?? null}
+            onSelectStep={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(collapsedHtml).toContain('data-testid="trace-inline-metrics"');
+    expect(collapsedHtml).toContain('data-testid="trace-waterfall-toggle"');
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).not.toContain('data-testid="trace-waterfall-bar"');
   });
 
   test("suppresses nil error IDs, formats quote-only prompts cleanly, and caps merged turns", () => {

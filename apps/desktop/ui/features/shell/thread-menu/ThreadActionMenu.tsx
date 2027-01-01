@@ -13,19 +13,23 @@ import {
   Archive,
   ArchiveRestore,
   Bug,
+  Check,
   Copy,
   Download,
   FileCode2,
   FileText,
   FolderGit2,
   FolderOpen,
+  GitBranch,
   GitFork,
   Hash,
   MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
+  Plus,
   ScrollText,
+  Settings2,
   Trash2,
   Waypoints,
 } from "lucide-react";
@@ -112,6 +116,21 @@ export const CONTEXT_MENU_PRIMITIVES: ThreadMenuPrimitives = {
   SubContent: AppContextMenuSubContent,
 };
 
+export interface ThreadActionGitBranchItem {
+  name: string;
+  isCurrent: boolean;
+}
+
+export interface ThreadActionGitBranchMenuConfig {
+  currentBranch: string | null;
+  branches: readonly ThreadActionGitBranchItem[];
+  loading?: boolean;
+  disabled?: boolean;
+  onLoadBranches?: () => void;
+  onSelectBranch: (branchName: string) => void;
+  onCreateBranch: () => void;
+}
+
 export interface ThreadActionMenuProps {
   thread: Thread;
   liveStatus: Parameters<typeof isThreadArchiveBlocked>[0];
@@ -130,8 +149,11 @@ export interface ThreadActionMenuProps {
   onRestore?: (thread: Thread) => Promise<void>;
   onRevealDirectory: () => void;
   onCopyDirectoryPath: () => void;
+  onManageWorktrees?: () => void;
+  gitBranchMenu?: ThreadActionGitBranchMenuConfig | null;
   onCopyLogPath: () => void;
   onCopyThreadId: () => void;
+  onCopyExternalSession?: () => void;
   onViewTrace?: (thread: Thread) => void;
   onExport?: (thread: Thread, format: ThreadExportFormat) => void;
   onReportBug: () => void;
@@ -139,6 +161,78 @@ export interface ThreadActionMenuProps {
 }
 
 const ITEM_CLASS = "gap-2 px-2 py-1.5";
+const MAX_MENU_BRANCHES = 20;
+
+// Renders the Git branch switching submenu for narrow-viewport TitleBar fallback and quick access.
+function ThreadGitBranchMenuSub({
+  primitives,
+  config,
+}: {
+  primitives: ThreadMenuPrimitives;
+  config: ThreadActionGitBranchMenuConfig;
+}) {
+  const { t } = useTranslation();
+  const { Item, Separator, Sub, SubTrigger, SubContent } = primitives;
+  const visibleBranches = config.branches.slice(0, MAX_MENU_BRANCHES);
+
+  return (
+    <Sub>
+      <SubTrigger
+        data-testid="thread-menu-switch-branch-sub"
+        disabled={config.disabled}
+        className={ITEM_CLASS}
+      >
+        <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">{t("git.branchSwitcherHeading")}</span>
+        {config.currentBranch && (
+          <span className="ml-auto max-w-24 truncate font-mono text-xs text-subtle-foreground">
+            {config.currentBranch}
+          </span>
+        )}
+      </SubTrigger>
+      <SubContent data-testid="thread-menu-switch-branch-content">
+        {config.loading && visibleBranches.length === 0 ? (
+          <Item disabled className={ITEM_CLASS}>
+            <AppSpinner className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>{t("git.loadingBranches")}</span>
+          </Item>
+        ) : visibleBranches.length === 0 ? (
+          <Item disabled className={ITEM_CLASS}>
+            <span className="text-muted-foreground">
+              {t("git.branchListEmpty")}
+            </span>
+          </Item>
+        ) : (
+          visibleBranches.map((branch) => (
+            <Item
+              key={branch.name}
+              data-testid={`thread-menu-branch-${branch.name}`}
+              disabled={config.disabled}
+              onClick={() => config.onSelectBranch(branch.name)}
+              className={ITEM_CLASS}
+            >
+              <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="max-w-44 truncate font-mono">{branch.name}</span>
+              {branch.isCurrent && (
+                <Check className="ml-auto size-3.5 shrink-0 text-foreground" />
+              )}
+            </Item>
+          ))
+        )}
+        <Separator />
+        <Item
+          data-testid="thread-menu-create-branch"
+          disabled={config.disabled}
+          onClick={config.onCreateBranch}
+          className={ITEM_CLASS}
+        >
+          <Plus className="size-3.5 shrink-0 text-muted-foreground" />
+          <span>{t("git.createBranchAction")}</span>
+        </Item>
+      </SubContent>
+    </Sub>
+  );
+}
 
 // Renders the Fork item or Git worktree target submenu using the supplied menu primitives.
 function ThreadForkMenuItem({
@@ -369,6 +463,22 @@ export function ThreadActionMenuItems({
           <Copy className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.copyDirectoryPath")}</span>
         </Item>
+        {props.onManageWorktrees && (
+          <Item
+            data-testid="thread-menu-manage-worktrees"
+            onClick={props.onManageWorktrees}
+            className={ITEM_CLASS}
+          >
+            <Settings2 className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>{t("worktreeFlow.popoverManageWorktrees")}</span>
+          </Item>
+        )}
+        {props.gitBranchMenu && (
+          <ThreadGitBranchMenuSub
+            primitives={primitives}
+            config={props.gitBranchMenu}
+          />
+        )}
         <Item
           data-testid="thread-menu-copy-log"
           disabled={!hasLogPath}
@@ -386,6 +496,16 @@ export function ThreadActionMenuItems({
           <Hash className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.copyThreadId")}</span>
         </Item>
+        {props.onCopyExternalSession && (
+          <Item
+            data-testid="thread-menu-copy-external-session"
+            onClick={props.onCopyExternalSession}
+            className={ITEM_CLASS}
+          >
+            <Hash className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>{t("trace.copyExternalSession")}</span>
+          </Item>
+        )}
       </Group>
 
       <Separator />
@@ -477,7 +597,13 @@ export function ThreadActionContextMenuContent(props: ThreadActionMenuProps) {
 export function ThreadActionDropdownMenu(props: ThreadActionMenuProps) {
   const { t } = useTranslation();
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) {
+          props.gitBranchMenu?.onLoadBranches?.();
+        }
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={

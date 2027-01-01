@@ -38,12 +38,16 @@ import {
   WindowControls,
 } from "@/components/shell-chrome";
 import { UpdateStatusButton } from "@/features/settings/updater/UpdateStatusButton";
+import { TitleBarContextPill } from "@/features/shell/titlebar/TitleBarContextPill";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import {
   TitleBarThreadTitle,
   type TitleBarThreadTitleMenuConfig,
 } from "@/features/shell/titlebar/TitleBarThreadTitle";
-import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
+import {
+  TitleBarTraceControls,
+  type TitleBarTraceControlsConfig,
+} from "@/features/shell/titlebar/TitleBarTraceControls";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
   type ThreadStageMode,
@@ -78,6 +82,7 @@ export interface TitleBarThreadChrome {
   onToggleSearch: () => void;
   onOpenManageWorktrees?: (workspaceId: string) => void;
   threadMenu?: TitleBarThreadTitleMenuConfig | null;
+  traceControls?: TitleBarTraceControlsConfig | null;
 }
 
 export interface TitleBarBreadcrumbItem {
@@ -408,26 +413,23 @@ export function TitleBar({
       <div className="flex shrink-0 items-center gap-0.5">
         {threadChrome && (
           <div className="mr-1.5 flex items-center gap-1.5">
-            <div className="flex shrink-0 items-center @max-[620px]/titlebar:hidden">
-              <TitleBarWorkspaceBadge
-                workspaceId={threadChrome.workspaceId ?? null}
-                workspaceName={threadChrome.workspaceName}
-                executionPath={threadChrome.workspacePath}
-                worktreePath={threadChrome.worktreePath ?? null}
-                gitBranch={threadChrome.gitBranch}
-                showFallbackBranch={!threadChrome.gitBranchSlot}
-                available={threadChrome.executionRootAvailable ?? true}
-                isGitRepo={threadChrome.isGitRepo ?? false}
-                hostActionsAvailable={hostActionsAvailable}
-                onOpenManageWorktrees={threadChrome.onOpenManageWorktrees}
-              />
-            </div>
+            {threadChrome.stageMode === "trace" &&
+              threadChrome.traceControls && (
+                <TitleBarTraceControls {...threadChrome.traceControls} />
+              )}
 
-            {threadChrome.gitBranchSlot && (
-              <div className="flex shrink-0 items-center @max-[480px]/titlebar:hidden">
-                {threadChrome.gitBranchSlot}
-              </div>
-            )}
+            <TitleBarContextPill
+              workspaceId={threadChrome.workspaceId ?? null}
+              workspaceName={threadChrome.workspaceName}
+              executionPath={threadChrome.workspacePath}
+              worktreePath={threadChrome.worktreePath ?? null}
+              gitBranch={threadChrome.gitBranch}
+              gitBranchSlot={threadChrome.gitBranchSlot}
+              available={threadChrome.executionRootAvailable ?? true}
+              isGitRepo={threadChrome.isGitRepo ?? false}
+              hostActionsAvailable={hostActionsAvailable}
+              onOpenManageWorktrees={threadChrome.onOpenManageWorktrees}
+            />
 
             {threadChrome.stageMode !== "trace" && (
               <Tooltip>
@@ -464,7 +466,7 @@ export function TitleBar({
 
         <UpdateStatusButton />
 
-        <TitleBarHelpMenu />
+        {!threadChrome && <TitleBarHelpMenu />}
 
         <ReturnToSidePaneButton />
 
