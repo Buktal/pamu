@@ -5,29 +5,27 @@
 
 use std::path::PathBuf;
 
-use pamu_provider_api::{
-    ForkNativeSessionResult, ResolvedProviderInstance, TurnAttachmentMeta, TurnStatus,
-    WorkspaceBinding,
-};
+use pamu_provider_api::{ForkNativeSessionResult, ResolvedProviderInstance, TurnAttachmentMeta};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     attachments::StagedAttachment,
     checkpoints::{RestoreCheckpointRequest, RestoreCheckpointResult, StagedCurrentRootRestore},
-    error::{RuntimeCoreError, SessionOpsError},
     model::Thread,
     runtime::{AgentRuntime, RuntimeServices},
     session_ops::{
         ForkThreadRequest, ForkThreadTarget, RewindThreadMode, RewindThreadRequest,
         RewindThreadResult, TurnKind,
     },
-    storage::normalize_and_validate_title,
     support::now_epoch_millis,
-    worktrees::{CreateManagedWorktreeRequest, WorktreeBootstrapSummary},
+    worktrees::AllocatedWorktree,
 };
 
-use super::fork::{ForkWorktreeDestination, PreparedForkPlan, validate_fork_capabilities};
+use super::fork::{
+    ChildThreadSpec, ForkWorktreeDestination, PreparedForkPlan, build_child_thread_record,
+    check_fork_turn_state, find_terminal_standard_turn, normalize_optional_title,
+};
 
 /// Pre-flight validated payload for a turn-1 clean child thread rewind.
 struct CleanFirstTurnPlan {
@@ -54,34 +52,6 @@ struct PreparedRewindPlan {
     kind: PreparedRewindKind,
 }
 
-/// Allocated managed worktree destination plus cleanup metadata for rollback on failure.
-struct CreatedRewindWorktree {
-    workspace_path: PathBuf,
-    destination: ForkWorktreeDestination,
-    bootstrap: WorktreeBootstrapSummary,
-}
-
-/// Constructs a clean zero-turn child `Thread` for turn-1 conversation rewinds.
-fn build_empty_rewound_child(
-    source_thread: &Thread,
-    target_instance: &ResolvedProviderInstance,
-    requested_title: Option<String>,
-    worktree_dest: Option<&ForkWorktreeDestination>,
-    now_ms: i64,
-) -> Thread {
-    super::fork::build_child_thread_record(super::fork::ChildThreadSpec {
-        source_thread,
-        target_instance,
-        requested_title,
-        adapter_title: None,
-        worktree_dest,
-        native_session_id: None,
-        source_turn_id: None,
-        source_turn_ordinal: None,
-        now_ms,
-    })
-}
-
 /// Builds the optional `RestoreCheckpointRequest` when `ConversationAndFiles` carries selected paths.
 fn build_checkpoint_restore_request(
     request: &RewindThreadRequest,
@@ -102,21 +72,6 @@ fn build_checkpoint_restore_request(
     })
 }
 
-/// Resolves the start ref string from an optional `WorktreeStartHead`.
-fn resolve_worktree_start_ref(request: &RewindThreadRequest) -> Option<String> {
-    request.worktree_start_head.as_ref().and_then(|head| {
-        head.branch
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .or_else(|| {
-                let oid = head.oid.trim();
-                (!oid.is_empty()).then_some(oid)
-            })
-            .map(str::to_string)
-    })
-}
-
 impl AgentRuntime {
     /// Pre-flight validates a rewind request, distinguishing turn-1 clean child creation from
     /// turn-(N-1) native session forking without mutating disk, worktrees, or SQLite.
@@ -133,21 +88,8 @@ impl AgentRuntime {
             .await?;
         let (source_thread, all_turns) = (full.thread, full.turns);
 
-        let target_idx = all_turns
-            .iter()
-            .position(|turn| turn.id == request.target_turn_id)
-            .ok_or(RuntimeError::Core(RuntimeCoreError::TurnNotFound))?;
-        let target_turn = &all_turns[target_idx];
-        if target_turn.kind == TurnKind::Compaction
-            || !matches!(
-                target_turn.status,
-                TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Interrupted
-            )
-        {
-            return Err(RuntimeError::SessionOps(
-                SessionOpsError::ForkActiveTurnBlocked,
-            ));
-        }
+        let (target_idx, target_turn) =
+            find_terminal_standard_turn(&all_turns, request.target_turn_id)?;
         let target_attachments = target_turn.attachments.clone();
         let prev_standard_turn_id = all_turns[..target_idx]
             .iter()
@@ -192,48 +134,23 @@ impl AgentRuntime {
         target_turn_instance_id: Option<&str>,
         target_attachments: Vec<TurnAttachmentMeta>,
     ) -> Result<PreparedRewindPlan, RuntimeError> {
-        let requested_title = request
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(normalize_and_validate_title)
-            .transpose()?;
-
-        let negotiated_caps = {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(request.source_thread_id)?;
-            let work = state.thread_work_status(request.source_thread_id);
-            if work.has_compaction_work() || work.pending_interaction {
-                return Err(RuntimeError::SessionOps(
-                    SessionOpsError::ForkActiveTurnBlocked,
-                ));
-            }
-            state
-                .connections
-                .get(&request.source_thread_id)
-                .and_then(|conn| conn.negotiated_capabilities)
-        };
+        let requested_title = normalize_optional_title(request.title.as_deref())?;
+        let (negotiated_caps, _) =
+            check_fork_turn_state(self, request.source_thread_id, false).await?;
 
         let target_instance_id = target_turn_instance_id
             .unwrap_or(&source_thread.instance_id)
             .to_string();
-        let target_instance = self
-            .inner
-            .instance_resolver
-            .resolve_for_fork(&target_instance_id, &source_thread)?;
-        let target_adapter = self.provider(&target_instance.runtime_launch.spec.provider)?;
-        if request.target == ForkThreadTarget::NewWorktree
-            && target_adapter.workspace_binding(&target_instance.runtime_launch.spec)
-                == WorkspaceBinding::Remote
-        {
-            return Err(RuntimeError::Core(RuntimeCoreError::InvalidExecutionRoot));
-        }
-        let effective_negotiated = (target_instance_id == source_thread.instance_id)
-            .then_some(negotiated_caps)
-            .flatten()
-            .or_else(|| self.cached_probe_capabilities(&target_instance.runtime_launch));
-        validate_fork_capabilities(target_adapter.as_ref(), effective_negotiated, true)?;
+        let (target_instance, target_adapter) =
+            self.resolve_fork_target_instance(&source_thread, &target_instance_id, request.target)?;
+        self.validate_effective_fork_capabilities(
+            &source_thread.instance_id,
+            &target_instance_id,
+            &target_instance,
+            target_adapter.as_ref(),
+            negotiated_caps,
+            true,
+        )?;
 
         Ok(PreparedRewindPlan {
             source_thread_id: source_thread.id,
@@ -258,13 +175,17 @@ impl AgentRuntime {
         worktree_dest: Option<&ForkWorktreeDestination>,
     ) -> Result<Thread, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let child = build_empty_rewound_child(
+        let child = build_child_thread_record(ChildThreadSpec {
             source_thread,
             target_instance,
             requested_title,
+            adapter_title: None,
             worktree_dest,
+            native_session_id: None,
+            source_turn_id: None,
+            source_turn_ordinal: None,
             now_ms,
-        );
+        });
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(source_thread.id)?;
@@ -338,13 +259,13 @@ impl AgentRuntime {
 struct RewindWorktreeGuard {
     worktrees: crate::worktrees::ManagedWorktreeService,
     handle: tokio::runtime::Handle,
-    created: Option<CreatedRewindWorktree>,
+    created: Option<AllocatedWorktree>,
 }
 
 impl RewindWorktreeGuard {
     fn new(
         worktrees: crate::worktrees::ManagedWorktreeService,
-        created: Option<CreatedRewindWorktree>,
+        created: Option<AllocatedWorktree>,
     ) -> Self {
         Self {
             worktrees,
@@ -353,7 +274,7 @@ impl RewindWorktreeGuard {
         }
     }
 
-    fn disarm(&mut self) -> Option<CreatedRewindWorktree> {
+    fn disarm(&mut self) -> Option<AllocatedWorktree> {
         self.created.take()
     }
 
@@ -408,48 +329,22 @@ pub async fn rewind_thread_with_services(
     }
 
     let created_wt = if for_new_worktree {
-        Some(create_rewind_worktree(runtime, worktrees, &plan, &request).await?)
+        Some(
+            worktrees
+                .allocate_new_worktree(
+                    plan.source_workspace_id,
+                    plan.source_workspace_path.clone(),
+                    request.worktree_start_head.as_ref(),
+                    request.worktree_branch_name.clone(),
+                )
+                .await?,
+        )
     } else {
         None
     };
     let wt_guard = RewindWorktreeGuard::new(worktrees.clone(), created_wt);
 
     execute_rewind_steps(runtime, checkpoints, plan, checkpoint_req, wt_guard).await
-}
-
-/// Allocates a managed Git worktree for `ForkThreadTarget::NewWorktree` rewinds.
-async fn create_rewind_worktree(
-    runtime: &AgentRuntime,
-    worktrees: &crate::worktrees::ManagedWorktreeService,
-    plan: &PreparedRewindPlan,
-    request: &RewindThreadRequest,
-) -> Result<CreatedRewindWorktree, RuntimeError> {
-    let (workspace_id, workspace_path) = match plan.source_workspace_id {
-        Some(id) => (id, runtime.workspace_path(id).await?),
-        None => {
-            let registered = runtime
-                .register_workspace(plan.source_workspace_path.clone())
-                .await?;
-            (registered.id, registered.path)
-        }
-    };
-    let created = worktrees
-        .create(CreateManagedWorktreeRequest {
-            workspace_id,
-            operation_id: None,
-            start_ref: resolve_worktree_start_ref(request),
-            branch_name: request.worktree_branch_name.clone(),
-        })
-        .await?;
-    Ok(CreatedRewindWorktree {
-        workspace_path,
-        destination: ForkWorktreeDestination {
-            worktree_toplevel: PathBuf::from(&created.worktree.path),
-            execution_path: PathBuf::from(&created.worktree.execution_path),
-            branch: created.worktree.branch,
-        },
-        bootstrap: created.bootstrap,
-    })
 }
 
 /// Inputs owned by the non-cancellable rewind persistence transaction task.
@@ -544,7 +439,6 @@ async fn run_rewind_persistence_tx(
         worktree_bootstrap,
     ))
 }
-
 /// Runs native fork (if N > 1) -> disk checkpoint restore (if requested) -> SQLite child persistence
 /// -> target-turn attachment staging so failures never leave orphan threads or unintended root edits.
 async fn execute_rewind_steps(
