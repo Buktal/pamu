@@ -9,7 +9,7 @@ use futures_util::StreamExt;
 use http::{HeaderMap, Method, Response, StatusCode, header};
 use http_body::Frame;
 use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
-use pamu_agent_runtime::{extensions::is_same_origin, mcp::normalize_tools_list_jsonrpc_value};
+use pamu_agent_runtime::mcp::normalize_tools_list_jsonrpc_value;
 use pamu_platform::http::{
     is_loopback_url, read_bounded_response, shared_loopback_http_client,
     shared_no_redirect_http_client,
@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::mcp_host::{
     auth_policy::{GuardResponse, text_response},
     body_stream::wrap_response_body,
-    framing::{BRIDGE_UPSTREAM_HEADER_TIMEOUT, BoundedSseEventParser, SseEvent},
+    framing::{BoundedSseEventParser, SameOriginRequestError, SseEvent, send_same_origin_request},
 };
 
 use super::gateway::{
@@ -60,77 +60,31 @@ pub(super) async fn send_upstream_same_origin(
     } else {
         shared_no_redirect_http_client()
     };
-    let mut current_url = initial_url.clone();
-
-    for hop in 0..=MAX_GATEWAY_SAME_ORIGIN_REDIRECTS {
-        let mut req = client
-            .request(method.clone(), current_url.clone())
-            .bearer_auth(access_token);
-        for (name, value) in &target.custom_headers {
-            req = req.header(name.as_str(), value.as_str());
-        }
-        for (name, value) in inbound_headers {
-            req = req.header(name.as_str(), value.as_str());
-        }
-        if !body.is_empty() {
-            req = req.body(body.clone());
-        }
-        let resp = tokio::time::timeout(BRIDGE_UPSTREAM_HEADER_TIMEOUT, req.send())
-            .await
-            .map_err(|_| {
-                ForwardError::UpstreamFailed(
-                    "Timed out waiting for upstream OAuth MCP headers".to_string(),
-                )
-            })?
-            .map_err(|err| {
-                ForwardError::UpstreamFailed(format!("Upstream request failed: {err}"))
-            })?;
-
-        if !resp.status().is_redirection() {
-            return Ok(resp);
-        }
-        if hop == MAX_GATEWAY_SAME_ORIGIN_REDIRECTS {
-            return Err(ForwardError::RedirectBlocked(format!(
-                "Upstream exceeded {MAX_GATEWAY_SAME_ORIGIN_REDIRECTS} same-origin redirects"
-            )));
-        }
-        let Some(location) = resp
-            .headers()
-            .get(header::LOCATION)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        else {
-            return Err(ForwardError::RedirectBlocked(
-                "Upstream redirect missing Location header".to_string(),
-            ));
-        };
-        let next_url = current_url
-            .join(location)
-            .map_err(|err| ForwardError::RedirectBlocked(format!("Invalid redirect URL: {err}")))?;
-        if !is_same_origin(initial_url.as_str(), next_url.as_str()) {
-            return Err(ForwardError::RedirectBlocked(
-                "Blocked cross-origin redirect from OAuth MCP server to prevent token leakage"
-                    .to_string(),
-            ));
-        }
-        if *method == Method::POST
-            && !matches!(
-                resp.status(),
-                StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-            )
-        {
-            return Err(ForwardError::RedirectBlocked(format!(
-                "Blocked HTTP {} redirect on JSON-RPC POST",
-                resp.status().as_u16()
-            )));
-        }
-        current_url = next_url;
-    }
-
-    Err(ForwardError::RedirectBlocked(
-        "Upstream redirect limit reached".to_string(),
-    ))
+    let (_, resp) = send_same_origin_request(
+        &client,
+        method.clone(),
+        &initial_url,
+        MAX_GATEWAY_SAME_ORIGIN_REDIRECTS,
+        |mut req| {
+            req = req.bearer_auth(access_token);
+            for (name, value) in &target.custom_headers {
+                req = req.header(name.as_str(), value.as_str());
+            }
+            for (name, value) in inbound_headers {
+                req = req.header(name.as_str(), value.as_str());
+            }
+            if !body.is_empty() {
+                req = req.body(body.clone());
+            }
+            req
+        },
+    )
+    .await
+    .map_err(|err| match err {
+        SameOriginRequestError::RedirectBlocked(msg) => ForwardError::RedirectBlocked(msg),
+        SameOriginRequestError::Transport(msg) => ForwardError::UpstreamFailed(msg),
+    })?;
+    Ok(resp)
 }
 
 /// Converts the upstream `reqwest::Response` into a cancelable downstream `GuardResponse`,

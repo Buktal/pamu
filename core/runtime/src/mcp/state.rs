@@ -313,13 +313,15 @@ impl McpCore {
         });
     }
 
-    /// Spawns a tracked watcher that auto-archives a single-shot `pamu_ask` thread once `turn_id` settles.
+    /// Spawns the single tracked watcher that auto-archives a single-shot `pamu_ask` thread once
+    /// `turn_id` settles, notifying `handle_ask` of the archive result via a oneshot channel.
     pub(crate) fn spawn_ask_auto_archiver(
         self: &Arc<Self>,
         thread_id: Uuid,
         turn_id: Uuid,
         mut events: tokio::sync::broadcast::Receiver<crate::model::ThreadEvent>,
-    ) {
+    ) -> tokio::sync::oneshot::Receiver<bool> {
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         let weak_core = Arc::downgrade(self);
         let shutdown = self.services.runtime.shutdown_token();
         self.services.runtime.spawn_mcp_background(async move {
@@ -332,13 +334,26 @@ impl McpCore {
             )
             .await;
             if !settled || shutdown.is_cancelled() {
+                let _ = done_tx.send(false);
                 return;
             }
-            if let Some(core) = weak_core.upgrade() {
-                let _ = core.services.runtime.archive_thread(thread_id).await;
-                core.bump_thread_cursor(thread_id);
-            }
+            let archived = if let Some(core) = weak_core.upgrade() {
+                let ok = core
+                    .services
+                    .runtime
+                    .archive_thread(thread_id)
+                    .await
+                    .is_ok();
+                if ok {
+                    core.bump_thread_cursor(thread_id);
+                }
+                ok
+            } else {
+                false
+            };
+            let _ = done_tx.send(archived);
         });
+        done_rx
     }
 
     /// Bridges runtime-wide `ThreadActivityEvent` notifications into the monotonic cursor tracker.

@@ -84,8 +84,13 @@ async fn windows_named_pipe_dacl_restricts_access_to_current_user_sid() {
         LocalFree(sd);
     }
 
+    // Win32 SDDL abbreviates well-known accounts (e.g. Built-in Administrator RID-500 -> `LA`).
+    let matches_current_user = sddl.contains(&expected_sid)
+        || (expected_sid.ends_with("-500") && sddl.contains(";;;LA)"))
+        || (expected_sid.ends_with("-501") && sddl.contains(";;;LG)"))
+        || (expected_sid == "S-1-5-18" && sddl.contains(";;;SY)"));
     assert!(
-        sddl.contains(&expected_sid),
+        matches_current_user,
         "pipe DACL SDDL `{sddl}` must include current user SID `{expected_sid}`"
     );
     assert!(
@@ -127,7 +132,7 @@ fn unix_uds_fallback_path_stays_under_sun_len_and_uses_deterministic_tmp() {
         sock.display()
     );
     assert!(
-        sock.starts_with("/tmp/pamu-ipc-"),
+        sock.to_string_lossy().starts_with("/tmp/pamu-ipc-"),
         "fallback UDS path must use deterministic /tmp base: {}",
         sock.display()
     );
