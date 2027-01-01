@@ -27,6 +27,7 @@ import {
   AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { Dialog } from "@/components/ui/dialog";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { formatCountdownMs } from "@/lib/format";
@@ -218,9 +219,14 @@ export function TurnFailureDetailModal({
                   </span>
                 )}
               </div>
-              <pre className="pamu-code-body m-0 max-h-80 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono whitespace-pre-wrap break-words text-foreground">
+              <ScrollableRegion
+                as="pre"
+                label={t("thread.failureRawOutputLabel")}
+                observeDeps={[formattedDetailText]}
+                className="pamu-code-body m-0 max-h-80 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono whitespace-pre-wrap break-words text-foreground"
+              >
                 {formattedDetailText}
-              </pre>
+              </ScrollableRegion>
             </section>
           )}
         </AppDialogBody>

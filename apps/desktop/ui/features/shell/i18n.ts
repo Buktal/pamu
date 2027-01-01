@@ -9,6 +9,7 @@ export const shellLocale = defineLocaleBundle({
     common: {
       close: "关闭",
       retry: "重试",
+      scrollableDialogBody: "可滚动对话框内容",
     },
     app: {
       name: "Pamu",
@@ -344,6 +345,7 @@ export const shellLocale = defineLocaleBundle({
     common: {
       close: "Close",
       retry: "Retry",
+      scrollableDialogBody: "Scrollable dialog content",
     },
     app: {
       name: "Pamu",

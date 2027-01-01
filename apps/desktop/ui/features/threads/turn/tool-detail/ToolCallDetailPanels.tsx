@@ -15,6 +15,7 @@ import {
   useMarkdownWorkspaceContext,
 } from "@/components/markdown";
 import { StatusAlert } from "@/components/StatusAlert";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { AnsiOutputBox } from "@/features/threads/turn/AnsiOutputBox";
 import {
   extractNonCommandDetailSummary,
@@ -170,12 +171,15 @@ export function CommandExecutionPanel({
           />
         </div>
       ) : effectiveError ? (
-        <pre
+        <ScrollableRegion
+          as="pre"
+          label={t("thread.toolSectionError")}
+          observeDeps={[effectiveError]}
           data-conversation-selectable="tool"
-          className="pamu-code-body m-0 max-h-[5lh] overflow-y-auto font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
+          className="pamu-code-body m-0 max-h-[5lh] overflow-y-auto rounded-sm font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
         >
           {effectiveError}
-        </pre>
+        </ScrollableRegion>
       ) : (
         !isRunning &&
         detailEntry?.status !== "loading" && (
@@ -352,12 +356,15 @@ export function ToolCallDetailPanel({
               </span>
             )}
           </div>
-          <pre
+          <ScrollableRegion
+            as="pre"
+            label={t("thread.toolSectionError")}
+            observeDeps={[effectiveError]}
             data-conversation-selectable="tool"
-            className="pamu-code-body m-0 max-h-48 overflow-auto font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
+            className="pamu-code-body m-0 max-h-48 overflow-auto rounded-sm font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
           >
             {effectiveError}
-          </pre>
+          </ScrollableRegion>
         </div>
       )}
 
@@ -387,12 +394,15 @@ function StructuredDetailBlock({
       <span className="text-xs font-medium text-subtle-foreground">
         {label}
       </span>
-      <pre
+      <ScrollableRegion
+        as="pre"
+        label={label}
+        observeDeps={[content]}
         data-conversation-selectable="tool"
-        className="pamu-code-body m-0 max-h-56 overflow-auto font-mono whitespace-pre-wrap break-words text-foreground"
+        className="pamu-code-body m-0 max-h-56 overflow-auto rounded-sm font-mono whitespace-pre-wrap break-words text-foreground"
       >
         {content}
-      </pre>
+      </ScrollableRegion>
     </div>
   );
 }

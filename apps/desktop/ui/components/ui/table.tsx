@@ -1,10 +1,23 @@
 import * as React from "react"
 import { cn } from "cn"
+import { useTranslation } from "react-i18next"
+import { ScrollableRegion } from "@/components/scrollable-region"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({
+  className,
+  containerLabel,
+  ...props
+}: React.ComponentProps<"table"> & {
+  containerLabel?: string
+}) {
+  const { t } = useTranslation()
+  const resolvedLabel =
+    containerLabel ?? props["aria-label"] ?? t("markdown.scrollableTable")
+
   return (
-    <div
+    <ScrollableRegion
       data-slot="table-container"
+      label={resolvedLabel}
       className="relative w-full overflow-x-auto"
     >
       <table
@@ -12,7 +25,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
         className={cn("w-full caption-bottom text-sm", className)}
         {...props}
       />
-    </div>
+    </ScrollableRegion>
   )
 }
 

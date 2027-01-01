@@ -18,6 +18,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { formatByteSize } from "@/lib/format";
 import { classifyCheckpointDiff } from "./checkpointModel";
 
@@ -90,6 +91,7 @@ function CheckpointDiffBinaryView({
 
 // Renders the 8 MiB truncation warning banner and safe monospace preview for oversized diffs.
 function CheckpointDiffTruncatedView({
+  fileName,
   previewText,
   totalBytes,
   limitBytes,
@@ -97,6 +99,7 @@ function CheckpointDiffTruncatedView({
   variant,
   testIdPrefix,
 }: {
+  fileName: string;
   previewText: string;
   totalBytes: number;
   limitBytes: number;
@@ -132,7 +135,9 @@ function CheckpointDiffTruncatedView({
           })}
         />
       </div>
-      <div
+      <ScrollableRegion
+        label={t("checkpoints.diffDialogAriaLabel", { path: fileName })}
+        observeDeps={[previewText, wrapLines]}
         className={
           isDialog
             ? "pamu-code-body min-h-0 flex-1 overflow-auto bg-surface-recessed px-3.5 py-2.5 font-mono text-foreground"
@@ -148,7 +153,7 @@ function CheckpointDiffTruncatedView({
         >
           {previewText}
         </pre>
-      </div>
+      </ScrollableRegion>
     </div>
   );
 }
@@ -234,6 +239,7 @@ export function CheckpointDiffContent({
   if (classified.kind === "truncated") {
     return (
       <CheckpointDiffTruncatedView
+        fileName={fileName}
         previewText={classified.previewText}
         totalBytes={classified.totalBytes}
         limitBytes={classified.limitBytes}
@@ -277,6 +283,11 @@ export function CheckpointDiffContent({
   return isDialog ? (
     codeView
   ) : (
-    <div className="max-h-72 overflow-auto">{codeView}</div>
+    <ScrollableRegion
+      label={t("checkpoints.diffDialogAriaLabel", { path: fileName })}
+      className="max-h-72 overflow-auto"
+    >
+      {codeView}
+    </ScrollableRegion>
   );
 }

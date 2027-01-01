@@ -16,6 +16,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { MermaidZoomDialog } from "./MermaidZoomDialog";
 import type { CodeThemeMode } from "./shikiHighlighter";
@@ -198,15 +199,25 @@ export function MarkdownMermaidBlock({
                 <div className="font-medium">
                   {t("markdown.mermaidRenderFailed")}
                 </div>
-                <pre className="m-0 max-h-20 overflow-auto font-mono whitespace-pre-wrap break-words opacity-85">
+                <ScrollableRegion
+                  as="pre"
+                  label={t("markdown.scrollableErrorDetails")}
+                  observeDeps={[renderError]}
+                  className="m-0 max-h-20 overflow-auto rounded-sm font-mono whitespace-pre-wrap break-words opacity-85"
+                >
                   {renderError}
-                </pre>
+                </ScrollableRegion>
               </div>
             </div>
           )}
-          <pre className="pamu-code-body m-0 overflow-x-auto px-3.5 py-3 font-mono whitespace-pre text-foreground">
+          <ScrollableRegion
+            as="pre"
+            label={t("markdown.scrollableMermaidSource")}
+            observeDeps={[normalizedCode]}
+            className="pamu-code-body m-0 overflow-x-auto px-3.5 py-3 font-mono whitespace-pre text-foreground"
+          >
             <code>{normalizedCode}</code>
-          </pre>
+          </ScrollableRegion>
         </div>
       )}
 

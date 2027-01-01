@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { FloatingOverlayScope } from "@/components/floating-overlay";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { AlertDialogContent as UiAlertDialogContent } from "@/components/ui/alert-dialog";
 import {
   ContextMenuContent as UiContextMenuContent,
@@ -137,11 +138,14 @@ export function AppDialogHeader({
 // Renders a scrollable DialogBody region aligned inside bounded flex dialog shells.
 export function AppDialogBody({
   className,
+  "aria-label": ariaLabel,
   ...props
 }: React.ComponentProps<"div">) {
+  const { t } = useTranslation();
   return (
-    <div
+    <ScrollableRegion
       data-slot="dialog-body"
+      label={ariaLabel ?? t("common.scrollableDialogBody")}
       className={cn(
         "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]",
         className,

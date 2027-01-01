@@ -19,6 +19,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { Dialog } from "@/components/ui/dialog";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
@@ -371,10 +372,11 @@ export function MarkdownTable({
       </div>
 
       <div className="relative w-full overflow-hidden rounded-xl border border-border bg-background">
-        <div
+        <ScrollableRegion
           ref={scrollRef}
+          label={t("markdown.scrollableTable")}
           onScroll={updateScrollMetrics}
-          className="pamu-scrollbar-hidden w-full overflow-x-auto overflow-y-visible"
+          className="pamu-scrollbar-hidden w-full overflow-x-auto overflow-y-visible rounded-xl"
         >
           <table
             ref={tableRef}
@@ -386,7 +388,7 @@ export function MarkdownTable({
           >
             {children}
           </table>
-        </div>
+        </ScrollableRegion>
 
         {showLeftShadow && (
           <div
@@ -444,7 +446,10 @@ export function MarkdownTable({
               </Tooltip>
             </div>
           </AppDialogHeader>
-          <AppDialogBody className="max-h-[72dvh] overflow-auto px-0 py-0 [scrollbar-gutter:auto]">
+          <AppDialogBody
+            aria-label={t("markdown.scrollableTable")}
+            className="max-h-[72dvh] overflow-auto px-0 py-0 [scrollbar-gutter:auto]"
+          >
             <table className="w-max min-w-full border-separate border-spacing-0 text-base [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-popover [&_th:first-child]:pl-5 [&_td:first-child]:pl-5 [&_th:last-child]:pr-5 [&_td:last-child]:pr-5">
               {children}
             </table>

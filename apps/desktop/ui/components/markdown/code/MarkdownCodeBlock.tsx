@@ -21,6 +21,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { ScrollableRegion } from "@/components/scrollable-region";
 import { useCopyFeedback } from "@/lib/clipboard";
 import {
   isLikelyAuthoredFileTitle,
@@ -256,8 +257,12 @@ export function MarkdownCodeBlock({
         </div>
       </div>
 
-      <pre
+      <ScrollableRegion
+        as="pre"
         ref={preRef}
+        label={t("markdown.scrollableCodeBlock")}
+        disabled={wrapped}
+        observeDeps={[normalizedCode]}
         className={cn(
           "pamu-code-body m-0 px-3.5 py-3 font-mono text-foreground",
           wrapped
@@ -272,7 +277,7 @@ export function MarkdownCodeBlock({
             normalizedCode
           )}
         </code>
-      </pre>
+      </ScrollableRegion>
     </div>
   );
 }
