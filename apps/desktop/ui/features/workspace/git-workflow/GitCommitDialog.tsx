@@ -5,11 +5,7 @@
  * partial-success recovery when local commit succeeds but push fails, and failure draft preservation.
  * Exports a pure `GitCommitDialogBody` for direct static-markup tests alongside the modal wrapper.
  */
-import type {
-  GitOperationInProgress,
-  GitStatusSnapshot,
-  HostPlatform,
-} from "@pamu/contracts";
+import type { GitStatusSnapshot, HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   AlertCircle,
@@ -22,15 +18,11 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useMemo,
+  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import {
-  AppCheckbox,
-  AppTextarea,
-  FormField,
-  FormFieldLabel,
-} from "@/components/FormField";
+import { AppCheckbox } from "@/components/FormField";
 import {
   AppDialogBody,
   AppDialogContent,
@@ -49,15 +41,26 @@ import {
   retryCommitPushAndRefreshPullRequest,
   submitCommitAndPushAndRefreshPullRequest,
 } from "@/features/workspace/delivery/executionRootDelivery";
+import {
+  buildWorkingTreeConflictPrompt,
+  dispatchGitConflictPromptToActiveThread,
+  extractConflictedPathsFromStatus,
+  useConflictAgentAvailability,
+} from "@/features/workspace/delivery/gitConflictAgentActions";
 import { GitBranchSwitcher } from "@/features/workspace/git/GitBranchSwitcher";
 import { useWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
-import { useSettingsStore } from "@/state";
+import { appToast, useSettingsStore } from "@/state";
 import {
   GitCommitAmendControls,
+  GitCommitMessageField,
+  GitCommitPreconditionAlerts,
   GitCommitScopeCard,
 } from "./GitCommitAmendControls";
+
+export { GitCommitPreconditionAlerts } from "./GitCommitAmendControls";
+
 import {
   type CommitPushPartialState,
   canCommitAndPush,
@@ -82,6 +85,8 @@ export interface GitCommitDialogBodyProps {
   includeUnstaged: boolean;
   confirmDefaultBranch?: boolean;
   message: string;
+  generatingMessage?: boolean;
+  generationError?: string | null;
   mutationPending: boolean;
   pushing?: boolean;
   cancellingPush?: boolean;
@@ -89,7 +94,13 @@ export interface GitCommitDialogBodyProps {
   errorDetail: string | null;
   commitPushPartial?: CommitPushPartialState | null;
   branchSwitcherSlot?: ReactNode;
+  conflictAgentDisabled?: boolean;
+  conflictAgentTooltip?: string | null;
+  dispatchingConflictToAgent?: boolean;
   onMessageChange: (message: string) => void;
+  onGenerateMessage?: () => void;
+  onCancelGenerateMessage?: () => void;
+  onResolveConflictsWithAgent?: () => void;
   onAmendChange?: (amend: boolean) => void;
   onIncludeUnstagedChange: (includeUnstaged: boolean) => void;
   onConfirmDefaultBranchChange?: (confirmed: boolean) => void;
@@ -99,65 +110,6 @@ export interface GitCommitDialogBodyProps {
   onRetryCommitPush?: () => void;
   onOpenPushDialogFromPartial?: () => void;
   onCancel: () => void;
-}
-
-// Renders precondition warning alerts shared across commit workflows (identity, conflicts, Git op).
-export function GitCommitPreconditionAlerts({
-  missingIdentity,
-  hasConflicts,
-  operationInProgress,
-}: {
-  missingIdentity: boolean;
-  hasConflicts: boolean;
-  operationInProgress: GitOperationInProgress | null;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <>
-      {missingIdentity && (
-        <StatusAlert
-          tone="warning"
-          icon={<AlertTriangle />}
-          description={t("git.commitIdentityMissing")}
-          className="rounded-xl py-2.5"
-        />
-      )}
-
-      {hasConflicts && (
-        <StatusAlert
-          tone="destructive"
-          icon={<AlertCircle />}
-          description={t("git.errorConflictsPresent")}
-          className="rounded-xl py-2.5"
-        />
-      )}
-
-      {operationInProgress !== null &&
-        !isCompletableGitOperation(operationInProgress) && (
-          <StatusAlert
-            tone="warning"
-            icon={<AlertTriangle />}
-            description={t("git.errorOperationInProgress")}
-            className="rounded-xl py-2.5"
-          />
-        )}
-
-      {!hasConflicts &&
-        operationInProgress !== null &&
-        isCompletableGitOperation(operationInProgress) && (
-          <StatusAlert
-            tone="info"
-            data-testid="git-commit-completing-op-notice"
-            icon={<AlertCircle />}
-            description={t("git.commitCompletingOperationNotice", {
-              operation: operationInProgress.replace("_", "-"),
-            })}
-            className="rounded-xl py-2.5"
-          />
-        )}
-    </>
-  );
 }
 
 // Renders the explicit destructive-outline Cancel push button while a Commit & Push transfer is in flight.
@@ -212,7 +164,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
       data-testid="git-commit-push-partial-banner"
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <AppDialogBody className="flex flex-col gap-3.5 px-5 pb-5">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 py-4">
         <StatusAlert
           tone="warning"
           icon={<AlertTriangle />}
@@ -380,12 +332,16 @@ function GitCommitFormInputs({
   confirmDefaultBranch,
   completingOp,
   message,
+  generatingMessage,
+  generationError,
   shortcutHint,
   busy,
   scope,
   localizedError,
   onTextareaKeyDown,
   onMessageChange,
+  onGenerateMessage,
+  onCancelGenerateMessage,
   onAmendChange,
   onIncludeUnstagedChange,
   onConfirmDefaultBranchChange,
@@ -397,12 +353,16 @@ function GitCommitFormInputs({
   confirmDefaultBranch: boolean;
   completingOp: boolean;
   message: string;
+  generatingMessage?: boolean;
+  generationError?: string | null;
   shortcutHint: string;
   busy: boolean;
   scope: ReturnType<typeof computeCommitScopeSummary>;
   localizedError: string | null;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onMessageChange: (message: string) => void;
+  onGenerateMessage?: () => void;
+  onCancelGenerateMessage?: () => void;
   onAmendChange?: (amend: boolean) => void;
   onIncludeUnstagedChange: (includeUnstaged: boolean) => void;
   onConfirmDefaultBranchChange?: (confirmed: boolean) => void;
@@ -411,25 +371,18 @@ function GitCommitFormInputs({
 
   return (
     <>
-      <FormField>
-        <FormFieldLabel htmlFor="git-local-commit-message" className="text-sm">
-          {t("git.commitMessageLabel")}
-        </FormFieldLabel>
-        <AppTextarea
-          id="git-local-commit-message"
-          data-testid="git-commit-message-input"
-          autoFocus
-          value={message}
-          disabled={busy}
-          placeholder={t("git.commitMessagePlaceholder")}
-          onKeyDown={onTextareaKeyDown}
-          onChange={(event) => onMessageChange(event.target.value)}
-          className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
-        />
-        <span className="font-mono text-xs text-subtle-foreground">
-          {t("git.commitShortcutHint", { shortcut: shortcutHint })}
-        </span>
-      </FormField>
+      <GitCommitMessageField
+        message={message}
+        shortcutHint={shortcutHint}
+        busy={busy}
+        hasChangesToSummarize={amend || scope.fileCount > 0}
+        generatingMessage={generatingMessage}
+        generationError={generationError}
+        onTextareaKeyDown={onTextareaKeyDown}
+        onMessageChange={onMessageChange}
+        onGenerateMessage={onGenerateMessage}
+        onCancelGenerateMessage={onCancelGenerateMessage}
+      />
 
       <label
         htmlFor="git-commit-include-unstaged"
@@ -541,12 +494,13 @@ function GitCommitDialogForm(props: {
         status: dialogProps.status,
         includeUnstaged: dialogProps.includeUnstaged,
         message: dialogProps.message,
-        pending: busy,
+        pending: busy || Boolean(dialogProps.generatingMessage),
         amend,
       }),
     [
       amend,
       busy,
+      dialogProps.generatingMessage,
       dialogProps.includeUnstaged,
       dialogProps.message,
       dialogProps.status,
@@ -596,7 +550,7 @@ function GitCommitDialogForm(props: {
       onSubmit={handleSubmit}
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
+      <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
         <GitCommitScopeCard
           amend={amend}
           includeUnstaged={dialogProps.includeUnstaged}
@@ -606,6 +560,10 @@ function GitCommitDialogForm(props: {
           missingIdentity={summary !== null && !hasGitIdentity(summary)}
           hasConflicts={(summary?.conflictedCount ?? 0) > 0}
           operationInProgress={summary?.operationInProgress ?? null}
+          conflictAgentDisabled={dialogProps.conflictAgentDisabled}
+          conflictAgentTooltip={dialogProps.conflictAgentTooltip}
+          dispatchingConflictToAgent={dialogProps.dispatchingConflictToAgent}
+          onResolveConflictsWithAgent={dialogProps.onResolveConflictsWithAgent}
         />
         <GitCommitFormInputs
           amend={amend}
@@ -619,12 +577,16 @@ function GitCommitDialogForm(props: {
             summary?.operationInProgress ?? null,
           )}
           message={dialogProps.message}
+          generatingMessage={dialogProps.generatingMessage}
+          generationError={dialogProps.generationError}
           shortcutHint={shortcutHint}
           busy={busy}
           scope={scope}
           localizedError={localizedError}
           onTextareaKeyDown={handleTextareaKeyDown}
           onMessageChange={dialogProps.onMessageChange}
+          onGenerateMessage={dialogProps.onGenerateMessage}
+          onCancelGenerateMessage={dialogProps.onCancelGenerateMessage}
           onAmendChange={dialogProps.onAmendChange}
           onIncludeUnstagedChange={dialogProps.onIncludeUnstagedChange}
           onConfirmDefaultBranchChange={
@@ -695,8 +657,16 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
 
 // Renders the shared local Git Commit dialog mounted by `ExecutionRootDeliveryHost`.
 export function GitCommitDialog() {
+  const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const status = useWorkspaceGitStore((state) => state.status);
+  const gitWorkspaceId = useWorkspaceGitStore((state) => state.workspaceId);
+  const workflowWorkspaceId = useGitWorkflowStore((state) => state.workspaceId);
+  const [dispatchingConflict, setDispatchingConflict] = useState(false);
+  const conflictAvailability = useConflictAgentAvailability({
+    dispatching: dispatchingConflict,
+    targetWorkspaceId: workflowWorkspaceId ?? gitWorkspaceId,
+  });
 
   const open = useGitWorkflowStore((state) => state.commitDialogOpen);
   const amend = useGitWorkflowStore((state) => state.commitAmend);
@@ -707,6 +677,12 @@ export function GitCommitDialog() {
     (state) => state.commitConfirmDefaultBranch,
   );
   const message = useGitWorkflowStore((state) => state.commitMessageDraft);
+  const generatingMessage = useGitWorkflowStore(
+    (state) => state.commitGeneratingMessage,
+  );
+  const generationError = useGitWorkflowStore(
+    (state) => state.commitGenerationError,
+  );
   const errorKey = useGitWorkflowStore((state) => state.commitErrorKey);
   const errorDetail = useGitWorkflowStore((state) => state.commitError);
   const mutationPending = useGitWorkflowStore((state) => state.mutationPending);
@@ -716,6 +692,28 @@ export function GitCommitDialog() {
     (state) => state.commitPushPartial,
   );
   const locked = mutationPending || pushing;
+
+  const handleResolveConflictsWithAgent = () => {
+    if (!status || dispatchingConflict) return;
+    const prompt = buildWorkingTreeConflictPrompt({
+      operationInProgress: status.summary.operationInProgress,
+      currentBranch: status.summary.currentBranch,
+      conflictedFiles: extractConflictedPathsFromStatus(status),
+    });
+    setDispatchingConflict(true);
+    void dispatchGitConflictPromptToActiveThread({
+      prompt,
+      fallbackError: String(t("git.conflictSendToAgentFailed")),
+      targetWorkspaceId: workflowWorkspaceId ?? gitWorkspaceId,
+    })
+      .then((ok) => {
+        if (ok) {
+          appToast.success(String(t("git.conflictSendToAgentSuccess")));
+          gitWorkflowStore.getState().closeCommitDialog();
+        }
+      })
+      .finally(() => setDispatchingConflict(false));
+  };
 
   return (
     <Dialog
@@ -738,6 +736,8 @@ export function GitCommitDialog() {
           includeUnstaged={includeUnstaged}
           confirmDefaultBranch={confirmDefaultBranch}
           message={message}
+          generatingMessage={generatingMessage}
+          generationError={generationError}
           mutationPending={mutationPending}
           pushing={pushing}
           cancellingPush={cancellingPush}
@@ -745,9 +745,23 @@ export function GitCommitDialog() {
           errorDetail={errorDetail}
           commitPushPartial={commitPushPartial}
           branchSwitcherSlot={<GitBranchSwitcher variant="dialog" />}
+          conflictAgentDisabled={conflictAvailability.disabled}
+          conflictAgentTooltip={
+            conflictAvailability.reasonKey
+              ? t(conflictAvailability.reasonKey)
+              : null
+          }
+          dispatchingConflictToAgent={dispatchingConflict}
           onMessageChange={(next) =>
             gitWorkflowStore.getState().setCommitMessage(next)
           }
+          onGenerateMessage={() =>
+            void gitWorkflowStore.getState().generateCommitMessage()
+          }
+          onCancelGenerateMessage={() =>
+            void gitWorkflowStore.getState().cancelCommitMessageGeneration()
+          }
+          onResolveConflictsWithAgent={handleResolveConflictsWithAgent}
           onAmendChange={(next) =>
             gitWorkflowStore.getState().setCommitAmend(next)
           }
