@@ -15,13 +15,11 @@ import type { TFunction } from "i18next";
 import {
   $createTextNode,
   $getRoot,
-  $getSelection,
   $isElementNode,
   $isLineBreakNode,
-  $isRangeSelection,
-  $isTextNode,
   type EditorState,
   type LexicalEditor,
+  type TextNode,
 } from "lexical";
 import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -52,7 +50,10 @@ import {
   type ComposerTextSelectionSnapshot,
   getTokenReplacementRange,
 } from "./tokenTriggers";
-import { useLexicalTokenPopover } from "./useLexicalTokenPopover";
+import {
+  $readCollapsedTextSelection,
+  useLexicalTokenPopover,
+} from "./useLexicalTokenPopover";
 
 export interface SlashCommandPluginProps {
   providerSettings: ProviderLaunchSpec;
@@ -77,23 +78,16 @@ const EMPTY_SKILLS: readonly SkillEntry[] = [];
 
 // Reads the current collapsed TextNode selection and flags prompt-start vs non-first-line-start positions.
 function readSlashTextSelection(): {
-  node: ReturnType<typeof $createTextNode>;
+  node: TextNode;
   snapshot: ComposerTextSelectionSnapshot;
   isAtPromptStart: boolean;
   isAtNonFirstLineStart: boolean;
 } | null {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+  const current = $readCollapsedTextSelection();
+  if (!current) {
     return null;
   }
-  const { anchor } = selection;
-  if (anchor.type !== "text") {
-    return null;
-  }
-  const node = anchor.getNode();
-  if (!$isTextNode(node)) {
-    return null;
-  }
+  const { node, snapshot } = current;
   const root = $getRoot();
   const firstBlock = root.getFirstChild();
   const isAtPromptStart =
@@ -104,17 +98,11 @@ function readSlashTextSelection(): {
   const isAtNonFirstLineStart =
     !isAtPromptStart &&
     (previousSibling === null || $isLineBreakNode(previousSibling));
-  const text = node.getTextContent();
   return {
     node,
     isAtPromptStart,
     isAtNonFirstLineStart,
-    snapshot: {
-      cursorOffset: anchor.offset,
-      nodeKey: node.getKey(),
-      text,
-      textBeforeCursor: text.slice(0, anchor.offset),
-    },
+    snapshot,
   };
 }
 
