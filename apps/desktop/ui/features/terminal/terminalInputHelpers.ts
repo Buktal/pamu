@@ -10,6 +10,7 @@ import {
   isImeComposing,
   isModKeyPressed,
   matchAppShortcut,
+  type ShortcutOverridesMap,
 } from "@/lib/shortcuts";
 
 export interface TerminalKeyDecision {
@@ -32,6 +33,7 @@ export function evaluateTerminalKeyEvent(params: {
   hasSelection: boolean;
   modalOpen?: boolean;
   allowEscapeFocusInModal?: boolean;
+  shortcutOverrides?: ShortcutOverridesMap;
 }): TerminalKeyDecision {
   const {
     event,
@@ -39,6 +41,7 @@ export function evaluateTerminalKeyEvent(params: {
     hasSelection,
     modalOpen = false,
     allowEscapeFocusInModal = false,
+    shortcutOverrides,
   } = params;
   if (isImeComposing(event)) {
     return { allowXterm: true, preventDefault: false, action: "none" };
@@ -65,7 +68,11 @@ export function evaluateTerminalKeyEvent(params: {
     };
   }
 
-  const matchedAppShortcut = matchAppShortcut(event, platform);
+  const matchedAppShortcut = matchAppShortcut(
+    event,
+    platform,
+    shortcutOverrides,
+  );
   if (
     matchedAppShortcut &&
     getTerminalBubbledShortcuts(platform).has(matchedAppShortcut)

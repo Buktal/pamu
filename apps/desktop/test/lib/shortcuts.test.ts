@@ -4,12 +4,15 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateTerminalKeyEvent } from "@/features/terminal/terminalInputHelpers";
 import {
+  captureShortcutFromKeyboardEvent,
   createShortcutRegistry,
+  findShortcutConflict,
   formatShortcutKeys,
   formatShortcutLabel,
   getShortcutSpec,
   getTerminalBubbledShortcuts,
   isModEnterSubmit,
+  isShortcutOverridden,
   matchAppShortcut,
   shouldBubbleShortcutFromTerminal,
 } from "@/lib/shortcuts";
@@ -532,5 +535,124 @@ describe("shortcuts", () => {
     ).toBe("quit-app");
     expect(allowedModalEvent.prevented).toBe(true);
     expect(calls).toEqual(["explicit-modal-global"]);
+  });
+
+  test("resolves user shortcut overrides in matchAppShortcut, formatShortcutKeys, registry dispatch, and terminal bubbling", () => {
+    const overrides = {
+      "search-threads": { key: "p", requiresMod: true, requiresShift: true },
+      "toggle-side-pane": { key: "l", requiresMod: true, requiresShift: false },
+      // Locked close-view override must be ignored.
+      "close-view": { key: "x", requiresMod: true, requiresShift: false },
+    };
+
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "k", metaKey: true }),
+        "macos",
+        overrides,
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "p", metaKey: true, shiftKey: true }),
+        "macos",
+        overrides,
+      ),
+    ).toBe("search-threads");
+    expect(
+      matchAppShortcut(keyEvent({ key: "Escape" }), "macos", overrides),
+    ).toBe("close-view");
+    expect(
+      formatShortcutKeys(getShortcutSpec("search-threads"), "macos", overrides),
+    ).toEqual(["⌘", "⇧", "P"]);
+    expect(isShortcutOverridden("search-threads", overrides)).toBe(true);
+    expect(isShortcutOverridden("close-view", overrides)).toBe(false);
+
+    const registry = createShortcutRegistry();
+    const hits: string[] = [];
+    registry.register("search-threads", () => {
+      hits.push("search");
+    });
+    expect(
+      registry.dispatch(keyEvent({ key: "p", ctrlKey: true, shiftKey: true }), {
+        platform: "windows",
+        modalOpen: false,
+        shortcutOverrides: overrides,
+      }),
+    ).toBe("search-threads");
+    expect(hits).toEqual(["search"]);
+
+    const terminalDecision = evaluateTerminalKeyEvent({
+      event: keyEvent({ type: "keydown", key: "l", metaKey: true }),
+      platform: "macos",
+      hasSelection: false,
+      shortcutOverrides: overrides,
+    });
+    expect(terminalDecision.action).toBe("bubble-app-shortcut");
+  });
+
+  test("validates recorded shortcuts against IME, Escape, bare keys, reserved chords, and conflicts", () => {
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "k", metaKey: true, isComposing: true }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({ status: "ignore" });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Escape" }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({ status: "cancel" });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "a" }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({ status: "error", reason: "missing-modifier" });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "q", metaKey: true }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({ status: "error", reason: "reserved" });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "F4", altKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({ status: "error", reason: "reserved" });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "P", ctrlKey: true, shiftKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: { key: "p", requiresMod: true, requiresShift: true },
+    });
+
+    expect(
+      findShortcutConflict(
+        "search-threads",
+        { key: "b", requiresMod: true, requiresShift: false },
+        "macos",
+        {},
+      ),
+    ).toBe("toggle-sidebar");
+    expect(
+      findShortcutConflict(
+        "search-threads",
+        { key: "p", requiresMod: true, requiresShift: true },
+        "macos",
+        {},
+      ),
+    ).toBeNull();
   });
 });

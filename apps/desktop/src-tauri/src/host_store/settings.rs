@@ -644,6 +644,9 @@ fn validate_user_preset_maps(settings: &DesktopSettings) -> Result<(), SettingsE
         return Err(SettingsError::InvalidSettings);
     }
     validate_workspace_command_rules(settings)?;
+    super::settings_shortcuts::normalize_and_validate_shortcut_overrides(
+        &settings.shortcut_overrides,
+    )?;
     Ok(())
 }
 
