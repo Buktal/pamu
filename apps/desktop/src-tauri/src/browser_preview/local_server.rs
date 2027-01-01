@@ -32,6 +32,7 @@ use uuid::Uuid;
 const MAX_TOKEN_ROOTS: usize = 32;
 const MAX_LOCAL_CONNECTIONS: usize = 32;
 const MAX_REQUEST_HEADER_BYTES: usize = 8_192;
+const LOCAL_PREVIEW_CSP: &str = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const SEGMENT_ENCODE_SET: &AsciiSet = &CONTROLS
@@ -320,7 +321,7 @@ async fn serve_target(
         }
     };
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {content_len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {content_len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {LOCAL_PREVIEW_CSP}\r\nConnection: close\r\n\r\n"
     );
     write_timed_response(stream, header.as_bytes(), if is_head { &[] } else { &body }).await
 }
