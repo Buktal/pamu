@@ -101,6 +101,9 @@ export function buildOutboundProxySavePayload(params: {
 export function OutboundProxySettingRow() {
   const { t } = useTranslation();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
+  const setSettingsDirtyGuard = useNavigationStore(
+    (state) => state.setSettingsDirtyGuard,
+  );
   const proxy = useSettingsStore((state) => state.settings.outboundProxy);
   const setOutboundProxy = useSettingsStore((state) => state.setOutboundProxy);
 
@@ -131,6 +134,12 @@ export function OutboundProxySettingRow() {
     setPassword("");
     setClearPassword(false);
   }, [proxy.mode, proxy.customUrl, proxy.noProxy, proxy.username]);
+
+  // Registers unsaved custom proxy edits with the shared settings navigation guard and cleans up on unmount.
+  useEffect(() => {
+    setSettingsDirtyGuard("outbound-proxy", isDirty);
+    return () => setSettingsDirtyGuard("outbound-proxy", false);
+  }, [isDirty, setSettingsDirtyGuard]);
 
   // Clears a staged password-removal flag if the vaulted password reference disappears externally.
   useEffect(() => {

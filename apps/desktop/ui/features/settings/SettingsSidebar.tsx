@@ -443,6 +443,9 @@ export function SettingsSidebar({
     (state) => state.setSettingsSearch,
   );
   const setActiveView = useNavigationStore((state) => state.setActiveView);
+  const runGuardedSettingsNavigation = useNavigationStore(
+    (state) => state.runGuardedSettingsNavigation,
+  );
   const [inputDraft, setInputDraft] = useState(settingsSearch);
   const [isComposing, setIsComposing] = useState(false);
 
@@ -469,6 +472,15 @@ export function SettingsSidebar({
   const handleClearSearch = () => {
     setInputDraft("");
     setSettingsSearch("");
+  };
+
+  const handleSelectSection = (section: SettingsSection) => {
+    if (section === settingsSection) return;
+    runGuardedSettingsNavigation(() => setSettingsSection(section));
+  };
+
+  const handleBackToWorkspace = () => {
+    runGuardedSettingsNavigation(() => setActiveView("home"));
   };
 
   const searchController: SettingsSearchInputController = {
@@ -504,7 +516,7 @@ export function SettingsSidebar({
             variant="ghost"
             data-testid="settings-back-to-workspace"
             aria-label={t("settings.backToWorkspace")}
-            onClick={() => setActiveView("home")}
+            onClick={handleBackToWorkspace}
             className={cn(
               "bg-surface text-base font-normal text-muted-foreground hover:bg-surface-hover hover:text-foreground",
               isCompact
@@ -525,7 +537,7 @@ export function SettingsSidebar({
             search={searchController}
             filtered={filtered}
             activeSection={settingsSection}
-            onSelect={setSettingsSection}
+            onSelect={handleSelectSection}
           />
         ) : (
           <SettingsSearchField search={searchController} />
@@ -552,7 +564,7 @@ export function SettingsSidebar({
               activeSection={settingsSection}
               isCompact={isCompact}
               showCompactDivider={groupIndex > 0}
-              onSelect={setSettingsSection}
+              onSelect={handleSelectSection}
             />
           ))}
 
@@ -569,7 +581,7 @@ export function SettingsSidebar({
           theme={theme}
           onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
           settingsActive
-          onOpenSettings={() => setActiveView("home")}
+          onOpenSettings={handleBackToWorkspace}
           leadingSlot={footerLeadingSlot}
         />
       )}

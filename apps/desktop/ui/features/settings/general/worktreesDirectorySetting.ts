@@ -223,6 +223,6 @@ export function createWorktreesDirectorySettingController(): WorktreesDirectoryS
       return info;
     },
     saveFailedErrorKey: "settings.general.worktreesDirectory.errorSaveFailed",
-    commitOnPick: false,
+    commitOnPick: true,
   });
 }

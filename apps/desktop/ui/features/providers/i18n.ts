@@ -244,10 +244,6 @@ export const providersLocale = defineLocaleBundle({
       opencodeModeRemote: "连接远程服务",
       orphanedApiKeysWarning: "检测到其他服务商的密钥变量仍存在：{{keys}}。",
       clearOrphanedKeysAction: "清除旧密钥",
-      discardChangesTitle: "放弃未保存的修改？",
-      discardChangesDescription: "返回列表将丢失当前尚未保存的更改。",
-      discardChangesConfirm: "放弃并返回",
-      keepEditingAction: "继续编辑",
       editDisplayNameLabel: "编辑名称",
       noWorkspaceForTerminal: "请先打开一个工作区以在内置终端运行。",
       apiPresetsLabel: "服务商",
@@ -607,11 +603,6 @@ export const providersLocale = defineLocaleBundle({
       orphanedApiKeysWarning:
         "Other preset key variable(s) are still set: {{keys}}.",
       clearOrphanedKeysAction: "Clear old key",
-      discardChangesTitle: "Discard unsaved changes?",
-      discardChangesDescription:
-        "Leaving this page will discard changes you haven't saved yet.",
-      discardChangesConfirm: "Discard and leave",
-      keepEditingAction: "Keep editing",
       editDisplayNameLabel: "Edit name",
       noWorkspaceForTerminal:
         "Open a workspace first to run this in the built-in terminal.",

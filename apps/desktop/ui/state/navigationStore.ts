@@ -74,6 +74,8 @@ export interface NavigationStoreState extends SessionStage {
   selectedSettingsInstanceId: string;
   editingSettingsInstanceId: string | null;
   settingsSearch: string;
+  dirtySettingsGuardIds: readonly string[];
+  pendingSettingsNavigation: (() => void) | null;
   setActiveView: (view: ShellView) => void;
   openSchedules: () => void;
   openMarketplace: (options?: OpenMarketplaceOptions) => void;
@@ -101,6 +103,10 @@ export interface NavigationStoreState extends SessionStage {
   setSelectedSettingsInstanceId: (instanceId: string) => void;
   setEditingSettingsInstanceId: (instanceId: string | null) => void;
   setSettingsSearch: (query: string) => void;
+  setSettingsDirtyGuard: (guardId: string, dirty: boolean) => void;
+  runGuardedSettingsNavigation: (navigate: () => void) => boolean;
+  confirmPendingSettingsNavigation: () => void;
+  cancelPendingSettingsNavigation: () => void;
   reconcileDeletedInstance: (
     deletedInstanceId: string,
     remainingInstanceIds: readonly string[],
@@ -130,6 +136,8 @@ const INITIAL_NAVIGATION_STATE = {
   selectedSettingsInstanceId: "claude",
   editingSettingsInstanceId: null as string | null,
   settingsSearch: "",
+  dirtySettingsGuardIds: [] as readonly string[],
+  pendingSettingsNavigation: null as (() => void) | null,
 };
 
 // Synchronizes the primary stage's projection lease whenever top-level view or active thread changes.
@@ -531,9 +539,67 @@ function createSettingsNavigationActions(
   };
 }
 
+// Builds shared settings dirty-navigation guard actions coordinating discard confirmation across panels.
+function createSettingsDirtyGuardActions(
+  set: NavigationSet,
+  get: NavigationGet,
+): Pick<
+  NavigationStoreState,
+  | "setSettingsDirtyGuard"
+  | "runGuardedSettingsNavigation"
+  | "confirmPendingSettingsNavigation"
+  | "cancelPendingSettingsNavigation"
+> {
+  return {
+    // Registers or clears a dirty settings form guard by ID without duplicating entries.
+    setSettingsDirtyGuard: (guardId, dirty) =>
+      set((state) => {
+        const hasGuard = state.dirtySettingsGuardIds.includes(guardId);
+        if (dirty && !hasGuard) {
+          return {
+            dirtySettingsGuardIds: [...state.dirtySettingsGuardIds, guardId],
+          };
+        }
+        if (!dirty && hasGuard) {
+          return {
+            dirtySettingsGuardIds: state.dirtySettingsGuardIds.filter(
+              (id) => id !== guardId,
+            ),
+          };
+        }
+        return state;
+      }),
+
+    // Runs a settings navigation immediately when clean, or queues it behind the shared discard dialog when dirty.
+    runGuardedSettingsNavigation: (navigate) => {
+      if (get().dirtySettingsGuardIds.length === 0) {
+        navigate();
+        return true;
+      }
+      set({ pendingSettingsNavigation: navigate });
+      return false;
+    },
+
+    // Clears active dirty registrations and executes the queued navigation after user confirmation.
+    confirmPendingSettingsNavigation: () => {
+      const pending = get().pendingSettingsNavigation;
+      set({
+        dirtySettingsGuardIds: [],
+        pendingSettingsNavigation: null,
+      });
+      pending?.();
+    },
+
+    // Dismisses the shared discard confirmation dialog while preserving dirty form registrations.
+    cancelPendingSettingsNavigation: () =>
+      set({ pendingSettingsNavigation: null }),
+  };
+}
+
 // Single authoritative Zustand store managing SessionStage, workspace/thread navigation, and settings views.
 export const useNavigationStore = create<NavigationStoreState>((set, get) => ({
   ...INITIAL_NAVIGATION_STATE,
   ...createSessionStageActions(set, get),
   ...createSettingsNavigationActions(set, get),
+  ...createSettingsDirtyGuardActions(set, get),
 }));

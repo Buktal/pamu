@@ -79,7 +79,6 @@ export const settingsLocale = defineLocaleBundle({
             "新建工作副本的基准目录（默认为用户主目录）。路径后缀 .pamu/worktrees 不可更改。",
           placeholderFallback: "默认使用用户主目录",
           browseAction: "选择文件夹",
-          saveAction: "保存",
           resetAction: "恢复默认",
           savedNotice: "已保存，新建工作副本时生效。",
           errorTooLong: "路径不能超过 {{max}} 个字符。",
@@ -206,6 +205,10 @@ export const settingsLocale = defineLocaleBundle({
       copyLogDirAction: "复制路径",
       logDirCopied: "已复制",
       exportDiagnosticBundle: "导出诊断包",
+      discardChangesTitle: "放弃未保存的修改？",
+      discardChangesDescription: "离开当前页面将丢失尚未保存的更改。",
+      discardChangesConfirm: "放弃修改",
+      keepEditingAction: "继续编辑",
     },
     archive: {
       autoArchiveLabel: "自动归档旧对话",
@@ -327,7 +330,6 @@ export const settingsLocale = defineLocaleBundle({
             "Base folder for new worktree copies (defaults to your home directory). The .pamu/worktrees suffix cannot be changed.",
           placeholderFallback: "Defaults to home directory",
           browseAction: "Select folder",
-          saveAction: "Save",
           resetAction: "Reset to default",
           savedNotice: "Saved. Applies to new worktree copies.",
           errorTooLong: "Path cannot exceed {{max}} characters.",
@@ -456,6 +458,11 @@ export const settingsLocale = defineLocaleBundle({
       copyLogDirAction: "Copy path",
       logDirCopied: "Copied",
       exportDiagnosticBundle: "Export diagnostic bundle",
+      discardChangesTitle: "Discard unsaved changes?",
+      discardChangesDescription:
+        "Leaving this page will discard changes you haven't saved yet.",
+      discardChangesConfirm: "Discard changes",
+      keepEditingAction: "Keep editing",
     },
     archive: {
       autoArchiveLabel: "Auto-archive old chats",

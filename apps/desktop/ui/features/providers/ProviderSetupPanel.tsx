@@ -1,13 +1,10 @@
 /**
  * Agent management workbench container (Settings -> Agent Marketplace -> Configured).
- * Owns Add/Delete dialogs and the unsaved back-navigation guard around `ProviderSetupPanelView`.
+ * Owns Add/Delete dialogs and registers unsaved detail edits with the shared settings guard.
  */
 
 import type { ProviderInstanceConfig, ProviderKind } from "@pamu/contracts";
-import { useCallback, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useCallback, useEffect, useState } from "react";
 import { type TerminalExecutionRootRef, useNavigationStore } from "@/state";
 import { AddProviderInstanceDialog } from "./dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";
@@ -31,7 +28,6 @@ export function ProviderSetupPanel({
   onAddDialogOpenChange,
   terminalRoot,
 }: ProviderSetupPanelProps) {
-  const { t } = useTranslation();
   const editingInstanceId = useNavigationStore(
     (state) => state.editingSettingsInstanceId,
   );
@@ -41,6 +37,12 @@ export function ProviderSetupPanel({
   const setSelectedId = useNavigationStore(
     (state) => state.setSelectedSettingsInstanceId,
   );
+  const setSettingsDirtyGuard = useNavigationStore(
+    (state) => state.setSettingsDirtyGuard,
+  );
+  const runGuardedSettingsNavigation = useNavigationStore(
+    (state) => state.runGuardedSettingsNavigation,
+  );
   const fallbackTerminalRoot = useProviderTerminalRoot();
   const effectiveTerminalRoot =
     terminalRoot !== undefined ? terminalRoot : fallbackTerminalRoot;
@@ -49,7 +51,12 @@ export function ProviderSetupPanel({
   const [pendingDelete, setPendingDelete] =
     useState<ProviderInstanceConfig | null>(null);
   const [isDetailDirty, setIsDetailDirty] = useState(false);
-  const [confirmDiscardBack, setConfirmDiscardBack] = useState(false);
+
+  // Registers unsaved agent detail edits with the shared settings guard and cleans up on unmount.
+  useEffect(() => {
+    setSettingsDirtyGuard("provider-detail", isDetailDirty);
+    return () => setSettingsDirtyGuard("provider-detail", false);
+  }, [isDetailDirty, setSettingsDirtyGuard]);
 
   const addOpen = controlledAddOpen ?? internalAddOpen;
   const setAddOpen = (next: boolean) => {
@@ -87,12 +94,11 @@ export function ProviderSetupPanel({
   );
 
   const handleBackToList = useCallback(() => {
-    if (isDetailDirty) {
-      setConfirmDiscardBack(true);
-      return;
-    }
-    setEditingInstanceId(null);
-  }, [isDetailDirty, setEditingInstanceId]);
+    runGuardedSettingsNavigation(() => {
+      setIsDetailDirty(false);
+      setEditingInstanceId(null);
+    });
+  }, [runGuardedSettingsNavigation, setEditingInstanceId]);
 
   return (
     <>
@@ -147,44 +153,11 @@ export function ProviderSetupPanel({
           const ok = await deleteInstance(instanceId);
           if (ok && editingInstanceId === instanceId) {
             setIsDetailDirty(false);
+            setSettingsDirtyGuard("provider-detail", false);
             setEditingInstanceId(null);
           }
           return ok;
         }}
-      />
-
-      <ConfirmDialog
-        open={confirmDiscardBack}
-        onOpenChange={setConfirmDiscardBack}
-        tone="warning"
-        contentTestId="provider-discard-changes-dialog"
-        title={t("provider.discardChangesTitle")}
-        description={t("provider.discardChangesDescription")}
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              onClick={() => setConfirmDiscardBack(false)}
-            >
-              {t("provider.keepEditingAction")}
-            </Button>
-            <Button
-              type="button"
-              variant="default"
-              size="default"
-              data-testid="provider-discard-changes-confirm"
-              onClick={() => {
-                setIsDetailDirty(false);
-                setConfirmDiscardBack(false);
-                setEditingInstanceId(null);
-              }}
-            >
-              {t("provider.discardChangesConfirm")}
-            </Button>
-          </>
-        }
       />
     </>
   );

@@ -109,6 +109,10 @@ export function registerGlobalShellShortcuts(
         if (nav.activeView === "home") {
           return false;
         }
+        if (nav.activeView === "settings") {
+          nav.runGuardedSettingsNavigation(() => nav.setActiveView("home"));
+          return;
+        }
         nav.setActiveView("home");
       },
       { scope: "global", allowWhenModalOpen: false },

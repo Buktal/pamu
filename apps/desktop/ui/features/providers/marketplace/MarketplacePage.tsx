@@ -236,6 +236,9 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     (state) => state.selectMarketplaceAgent,
   );
   const openMarketplace = useNavigationStore((state) => state.openMarketplace);
+  const runGuardedSettingsNavigation = useNavigationStore(
+    (state) => state.runGuardedSettingsNavigation,
+  );
 
   const [activeFilter, setActiveFilter] = useState<MarketplaceFilterKey>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -333,6 +336,14 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     [selectMarketplaceAgent],
   );
 
+  const handleSelectMarketplaceView = useCallback(
+    (nextView: MarketplaceView) => {
+      if (nextView === activeView) return;
+      runGuardedSettingsNavigation(() => setMarketplaceView(nextView));
+    },
+    [activeView, runGuardedSettingsNavigation, setMarketplaceView],
+  );
+
   return (
     <div
       data-testid="marketplace-page"
@@ -354,7 +365,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
             viewSwitcher={
               <MarketplaceViewTabs
                 activeView={activeView}
-                onChange={setMarketplaceView}
+                onChange={handleSelectMarketplaceView}
               />
             }
             onFilterChange={setActiveFilter}
@@ -367,7 +378,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
               })
             }
             onRetry={() => void catalog.refetch()}
-            onOpenManage={() => setMarketplaceView("manage")}
+            onOpenManage={() => handleSelectMarketplaceView("manage")}
             onOpenDetail={handleOpenDetail}
             onCardPrimaryAction={handleCardPrimaryAction}
             onDismissStatusBanner={() => setStatusBanner(null)}
@@ -385,7 +396,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
               selectedEntry ? catalog.busyAgentIds.has(selectedEntry.id) : false
             }
             onBackToStore={() => {
-              setMarketplaceView("store");
+              handleSelectMarketplaceView("store");
             }}
             onOpenManage={(instanceId) =>
               openMarketplace({ view: "manage", instanceId })
@@ -411,10 +422,10 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
           viewSwitcher={
             <MarketplaceViewTabs
               activeView={activeView}
-              onChange={setMarketplaceView}
+              onChange={handleSelectMarketplaceView}
             />
           }
-          onBackToStore={() => setMarketplaceView("store")}
+          onBackToStore={() => handleSelectMarketplaceView("store")}
         />
       )}
 

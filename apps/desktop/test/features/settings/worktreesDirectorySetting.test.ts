@@ -274,7 +274,7 @@ describe("settingsStore.setWorktreesDirectory optimistic update and rollback", (
 });
 
 describe("createWorktreesDirectorySettingController", () => {
-  test("loads directory info, stages browse selection until Save, validates client-side, resets to default, and rolls back on failure", async () => {
+  test("loads directory info, persists valid browse selection immediately, rejects invalid picks without persisting, resets to default, and rolls back on failure", async () => {
     const harness = installWorktreesDirectoryTestHarness({
       defaultBaseDirectory: "/home/dev",
       pickResult: "/Volumes/SSD/pamu-wt",
@@ -287,15 +287,11 @@ describe("createWorktreesDirectorySettingController", () => {
       "/home/dev/.pamu/worktrees",
     );
 
-    // Native browse stages draft without persisting until Save is clicked.
+    // Native browse validates and persists immediately without a separate Save click.
     const browsed = await controller.browse();
     expect(browsed).toBe(true);
     expect(controller.getState().draft).toBe("/Volumes/SSD/pamu-wt");
-    expect(controller.getState().isDirty).toBe(true);
-    expect(controller.getState().savedValue).toBeNull();
-
-    const committed = await controller.save();
-    expect(committed).toBe(true);
+    expect(controller.getState().isDirty).toBe(false);
     expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
     expect(controller.getState().info?.effectiveDirectory).toBe(
       "/Volumes/SSD/pamu-wt/.pamu/worktrees",
@@ -307,18 +303,17 @@ describe("createWorktreesDirectorySettingController", () => {
     expect(await controller.browse()).toBe(false);
     expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
 
-    // Invalid relative path is rejected client-side without touching IPC.
-    controller.setDraft("relative/dir");
-    expect(controller.getState().isDirty).toBe(true);
-    expect(await controller.save()).toBe(false);
+    // Invalid picked path surfaces validation error without persisting.
+    harness.setPickHandler(async () => "/");
+    expect(await controller.browse()).toBe(false);
     expect(controller.getState().errorKey).toBe(
-      "settings.general.worktreesDirectory.errorNotAbsolute",
+      "settings.general.worktreesDirectory.errorFilesystemRoot",
     );
     expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
+    expect(controller.getState().savedNotice).toBe(false);
 
-    // Clearing draft to blank and saving restores default (null).
-    controller.setDraft("   ");
-    expect(await controller.save()).toBe(true);
+    // Resetting restores default (null) and archives previous directory.
+    expect(await controller.reset()).toBe(true);
     expect(controller.getState().savedValue).toBeNull();
     expect(controller.getState().draft).toBe("");
     expect(controller.getState().info?.effectiveDirectory).toBe(
@@ -328,23 +323,24 @@ describe("createWorktreesDirectorySettingController", () => {
       "/Volumes/SSD/pamu-wt",
     ]);
 
-    // Selecting the default base directory while using default (null) stays clean.
+    // Selecting the default base directory persists null and stays clean.
     harness.setPickHandler(async () => "/home/dev");
     expect(await controller.browse()).toBe(true);
     expect(controller.getState().draft).toBe("");
     expect(controller.getState().isDirty).toBe(false);
     expect(controller.getState().savedValue).toBeNull();
+    expect(controller.getState().savedNotice).toBe(true);
     harness.setPickHandler(async () => "/home/dev/.pamu/worktrees");
     expect(await controller.browse()).toBe(true);
     expect(controller.getState().draft).toBe("");
     expect(controller.getState().isDirty).toBe(false);
 
-    // Backend rejection surfaces save-failed inline error.
+    // Backend rejection during browse surfaces save-failed inline error without persisting.
     harness.setUpdateOverride(async () => {
       throw createCommandFailure("invalid_worktree_directory", "rejected");
     });
-    controller.setDraft("/mnt/rejected");
-    expect(await controller.save()).toBe(false);
+    harness.setPickHandler(async () => "/mnt/rejected");
+    expect(await controller.browse()).toBe(false);
     expect(controller.getState().errorKey).toBe(
       "settings.general.worktreesDirectory.errorSaveFailed",
     );
@@ -376,7 +372,6 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
       "zh-CN",
       createElement(WorktreesDirectorySettingRowView, {
         state,
-        onSave: async () => true,
         onBrowse: async () => true,
         onResetToDefault: async () => true,
       }),
@@ -386,7 +381,7 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
     expect(zhHtml).toContain("readOnly");
     expect(zhHtml).toContain(".pamu/worktrees");
     expect(zhHtml).toContain("选择文件夹");
-    expect(zhHtml).toContain('data-testid="worktrees-directory-save"');
+    expect(zhHtml).not.toContain('data-testid="worktrees-directory-save"');
     expect(zhHtml).toContain('data-testid="worktrees-directory-reset"');
     expect(zhHtml).toContain('data-testid="worktrees-directory-error"');
     expect(zhHtml).not.toContain(
@@ -403,7 +398,6 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
           errorKey: null,
           savedNotice: true,
         },
-        onSave: async () => true,
         onBrowse: async () => true,
         onResetToDefault: async () => true,
       }),
@@ -412,6 +406,7 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
     expect(enHtml).toContain("C:\\Users\\dev");
     expect(enHtml).toContain(".pamu/worktrees");
     expect(enHtml).toContain("Select folder");
+    expect(enHtml).not.toContain('data-testid="worktrees-directory-save"');
     expect(enHtml).not.toContain('data-testid="worktrees-directory-reset"');
     expect(enHtml).toContain('data-testid="worktrees-directory-saved-notice"');
   });

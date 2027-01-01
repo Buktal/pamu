@@ -1,6 +1,6 @@
 /**
  * Renders the "Worktree copy folder" setting row inside Settings -> General.
- * Uses a read-only base directory picker with native folder selection and an explicit Save action,
+ * Uses a read-only base directory picker that persists immediately after native folder selection,
  * appending the fixed `.pamu/worktrees` suffix beneath the chosen or home directory.
  */
 
@@ -30,7 +30,6 @@ import {
 export interface WorktreesDirectorySettingRowViewProps {
   state: WorktreesDirectorySettingState;
   highlighted?: boolean;
-  onSave: () => Promise<boolean>;
   onBrowse: () => Promise<boolean>;
   onResetToDefault: () => Promise<boolean>;
 }
@@ -39,7 +38,6 @@ export interface WorktreesDirectorySettingRowViewProps {
 export function WorktreesDirectorySettingRowView({
   state,
   highlighted = false,
-  onSave,
   onBrowse,
   onResetToDefault,
 }: WorktreesDirectorySettingRowViewProps) {
@@ -122,18 +120,8 @@ export function WorktreesDirectorySettingRowView({
                 disabled={busy}
                 onClick={() => void onBrowse()}
               >
-                {t("settings.general.worktreesDirectory.browseAction")}
-              </Button>
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                data-testid="worktrees-directory-save"
-                disabled={!state.isDirty || busy}
-                onClick={() => void onSave()}
-              >
                 {state.saving && <AppSpinner data-icon="inline-start" />}
-                {t("settings.general.worktreesDirectory.saveAction")}
+                {t("settings.general.worktreesDirectory.browseAction")}
               </Button>
             </div>
           </div>
@@ -209,7 +197,6 @@ export function WorktreesDirectorySettingRow() {
         "目录",
         "存储",
       ])}
-      onSave={controller.save}
       onBrowse={controller.browse}
       onResetToDefault={controller.reset}
     />
