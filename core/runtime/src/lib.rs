@@ -15,6 +15,7 @@ pub mod git;
 pub mod git_delivery;
 pub mod host_contracts;
 pub mod marketplace;
+pub mod mcp;
 pub mod model;
 pub mod pull_requests;
 pub use pamu_provider_api::redaction;
@@ -72,7 +73,10 @@ pub use marketplace::{
     AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,
     parse_and_validate_registry_for_targets, registry_executable_candidates, validate_https_url,
 };
-pub use model::ExitBlockerSource;
+pub use model::{ExitBlockerSource, MAX_MCP_CALLER_LABEL_CHARS, ThreadOrigin};
+pub use pamu_platform::paths::{
+    MCP_SCRATCH_DIR_NAME, ensure_mcp_scratch_dir, mcp_scratch_dir_for_data_dir,
+};
 pub use pamu_provider_api::{
     DEFAULT_PRICING_CATALOG_URL, EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
     EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver,
@@ -92,7 +96,7 @@ pub use runtime::{
     ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy, MAX_CATALOG_PROVIDER_BUCKETS,
     MAX_POST_COMPACTION_TURNS_PER_THREAD, NoopWorkspaceCommandRulesProvider,
     RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder, RuntimeOptions, RuntimeServices,
-    RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ThreadSubscription,
+    RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ThreadProvenance, ThreadSubscription,
     WorkspaceCommandRulesProvider, rewind_thread_with_services,
 };
 pub use scheduled_tasks::{
@@ -104,16 +108,17 @@ pub use scheduled_tasks::{
     SCHEDULED_TASK_WAKE_SETTLE_MS, ScheduledTaskPolicy, ScheduledTaskService,
 };
 pub use storage::{
-    BACKUP_TEMP_PREFIX, BackupValidationErrorKind, CURRENT_SCHEMA_VERSION, HISTORY_PAGE_MAX_BYTES,
-    HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy, INTERRUPTED_BY_EXIT_REASON,
-    INTERRUPTED_BY_RESTART_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
-    INTERRUPTED_UNSTARTED_BY_RESTART_REASON, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
-    MAX_THREAD_TITLE_CHARS, NewUsageRecordInput, ORPHAN_TEMP_MAX_AGE, SEARCH_CANDIDATE_LIMIT,
-    SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS, SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS,
-    SearchPolicy, StorageFailureKind, StorageOpenFailure, ThreadSearchMatchKind, ThreadSearchMode,
-    ThreadSearchQuery, ThreadSearchResponse, backups_dir_for_data_dir,
-    create_database_snapshot_from_conn, prepare_database_restore, prune_backups,
-    quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
+    BACKUP_TEMP_PREFIX, BackupValidationErrorKind, CURRENT_SCHEMA_VERSION,
+    HEAVY_HISTORY_READ_MAX_CONCURRENCY, HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS,
+    HistoryPagePolicy, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
+    INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
+    MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, MAX_THREAD_TITLE_CHARS, NewUsageRecordInput,
+    ORPHAN_TEMP_MAX_AGE, SEARCH_CANDIDATE_LIMIT, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
+    SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SearchPolicy, StorageFailureKind,
+    StorageOpenFailure, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
+    ThreadSearchResponse, backups_dir_for_data_dir, create_database_snapshot_from_conn,
+    prepare_database_restore, prune_backups, quarantine_database_files, sweep_orphan_backup_temps,
+    validate_restore_snapshot,
 };
 pub use support::time::{
     format_utc_compact_timestamp, format_utc_iso8601_timestamp, now_epoch_millis,
