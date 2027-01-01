@@ -10,7 +10,7 @@ import type {
   OutboundProxySettingsPatch,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { AlertTriangle, Check } from "lucide-react";
+import { Check } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -21,7 +21,6 @@ import {
   FormFieldLabel,
 } from "@/components/FormField";
 import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
-import { StatusAlert } from "@/components/StatusAlert";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import { OutboundProxyCustomFields } from "./OutboundProxyCustomFields";
 
@@ -232,7 +231,7 @@ export function OutboundProxySettingRow() {
     >
       <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_192px]">
         <FieldContent>
-          <FormFieldLabel htmlFor={mode === "custom" ? urlInputId : undefined}>
+          <FormFieldLabel>
             {t("settings.general.outboundProxy.label")}
           </FormFieldLabel>
           <FormFieldDescription>
@@ -261,6 +260,7 @@ export function OutboundProxySettingRow() {
           isDirty={isDirty}
           saving={saving}
           urlInputId={urlInputId}
+          error={error}
           onCustomUrlChange={(v) => {
             setCustomUrl(v);
             setError(null);
@@ -287,14 +287,6 @@ export function OutboundProxySettingRow() {
         />
       )}
 
-      {error && (
-        <StatusAlert
-          tone="destructive"
-          data-testid="outbound-proxy-error"
-          icon={<AlertTriangle />}
-          description={error}
-        />
-      )}
       {savedNotice && !error && (
         <p
           data-testid="outbound-proxy-saved-notice"
