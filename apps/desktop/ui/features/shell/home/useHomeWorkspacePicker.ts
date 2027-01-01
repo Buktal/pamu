@@ -4,10 +4,13 @@
  */
 
 import type { Workspace } from "@pamu/contracts";
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
-import { isImeComposing } from "@/lib/shortcuts";
+import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useComboboxKeyboard,
+  useSearchableComboboxAria,
+} from "@/components/searchable-combobox";
 
-// Manages open state, query filtering, and keyboard selection for the Home workspace popover.
+// Manages open state, query filtering, ARIA combobox state, and keyboard selection for the Home workspace popover.
 export function useHomeWorkspacePicker(params: {
   workspaces: readonly Workspace[];
   onSelectWorkspace: (workspaceId: string) => void;
@@ -33,52 +36,58 @@ export function useHomeWorkspacePicker(params: {
       ? -1
       : Math.min(Math.max(activeIndex, 0), filteredWorkspaces.length - 1);
 
-  const handleOpenChange = (nextOpen: boolean) => {
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) {
       setQuery("");
       setActiveIndex(0);
       queueMicrotask(() => inputRef.current?.focus());
     }
-  };
+  }, []);
 
-  const handleSelect = (workspaceId: string) => {
-    onSelectWorkspace(workspaceId);
-    setOpen(false);
-    setQuery("");
-  };
+  const handleSelect = useCallback(
+    (workspaceId: string) => {
+      onSelectWorkspace(workspaceId);
+      setOpen(false);
+      setQuery("");
+    },
+    [onSelectWorkspace],
+  );
 
-  const handleSearchChange = (nextQuery: string) => {
+  const handleSearchChange = useCallback((nextQuery: string) => {
     setQuery(nextQuery);
     setActiveIndex(0);
-  };
+  }, []);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
-    if (event.key === "ArrowDown" && filteredWorkspaces.length > 0) {
-      event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % filteredWorkspaces.length);
-    } else if (event.key === "ArrowUp" && filteredWorkspaces.length > 0) {
-      event.preventDefault();
-      setActiveIndex(
-        (prev) =>
-          (prev - 1 + filteredWorkspaces.length) % filteredWorkspaces.length,
-      );
-    } else if (
-      event.key === "Enter" &&
-      !event.repeat &&
-      clampedIndex >= 0 &&
-      filteredWorkspaces[clampedIndex]
-    ) {
-      event.preventDefault();
-      handleSelect(filteredWorkspaces[clampedIndex].id);
-    } else if (event.key === "Escape" && query.length > 0) {
-      event.preventDefault();
-      event.stopPropagation();
-      setQuery("");
-      setActiveIndex(0);
-    }
-  };
+  const handleSelectIndex = useCallback(
+    (index: number) => {
+      const workspace = filteredWorkspaces[index];
+      if (workspace) {
+        handleSelect(workspace.id);
+      }
+    },
+    [filteredWorkspaces, handleSelect],
+  );
+
+  const handleClearQuery = useCallback(() => {
+    setQuery("");
+    setActiveIndex(0);
+  }, []);
+
+  const aria = useSearchableComboboxAria({
+    open,
+    itemCount: filteredWorkspaces.length,
+    activeIndex: clampedIndex,
+  });
+
+  const keyboard = useComboboxKeyboard({
+    itemCount: filteredWorkspaces.length,
+    activeIndex: clampedIndex,
+    query,
+    onActiveIndexChange: setActiveIndex,
+    onSelectIndex: handleSelectIndex,
+    onClearQuery: handleClearQuery,
+  });
 
   return {
     open,
@@ -86,10 +95,13 @@ export function useHomeWorkspacePicker(params: {
     filteredWorkspaces,
     clampedIndex,
     inputRef,
+    aria,
     handleOpenChange,
     handleSelect,
     handleSearchChange,
-    handleKeyDown,
+    handleKeyDown: keyboard.handleKeyDown,
+    handleCompositionStart: keyboard.handleCompositionStart,
+    handleCompositionEnd: keyboard.handleCompositionEnd,
     setActiveIndex,
   };
 }

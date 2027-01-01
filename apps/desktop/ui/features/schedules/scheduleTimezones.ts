@@ -4,14 +4,11 @@
  */
 
 import { LRUCache } from "lru-cache";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  type KeyboardEvent,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { isImeComposing } from "@/lib/shortcuts";
+  useComboboxKeyboard,
+  useSearchableComboboxAria,
+} from "@/components/searchable-combobox";
 
 export const SYSTEM_TIMEZONE_OPTION = "__local__";
 export const MAX_CACHED_TIMEZONE_CATALOGS = 4;
@@ -607,41 +604,54 @@ export function useScheduleTimezonePicker(params: {
     activeOptionRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [clampedIndex, open]);
 
-  const handleOpenChange = (nextOpen: boolean) => {
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen);
     if (nextOpen) setQuery("");
-  };
+  }, []);
 
-  const handleSelect = (value: string) => {
-    onSelectTimezone(value === SYSTEM_TIMEZONE_OPTION ? null : value);
-    setOpen(false);
-    setQuery("");
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
-    const total = filtered.flat.length;
-    if (event.key === "ArrowDown" && total > 0) {
-      event.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % total);
-    } else if (event.key === "ArrowUp" && total > 0) {
-      event.preventDefault();
-      setActiveIndex((prev) => (prev - 1 + total) % total);
-    } else if (
-      event.key === "Enter" &&
-      !event.repeat &&
-      clampedIndex >= 0 &&
-      filtered.flat[clampedIndex]
-    ) {
-      event.preventDefault();
-      handleSelect(filtered.flat[clampedIndex].value);
-    } else if (event.key === "Escape" && query.length > 0) {
-      event.preventDefault();
-      event.stopPropagation();
+  const handleSelect = useCallback(
+    (value: string) => {
+      onSelectTimezone(value === SYSTEM_TIMEZONE_OPTION ? null : value);
+      setOpen(false);
       setQuery("");
-      setActiveIndex(0);
-    }
-  };
+    },
+    [onSelectTimezone],
+  );
+
+  const handleSearchChange = useCallback((next: string) => {
+    setQuery(next);
+    setActiveIndex(0);
+  }, []);
+
+  const handleSelectIndex = useCallback(
+    (index: number) => {
+      const option = filtered.flat[index];
+      if (option) {
+        handleSelect(option.value);
+      }
+    },
+    [filtered.flat, handleSelect],
+  );
+
+  const handleClearQuery = useCallback(() => {
+    setQuery("");
+    setActiveIndex(0);
+  }, []);
+
+  const aria = useSearchableComboboxAria({
+    open,
+    itemCount: filtered.flat.length,
+    activeIndex: clampedIndex,
+  });
+
+  const keyboard = useComboboxKeyboard({
+    itemCount: filtered.flat.length,
+    activeIndex: clampedIndex,
+    query,
+    onActiveIndexChange: setActiveIndex,
+    onSelectIndex: handleSelectIndex,
+    onClearQuery: handleClearQuery,
+  });
 
   return {
     open,
@@ -652,13 +662,13 @@ export function useScheduleTimezonePicker(params: {
     clampedIndex,
     inputRef,
     activeOptionRef,
+    aria,
     setActiveIndex,
     handleOpenChange,
     handleSelect,
-    handleSearchChange: (next: string) => {
-      setQuery(next);
-      setActiveIndex(0);
-    },
-    handleKeyDown,
+    handleSearchChange,
+    handleKeyDown: keyboard.handleKeyDown,
+    handleCompositionStart: keyboard.handleCompositionStart,
+    handleCompositionEnd: keyboard.handleCompositionEnd,
   };
 }

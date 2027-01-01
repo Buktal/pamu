@@ -8,11 +8,15 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import type { TFunction } from "i18next";
 import { AlertCircle, Terminal, WandSparkles } from "lucide-react";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import {
+  getComboboxOptionId,
+  useComboboxAriaBridgeRegistration,
+} from "@/components/searchable-combobox";
 import type { ComposerTokenTrigger } from "./tokenTriggers";
 import { usePopoverScrollMask } from "./useLexicalTokenPopover";
 
@@ -98,6 +102,7 @@ export function ComposerTokenPopover({
   onSelect,
   onHover,
 }: ComposerTokenPopoverProps) {
+  const listboxId = useId();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const { maskStyle, onScroll } = usePopoverScrollMask(
     scrollRef,
@@ -110,6 +115,7 @@ export function ComposerTokenPopover({
     getScrollElement: () => scrollRef.current,
     getItemKey: (index) => items[index]?.id ?? index,
     estimateSize: () => POPOVER_ROW_HEIGHT_PX,
+    initialRect: { width: 320, height: 240 },
     overscan: 8,
   });
 
@@ -119,6 +125,25 @@ export function ComposerTokenPopover({
     if (selectedIndex < 0 || selectedIndex >= items.length) return;
     virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
   }, [items.length, open, selectedIndex, virtualizer]);
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const hasRenderedListbox = open && !errorText && items.length > 0;
+  const isActiveRowRendered =
+    hasRenderedListbox &&
+    !loading &&
+    selectedIndex >= 0 &&
+    selectedIndex < items.length &&
+    virtualItems.some((row) => row.index === selectedIndex);
+  const activeOptionId = isActiveRowRendered
+    ? getComboboxOptionId(listboxId, selectedIndex)
+    : undefined;
+
+  useComboboxAriaBridgeRegistration({
+    sourceId: listboxId,
+    open,
+    controlsId: hasRenderedListbox ? listboxId : undefined,
+    activeDescendantId: activeOptionId,
+  });
 
   if (!open) {
     return null;
@@ -165,6 +190,7 @@ export function ComposerTokenPopover({
         )
       ) : (
         <div
+          id={listboxId}
           ref={scrollRef}
           role="listbox"
           aria-label={title}
@@ -173,10 +199,11 @@ export function ComposerTokenPopover({
           className="pamu-scrollbar-hidden max-h-60 overflow-y-auto px-1.5 py-1.5 [overflow-anchor:none]"
         >
           <div
+            role="presentation"
             className="relative w-full"
             style={{ height: `${virtualizer.getTotalSize()}px` }}
           >
-            {virtualizer.getVirtualItems().map((virtualRow) => {
+            {virtualItems.map((virtualRow) => {
               const item = items[virtualRow.index];
               if (!item) return null;
               const isSelected = virtualRow.index === selectedIndex;
@@ -184,6 +211,7 @@ export function ComposerTokenPopover({
               return (
                 <div
                   key={virtualRow.key}
+                  role="presentation"
                   className="absolute top-0 left-0 w-full"
                   style={{
                     height: `${virtualRow.size}px`,
@@ -191,6 +219,7 @@ export function ComposerTokenPopover({
                   }}
                 >
                   <Pressable
+                    id={getComboboxOptionId(listboxId, virtualRow.index)}
                     type="button"
                     role="option"
                     aria-selected={isSelected}

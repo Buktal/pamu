@@ -4,7 +4,6 @@
  */
 
 import type { Workspace } from "@pamu/contracts";
-import { cn } from "cn";
 import {
   AlertTriangle,
   ArrowRight,
@@ -15,17 +14,15 @@ import {
   FolderPlus,
   GitBranch,
   RefreshCw,
-  Search,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
-  AppInputGroup,
-  AppInputGroupInput,
-  InputGroupAddon,
-} from "@/components/FormField";
-import { AppPopoverContent } from "@/components/Overlays";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
+  SearchableComboboxOption,
+  SearchableComboboxPanel,
+  SearchableComboboxPopover,
+  type UseSearchableComboboxAriaResult,
+} from "@/components/searchable-combobox";
 import type { ProviderInstanceState } from "@/features/providers/status";
 import {
   GitBranchSwitcher,
@@ -59,6 +56,112 @@ export interface HomeHeaderControlsProps {
   onOpenProviderSettings: (instanceId: string) => void;
 }
 
+export interface HomeWorkspacePopoverContentProps {
+  workspaces: readonly Workspace[];
+  activeWorkspace: Workspace | null;
+  hostActionsAvailable: boolean;
+  query: string;
+  clampedIndex: number;
+  aria: UseSearchableComboboxAriaResult;
+  inputRef?: React.Ref<HTMLInputElement>;
+  onSearchChange: (nextQuery: string) => void;
+  onKeyDown: React.KeyboardEventHandler<HTMLInputElement>;
+  onCompositionStart?: React.CompositionEventHandler<HTMLInputElement>;
+  onCompositionEnd?: React.CompositionEventHandler<HTMLInputElement>;
+  onHoverIndex: (index: number) => void;
+  onSelectWorkspace: (workspaceId: string) => void;
+  onOpenWorkspacePicker: () => void;
+}
+
+// Renders the unportaled workspace combobox body with option rows and bottom open-folder action.
+export function HomeWorkspacePopoverContent({
+  workspaces,
+  activeWorkspace,
+  hostActionsAvailable,
+  query,
+  clampedIndex,
+  aria,
+  inputRef,
+  onSearchChange,
+  onKeyDown,
+  onCompositionStart,
+  onCompositionEnd,
+  onHoverIndex,
+  onSelectWorkspace,
+  onOpenWorkspacePicker,
+}: HomeWorkspacePopoverContentProps) {
+  const { t } = useTranslation();
+
+  return (
+    <SearchableComboboxPanel
+      query={query}
+      itemCount={workspaces.length}
+      searchLabel={t("home.searchWorkspacesPlaceholder")}
+      searchPlaceholder={t("home.searchWorkspacesPlaceholder")}
+      searchInputTestId="home-workspace-search-input"
+      listboxLabel={t("home.workspacePlaceholder")}
+      inputRef={inputRef}
+      inputAriaProps={aria.inputAriaProps}
+      listboxAriaProps={aria.listboxAriaProps}
+      onSearchChange={onSearchChange}
+      onKeyDown={onKeyDown}
+      onCompositionStart={onCompositionStart}
+      onCompositionEnd={onCompositionEnd}
+      emptyState={
+        <div className="px-2.5 py-2 text-sm text-subtle-foreground">
+          {t("home.noMatchingWorkspaces")}
+        </div>
+      }
+      footer={
+        <div className="border-t border-border-subtle p-1">
+          <Pressable
+            type="button"
+            disabled={!hostActionsAvailable}
+            data-testid="home-workspace-open-folder"
+            onClick={onOpenWorkspacePicker}
+            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-base text-foreground transition-colors hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <FolderPlus className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">
+              {t("home.openWorkspaceMenuAction")}
+            </span>
+          </Pressable>
+        </div>
+      }
+    >
+      {workspaces.map((ws, index) => {
+        const isSelected = activeWorkspace?.id === ws.id;
+        return (
+          <SearchableComboboxOption
+            key={ws.id}
+            optionProps={aria.getOptionProps(index, isSelected)}
+            highlighted={index === clampedIndex}
+            title={ws.path}
+            data-testid={`home-workspace-option-${ws.id}`}
+            onMouseEnter={() => onHoverIndex(index)}
+            onClick={() => onSelectWorkspace(ws.id)}
+            className="h-8"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {!ws.available ? (
+                <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
+              ) : ws.isGitRepo ? (
+                <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <Folder className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="truncate">{ws.name}</span>
+            </span>
+            {isSelected && (
+              <Check className="size-4 shrink-0 text-foreground" />
+            )}
+          </SearchableComboboxOption>
+        );
+      })}
+    </SearchableComboboxPanel>
+  );
+}
+
 // Upward searchable workspace selector with compact single-line rows and bottom open-folder action.
 function HomeWorkspacePopover({
   workspaces,
@@ -77,116 +180,65 @@ function HomeWorkspacePopover({
 }) {
   const { t } = useTranslation();
   const picker = useHomeWorkspacePicker({ workspaces, onSelectWorkspace });
+  const triggerAriaLabel = activeWorkspace
+    ? `${t("home.workspacePlaceholder")}: ${activeWorkspace.name}`
+    : undefined;
 
   return (
-    <Popover open={picker.open} onOpenChange={picker.handleOpenChange}>
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="default"
-            data-testid="home-workspace-picker-trigger"
-            className="h-7 max-w-60 gap-1.5 rounded-lg pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover data-popup-open:bg-hover"
-          />
-        }
-      >
-        {workspaceMissing ? (
-          <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
-        ) : activeWorkspace?.isGitRepo ? (
-          <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
-        ) : (
-          <Folder className="size-4 shrink-0 text-muted-foreground" />
-        )}
-        <span className="truncate">
-          {activeWorkspace
-            ? activeWorkspace.name
-            : t("home.workspacePlaceholder")}
-        </span>
-        <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
-      </PopoverTrigger>
-
-      <AppPopoverContent
-        align="start"
-        side="top"
-        sideOffset={6}
-        data-testid="home-workspace-picker-popover"
-        className="w-64 overflow-hidden rounded-xl border border-border bg-menu p-0 shadow-md"
-      >
-        <div className="border-b border-border-subtle p-1.5">
-          <AppInputGroup className="h-8 rounded-lg">
-            <InputGroupAddon align="inline-start">
-              <Search
-                aria-hidden="true"
-                className="size-3.5 text-subtle-foreground"
-              />
-            </InputGroupAddon>
-            <AppInputGroupInput
-              ref={picker.inputRef}
-              type="text"
-              role="searchbox"
-              spellCheck={false}
-              autoComplete="off"
-              value={picker.query}
-              data-testid="home-workspace-search-input"
-              aria-label={t("home.searchWorkspacesPlaceholder")}
-              placeholder={t("home.searchWorkspacesPlaceholder")}
-              onChange={(event) =>
-                picker.handleSearchChange(event.target.value)
-              }
-              onKeyDown={picker.handleKeyDown}
-              className="text-sm"
-            />
-          </AppInputGroup>
-        </div>
-
-        <div
-          role="listbox"
-          aria-label={t("home.workspacePlaceholder")}
-          className="flex max-h-60 flex-col gap-0.5 overflow-y-auto p-1"
-        >
-          {picker.filteredWorkspaces.length === 0 ? (
-            <div className="px-2.5 py-2 text-sm text-subtle-foreground">
-              {t("home.noMatchingWorkspaces")}
-            </div>
+    <SearchableComboboxPopover
+      open={picker.open}
+      onOpenChange={picker.handleOpenChange}
+      align="start"
+      side="top"
+      sideOffset={6}
+      popoverTestId="home-workspace-picker-popover"
+      popoverClassName="w-64"
+      query={picker.query}
+      itemCount={picker.filteredWorkspaces.length}
+      searchLabel={t("home.searchWorkspacesPlaceholder")}
+      searchPlaceholder={t("home.searchWorkspacesPlaceholder")}
+      searchInputTestId="home-workspace-search-input"
+      listboxLabel={t("home.workspacePlaceholder")}
+      inputRef={picker.inputRef}
+      inputAriaProps={picker.aria.inputAriaProps}
+      listboxAriaProps={picker.aria.listboxAriaProps}
+      onSearchChange={picker.handleSearchChange}
+      onKeyDown={picker.handleKeyDown}
+      onCompositionStart={picker.handleCompositionStart}
+      onCompositionEnd={picker.handleCompositionEnd}
+      trigger={
+        <Button
+          type="button"
+          variant="ghost"
+          size="default"
+          aria-label={triggerAriaLabel}
+          data-testid="home-workspace-picker-trigger"
+          className="h-7 max-w-60 gap-1.5 rounded-lg pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover data-popup-open:bg-hover"
+        />
+      }
+      triggerChildren={
+        <>
+          {workspaceMissing ? (
+            <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
+          ) : activeWorkspace?.isGitRepo ? (
+            <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
           ) : (
-            picker.filteredWorkspaces.map((ws, index) => {
-              const isSelected = activeWorkspace?.id === ws.id;
-              const isHighlighted = index === picker.clampedIndex;
-              return (
-                <Pressable
-                  key={ws.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  title={ws.path}
-                  data-testid={`home-workspace-option-${ws.id}`}
-                  onMouseEnter={() => picker.setActiveIndex(index)}
-                  onClick={() => picker.handleSelect(ws.id)}
-                  className={cn(
-                    "flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 text-left text-base text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    isHighlighted ? "bg-menu-hover" : "hover:bg-menu-hover",
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    {!ws.available ? (
-                      <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
-                    ) : ws.isGitRepo ? (
-                      <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <Folder className="size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate">{ws.name}</span>
-                  </span>
-                  {isSelected && (
-                    <Check className="size-4 shrink-0 text-foreground" />
-                  )}
-                </Pressable>
-              );
-            })
+            <Folder className="size-4 shrink-0 text-muted-foreground" />
           )}
+          <span className="truncate">
+            {activeWorkspace
+              ? activeWorkspace.name
+              : t("home.workspacePlaceholder")}
+          </span>
+          <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
+        </>
+      }
+      emptyState={
+        <div className="px-2.5 py-2 text-sm text-subtle-foreground">
+          {t("home.noMatchingWorkspaces")}
         </div>
-
+      }
+      footer={
         <div className="border-t border-border-subtle p-1">
           <Pressable
             type="button"
@@ -204,8 +256,38 @@ function HomeWorkspacePopover({
             </span>
           </Pressable>
         </div>
-      </AppPopoverContent>
-    </Popover>
+      }
+    >
+      {picker.filteredWorkspaces.map((ws, index) => {
+        const isSelected = activeWorkspace?.id === ws.id;
+        return (
+          <SearchableComboboxOption
+            key={ws.id}
+            optionProps={picker.aria.getOptionProps(index, isSelected)}
+            highlighted={index === picker.clampedIndex}
+            title={ws.path}
+            data-testid={`home-workspace-option-${ws.id}`}
+            onMouseEnter={() => picker.setActiveIndex(index)}
+            onClick={() => picker.handleSelect(ws.id)}
+            className="h-8"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {!ws.available ? (
+                <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
+              ) : ws.isGitRepo ? (
+                <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <Folder className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="truncate">{ws.name}</span>
+            </span>
+            {isSelected && (
+              <Check className="size-4 shrink-0 text-foreground" />
+            )}
+          </SearchableComboboxOption>
+        );
+      })}
+    </SearchableComboboxPopover>
   );
 }
 

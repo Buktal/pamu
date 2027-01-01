@@ -45,6 +45,10 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  ComboboxAriaBridgeContext,
+  useComboboxAriaBridgeState,
+} from "@/components/searchable-combobox";
 import { stepPromptHistory } from "@/features/threads/submission/turnHistory";
 import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing, isModEnterSubmit } from "@/lib/shortcuts";
@@ -697,6 +701,8 @@ export const ComposerEditor = forwardRef<
   }, [disabled, onPasteFiles]);
 
   const minHeightClass = minRows === 3 ? "min-h-14" : "min-h-10";
+  const comboboxAriaBridge = useComboboxAriaBridgeState();
+  const activeComboboxAria = comboboxAriaBridge.activeEntry;
 
   return (
     <div
@@ -704,61 +710,68 @@ export const ComposerEditor = forwardRef<
       data-testid="composer-editor-container"
       className={cn("relative w-full transition-colors", className)}
     >
-      <LexicalComposer initialConfig={initialConfig}>
-        <WorkspaceMentionPlugin
-          workspaceId={workspaceId}
-          worktreePath={worktreePath}
-          disabled={disabled}
-          onOpenChange={handlePopoverOpenChange}
-        />
-        <SkillMentionPlugin
-          workspaceId={workspaceId}
-          worktreePath={worktreePath}
-          providerInstanceId={providerInstanceId}
-          activeProvider={activeProvider}
-          disabled={disabled}
-          onOpenChange={handleSkillPopoverOpenChange}
-        />
-        {extraPlugins}
-        <div className="relative w-full">
-          <PlainTextPlugin
-            contentEditable={
-              <ContentEditable
-                aria-label={ariaLabel}
-                aria-placeholder={placeholder}
-                data-testid="composer-lexical-input"
-                placeholder={
-                  <div className="pointer-events-none absolute top-0 right-0 left-0 select-none text-base text-placeholder-foreground">
-                    {placeholder}
-                  </div>
-                }
-                className={cn(
-                  "max-h-40 w-full overflow-y-auto bg-transparent text-base text-foreground break-words focus:outline-none",
-                  minHeightClass,
-                  disabled && "cursor-not-allowed opacity-60",
-                )}
-              />
-            }
-            ErrorBoundary={LexicalErrorBoundary}
+      <ComboboxAriaBridgeContext.Provider value={comboboxAriaBridge}>
+        <LexicalComposer initialConfig={initialConfig}>
+          <WorkspaceMentionPlugin
+            workspaceId={workspaceId}
+            worktreePath={worktreePath}
+            disabled={disabled}
+            onOpenChange={handlePopoverOpenChange}
           />
-        </div>
-        <HistoryPlugin />
-        <ComposerClipboardPlugin />
-        <ComposerInnerBridge
-          editorKey={editorKey}
-          value={value}
-          richDraft={richDraft}
-          promptHistory={promptHistory}
-          disabled={disabled}
-          allowEmptySubmit={allowEmptySubmit}
-          submitOnEnter={submitOnEnter}
-          popoverOpenRef={popoverOpenRef}
-          onChange={onChange}
-          onSubmit={onSubmit}
-          onModEnterSubmit={onModEnterSubmit}
-          editorHandleRef={forwardedRef}
-        />
-      </LexicalComposer>
+          <SkillMentionPlugin
+            workspaceId={workspaceId}
+            worktreePath={worktreePath}
+            providerInstanceId={providerInstanceId}
+            activeProvider={activeProvider}
+            disabled={disabled}
+            onOpenChange={handleSkillPopoverOpenChange}
+          />
+          {extraPlugins}
+          <div className="relative w-full">
+            <PlainTextPlugin
+              contentEditable={
+                <ContentEditable
+                  aria-label={ariaLabel}
+                  aria-multiline="true"
+                  aria-placeholder={placeholder}
+                  aria-expanded={activeComboboxAria ? true : undefined}
+                  aria-autocomplete={activeComboboxAria ? "list" : undefined}
+                  aria-controls={activeComboboxAria?.controlsId}
+                  aria-activedescendant={activeComboboxAria?.activeDescendantId}
+                  data-testid="composer-lexical-input"
+                  placeholder={
+                    <div className="pointer-events-none absolute top-0 right-0 left-0 select-none text-base text-placeholder-foreground">
+                      {placeholder}
+                    </div>
+                  }
+                  className={cn(
+                    "max-h-40 w-full overflow-y-auto bg-transparent text-base text-foreground break-words focus:outline-none",
+                    minHeightClass,
+                    disabled && "cursor-not-allowed opacity-60",
+                  )}
+                />
+              }
+              ErrorBoundary={LexicalErrorBoundary}
+            />
+          </div>
+          <HistoryPlugin />
+          <ComposerClipboardPlugin />
+          <ComposerInnerBridge
+            editorKey={editorKey}
+            value={value}
+            richDraft={richDraft}
+            promptHistory={promptHistory}
+            disabled={disabled}
+            allowEmptySubmit={allowEmptySubmit}
+            submitOnEnter={submitOnEnter}
+            popoverOpenRef={popoverOpenRef}
+            onChange={onChange}
+            onSubmit={onSubmit}
+            onModEnterSubmit={onModEnterSubmit}
+            editorHandleRef={forwardedRef}
+          />
+        </LexicalComposer>
+      </ComboboxAriaBridgeContext.Provider>
     </div>
   );
 });
