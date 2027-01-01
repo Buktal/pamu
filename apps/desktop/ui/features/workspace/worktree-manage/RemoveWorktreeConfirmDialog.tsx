@@ -13,7 +13,7 @@ import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { AppCheckbox } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { truncatePathMiddle } from "@/features/workspace/workspaceUtils";
+import { truncatePathMiddle } from "@/lib/executionRoot";
 import type { RemoveWorktreeConfirmState } from "./managedWorktreesDialogStore";
 import {
   formatManagedWorktreeLabel,

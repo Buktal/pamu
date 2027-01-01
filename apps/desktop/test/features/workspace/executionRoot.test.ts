@@ -11,6 +11,7 @@ import {
 import {
   deriveCommandTargetExecutionRoot,
   resolveWorkspaceMainExecutionRoot,
+  truncatePathMiddle,
 } from "@/lib/executionRoot";
 import {
   applySettingsPatch,
@@ -288,5 +289,27 @@ describe("executionRoot", () => {
       executionPath: "/wt/feat-x",
       isWorktree: true,
     });
+  });
+});
+
+describe("truncatePathMiddle", () => {
+  test("preserves short paths and compresses long paths with an ellipsis", () => {
+    expect(truncatePathMiddle("D:\\Project\\Pamu", 30)).toBe(
+      "D:\\Project\\Pamu",
+    );
+    const shortened = truncatePathMiddle(
+      "C:\\Users\\Developer\\Workspaces\\Organization\\SuperLongProjectName",
+      28,
+    );
+    expect(shortened.length).toBe(28);
+    expect(shortened.includes("…")).toBe(true);
+    expect(shortened.endsWith("ProjectName")).toBe(true);
+  });
+
+  test("returns the original path unchanged when maxLength is below 10", () => {
+    const longPath =
+      "C:\\Users\\Developer\\Workspaces\\Organization\\SuperLongProjectName";
+    expect(truncatePathMiddle(longPath, 9)).toBe(longPath);
+    expect(truncatePathMiddle(longPath, 0)).toBe(longPath);
   });
 });
