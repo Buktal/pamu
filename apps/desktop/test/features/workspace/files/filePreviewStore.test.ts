@@ -733,3 +733,57 @@ test("round11: stale saveFileTab completion and error cannot overwrite a newer e
   expect(tab?.edit?.draftContent).toBe("newest-draft");
   expect(tab?.edit?.saveError).toBeNull();
 });
+
+test("retargetPaths remaps renamed files and folder subtrees while preserving dirty drafts", async () => {
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "original"),
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "src/utils/a.ts" });
+  await store
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "README.md" });
+  store.getState().enterEditMode(mainRoot.rootKey, "src/utils/a.ts");
+  store
+    .getState()
+    .updateDraftContent(mainRoot.rootKey, "src/utils/a.ts", "unsaved-edit");
+  await store.getState().selectFileTab(mainRoot.rootKey, "src/utils/a.ts");
+
+  store.getState().retargetPaths(mainRoot.rootKey, "src/utils", "src/helpers");
+
+  const root = store.getState().byRoot[mainRoot.rootKey];
+  expect(root?.activeTabPath).toBe("src/helpers/a.ts");
+  expect(root?.tabs.map((item) => item.relativePath)).toEqual([
+    "src/helpers/a.ts",
+    "README.md",
+  ]);
+  expect(root?.tabs[0]?.edit?.draftContent).toBe("unsaved-edit");
+});
+
+test("closeTabsForPath closes trashed files and directory descendants and picks fallback active tab", async () => {
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "content"),
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "README.md" });
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "src/a.ts" });
+  await store
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "src/nested/b.ts" });
+
+  store.getState().closeTabsForPath(mainRoot.rootKey, "src");
+
+  const root = store.getState().byRoot[mainRoot.rootKey];
+  expect(root?.tabs.map((item) => item.relativePath)).toEqual(["README.md"]);
+  expect(root?.activeTabPath).toBe("README.md");
+});

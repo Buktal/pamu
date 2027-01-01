@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 195 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 199 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 195 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 199 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -107,6 +107,10 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::workspace_files::agent_read_workspace_file_preview,
             commands::workspace_files::agent_write_workspace_file,
             commands::workspace_files::agent_watch_workspace_directories,
+            commands::workspace_files::agent_create_workspace_file,
+            commands::workspace_files::agent_create_workspace_directory,
+            commands::workspace_files::agent_rename_workspace_entry,
+            commands::workspace_files::agent_trash_workspace_entry,
             // Local Git & remote push
             commands::git::agent_git_status,
             commands::git::agent_git_diff,

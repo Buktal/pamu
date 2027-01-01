@@ -38,6 +38,10 @@ export interface UseWorkspaceFileTreeResult {
   setExpandedDirs: (next: Set<string>) => void;
   toggleDirectory: (relativeDir: string) => void;
   selectPath: (relativePath: string) => void;
+  refreshDirectories: (
+    dirs: readonly string[],
+    silent: boolean,
+  ) => Promise<void>;
   refreshAll: () => Promise<void>;
   revealMatch: (entry: WorkspaceFileEntry) => Promise<void>;
 }
@@ -149,6 +153,7 @@ export function useWorkspaceFileTree(params: {
     setExpandedDirs: actions.setExpandedDirs,
     toggleDirectory: actions.toggleDirectory,
     selectPath: actions.selectPath,
+    refreshDirectories: actions.refreshDirectories,
     refreshAll: actions.refreshAll,
     revealMatch: actions.revealMatch,
   };

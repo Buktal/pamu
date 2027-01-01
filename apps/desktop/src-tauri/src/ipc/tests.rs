@@ -1,7 +1,7 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
 //! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
 //! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
-//! 195-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! 201-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
 //! and all 15 typed events.
 
 #![expect(
@@ -587,7 +587,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 197 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 201 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -599,8 +599,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        197,
-        "expected exact 197 Tauri IPC commands under src/commands/"
+        201,
+        "expected exact 201 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();

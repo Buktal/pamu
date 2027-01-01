@@ -111,6 +111,7 @@ define_command_failure_codes!(
     AttachmentInvalid => "attachment_invalid",
     InvalidWorkspacePath => "invalid_workspace_path",
     WorkspaceEntryNotFound => "workspace_entry_not_found",
+    WorkspaceEntryAlreadyExists => "workspace_entry_already_exists",
     WorkspacePathNotDirectory => "workspace_path_not_directory",
     WorkspacePathNotFile => "workspace_path_not_file",
     WorkspaceEntryUnreadable => "workspace_entry_unreadable",

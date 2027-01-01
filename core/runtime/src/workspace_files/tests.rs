@@ -1405,3 +1405,260 @@ fn round12_concurrent_write_workspace_file_serializes_sha256_check() {
     assert_eq!(ok_count, 1);
     assert_eq!(conflict_count, 1);
 }
+
+#[test]
+fn create_file_and_directory_support_nested_paths_and_reject_collisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+
+    let created_file = create_workspace_file(&root, "components/cards/EmptyCard.tsx").unwrap();
+    assert_eq!(created_file.relative_path, "components/cards/EmptyCard.tsx");
+    assert_eq!(created_file.parent_dir, "components/cards");
+    assert_eq!(created_file.kind, WorkspaceReferenceKind::File);
+    assert!(root.join("components/cards/EmptyCard.tsx").is_file());
+    assert_eq!(
+        fs::read_to_string(root.join("components/cards/EmptyCard.tsx")).unwrap(),
+        ""
+    );
+
+    // Duplicate create must fail with EntryAlreadyExists without truncating existing file.
+    fs::write(root.join("components/cards/EmptyCard.tsx"), "keep me").unwrap();
+    let dup_file = create_workspace_file(&root, "components/cards/EmptyCard.tsx");
+    assert!(matches!(
+        dup_file,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::EntryAlreadyExists
+        ))
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("components/cards/EmptyCard.tsx")).unwrap(),
+        "keep me"
+    );
+
+    let created_dir = create_workspace_directory(&root, "docs/guides/getting-started").unwrap();
+    assert_eq!(created_dir.relative_path, "docs/guides/getting-started");
+    assert_eq!(created_dir.parent_dir, "docs/guides");
+    assert_eq!(created_dir.kind, WorkspaceReferenceKind::Directory);
+    assert!(root.join("docs/guides/getting-started").is_dir());
+
+    let dup_dir = create_workspace_directory(&root, "docs/guides/getting-started");
+    assert!(matches!(
+        dup_dir,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::EntryAlreadyExists
+        ))
+    ));
+
+    // Creating a file where a parent segment is already a regular file must fail.
+    let under_file = create_workspace_file(&root, "components/cards/EmptyCard.tsx/child.ts");
+    assert!(matches!(
+        under_file,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::PathNotDirectory
+        ))
+    ));
+}
+
+#[test]
+fn rename_workspace_entry_handles_files_dirs_collisions_and_self_descendant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("src/utils")).unwrap();
+    fs::write(root.join("src/utils/old.ts"), "export const a = 1;").unwrap();
+    fs::write(root.join("src/utils/existing.ts"), "export const b = 2;").unwrap();
+
+    // Collision must return EntryAlreadyExists and keep both files intact.
+    let collision = rename_workspace_entry(&root, "src/utils/old.ts", "src/utils/existing.ts");
+    assert!(matches!(
+        collision,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::EntryAlreadyExists
+        ))
+    ));
+    assert_eq!(
+        fs::read_to_string(root.join("src/utils/old.ts")).unwrap(),
+        "export const a = 1;"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("src/utils/existing.ts")).unwrap(),
+        "export const b = 2;"
+    );
+
+    // Valid file rename.
+    let renamed = rename_workspace_entry(&root, "src/utils/old.ts", "src/utils/new.ts").unwrap();
+    assert_eq!(renamed.relative_path, "src/utils/new.ts");
+    assert_eq!(renamed.parent_dir, "src/utils");
+    assert_eq!(renamed.kind, WorkspaceReferenceKind::File);
+    assert!(!root.join("src/utils/old.ts").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("src/utils/new.ts")).unwrap(),
+        "export const a = 1;"
+    );
+
+    // Cannot rename directory into its own descendant.
+    let self_desc = rename_workspace_entry(&root, "src/utils", "src/utils/nested");
+    assert!(matches!(
+        self_desc,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+
+    // Valid directory rename.
+    let renamed_dir = rename_workspace_entry(&root, "src/utils", "src/helpers").unwrap();
+    assert_eq!(renamed_dir.relative_path, "src/helpers");
+    assert_eq!(renamed_dir.parent_dir, "src");
+    assert_eq!(renamed_dir.kind, WorkspaceReferenceKind::Directory);
+    assert!(root.join("src/helpers/new.ts").is_file());
+}
+
+#[test]
+fn trash_workspace_entry_moves_files_and_dirs_to_os_trash() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("folder/sub")).unwrap();
+    fs::write(root.join("folder/sub/file.txt"), "hello").unwrap();
+    fs::write(root.join("solo.txt"), "bye").unwrap();
+
+    // Missing path returns NotFound.
+    let missing = trash_workspace_entry(&root, "does-not-exist.txt");
+    assert!(matches!(
+        missing,
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::EntryNotFound
+        ))
+    ));
+
+    let trashed_file = trash_workspace_entry(&root, "solo.txt").unwrap();
+    assert_eq!(trashed_file.relative_path, "solo.txt");
+    assert_eq!(trashed_file.parent_dir, "");
+    assert_eq!(trashed_file.kind, WorkspaceReferenceKind::File);
+    assert!(!root.join("solo.txt").exists());
+
+    let trashed_dir = trash_workspace_entry(&root, "folder").unwrap();
+    assert_eq!(trashed_dir.relative_path, "folder");
+    assert_eq!(trashed_dir.parent_dir, "");
+    assert_eq!(trashed_dir.kind, WorkspaceReferenceKind::Directory);
+    assert!(!root.join("folder").exists());
+}
+
+#[test]
+fn mutations_reject_git_paths_traversal_and_symlink_escapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside = dunce::canonicalize(outside_dir.path()).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".git/config"), "git-config").unwrap();
+    fs::write(root.join("legit.txt"), "ok").unwrap();
+    fs::write(outside.join("secret.txt"), "secret").unwrap();
+
+    for bad in [
+        "../outside.txt",
+        "/etc/passwd",
+        ".git/hooks/pre-commit",
+        ".GIT/config",
+        ".git./evil",
+        "GIT~1/evil",
+    ] {
+        assert!(
+            matches!(
+                create_workspace_file(&root, bad),
+                Err(RuntimeError::WorkspaceFile(
+                    crate::error::WorkspaceFileError::InvalidPath
+                ))
+            ),
+            "create_workspace_file should reject {bad}"
+        );
+        assert!(
+            matches!(
+                create_workspace_directory(&root, bad),
+                Err(RuntimeError::WorkspaceFile(
+                    crate::error::WorkspaceFileError::InvalidPath
+                ))
+            ),
+            "create_workspace_directory should reject {bad}"
+        );
+        assert!(
+            matches!(
+                rename_workspace_entry(&root, "legit.txt", bad),
+                Err(RuntimeError::WorkspaceFile(
+                    crate::error::WorkspaceFileError::InvalidPath
+                ))
+            ),
+            "rename_workspace_entry should reject target {bad}"
+        );
+        assert!(
+            matches!(
+                trash_workspace_entry(&root, bad),
+                Err(RuntimeError::WorkspaceFile(
+                    crate::error::WorkspaceFileError::InvalidPath
+                ))
+            ),
+            "trash_workspace_entry should reject {bad}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&outside, root.join("escape-dir")).unwrap();
+        symlink(outside.join("secret.txt"), root.join("escape-file.txt")).unwrap();
+
+        assert!(matches!(
+            create_workspace_file(&root, "escape-dir/pwned.txt"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert!(!outside.join("pwned.txt").exists());
+
+        assert!(matches!(
+            create_workspace_directory(&root, "escape-dir/new-dir"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert!(!outside.join("new-dir").exists());
+
+        assert!(matches!(
+            rename_workspace_entry(&root, "legit.txt", "escape-dir/moved.txt"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert!(!outside.join("moved.txt").exists());
+
+        assert!(matches!(
+            rename_workspace_entry(&root, "escape-file.txt", "inside.txt"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert!(outside.join("secret.txt").is_file());
+
+        assert!(matches!(
+            trash_workspace_entry(&root, "escape-file.txt"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        assert!(outside.join("secret.txt").is_file());
+    }
+}
+
+#[test]
+fn workspace_index_cache_invalidate_root_evicts_cached_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("alpha.txt"), "a").unwrap();
+
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+    let first =
+        search_cache::search_workspace_files_unlocked(&cache, &root, "alpha", false, None).unwrap();
+    assert_eq!(first.entries.len(), 1);
+    assert!(cache.lock().unwrap().indices.contains(&root));
+
+    cache.lock().unwrap().invalidate_root(&root);
+    assert!(!cache.lock().unwrap().indices.contains(&root));
+}

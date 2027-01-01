@@ -5,31 +5,20 @@
  * adapter. The module also owns the per-test override slot read by `bindCommand`.
  */
 import type {
-  AcpAuthenticateResult,
-  AcpTerminalAuthCommand,
-  AntigravityAuthEvent,
-  AntigravityLoginStartResult,
   ArchivedThreadsQuery,
   BatchDeleteThreadsResult,
   BatchThreadDeletePreview,
   BranchPullRequestStatus,
   BranchPullRequestStatusRequest,
-  BrowserMoreMenuItem,
-  BrowserPreviewEventPayload,
-  BrowserViewportBounds,
   BulkCleanupManagedWorktreesRequest,
   BulkCleanupManagedWorktreesResult,
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
-  CliCommandGuidance,
-  CliGuidanceAction,
   CommitProviderSwitchRequest,
   CommitProviderSwitchResult,
   CompactThreadRequest,
   CompactThreadResult,
-  CreateExternalMcpServerInput,
-  CreateProviderInstanceInput,
   CreatePullRequestRequest,
   CreatePullRequestResult,
   CreateScheduledTaskInput,
@@ -37,19 +26,9 @@ import type {
   CreateTerminalInput,
   CreateThreadInput,
   CreateThreadResult,
-  CredentialsVaultResetResult,
-  DatabaseRestoreRequest,
-  DatabaseRestoreResult,
-  DataExportResult,
   DeleteThreadOptions,
   DeleteThreadResult,
-  DesktopSettings,
-  DesktopSettingsPatch,
-  DesktopUpdateInstallOutcome,
-  DesktopUpdateState,
-  DiagnosticBundleExportResult,
   EnqueueThreadFollowupInput,
-  ExternalMcpServerConfig,
   FollowupReorderDirection,
   ForkThreadRequest,
   ForkThreadResult,
@@ -70,35 +49,23 @@ import type {
   GitRemoteSyncResult,
   GitStatusSnapshot,
   HistoryPageDirection,
-  HostInfo,
-  ImportNativeMcpServerRequest,
-  ImportNativeMcpServerResult,
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
-  LocalStorageInfo,
   ManagedWorktreeListResult,
-  ManagedWorktreeRootsInfo,
-  MarketplaceAgentEntry,
-  MarketplaceCatalogSnapshot,
   McpProbeResult,
-  MenuAction,
   MergeBackManagedWorktreeRequest,
   MergeBackManagedWorktreeResult,
-  NotificationClickedEvent,
   PermissionMode,
   PreparePullRequestRequest,
   PreparePullRequestResult,
   PreviewCheckpointRestoreRequest,
   PricingSyncStatus,
   ProbeExternalMcpRequest,
-  ProviderAuthChangedEvent,
-  ProviderAuthStatus,
   ProviderCatalogSnapshot,
   ProviderDescription,
-  ProviderInstanceConfig,
   ProviderStatus,
   ProviderSwitchPreview,
   ProviderSwitchPreviewRequest,
@@ -116,7 +83,6 @@ import type {
   RestoreCheckpointResult,
   RewindThreadRequest,
   RewindThreadResult,
-  RuntimeExitSummary,
   RuntimeQuotaUpdatedEvent,
   RuntimeStatusSnapshot,
   ScheduledTask,
@@ -125,15 +91,12 @@ import type {
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
-  StartupRecoveryState,
   StartWorktreeSetupRequest,
   StreamMessage,
   TerminalSessionInfo,
-  TerminalShellInfo,
   TerminalSnapshot,
   TerminalStreamEvent,
   Thread,
-  ThreadActivityEvent,
   ThreadContextHandoffRecord,
   ThreadDeletePreview,
   ThreadDraftRecord,
@@ -146,14 +109,10 @@ import type {
   ThreadSearchQuery,
   ThreadSearchResponse,
   ThreadSnapshot,
-  ThreadsAutoArchivedEvent,
   ThreadTraceSnapshot,
   ThreadUsageSummary,
   TurnInput,
   TurnItemDetail,
-  UiFailure,
-  UpdateExternalMcpServerInput,
-  UpdateProviderInstanceInput,
   UpdateScheduledTaskInput,
   UpdateThreadFollowupInput,
   UpsertThreadDraftInput,
@@ -163,6 +122,7 @@ import type {
   Workspace,
   WorkspaceDirectoriesChangedEvent,
   WorkspaceDirectoryListing,
+  WorkspaceEntryMutationResult,
   WorkspaceExtensionOverride,
   WorkspaceExtensionsSnapshot,
   WorkspaceFilePreview,
@@ -180,20 +140,19 @@ import type {
   WorktreeSetupWaitResult,
   WorktreeStartRefsResult,
 } from "@pamu/contracts";
+import type {
+  ShellTransport,
+  UnfocusedAttentionNotification,
+  UnlistenFn,
+  WindowDragDropEvent,
+} from "./shellTransport";
 
-export type UnlistenFn = () => void;
-
-/**
- * UI-facing drag-and-drop contract normalized by the Tauri adapter's `subscribeDragDrop` from the
- * upstream `DragDropEvent` payload: every non-`leave` variant carries `paths` (`over` carries `[]`).
- */
-export type WindowDragDropEvent =
-  | {
-      type: "enter" | "over" | "drop";
-      paths: string[];
-      position: { x: number; y: number };
-    }
-  | { type: "leave" };
+export type {
+  ShellTransport,
+  UnfocusedAttentionNotification,
+  UnlistenFn,
+  WindowDragDropEvent,
+};
 
 export interface ThreadSubscriptionHandle {
   subscriptionId: string;
@@ -263,6 +222,27 @@ export interface AgentTransport {
     request: WorkspaceFileWriteRequest;
     worktreePath?: string | null;
   }): Promise<WorkspaceFilePreview>;
+  createWorkspaceFile(params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceEntryMutationResult>;
+  createWorkspaceDirectory(params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceEntryMutationResult>;
+  renameWorkspaceEntry(params: {
+    workspaceId: string;
+    fromRelativePath: string;
+    toRelativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceEntryMutationResult>;
+  trashWorkspaceEntry(params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceEntryMutationResult>;
   watchWorkspaceDirectories(params: {
     workspaceId: string | null;
     relativeDirs: string[];
@@ -568,196 +548,6 @@ export interface AgentTransport {
   ): Promise<UnlistenFn>;
   resetUsageStats(): Promise<UsageResetResult>;
   syncModelPricing(): Promise<PricingSyncStatus>;
-}
-
-/** Host-shell transport seam satisfied by the Tauri desktop adapter and scoped per-test transport stubs. */
-export interface UnfocusedAttentionNotification {
-  title: string;
-  body?: string;
-  threadId?: string;
-  workspaceId?: string;
-}
-
-export interface ShellTransport {
-  getDesktopSettings(): Promise<DesktopSettings>;
-  updateDesktopSettings(patch: DesktopSettingsPatch): Promise<DesktopSettings>;
-  getTerminalShellInfo(): Promise<TerminalShellInfo>;
-  pickTerminalShell(): Promise<string | null>;
-  getWorktreesDirectoryInfo(): Promise<ManagedWorktreeRootsInfo>;
-  createProviderInstance(
-    input: CreateProviderInstanceInput,
-  ): Promise<ProviderInstanceConfig>;
-  updateProviderInstance(
-    input: UpdateProviderInstanceInput,
-  ): Promise<ProviderInstanceConfig>;
-  deleteProviderInstance(instanceId: string): Promise<void>;
-  setDefaultProviderInstance(
-    instanceId: string | null,
-  ): Promise<DesktopSettings>;
-  listExternalMcpServers(): Promise<ExternalMcpServerConfig[]>;
-  createExternalMcpServer(
-    input: CreateExternalMcpServerInput,
-  ): Promise<ExternalMcpServerConfig>;
-  updateExternalMcpServer(
-    input: UpdateExternalMcpServerInput,
-  ): Promise<ExternalMcpServerConfig>;
-  cloneExternalMcpServer(params: {
-    serverId: string;
-    newName?: string | null;
-  }): Promise<ExternalMcpServerConfig>;
-  deleteExternalMcpServer(serverId: string): Promise<void>;
-  importNativeMcpServer(
-    request: ImportNativeMcpServerRequest,
-  ): Promise<ImportNativeMcpServerResult>;
-  startAntigravityLogin(
-    instanceId: string,
-  ): Promise<AntigravityLoginStartResult>;
-  cancelAntigravityLogin(instanceId: string): Promise<boolean>;
-  logoutAntigravity(instanceId: string): Promise<ProviderAuthStatus>;
-  refreshAntigravityModels(params: {
-    instanceId: string;
-    workspacePath: string;
-  }): Promise<ProviderCatalogSnapshot>;
-  subscribeAntigravityAuthEvents(
-    onEvent: (event: AntigravityAuthEvent) => void,
-  ): Promise<UnlistenFn>;
-  subscribeProviderAuthChanged(
-    onEvent: (event: ProviderAuthChangedEvent) => void,
-  ): Promise<UnlistenFn>;
-  listMarketplaceCatalog(options?: {
-    forceRefresh?: boolean;
-  }): Promise<MarketplaceCatalogSnapshot>;
-  refreshMarketplaceAgent(agentId: string): Promise<MarketplaceAgentEntry>;
-  getMarketplaceCommandGuidance(params: {
-    agentId: string;
-    action: CliGuidanceAction;
-  }): Promise<CliCommandGuidance>;
-  authenticateAcpInstance(params: {
-    instanceId: string;
-    methodId: string;
-  }): Promise<AcpAuthenticateResult>;
-  prepareAcpTerminalAuth(params: {
-    instanceId: string;
-    methodId: string;
-  }): Promise<AcpTerminalAuthCommand>;
-  pickProviderExecutable(): Promise<string | null>;
-  pickWorkspaceDirectory(): Promise<string | null>;
-  pickAttachments(): Promise<string[]>;
-  subscribeDragDrop(
-    onEvent: (event: WindowDragDropEvent) => void,
-  ): Promise<UnlistenFn>;
-  openProviderDocs(providerId: string): Promise<void>;
-  openExternalUrl(validatedUrl: string): Promise<void>;
-  revealWorkspacePath(params: {
-    workspaceId: string;
-    relativePath: string;
-    worktreePath?: string | null;
-  }): Promise<void>;
-  openInExternalEditor(
-    params:
-      | {
-          workspaceId: string;
-          relativePath?: string | null;
-          line?: number | null;
-          column?: number | null;
-          worktreePath?: string | null;
-        }
-      | {
-          userExtensionPath: string;
-          line?: number | null;
-          column?: number | null;
-        },
-  ): Promise<void>;
-  getHostInfo(): Promise<HostInfo>;
-  openLocalLogDir(): Promise<void>;
-  exportDiagnosticBundle(): Promise<DiagnosticBundleExportResult>;
-  getUpdateState(): Promise<DesktopUpdateState>;
-  checkForUpdates(): Promise<DesktopUpdateState>;
-  downloadUpdate(): Promise<DesktopUpdateState>;
-  installUpdateAndRestart(options?: {
-    confirmed?: boolean;
-  }): Promise<DesktopUpdateInstallOutcome>;
-  subscribeUpdateState(
-    onState: (state: DesktopUpdateState) => void,
-  ): Promise<UnlistenFn>;
-  minimizeWindow(): Promise<void>;
-  isWindowMinimized(): Promise<boolean>;
-  toggleMaximizeWindow(): Promise<boolean>;
-  closeWindow(): Promise<void>;
-  requestUnfocusedAttention(
-    critical?: boolean,
-    notification?: UnfocusedAttentionNotification,
-  ): Promise<boolean>;
-  subscribeThreadActivity(
-    onEvent: (event: ThreadActivityEvent) => void,
-  ): Promise<UnlistenFn>;
-  subscribeThreadsAutoArchived(
-    onEvent: (event: ThreadsAutoArchivedEvent) => void,
-  ): Promise<UnlistenFn>;
-  subscribeNotificationClicked(
-    onClick: (event: NotificationClickedEvent) => void,
-  ): Promise<UnlistenFn>;
-  subscribeWindowMaximized(
-    onChange: (maximized: boolean) => void,
-  ): Promise<UnlistenFn>;
-  subscribeMenuActions(
-    onAction: (action: MenuAction) => void,
-  ): Promise<UnlistenFn>;
-  getStartupRecovery(): Promise<StartupRecoveryState>;
-  dismissUncleanExit(): Promise<void>;
-  requestAppExit(): Promise<void>;
-  cancelAppExit(): Promise<void>;
-  confirmAppExit(): Promise<void>;
-  ackExitPrompt(): Promise<void>;
-  ackDraftsFlushed(): Promise<void>;
-  subscribeExitPrompt(
-    onPrompt: (summary: RuntimeExitSummary) => void,
-  ): Promise<UnlistenFn>;
-  subscribeExitSettling(onSettling: () => void): Promise<UnlistenFn>;
-  reportUiFailure(kind: UiFailure): Promise<string>;
-  notifyMainWindowReady(): Promise<void>;
-
-  getPendingExitSummary(): Promise<RuntimeExitSummary>;
-  getLocalStorageInfo(): Promise<LocalStorageInfo>;
-  openLocalDataDir(): Promise<void>;
-  exportDatabaseSnapshot(): Promise<DataExportResult>;
-  resetLocalData(): Promise<void>;
-  resetCredentialsVault(): Promise<CredentialsVaultResetResult>;
-  pickDatabaseSnapshot(): Promise<string | null>;
-
-  restoreDatabaseSnapshot(
-    request: DatabaseRestoreRequest,
-  ): Promise<DatabaseRestoreResult>;
-
-  navigateBrowserPreview(params: {
-    tabId: string;
-    url: string;
-    bounds: BrowserViewportBounds;
-  }): Promise<string>;
-  syncBrowserPreviewBounds(params: {
-    tabId: string;
-    bounds: BrowserViewportBounds;
-  }): Promise<void>;
-  reloadBrowserPreview(tabId: string): Promise<void>;
-  browserPreviewGoBack(tabId: string): Promise<void>;
-  browserPreviewGoForward(tabId: string): Promise<void>;
-  startBrowserElementPicker(tabId: string): Promise<void>;
-  cancelBrowserElementPicker(tabId: string): Promise<void>;
-  closeBrowserPreview(tabId: string): Promise<void>;
-  popupBrowserMoreMenu(params: {
-    tabId: string;
-    x: number;
-    y: number;
-    items: BrowserMoreMenuItem[];
-  }): Promise<void>;
-  prepareBrowserWorkspaceFile(params: {
-    workspaceId: string;
-    relativePath: string;
-    worktreePath?: string | null;
-  }): Promise<string>;
-  subscribeBrowserPreviewEvents(
-    onEvent: (event: BrowserPreviewEventPayload) => void,
-  ): Promise<UnlistenFn>;
 }
 
 /** Full desktop transport contract satisfied by the single production Tauri adapter. */
