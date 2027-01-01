@@ -96,7 +96,8 @@ pub async fn agent_cancel_subagent(
         .map_err(HostCommandError::from)
 }
 
-/// Delivers a user reply to a pending blocking interaction request on `thread_id`.
+/// Delivers a user reply to a pending blocking interaction request on `thread_id`, verifying
+/// optional `generation_id` and `action_id` guards to safely ignore stale replies.
 #[tauri::command]
 pub async fn agent_respond(
     _main: MainWindow,
@@ -104,10 +105,12 @@ pub async fn agent_respond(
     thread_id: Uuid,
     request_id: Uuid,
     reply: InteractionReply,
+    generation_id: Option<Uuid>,
+    action_id: Option<Uuid>,
 ) -> HostResult<()> {
     host.require_services()?
         .runtime
-        .respond(thread_id, request_id, reply)
+        .respond_guarded(thread_id, request_id, reply, generation_id, action_id)
         .await
         .map_err(HostCommandError::from)
 }

@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 211 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 221 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 211 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 221 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -91,9 +91,20 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::extensions::shell_clone_external_mcp_server,
             commands::extensions::shell_delete_external_mcp_server,
             commands::extensions::shell_import_native_mcp_server,
+            commands::extensions::shell_start_external_mcp_oauth_login,
+            commands::extensions::shell_cancel_external_mcp_oauth_login,
+            commands::extensions::shell_sign_out_external_mcp_oauth,
             commands::extensions::agent_get_workspace_extensions,
             commands::extensions::agent_set_workspace_extension_override,
             commands::extensions::agent_probe_external_mcp,
+            // Local MCP Service
+            commands::local_mcp::shell_get_local_mcp_state,
+            commands::local_mcp::shell_update_local_mcp_settings,
+            commands::local_mcp::shell_rebind_local_mcp_http_port,
+            commands::local_mcp::shell_read_local_mcp_http_token,
+            commands::local_mcp::shell_regenerate_local_mcp_http_token,
+            commands::local_mcp::shell_preview_local_mcp_client_config,
+            commands::local_mcp::shell_write_local_mcp_client_config,
             // Updater
             commands::updater::shell_get_update_state,
             commands::updater::shell_check_for_updates,

@@ -536,3 +536,80 @@ fn round8_plan_effective_bounds_ops_hides_visible_webview_when_force_reapply_and
     let hide_after_failed_show = plan_effective_bounds_ops(&bounds, 1.0, true, applied, false);
     assert!(hide_after_failed_show.hide);
 }
+
+#[test]
+fn perception_parsers_bound_dom_summary_and_console_errors() {
+    use super::perception::{parse_console_errors_output, parse_dom_summary_output};
+
+    let raw_dom = serde_json::to_string(
+        &serde_json::json!({
+            "url": "http://127.0.0.1:4173/demo",
+            "title": "Demo App",
+            "ready_state": "complete",
+            "text_summary": "a".repeat(250),
+            "truncated": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let dom = parse_dom_summary_output(
+        &raw_dom,
+        "browser:tab-1".to_string(),
+        "http://127.0.0.1:4173/fallback".to_string(),
+        None,
+        120,
+    );
+    assert_eq!(dom.url, "http://127.0.0.1:4173/demo");
+    assert_eq!(dom.title, "Demo App");
+    assert_eq!(dom.ready_state, "complete");
+    assert_eq!(dom.text_summary.len(), 120);
+    assert!(dom.truncated);
+
+    let raw_errors = serde_json::to_string(
+        &serde_json::json!({
+            "url": "http://127.0.0.1:4173/demo",
+            "errors": [
+                { "level": "error", "message": "boom 1", "source": "app.js:1", "timestamp_ms": 10 },
+                { "level": "uncaught_error", "message": "boom 2", "source": null, "timestamp_ms": 20 },
+                { "level": "error", "message": "", "source": null, "timestamp_ms": 30 }
+            ],
+            "truncated": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let errors = parse_console_errors_output(
+        &raw_errors,
+        "browser:tab-1".to_string(),
+        "http://127.0.0.1:4173/fallback".to_string(),
+        1,
+    );
+    assert_eq!(errors.errors.len(), 1);
+    assert_eq!(errors.errors[0].message, "boom 1");
+    assert!(errors.truncated);
+}
+
+#[tokio::test]
+async fn desktop_host_toolkit_provider_works_without_viewport_bounds_when_no_tabs_open() {
+    use super::{BrowserPreviewManager, DesktopHostToolkitProvider};
+    use pamu_agent_runtime::mcp::HostToolkitProvider;
+
+    let toolkit = DesktopHostToolkitProvider::new(BrowserPreviewManager::default());
+    let tabs = toolkit
+        .browser_preview_status(None)
+        .await
+        .expect("empty status succeeds without viewport bounds");
+    assert!(tabs.is_empty());
+    assert!(
+        toolkit
+            .browser_preview_dom_summary(None, 500)
+            .await
+            .is_err()
+    );
+    assert!(
+        toolkit
+            .browser_preview_console_errors(None, 10)
+            .await
+            .is_err()
+    );
+}

@@ -24,6 +24,10 @@ export const MAX_COMMAND_RULES_PER_WORKSPACE = 128;
 export const MAX_COMMAND_RULE_PATTERN_CHARS = 512;
 export const MAX_WORKSPACE_RULE_KEY_CHARS = 1024;
 export const MAX_EXTERNAL_EDITOR_CHARS = 512;
+export const LOCAL_MCP_MIN_HTTP_PORT = 1024;
+export const LOCAL_MCP_MAX_HTTP_PORT = 65535;
+export const MAX_LOCAL_MCP_HTTP_SESSIONS = 64;
+export const MAX_MCP_CALLER_LABEL_CHARS = 128;
 export const MAX_PROVIDER_INSTANCES = 64;
 export const MAX_CUSTOM_MODELS_PER_INSTANCE = 64;
 export const MAX_CUSTOM_MODEL_EFFORT_LEVELS = 8;
@@ -162,7 +166,7 @@ export const MAX_WORKSPACE_SKILLS = 128;
 export const MAX_TURN_SKILLS = 16;
 export const MAX_SKILL_DESCRIPTION_CHARS = 250;
 export const EXTERNAL_MCP_STDERR_MAX_BYTES = 4096;
-export const EXTERNAL_MCP_PROBE_TIMEOUT_MS = 30000;
+export const EXTERNAL_MCP_PROBE_TIMEOUT_MS = 20000;
 export const EXTERNAL_MCP_PING_TIMEOUT_MS = 5000;
 export const EXTERNAL_MCP_PROBE_MAX_CONCURRENCY = 4;
 export const USAGE_RAW_RETENTION_DAYS = 90;
@@ -222,6 +226,7 @@ export const DESKTOP_SETTINGS_KEYS = [
   "disabledUserSkills",
   "externalMcpServers",
   "language",
+  "localMcp",
   "onboardingDismissed",
   "outboundProxy",
   "preferredExternalEditor",
@@ -401,6 +406,7 @@ export const COMMAND_FAILURE_CODES = [
   "external_mcp_disabled",
   "external_mcp_probe_failed",
   "external_mcp_probe_timeout",
+  "local_mcp_config_write_failed",
   "workspace_extension_not_ready",
   "scheduled_task_not_found",
   "scheduled_task_limit_reached",
@@ -570,7 +576,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: true,
     subagentCancel: false,
     contextUsage: true,
-    externalMcp: false,
+    externalMcp: true,
     dynamicCapabilities: false,
   },
   acp: {

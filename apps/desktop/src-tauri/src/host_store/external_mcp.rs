@@ -5,7 +5,7 @@
 //! minted `sec_*` entries, strict 1:1 `sec_*` ownership across create/update/clone/delete, and zero
 //! plaintext exposure.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pamu_agent_runtime::{
     CommandFailureCode, MAX_USER_EXTERNAL_MCP_SERVERS, extensions::NativeMcpImportConflictStrategy,
@@ -14,7 +14,8 @@ use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpHeaderEntry,
     ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
     ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
-    ResolvedExternalMcpServer, UpdateExternalMcpServerInput, validate_external_mcp_config,
+    McpOAuthStatus, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
+    validate_external_mcp_config,
 };
 use zeroize::Zeroizing;
 
@@ -82,18 +83,31 @@ impl From<SecretPatchError> for ExternalMcpStoreError {
     }
 }
 
+/// Passive OAuth 2.1 status callback registered once `LocalMcpHost` initializes.
+pub type OAuthStatusHook = Arc<dyn Fn(&str) -> Option<McpOAuthStatus> + Send + Sync>;
+
 /// Host implementation of `ExternalMcpResolver` backed by `SettingsStore` and `InstanceSecretStore`.
 /// Hydrates plaintext secrets strictly in memory inside `resolve_for_connection` and feeds active
 /// secret values into global redaction via `collect_active_secret_values`.
 pub struct DesktopExternalMcpResolver {
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
+    oauth_status_hook: OnceLock<OAuthStatusHook>,
 }
 
 impl DesktopExternalMcpResolver {
     /// Creates an external MCP resolver bound directly to `settings` and `secrets`.
     pub fn new(settings: Arc<SettingsStore>, secrets: Arc<InstanceSecretStore>) -> Self {
-        Self { settings, secrets }
+        Self {
+            settings,
+            secrets,
+            oauth_status_hook: OnceLock::new(),
+        }
+    }
+
+    /// Attaches a passive OAuth status lookup hook once `LocalMcpHost` is initialized.
+    pub fn attach_oauth_status_hook(&self, hook: OAuthStatusHook) {
+        let _ = self.oauth_status_hook.set(hook);
     }
 }
 
@@ -115,9 +129,22 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
         hydrate_server_config(config, &self.secrets)
     }
 
-    /// Collects all non-empty secret values owned by persisted user external MCP configs for scrubbing.
+    /// Collects all non-empty secret values owned by persisted user external MCP configs for scrubbing,
+    /// extracting individual `access_token` / `refresh_token` / `client_secret` tokens from OAuth blobs.
     fn collect_active_secret_values(&self) -> Vec<String> {
         let current = self.settings.current();
+        let mut oauth_cred_refs = std::collections::HashSet::new();
+        for server in current.external_mcp_servers.values() {
+            if let ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote) = &server.transport
+                && let ExternalMcpAuthConfig::OAuth {
+                    credentials_secret_ref: Some(cred_ref),
+                    ..
+                } = &remote.auth
+            {
+                oauth_cred_refs.insert(cred_ref.clone());
+            }
+        }
         let all_refs: Vec<String> = current
             .external_mcp_servers
             .values()
@@ -128,10 +155,43 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
         };
         let mut values = Vec::new();
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
-        for value in secret_map.into_values() {
-            push_unique_secret(&mut seen, &mut values, value);
+        for (secret_ref, value) in secret_map {
+            if oauth_cred_refs.contains(&secret_ref) {
+                extract_oauth_blob_secret_tokens(&value, &mut seen, &mut values);
+            } else {
+                push_unique_secret(&mut seen, &mut values, value);
+            }
         }
         values
+    }
+
+    /// Returns passive OAuth 2.1 sign-in status for user-managed OAuth external MCP servers.
+    fn oauth_status(&self, server_id: &str) -> Option<McpOAuthStatus> {
+        if let Some(hook) = self.oauth_status_hook.get() {
+            return hook(server_id);
+        }
+        self.settings.with_current(|cfg| {
+            let server = cfg.external_mcp_servers.get(server_id)?;
+            if !server.uses_oauth() {
+                return None;
+            }
+            let has_creds = match &server.transport {
+                ExternalMcpTransportConfig::StreamableHttp(remote)
+                | ExternalMcpTransportConfig::Sse(remote) => matches!(
+                    remote.auth,
+                    ExternalMcpAuthConfig::OAuth {
+                        credentials_secret_ref: Some(_),
+                        ..
+                    }
+                ),
+                ExternalMcpTransportConfig::Stdio { .. } => false,
+            };
+            Some(if has_creds {
+                McpOAuthStatus::SignedIn
+            } else {
+                McpOAuthStatus::SignedOut
+            })
+        })
     }
 }
 
@@ -528,6 +588,7 @@ fn hydrate_remote_fields(
         } => hydrator.lookup(Some(secret_ref.as_str()), "Bearer Token"),
         ExternalMcpAuthConfig::None
         | ExternalMcpAuthConfig::CustomHeaders
+        | ExternalMcpAuthConfig::OAuth { .. }
         | ExternalMcpAuthConfig::Bearer {
             token_secret_ref: None,
         } => None,
@@ -536,4 +597,42 @@ fn hydrate_remote_fields(
         headers: resolved_headers,
         bearer_token,
     })
+}
+
+/// Extracts individual secret tokens (`access_token`, `refresh_token`, `client_secret`) from a
+/// JSON-serialized `StoredCredentials` OAuth vault entry so exact-value redaction catches live tokens.
+fn extract_oauth_blob_secret_tokens(
+    blob: &Zeroizing<String>,
+    seen: &mut Vec<Zeroizing<String>>,
+    values: &mut Vec<String>,
+) {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(blob.as_str()) else {
+        push_unique_secret(seen, values, blob.clone());
+        return;
+    };
+    let mut extracted = false;
+    if let Some(obj) = parsed.as_object() {
+        if let Some(secret) = obj.get("client_secret").and_then(serde_json::Value::as_str)
+            && !secret.is_empty()
+        {
+            push_unique_secret(seen, values, Zeroizing::new(secret.to_string()));
+            extracted = true;
+        }
+        if let Some(token_resp) = obj
+            .get("token_response")
+            .and_then(serde_json::Value::as_object)
+        {
+            for key in ["access_token", "refresh_token", "id_token"] {
+                if let Some(tok) = token_resp.get(key).and_then(serde_json::Value::as_str)
+                    && !tok.is_empty()
+                {
+                    push_unique_secret(seen, values, Zeroizing::new(tok.to_string()));
+                    extracted = true;
+                }
+            }
+        }
+    }
+    if !extracted {
+        push_unique_secret(seen, values, blob.clone());
+    }
 }

@@ -7,7 +7,7 @@ use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
     ExternalMcpAuthConfig, ExternalMcpAuthPatch, ExternalMcpHeaderEntry,
     ExternalMcpRemoteTransportConfig, ExternalMcpServerConfig, ExternalMcpTransportConfig,
-    ExternalMcpTransportInput, ProviderEnvVarEntry, is_valid_external_mcp_id,
+    ExternalMcpTransportInput, ProviderEnvVarEntry, SecretFieldPatch, is_valid_external_mcp_id,
 };
 use uuid::Uuid;
 
@@ -36,14 +36,18 @@ pub(super) fn stage_transport_patch(
         ) => remote.headers.as_slice(),
         _ => &[],
     };
-    let prev_bearer_ref = match existing {
+    let prev_remote_url = match existing {
         Some(
             ExternalMcpTransportConfig::StreamableHttp(remote)
             | ExternalMcpTransportConfig::Sse(remote),
-        ) => match &remote.auth {
-            ExternalMcpAuthConfig::Bearer { token_secret_ref } => token_secret_ref.clone(),
-            _ => None,
-        },
+        ) => Some(remote.url.as_str()),
+        _ => None,
+    };
+    let prev_auth = match existing {
+        Some(
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote),
+        ) => Some(&remote.auth),
         _ => None,
     };
 
@@ -54,9 +58,7 @@ pub(super) fn stage_transport_patch(
                     obsolete.push(secret_ref.clone());
                 }
             }
-            if let Some(secret_ref) = prev_bearer_ref {
-                obsolete.push(secret_ref);
-            }
+            retire_auth_refs(prev_auth, obsolete);
             let next_env = stage_env_patches(prev_env, env, batch, obsolete)?;
             Ok(ExternalMcpTransportConfig::Stdio {
                 command: command.trim().to_string(),
@@ -66,11 +68,13 @@ pub(super) fn stage_transport_patch(
         }
         ExternalMcpTransportInput::StreamableHttp(remote) => {
             retire_env_refs(prev_env, obsolete);
+            let next_url = remote.url.trim().to_string();
+            let url_changed = prev_remote_url.is_some_and(|prev| prev != next_url);
             let next_headers = stage_header_patches(prev_headers, remote.headers, batch, obsolete)?;
-            let next_auth = stage_auth_patch(prev_bearer_ref, remote.auth, batch, obsolete)?;
+            let next_auth = stage_auth_patch(prev_auth, url_changed, remote.auth, batch, obsolete)?;
             Ok(ExternalMcpTransportConfig::StreamableHttp(
                 ExternalMcpRemoteTransportConfig {
-                    url: remote.url.trim().to_string(),
+                    url: next_url,
                     headers: next_headers,
                     auth: next_auth,
                 },
@@ -78,11 +82,19 @@ pub(super) fn stage_transport_patch(
         }
         ExternalMcpTransportInput::Sse(remote) => {
             retire_env_refs(prev_env, obsolete);
+            if matches!(remote.auth, ExternalMcpAuthPatch::OAuth { .. }) {
+                return Err(ExternalMcpStoreError::new(
+                    CommandFailureCode::ExternalMcpInvalidConfig,
+                    "OAuth 2.1 认证仅支持 Streamable HTTP 远程 MCP 服务",
+                ));
+            }
+            let next_url = remote.url.trim().to_string();
+            let url_changed = prev_remote_url.is_some_and(|prev| prev != next_url);
             let next_headers = stage_header_patches(prev_headers, remote.headers, batch, obsolete)?;
-            let next_auth = stage_auth_patch(prev_bearer_ref, remote.auth, batch, obsolete)?;
+            let next_auth = stage_auth_patch(prev_auth, url_changed, remote.auth, batch, obsolete)?;
             Ok(ExternalMcpTransportConfig::Sse(
                 ExternalMcpRemoteTransportConfig {
-                    url: remote.url.trim().to_string(),
+                    url: next_url,
                     headers: next_headers,
                     auth: next_auth,
                 },
@@ -170,12 +182,33 @@ pub(super) fn prune_missing_cloned_refs(
                     entry.secret_ref = None;
                 }
             }
-            if let ExternalMcpAuthConfig::Bearer { token_secret_ref } = &mut remote.auth
-                && token_secret_ref
-                    .as_deref()
-                    .is_some_and(|r| missing_dests.contains(r))
-            {
-                *token_secret_ref = None;
+            match &mut remote.auth {
+                ExternalMcpAuthConfig::Bearer { token_secret_ref }
+                    if token_secret_ref
+                        .as_deref()
+                        .is_some_and(|r| missing_dests.contains(r)) =>
+                {
+                    *token_secret_ref = None;
+                }
+                ExternalMcpAuthConfig::OAuth {
+                    client_secret_ref,
+                    credentials_secret_ref,
+                    ..
+                } => {
+                    if client_secret_ref
+                        .as_deref()
+                        .is_some_and(|r| missing_dests.contains(r))
+                    {
+                        *client_secret_ref = None;
+                    }
+                    if credentials_secret_ref
+                        .as_deref()
+                        .is_some_and(|r| missing_dests.contains(r))
+                    {
+                        *credentials_secret_ref = None;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -248,31 +281,110 @@ fn retire_env_refs(prev_env: &[ProviderEnvVarEntry], obsolete: &mut Vec<String>)
     }
 }
 
-/// Stages remote auth config patches into `batch` while maintaining 1:1 Bearer token ownership.
+/// Marks every secret reference owned by `prev_auth` as obsolete for post-commit deletion.
+fn retire_auth_refs(prev_auth: Option<&ExternalMcpAuthConfig>, obsolete: &mut Vec<String>) {
+    match prev_auth {
+        Some(ExternalMcpAuthConfig::Bearer {
+            token_secret_ref: Some(old_ref),
+        }) => obsolete.push(old_ref.clone()),
+        Some(ExternalMcpAuthConfig::OAuth {
+            client_secret_ref,
+            credentials_secret_ref,
+            ..
+        }) => {
+            if let Some(old_ref) = client_secret_ref {
+                obsolete.push(old_ref.clone());
+            }
+            if let Some(old_ref) = credentials_secret_ref {
+                obsolete.push(old_ref.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Stages remote auth config patches into `batch` while maintaining strict 1:1 secret ownership
+/// and clearing persisted OAuth tokens whenever the endpoint URL or auth mode changes.
 fn stage_auth_patch(
-    prev_bearer_ref: Option<String>,
+    prev_auth: Option<&ExternalMcpAuthConfig>,
+    url_changed: bool,
     patch: ExternalMcpAuthPatch,
     batch: &mut SecretBatchPatch,
     obsolete: &mut Vec<String>,
 ) -> Result<ExternalMcpAuthConfig, ExternalMcpStoreError> {
     match patch {
         ExternalMcpAuthPatch::Bearer { token } => {
-            let mut slot = prev_bearer_ref;
+            let mut slot = match prev_auth {
+                Some(ExternalMcpAuthConfig::Bearer { token_secret_ref }) => {
+                    token_secret_ref.clone()
+                }
+                other => {
+                    retire_auth_refs(other, obsolete);
+                    None
+                }
+            };
             stage_secret_slot(&mut slot, token, batch, obsolete)?;
             Ok(ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: slot,
             })
         }
+        ExternalMcpAuthPatch::OAuth {
+            client_id,
+            client_secret,
+            scopes,
+        } => {
+            let (mut secret_slot, prev_creds_ref, prev_client_id, prev_scopes) = match prev_auth {
+                Some(ExternalMcpAuthConfig::OAuth {
+                    client_id,
+                    client_secret_ref,
+                    scopes,
+                    credentials_secret_ref,
+                }) => (
+                    client_secret_ref.clone(),
+                    credentials_secret_ref.clone(),
+                    client_id.clone(),
+                    scopes.clone(),
+                ),
+                other => {
+                    retire_auth_refs(other, obsolete);
+                    (None, None, None, Vec::new())
+                }
+            };
+            let client_secret_changed = !matches!(client_secret, SecretFieldPatch::Keep);
+            stage_secret_slot(&mut secret_slot, client_secret, batch, obsolete)?;
+            let normalized_client_id = client_id
+                .map(|raw| raw.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let normalized_scopes: Vec<String> = scopes
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let grant_invalidated = url_changed
+                || client_secret_changed
+                || normalized_client_id != prev_client_id
+                || normalized_scopes != prev_scopes;
+            let credentials_secret_ref = if grant_invalidated {
+                if let Some(old_creds) = prev_creds_ref {
+                    obsolete.push(old_creds);
+                }
+                None
+            } else {
+                prev_creds_ref
+            };
+            Ok(ExternalMcpAuthConfig::OAuth {
+                client_id: normalized_client_id,
+                client_secret_ref: secret_slot,
+                scopes: normalized_scopes,
+                credentials_secret_ref,
+            })
+        }
         ExternalMcpAuthPatch::None => {
-            if let Some(old_ref) = prev_bearer_ref {
-                obsolete.push(old_ref);
-            }
+            retire_auth_refs(prev_auth, obsolete);
             Ok(ExternalMcpAuthConfig::None)
         }
         ExternalMcpAuthPatch::CustomHeaders => {
-            if let Some(old_ref) = prev_bearer_ref {
-                obsolete.push(old_ref);
-            }
+            retire_auth_refs(prev_auth, obsolete);
             Ok(ExternalMcpAuthConfig::CustomHeaders)
         }
     }
@@ -307,7 +419,8 @@ fn stage_clone_headers(
     Ok(out)
 }
 
-/// Stages an in-vault copy for a remote Bearer token `sec_*` reference inside `batch`.
+/// Stages an in-vault copy for Bearer or OAuth client secrets inside `batch`.
+/// Cloned OAuth servers start signed out (`credentials_secret_ref: None`) so grants are not duplicated.
 fn stage_clone_auth(
     auth: &ExternalMcpAuthConfig,
     batch: &mut SecretBatchPatch,
@@ -319,6 +432,20 @@ fn stage_clone_auth(
             let fresh_ref = stage_clone_ref(Some(ref_id.as_str()), batch)?;
             Ok(ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: fresh_ref,
+            })
+        }
+        ExternalMcpAuthConfig::OAuth {
+            client_id,
+            client_secret_ref,
+            scopes,
+            ..
+        } => {
+            let fresh_client_secret = stage_clone_ref(client_secret_ref.as_deref(), batch)?;
+            Ok(ExternalMcpAuthConfig::OAuth {
+                client_id: client_id.clone(),
+                client_secret_ref: fresh_client_secret,
+                scopes: scopes.clone(),
+                credentials_secret_ref: None,
             })
         }
         other => Ok(other.clone()),

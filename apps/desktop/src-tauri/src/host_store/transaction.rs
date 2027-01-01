@@ -14,6 +14,7 @@ pub struct HostConfigEffects {
     pub refresh_codex_auth_watcher: bool,
     pub catalog_invalidations: Vec<Option<String>>,
     pub changed_external_mcp_ids: Vec<String>,
+    pub disconnect_local_mcp_and_oauth: bool,
 }
 
 impl HostConfigEffects {
@@ -51,6 +52,12 @@ impl HostConfigEffects {
         self
     }
 
+    /// Marks that live external local MCP listeners/sessions and outbound OAuth streams must disconnect.
+    pub fn disconnect_local_mcp_and_oauth(mut self) -> Self {
+        self.disconnect_local_mcp_and_oauth = true;
+        self
+    }
+
     /// Applies all queued watcher refreshes, catalog invalidations, and MCP notifications post-commit.
     pub async fn apply(self, services: &OpenedHostServices) {
         if self.refresh_codex_auth_watcher {
@@ -66,7 +73,15 @@ impl HostConfigEffects {
                     .await;
             }
         }
+        if self.disconnect_local_mcp_and_oauth {
+            services.mcp_host.oauth_manager().on_vault_reset();
+            services.mcp_host.stop_external_http().await;
+        }
         for server_id in self.changed_external_mcp_ids {
+            services
+                .mcp_host
+                .oauth_manager()
+                .notify_server_changed(&server_id);
             services
                 .runtime
                 .notify_user_external_mcp_changed(&server_id)

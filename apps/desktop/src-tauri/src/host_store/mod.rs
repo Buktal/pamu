@@ -5,6 +5,7 @@
 pub mod data_reset;
 pub mod external_mcp;
 mod external_mcp_patches;
+pub mod local_mcp;
 pub(crate) mod secret_patches;
 pub mod secrets;
 pub mod settings;

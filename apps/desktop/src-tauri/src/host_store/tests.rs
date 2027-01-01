@@ -1246,8 +1246,14 @@ mod secrets_tests {
             })
             .unwrap();
 
-        let outcome = crate::host_store::data_reset::reset_credentials_vault(&settings, &store)
-            .expect("vault reset should succeed even when master key is missing");
+        struct NoopHook;
+        impl crate::host_store::data_reset::VaultResetTeardownHook for NoopHook {
+            fn on_vault_reset(&self) {}
+        }
+        let outcome = crate::host_store::data_reset::reset_credentials_vault_with_hook(
+            &settings, &store, &NoopHook,
+        )
+        .expect("vault reset should succeed even when master key is missing");
         assert!(outcome.result.removed_vault_file);
         assert_eq!(outcome.result.cleared_secret_refs, 2);
         assert_eq!(
@@ -1255,6 +1261,7 @@ mod secrets_tests {
             crate::host_store::transaction::HostConfigEffects::default()
                 .with_codex_watcher()
                 .invalidate_all_catalogs()
+                .disconnect_local_mcp_and_oauth()
                 .notify_external_mcp("docs")
         );
         assert!(!vault_path.exists());
@@ -1272,8 +1279,10 @@ mod secrets_tests {
         );
 
         // Re-running reset when already clean is idempotent.
-        let second =
-            crate::host_store::data_reset::reset_credentials_vault(&settings, &store).unwrap();
+        let second = crate::host_store::data_reset::reset_credentials_vault_with_hook(
+            &settings, &store, &NoopHook,
+        )
+        .unwrap();
         assert!(!second.result.removed_vault_file);
         assert_eq!(second.result.cleared_secret_refs, 0);
         assert_eq!(
@@ -1281,6 +1290,7 @@ mod secrets_tests {
             crate::host_store::transaction::HostConfigEffects::default()
                 .with_codex_watcher()
                 .invalidate_all_catalogs()
+                .disconnect_local_mcp_and_oauth()
         );
 
         // Writing a new secret after reset generates a fresh master key and round-trips cleanly.
@@ -2093,12 +2103,16 @@ mod external_mcp_store_tests {
     #[test]
     fn two_store_transaction_rollback_and_effects_subsumption() {
         use super::super::{
-            data_reset::reset_credentials_vault,
+            data_reset::{VaultResetTeardownHook, reset_credentials_vault_with_hook},
             external_mcp::ExternalMcpStoreError,
             secrets::SecretBatchPatch,
             settings::SettingsError,
             transaction::{HostConfigEffects, execute_two_store_mutation},
         };
+        struct NoopHook;
+        impl VaultResetTeardownHook for NoopHook {
+            fn on_vault_reset(&self) {}
+        }
 
         let dir = tempfile::tempdir().unwrap();
         let settings = SettingsStore::load(dir.path()).unwrap();
@@ -2128,7 +2142,8 @@ mod external_mcp_store_tests {
             Some("existing-keep-value")
         );
 
-        let reset_outcome = reset_credentials_vault(&settings, &secrets).unwrap();
+        let reset_outcome =
+            reset_credentials_vault_with_hook(&settings, &secrets, &NoopHook).unwrap();
         assert!(reset_outcome.effects.refresh_codex_auth_watcher);
         assert_eq!(reset_outcome.effects.catalog_invalidations, vec![None]);
 
@@ -2209,7 +2224,11 @@ mod external_mcp_store_tests {
             DesktopSettingsPatch, OutboundProxyMode, OutboundProxySettingsPatch,
         };
 
-        use super::super::data_reset::reset_credentials_vault;
+        use super::super::data_reset::{VaultResetTeardownHook, reset_credentials_vault_with_hook};
+        struct NoopHook;
+        impl VaultResetTeardownHook for NoopHook {
+            fn on_vault_reset(&self) {}
+        }
         use super::super::settings::{SETTINGS_FILE_NAME, SettingsStore};
         use super::super::settings_patch::{
             commit_desktop_settings_patch_with_proxy, hydrate_outbound_proxy_credentials,
@@ -2217,11 +2236,11 @@ mod external_mcp_store_tests {
         use super::secrets_tests::InMemoryMasterKeyProvider;
 
         let dir = tempfile::tempdir().unwrap();
-        let settings = SettingsStore::load(dir.path()).unwrap();
-        let secrets = InstanceSecretStore::with_key_provider(
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
             dir.path(),
             Arc::new(InMemoryMasterKeyProvider::default()),
-        );
+        ));
         let mut seen_creds = None;
         commit_desktop_settings_patch_with_proxy(
             &settings,
@@ -2260,7 +2279,7 @@ mod external_mcp_store_tests {
         assert_eq!(hydrated.password, "top-secret-pass");
         assert_eq!(seen_creds, Some(hydrated));
 
-        let reset = reset_credentials_vault(&settings, &secrets).unwrap();
+        let reset = reset_credentials_vault_with_hook(&settings, &secrets, &NoopHook).unwrap();
         assert_eq!(reset.result.cleared_secret_refs, 1);
         assert!(
             settings
@@ -2577,5 +2596,219 @@ mod external_mcp_store_tests {
                 "expected InvalidSettings for {id}, got {err:?}"
             );
         }
+    }
+
+    /// Verifies `validate_settings` and startup recovery enforce 1:1 `sec_*` ownership for
+    /// `localMcp.httpAuthTokenSecretRef` and reject unauthenticated LAN HTTP exposure.
+    #[test]
+    fn local_mcp_settings_enforce_unique_secret_ref_ownership_and_tolerant_recovery() {
+        use pamu_agent_runtime::host_contracts::{
+            LocalMcpHttpBindMode, LocalMcpSettings, OutboundProxyMode, OutboundProxySettings,
+        };
+
+        use super::super::settings::{
+            DesktopSettings, SETTINGS_FILE_NAME, SettingsError, SettingsStore, validate_settings,
+        };
+
+        let shared_ref = "sec_0123456789abcdef0123456789abcdef".to_string();
+        let duplicate = DesktopSettings {
+            outbound_proxy: OutboundProxySettings {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("http://127.0.0.1:7890".to_string()),
+                no_proxy: None,
+                username: Some("proxy-user".to_string()),
+                password_secret_ref: Some(shared_ref.clone()),
+            },
+            local_mcp: LocalMcpSettings {
+                enabled: true,
+                http_enabled: true,
+                http_bind_mode: LocalMcpHttpBindMode::Loopback,
+                http_port: Some(38421),
+                http_auth_token_secret_ref: Some(shared_ref.clone()),
+                ..LocalMcpSettings::default()
+            },
+            ..DesktopSettings::default()
+        };
+        assert_eq!(
+            validate_settings(&duplicate),
+            Err(SettingsError::InvalidSettings)
+        );
+
+        // Startup tolerant recovery keeps outboundProxy and drops only the conflicting localMcp block.
+        let dir = tempfile::tempdir().unwrap();
+        let raw = serde_json::to_vec_pretty(&duplicate).unwrap();
+        fs::write(dir.path().join(SETTINGS_FILE_NAME), raw).unwrap();
+        let recovered = SettingsStore::load(dir.path()).unwrap();
+        assert_eq!(
+            recovered.current().outbound_proxy.password_secret_ref,
+            Some(shared_ref)
+        );
+        assert_eq!(recovered.current().local_mcp, LocalMcpSettings::default());
+        let notice = recovered
+            .recovery_notice()
+            .expect("conflicting localMcp must emit partial repair notice");
+        assert!(notice.dropped_keys.iter().any(|key| key == "localMcp"));
+    }
+
+    /// Verifies `reset_credentials_vault_with_hook` clears `localMcp.httpAuthTokenSecretRef`,
+    /// disables `localMcp.httpEnabled`, invokes the host teardown hook synchronously, and marks
+    /// `HostConfigEffects::disconnect_local_mcp_and_oauth`.
+    #[test]
+    fn reset_credentials_vault_clears_local_mcp_token_disables_http_and_invokes_teardown_hook() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use pamu_agent_runtime::host_contracts::{LocalMcpHttpBindMode, LocalMcpSettings};
+
+        use super::super::data_reset::{VaultResetTeardownHook, reset_credentials_vault_with_hook};
+        use super::super::secrets::SecretBatchPatch;
+        use super::super::settings::SettingsStore;
+        use super::secrets_tests::InMemoryMasterKeyProvider;
+
+        struct CountingHook(AtomicUsize);
+
+        impl VaultResetTeardownHook for CountingHook {
+            fn on_vault_reset(&self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            Arc::new(InMemoryMasterKeyProvider::default()),
+        ));
+        let mut batch = SecretBatchPatch::default();
+        let token_ref = batch.stage_put("mcp-lan-bearer-secret").unwrap();
+        secrets.apply_batch(batch).unwrap();
+
+        settings
+            .update(|cfg| {
+                cfg.local_mcp = LocalMcpSettings {
+                    enabled: true,
+                    http_enabled: true,
+                    http_bind_mode: LocalMcpHttpBindMode::Lan,
+                    http_port: Some(41234),
+                    http_auth_token_secret_ref: Some(token_ref.clone()),
+                    ..LocalMcpSettings::default()
+                };
+            })
+            .unwrap();
+
+        let hook = CountingHook(AtomicUsize::new(0));
+        let outcome = reset_credentials_vault_with_hook(&settings, &secrets, &hook).unwrap();
+        assert_eq!(outcome.result.cleared_secret_refs, 1);
+        assert!(outcome.result.removed_vault_file);
+        assert_eq!(hook.0.load(Ordering::SeqCst), 1);
+        assert!(outcome.effects.disconnect_local_mcp_and_oauth);
+
+        let after = settings.current().local_mcp;
+        assert!(after.http_auth_token_secret_ref.is_none());
+        assert!(!after.http_enabled);
+        assert!(after.enabled, "stdio local MCP enable flag stays intact");
+    }
+
+    #[test]
+    fn oauth_collect_active_secrets_extracts_tokens_and_client_id_or_scope_edit_clears_creds() {
+        use pamu_provider_api::{
+            CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpAuthPatch,
+            ExternalMcpRemoteTransportInput, ExternalMcpResolver, ExternalMcpTransportConfig,
+            ExternalMcpTransportInput, SecretFieldPatch, UpdateExternalMcpServerInput,
+        };
+
+        use super::super::external_mcp::{
+            DesktopExternalMcpResolver, create_user_external_mcp_server,
+            update_user_external_mcp_server,
+        };
+        use super::super::secrets::SecretBatchPatch;
+        use super::super::settings::SettingsStore;
+        use super::secrets_tests::InMemoryMasterKeyProvider;
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            Arc::new(InMemoryMasterKeyProvider::default()),
+        ));
+        let (created, _) = create_user_external_mcp_server(
+            &settings,
+            &secrets,
+            CreateExternalMcpServerInput {
+                id: Some("oauth-redaction".into()),
+                name: "OAuth Redaction".into(),
+                enabled: true,
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/mcp".into(),
+                        headers: Vec::new(),
+                        auth: ExternalMcpAuthPatch::OAuth {
+                            client_id: Some("cid-a".into()),
+                            client_secret: SecretFieldPatch::Keep,
+                            scopes: vec!["read".into()],
+                        },
+                    },
+                ),
+            },
+        )
+        .unwrap();
+
+        let mut batch = SecretBatchPatch::default();
+        let cred_ref = batch
+            .stage_put(
+                r#"{"client_id":"cid-a","token_response":{"access_token":"tok_live_access_999","refresh_token":"tok_live_refresh_888"}}"#,
+            )
+            .unwrap();
+        secrets.apply_batch(batch).unwrap();
+        settings
+            .update(|cfg| {
+                if let Some(srv) = cfg.external_mcp_servers.get_mut(&created.id)
+                    && let ExternalMcpTransportConfig::StreamableHttp(remote) = &mut srv.transport
+                    && let ExternalMcpAuthConfig::OAuth {
+                        credentials_secret_ref,
+                        ..
+                    } = &mut remote.auth
+                {
+                    *credentials_secret_ref = Some(cred_ref.clone());
+                }
+            })
+            .unwrap();
+
+        let resolver = DesktopExternalMcpResolver::new(Arc::clone(&settings), Arc::clone(&secrets));
+        let active = resolver.collect_active_secret_values();
+        assert!(active.iter().any(|v| v == "tok_live_access_999"));
+        assert!(active.iter().any(|v| v == "tok_live_refresh_888"));
+
+        // Changing `scopes` on the same URL must clear and obsolete `credentials_secret_ref`.
+        let (updated, _) = update_user_external_mcp_server(
+            &settings,
+            &secrets,
+            UpdateExternalMcpServerInput {
+                id: created.id.clone(),
+                name: None,
+                enabled: None,
+                transport: Some(ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/mcp".into(),
+                        headers: Vec::new(),
+                        auth: ExternalMcpAuthPatch::OAuth {
+                            client_id: Some("cid-a".into()),
+                            client_secret: SecretFieldPatch::Keep,
+                            scopes: vec!["read".into(), "write".into()],
+                        },
+                    },
+                )),
+            },
+        )
+        .unwrap();
+        let ExternalMcpTransportConfig::StreamableHttp(remote) = updated.transport else {
+            panic!("expected streamable http");
+        };
+        assert!(matches!(
+            remote.auth,
+            ExternalMcpAuthConfig::OAuth {
+                credentials_secret_ref: None,
+                ..
+            }
+        ));
     }
 }

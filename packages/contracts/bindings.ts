@@ -233,6 +233,21 @@ export const commands = {
 	 */
 	shellImportNativeMcpServer: (request: ImportNativeMcpServerRequest, options?: InvokeOptions) =>
 		typedError<ImportNativeMcpServerResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_import_native_mcp_server", { request }, options)),
+	/**
+	 * Starts interactive OAuth 2.1 PKCE sign-in for a user-managed remote external MCP server,
+	 * opens the authorization URL in the default browser, and persists tokens into `secrets.enc`.
+	 */
+	shellStartExternalMcpOauthLogin: (serverId: string, options?: InvokeOptions) =>
+		typedError<McpOAuthStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_start_external_mcp_oauth_login", { serverId }, options)),
+	/** Cancels an in-flight OAuth 2.1 sign-in attempt for a user-managed external MCP server. */
+	shellCancelExternalMcpOauthLogin: (serverId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_cancel_external_mcp_oauth_login", { serverId }, options)),
+	/**
+	 * Signs out a user-managed OAuth external MCP server, wiping its vault credentials and
+	 * instantaneously severing all active Listener A `/mcp/up/<id>` streams.
+	 */
+	shellSignOutExternalMcpOauth: (serverId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_sign_out_external_mcp_oauth", { serverId }, options)),
 	/** Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers, and diagnostics. */
 	agentGetWorkspaceExtensions: (request: GetWorkspaceExtensionsRequest, options?: InvokeOptions) =>
 		typedError<WorkspaceExtensionsSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_workspace_extensions", { request }, options)),
@@ -242,6 +257,33 @@ export const commands = {
 	/** Explicitly probes an authorized and enabled external MCP server. */
 	agentProbeExternalMcp: (request: ProbeExternalMcpRequest, options?: InvokeOptions) =>
 		typedError<McpProbeResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_external_mcp", { request }, options)),
+	/** Returns the current Local MCP Service settings, live HTTP listener status, and masked token. */
+	shellGetLocalMcpState: (options?: InvokeOptions) =>
+		typedError<LocalMcpStateSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_local_mcp_state", undefined, options)),
+	/** Persists a `LocalMcpSettingsPatch` atomically and reconciles external HTTP Listener B live. */
+	shellUpdateLocalMcpSettings: (patch: LocalMcpSettingsPatch, options?: InvokeOptions) =>
+		typedError<LocalMcpStateSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_local_mcp_settings", { patch }, options)),
+	/** Allocates and persists a fresh free TCP port for external HTTP Listener B and restarts it. */
+	shellRebindLocalMcpHttpPort: (options?: InvokeOptions) =>
+		typedError<LocalMcpStateSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_rebind_local_mcp_http_port", undefined, options)),
+	/** Reads the current plaintext external MCP HTTP Bearer token from `secrets.enc` for explicit copy. */
+	shellReadLocalMcpHttpToken: (options?: InvokeOptions) =>
+		typedError<LocalMcpTokenReadResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_read_local_mcp_http_token", undefined, options)),
+	/**
+	 * Generates a fresh 256-bit Bearer token in `secrets.enc`, deletes the old vault entry, and
+	 * immediately revokes all active Listener B sessions and stateless calls.
+	 */
+	shellRegenerateLocalMcpHttpToken: (options?: InvokeOptions) =>
+		typedError<LocalMcpStateSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_regenerate_local_mcp_http_token", undefined, options)),
+	/** Previews the single Pamu MCP entry and resolved config path for one external AI client. */
+	shellPreviewLocalMcpClientConfig: (client: LocalMcpClientTarget, options?: InvokeOptions) =>
+		typedError<LocalMcpClientConfigPreview, CommandFailureEnvelope>(__TAURI_INVOKE("shell_preview_local_mcp_client_config", { client }, options)),
+	/**
+	 * Safely writes Pamu's single entry into one external AI client's config file with `.bak` backup
+	 * and comment/sibling preservation.
+	 */
+	shellWriteLocalMcpClientConfig: (client: LocalMcpClientTarget, options?: InvokeOptions) =>
+		typedError<LocalMcpClientConfigWriteResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_write_local_mcp_client_config", { client }, options)),
 	/** Returns the current host-owned desktop auto-updater state snapshot. */
 	shellGetUpdateState: (options?: InvokeOptions) =>
 		typedError<DesktopUpdateState, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_update_state", undefined, options)),
@@ -608,9 +650,12 @@ export const commands = {
 	/** Cancels one active native subagent on `thread_id` without interrupting the parent turn. */
 	agentCancelSubagent: (threadId: string, nativeSubagentId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_cancel_subagent", { threadId, nativeSubagentId }, options)),
-	/** Delivers a user reply to a pending blocking interaction request on `thread_id`. */
-	agentRespond: (threadId: string, requestId: string, reply: InteractionReply, options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_respond", { threadId, requestId, reply }, options)),
+	/**
+	 * Delivers a user reply to a pending blocking interaction request on `thread_id`, verifying
+	 * optional `generation_id` and `action_id` guards to safely ignore stale replies.
+	 */
+	agentRespond: (threadId: string, requestId: string, reply: InteractionReply, generationId: string | null, actionId: string | null, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_respond", { threadId, requestId, reply, generationId, actionId }, options)),
 	/** Subscribes a Tauri IPC channel to live thread updates after sending the initial snapshot. */
 	agentSubscribe: (threadId: string, subscriptionId: string, events: Channel<StreamMessage>, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_subscribe", { threadId, subscriptionId, events }, options)),
@@ -1181,7 +1226,7 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "local_mcp_config_write_failed" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
@@ -1443,6 +1488,7 @@ export type DesktopSettings = {
 	workspaceCommandRules: { [key in string]: WorkspaceCommandRule[] },
 	composerSendKey: ComposerSendKey,
 	shortcutOverrides: { [key in string]: ShortcutBindingOverride },
+	localMcp: LocalMcpSettings,
 };
 
 /**
@@ -1587,10 +1633,10 @@ export type ExtensionDiscoveryDiagnostic = {
 };
 
 /**  Persisted, secret-free authentication configuration for remote external MCP transports. */
-export type ExternalMcpAuthConfig = { kind: "none" } | { kind: "bearer"; tokenSecretRef: string | null } | { kind: "custom_headers" };
+export type ExternalMcpAuthConfig = { kind: "none" } | { kind: "bearer"; tokenSecretRef: string | null } | { kind: "custom_headers" } | { kind: "oauth"; clientId: string | null; clientSecretRef: string | null; scopes: string[]; credentialsSecretRef: string | null };
 
 /**  Authentication patch payload accepted when creating or updating a remote external MCP server. */
-export type ExternalMcpAuthPatch = { kind: "none" } | { kind: "bearer"; token?: SecretFieldPatch } | { kind: "custom_headers" };
+export type ExternalMcpAuthPatch = { kind: "none" } | { kind: "bearer"; token?: SecretFieldPatch } | { kind: "custom_headers" } | { kind: "oauth"; clientId?: string | null; clientSecret?: SecretFieldPatch; scopes?: string[] };
 
 /**
  *  Persisted HTTP header entry on a remote external MCP server.
@@ -2114,7 +2160,7 @@ export type ImportNativeSessionsResult = {
 	failedCount: number,
 };
 
-export type Interaction = { kind: "approval"; title: string; detail: string; options: InteractionOption[]; command?: string | null } | { kind: "question"; questions: Question[] };
+export type Interaction = { kind: "approval"; title: string; detail: string; options: InteractionOption[]; command?: string | null; url?: string | null; redactedFieldCount?: number } | { kind: "question"; questions: Question[] };
 
 export type InteractionOption = {
 	id: string,
@@ -2131,6 +2177,8 @@ export type InteractionRequest = {
 	id: string,
 	turnId: string,
 	subagentOrigin?: SubagentOrigin | null,
+	generationId?: string | null,
+	actionId?: string | null,
 } & Interaction;
 
 /**
@@ -2153,6 +2201,88 @@ export type ListNativeSessionsResult = {
 	sessions: NativeSessionImportCandidate[],
 	nextCursor: string | null,
 	truncated: boolean,
+};
+
+/**  Serialization format used by an external client's MCP configuration file. */
+export type LocalMcpClientConfigFormat = "json" | "toml";
+
+/**  Read-only preview of the single Pamu entry targeting one external client config file. */
+export type LocalMcpClientConfigPreview = {
+	client: LocalMcpClientTarget,
+	configPath: string,
+	format: LocalMcpClientConfigFormat,
+	snippet: string,
+	alreadyConfigured: boolean,
+};
+
+/**  Outcome returned after atomically writing Pamu's single entry into an external client config file. */
+export type LocalMcpClientConfigWriteResult = {
+	client: LocalMcpClientTarget,
+	configPath: string,
+	backupPath: string | null,
+	created: boolean,
+};
+
+/**  Supported external AI coding clients for safe single-entry Pamu MCP configuration preview & write. */
+export type LocalMcpClientTarget = "antigravity" | "claude_code" | "codex" | "cursor";
+
+/**  Network bind scope for Pamu's optional external local MCP Streamable HTTP listener. */
+export type LocalMcpHttpBindMode = "loopback" | "lan";
+
+/**
+ *  Persisted configuration for Pamu's local bidirectional MCP service (`settings.json` v1).
+ *  Never stores plaintext HTTP access tokens; only an opaque `sec_*` vault reference may be persisted.
+ */
+export type LocalMcpSettings = {
+	enabled: boolean,
+	httpEnabled: boolean,
+	httpBindMode: LocalMcpHttpBindMode,
+	httpPort: number | null,
+	httpAuthTokenSecretRef: string | null,
+	defaultProviderInstanceId: string | null,
+	allowModelOverride: boolean,
+	maxPermissionMode: PermissionMode,
+	defaultUseWorktree: boolean,
+	internalAgentBridgeEnabled: boolean,
+};
+
+/**
+ *  Partial update patch mutating `DesktopSettings.local_mcp` via `shell_update_local_mcp_settings`.
+ *  Uses double-option fields so JSON distinguishes omitted keys from explicit `null` resets.
+ */
+export type LocalMcpSettingsPatch = {
+	enabled?: boolean | null,
+	httpEnabled?: boolean | null,
+	httpBindMode?: LocalMcpHttpBindMode | null,
+	httpPort?: number | null,
+	defaultProviderInstanceId?: string | null,
+	allowModelOverride?: boolean | null,
+	maxPermissionMode?: PermissionMode | null,
+	defaultUseWorktree?: boolean | null,
+	internalAgentBridgeEnabled?: boolean | null,
+};
+
+/**
+ *  Live snapshot of Pamu's Local MCP Service settings, external HTTP listener state, masked token,
+ *  and resolved stdio bridge command. Never carries plaintext Bearer tokens.
+ */
+export type LocalMcpStateSnapshot = {
+	settings: LocalMcpSettings,
+	httpRunning: boolean,
+	httpUrl: string | null,
+	httpBoundPort: number | null,
+	hasHttpAuthToken: boolean,
+	httpAuthTokenMasked: string | null,
+	httpError: string | null,
+	httpPortInUse: number | null,
+	stdioCommand: string,
+	stdioArgs: string[],
+};
+
+/**  Transient plaintext + masked Bearer token returned strictly on explicit user copy requests. */
+export type LocalMcpTokenReadResult = {
+	token: string,
+	maskedToken: string,
 };
 
 /**
@@ -2280,6 +2410,9 @@ export type McpFailureKind = "command_not_found" | "missing_credentials" | "miss
 /**  Execution stage at which an external MCP connection or probe failed. */
 export type McpFailureStage = "config_validation" | "env_expansion" | "process_spawn" | "transport_connect" | "mcp_initialize" | "tools_list" | "ping" | "tool_call";
 
+/**  OAuth 2.1 sign-in state for user-managed remote external MCP servers. */
+export type McpOAuthStatus = "signed_out" | "signing_in" | "signed_in" | "expired";
+
 /**  Result returned by an explicit `agent_probe_external_mcp` request. */
 export type McpProbeResult = {
 	serverId: string,
@@ -2307,6 +2440,7 @@ export type McpServerState = {
 	toolCount: number | null,
 	tools: McpToolSummary[],
 	lastDiagnostic: McpFailureDiagnostic | null,
+	oauthStatus: McpOAuthStatus | null,
 	nativeImportPreview: NativeMcpImportPreview | null,
 };
 
@@ -3610,6 +3744,9 @@ export type Thread = {
 	forkedFromTurnId: string | null,
 	forkedFromTurnOrdinal: number | null,
 	sideChatParentThreadId?: string | null,
+	origin?: ThreadOrigin,
+	mcpCallerLabel?: string | null,
+	mcpParentThreadId?: string | null,
 	importSourceProviderId: string | null,
 	isImportHistoryTruncated: boolean,
 	importedAt: number | null,
@@ -3731,6 +3868,9 @@ export type ThreadHistoryPage = {
 	totalTurnCount: number,
 	anchorTurnId: string | null,
 };
+
+/**  Provenance indicating how a persisted thread was created. */
+export type ThreadOrigin = "desktop" | "scheduled_task" | "mcp_external" | "mcp_internal";
 
 /**  Persisted bidirectional association between a local thread and a remote pull request. */
 export type ThreadPullRequestLink = {

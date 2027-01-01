@@ -9,7 +9,7 @@ use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS,
     host_contracts::{
         AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, ComposerSendKey, DesktopSettings,
-        LanguagePreference, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULES_PER_WORKSPACE,
+        LanguagePreference, LocalMcpSettings, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULES_PER_WORKSPACE,
         MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
         MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
         MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings,
@@ -286,6 +286,25 @@ fn apply_appearance_and_proxy(
                 settings.outbound_proxy = normalized;
             }
             Err(_) => tracker.drop_key("outboundProxy"),
+        }
+    }
+    if let Some(local_mcp) = decode_field::<LocalMcpSettings>(map, "localMcp", tracker) {
+        match local_mcp.normalize_and_validate() {
+            Ok(normalized) => {
+                let refs = normalized.owned_secret_refs();
+                if refs
+                    .iter()
+                    .any(|secret_ref| tracker.seen_secret_refs.contains(secret_ref))
+                {
+                    tracker.drop_key("localMcp");
+                } else {
+                    for secret_ref in refs {
+                        tracker.seen_secret_refs.insert(secret_ref);
+                    }
+                    settings.local_mcp = normalized;
+                }
+            }
+            Err(_) => tracker.drop_key("localMcp"),
         }
     }
 }

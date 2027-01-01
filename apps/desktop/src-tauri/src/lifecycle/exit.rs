@@ -570,13 +570,17 @@ async fn settle_host_resources_bounded_inner(
     }
 }
 
-// Stops live IPC streams, cancels active auth flows, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
+// Stops live IPC streams, drains local MCP transports, cancels active auth flows, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
 async fn settle_and_reclaim_host_resources_inner(app: &AppHandle, close_child_webviews: bool) {
     let host = app.state::<DesktopHost>();
     if let Some(services) = host.services() {
         services.thread_subscriptions.cancel_all();
         services.terminal_subscriptions.cancel_all();
         services.codex_auth_watcher.stop();
+        services.mcp_host.shutdown(Duration::from_secs(2)).await;
+    }
+    if let Some(degraded) = host.take_degraded_mcp_pipe() {
+        degraded.shutdown(Duration::from_secs(1)).await;
     }
     host.antigravity_auth.cancel_all();
     host.browser_preview.shutdown(close_child_webviews);

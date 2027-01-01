@@ -1,7 +1,7 @@
 //! Single two-phase Tauri-managed host container (`DesktopHost`) replacing scattered state slots
 //! with a synchronous startup/lifecycle surface and a single `OnceLock<OpenedHostServices>` bundle.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use pamu_agent_runtime::{
     AgentRuntime, AttachmentService, CheckpointService, CommandFailureCode, GitService,
@@ -22,6 +22,7 @@ use crate::{
         subscriptions::{TerminalSubscriptions, ThreadSubscriptions},
         tray::TrayState,
     },
+    mcp_host::{DegradedLocalPipeServer, LocalMcpHost},
     providers::{
         antigravity_auth::AntigravityAuthManager, codex_auth_watcher::CodexAuthWatcher,
         instances::DesktopInstanceResolver, marketplace::MarketplaceManager,
@@ -48,6 +49,7 @@ pub struct OpenedHostServices {
     pub terminal_subscriptions: TerminalSubscriptions,
     pub codex_auth_watcher: CodexAuthWatcher,
     pub auto_archive: AutoArchiveScheduler,
+    pub mcp_host: Arc<LocalMcpHost>,
     pub run_marker: Option<RunMarker>,
 }
 
@@ -61,6 +63,7 @@ pub struct DesktopHost {
     pub antigravity_auth: AntigravityAuthManager,
     pub browser_preview: BrowserPreviewManager,
     pub marketplace: MarketplaceManager,
+    degraded_mcp_pipe: Mutex<Option<DegradedLocalPipeServer>>,
     local_logs: OnceLock<LocalLogs>,
     updater: OnceLock<UpdateManager>,
     services: OnceLock<OpenedHostServices>,
@@ -118,5 +121,15 @@ impl DesktopHost {
                 "桌面宿主服务尚未就绪",
             )
         })
+    }
+
+    /// Registers a degraded local IPC error responder started when headless storage open fails.
+    pub fn set_degraded_mcp_pipe(&self, server: DegradedLocalPipeServer) {
+        *self.degraded_mcp_pipe.lock().expect("lock poisoned") = Some(server);
+    }
+
+    /// Takes any active degraded local IPC responder so shutdown can drain and unlink it cleanly.
+    pub fn take_degraded_mcp_pipe(&self) -> Option<DegradedLocalPipeServer> {
+        self.degraded_mcp_pipe.lock().expect("lock poisoned").take()
     }
 }
