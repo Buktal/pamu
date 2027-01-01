@@ -37,7 +37,7 @@ import i18n from "@/i18n";
 const SAMPLE_GITHUB_RESULT: GitHubRepositoryListResult = {
   status: "ready",
   accountLogin: "octocat",
-  defaultCloneDirectory: "/Users/octocat/Projects",
+  defaultCloneDirectory: "/Users/dev/Projects",
   repositories: [
     {
       fullName: "octocat/pamu",
@@ -93,12 +93,12 @@ function makeController(
     selectRepo: () => {},
     cloneUrl: "",
     setCloneUrl: () => {},
-    parentDirectory: "/Users/octocat/Projects",
+    parentDirectory: "/Users/dev/Projects",
     setParentDirectory: () => {},
     folderName: "pamu",
     setFolderName: () => {},
     browseParentDirectory: async () => {},
-    targetPathPreview: "/Users/octocat/Projects/pamu",
+    targetPathPreview: "/Users/dev/Projects/pamu",
     urlError: false,
     folderNameError: false,
     canStartClone: true,
@@ -187,7 +187,7 @@ describe("AddRepositoryDialogBody", () => {
     expect(html).toContain("add-repo-github-panel");
     expect(html).toContain("octocat/pamu");
     expect(html).toContain("octocat/private-core");
-    expect(html).toContain("/Users/octocat/Projects/pamu");
+    expect(html).toContain("/Users/dev/Projects/pamu");
     expect(html).toContain("add-repo-clone-submit");
   });
 
@@ -199,7 +199,7 @@ describe("AddRepositoryDialogBody", () => {
             githubResult: {
               status: "gh_unauthenticated",
               accountLogin: null,
-              defaultCloneDirectory: "/Users/octocat/Projects",
+              defaultCloneDirectory: "/Users/dev/Projects",
               repositories: [],
               errorMessage: null,
             },
@@ -273,7 +273,7 @@ describe("Add Repository IPC command coverage", () => {
           status: "ok",
           operationId: "op-ipc-1",
           failureKind: null,
-          targetPath: "/Users/octocat/Projects/pamu",
+          targetPath: "/Users/dev/Projects/pamu",
           message: null,
           outputExcerpt: null,
           outputTruncated: false,
@@ -289,14 +289,14 @@ describe("Add Repository IPC command coverage", () => {
       const cloneRes = await cloneGitRepository(
         {
           remoteUrl: "https://github.com/octocat/pamu.git",
-          parentDirectory: "/Users/octocat/Projects",
+          parentDirectory: "/Users/dev/Projects",
           folderName: "pamu",
           operationId: "op-ipc-1",
         },
         { onProgress: () => {} },
       );
       expect(cloneRes.ok).toBe(true);
-      expect(cloneRes.targetPath).toBe("/Users/octocat/Projects/pamu");
+      expect(cloneRes.targetPath).toBe("/Users/dev/Projects/pamu");
 
       const cancelled = await cancelGitClone("op-ipc-1");
       expect(cancelled).toBe(true);

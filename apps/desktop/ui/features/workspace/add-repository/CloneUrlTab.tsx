@@ -54,7 +54,7 @@ export function CloneUrlTab({
           className="h-8 font-mono text-xs"
         />
         {urlError && (
-          <p className="text-[11px] text-destructive">
+          <p className="text-xs text-destructive">
             {t("addRepository.urlInvalid")}
           </p>
         )}
@@ -109,14 +109,14 @@ export function CloneUrlTab({
           className="h-8 font-mono text-xs"
         />
         {folderNameError ? (
-          <p className="text-[11px] text-destructive">
+          <p className="text-xs text-destructive">
             {t("addRepository.folderNameInvalid")}
           </p>
         ) : (
           targetPathPreview && (
             <p
               data-testid="add-repo-target-preview"
-              className="truncate font-mono text-[11px] text-muted-foreground"
+              className="truncate font-mono text-xs text-muted-foreground"
             >
               {t("addRepository.targetPathPreview", {
                 path: targetPathPreview,

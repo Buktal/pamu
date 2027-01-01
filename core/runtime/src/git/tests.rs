@@ -3000,6 +3000,15 @@ mod clone_repository {
         bare
     }
 
+    fn path_to_file_url(path: &Path) -> String {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        if normalized.starts_with('/') {
+            format!("file://{normalized}")
+        } else {
+            format!("file:///{normalized}")
+        }
+    }
+
     #[tokio::test]
     async fn clones_local_bare_repository_and_streams_progress() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3011,7 +3020,7 @@ mod clone_repository {
         let events: Arc<StdMutex<Vec<GitCloneProgressEvent>>> = Arc::new(StdMutex::new(Vec::new()));
         let events_sink = Arc::clone(&events);
 
-        let file_url = format!("file://{}", bare.to_string_lossy().replace('\\', "/"));
+        let file_url = path_to_file_url(&bare);
         let result = git
             .clone_repository(
                 GitCloneRepositoryRequest {
@@ -3047,7 +3056,7 @@ mod clone_repository {
         fs::write(&sentinel, "do not delete").unwrap();
 
         let git = GitService::new(GitBinaryPolicy::Auto, WorkspaceRoots::in_memory([]));
-        let file_url = format!("file://{}", bare.to_string_lossy().replace('\\', "/"));
+        let file_url = path_to_file_url(&bare);
         let result = git
             .clone_repository(
                 GitCloneRepositoryRequest {
@@ -3152,27 +3161,31 @@ mod clone_repository {
 
         let parent = tmp.path().join("clones");
         fs::create_dir_all(&parent).unwrap();
-        let cli = Arc::new(crate::git::cli::GitCli::with_binary(stub));
-        let registry = Arc::new(crate::git_delivery::ActiveGitDeliveryRegistry::default());
-        let registry_cancel = Arc::clone(&registry);
+        let cli = Arc::new(crate::git::cli::GitCli::new(GitBinaryPolicy::Auto));
+        *cli.cached_binary.lock().unwrap() = Some(stub);
+        let git = GitService::with_shared_dependencies(
+            cli,
+            WorkspaceRoots::in_memory([]),
+            Arc::new(crate::worktrees::WorktreeRemovalGate::default()),
+            Arc::new(crate::git_delivery::ActiveGitDeliveryRegistry::default()),
+            crate::git::GitPushBounds::default(),
+            Arc::new(crate::git::locks::GitLockCoordinator::default()),
+        );
+        let git_cancel = git.clone();
         let op_id = "cancel-clone-op-1".to_string();
         let op_id_cancel = op_id.clone();
 
         let clone_task = tokio::spawn(async move {
-            crate::git::remote_delivery::run_clone_repository(
-                cli,
-                registry,
+            git.clone_repository(
                 GitCloneRepositoryRequest {
                     remote_url: "https://github.com/Buktal/pamu.git".into(),
                     parent_directory: parent.to_string_lossy().into_owned(),
                     folder_name: Some("cancelled-repo".into()),
-                    operation_id: Some(op_id.clone()),
+                    operation_id: Some(op_id),
                 },
-                op_id,
-                std::time::Duration::from_secs(30),
-                Arc::new(move |_| {
-                    let _ = registry_cancel.cancel(&op_id_cancel);
-                }),
+                move |_| {
+                    let _ = git_cancel.cancel_git_clone(&op_id_cancel);
+                },
             )
             .await
             .unwrap()

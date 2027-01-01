@@ -167,7 +167,7 @@ pub enum GitBinaryPolicy {
 #[derive(Debug, Default)]
 pub(crate) struct GitCli {
     policy: GitBinaryPolicy,
-    cached_binary: Mutex<Option<PathBuf>>,
+    pub(super) cached_binary: Mutex<Option<PathBuf>>,
     pub(super) repo_cache: Mutex<RepoResolutionCache>,
 }
 
@@ -245,16 +245,6 @@ impl GitCli {
         Self {
             policy,
             cached_binary: Mutex::new(None),
-            repo_cache: Mutex::new(RepoResolutionCache::default()),
-        }
-    }
-
-    /// Creates a test `GitCli` pinned to a deterministic stub executable path.
-    #[cfg(test)]
-    pub(crate) fn with_binary(binary: PathBuf) -> Self {
-        Self {
-            policy: GitBinaryPolicy::Auto,
-            cached_binary: Mutex::new(Some(binary)),
             repo_cache: Mutex::new(RepoResolutionCache::default()),
         }
     }

@@ -149,7 +149,7 @@ export function GitHubRepoTab({
       </div>
 
       {result?.accountLogin && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {t("addRepository.connectedAs", { login: result.accountLogin })}
         </p>
       )}
@@ -208,7 +208,7 @@ export function GitHubRepoTab({
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-                  <StatusBadge tone="neutral" className="gap-1 text-[10px]">
+                  <StatusBadge tone="neutral" className="gap-1">
                     {repo.isPrivate ? (
                       <Lock className="size-2.5" />
                     ) : (
@@ -254,7 +254,7 @@ export function GitHubRepoTab({
           </Button>
         </div>
         {targetPathPreview && (
-          <p className="truncate font-mono text-[11px] text-muted-foreground">
+          <p className="truncate font-mono text-xs text-muted-foreground">
             {t("addRepository.targetPathPreview", { path: targetPathPreview })}
           </p>
         )}

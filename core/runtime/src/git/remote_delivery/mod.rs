@@ -7,8 +7,6 @@ mod sync;
 
 use uuid::Uuid;
 
-#[cfg(test)]
-pub(crate) use self::clone::run_clone_repository;
 pub use self::push::classify_git_push_failure;
 pub(crate) use self::push::run_push_for_resolved_root;
 pub(crate) use self::sync::{run_fetch_for_resolved_root, run_pull_for_resolved_root};

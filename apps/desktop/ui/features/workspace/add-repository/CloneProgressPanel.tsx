@@ -50,7 +50,7 @@ export function CloneProgressPanel({
           />
         </div>
         {cloneState.lines.length > 0 && (
-          <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-background/80 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-muted-foreground">
+          <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-background/80 px-2.5 py-1.5 font-mono text-xs leading-relaxed text-muted-foreground">
             {cloneState.lines.join("\n")}
           </pre>
         )}
@@ -93,7 +93,7 @@ export function CloneProgressPanel({
         </Button>
       </div>
       {detail && (
-        <p className="line-clamp-3 pl-5 font-mono text-[11px] text-muted-foreground">
+        <p className="line-clamp-3 pl-5 font-mono text-xs text-muted-foreground">
           {detail}
         </p>
       )}
