@@ -274,6 +274,8 @@ fn session_ops_protocol_commands_events_and_interaction_origin_construct_cleanly
             title: "Run cargo test".into(),
             detail: "cargo test".into(),
             command: None,
+            url: None,
+            redacted_field_count: 0,
             options: vec![InteractionOption {
                 id: "allow".into(),
                 label: "Allow".into(),
@@ -286,6 +288,8 @@ fn session_ops_protocol_commands_events_and_interaction_origin_construct_cleanly
             name: "Explorer".into(),
             role: Some("research".into()),
         }),
+        generation_id: None,
+        action_id: None,
     };
     assert_eq!(
         req.subagent_origin.as_ref().map(|o| o.name.as_str()),

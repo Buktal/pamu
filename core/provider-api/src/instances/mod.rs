@@ -303,7 +303,7 @@ const PI_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     subagents: true,
     subagent_cancel: false,
     context_usage: true,
-    external_mcp: false,
+    external_mcp: true,
     dynamic_capabilities: false,
 };
 

@@ -4,7 +4,8 @@
 use std::{collections::HashSet, fmt::Display};
 
 use pamu_provider_api::{
-    Interaction, InteractionOption, InteractionReply, Question, QuestionAnswer, QuestionTextFormat,
+    Interaction, InteractionOption, InteractionOptionKind, InteractionReply, Question,
+    QuestionAnswer, QuestionTextFormat,
 };
 use serde_json::{Map, Value, json};
 
@@ -46,6 +47,49 @@ pub fn validate_elicitation_url(raw: &str) -> Option<String> {
     }
     let parsed = url::Url::parse(trimmed).ok()?;
     (matches!(parsed.scheme(), "http" | "https") && parsed.has_host()).then(|| parsed.to_string())
+}
+
+/// Builds a unified `Interaction::Approval` for a validated `http://`/`https://` URL-mode MCP
+/// elicitation request reused across ACP, Codex, and Claude adapters.
+pub fn build_url_elicitation_interaction(
+    server_name: Option<&str>,
+    message: &str,
+    raw_url: &str,
+) -> Option<Interaction> {
+    let valid_url = validate_elicitation_url(raw_url)?;
+    let trimmed_msg = message.trim();
+    let title = server_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| format!("MCP confirmation ({name})"))
+        .unwrap_or_else(|| "MCP confirmation".to_string());
+    let detail = if trimmed_msg.is_empty() {
+        valid_url.clone()
+    } else {
+        format!("{trimmed_msg}\n{valid_url}")
+    };
+    let options = vec![
+        InteractionOption {
+            id: "accept".into(),
+            label: "Allow".into(),
+            description: None,
+            kind: Some(InteractionOptionKind::AllowOnce),
+        },
+        InteractionOption {
+            id: "decline".into(),
+            label: "Decline".into(),
+            description: None,
+            kind: Some(InteractionOptionKind::DenyOnce),
+        },
+    ];
+    Some(Interaction::Approval {
+        title,
+        detail,
+        options,
+        command: None,
+        url: Some(valid_url),
+        redacted_field_count: 0,
+    })
 }
 
 /// Parses a JSON-Schema object (`properties`, `required`, optional `_meta.fieldOrder`) into a

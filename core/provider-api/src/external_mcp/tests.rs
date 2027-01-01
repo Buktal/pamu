@@ -284,3 +284,93 @@ fn remote_mcp_url_template_validation_enforces_scheme_and_var_syntax() {
         false
     ));
 }
+
+/// Verifies `ExternalMcpAuthConfig::OAuth` wire serialization (`"kind":"oauth"`), secret ref
+/// ownership, clearing, and rejection of conflicting `Authorization` headers.
+#[test]
+fn oauth_auth_config_validates_wire_tag_secret_refs_and_header_conflicts() {
+    assert_eq!(EXTERNAL_MCP_PROBE_TIMEOUT_MS, 20_000);
+    let server = ExternalMcpServerConfig {
+        id: "linear-oauth".into(),
+        name: "Linear OAuth".into(),
+        enabled: true,
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
+            url: "https://mcp.linear.app/mcp".into(),
+            headers: Vec::new(),
+            auth: ExternalMcpAuthConfig::OAuth {
+                client_id: Some("client-123".into()),
+                client_secret_ref: Some("sec_11111111111111111111111111111111".into()),
+                scopes: vec!["read".into(), "write".into()],
+                credentials_secret_ref: Some("sec_22222222222222222222222222222222".into()),
+            },
+        }),
+    };
+    assert!(server.uses_oauth());
+    validate_external_mcp_config(&server).expect("valid oauth config");
+    assert_eq!(
+        server.owned_secret_refs(),
+        vec![
+            "sec_11111111111111111111111111111111",
+            "sec_22222222222222222222222222222222",
+        ]
+    );
+    let stripped = server.without_secret_refs();
+    assert!(stripped.owned_secret_refs().is_empty());
+    assert!(stripped.uses_oauth());
+
+    let encoded = serde_json::to_string(&server).expect("serialize oauth config");
+    assert!(encoded.contains(r#""kind":"oauth""#));
+    assert!(!encoded.contains(r#""kind":"o_auth""#));
+
+    let patch_json = r#"{"kind":"oauth","clientId":"cid","scopes":["read"]}"#;
+    let patch: ExternalMcpAuthPatch = serde_json::from_str(patch_json).expect("parse oauth patch");
+    assert!(matches!(
+        patch,
+        ExternalMcpAuthPatch::OAuth {
+            client_id: Some(ref id),
+            ref scopes,
+            ..
+        } if id == "cid" && scopes == &vec!["read".to_string()]
+    ));
+    assert!(serde_json::from_str::<ExternalMcpAuthPatch>(r#"{"kind":"oauth2"}"#).is_err());
+
+    let conflict = ExternalMcpServerConfig {
+        id: "oauth-conflict".into(),
+        name: "OAuth Conflict".into(),
+        enabled: true,
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
+            url: "https://mcp.example.com/mcp".into(),
+            headers: vec![ExternalMcpHeaderEntry {
+                name: "Authorization".into(),
+                sensitive: false,
+                value: Some("Bearer manual".into()),
+                secret_ref: None,
+            }],
+            auth: ExternalMcpAuthConfig::OAuth {
+                client_id: None,
+                client_secret_ref: None,
+                scopes: Vec::new(),
+                credentials_secret_ref: None,
+            },
+        }),
+    };
+    assert!(validate_external_mcp_config(&conflict).is_err());
+
+    let sse_oauth = ExternalMcpServerConfig {
+        id: "sse-oauth-invalid".into(),
+        name: "SSE OAuth".into(),
+        enabled: true,
+        transport: ExternalMcpTransportConfig::Sse(ExternalMcpRemoteTransportConfig {
+            url: "https://mcp.example.com/sse".into(),
+            headers: Vec::new(),
+            auth: ExternalMcpAuthConfig::OAuth {
+                client_id: None,
+                client_secret_ref: None,
+                scopes: Vec::new(),
+                credentials_secret_ref: None,
+            },
+        }),
+    };
+    assert!(!sse_oauth.uses_oauth());
+    assert!(validate_external_mcp_config(&sse_oauth).is_err());
+}

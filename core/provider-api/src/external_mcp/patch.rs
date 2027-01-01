@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{ProviderEnvVarPatch, SecretFieldPatch, SessionMcpPolicy};
 
-use super::{ExternalMcpServerConfig, default_true};
+use super::{ExternalMcpServerConfig, McpOAuthStatus, default_true};
 
 /// One in-memory hydrated environment entry for a stdio external MCP server, carrying a
 /// structured `sensitive` flag so adapters avoid error-prone substring matching on secret values.
@@ -94,6 +94,15 @@ pub enum ExternalMcpAuthPatch {
         token: SecretFieldPatch,
     },
     CustomHeaders,
+    #[serde(rename = "oauth", rename_all = "camelCase")]
+    OAuth {
+        #[serde(default)]
+        client_id: Option<String>,
+        #[serde(default)]
+        client_secret: SecretFieldPatch,
+        #[serde(default)]
+        scopes: Vec<String>,
+    },
 }
 
 /// Shared remote transport write-time patch fields reused by Streamable HTTP and SSE inputs.
@@ -320,12 +329,19 @@ pub fn compute_session_mcp_policy_hash(policy: &SessionMcpPolicy) -> String {
     } else {
         std::borrow::Cow::Borrowed("")
     };
-    if ext_fp.is_empty() && policy.disabled_workspace_mcp_names.is_empty() {
+    if ext_fp.is_empty()
+        && policy.disabled_workspace_mcp_names.is_empty()
+        && policy.native_mcp_json_names.is_empty()
+        && !policy.is_subagent
+    {
         return String::new();
     }
     let mut disabled = policy.disabled_workspace_mcp_names.clone();
     disabled.sort();
     disabled.dedup();
+    let mut native = policy.native_mcp_json_names.clone();
+    native.sort();
+    native.dedup();
     let mut hasher = Sha256::new();
     hasher.update(b"ext:");
     hasher.update((ext_fp.len() as u64).to_le_bytes());
@@ -334,6 +350,14 @@ pub fn compute_session_mcp_policy_hash(policy: &SessionMcpPolicy) -> String {
         hasher.update(b"dis:");
         hasher.update((name.len() as u64).to_le_bytes());
         hasher.update(name.as_bytes());
+    }
+    for name in native {
+        hasher.update(b"nat:");
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+    }
+    if policy.is_subagent {
+        hasher.update(b"sub:1");
     }
     crate::util::format_hex_lower(&hasher.finalize())
 }
@@ -382,6 +406,12 @@ pub trait ExternalMcpResolver: Send + Sync {
 
     /// Collects active non-empty hydrated secret values so the runtime can scrub logs and stderr.
     fn collect_active_secret_values(&self) -> Vec<String>;
+
+    /// Returns the passive OAuth 2.1 sign-in status for a user-managed OAuth server, or `None`
+    /// for non-OAuth servers and workspace declarations.
+    fn oauth_status(&self, _server_id: &str) -> Option<McpOAuthStatus> {
+        None
+    }
 }
 
 /// Built-in no-op `ExternalMcpResolver` used by standalone `AgentRuntime::open` callers.
