@@ -24,6 +24,7 @@ import type {
   DeleteThreadOptions,
   ForkThreadTarget,
   HostPlatform,
+  ShortcutBindingOverride,
   Thread,
   ThreadExportFormat,
   Workspace,
@@ -504,19 +505,25 @@ export async function requestRemoveWorkspace(
 }
 
 // Formats the platform-aware keyboard shortcut labels displayed across sidebar controls.
-function formatSidebarShortcuts(platform: HostPlatform) {
+function formatSidebarShortcuts(
+  platform: HostPlatform,
+  overrides: Readonly<Record<string, ShortcutBindingOverride | undefined>>,
+) {
   return {
     sidebarToggleShortcut: formatShortcutLabel(
       getShortcutSpec("toggle-sidebar"),
       platform,
+      overrides,
     ),
     newThreadShortcut: formatShortcutLabel(
       getShortcutSpec("new-thread"),
       platform,
+      overrides,
     ),
     searchShortcut: formatShortcutLabel(
       getShortcutSpec("search-threads"),
       platform,
+      overrides,
     ),
   };
 }
@@ -550,6 +557,9 @@ export function Sidebar({
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const theme = useSettingsStore((state) => state.settings.theme);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const setTheme = useSettingsStore((state) => state.setTheme);
 
   const { instances } = useProviderInstances();
@@ -585,7 +595,7 @@ export function Sidebar({
 
   const isMac = platform === "macos";
   const { sidebarToggleShortcut, newThreadShortcut, searchShortcut } =
-    formatSidebarShortcuts(platform);
+    formatSidebarShortcuts(platform, shortcutOverrides);
 
   const grouped = useMemo(
     () => groupThreadsByWorkspace(workspaces, threads, ""),

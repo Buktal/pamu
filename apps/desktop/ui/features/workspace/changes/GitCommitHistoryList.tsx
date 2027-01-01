@@ -29,6 +29,7 @@ export interface GitCommitHistoryListProps {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  loadMoreError?: string | null;
   expandedOid: string | null;
   filesByOid: Readonly<Record<string, GitCommitFileEntry[]>>;
   filesLoadingOid: string | null;
@@ -220,6 +221,7 @@ export function GitCommitHistoryList({
   loading,
   loadingMore,
   error,
+  loadMoreError = null,
   expandedOid,
   filesByOid,
   filesLoadingOid,
@@ -298,6 +300,23 @@ export function GitCommitHistoryList({
           />
         ))}
       </div>
+
+      {(loadMoreError || error) && commits.length > 0 && (
+        <div
+          data-testid="git-history-pagination-error"
+          className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle px-3 py-2 text-xs text-destructive-surface-foreground"
+        >
+          <span className="truncate">{loadMoreError ?? error}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={loadMoreError ? onLoadMore : onRetry}
+          >
+            {t("files.retry")}
+          </Button>
+        </div>
+      )}
 
       {hasMore && (
         <div className="shrink-0 border-t border-border-subtle px-3 py-2 text-center">

@@ -94,12 +94,16 @@ export function PermissionModeSelector({
 }: PermissionModeSelectorProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const isMac = platform === "macos";
   const [internalOpen, setInternalOpen] = useState(false);
   const isOpen = open ?? internalOpen;
   const modeShortcut = formatShortcutLabel(
     getShortcutSpec("cycle-permission-mode"),
     platform,
+    shortcutOverrides,
   );
 
   const handleOpenChange = useCallback(

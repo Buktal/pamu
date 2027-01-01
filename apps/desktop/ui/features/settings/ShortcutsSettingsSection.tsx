@@ -11,8 +11,11 @@ import { Lock } from "lucide-react";
 import { Fragment, useCallback, useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { ShortcutKbd } from "@/components/FormField";
-import { SegmentedControl } from "@/components/SegmentedControl";
+import {
+  AppSelect,
+  type AppSelectOption,
+  ShortcutKbd,
+} from "@/components/FormField";
 import {
   SettingsCard,
   SettingsPageHeader,
@@ -134,7 +137,7 @@ function ShortcutRowItem({
           {row.modified && shortcutId && !isRecording && (
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="xs"
               data-testid={`shortcut-reset-${row.id}`}
               onClick={() => onResetRow(shortcutId)}
@@ -372,19 +375,17 @@ export function ShortcutsSettingsSection() {
       isShortcutOverridden(id as ShortcutId, shortcutOverrides),
     );
 
-  const sendKeyOptions: readonly {
-    value: ComposerSendKey;
-    label: string;
-    testId: string;
-  }[] = [
+  const sendKeyOptions: readonly AppSelectOption<ComposerSendKey>[] = [
     {
       value: "mod_enter",
       label: `${modLabel}+Enter`,
+      mono: true,
       testId: "composer-send-key-mod-enter",
     },
     {
       value: "enter",
       label: "Enter",
+      mono: true,
       testId: "composer-send-key-enter",
     },
   ];
@@ -412,14 +413,12 @@ export function ShortcutsSettingsSection() {
           testId="composer-send-key-row"
           label={t("settings.sendKeyLabel")}
           description={t("settings.sendKeyDescription", { modKey: modLabel })}
-          controlWidth="auto"
           control={
-            <SegmentedControl
+            <AppSelect
               value={composerSendKey}
               onValueChange={(next) => void setComposerSendKey(next)}
               options={sendKeyOptions}
               ariaLabel={t("settings.sendKeyLabel")}
-              variant="recessed"
               testId="composer-send-key-control"
             />
           }

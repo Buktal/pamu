@@ -3,7 +3,7 @@
  * for `WorkspaceFilesPane`, keeping preview tabs, layout tabs, expanded folders, and focus in sync.
  */
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import {
@@ -198,6 +198,19 @@ interface TreeCrudParams {
   onRestoreTreeFocus?: () => void;
 }
 
+// Expands `parentDir` before inline creation, loading unloaded folders via `toggleDirectory`.
+function expandParentForCreate(
+  tree: UseWorkspaceFileTreeResult,
+  parentDir: string,
+): void {
+  if (!parentDir || tree.state.expandedDirs.has(parentDir)) return;
+  if (parentDir in tree.state.childrenByDir) {
+    tree.setExpandedDirs(new Set([...tree.state.expandedDirs, parentDir]));
+  } else {
+    void tree.toggleDirectory(parentDir);
+  }
+}
+
 // Manages inline create and rename sessions for the workspace file tree.
 function useInlineTreeEdit({
   executionRoot,
@@ -211,6 +224,15 @@ function useInlineTreeEdit({
   );
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const rootKey = executionRoot?.rootKey ?? null;
+  const prevRootKeyRef = useRef<string | null>(rootKey);
+
+  useEffect(() => {
+    if (prevRootKeyRef.current === rootKey) return;
+    prevRootKeyRef.current = rootKey;
+    setEditSession(null);
+    setInlineError(null);
+  }, [rootKey]);
 
   const clearInlineError = useCallback(() => setInlineError(null), []);
   const cancelInlineEdit = useCallback(() => {
@@ -229,9 +251,7 @@ function useInlineTreeEdit({
               tree.state.selectedPath,
               tree.state.childrenByDir,
             );
-      if (parentDir && !tree.state.expandedDirs.has(parentDir)) {
-        tree.setExpandedDirs(new Set([...tree.state.expandedDirs, parentDir]));
-      }
+      expandParentForCreate(tree, parentDir);
       setInlineError(null);
       setEditSession({ mode: "create", kind, parentDir });
     },
@@ -332,6 +352,14 @@ function useTrashTreeEntry({
     useState<WorkspaceDirectoryEntry | null>(null);
   const [trashing, setTrashing] = useState(false);
   const byRoot = previewStore((state) => state.byRoot);
+  const rootKey = executionRoot?.rootKey ?? null;
+  const prevRootKeyRef = useRef<string | null>(rootKey);
+
+  useEffect(() => {
+    if (prevRootKeyRef.current === rootKey) return;
+    prevRootKeyRef.current = rootKey;
+    setPendingTrashTarget(null);
+  }, [rootKey]);
 
   const pendingTrashDirtyCount = useMemo(
     () =>

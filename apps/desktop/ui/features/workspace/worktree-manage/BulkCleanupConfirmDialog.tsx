@@ -49,7 +49,7 @@ const CANDIDATE_BADGE_MAP: Record<
     tone: "neutral",
     key: "worktreeManage.bulkCleanup.reasonUnlinked",
   },
-  missing: { tone: "warning", key: "worktreeManage.bulkCleanup.reasonMissing" },
+  missing: { tone: "neutral", key: "worktreeManage.bulkCleanup.reasonMissing" },
 };
 
 const SKIPPED_BADGE_KEY: Record<BulkCleanupSkippedKind, TranslationKey> = {
@@ -122,7 +122,7 @@ function BulkCleanupDetails({
           </span>
           <ul
             data-testid="bulk-cleanup-skipped-list"
-            className="divide-y divide-border-subtle rounded-lg border border-border-subtle bg-surface"
+            className="divide-y divide-border-subtle"
           >
             {plan.skipped.map(({ worktree, kind }) => (
               <li
@@ -132,16 +132,16 @@ function BulkCleanupDetails({
                 <span className="truncate text-muted-foreground">
                   {formatManagedWorktreeLabel(worktree)}
                 </span>
-                <StatusBadge tone="warning">
+                <span className="shrink-0 text-subtle-foreground">
                   {t(SKIPPED_BADGE_KEY[kind])}
-                </StatusBadge>
+                </span>
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-foreground">
+      <div className="flex items-start gap-2.5 pt-1 text-foreground">
         <AppCheckbox
           id={checkboxId}
           data-testid="bulk-cleanup-delete-branches-checkbox"
@@ -278,7 +278,7 @@ export function BulkCleanupConfirmDialog({
       busy={cleaning}
       icon={<Trash2 />}
       contentTestId="bulk-cleanup-confirm-dialog"
-      contentClassName="sm:max-w-lg"
+      contentClassName="max-w-lg"
       title={t("worktreeManage.bulkCleanup.title")}
       description={t("worktreeManage.bulkCleanup.description")}
       footer={

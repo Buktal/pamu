@@ -336,10 +336,14 @@ function WorkspaceSidePaneBody(props: WorkspaceSidePaneViewProps) {
 // Pure controlled presentation for the single-layer dynamic right sibling workspace sheet.
 export function WorkspaceSidePaneView(props: WorkspaceSidePaneViewProps) {
   const { t } = useTranslation();
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
 
   const shortcutLabel = formatShortcutLabel(
     TOGGLE_SIDE_PANE_SPEC,
     props.platform,
+    shortcutOverrides,
   );
   const leftReserveClass = resolveLeftHeaderReserveClass(
     props.reservedLeftSlot ?? "none",

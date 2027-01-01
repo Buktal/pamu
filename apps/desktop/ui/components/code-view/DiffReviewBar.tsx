@@ -35,12 +35,16 @@ export function DiffReviewBar({
 }: DiffReviewBarProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
 
   if (totalCount <= 0) return null;
 
   const shortcutLabel = formatShortcutLabel(
     getShortcutSpec("submit-diff-review"),
     platform,
+    shortcutOverrides,
   );
 
   return (

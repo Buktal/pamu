@@ -358,7 +358,7 @@ export function WorkspaceFilesPane({
           workspaceName={executionRoot.workspaceName}
           nodes={tree.nodes}
           expandedDirs={tree.state.expandedDirs}
-          selectedPath={previewSlice.activeTabPath ?? tree.state.selectedPath}
+          selectedPath={tree.state.selectedPath ?? previewSlice.activeTabPath}
           highlightedPath={tree.state.highlightedPath}
           revealTarget={tree.revealTarget}
           rootLoading={tree.rootLoading}

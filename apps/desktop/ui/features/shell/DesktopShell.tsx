@@ -51,6 +51,7 @@ import {
   type ThreadStageMode,
   useLayoutStore,
   useNavigationStore,
+  useSettingsStore,
 } from "@/state";
 import { HomeView } from "./home";
 import { UncleanExitRecoveryBanner } from "./lifecycle/UncleanExitRecoveryBanner";
@@ -134,6 +135,9 @@ function ShellTopLeftChrome({
   onStartNewThread: () => void;
 }) {
   const { t } = useTranslation();
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const isMac = platform === "macos";
   const isWindows = platform === "windows";
   const showStaticBadge = showOnboarding;
@@ -141,8 +145,13 @@ function ShellTopLeftChrome({
   const sidebarShortcutLabel = formatShortcutLabel(
     TOGGLE_SIDEBAR_SPEC,
     platform,
+    shortcutOverrides,
   );
-  const newThreadShortcutLabel = formatShortcutLabel(NEW_THREAD_SPEC, platform);
+  const newThreadShortcutLabel = formatShortcutLabel(
+    NEW_THREAD_SPEC,
+    platform,
+    shortcutOverrides,
+  );
 
   return (
     <div
@@ -212,10 +221,14 @@ function ShellTopRightChrome({
   onToggleSidePane: () => void;
 }) {
   const { t } = useTranslation();
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const isWindows = platform === "windows";
   const sidePaneShortcutLabel = formatShortcutLabel(
     TOGGLE_SIDE_PANE_SPEC,
     platform,
+    shortcutOverrides,
   );
   const toggleLabel = sidePaneOpen
     ? t("sidePane.close")

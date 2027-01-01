@@ -325,6 +325,7 @@ function useChangesPathHandlers(
 function usePendingChangesFileOpen(
   executionRoot: ExecutionRootContext | null,
   storeState: ReturnType<typeof useChangesStoreState>,
+  onShowWorkingChanges: () => void,
 ) {
   const pendingChangesFileOpen = useWorkbenchSyncStore(
     (state) => state.pendingChangesFileOpen,
@@ -349,6 +350,7 @@ function usePendingChangesFileOpen(
       entry.path.endsWith(`/${rel}`);
     const unstagedMatch = storeState.unstagedEntries.find(matchesEntry);
     if (unstagedMatch) {
+      onShowWorkingChanges();
       void workspaceGitStore
         .getState()
         .selectChange(unstagedMatch.path, "unstaged");
@@ -356,6 +358,7 @@ function usePendingChangesFileOpen(
     }
     const stagedMatch = storeState.stagedEntries.find(matchesEntry);
     if (stagedMatch) {
+      onShowWorkingChanges();
       void workspaceGitStore
         .getState()
         .selectChange(stagedMatch.path, "staged");
@@ -370,6 +373,7 @@ function usePendingChangesFileOpen(
     });
   }, [
     executionRoot,
+    onShowWorkingChanges,
     pendingChangesFileOpen,
     storeState.loading,
     storeState.stagedEntries,
@@ -383,10 +387,11 @@ export function useWorkspaceChangesPane(
   executionRoot: ExecutionRootContext | null,
 ) {
   const storeState = useChangesStoreState(executionRoot);
-  usePendingChangesFileOpen(executionRoot, storeState);
   const { containerRef, isWideLayout } = useWideSplitPane();
   const [historyMode, setHistoryMode] = useState(false);
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
+  const showWorkingChanges = useCallback(() => setHistoryMode(false), []);
+  usePendingChangesFileOpen(executionRoot, storeState, showWorkingChanges);
 
   // Refresh history automatically when Git status metadata updates (e.g., commit, amend, branch switch).
   const headSignature = `${storeState.status?.summary.currentBranch ?? ""}:${storeState.status?.summary.headOid ?? ""}:${storeState.status?.summary.headCommitMessage ?? ""}`;

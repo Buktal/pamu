@@ -631,14 +631,26 @@ export function ModelPickerPopover({
     return key ? t(key) : activeEffort;
   }, [activeEffort, t]);
 
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const pickerShortcutLabel = useMemo(
-    () => formatShortcutLabel(getShortcutSpec("open-model-picker"), platform),
-    [platform],
+    () =>
+      formatShortcutLabel(
+        getShortcutSpec("open-model-picker"),
+        platform,
+        shortcutOverrides,
+      ),
+    [platform, shortcutOverrides],
   );
   const effortShortcutLabel = useMemo(
     () =>
-      formatShortcutLabel(getShortcutSpec("cycle-reasoning-effort"), platform),
-    [platform],
+      formatShortcutLabel(
+        getShortcutSpec("cycle-reasoning-effort"),
+        platform,
+        shortcutOverrides,
+      ),
+    [platform, shortcutOverrides],
   );
   const isMac = platform === "macos";
 

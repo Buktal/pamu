@@ -20,6 +20,7 @@ import {
 } from "@/components/Overlays";
 import { ContextMenuSeparator } from "@/components/ui/context-menu";
 import { isHtmlWorkspacePath } from "@/lib/browser-preview";
+import { useSettingsStore } from "@/state";
 import { getParentRelativeDir } from "./fileTreeModel";
 
 export interface WorkspaceFileTreeContextMenuProps {
@@ -60,8 +61,7 @@ export function WorkspaceFileTreeContextMenu({
     entry.kind === "file" &&
     isHtmlWorkspacePath(entry.relativePath);
   const isMac =
-    typeof navigator !== "undefined" &&
-    /mac/i.test(navigator.platform || navigator.userAgent);
+    useSettingsStore((state) => state.hostInfo.platform) === "macos";
 
   return (
     <AppContextMenuContent className="min-w-52">
