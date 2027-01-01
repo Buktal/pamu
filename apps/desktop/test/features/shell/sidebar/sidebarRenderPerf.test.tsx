@@ -641,7 +641,6 @@ interface InstalledDom {
 }
 
 function installFakeDom(): InstalledDom {
-  const globalRecord = globalThis as unknown as Record<string, unknown>;
   const keys = [
     "window",
     "document",
@@ -670,13 +669,9 @@ function installFakeDom(): InstalledDom {
     "MutationObserver",
     "IS_REACT_ACT_ENVIRONMENT",
   ] as const;
-  const saved = new Map<string, { existed: boolean; value: unknown }>();
+  const saved = new Map<string, PropertyDescriptor | undefined>();
   for (const key of keys) {
-    const existed = key in globalRecord && globalRecord[key] !== undefined;
-    saved.set(key, {
-      existed,
-      value: globalRecord[key],
-    });
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   }
 
   const doc = new FakeDocument();
@@ -684,7 +679,7 @@ function installFakeDom(): InstalledDom {
   const container = doc.createElement("div");
   doc.body.appendChild(container);
 
-  Object.assign(globalThis, {
+  const overrides: Record<(typeof keys)[number], unknown> = {
     window: win,
     document: doc,
     HTMLElement: FakeNode,
@@ -722,18 +717,27 @@ function installFakeDom(): InstalledDom {
       }
     },
     IS_REACT_ACT_ENVIRONMENT: true,
-  });
+  };
+
+  for (const key of keys) {
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      enumerable: true,
+      value: overrides[key],
+    });
+  }
 
   return {
     document: doc,
     window: win,
     container,
     cleanup: () => {
-      for (const [key, entry] of saved) {
-        if (entry.existed) {
-          globalRecord[key] = entry.value;
+      for (const [key, descriptor] of saved) {
+        if (descriptor !== undefined) {
+          Object.defineProperty(globalThis, key, descriptor);
         } else {
-          delete globalRecord[key];
+          Reflect.deleteProperty(globalThis, key);
         }
       }
     },
@@ -918,7 +922,7 @@ describe("Sidebar render isolation, memoization, and lazy context menus", () => 
     }
     isoEffectSpy?.mockRestore();
     isoEffectSpy = null;
-    dom.cleanup();
+    dom?.cleanup();
   });
 
   test("advancing the shared relative-time clock re-renders only leaf timestamps with zero group/row renders", async () => {
