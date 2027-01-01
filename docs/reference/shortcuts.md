@@ -6,6 +6,7 @@
 
 - **`Mod` 映射**：macOS 为 `⌘`，Windows / Linux 为 `Ctrl`。
 - **作用域优先级**：`composer > thread > global`，同作用域按 LIFO 派发。
+- **自定义偏好**：支持在「设置 → 键盘快捷键」中切换对话发送键偏好（`composerSendKey`：`mod_enter` | `enter`）并对非锁定快捷键录制单键覆写（`shortcutOverrides`，校验规则见 `apps/desktop/src-tauri/src/host_store/settings_shortcuts.rs`）；仅 `close-view`（`Esc`）锁定不可覆写。
 - **冲突保护**：输入法组合态（`isComposing` / `keyCode === 229`）自动让位；除 `zoom-in` / `zoom-out` 外忽略按住连发（`event.repeat`）；模态框打开时按模态门控限制触发；「终端冒泡」按平台区分（macOS 使用 `⌘` 与终端 `Ctrl` 序列隔离；Windows / Linux 保留 `Ctrl+B`、`Ctrl+J` 给终端 TTY 程序；Windows 禁用 `Ctrl+Q`，统一使用 `Alt+F4` 关闭/退出，Linux 保留全局 `Ctrl+Q` 但不从终端冒泡）。
 
 ## 快捷键清单（16 项）

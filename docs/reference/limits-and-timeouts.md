@@ -20,6 +20,7 @@
 | `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                  | `256`                  |
 | `MAX_WORKSPACE_COMMAND_RULE_SCOPES` / `MAX_COMMAND_RULES_PER_WORKSPACE`   | `128` / `128`          |
 | `MAX_COMMAND_RULE_PATTERN_CHARS` / `MAX_WORKSPACE_RULE_KEY_CHARS`         | `512` / `1024` 字符    |
+| `MAX_SHORTCUT_KEY_CHARS`（`host_store/settings_shortcuts.rs`）            | `16` 字符              |
 | `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
 | `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
 | `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
@@ -99,6 +100,7 @@
 | `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                        | `64` / `500`                  |
 | `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                     | `8 MiB` / `"\n\n[truncated]"` |
 | `MAX_PREPARED_COMMIT_MSG_BYTES`（`git/status.rs`）                                   | `16 KiB`                      |
+| `DEFAULT_GIT_LOG_LIMIT` / `MAX_GIT_LOG_LIMIT`（`git/history.rs`）                    | `50` / `200` 条               |
 | `GIT_REMOTE_SYNC_TIMEOUT_MS`                                                         | `120 s`                       |
 | `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS` | `300 s` / `2 MiB` / `50`      |
 | `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                       | `30 s` / `4`                  |
