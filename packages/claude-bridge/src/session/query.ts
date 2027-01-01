@@ -153,13 +153,46 @@ function settleDeferredResult(
   return { status: "completed" };
 }
 
+// Rejects any steers still queued in `run.prompts` when a turn settles, returning true if the run must close.
+export function rejectUndrainedSteers(
+  ctx: Pick<BridgeSessionState, "emit">,
+  turn: Pick<Turn, "id" | "pendingSteers" | "steeringInFlight">,
+): boolean {
+  turn.steeringInFlight = false;
+  if (turn.pendingSteers.size === 0) return false;
+  for (const steerId of turn.pendingSteers) {
+    ctx.emit({
+      type: "steerRejected",
+      turnId: turn.id,
+      steerId,
+      reason: "Active Claude turn finished before steer was processed",
+    });
+  }
+  turn.pendingSteers.clear();
+  return true;
+}
+
 // Settles one SDK `result` message: updates context window, emits per-turn usage, and returns the terminal Outcome.
-function consumeResultMessage(
+export function consumeResultMessage(
   ctx: BridgeSessionState,
   run: QueryRun,
   turn: Turn,
   message: Extract<SDKMessage, { type: "result" }>,
 ): Outcome | undefined {
+  const terminalReason = (message as { terminal_reason?: string })
+    .terminal_reason;
+  if (
+    (turn.pendingSteers.size > 0 || turn.steeringInFlight) &&
+    (terminalReason === "aborted_streaming" ||
+      terminalReason === "aborted_tools")
+  ) {
+    turn.steeringInFlight = false;
+    turn.writing = false;
+    if (turn.hasEmittedText) {
+      turn.needsTextSeparator = true;
+    }
+    return undefined;
+  }
   if (
     message.subtype === "success" &&
     !message.is_error &&
@@ -169,6 +202,7 @@ function consumeResultMessage(
     deferResultForBackgroundSubagents(ctx, run, turn, message);
     return undefined;
   }
+  turn.steersClosed = true;
   turn.deferredResult = null;
   recordResultUsage(ctx, run, turn, message);
   if (message.subtype === "success" && !message.is_error) {
@@ -203,6 +237,52 @@ function consumeResultMessage(
       retryAfterMs: turn.lastRateLimitRetryAfterMs ?? null,
     },
   };
+}
+
+// Tracks mid-turn steer delivery/rejection lifecycle events and echoed user message UUIDs.
+export function consumeSteerLifecycle(
+  ctx: Pick<BridgeSessionState, "emit">,
+  turn: Pick<Turn, "id" | "pendingSteers">,
+  message: unknown,
+): boolean {
+  const raw = message as {
+    type?: string;
+    subtype?: string;
+    command_uuid?: string;
+    state?: string;
+    user_message_uuid?: string;
+    user_message_uuids?: string[];
+  };
+  if (raw.type === "system" && raw.subtype === "command_lifecycle") {
+    const steerId = raw.command_uuid;
+    if (steerId && turn.pendingSteers.has(steerId)) {
+      if (raw.state === "started") {
+        turn.pendingSteers.delete(steerId);
+      } else if (
+        raw.state === "cancelled" ||
+        raw.state === "discarded" ||
+        raw.state === "refused"
+      ) {
+        turn.pendingSteers.delete(steerId);
+        ctx.emit({
+          type: "steerRejected",
+          turnId: turn.id,
+          steerId,
+          reason: `Claude steer ${raw.state}`,
+        });
+      }
+    }
+    return true;
+  }
+  if (raw.user_message_uuid) {
+    turn.pendingSteers.delete(raw.user_message_uuid);
+  }
+  if (Array.isArray(raw.user_message_uuids)) {
+    for (const id of raw.user_message_uuids) {
+      turn.pendingSteers.delete(id);
+    }
+  }
+  return false;
 }
 
 // Returns undefined to continue the turn, or an Outcome when the turn has ended.
@@ -318,6 +398,7 @@ function consumeMessage(
     }
     return;
   }
+  if (consumeSteerLifecycle(ctx, turn, message)) return;
   if (consumeStructuredMessage(ctx, turn, message)) return;
   if (message.type !== "result") return;
   return consumeResultMessage(ctx, run, turn, message);
@@ -350,6 +431,7 @@ async function consume(ctx: BridgeSessionState, run: QueryRun) {
         break;
       }
       if (result) {
+        const hadUndrainedSteers = rejectUndrainedSteers(ctx, turn);
         await ctx.subagents.settlePendingHydrations();
         if (ctx.active === turn && run.boundTurnId === turn.id) {
           ctx.finish(
@@ -357,6 +439,11 @@ async function consume(ctx: BridgeSessionState, run: QueryRun) {
             run.boundTurnId,
           );
           run.boundTurnId = undefined;
+        }
+        if (hadUndrainedSteers) {
+          run.prompts.end();
+          run.abort.abort();
+          break;
         }
       }
     }
@@ -387,6 +474,9 @@ async function consume(ctx: BridgeSessionState, run: QueryRun) {
     if (run.boundTurnId !== undefined) {
       const boundId = run.boundTurnId;
       run.boundTurnId = undefined;
+      if (ctx.active?.id === boundId) {
+        rejectUndrainedSteers(ctx, ctx.active);
+      }
       ctx.finish(
         ctx.active?.stopping || ctx.closing
           ? { status: "interrupted" }

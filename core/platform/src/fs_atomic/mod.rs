@@ -18,6 +18,12 @@ pub use self::contained::{
     read_bounded_regular_file_contained, read_bounded_regular_file_contained_with_metadata,
     write_bytes_atomic_contained,
 };
+pub use tempfile::TempDir;
+
+/// Creates an isolated temporary directory prefixed with `prefix` via `tempfile::Builder`.
+pub fn create_ephemeral_temp_dir(prefix: &str) -> io::Result<TempDir> {
+    tempfile::Builder::new().prefix(prefix).tempdir()
+}
 
 /// Bounded exponential retry backoff delays (ms) absorbing transient OS file locks on rename.
 pub const DEFAULT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 400];

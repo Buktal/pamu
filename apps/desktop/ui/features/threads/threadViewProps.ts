@@ -7,6 +7,7 @@ import type {
   ProviderCapabilities,
   Thread,
   ThreadSnapshot,
+  Workspace,
 } from "@pamu/contracts";
 import type { RefObject } from "react";
 import type { ComposerEditorHandle } from "@/features/threads/composer";
@@ -19,6 +20,7 @@ import { useNavigationStore } from "@/state";
 import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
 import type { useThreadComposerSession } from "./submission/useThreadComposerSession";
+import type { UseThreadDailyDriverParams } from "./submission/useThreadDailyDriver";
 import type { ThreadProjectionSummary } from "./submission/useThreadProjectionState";
 import type { ThreadComposerAreaProps } from "./ThreadComposerArea";
 import type { useThreadActions } from "./useThreadActions";
@@ -73,6 +75,57 @@ export function resolveThreadComposerCapabilities(
     driverCapabilities?.[thread.provider.provider] ??
     getDefaultProviderCapabilities(thread.provider.provider)
   );
+}
+
+// Assembles `useThreadDailyDriver` parameters including native mid-turn steer eligibility.
+export function buildThreadDailyDriverParams(params: {
+  thread: Thread;
+  workspace: Workspace | null;
+  summary: ThreadProjectionSummary;
+  actions: ReturnType<typeof useThreadActions>;
+  session: ReturnType<typeof useThreadComposerSession>;
+  hasPendingInteraction: boolean;
+  hasPendingProviderSwitch: boolean;
+  exitSettling: boolean;
+  composerEditorRef: RefObject<ComposerEditorHandle | null>;
+}): UseThreadDailyDriverParams {
+  const {
+    thread,
+    workspace,
+    summary,
+    actions,
+    session,
+    hasPendingInteraction,
+    hasPendingProviderSwitch,
+    exitSettling,
+    composerEditorRef,
+  } = params;
+  const canSteerActiveTurn =
+    Boolean(summary.snapshot?.capabilities?.steer) &&
+    actions.activity.activeTurnRunning &&
+    summary.activeTurn?.kind === "standard" &&
+    summary.activeTurn.status !== "stopping" &&
+    summary.compactionState === "idle" &&
+    !hasPendingInteraction &&
+    !hasPendingProviderSwitch &&
+    !summary.isArchived &&
+    !exitSettling;
+  return {
+    threadId: thread.id,
+    workspaceId: workspace?.id ?? thread.workspaceId ?? null,
+    worktreePath: thread.worktreePath ?? null,
+    turns: summary.turns,
+    activeTurnRunning: actions.activity.activeTurnRunning,
+    canInterrupt: actions.activity.canInterrupt,
+    canSteerActiveTurn,
+    isArchived: summary.isArchived,
+    exitSettling,
+    hasPendingRequests: hasPendingInteraction,
+    hasPendingProviderSwitch,
+    hasUnsentDraft: session.hasUnsentDraft,
+    composerEditorRef,
+    onCompact: actions.handleCompact,
+  };
 }
 
 // Assembles the `useThreadActions` argument object from derived thread projection, switch, and session state.

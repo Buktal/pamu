@@ -467,3 +467,62 @@ impl ProbePreemptionCoordinator {
         })
     }
 }
+
+impl super::AgentRuntime {
+    /// Resolves `(adapter, launch, fell_back)` for stateless auxiliary text generation from an
+    /// explicit instance ID, the workspace default instance, or the first enabled instance.
+    pub(crate) async fn resolve_text_generation_provider(
+        &self,
+        workspace_id: uuid::Uuid,
+        requested_instance_id: Option<&str>,
+    ) -> Result<(Arc<dyn ProviderAdapter>, ResolvedProviderLaunch, bool), RuntimeError> {
+        let explicit = requested_instance_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(ToOwned::to_owned);
+        let candidate_id = if let Some(id) = explicit.clone() {
+            Some(id)
+        } else {
+            self.inner
+                .store
+                .read(move |store| Ok(store.workspace(workspace_id)?.default_instance_id))
+                .await?
+        };
+        let resolver = &self.inner.instance_resolver;
+        let resolved = candidate_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .and_then(|id| match resolver.resolve_instance(id) {
+                Ok(inst) if inst.enabled => Some(inst),
+                _ => None,
+            });
+        let (target, fell_back) = match resolved {
+            Some(inst) => (inst, false),
+            None => {
+                let descriptors = resolver.list_descriptors();
+                let picked_id = descriptors
+                    .iter()
+                    .find(|d| d.enabled)
+                    .map(|d| d.instance_id.clone())
+                    .ok_or_else(|| {
+                        RuntimeError::Core(RuntimeCoreError::ProviderInstanceNotFound(
+                            "No enabled provider instance configured".into(),
+                        ))
+                    })?;
+                (resolver.resolve_instance(&picked_id)?, explicit.is_some())
+            }
+        };
+        let adapter = self
+            .inner
+            .providers
+            .get(target.runtime_launch.spec.provider.as_str())
+            .cloned()
+            .ok_or_else(|| {
+                RuntimeError::Core(RuntimeCoreError::UnknownProvider(
+                    target.runtime_launch.spec.provider.clone(),
+                ))
+            })?;
+        Ok((adapter, target.runtime_launch, fell_back))
+    }
+}

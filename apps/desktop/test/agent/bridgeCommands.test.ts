@@ -30,12 +30,15 @@ import {
 import { resetTestTransports } from "#test/support/transportHarness";
 import {
   cancelSubagent,
+  cancelTextGeneration,
   cancelThreadCompaction,
   compactThread,
   createWorkspaceDirectory,
   createWorkspaceFile,
   exportThread,
   forkThread,
+  generateCommitMessage,
+  generatePullRequestDraft,
   getAttachmentPreview,
   getThreadContextHandoff,
   grepWorkspaceFiles,
@@ -46,6 +49,7 @@ import {
   previewThreadDelete,
   probeProviderInstance,
   readWorkspaceFilePreview,
+  regenerateTurn,
   relocateWorkspace,
   renameThread,
   renameWorkspaceEntry,
@@ -54,6 +58,7 @@ import {
   searchWorkspaceFiles,
   setThreadPinned,
   setWorkspaceAutoRunWorktreeSetup,
+  steerTurn,
   trashWorkspaceEntry,
   updateWorkspaceDefaults,
   watchWorkspaceGit,
@@ -941,5 +946,131 @@ describe("In-memory desktop bridge command wrappers", () => {
       "provider_instance_not_found",
       "err-inst",
     );
+  });
+
+  test("covers mid-turn steer, turn regeneration, and stateless Git/PR text generation commands", async () => {
+    const fake = installFakeTauriBridge({
+      handlers: {
+        agent_steer_turn: () => ({ steerId: "st-1", turnId: "turn-9" }),
+        agent_regenerate_turn: () => ({ id: "turn-10" }),
+        agent_git_generate_commit_message: () => ({
+          message: "feat: add steer and regen",
+        }),
+        agent_pr_generate_draft: () => ({
+          title: "feat: daily workflow improvements",
+          body: "## Summary\n- Add steer and regen",
+        }),
+        agent_cancel_text_generation: () => undefined,
+      },
+    });
+
+    const steerRes = await steerTurn({
+      threadId: "t-1",
+      input: {
+        prompt: "Focus on tests",
+        attachments: [],
+        references: [],
+      },
+    });
+    expect(steerRes).toEqual({ steerId: "st-1", turnId: "turn-9" });
+
+    const regenRes = await regenerateTurn({
+      threadId: "t-1",
+      input: {
+        sourceTurnId: "turn-9",
+        permissionMode: "auto_edit",
+        modelId: "o3",
+        reasoningEffort: "medium",
+      },
+    });
+    expect(regenRes.id).toBe("turn-10");
+
+    const commitRes = await generateCommitMessage({
+      requestId: "req-commit-1",
+      workspaceId: "ws-1",
+      worktreePath: null,
+      includeUnstaged: true,
+      amend: false,
+      instanceId: "claude",
+      modelId: null,
+      reasoningEffort: null,
+    });
+    expect(commitRes.message).toBe("feat: add steer and regen");
+
+    const prRes = await generatePullRequestDraft({
+      requestId: "req-pr-1",
+      workspaceId: "ws-1",
+      worktreePath: null,
+      baseBranch: "main",
+      targetRemote: "origin",
+      instanceId: "claude",
+      modelId: null,
+      reasoningEffort: null,
+      locale: "en-US",
+    });
+    expect(prRes.title).toBe("feat: daily workflow improvements");
+
+    await cancelTextGeneration("req-pr-1");
+
+    expect(fake.invokes).toEqual([
+      {
+        command: "agent_steer_turn",
+        args: {
+          threadId: "t-1",
+          input: {
+            prompt: "Focus on tests",
+            attachments: [],
+            references: [],
+          },
+        },
+      },
+      {
+        command: "agent_regenerate_turn",
+        args: {
+          threadId: "t-1",
+          input: {
+            sourceTurnId: "turn-9",
+            permissionMode: "auto_edit",
+            modelId: "o3",
+            reasoningEffort: "medium",
+          },
+        },
+      },
+      {
+        command: "agent_git_generate_commit_message",
+        args: {
+          request: {
+            requestId: "req-commit-1",
+            workspaceId: "ws-1",
+            worktreePath: null,
+            includeUnstaged: true,
+            amend: false,
+            instanceId: "claude",
+            modelId: null,
+            reasoningEffort: null,
+          },
+        },
+      },
+      {
+        command: "agent_pr_generate_draft",
+        args: {
+          request: {
+            requestId: "req-pr-1",
+            workspaceId: "ws-1",
+            worktreePath: null,
+            baseBranch: "main",
+            targetRemote: "origin",
+            instanceId: "claude",
+            modelId: null,
+            reasoningEffort: null,
+            locale: "en-US",
+          },
+        },
+      },
+      {
+        command: "agent_cancel_text_generation",
+        args: { requestId: "req-pr-1" },
+      },
+    ]);
   });
 });

@@ -123,6 +123,7 @@ function makeTimelineRow(
     showUserRow,
     hasPendingInteraction: false,
     canRetry: false,
+    isLatestStandardTurn: false,
     presentation: buildTurnWorkPresentation(turn, {
       hasPendingInteraction: false,
     }),

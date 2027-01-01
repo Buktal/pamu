@@ -269,7 +269,7 @@ impl LocalServers {
 
     /// Looks up any live cached server matching `(instance_id, executable, env_fingerprint)`,
     /// preferring an entry whose workspace matches `canonical_workspace` when available.
-    fn find_running_for_instance(
+    pub(crate) fn find_running_for_instance(
         &self,
         instance_id: &str,
         executable: &Path,
@@ -387,7 +387,7 @@ pub(crate) struct LocalServer {
 
 impl LocalServer {
     /// Checks whether the managed child process is still running, logging a redacted stderr tail if exited.
-    async fn is_alive(&self, secret_values: &[String]) -> bool {
+    pub(crate) async fn is_alive(&self, secret_values: &[String]) -> bool {
         match self.child.lock().await.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
@@ -566,7 +566,7 @@ pub(crate) fn merge_opencode_config_disabled_mcps(
 }
 
 /// Spawns a local OpenCode 2.x server with generated `OPENCODE_PASSWORD` and verifies `GET /api/info`.
-async fn launch_local_v2_server(
+pub(crate) async fn launch_local_v2_server(
     executable: &Path,
     workspace: &Path,
     launch: &ResolvedProviderLaunch,
@@ -694,7 +694,7 @@ fn apply_instance_env(command: &mut tokio::process::Command, entries: &[(String,
 }
 
 /// Computes a deterministic SHA-256 hex fingerprint for custom instance environment variables.
-fn compute_env_fingerprint(entries: &[(String, String)]) -> String {
+pub(crate) fn compute_env_fingerprint(entries: &[(String, String)]) -> String {
     let mut sorted: Vec<(&str, &str)> = entries
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))

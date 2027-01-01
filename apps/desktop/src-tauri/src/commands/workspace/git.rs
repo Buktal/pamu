@@ -402,3 +402,42 @@ pub async fn agent_git_cancel_clone(
 ) -> HostResult<bool> {
     Ok(host.require_services()?.git.cancel_git_clone(&operation_id))
 }
+
+/// Generates a Git commit message using stateless read-only AI text generation.
+#[tauri::command]
+pub async fn agent_git_generate_commit_message(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: pamu_agent_runtime::GenerateCommitMessageRequest,
+) -> HostResult<pamu_agent_runtime::GeneratedCommitMessage> {
+    host.require_services()?
+        .text_generation
+        .generate_commit_message(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Generates a pull request title and Markdown body using stateless read-only AI text generation.
+#[tauri::command]
+pub async fn agent_pr_generate_draft(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: pamu_agent_runtime::GeneratePullRequestDraftRequest,
+) -> HostResult<pamu_agent_runtime::GeneratedPullRequestDraft> {
+    host.require_services()?
+        .text_generation
+        .generate_pull_request_draft(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Cancels an active stateless AI text generation request by `request_id`.
+#[tauri::command]
+pub async fn agent_cancel_text_generation(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request_id: Uuid,
+) -> HostResult<()> {
+    host.require_services()?.text_generation.cancel(request_id);
+    Ok(())
+}

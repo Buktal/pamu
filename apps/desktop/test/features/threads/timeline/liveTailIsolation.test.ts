@@ -569,7 +569,7 @@ describe("buildTimelineRows WeakMap identity caching", () => {
   test("buildSingleTimelineRow shares WeakMap identity cache with buildTimelineRows", () => {
     const turn = makeTurn("t-shared", "running", "Initial output");
     const batchRows = buildTimelineRows([turn]);
-    const singleRow = buildSingleTimelineRow(turn, false, false);
+    const singleRow = buildSingleTimelineRow(turn, false, false, true);
     expect(singleRow).toBe(batchRows[0]);
     expect(singleRow.presentation).toBe(batchRows[0]?.presentation);
 
@@ -577,7 +577,12 @@ describe("buildTimelineRows WeakMap identity caching", () => {
       ...turn,
       response: "Updated output",
     };
-    const updatedSingle = buildSingleTimelineRow(updatedTurn, false, false);
+    const updatedSingle = buildSingleTimelineRow(
+      updatedTurn,
+      false,
+      false,
+      true,
+    );
     expect(updatedSingle).not.toBe(batchRows[0]);
     expect(buildTimelineRows([updatedTurn])[0]).toBe(updatedSingle);
   });

@@ -219,7 +219,7 @@ impl State {
     }
 
     /// Resolves the cached or connection-scoped `instance_id` for `thread_id` without touching SQLite.
-    fn known_instance_id(&self, thread_id: Uuid) -> Option<String> {
+    pub(in crate::runtime) fn known_instance_id(&self, thread_id: Uuid) -> Option<String> {
         self.thread_meta
             .peek(&thread_id)
             .map(|meta| meta.instance_id.clone())
@@ -351,6 +351,18 @@ impl State {
             }
             ProviderEvent::SubagentItemDelta { turn_id, delta } => {
                 self.receive_subagent_item_delta(thread_id, turn_id, delta, now_ms)
+            }
+            ProviderEvent::SteerAccepted { turn_id, steer_id } => {
+                self.receive_steer_event(thread_id, turn_id, steer_id, true, None, now_ms);
+                DeferredReceiveAction::None
+            }
+            ProviderEvent::SteerRejected {
+                turn_id,
+                steer_id,
+                reason,
+            } => {
+                self.receive_steer_event(thread_id, turn_id, steer_id, false, Some(reason), now_ms);
+                DeferredReceiveAction::None
             }
             other => {
                 let Some(turn) = self.connections.get(&thread_id).and_then(|c| c.turn) else {
@@ -679,27 +691,6 @@ impl State {
             live_started_at,
             usage,
             now_ms,
-        }
-    }
-
-    /// Updates bounded per-instance passive failure diagnostics when a turn settles.
-    fn record_instance_finish_failure(
-        &self,
-        thread_id: Uuid,
-        status: TurnStatus,
-        failure_detail: Option<&FailureDetail>,
-        now_ms: i64,
-    ) {
-        if let (Some(inner), Some(instance_id)) =
-            (self.weak_inner.upgrade(), self.known_instance_id(thread_id))
-        {
-            inner.usage.record_instance_finish_failure(
-                instance_id,
-                thread_id,
-                status,
-                failure_detail,
-                now_ms,
-            );
         }
     }
 

@@ -1,6 +1,6 @@
 /**
- * Compact non-blocking audit note rendered inline in the turn stream whenever a saved
- * workspace command rule automatically allowed or denied an approval request.
+ * Compact inline workspace command-rule audit row rendered in the turn stream when a rule
+ * auto-allows or auto-denies a shell command.
  */
 
 import { ShieldBan, ShieldCheck } from "lucide-react";

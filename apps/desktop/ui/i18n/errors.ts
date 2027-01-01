@@ -62,6 +62,11 @@ const zhErrorCodes = {
     "远端仓库拒绝了本次推送，请检查保护分支或服务端钩子规则。",
   git_push_timeout: "Git 推送超时（超过 5 分钟），已停止操作并清理现场。",
   git_push_cancelled: "已取消本次 Git 推送。",
+  text_generation_cancelled: "已取消 AI 内容生成。",
+  steer_not_supported: "当前智能体不支持在回复进行中直接引导。",
+  steer_limit_reached: "本次回复的实时引导已达上限（最多 16 条）。",
+  invalid_steer_payload:
+    "实时引导内容无效、超出长度限制，或包含斜杠命令/技能。",
   git_push_failed: "Git 推送失败，请查看诊断信息后重试。",
   pull_request_unsupported_host:
     "当前远端托管平台暂不支持内置 PR 集成，请通过浏览器对比链接手动创建。",
@@ -326,6 +331,12 @@ const enErrorCodes = {
     "The remote repository rejected this push. Check branch protection rules or server hooks.",
   git_push_timeout: "Git push timed out after 5 minutes and was stopped.",
   git_push_cancelled: "Git push was cancelled.",
+  text_generation_cancelled: "AI generation was cancelled.",
+  steer_not_supported:
+    "This agent does not support live steering during an active reply.",
+  steer_limit_reached: "Live guidance limit reached for this reply (max 16).",
+  invalid_steer_payload:
+    "Live guidance is invalid, exceeds size limits, or includes slash commands or skills.",
   git_push_failed: "Git push failed. Inspect the details and try again.",
   pull_request_unsupported_host:
     "Built-in pull request integration is not supported for this host. Use the browser compare link instead.",

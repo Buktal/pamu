@@ -399,6 +399,68 @@ impl State {
         }
     }
 
+    /// Applies a provider `SteerAccepted` or `SteerRejected` receipt onto the active live turn.
+    pub(in crate::runtime) fn receive_steer_event(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        steer_id: Uuid,
+        accepted: bool,
+        reason: Option<String>,
+        now_ms: i64,
+    ) {
+        let updated = self
+            .live_turns
+            .get_mut(&thread_id)
+            .filter(|live| live.turn_id() == turn_id)
+            .and_then(|live| live.settle_user_steer(steer_id, accepted, reason, now_ms, false));
+        if let Some(item) = updated {
+            self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item });
+            self.enqueue_persist_live_turn(thread_id);
+        }
+    }
+
+    /// Rejects a pending steer whose command failed to reach the provider and strips rolled-back attachments.
+    pub(in crate::runtime) fn reject_unsent_steer(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        steer_id: Uuid,
+        reason: String,
+        now_ms: i64,
+    ) {
+        let updated = self
+            .live_turns
+            .get_mut(&thread_id)
+            .filter(|live| live.turn_id() == turn_id)
+            .and_then(|live| live.settle_user_steer(steer_id, false, Some(reason), now_ms, true));
+        if let Some(item) = updated {
+            self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item });
+            self.enqueue_persist_live_turn(thread_id);
+        }
+    }
+
+    /// Updates bounded per-instance passive failure diagnostics when a turn settles.
+    pub(in crate::runtime) fn record_instance_finish_failure(
+        &self,
+        thread_id: Uuid,
+        status: TurnStatus,
+        failure_detail: Option<&pamu_provider_api::FailureDetail>,
+        now_ms: i64,
+    ) {
+        if let (Some(inner), Some(instance_id)) =
+            (self.weak_inner.upgrade(), self.known_instance_id(thread_id))
+        {
+            inner.usage.record_instance_finish_failure(
+                instance_id,
+                thread_id,
+                status,
+                failure_detail,
+                now_ms,
+            );
+        }
+    }
+
     /// Closes all pending interaction requests currently open on `thread_id`.
     pub(in crate::runtime) fn close_requests(&mut self, thread_id: Uuid) {
         let request_ids = self

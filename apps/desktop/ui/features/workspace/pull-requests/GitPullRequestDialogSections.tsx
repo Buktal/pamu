@@ -18,6 +18,7 @@ import {
   CloudUpload,
   GitPullRequest,
   RefreshCw,
+  Sparkles,
   Terminal,
 } from "lucide-react";
 import { useId } from "react";
@@ -29,6 +30,8 @@ import {
   AppTextarea,
   FormFieldLabel,
 } from "@/components/FormField";
+import { GuardedActionButton } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
@@ -441,6 +444,53 @@ function GitPullRequestCreateErrorAlert({
   );
 }
 
+// Renders the inline AI Generate / Regenerate / Cancel button beside the PR Title label.
+function PullRequestGenerateDraftButton({
+  generating,
+  disabled,
+  hasDraft,
+  disabledTooltip,
+  onGenerate,
+  onCancel,
+}: {
+  generating: boolean;
+  disabled: boolean;
+  hasDraft: boolean;
+  disabledTooltip: string | null;
+  onGenerate: () => void;
+  onCancel?: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <GuardedActionButton
+      type="button"
+      variant="outline"
+      size="xs"
+      data-testid="pr-generate-draft-button"
+      aria-label={
+        generating ? t("pullRequests.cancelGenerateDraftAria") : undefined
+      }
+      disabled={!generating && disabled}
+      disabledReason={!generating ? disabledTooltip : null}
+      tooltipSide="top"
+      onClick={generating ? (onCancel ?? onGenerate) : onGenerate}
+    >
+      {generating ? (
+        <AppSpinner className="size-3" />
+      ) : (
+        <Sparkles data-icon="inline-start" />
+      )}
+      <span>
+        {generating
+          ? t("pullRequests.cancelGenerateDraftAction")
+          : hasDraft
+            ? t("pullRequests.regenerateDraftAction")
+            : t("pullRequests.generateDraftAction")}
+      </span>
+    </GuardedActionButton>
+  );
+}
+
 interface GitPullRequestCreateFormProps {
   prepare: PreparePullRequestResult;
   selectedTargetRemote?: string | null;
@@ -449,6 +499,8 @@ interface GitPullRequestCreateFormProps {
   body: string;
   draft: boolean;
   disabled: boolean;
+  generatingDraft?: boolean;
+  generationError?: string | null;
   pushError?: string | null;
   requiresDefaultBranchPushConfirm?: boolean;
   confirmDefaultBranchPush?: boolean;
@@ -461,6 +513,8 @@ interface GitPullRequestCreateFormProps {
   onTitleChange: (value: string) => void;
   onBodyChange: (value: string) => void;
   onDraftChange: (draft: boolean) => void;
+  onGenerateDraft?: () => void;
+  onCancelGenerateDraft?: () => void;
   onRecheck: () => void;
   onSubmitShortcut?: () => void;
 }
@@ -505,17 +559,35 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
       />
 
       <div className="flex flex-col gap-1.5">
-        <FormFieldLabel
-          htmlFor="pr-title-input"
-          className="text-sm font-medium"
-        >
-          {t("pullRequests.titleLabel")}
-        </FormFieldLabel>
+        <div className="flex items-center justify-between gap-2">
+          <FormFieldLabel
+            htmlFor="pr-title-input"
+            className="text-sm font-medium"
+          >
+            {t("pullRequests.titleLabel")}
+          </FormFieldLabel>
+          {props.onGenerateDraft && (
+            <PullRequestGenerateDraftButton
+              generating={Boolean(props.generatingDraft)}
+              disabled={props.disabled || !props.baseBranch.trim()}
+              hasDraft={
+                props.title.trim().length > 0 || props.body.trim().length > 0
+              }
+              disabledTooltip={
+                !props.baseBranch.trim()
+                  ? t("pullRequests.generateDraftDisabledNoBase")
+                  : null
+              }
+              onGenerate={props.onGenerateDraft}
+              onCancel={props.onCancelGenerateDraft}
+            />
+          )}
+        </div>
         <Input
           id="pr-title-input"
           data-testid="pr-title-input"
           value={props.title}
-          disabled={props.disabled}
+          disabled={props.disabled || Boolean(props.generatingDraft)}
           placeholder={t("pullRequests.titlePlaceholder")}
           onKeyDown={handleKeyDown}
           onChange={(event) => props.onTitleChange(event.target.value)}
@@ -531,13 +603,29 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           id="pr-body-input"
           data-testid="pr-body-input"
           value={props.body}
-          disabled={props.disabled}
+          disabled={props.disabled || Boolean(props.generatingDraft)}
           placeholder={t("pullRequests.bodyPlaceholder")}
           onKeyDown={handleKeyDown}
           onChange={(event) => props.onBodyChange(event.target.value)}
           className="field-sizing-fixed min-h-24 max-h-44 rounded-lg border-input-border bg-input text-sm text-foreground"
         />
+        {props.generatingDraft && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {t("pullRequests.generatingDraftStatus")}
+          </span>
+        )}
       </div>
+
+      {props.generationError && (
+        <StatusAlert
+          tone="destructive"
+          density="compact"
+          data-testid="pr-generate-draft-error"
+          icon={<AlertCircle />}
+          description={props.generationError}
+          className="rounded-lg"
+        />
+      )}
 
       <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3">
         <div className="flex min-w-0 flex-col gap-0.5">

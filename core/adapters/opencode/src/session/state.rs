@@ -1,7 +1,10 @@
 //! Shared OpenCode 2.x per-turn and session state structs decoupling `open`, `dispatch`,
 //! `handlers`, and `runner` into an acyclic module graph.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
@@ -18,6 +21,7 @@ use crate::{
 /// context-usage invalidation, and pending interaction tracking to `TurnDriver`.
 pub(super) struct Turn {
     pub(super) driver: TurnDriver<PendingRequest>,
+    pub(super) pending_steers: HashMap<String, Uuid>,
     pub(super) usage_accum: pamu_provider_api::TurnUsageReport,
     pub(super) last_retry_reset_at_ms: Option<i64>,
     pub(super) last_retry_after_ms: Option<u64>,
@@ -33,6 +37,7 @@ impl Turn {
         };
         Self {
             driver,
+            pending_steers: HashMap::new(),
             usage_accum: pamu_provider_api::TurnUsageReport::default(),
             last_retry_reset_at_ms: None,
             last_retry_after_ms: None,

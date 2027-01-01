@@ -436,6 +436,7 @@ fn create_main_window(
         terminals: services.terminals,
         git: services.git,
         pull_requests: services.pull_requests,
+        text_generation: services.text_generation,
         workspace_files: services.workspace_files,
         attachments: services.attachments,
         worktrees: services.worktrees,

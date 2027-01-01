@@ -46,6 +46,7 @@ export const traceLocale = defineLocaleBundle({
       noMatchesTitle: "没有匹配的轨迹步骤",
       noMatchesDescription: "调整搜索关键词或关闭异常筛选后重试。",
       stepUserTurn: "用户输入",
+      stepUserSteer: "实时引导",
       stepReasoning: "推理过程",
       stepAssistantText: "助手回复",
       stepPlanUpdate: "更新计划",
@@ -145,6 +146,7 @@ export const traceLocale = defineLocaleBundle({
       noMatchesDescription:
         "Try a different keyword or disable the issues filter.",
       stepUserTurn: "User input",
+      stepUserSteer: "Live guidance",
       stepReasoning: "Reasoning",
       stepAssistantText: "Assistant reply",
       stepPlanUpdate: "Plan update",

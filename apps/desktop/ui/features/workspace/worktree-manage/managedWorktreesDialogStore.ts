@@ -77,6 +77,7 @@ export interface ManagedWorktreesDialogState {
   removing: boolean;
   mergeBackPanel: MergeBackPanelState | null;
   merging: boolean;
+  dispatchingConflictToAgent: boolean;
   bulkCleanupConfirm: BulkCleanupConfirmState | null;
   bulkCleaning: boolean;
   togglingAutoRun: boolean;
@@ -95,6 +96,7 @@ export interface ManagedWorktreesDialogState {
   setMergeBackStrategy: (strategy: WorktreeMergeStrategy) => void;
   setMergeBackRemoveAfterMerge: (checked: boolean) => void;
   submitMergeBack: () => Promise<boolean>;
+  resolveMergeBackConflictsWithAgent: () => Promise<boolean>;
   requestBulkCleanup: () => void;
   cancelBulkCleanup: () => void;
   setBulkCleanupDeleteMergedBranches: (checked: boolean) => void;
@@ -160,6 +162,7 @@ function createIdleDialogSlice(): Pick<
   | "removing"
   | "mergeBackPanel"
   | "merging"
+  | "dispatchingConflictToAgent"
   | "bulkCleanupConfirm"
   | "bulkCleaning"
   | "togglingAutoRun"
@@ -176,6 +179,7 @@ function createIdleDialogSlice(): Pick<
     removing: false,
     mergeBackPanel: null,
     merging: false,
+    dispatchingConflictToAgent: false,
     bulkCleanupConfirm: null,
     bulkCleaning: false,
     togglingAutoRun: false,

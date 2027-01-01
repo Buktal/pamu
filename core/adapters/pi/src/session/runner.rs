@@ -69,6 +69,9 @@ impl Session {
                     Some(ProviderCommand::Start { turn_id, input }) => self.start(turn_id, input).await?,
                     Some(ProviderCommand::Respond { request_id, reply }) => self.respond(request_id, reply).await?,
                     Some(ProviderCommand::Interrupt { turn_id }) => self.interrupt(turn_id).await?,
+                    Some(ProviderCommand::Steer { turn_id, steer_id, input }) => {
+                        self.steer(turn_id, steer_id, input).await?;
+                    }
                     Some(ProviderCommand::Compact {
                         turn_id,
                         custom_instructions,
@@ -202,6 +205,37 @@ impl Session {
         Ok(())
     }
 
+    /// Sends a mid-turn `prompt` RPC with `streamingBehavior: "steer"` without interrupting the turn.
+    async fn steer(
+        &mut self,
+        turn_id: Uuid,
+        steer_id: Uuid,
+        input: TurnInput,
+    ) -> Result<(), String> {
+        let can_steer = self.turn.as_ref().is_some_and(|turn| {
+            turn.driver.id() == turn_id
+                && !turn.driver.is_stopping()
+                && !turn.driver.is_manual_compaction()
+        });
+        if !can_steer {
+            self.emit(ProviderEvent::SteerRejected {
+                turn_id,
+                steer_id,
+                reason: "Active Pi turn is not steerable".into(),
+            })
+            .await?;
+            return Ok(());
+        }
+        let rpc_id = Uuid::new_v4().to_string();
+        let mut payload = build_prompt_payload(&rpc_id, &input).await;
+        payload["streamingBehavior"] = Value::String("steer".into());
+        self.channel.send(&payload).await?;
+        if let Some(turn) = self.turn.as_mut().filter(|t| t.driver.id() == turn_id) {
+            turn.pending_steers.insert(rpc_id, steer_id);
+        }
+        Ok(())
+    }
+
     /// Forwards the user's reply to a pending extension UI interaction request.
     async fn respond(&mut self, request_id: Uuid, reply: InteractionReply) -> Result<(), String> {
         let Some(id) = self
@@ -279,8 +313,26 @@ impl Session {
         Ok(())
     }
 
-    /// Handles RPC responses matching the active turn's `prompt` or `compact` command.
+    /// Handles RPC responses matching the active turn's `prompt`, `compact`, or mid-turn `steer`.
     async fn handle_response(&mut self, event: &Value) -> Result<(), String> {
+        if let Some(id) = event["id"].as_str()
+            && let Some((turn_id, steer_id)) = self
+                .turn
+                .as_mut()
+                .and_then(|t| t.pending_steers.remove(id).map(|sid| (t.driver.id(), sid)))
+        {
+            let steer_event = if event["success"] == true {
+                ProviderEvent::SteerAccepted { turn_id, steer_id }
+            } else {
+                ProviderEvent::SteerRejected {
+                    turn_id,
+                    steer_id,
+                    reason: error_text(event),
+                }
+            };
+            self.emit(steer_event).await?;
+            return Ok(());
+        }
         let matches_prompt = self
             .turn
             .as_ref()

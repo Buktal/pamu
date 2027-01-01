@@ -12,6 +12,7 @@ mod policy;
 mod session;
 mod session_config;
 mod sessions;
+mod text_gen;
 mod transport;
 
 #[cfg(test)]
@@ -24,7 +25,8 @@ use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
     ProviderCatalog, ProviderDescription, ProviderError, ProviderFuture, ProviderSession,
-    ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext, TextGenerationRequest,
+    TextGenerationResult,
 };
 
 pub use flavor::{
@@ -165,6 +167,16 @@ impl ProviderAdapter for AcpAdapter {
             Some(fut) => fut,
             None => Box::pin(async { None }),
         }
+    }
+
+    /// Runs a stateless, tool-rejected ACP generation call inside an empty temporary directory.
+    fn generate_text(
+        &self,
+        request: TextGenerationRequest,
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<TextGenerationResult, ProviderError>> {
+        let flavor = self.flavor.clone();
+        Box::pin(async move { text_gen::run_generate_text(flavor.as_ref(), request, launch).await })
     }
 
     fn connect(

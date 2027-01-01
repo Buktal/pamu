@@ -16,6 +16,7 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { useStatusCapsuleOpen } from "@/components/status-capsule";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { startLiveElapsedTicker } from "@/features/threads/turn/liveElapsedTicker";
 import { useLayoutStore } from "@/state";
 import {
   isSubagentActiveStatus,
@@ -25,7 +26,6 @@ import {
   SubagentStatusAvatar,
   type SubagentSummaryRowItem,
 } from "./SubagentSummaryRow";
-import { startLiveElapsedTicker } from "./TurnMessageRows";
 
 export { MAX_CAPSULE_SUBAGENT_ENTRIES };
 

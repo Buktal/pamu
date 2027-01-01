@@ -156,6 +156,12 @@ const bridgeControlCommandSchema: z.ZodType<BridgeControlCommand> =
       input: turnInputSchema,
     }),
     z.object({
+      type: z.literal("steer"),
+      turnId: z.string(),
+      steerId: z.string(),
+      input: turnInputSchema,
+    }),
+    z.object({
       type: z.literal("compact"),
       turnId: z.string(),
       customInstructions: defaultedNullableStringSchema,

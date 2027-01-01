@@ -13,7 +13,7 @@ import type {
   WorkspaceReference,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
-import { sendTurn } from "@/agent/client";
+import { regenerateTurn, sendTurn } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import {
   homeAttachmentScope,
@@ -121,6 +121,21 @@ export interface SubmitRetryTurnParams {
   onSubmittingChange: (submitting: boolean) => void;
   onBeforeSend: () => void;
   onLatchRetriedTurn: (failedTurnId: string) => void;
+  onDismissRecovery: (turnId: string) => void;
+  onFailure: (message: string) => void;
+  fallbackError: string;
+  persistExecutionDefaults?: boolean;
+}
+
+export interface SubmitRegenerateTurnParams {
+  canRegenerate: boolean;
+  guard: TurnSubmitGuard;
+  threadId: string;
+  sourceTurnId: string;
+  execution: TurnExecutionSettings;
+  pendingRecoveryTurnId: string | null;
+  onSubmittingChange: (submitting: boolean) => void;
+  onBeforeSend: () => void;
   onDismissRecovery: (turnId: string) => void;
   onFailure: (message: string) => void;
   fallbackError: string;
@@ -425,6 +440,42 @@ export async function submitRetryTurn(
     onFailure: (message) => params.onFailure(message),
     fallbackError: params.fallbackError,
   });
+}
+
+// Regenerates the latest settled standard turn using current composer execution settings.
+export async function submitRegenerateTurn(
+  params: SubmitRegenerateTurnParams,
+): Promise<boolean> {
+  if (!params.canRegenerate) return false;
+  if (!params.guard.tryEnterPreparation()) return false;
+
+  params.onSubmittingChange(true);
+  params.onBeforeSend();
+  try {
+    await ensureLatestHistoryTail(params.threadId);
+    await regenerateTurn({
+      threadId: params.threadId,
+      input: {
+        sourceTurnId: params.sourceTurnId,
+        permissionMode: params.execution.permissionMode,
+        modelId: params.execution.modelId,
+        reasoningEffort: params.execution.reasoningEffort,
+      },
+    });
+    if (params.persistExecutionDefaults !== false) {
+      void persistTurnExecutionDefaults(params.execution);
+    }
+    if (params.pendingRecoveryTurnId) {
+      params.onDismissRecovery(params.pendingRecoveryTurnId);
+    }
+    return true;
+  } catch (error) {
+    params.onFailure(extractErrorMessage(error) || params.fallbackError);
+    return false;
+  } finally {
+    params.guard.leavePreparation();
+    params.onSubmittingChange(false);
+  }
 }
 
 // Explicitly resumes an interrupted thread after user confirmation via the recovery banner, locked on TurnSubmitGuard.

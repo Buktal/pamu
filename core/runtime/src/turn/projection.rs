@@ -114,7 +114,8 @@ pub(crate) fn project_item_for_snapshot_in_place(item: &mut TurnItem, is_live_tu
         | TurnItem::Handoff { .. }
         | TurnItem::ForkNotice { .. }
         | TurnItem::SubagentSummary { .. }
-        | TurnItem::PermissionRuleAudit { .. } => {}
+        | TurnItem::PermissionRuleAudit { .. }
+        | TurnItem::UserSteer { .. } => {}
         TurnItem::Reasoning {
             text,
             has_more_detail,
@@ -193,7 +194,8 @@ pub(crate) fn extract_item_detail(item: &TurnItem) -> Option<TurnItemDetail> {
         | TurnItem::Handoff { .. }
         | TurnItem::ForkNotice { .. }
         | TurnItem::SubagentSummary { .. }
-        | TurnItem::PermissionRuleAudit { .. } => None,
+        | TurnItem::PermissionRuleAudit { .. }
+        | TurnItem::UserSteer { .. } => None,
     }
 }
 

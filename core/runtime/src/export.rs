@@ -309,20 +309,7 @@ fn append_turn_item_markdown(out: &mut String, item: &TurnItem, wrote_text: &mut
         }
         TurnItem::PlanUpdate {
             explanation, steps, ..
-        } => {
-            let _ = writeln!(out, "#### Plan Update\n");
-            if let Some(note) = explanation
-                .as_deref()
-                .filter(|value| !value.trim().is_empty())
-            {
-                let _ = writeln!(out, "{note}\n");
-            }
-            for step in steps {
-                let marker = format_plan_step_status(step.status);
-                let _ = writeln!(out, "- [{marker}] {}", step.content);
-            }
-            out.push('\n');
-        }
+        } => append_plan_update_markdown(out, explanation.as_deref(), steps),
         TurnItem::Failure { detail, .. } => {
             let _ = writeln!(
                 out,
@@ -349,6 +336,47 @@ fn append_turn_item_markdown(out: &mut String, item: &TurnItem, wrote_text: &mut
             command,
             ..
         } => append_permission_rule_audit_markdown(out, *effect, pattern, command),
+        TurnItem::UserSteer {
+            prompt,
+            status,
+            reason,
+            ..
+        } => append_user_steer_markdown(out, prompt, *status, reason.as_deref()),
+    }
+}
+
+/// Appends a structured plan update checklist to Markdown export output.
+fn append_plan_update_markdown(
+    out: &mut String,
+    explanation: Option<&str>,
+    steps: &[pamu_provider_api::PlanStep],
+) {
+    let _ = writeln!(out, "#### Plan Update\n");
+    if let Some(note) = explanation.filter(|value| !value.trim().is_empty()) {
+        let _ = writeln!(out, "{note}\n");
+    }
+    for step in steps {
+        let marker = format_plan_step_status(step.status);
+        let _ = writeln!(out, "- [{marker}] {}", step.content);
+    }
+    out.push('\n');
+}
+
+/// Appends one mid-turn user steer item and optional rejection detail to Markdown export output.
+fn append_user_steer_markdown(
+    out: &mut String,
+    prompt: &str,
+    status: crate::model::SteerStatus,
+    reason: Option<&str>,
+) {
+    let label = match status {
+        crate::model::SteerStatus::Pending => "Steer (pending)",
+        crate::model::SteerStatus::Accepted => "Steered",
+        crate::model::SteerStatus::Rejected => "Steer (rejected)",
+    };
+    let _ = writeln!(out, "> **{label}**: {prompt}\n");
+    if let Some(detail) = reason.filter(|s| !s.trim().is_empty()) {
+        let _ = writeln!(out, "> _Reason: {detail}_\n");
     }
 }
 

@@ -10,7 +10,7 @@ import {
 } from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
 import type { HeaderReservedLeftSlot } from "@/components/shell-chrome";
-import { SubagentSidePaneTabIcon } from "@/features/threads/turn/SubagentSummaryRow";
+import { SubagentSidePaneTabIcon } from "@/features/threads/subagents/SubagentSummaryRow";
 import { openWorkspaceFileTabInSidePane } from "@/features/workspace/file-preview";
 import type { useWorkspaceGitSync } from "@/features/workspace/git";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
@@ -52,7 +52,7 @@ const DiffWorkerPoolProvider = lazy(() =>
   })),
 );
 const SubagentDetailPane = lazy(() =>
-  import("@/features/threads/turn/SubagentDetailPane").then((m) => ({
+  import("@/features/threads/subagents/SubagentDetailPane").then((m) => ({
     default: m.SubagentDetailPane,
   })),
 );

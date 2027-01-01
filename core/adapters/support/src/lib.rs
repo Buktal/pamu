@@ -17,6 +17,7 @@ pub mod sessions;
 pub mod skills;
 pub mod stdio;
 pub mod subagents;
+pub mod text_gen;
 pub mod tools;
 pub mod turn;
 
