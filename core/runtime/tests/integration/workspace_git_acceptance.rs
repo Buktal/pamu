@@ -958,6 +958,7 @@ async fn mixed_staged_and_unstaged_commit_scopes_keep_unselected_changes_untouch
             message: "feat: staged subset a".into(),
             include_unstaged: false,
             paths: Some(vec!["a.txt".into()]),
+            amend: false,
         })
         .await
         .unwrap();
@@ -998,6 +999,7 @@ async fn mixed_staged_and_unstaged_commit_scopes_keep_unselected_changes_untouch
             message: "feat: staged full b".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();
@@ -1015,6 +1017,7 @@ async fn mixed_staged_and_unstaged_commit_scopes_keep_unselected_changes_untouch
             message: "feat: include unstaged c and d".into(),
             include_unstaged: true,
             paths: Some(vec!["c.txt".into(), "d.txt".into()]),
+            amend: false,
         })
         .await
         .unwrap();
@@ -1235,6 +1238,7 @@ async fn active_agent_turn_allows_git_reads_and_writes_and_missing_git_keeps_bro
             message: "concurrent".into(),
             include_unstaged: true,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();

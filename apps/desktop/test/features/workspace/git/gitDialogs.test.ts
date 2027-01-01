@@ -73,6 +73,7 @@ function makeStatus(overrides?: {
           : "dev@pamu.local",
       operationInProgress: overrides?.operationInProgress ?? null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     staged:
       stagedCount > 0

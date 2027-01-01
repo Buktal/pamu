@@ -101,6 +101,7 @@ function makeSnapshot(
           : "tester@pamu.local",
       operationInProgress: overrides?.operationInProgress ?? null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     staged,
     unstaged,
@@ -348,6 +349,7 @@ describe("gitWorkflowStore", () => {
         message: "chore: save wip before switch",
         includeUnstaged: true,
         paths: null,
+        amend: false,
       });
       expect(switchAttempts).toBe(2);
       expect(gitStore.getState().status?.summary.currentBranch).toBe("main");
@@ -562,6 +564,7 @@ describe("gitWorkflowStore", () => {
       message: "feat: commit staged only\n\nBody details",
       includeUnstaged: false,
       paths: null,
+      amend: false,
     });
     expect(workflowStore.getState().commitDialogOpen).toBe(true);
     expect(workflowStore.getState().commitMessageDraft).toBe(
@@ -582,6 +585,7 @@ describe("gitWorkflowStore", () => {
       message: "feat: commit staged only\n\nBody details",
       includeUnstaged: true,
       paths: null,
+      amend: false,
     });
     expect(workflowStore.getState().commitDialogOpen).toBe(false);
     expect(workflowStore.getState().commitMessageDraft).toBe("");
@@ -931,6 +935,7 @@ describe("gitWorkflowStore", () => {
         ...base.summary,
         operationInProgress: "merge",
         preparedCommitMessage: "Merge branch 'feature'\n",
+        headCommitMessage: null,
       },
     };
     installTestTransports({

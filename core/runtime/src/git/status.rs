@@ -59,6 +59,7 @@ struct StatusSummaryInputs<'a> {
     user_email: Option<String>,
     operation_in_progress: Option<super::types::GitOperationInProgress>,
     prepared_commit_message: Option<String>,
+    head_commit_message: Option<String>,
 }
 
 /// One parsed entry from `git status --porcelain=v2 -z`.
@@ -103,6 +104,10 @@ pub(crate) fn collect_status_for_resolved(
     let operation_in_progress = detect_operation_in_progress(&repo.git_dir);
     let prepared_commit_message =
         read_prepared_commit_message(&repo.git_dir, operation_in_progress);
+    let head_commit_message = parsed
+        .head_oid
+        .as_deref()
+        .and_then(|_| read_head_commit_message(cli, &repo.repo_root));
     let remote =
         collect_local_remote_status(cli, &repo.repo_root, &repo.git_common_dir, &parsed, &config);
 
@@ -121,6 +126,7 @@ pub(crate) fn collect_status_for_resolved(
         user_email,
         operation_in_progress,
         prepared_commit_message,
+        head_commit_message,
     });
 
     Ok(GitStatusSnapshot {
@@ -296,7 +302,29 @@ fn build_status_summary(inputs: StatusSummaryInputs<'_>) -> GitStatusSummary {
         user_email: inputs.user_email,
         operation_in_progress: inputs.operation_in_progress,
         prepared_commit_message: inputs.prepared_commit_message,
+        head_commit_message: inputs.head_commit_message,
     }
+}
+
+/// Reads the full `HEAD` commit message bounded to `MAX_PREPARED_COMMIT_MSG_BYTES` for amend prefill.
+fn read_head_commit_message(cli: &GitCli, repo_root: &Path) -> Option<String> {
+    let out = cli
+        .run(
+            repo_root,
+            &["log", "-1", "--format=%B", "HEAD"],
+            &[],
+            MAX_PREPARED_COMMIT_MSG_BYTES,
+            None,
+        )
+        .ok()?;
+    if !out.succeeded() || out.truncated {
+        return None;
+    }
+    let trimmed = out
+        .stdout_lossy()
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+    (!trimmed.trim().is_empty()).then_some(trimmed)
 }
 
 /// Reads and sanitizes `.git/MERGE_MSG` (or `SQUASH_MSG`) during paused merge/cherry-pick/revert ops.
@@ -647,7 +675,7 @@ fn parse_porcelain_entry(rest: &str, skip_fields: usize) -> Option<(char, char, 
 }
 
 /// Maps a single porcelain v2 index or worktree status character into `GitChangeKind`.
-fn status_char_to_kind(code: char) -> GitChangeKind {
+pub(super) fn status_char_to_kind(code: char) -> GitChangeKind {
     match code {
         'A' => GitChangeKind::Added,
         'D' => GitChangeKind::Deleted,

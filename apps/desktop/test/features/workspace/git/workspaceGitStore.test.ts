@@ -106,6 +106,7 @@ function buildGitSnapshot(
       userEmail: "tester@pamu.local",
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
       ...options?.summary,
     },
     unstaged,
@@ -237,6 +238,7 @@ describe("workspaceGitStore", () => {
         userEmail: "tester@pamu.local",
         operationInProgress: null,
         preparedCommitMessage: null,
+        headCommitMessage: null,
       },
       unstaged: [
         makeEntry({ path: "src/slow.ts", kind: "modified" }),
@@ -337,6 +339,7 @@ describe("workspaceGitStore", () => {
         userEmail: null,
         operationInProgress: null,
         preparedCommitMessage: null,
+        headCommitMessage: null,
       },
       unstaged: entries,
       staged: [],

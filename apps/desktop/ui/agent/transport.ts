@@ -55,10 +55,13 @@ import type {
   GitBranchListResult,
   GitBranchMutationResult,
   GitChangedEvent,
+  GitCommitDiffResult,
+  GitCommitFilesResult,
   GitCommitRequest,
   GitCommitResult,
   GitDiffResult,
   GitDiffScope,
+  GitLogPage,
   GitPushBranchRequest,
   GitPushBranchResult,
   GitPushPreview,
@@ -437,6 +440,29 @@ export interface AgentTransport {
     startPoint?: string | null;
     worktreePath?: string | null;
   }): Promise<GitBranchMutationResult>;
+  deleteGitBranch(params: {
+    workspaceId: string;
+    branchName: string;
+    force?: boolean;
+    worktreePath?: string | null;
+  }): Promise<GitBranchMutationResult>;
+  getGitLog(params: {
+    workspaceId: string;
+    cursor?: string | null;
+    limit?: number | null;
+    worktreePath?: string | null;
+  }): Promise<GitLogPage>;
+  getGitCommitFiles(params: {
+    workspaceId: string;
+    commitOid: string;
+    worktreePath?: string | null;
+  }): Promise<GitCommitFilesResult>;
+  getGitCommitDiff(params: {
+    workspaceId: string;
+    commitOid: string;
+    path: string;
+    worktreePath?: string | null;
+  }): Promise<GitCommitDiffResult>;
   watchWorkspaceGit(
     workspaceId: string | null,
     worktreePath?: string | null,

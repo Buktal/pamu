@@ -115,7 +115,8 @@ pub(crate) fn unstage_workspace_files(
     collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
-/// Creates a local Git commit with explicit `include_unstaged` vs `stagedOnly` semantics and optional path scoping.
+/// Creates a local Git commit (or amends `HEAD` when `amend` is true) with explicit `include_unstaged`
+/// vs `stagedOnly` semantics and optional path scoping.
 pub(crate) fn commit_workspace_changes(
     cli: &GitCli,
     workspace_id: Uuid,
@@ -123,6 +124,7 @@ pub(crate) fn commit_workspace_changes(
     message: &str,
     include_unstaged: bool,
     paths: Option<&[String]>,
+    amend: bool,
 ) -> Result<GitCommitResult, RuntimeError> {
     let trimmed_message = message.trim();
     if trimmed_message.is_empty() {
@@ -135,7 +137,7 @@ pub(crate) fn commit_workspace_changes(
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
 
-    let active_completion_op = preflight_commit(cli, &repo, paths)?;
+    let active_completion_op = preflight_commit(cli, &repo, paths, amend)?;
 
     let repo_paths = match paths {
         Some([]) => {
@@ -147,7 +149,9 @@ pub(crate) fn commit_workspace_changes(
         None => Vec::new(),
     };
 
-    let commit_oid = if include_unstaged {
+    let commit_oid = if amend {
+        commit_amend(cli, &repo, trimmed_message, include_unstaged)?
+    } else if include_unstaged {
         commit_including_unstaged(
             cli,
             &repo,
@@ -169,11 +173,12 @@ pub(crate) fn commit_workspace_changes(
     })
 }
 
-/// Validates active Git operations, unresolved index conflicts, and author identity without a full status scan.
+/// Validates active Git operations, unresolved index conflicts, amend preconditions, and author identity.
 fn preflight_commit(
     cli: &GitCli,
     repo: &ResolvedRepository,
     paths: Option<&[String]>,
+    amend: bool,
 ) -> Result<Option<GitOperationInProgress>, RuntimeError> {
     let operation_in_progress = detect_operation_in_progress(&repo.git_dir);
     if matches!(
@@ -197,6 +202,23 @@ fn preflight_commit(
                 | GitOperationInProgress::Revert
         )
     });
+    if amend {
+        if active_completion_op.is_some() {
+            return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "Cannot amend a commit while completing a merge, cherry-pick, or revert".into(),
+            )));
+        }
+        if paths.is_some() {
+            return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "Partial commits are not supported when amending the last commit".into(),
+            )));
+        }
+        if resolve_head_oid(cli, &repo.repo_root).is_none() {
+            return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "Cannot amend because the repository has no commits yet".into(),
+            )));
+        }
+    }
     if active_completion_op.is_some() && paths.is_some() {
         return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
             "Partial commits are not supported while completing a merge, cherry-pick, or revert"
@@ -211,6 +233,43 @@ fn preflight_commit(
         )));
     }
     Ok(active_completion_op)
+}
+
+/// Amends `HEAD` with `message`, optionally staging all unstaged/untracked changes first.
+/// Allows message-only amends when no changes are staged.
+fn commit_amend(
+    cli: &GitCli,
+    repo: &ResolvedRepository,
+    message: &str,
+    include_unstaged: bool,
+) -> Result<String, RuntimeError> {
+    if include_unstaged {
+        let add_out = cli.run(
+            &repo.repo_root,
+            &["add", "-A"],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        )?;
+        if !add_out.succeeded() {
+            return Err(map_git_command_error("git add -A", &add_out));
+        }
+    }
+    let commit_out = cli.run(
+        &repo.repo_root,
+        &["commit", "--amend", "-m", message],
+        &[],
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+        None,
+    )?;
+    if !commit_out.succeeded() {
+        return Err(map_git_command_error("git commit --amend", &commit_out));
+    }
+    resolve_head_oid(cli, &repo.repo_root).ok_or_else(|| {
+        RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "提交后未能读取 HEAD 哈希".into(),
+        ))
+    })
 }
 
 /// Stages either the selected paths or all repository changes and commits them cleanly.

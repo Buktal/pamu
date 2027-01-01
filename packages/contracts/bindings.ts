@@ -314,6 +314,18 @@ export const commands = {
 	/** Creates a new local branch (optionally from `start_point`) and switches HEAD to it. */
 	agentGitCreateBranch: (workspaceId: string, branchName: string, startPoint: string | null, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitBranchMutationResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_create_branch", { workspaceId, branchName, startPoint, worktreePath }, options)),
+	/** Deletes a local Git branch (`git branch -d`, or `-D` when `force` is true) and returns structured diagnostics. */
+	agentGitDeleteBranch: (workspaceId: string, branchName: string, force: boolean, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<GitBranchMutationResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_delete_branch", { workspaceId, branchName, force, worktreePath }, options)),
+	/** Returns a cursor-paginated page of linear commit history for `(workspace_id, worktree_path?)`. */
+	agentGitLog: (workspaceId: string, cursor: string | null, limit: number | null, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<GitLogPage, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_log", { workspaceId, cursor, limit, worktreePath }, options)),
+	/** Returns the list of changed files for a historical commit `commit_oid`. */
+	agentGitCommitFiles: (workspaceId: string, commitOid: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<GitCommitFilesResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_commit_files", { workspaceId, commitOid, worktreePath }, options)),
+	/** Returns a bounded 8 MiB read-only diff for `path` in historical commit `commit_oid`. */
+	agentGitCommitDiff: (workspaceId: string, commitOid: string, path: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<GitCommitDiffResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_commit_diff", { workspaceId, commitOid, path, worktreePath }, options)),
 	/** Switches the active `.git` metadata watcher to `(workspace_id, worktree_path?)`, or stops when `None`. */
 	agentGitWatchWorkspace: (workspaceId: string | null, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_watch_workspace", { workspaceId, worktreePath }, options)),
@@ -1616,7 +1628,7 @@ export type GitBranchListResult = {
 };
 
 /**  Stable structured classification for branch switch and branch creation outcomes. */
-export type GitBranchMutationKind = "ok" | "tracked_changes_would_be_overwritten" | "untracked_changes_would_be_overwritten" | "conflicts_present" | "operation_in_progress" | "branch_already_exists" | "target_branch_not_found" | "branch_in_other_worktree" | "invalid_branch_name" | "error";
+export type GitBranchMutationKind = "ok" | "tracked_changes_would_be_overwritten" | "untracked_changes_would_be_overwritten" | "conflicts_present" | "operation_in_progress" | "branch_already_exists" | "target_branch_not_found" | "branch_in_other_worktree" | "branch_not_merged" | "cannot_delete_current_branch" | "invalid_branch_name" | "error";
 
 /**  Structured result returned by `GitService::switch_branch` and `GitService::create_branch`, including conflict paths. */
 export type GitBranchMutationResult = {
@@ -1662,6 +1674,36 @@ export type GitChangedEvent = {
 /**  Typed backend push event for `pamu://git-changed`. */
 export type GitChangedPushEvent = GitChangedEvent;
 
+/**  Bounded 8 MiB single-file unified diff payload for a historical commit. */
+export type GitCommitDiffResult = {
+	commitOid: string,
+	path: string,
+	patch: string,
+	oldContent: string | null,
+	newContent: string | null,
+	isBinary: boolean,
+	truncated: boolean,
+	byteLength: number,
+	limitBytes: number,
+};
+
+/**  One changed file entry inside a historical commit returned by `GitService::commit_files`. */
+export type GitCommitFileEntry = {
+	path: string,
+	workspaceRelativePath: string | null,
+	originalPath: string | null,
+	kind: GitChangeKind,
+	additions: number,
+	deletions: number,
+	isBinary: boolean,
+};
+
+/**  List of files changed in a specific commit. */
+export type GitCommitFilesResult = {
+	commitOid: string,
+	files: GitCommitFileEntry[],
+};
+
 /**  Request payload for creating a local Git commit with explicit staged-only vs include-unstaged scope. */
 export type GitCommitRequest = {
 	workspaceId: string,
@@ -1669,6 +1711,7 @@ export type GitCommitRequest = {
 	message: string,
 	includeUnstaged: boolean,
 	paths?: string[] | null,
+	amend?: boolean,
 };
 
 /**  Outcome returned after a local Git commit succeeds, including the refreshed repository summary. */
@@ -1676,6 +1719,16 @@ export type GitCommitResult = {
 	commitOid: string,
 	branch: string | null,
 	summary: GitStatusSummary,
+};
+
+/**  Summary metadata for one commit in linear current-branch history. */
+export type GitCommitSummary = {
+	oid: string,
+	shortOid: string,
+	subject: string,
+	authorName: string,
+	authoredAt: number,
+	parentOids: string[],
 };
 
 /**  Discriminates in-flight remote delivery operations tracked by the exit and update barriers. */
@@ -1703,6 +1756,13 @@ export type GitLocalBranch = {
 	isCurrent: boolean,
 	headOid: string | null,
 	lastCommitTimestamp: number | null,
+};
+
+/**  Cursor-paginated page of recent commits returned by `GitService::log`. */
+export type GitLogPage = {
+	commits: GitCommitSummary[],
+	hasMore: boolean,
+	nextCursor: string | null,
 };
 
 /**  Identifies an active multi-step Git state-machine operation detected in `.git`. */
@@ -1845,6 +1905,7 @@ export type GitStatusSummary = {
 	userEmail: string | null,
 	operationInProgress: GitOperationInProgress | null,
 	preparedCommitMessage: string | null,
+	headCommitMessage: string | null,
 };
 
 /**  Structured reason explaining why Git status or branch data is unavailable for a workspace. */

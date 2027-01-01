@@ -4,7 +4,7 @@
  * and execution-root path actions while keeping `WorkspaceChangesPane.tsx` focused on layout.
  */
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   useWorkspaceGitStore,
@@ -19,6 +19,8 @@ import {
 } from "@/features/workspace/pull-requests";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { appToast, useLayoutStore, useWorkbenchSyncStore } from "@/state";
+import { useGitHistory } from "./useGitHistory";
+import type { ChangesPaneSource } from "./WorkspaceChangesToolbar";
 
 // Reads workspace Git and branch PR selectors for the active execution root.
 function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
@@ -126,12 +128,20 @@ function useDiscardConfirmation() {
 function useChangesGitActions(
   activeSource: GitDiffScope,
   selectedPath: string | null,
+  onSelectPaneSource: (next: ChangesPaneSource) => void,
+  onRefreshHistory: () => void,
 ) {
   const { t } = useTranslation();
 
-  const handleSourceChange = useCallback((next: GitDiffScope) => {
-    void workspaceGitStore.getState().setActiveSource(next);
-  }, []);
+  const handleSourceChange = useCallback(
+    (next: ChangesPaneSource) => {
+      onSelectPaneSource(next);
+      if (next !== "history") {
+        void workspaceGitStore.getState().setActiveSource(next);
+      }
+    },
+    [onSelectPaneSource],
+  );
 
   const handleSelectEntry = useCallback(
     (entry: GitChangeEntry) => {
@@ -218,7 +228,8 @@ function useChangesGitActions(
     void pullRequestStore
       .getState()
       .refreshBranchStatus({ forceRefresh: true });
-  }, []);
+    onRefreshHistory();
+  }, [onRefreshHistory]);
 
   const handleRetryDiff = useCallback(() => {
     if (!selectedPath) return;
@@ -374,18 +385,51 @@ export function useWorkspaceChangesPane(
   const storeState = useChangesStoreState(executionRoot);
   usePendingChangesFileOpen(executionRoot, storeState);
   const { containerRef, isWideLayout } = useWideSplitPane();
+  const [historyMode, setHistoryMode] = useState(false);
+  const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
+
+  // Refresh history automatically when Git status metadata updates (e.g., commit, amend, branch switch).
+  const headSignature = `${storeState.status?.summary.currentBranch ?? ""}:${storeState.status?.summary.headOid ?? ""}:${storeState.status?.summary.headCommitMessage ?? ""}`;
+  const prevHeadSigRef = useRef(headSignature);
+  useEffect(() => {
+    if (!historyMode || prevHeadSigRef.current === headSignature) return;
+    prevHeadSigRef.current = headSignature;
+    setHistoryRefreshNonce((n) => n + 1);
+  }, [historyMode, headSignature]);
+
+  const history = useGitHistory(
+    executionRoot,
+    historyMode,
+    historyRefreshNonce,
+  );
+  const handleSelectPaneSource = useCallback((next: ChangesPaneSource) => {
+    setHistoryMode(next === "history");
+  }, []);
+  const handleRefreshHistory = useCallback(() => {
+    setHistoryRefreshNonce((n) => n + 1);
+  }, []);
+
   const discard = useDiscardConfirmation();
   const gitActions = useChangesGitActions(
     storeState.activeSource,
     storeState.selectedPath,
+    handleSelectPaneSource,
+    handleRefreshHistory,
   );
   const pathHandlers = useChangesPathHandlers(
     executionRoot,
     storeState.status?.summary.repoRoot,
   );
 
+  const paneSource: ChangesPaneSource = historyMode
+    ? "history"
+    : storeState.activeSource;
+
   return {
     ...storeState,
+    paneSource,
+    historyMode,
+    history,
     containerRef,
     isWideLayout,
     ...discard,

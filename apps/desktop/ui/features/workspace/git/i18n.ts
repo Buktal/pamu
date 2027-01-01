@@ -10,6 +10,7 @@ export const gitLocale = defineLocaleBundle({
       sourceScopeAriaLabel: "变更范围",
       sourceUnstaged: "未暂存",
       sourceStaged: "已暂存",
+      sourceHistory: "历史",
       sectionConflicted: "冲突",
       sectionModified: "已修改",
       sectionUntracked: "未跟踪",
@@ -306,6 +307,40 @@ export const gitLocale = defineLocaleBundle({
         "分支「{{branch}}」已在其他 Git worktree 中检出，无法在此切换。",
       errorBranchMutationGeneric:
         "Git 分支操作未能完成，请检查仓库状态后重试。",
+      errorCannotDeleteCurrentBranch: "无法删除当前检出的分支。",
+      errorBranchNotMerged:
+        "分支「{{branch}}」包含尚未合并的提交，普通删除已被阻止。",
+      historyLoading: "正在加载提交历史…",
+      historyErrorTitle: "无法加载提交历史",
+      historyEmptyTitle: "暂无提交记录",
+      historyEmptyDescription: "当前仓库还没有任何历史提交。",
+      historySelectFileTitle: "选择历史提交中的文件查看 Diff",
+      historySelectFileDescription:
+        "展开左侧任意提交并点击变更文件，即可在此以只读模式查看历史差异。",
+      historyFilesLoading: "正在加载变更文件…",
+      historyFilesEmpty: "该提交没有文件变更。",
+      historyLoadMore: "加载更多提交",
+      historyLoadingMore: "正在加载更多…",
+      historyCommitFilesAria: "提交 {{shortOid}} 的变更文件",
+      commitAmendLabel: "修正上次提交（Amend）",
+      commitAmendDisabledUnborn: "仓库尚无提交记录，无法执行修正提交。",
+      commitAmendDisabledOperation:
+        "正在完成合并、拣选或回滚操作，暂不支持修正提交。",
+      commitAmendPushedWarning:
+        "最新提交可能已推送至上游，修正后会改写本地历史；因此已禁用「提交并推送」，且不会自动强制推送。",
+      commitAmendAction: "修正提交",
+      commitAmendSuccess: "已修正提交 {{shortOid}}",
+      commitScopeAmendLabel: "修正最近一次提交（HEAD）",
+      commitScopeAmendMessageOnlyLabel: "仅修正提交说明（无新增文件改动）",
+      deleteBranchAria: "删除本地分支 {{branch}}",
+      deleteBranchDialogTitle: "删除本地分支？",
+      deleteBranchDialogDescription:
+        "将使用安全模式（git branch -d）删除本地分支「{{branch}}」。仅当该分支已合并时才会删除。",
+      deleteBranchForceDescription:
+        "分支「{{branch}}」尚未完全合并。强制删除（git branch -D）将丢失该分支上未合并的本地提交引用，此操作不可撤销。",
+      deleteBranchConfirmAction: "删除分支",
+      deleteBranchForceConfirmAction: "强制删除分支",
+      deleteBranchSuccess: "已删除本地分支 {{branch}}",
     },
   },
   "en-US": {
@@ -313,6 +348,7 @@ export const gitLocale = defineLocaleBundle({
       sourceScopeAriaLabel: "Change scope",
       sourceUnstaged: "Unstaged",
       sourceStaged: "Staged",
+      sourceHistory: "History",
       sectionConflicted: "Conflicted",
       sectionModified: "Modified",
       sectionUntracked: "Untracked",
@@ -626,6 +662,44 @@ export const gitLocale = defineLocaleBundle({
         'Branch "{{branch}}" is already checked out in another Git worktree.',
       errorBranchMutationGeneric:
         "Git branch action failed. Check repository status and try again.",
+      errorCannotDeleteCurrentBranch:
+        "Cannot delete the currently checked-out branch.",
+      errorBranchNotMerged:
+        'Branch "{{branch}}" is not fully merged. Safe delete was blocked.',
+      historyLoading: "Loading commit history…",
+      historyErrorTitle: "Unable to load commit history",
+      historyEmptyTitle: "No commits yet",
+      historyEmptyDescription:
+        "This repository does not have any commit history yet.",
+      historySelectFileTitle: "Select a committed file to inspect its diff",
+      historySelectFileDescription:
+        "Expand any commit on the left and pick a changed file to view its read-only diff here.",
+      historyFilesLoading: "Loading changed files…",
+      historyFilesEmpty: "No file changes in this commit.",
+      historyLoadMore: "Load more commits",
+      historyLoadingMore: "Loading more…",
+      historyCommitFilesAria: "Changed files in commit {{shortOid}}",
+      commitAmendLabel: "Amend last commit",
+      commitAmendDisabledUnborn:
+        "Cannot amend because this repository has no commits yet.",
+      commitAmendDisabledOperation:
+        "Cannot amend while completing a merge, cherry-pick, or revert.",
+      commitAmendPushedWarning:
+        "HEAD may already be pushed to upstream. Amending rewrites local history, so Commit & Push is disabled and Pamu will never force-push automatically.",
+      commitAmendAction: "Amend commit",
+      commitAmendSuccess: "Amended commit {{shortOid}}",
+      commitScopeAmendLabel: "Amend latest commit (HEAD)",
+      commitScopeAmendMessageOnlyLabel:
+        "Message-only amend (no new file changes)",
+      deleteBranchAria: "Delete local branch {{branch}}",
+      deleteBranchDialogTitle: "Delete local branch?",
+      deleteBranchDialogDescription:
+        'Delete local branch "{{branch}}" safely (git branch -d). It will only be deleted if fully merged.',
+      deleteBranchForceDescription:
+        'Branch "{{branch}}" is not fully merged. Force deleting (git branch -D) will remove unmerged local commits on this branch and cannot be undone.',
+      deleteBranchConfirmAction: "Delete branch",
+      deleteBranchForceConfirmAction: "Force delete branch",
+      deleteBranchSuccess: "Deleted local branch {{branch}}",
     },
   },
 });

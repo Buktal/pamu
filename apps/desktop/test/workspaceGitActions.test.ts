@@ -45,6 +45,7 @@ function makeSnapshot(
       userEmail: "test@example.com",
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     unstaged: [],
     staged: [],

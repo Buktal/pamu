@@ -41,6 +41,7 @@ import {
   createTerminal,
   createThread,
   deleteArchivedThreads,
+  deleteGitBranch,
   deleteThread,
   deleteThreadDraft,
   discardGitFiles,
@@ -49,7 +50,10 @@ import {
   fetchThreadSnapshot,
   getBranchPullRequestStatus,
   getCheckpointDiff,
+  getGitCommitDiff,
+  getGitCommitFiles,
   getGitDiff,
+  getGitLog,
   getGitStatus,
   getPullRequestCheckLog,
   getThreadDraft,
@@ -346,6 +350,21 @@ describe("generated IPC bindings dispatch coverage", () => {
       branchName: "feat/ipc",
       startPoint: "main",
     });
+    await deleteGitBranch({
+      workspaceId: "ws-1",
+      branchName: "feat/ipc",
+      force: false,
+    });
+    await getGitLog({ workspaceId: "ws-1", cursor: null, limit: 50 });
+    await getGitCommitFiles({
+      workspaceId: "ws-1",
+      commitOid: "0123456789abcdef0123456789abcdef01234567",
+    });
+    await getGitCommitDiff({
+      workspaceId: "ws-1",
+      commitOid: "0123456789abcdef0123456789abcdef01234567",
+      path: "src/main.rs",
+    });
     await previewGitPush({ workspaceId: "ws-1" });
     await pushGitBranch({
       workspaceId: "ws-1",
@@ -406,6 +425,10 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_git_list_branches",
       "agent_git_switch_branch",
       "agent_git_create_branch",
+      "agent_git_delete_branch",
+      "agent_git_log",
+      "agent_git_commit_files",
+      "agent_git_commit_diff",
       "agent_git_preview_push",
       "agent_git_push_branch",
       "agent_git_cancel_push",

@@ -42,6 +42,8 @@ export interface GitDiffViewerHeaderProps {
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
   mutating: boolean;
+  readOnly?: boolean;
+  commitShortOid?: string | null;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -61,6 +63,8 @@ export function GitDiffViewerHeader({
   diffStyle,
   wrapLines,
   mutating,
+  readOnly = false,
+  commitShortOid = null,
   onDiffStyleChange,
   onToggleWrapLines,
   onToggleStageEntry,
@@ -104,6 +108,15 @@ export function GitDiffViewerHeader({
         >
           {badge.letter}
         </span>
+
+        {commitShortOid && (
+          <span
+            data-testid="git-diff-commit-oid"
+            className="shrink-0 rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-[11px] text-subtle-foreground"
+          >
+            {commitShortOid}
+          </span>
+        )}
 
         {!entry.isBinary && (entry.additions > 0 || entry.deletions > 0) && (
           <span className="flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums">
@@ -189,17 +202,19 @@ export function GitDiffViewerHeader({
           </Tooltip>
         )}
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="git-diff-stage-button"
-          disabled={stageDisabled}
-          onClick={() => onToggleStageEntry(entry)}
-        >
-          {isStagedScope ? <Minus /> : <Plus />}
-          <span>{stageLabel}</span>
-        </Button>
+        {!readOnly && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="git-diff-stage-button"
+            disabled={stageDisabled}
+            onClick={() => onToggleStageEntry(entry)}
+          >
+            {isStagedScope ? <Minus /> : <Plus />}
+            <span>{stageLabel}</span>
+          </Button>
+        )}
 
         {canOpenWorkspaceFile && (
           <Tooltip>

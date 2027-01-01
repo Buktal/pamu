@@ -7,6 +7,7 @@ pub(crate) mod cli;
 mod cli_process;
 mod commit;
 mod diff;
+mod history;
 pub mod locks;
 pub(crate) mod remote;
 pub(crate) mod remote_delivery;
@@ -27,7 +28,8 @@ pub(crate) use self::service::{PushSucceededHook, WorktreeBranchSyncHook};
 pub use self::types::{
     GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBranchListResult,
     GitBranchMutationKind, GitBranchMutationResult, GitChangeEntry, GitChangeKind, GitChangedEvent,
-    GitCommitRequest, GitCommitResult, GitDiffResult, GitDiffScope, GitLocalBranch,
+    GitCommitDiffResult, GitCommitFileEntry, GitCommitFilesResult, GitCommitRequest,
+    GitCommitResult, GitCommitSummary, GitDiffResult, GitDiffScope, GitLocalBranch, GitLogPage,
     GitOperationInProgress, GitPushBranchResult, GitStatusSnapshot, GitStatusSummary,
     GitUnavailableReason,
 };

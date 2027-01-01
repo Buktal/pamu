@@ -318,7 +318,7 @@ fn resolve_staged_rename_source(
 }
 
 /// Reads a Git blob (`<ref>:<path>`) up to `GIT_DIFF_MAX_BYTES`, returning `None` if missing, oversized, or binary.
-fn read_git_blob_bounded(
+pub(super) fn read_git_blob_bounded(
     cli: &GitCli,
     repo_root: &Path,
     git_ref: &str,
@@ -359,7 +359,7 @@ fn read_worktree_file_bounded(path: &Path) -> Option<String> {
 }
 
 /// Detects Git's standard binary diff markers in unified patch output.
-fn is_git_binary_patch(patch: &str) -> bool {
+pub(super) fn is_git_binary_patch(patch: &str) -> bool {
     patch.contains("GIT binary patch")
         || patch
             .lines()

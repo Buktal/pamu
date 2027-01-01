@@ -74,9 +74,16 @@ export type CommitSubmitBlockReason =
   | "unavailable"
   | "conflicts_present"
   | "operation_in_progress"
+  | "no_head_commit"
   | "missing_identity"
   | "no_changes"
   | "empty_message";
+
+export interface CommitAmendEligibility {
+  canAmend: boolean;
+  disabledReasonKey: TranslationKey | null;
+  isHeadPushed: boolean;
+}
 
 export interface CommitSubmitGuard {
   canSubmit: boolean;
@@ -319,6 +326,10 @@ export function resolveBranchMutationErrorKey(
       return "git.errorOperationInProgress";
     case "branch_in_other_worktree":
       return "git.errorBranchInOtherWorktree";
+    case "branch_not_merged":
+      return "git.errorBranchNotMerged";
+    case "cannot_delete_current_branch":
+      return "git.errorCannotDeleteCurrentBranch";
     default:
       return "git.errorBranchMutationGeneric";
   }
@@ -387,12 +398,41 @@ export function isCompletableGitOperation(
   return op === "merge" || op === "cherry_pick" || op === "revert";
 }
 
+// Evaluates whether amending HEAD is permitted and whether HEAD may already be pushed to upstream.
+export function evaluateCommitAmendEligibility(
+  summary: GitStatusSummary | null,
+): CommitAmendEligibility {
+  if (!summary?.available || !summary.headOid) {
+    return {
+      canAmend: false,
+      disabledReasonKey: "git.commitAmendDisabledUnborn",
+      isHeadPushed: false,
+    };
+  }
+  if (summary.operationInProgress !== null) {
+    return {
+      canAmend: false,
+      disabledReasonKey: "git.commitAmendDisabledOperation",
+      isHeadPushed: false,
+    };
+  }
+  const isHeadPushed = Boolean(
+    summary.upstreamBranch && summary.aheadCount === 0,
+  );
+  return {
+    canAmend: summary.conflictedCount === 0,
+    disabledReasonKey: null,
+    isHeadPushed,
+  };
+}
+
 // Evaluates whether a local commit submission is currently permitted and returns the primary blocking reason if not.
 export function evaluateCommitSubmitGuard(params: {
   status: GitStatusSnapshot | null;
   includeUnstaged: boolean;
   message: string;
   pending: boolean;
+  amend?: boolean;
 }): CommitSubmitGuard {
   if (params.pending) {
     return { canSubmit: false, blockReason: "pending" };
@@ -405,7 +445,14 @@ export function evaluateCommitSubmitGuard(params: {
   }
   const op = params.status.summary.operationInProgress;
   const completableOp = isCompletableGitOperation(op);
-  if (op !== null && !completableOp) {
+  if (params.amend) {
+    if (!params.status.summary.headOid) {
+      return { canSubmit: false, blockReason: "no_head_commit" };
+    }
+    if (op !== null) {
+      return { canSubmit: false, blockReason: "operation_in_progress" };
+    }
+  } else if (op !== null && !completableOp) {
     return { canSubmit: false, blockReason: "operation_in_progress" };
   }
   if (!hasGitIdentity(params.status.summary)) {
@@ -415,7 +462,7 @@ export function evaluateCommitSubmitGuard(params: {
     params.status,
     params.includeUnstaged,
   );
-  if (scope.fileCount === 0 && !completableOp) {
+  if (!params.amend && scope.fileCount === 0 && !completableOp) {
     return { canSubmit: false, blockReason: "no_changes" };
   }
   if (params.message.trim().length === 0) {
