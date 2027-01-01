@@ -28,7 +28,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -69,23 +69,25 @@ export interface WorkspaceSidebarGroupProps {
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
   locale: string;
-  nowMs?: number;
   platform?: HostPlatform;
   logFilePath?: string | null;
   hostActionsAvailable: boolean;
-  onToggleCollapse: () => void;
-  onSelectThread: (thread: Thread) => void;
-  onQuickNewThread: () => void;
-  onManageWorktrees?: () => void;
+  onToggleCollapse: (workspaceId: string) => void;
+  onSelectThread: (thread: Thread, workspaceId: string) => void;
+  onQuickNewThread: (workspace: Workspace) => void;
+  onManageWorktrees?: (workspaceId: string) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
-  onMoveUp?: () => void;
-  onMoveDown?: () => void;
-  onRelocate: () => void;
-  onRequestRemove: () => void;
+  onMoveUp?: (workspaceId: string) => void;
+  onMoveDown?: (workspaceId: string) => void;
+  onRelocate: (workspaceId: string) => void;
+  onRequestRemove: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onForkThread?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
-  resolveForkAvailability?: (thread: Thread) => ForkAvailability;
+  resolveForkAvailability?: (
+    thread: Thread,
+    workspace: Workspace,
+  ) => ForkAvailability;
   forkingThreadId?: string | null;
   exportingThreadId?: string | null;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
@@ -235,7 +237,63 @@ function WorkspaceContextMenuContent({
   );
 }
 
-// Renders the workspace header overflow dropdown menu button and its shared action items.
+// Lazily builds and renders the workspace overflow dropdown menu items only while open.
+function WorkspaceOverflowMenuContent({
+  flags,
+  onMenuOpenChange,
+  onManageWorktrees,
+  onMoveUp,
+  onMoveDown,
+  onRelocate,
+  onRequestRemove,
+}: {
+  flags: WorkspaceActionFlags;
+  onMenuOpenChange: (open: boolean) => void;
+} & WorkspaceMenuHandlers) {
+  const { t } = useTranslation();
+  const groups = buildWorkspaceMenuGroups(
+    flags,
+    { onManageWorktrees, onMoveUp, onMoveDown, onRelocate, onRequestRemove },
+    t,
+  );
+  return (
+    <AppDropdownMenuContent align="end" sideOffset={4}>
+      <DropdownMenuGroup>
+        {groups.map((group, groupIndex) => (
+          <Fragment key={group[0]?.id ?? groupIndex}>
+            {groupIndex > 0 && <DropdownMenuSeparator />}
+            {group.map((item) => {
+              const Icon = item.icon;
+              return (
+                <AppDropdownMenuItem
+                  key={item.id}
+                  variant={item.variant}
+                  disabled={item.disabled}
+                  data-testid={`workspace-menu-${item.testIdSuffix}`}
+                  onClick={() => {
+                    onMenuOpenChange(false);
+                    item.onSelect();
+                  }}
+                >
+                  <Icon
+                    className={
+                      item.variant === "destructive"
+                        ? undefined
+                        : "text-muted-foreground"
+                    }
+                  />
+                  <span>{item.label}</span>
+                </AppDropdownMenuItem>
+              );
+            })}
+          </Fragment>
+        ))}
+      </DropdownMenuGroup>
+    </AppDropdownMenuContent>
+  );
+}
+
+// Renders the workspace header overflow dropdown menu button and lazily mounts its shared action items.
 function WorkspaceOverflowMenu({
   flags,
   alwaysVisible = false,
@@ -253,11 +311,6 @@ function WorkspaceOverflowMenu({
   onMenuOpenChange: (open: boolean) => void;
 } & WorkspaceMenuHandlers) {
   const { t } = useTranslation();
-  const groups = buildWorkspaceMenuGroups(
-    flags,
-    { onManageWorktrees, onMoveUp, onMoveDown, onRelocate, onRequestRemove },
-    t,
-  );
   return (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
       <DropdownMenuTrigger
@@ -280,39 +333,17 @@ function WorkspaceOverflowMenu({
       >
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
-      <AppDropdownMenuContent align="end" sideOffset={4}>
-        <DropdownMenuGroup>
-          {groups.map((group, groupIndex) => (
-            <Fragment key={group[0]?.id ?? groupIndex}>
-              {groupIndex > 0 && <DropdownMenuSeparator />}
-              {group.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <AppDropdownMenuItem
-                    key={item.id}
-                    variant={item.variant}
-                    disabled={item.disabled}
-                    data-testid={`workspace-menu-${item.testIdSuffix}`}
-                    onClick={() => {
-                      onMenuOpenChange(false);
-                      item.onSelect();
-                    }}
-                  >
-                    <Icon
-                      className={
-                        item.variant === "destructive"
-                          ? undefined
-                          : "text-muted-foreground"
-                      }
-                    />
-                    <span>{item.label}</span>
-                  </AppDropdownMenuItem>
-                );
-              })}
-            </Fragment>
-          ))}
-        </DropdownMenuGroup>
-      </AppDropdownMenuContent>
+      {menuOpen ? (
+        <WorkspaceOverflowMenuContent
+          flags={flags}
+          onMenuOpenChange={onMenuOpenChange}
+          onManageWorktrees={onManageWorktrees}
+          onMoveUp={onMoveUp}
+          onMoveDown={onMoveDown}
+          onRelocate={onRelocate}
+          onRequestRemove={onRequestRemove}
+        />
+      ) : null}
     </DropdownMenu>
   );
 }
@@ -356,6 +387,7 @@ function WorkspaceGroupHeaderRow({
   onRequestRemove,
 }: WorkspaceGroupHeaderRowProps) {
   const { t } = useTranslation();
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
 
   const headerRow = (
     <div
@@ -477,29 +509,30 @@ function WorkspaceGroupHeaderRow({
   );
 
   return (
-    <ContextMenu>
+    <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
       <ContextMenuTrigger render={headerRow} />
-      <WorkspaceContextMenuContent
-        flags={flags}
-        onManageWorktrees={onManageWorktrees}
-        onMoveUp={onMoveUp}
-        onMoveDown={onMoveDown}
-        onRelocate={onRelocate}
-        onRequestRemove={onRequestRemove}
-      />
+      {contextMenuOpen ? (
+        <WorkspaceContextMenuContent
+          flags={flags}
+          onManageWorktrees={onManageWorktrees}
+          onMoveUp={onMoveUp}
+          onMoveDown={onMoveDown}
+          onRelocate={onRelocate}
+          onRequestRemove={onRequestRemove}
+        />
+      ) : null}
     </ContextMenu>
   );
 }
 
 // Renders one workspace folder group with its pinned/recent threads and batched expansion button.
-export function WorkspaceSidebarGroup({
+export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   workspace,
   threads,
   activeThreadId,
   isSelectedWorkspace,
   isCollapsed,
   locale,
-  nowMs,
   platform = "windows",
   logFilePath = null,
   hostActionsAvailable,
@@ -528,6 +561,11 @@ export function WorkspaceSidebarGroup({
     DEFAULT_VISIBLE_UNPINNED_THREADS,
   );
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleSelectRow = useCallback(
+    (thread: Thread) => onSelectThread(thread, workspace.id),
+    [onSelectThread, workspace.id],
+  );
 
   const { visible, remainingCount } = sliceVisibleWorkspaceThreads(
     threads,
@@ -584,7 +622,7 @@ export function WorkspaceSidebarGroup({
     >
       <Collapsible
         open={!isCollapsed}
-        onOpenChange={onToggleCollapse}
+        onOpenChange={() => onToggleCollapse(workspace.id)}
         className="flex flex-col gap-0.5"
       >
         {dropPosition === "before" && (
@@ -606,12 +644,16 @@ export function WorkspaceSidebarGroup({
           flags={flags}
           menuOpen={menuOpen}
           onMenuOpenChange={setMenuOpen}
-          onQuickNewThread={onQuickNewThread}
-          onManageWorktrees={onManageWorktrees}
-          onMoveUp={onMoveUp}
-          onMoveDown={onMoveDown}
-          onRelocate={onRelocate}
-          onRequestRemove={onRequestRemove}
+          onQuickNewThread={() => onQuickNewThread(workspace)}
+          onManageWorktrees={
+            onManageWorktrees
+              ? () => onManageWorktrees(workspace.id)
+              : undefined
+          }
+          onMoveUp={onMoveUp ? () => onMoveUp(workspace.id) : undefined}
+          onMoveDown={onMoveDown ? () => onMoveDown(workspace.id) : undefined}
+          onRelocate={() => onRelocate(workspace.id)}
+          onRequestRemove={() => onRequestRemove(workspace)}
         />
 
         <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 pt-1 pr-1.5 pl-2.5">
@@ -625,6 +667,7 @@ export function WorkspaceSidebarGroup({
                 <SidebarThreadRow
                   key={thread.id}
                   thread={thread}
+                  workspace={workspace}
                   isSelected={activeThreadId === thread.id}
                   platform={platform}
                   logFilePath={logFilePath}
@@ -633,12 +676,11 @@ export function WorkspaceSidebarGroup({
                     workspace.available && thread.executionRootAvailable
                   }
                   isGitRepo={workspace.isGitRepo}
-                  forkAvailability={resolveForkAvailability?.(thread)}
+                  resolveForkAvailability={resolveForkAvailability}
                   isForking={forkingThreadId === thread.id}
                   isExporting={exportingThreadId === thread.id}
                   locale={locale}
-                  nowMs={nowMs}
-                  onSelect={() => onSelectThread(thread)}
+                  onSelect={handleSelectRow}
                   onRename={onRenameThread}
                   onFork={onForkThread}
                   onTogglePin={onTogglePinThread}
@@ -677,4 +719,4 @@ export function WorkspaceSidebarGroup({
       </Collapsible>
     </div>
   );
-}
+});

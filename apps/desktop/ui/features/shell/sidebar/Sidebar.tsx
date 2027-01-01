@@ -92,7 +92,6 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { useRelativeTimeNow } from "./relativeTimeClock";
 import {
   SidebarLoadingSkeleton,
   SidebarQueryErrorAlert,
@@ -241,6 +240,25 @@ function SidebarEmptyWorkspaces() {
   );
 }
 
+// Finds the owning workspace ID for a thread ID across grouped workspaces, or null when absent.
+function findOwningWorkspaceId(
+  groups: ReadonlyArray<{ workspace: Workspace; threads: Thread[] }>,
+  threadId: string | null,
+): string | null {
+  if (threadId === null) return null;
+  for (const group of groups) {
+    if (group.threads.some((thread) => thread.id === threadId)) {
+      return group.workspace.id;
+    }
+  }
+  return null;
+}
+
+// Triggers the workspace folder relocation picker without returning a Promise to event handlers.
+function relocateWorkspaceFromSidebar(workspaceId: string): void {
+  void relocateWorkspaceWithPicker(workspaceId);
+}
+
 // Renders the scrollable list of workspace groups and their threads inside the sidebar.
 function SidebarWorkspaceList({
   groups,
@@ -251,7 +269,6 @@ function SidebarWorkspaceList({
   forkingThreadId,
   exportingThreadId,
   locale,
-  nowMs,
   platform,
   logFilePath,
   hostActionsAvailable,
@@ -275,7 +292,6 @@ function SidebarWorkspaceList({
   forkingThreadId: string | null;
   exportingThreadId: string | null;
   locale: string;
-  nowMs: number;
   platform: HostPlatform;
   logFilePath: string | null;
   hostActionsAvailable: boolean;
@@ -295,6 +311,10 @@ function SidebarWorkspaceList({
     () => groups.map(({ workspace }) => workspace.id),
     [groups],
   );
+  const activeThreadWorkspaceId = useMemo(
+    () => findOwningWorkspaceId(groups, activeThreadId),
+    [activeThreadId, groups],
+  );
   const sensors = useSensors(
     useSensor(MouseSensor, WORKSPACE_MOUSE_SENSOR_OPTIONS),
     useSensor(TouchSensor, WORKSPACE_TOUCH_SENSOR_OPTIONS),
@@ -307,6 +327,35 @@ function SidebarWorkspaceList({
     if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
     onReorderWorkspaces(arrayMove([...workspaceIds], oldIndex, newIndex));
   };
+  const handleMoveUp = useCallback(
+    (workspaceId: string) => {
+      const nextIds = moveWorkspaceByOffset(workspaceIds, workspaceId, -1);
+      if (nextIds) onReorderWorkspaces(nextIds);
+    },
+    [onReorderWorkspaces, workspaceIds],
+  );
+  const handleMoveDown = useCallback(
+    (workspaceId: string) => {
+      const nextIds = moveWorkspaceByOffset(workspaceIds, workspaceId, 1);
+      if (nextIds) onReorderWorkspaces(nextIds);
+    },
+    [onReorderWorkspaces, workspaceIds],
+  );
+  const handleSelectThread = useCallback(
+    (thread: Thread, workspaceId: string) => {
+      onSelectThread(thread.id, workspaceId);
+    },
+    [onSelectThread],
+  );
+  const resolveForkAvailability = useCallback(
+    (thread: Thread, workspace: Workspace) =>
+      evaluateSidebarThreadForkAvailability({
+        thread,
+        workspace,
+        availableInstanceIds,
+      }),
+    [availableInstanceIds],
+  );
 
   return (
     <DndContext
@@ -325,51 +374,30 @@ function SidebarWorkspaceList({
               key={workspace.id}
               workspace={workspace}
               threads={ownedThreads}
-              activeThreadId={activeThreadId}
+              activeThreadId={
+                activeThreadWorkspaceId === workspace.id ? activeThreadId : null
+              }
               isSelectedWorkspace={
                 activeWorkspaceId === workspace.id && activeThreadId === null
               }
               isCollapsed={Boolean(collapsedIds[workspace.id])}
               locale={locale}
-              nowMs={nowMs}
               platform={platform}
               logFilePath={logFilePath}
               hostActionsAvailable={hostActionsAvailable}
               canMoveUp={index > 0}
               canMoveDown={index < groups.length - 1}
-              onMoveUp={() => {
-                const nextIds = moveWorkspaceByOffset(
-                  workspaceIds,
-                  workspace.id,
-                  -1,
-                );
-                if (nextIds) onReorderWorkspaces(nextIds);
-              }}
-              onMoveDown={() => {
-                const nextIds = moveWorkspaceByOffset(
-                  workspaceIds,
-                  workspace.id,
-                  1,
-                );
-                if (nextIds) onReorderWorkspaces(nextIds);
-              }}
-              onToggleCollapse={() => onToggleCollapse(workspace.id)}
-              onSelectThread={(thread) =>
-                onSelectThread(thread.id, workspace.id)
-              }
-              onQuickNewThread={() => onQuickNewThread(workspace)}
-              onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
-              onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
-              onRequestRemove={() => onRequestRemoveWorkspace(workspace)}
+              onMoveUp={handleMoveUp}
+              onMoveDown={handleMoveDown}
+              onToggleCollapse={onToggleCollapse}
+              onSelectThread={handleSelectThread}
+              onQuickNewThread={onQuickNewThread}
+              onManageWorktrees={openManagedWorktreesDialog}
+              onRelocate={relocateWorkspaceFromSidebar}
+              onRequestRemove={onRequestRemoveWorkspace}
               onRenameThread={onRenameThread}
               onForkThread={onForkThread}
-              resolveForkAvailability={(thread) =>
-                evaluateSidebarThreadForkAvailability({
-                  thread,
-                  workspace,
-                  availableInstanceIds,
-                })
-              }
+              resolveForkAvailability={resolveForkAvailability}
               forkingThreadId={forkingThreadId}
               exportingThreadId={exportingThreadId}
               onTogglePinThread={onTogglePinThread}
@@ -579,7 +607,6 @@ export function Sidebar({
     isError: threadsError,
     refetch: refetchThreads,
   } = useThreadsQuery();
-  const nowMs = useRelativeTimeNow();
   const hostActionsAvailable = isDesktopHost();
   useScheduledTasksSubscription(hostActionsAvailable);
 
@@ -616,23 +643,28 @@ export function Sidebar({
   );
 
   // Toggles expanded/collapsed state for a single workspace folder group.
-  const toggleWorkspaceCollapsed = (workspaceId: string) => {
+  const toggleWorkspaceCollapsed = useCallback((workspaceId: string) => {
     setCollapsedIds((prev) => ({
       ...prev,
       [workspaceId]: !prev[workspaceId],
     }));
-  };
+  }, []);
 
   // Opens the Home composer draft pre-bound to the selected workspace and expands its group if collapsed.
-  const handleQuickNewThread = (workspace: Workspace) => {
-    if (collapsedIds[workspace.id]) {
-      setCollapsedIds((prev) => ({
-        ...prev,
-        [workspace.id]: false,
-      }));
-    }
-    startNewThread(workspace.id);
-  };
+  const handleQuickNewThread = useCallback(
+    (workspace: Workspace) => {
+      setCollapsedIds((prev) =>
+        prev[workspace.id] ? { ...prev, [workspace.id]: false } : prev,
+      );
+      startNewThread(workspace.id);
+    },
+    [startNewThread],
+  );
+
+  // Persists reordered workspace IDs after drag-and-drop or keyboard move actions.
+  const handleReorderWorkspaces = useCallback((nextIds: string[]) => {
+    void reorderWorkspaceList(nextIds);
+  }, []);
 
   // Persists a manually edited sidebar thread title.
   const handleRenameThread = useCallback(
@@ -757,19 +789,14 @@ export function Sidebar({
               forkingThreadId={forkingThreadId}
               exportingThreadId={exportingThreadId}
               locale={i18n.language}
-              nowMs={nowMs}
               platform={platform}
               logFilePath={logFilePath}
               hostActionsAvailable={hostActionsAvailable}
               onToggleCollapse={toggleWorkspaceCollapsed}
               onSelectThread={selectThread}
               onQuickNewThread={handleQuickNewThread}
-              onReorderWorkspaces={(nextIds) => {
-                void reorderWorkspaceList(nextIds);
-              }}
-              onRequestRemoveWorkspace={(workspace) => {
-                void handleRequestRemoveWorkspace(workspace);
-              }}
+              onReorderWorkspaces={handleReorderWorkspaces}
+              onRequestRemoveWorkspace={handleRequestRemoveWorkspace}
               onRenameThread={handleRenameThread}
               onForkThread={handleForkThread}
               onTogglePinThread={handleTogglePinThread}
