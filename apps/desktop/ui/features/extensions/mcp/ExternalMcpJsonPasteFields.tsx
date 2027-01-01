@@ -1,9 +1,10 @@
 /**
- * JSON paste textarea, parsed server preview, and batch-create outcome helpers
- * extracted from `ExternalMcpFormDialog`.
+ * Smart paste & secret-masked JSON textarea, parsed server preview, one-click fill action,
+ * and batch-create outcome helpers for `ExternalMcpFormDialog`.
  */
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
 import {
   AppTextarea,
   FormFieldDescription,
@@ -46,11 +47,31 @@ export function formatBatchCreateOutcomeError(
       });
 }
 
-// Formats a `parseMcpJsonSnippet` failure result with explicit bounds interpolation.
+// Formats a `parseMcpJsonSnippet` or masked-sync failure result with explicit bounds interpolation.
 export function formatMcpJsonPasteError(
   result: Extract<McpJsonPasteParseResult, { ok: false }>,
   t: TFunction,
 ): string {
+  if (result.errorCode === "validationJsonUnknownMaskedEnv") {
+    return t("externalMcp.form.validationJsonUnknownMaskedEnv", {
+      name: result.serverName ?? "",
+      env: result.envName ?? "",
+    });
+  }
+  if (result.errorCode === "validationJsonUnknownMaskedHeader") {
+    return t("externalMcp.form.validationJsonUnknownMaskedHeader", {
+      name: result.serverName ?? "",
+      header: result.headerName ?? "",
+    });
+  }
+  if (result.errorCode === "validationJsonSingleServerRequired") {
+    return t("externalMcp.form.validationJsonSingleServerRequired");
+  }
+  if (result.errorCode === "validationJsonSseOAuthUnsupported") {
+    return t("externalMcp.form.validationJsonSseOAuthUnsupported", {
+      name: result.serverName ?? "",
+    });
+  }
   if (
     result.errorCode === "validationJsonDuplicateHeader" ||
     result.errorCode === "validationJsonInvalidHeaderName"
@@ -100,27 +121,39 @@ export function formatMcpJsonPasteError(
   return t(`extensions.mcp.form.${result.errorCode}`);
 }
 
-// Renders the Paste JSON textarea and live borderless recessed preview for batch creation.
+// Renders the smart-paste / secret-masked JSON textarea and live borderless recessed preview.
 export function JsonPasteFields({
+  mode = "create",
   rawJson,
   jsonErrorId,
   disabled = false,
+  hasMaskedSecrets = false,
   parsedPreview,
   onChange,
+  onFillForm,
 }: {
+  mode?: "create" | "edit";
   rawJson: string;
   jsonErrorId?: string;
   disabled?: boolean;
+  hasMaskedSecrets?: boolean;
   parsedPreview: McpJsonPasteParseResult | null;
   onChange: (next: string) => void;
+  onFillForm?: () => void;
 }) {
   const { t } = useTranslation();
+  const canFillForm =
+    mode === "create" &&
+    Boolean(onFillForm) &&
+    Boolean(parsedPreview?.ok && parsedPreview.servers.length === 1);
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5">
         <FormFieldLabel htmlFor="mcp-form-json">
-          {t("extensions.mcp.form.jsonLabel")}
+          {mode === "edit"
+            ? t("externalMcp.form.editJsonLabel")
+            : t("externalMcp.form.smartPasteLabel")}
         </FormFieldLabel>
         <AppTextarea
           id="mcp-form-json"
@@ -135,7 +168,11 @@ export function JsonPasteFields({
           className="min-h-48 max-h-72 resize-y overflow-y-auto font-mono text-sm leading-relaxed"
         />
         <FormFieldDescription>
-          {t("extensions.mcp.form.jsonHint")}
+          {mode === "edit"
+            ? t("externalMcp.form.editJsonHint")
+            : hasMaskedSecrets
+              ? t("externalMcp.form.maskedSecretNotice")
+              : t("externalMcp.form.smartPasteHint")}
         </FormFieldDescription>
       </div>
 
@@ -150,13 +187,27 @@ export function JsonPasteFields({
                 count: parsedPreview.servers.length,
               })}
             </span>
-            {parsedPreview.totalSensitiveFields > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {t("extensions.mcp.form.jsonSensitiveNotice", {
-                  count: parsedPreview.totalSensitiveFields,
-                })}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {parsedPreview.totalSensitiveFields > 0 && !hasMaskedSecrets && (
+                <span className="text-xs text-muted-foreground">
+                  {t("extensions.mcp.form.jsonSensitiveNotice", {
+                    count: parsedPreview.totalSensitiveFields,
+                  })}
+                </span>
+              )}
+              {canFillForm && onFillForm && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={disabled}
+                  data-testid="mcp-paste-fill-form-btn"
+                  onClick={onFillForm}
+                >
+                  {t("externalMcp.form.fillFormAction")}
+                </Button>
+              )}
+            </div>
           </div>
           <ul className="m-0 flex max-h-40 list-none flex-col gap-1 overflow-y-auto p-0">
             {parsedPreview.servers.map((entry) => (

@@ -1,11 +1,12 @@
 /**
- * Failure diagnostics popover for external MCP server rows.
- * Renders the inline one-line localized reason alongside an info button that opens a structured
- * diagnostic popover with failedStage, troubleshooting hint, Pamu Error ID, missing env vars,
- * and a one-click copyable 4 KiB redacted stderr tail.
+ * Actionable failure-advice popover for external MCP server rows.
+ * Renders a concise inline failure summary alongside a trigger that opens a structured
+ * diagnostic popover with failedStage, troubleshooting guidance, Pamu Error ID, missing
+ * environment variable names, actionable Edit/Retry buttons, and one-click redacted copy.
  */
 import type { McpFailureDiagnostic } from "@pamu/contracts";
-import { Check, Copy, Info } from "lucide-react";
+import { Check, Copy, Info, LoaderCircle, Pencil, PlugZap } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
@@ -17,23 +18,52 @@ import { failureHintKeyForKind } from "./mcpHelpers";
 export interface McpFailureDiagnosticBodyProps {
   diagnostic: McpFailureDiagnostic;
   copied?: boolean;
+  retrying?: boolean;
   onCopyStderr?: () => void;
+  onEdit?: () => void;
+  onRetry?: () => void;
 }
 
 export interface McpFailureDiagnosticPopoverProps {
   serverName: string;
   diagnostic: McpFailureDiagnostic;
+  retrying?: boolean;
   onCopyText?: (text: string) => Promise<void> | void;
+  onEdit?: () => void;
+  onRetry?: () => void;
 }
 
-// Pure presentational diagnostic detail body exported for unit tests and popover rendering.
+// Formats a redacted plain-text diagnostic report suitable for clipboard sharing.
+function formatRedactedDiagnosticPayload(
+  diagnostic: McpFailureDiagnostic,
+  advice: string,
+): string {
+  return [
+    `Error ID: ${diagnostic.errorId}`,
+    `Stage: ${diagnostic.failedStage}`,
+    `Summary: ${stripWindowsVerbatimPrefix(diagnostic.summary)}`,
+    `Advice: ${advice}`,
+    diagnostic.missingEnvVars.length > 0
+      ? `Missing env: ${diagnostic.missingEnvVars.join(", ")}`
+      : "",
+    diagnostic.stderrTail ? `Details:\n${diagnostic.stderrTail}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+// Pure presentational diagnostic advice body exported for unit tests and popover rendering.
 export function McpFailureDiagnosticBody({
   diagnostic,
   copied = false,
+  retrying = false,
   onCopyStderr,
+  onEdit,
+  onRetry,
 }: McpFailureDiagnosticBodyProps) {
   const { t } = useTranslation();
   const cleanedSummary = stripWindowsVerbatimPrefix(diagnostic.summary);
+  const adviceText = t(failureHintKeyForKind(diagnostic.kind));
 
   return (
     <div
@@ -67,8 +97,8 @@ export function McpFailureDiagnosticBody({
               )}
               <span>
                 {copied
-                  ? t("extensions.mcp.copiedDiagnostic")
-                  : t("extensions.mcp.copyDiagnostic")}
+                  ? t("externalMcp.diagnostic.copiedDetailsAction")
+                  : t("externalMcp.diagnostic.copyDetailsAction")}
               </span>
             </Button>
           )}
@@ -96,9 +126,7 @@ export function McpFailureDiagnosticBody({
           <dt className="font-medium text-muted-foreground">
             {t("extensions.mcp.diagnosticHintLabel")}
           </dt>
-          <dd className="text-muted-foreground">
-            {t(failureHintKeyForKind(diagnostic.kind))}
-          </dd>
+          <dd className="text-foreground">{adviceText}</dd>
         </div>
       </dl>
 
@@ -133,28 +161,67 @@ export function McpFailureDiagnosticBody({
           </pre>
         </div>
       )}
+
+      {(onEdit || onRetry) && (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2.5">
+          {onEdit && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              data-testid="mcp-diagnostic-action-edit"
+              onClick={onEdit}
+            >
+              <Pencil data-icon="inline-start" />
+              {t("externalMcp.diagnostic.editSettingsAction")}
+            </Button>
+          )}
+          {onRetry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={retrying}
+              data-testid="mcp-diagnostic-action-retry"
+              onClick={onRetry}
+            >
+              {retrying ? (
+                <LoaderCircle
+                  data-icon="inline-start"
+                  className="animate-spin motion-reduce:animate-none"
+                />
+              ) : (
+                <PlugZap data-icon="inline-start" />
+              )}
+              {retrying
+                ? t("externalMcp.diagnostic.retryingTestAction")
+                : t("externalMcp.diagnostic.retryTestAction")}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-// Inline failure summary row paired with an accessible Popover trigger showing full redacted diagnostics.
+// Inline failure summary row paired with an accessible Popover trigger showing actionable fix advice.
 export function McpFailureDiagnosticPopover({
   serverName,
   diagnostic,
+  retrying = false,
   onCopyText,
+  onEdit,
+  onRetry,
 }: McpFailureDiagnosticPopoverProps) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
   const [copied, copyToClipboard] = useCopyFeedback(1800);
 
   const handleCopy = async () => {
-    const payload = [
-      `Error ID: ${diagnostic.errorId}`,
-      `Stage: ${diagnostic.failedStage}`,
-      `Summary: ${diagnostic.summary}`,
-      diagnostic.stderrTail ? `stderr:\n${diagnostic.stderrTail}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const payload = formatRedactedDiagnosticPayload(
+      diagnostic,
+      t(failureHintKeyForKind(diagnostic.kind)),
+    );
     if (onCopyText) {
       await onCopyText(payload);
     } else {
@@ -167,10 +234,10 @@ export function McpFailureDiagnosticPopover({
       data-testid="mcp-inline-failure-row"
       className="flex items-center gap-1.5 text-sm text-destructive-surface-foreground"
     >
-      <span className="truncate">
+      <span className="min-w-0 truncate">
         {stripWindowsVerbatimPrefix(diagnostic.summary)}
       </span>
-      <Popover>
+      <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
             <Pressable
@@ -180,11 +247,12 @@ export function McpFailureDiagnosticPopover({
                 name: serverName,
               })}
               onClick={(event) => event.stopPropagation()}
-              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive-surface-foreground transition-colors hover:bg-destructive-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-destructive-surface-foreground transition-colors hover:bg-destructive-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           }
         >
-          <Info className="size-3.5" />
+          <Info className="size-3.5 shrink-0" />
+          <span>{t("externalMcp.diagnostic.viewAdvice")}</span>
         </PopoverTrigger>
         <AppPopoverContent
           align="start"
@@ -194,7 +262,24 @@ export function McpFailureDiagnosticPopover({
           <McpFailureDiagnosticBody
             diagnostic={diagnostic}
             copied={copied}
+            retrying={retrying}
             onCopyStderr={() => void handleCopy()}
+            onEdit={
+              onEdit
+                ? () => {
+                    setOpen(false);
+                    onEdit();
+                  }
+                : undefined
+            }
+            onRetry={
+              onRetry
+                ? () => {
+                    setOpen(false);
+                    onRetry();
+                  }
+                : undefined
+            }
           />
         </AppPopoverContent>
       </Popover>

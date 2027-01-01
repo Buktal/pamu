@@ -97,6 +97,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: 4,
     tools: [{ name: "search_issues", description: "Search issues" }],
     lastDiagnostic: null,
+    oauthStatus: null,
     nativeImportPreview: null,
   },
   {
@@ -112,6 +113,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: null,
     tools: [],
     lastDiagnostic: SAMPLE_DIAGNOSTIC,
+    oauthStatus: null,
     nativeImportPreview: null,
   },
   {
@@ -127,6 +129,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: null,
     tools: [],
     lastDiagnostic: null,
+    oauthStatus: null,
     nativeImportPreview: null,
   },
   {
@@ -142,6 +145,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: null,
     tools: [],
     lastDiagnostic: null,
+    oauthStatus: null,
     nativeImportPreview: null,
   },
 ];
@@ -170,9 +174,9 @@ function renderHtml(node: React.ReactElement): string {
 }
 
 describe("Settings -> Extensions -> External MCP UI", () => {
-  test("groups servers into user, workspace, and provider-native sections with search filtering", () => {
+  test("groups servers into user, workspace, and provider-native sections with attention-first sorting and search filtering", () => {
     const all = groupMcpServers(SAMPLE_SERVERS, "");
-    expect(all.userPamu.map((s) => s.id)).toEqual(["user-gh", "user-broken"]);
+    expect(all.userPamu.map((s) => s.id)).toEqual(["user-broken", "user-gh"]);
     expect(all.workspaceDeclaration.map((s) => s.id)).toEqual([
       "workspace:repo-mcp",
     ]);
@@ -304,14 +308,14 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(html).toContain("4");
   });
 
-  test("shows capability-driven MCP unsupported notice for static Pi fallback and dynamically negotiated ACP", () => {
+  test("enables external MCP for Pi and shows capability-driven unsupported notice for dynamically negotiated ACP", () => {
     const builtins = Object.values(createDefaultBuiltinInstances());
     const piBuiltin = builtins.find((inst) => inst.providerKind === "pi");
     if (!piBuiltin) {
       throw new Error("Expected builtin Pi provider instance");
     }
 
-    // 1. Static fallback when Pi is selected even before its snapshot arrives.
+    // 1. Pi now supports external MCP via dynamic extension registration, so no unsupported notice appears.
     const builtinPiHtml = renderHtml(
       createElement(ExternalMcpSectionBody, {
         workspaces: SAMPLE_WORKSPACES,
@@ -331,12 +335,12 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onProbeServer: NOOP,
       }),
     );
-    expect(builtinPiHtml).toContain(
+    expect(builtinPiHtml).not.toContain(
       'data-testid="external-mcp-unsupported-notice"',
     );
     expect(builtinPiHtml).not.toContain("Pi 1.0");
 
-    // 2. Disabled custom Pi instance still falls back to static `externalMcp: false`.
+    // 2. Disabled custom Pi instance also reflects `externalMcp: true` baseline.
     const disabledCustomPi = {
       ...piBuiltin,
       id: "custom-pi-team",
@@ -362,7 +366,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onProbeServer: NOOP,
       }),
     );
-    expect(customPiHtml).toContain(
+    expect(customPiHtml).not.toContain(
       'data-testid="external-mcp-unsupported-notice"',
     );
 
@@ -1558,7 +1562,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     });
   });
 
-  test("ExternalMcpFormDialogBody shows Form/Paste JSON toggle only in create mode and surfaces native MCP diagnostics globally", () => {
+  test("ExternalMcpFormDialogBody shows Form/JSON toggle in create and edit modes and surfaces native MCP diagnostics globally", () => {
     const createHtml = renderHtml(
       createElement(
         Dialog,
@@ -1600,7 +1604,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         }),
       ),
     );
-    expect(editHtml).not.toContain('data-testid="mcp-form-input-mode"');
+    expect(editHtml).toContain('data-testid="mcp-form-input-mode"');
 
     // Global scope renders native IDE MCP diagnostics while still hiding workspace_mcp_* diagnostics.
     const nativeDiagHtml = renderHtml(

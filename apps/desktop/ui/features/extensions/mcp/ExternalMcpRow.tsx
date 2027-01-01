@@ -18,6 +18,8 @@ import {
   Copy,
   Download,
   LoaderCircle,
+  LogIn,
+  LogOut,
   MoreHorizontal,
   Pencil,
   Plug,
@@ -96,6 +98,7 @@ export interface ExternalMcpRowProps {
   server: McpServerState;
   userConfig?: ExternalMcpServerConfig | null;
   isProbing?: boolean;
+  isSigningIn?: boolean;
   disabledActions?: boolean;
   onToggleEnabled?: (server: McpServerState, nextEnabled: boolean) => void;
   onProbe?: (server: McpServerState) => void;
@@ -103,6 +106,9 @@ export interface ExternalMcpRowProps {
   onClone?: (server: McpServerState) => void;
   onDelete?: (server: McpServerState) => void;
   onImport?: (server: McpServerState) => void;
+  onOAuthSignIn?: (server: McpServerState) => void;
+  onOAuthCancelSignIn?: (server: McpServerState) => void;
+  onOAuthSignOut?: (server: McpServerState) => void;
 }
 
 // Maps structured MCP lifecycle status to its DESIGN.md semantic status dot class.
@@ -136,6 +142,66 @@ function conflictBadgeTone(conflict: McpConflictState): StatusBadgeTone {
   }
 }
 
+// Renders the inline OAuth sign-in or cancel button only when sign-in is needed, expired, or active.
+function ExternalMcpOAuthInlineAction({
+  server,
+  isSigningIn,
+  disabledActions,
+  onOAuthSignIn,
+  onOAuthCancelSignIn,
+}: {
+  server: McpServerState;
+  isSigningIn: boolean;
+  disabledActions: boolean;
+  onOAuthSignIn?: (server: McpServerState) => void;
+  onOAuthCancelSignIn?: (server: McpServerState) => void;
+}) {
+  const { t } = useTranslation();
+  if (server.source !== "user_pamu" || !server.enabled || !server.oauthStatus) {
+    return null;
+  }
+  const activeSigningIn = isSigningIn || server.oauthStatus === "signing_in";
+  if (activeSigningIn && onOAuthCancelSignIn) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabledActions}
+        data-testid={`mcp-oauth-cancel-btn-${server.id}`}
+        onClick={() => onOAuthCancelSignIn(server)}
+      >
+        <LoaderCircle
+          data-icon="inline-start"
+          className="animate-spin motion-reduce:animate-none"
+        />
+        {t("externalMcp.oauth.cancelSignIn")}
+      </Button>
+    );
+  }
+  if (
+    (server.oauthStatus === "signed_out" || server.oauthStatus === "expired") &&
+    onOAuthSignIn
+  ) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabledActions}
+        data-testid={`mcp-oauth-signin-btn-${server.id}`}
+        onClick={() => onOAuthSignIn(server)}
+      >
+        <LogIn data-icon="inline-start" />
+        {server.oauthStatus === "expired"
+          ? t("externalMcp.oauth.signInAgain")
+          : t("externalMcp.oauth.signIn")}
+      </Button>
+    );
+  }
+  return null;
+}
+
 interface ExternalMcpRowActionsProps extends ExternalMcpRowProps {
   effectiveStatus: McpServerStatus;
   canProbe: boolean;
@@ -149,6 +215,7 @@ function ExternalMcpRowActions({
   server,
   effectiveStatus,
   isProbing = false,
+  isSigningIn = false,
   disabledActions = false,
   canProbe,
   canToggle,
@@ -160,16 +227,29 @@ function ExternalMcpRowActions({
   onClone,
   onDelete,
   onImport,
+  onOAuthSignIn,
+  onOAuthCancelSignIn,
+  onOAuthSignOut,
 }: ExternalMcpRowActionsProps) {
   const { t } = useTranslation();
   const isNative = server.source === "provider_native";
   const isUserPamu = server.source === "user_pamu";
+  const canOAuthSignOut =
+    isUserPamu && server.oauthStatus === "signed_in" && Boolean(onOAuthSignOut);
   const probeLabel = isProbing
     ? t("extensions.mcp.testingConnection")
     : t("extensions.mcp.testConnection");
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
+      <ExternalMcpOAuthInlineAction
+        server={server}
+        isSigningIn={isSigningIn}
+        disabledActions={disabledActions}
+        onOAuthSignIn={onOAuthSignIn}
+        onOAuthCancelSignIn={onOAuthCancelSignIn}
+      />
+
       {effectiveStatus === "connected" && server.toolCount !== null && (
         <Button
           type="button"
@@ -235,7 +315,7 @@ function ExternalMcpRowActions({
         </Button>
       )}
 
-      {isUserPamu && (onEdit || onClone || onDelete) && (
+      {isUserPamu && (onEdit || onClone || canOAuthSignOut || onDelete) && (
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -274,8 +354,20 @@ function ExternalMcpRowActions({
                   <span>{t("extensions.mcp.cloneServer")}</span>
                 </AppDropdownMenuItem>
               )}
+              {canOAuthSignOut && onOAuthSignOut && (
+                <AppDropdownMenuItem
+                  data-testid={`mcp-oauth-signout-btn-${server.id}`}
+                  onClick={() => onOAuthSignOut(server)}
+                  className="gap-2"
+                >
+                  <LogOut className="size-3.5 text-muted-foreground" />
+                  <span>{t("externalMcp.oauth.signOut")}</span>
+                </AppDropdownMenuItem>
+              )}
             </DropdownMenuGroup>
-            {(onEdit || onClone) && onDelete && <DropdownMenuSeparator />}
+            {(onEdit || onClone || canOAuthSignOut) && onDelete && (
+              <DropdownMenuSeparator />
+            )}
             {onDelete && (
               <AppDropdownMenuItem
                 data-testid={`mcp-delete-btn-${server.id}`}
@@ -311,6 +403,7 @@ export function ExternalMcpRow({
   server,
   userConfig,
   isProbing = false,
+  isSigningIn = false,
   disabledActions = false,
   onToggleEnabled,
   onProbe,
@@ -318,6 +411,9 @@ export function ExternalMcpRow({
   onClone,
   onDelete,
   onImport,
+  onOAuthSignIn,
+  onOAuthCancelSignIn,
+  onOAuthSignOut,
 }: ExternalMcpRowProps) {
   const { t } = useTranslation();
   const [toolsExpanded, setToolsExpanded] = useState(false);
@@ -459,6 +555,7 @@ export function ExternalMcpRow({
           server={server}
           effectiveStatus={effectiveStatus}
           isProbing={isProbing}
+          isSigningIn={isSigningIn}
           disabledActions={disabledActions}
           canProbe={canProbe}
           canToggle={canToggle}
@@ -470,6 +567,9 @@ export function ExternalMcpRow({
           onClone={onClone}
           onDelete={onDelete}
           onImport={onImport}
+          onOAuthSignIn={onOAuthSignIn}
+          onOAuthCancelSignIn={onOAuthCancelSignIn}
+          onOAuthSignOut={onOAuthSignOut}
         />
       </div>
 
@@ -478,6 +578,17 @@ export function ExternalMcpRow({
           <McpFailureDiagnosticPopover
             serverName={server.name}
             diagnostic={server.lastDiagnostic}
+            retrying={isProbing}
+            onEdit={
+              isUserPamu && onEdit && !disabledActions
+                ? () => onEdit(server)
+                : undefined
+            }
+            onRetry={
+              canProbe && onProbe && !disabledActions
+                ? () => onProbe(server)
+                : undefined
+            }
           />
         </div>
       )}

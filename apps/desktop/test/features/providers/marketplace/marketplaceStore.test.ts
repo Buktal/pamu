@@ -241,6 +241,7 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
       "shortcuts",
       "providers",
       "extensions-mcp",
+      "local-mcp",
       "extensions-skills",
       "extensions-rules",
       "permissions",

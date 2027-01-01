@@ -82,6 +82,138 @@ async function runGuardedInteractionAction(params: {
   }
 }
 
+// Resolves the live request matching `(requestId, generationId, actionId)` or null when stale.
+function matchLiveInteractionRequest(
+  requests: readonly InteractionRequest[],
+  requestId: string,
+  expected?: { generationId?: string | null; actionId?: string | null },
+): InteractionRequest | null {
+  const live = requests.find((req) => req.id === requestId);
+  if (!live) return null;
+  if (
+    expected?.generationId !== undefined &&
+    (live.generationId ?? null) !== (expected.generationId ?? null)
+  ) {
+    return null;
+  }
+  if (
+    expected?.actionId !== undefined &&
+    (live.actionId ?? null) !== (expected.actionId ?? null)
+  ) {
+    return null;
+  }
+  return live;
+}
+
+// Persists a workspace command rule, submits the interaction reply, and rolls back on failure.
+async function saveCommandRuleAndRespond(params: {
+  threadId: string;
+  requestId: string;
+  workspacePath: string;
+  effect: CommandRuleEffect;
+  pattern: string;
+  reply: InteractionReply;
+  live: InteractionRequest;
+  clearQuestionDraft: (requestId: string) => void;
+}): Promise<boolean> {
+  const ruleId = createClientId("rule");
+  const saved = await useSettingsStore
+    .getState()
+    .upsertWorkspaceCommandRule(params.workspacePath, {
+      id: ruleId,
+      effect: params.effect,
+      pattern: params.pattern,
+      createdAt: Date.now(),
+    });
+  if (!saved) return false;
+  try {
+    await respondInteraction({
+      threadId: params.threadId,
+      requestId: params.requestId,
+      reply: params.reply,
+      generationId: params.live.generationId ?? null,
+      actionId: params.live.actionId ?? null,
+    });
+    params.clearQuestionDraft(params.requestId);
+    return true;
+  } catch (error) {
+    try {
+      const rolledBack = await useSettingsStore
+        .getState()
+        .deleteWorkspaceCommandRule(params.workspacePath, ruleId);
+      if (!rolledBack) {
+        appToast.errorKey("errors.saveSettingsFailed");
+      }
+    } catch (rollbackError) {
+      appToast.errorFromUnknown(rollbackError, "errors.saveSettingsFailed");
+    }
+    throw error;
+  }
+}
+
+// Sends an interaction reply if the target request still matches the live `(id, generationId, actionId)`.
+async function respondToLiveInteraction(params: {
+  threadId: string;
+  requests: readonly InteractionRequest[];
+  requestId: string;
+  reply: InteractionReply;
+  expected?: { generationId?: string | null; actionId?: string | null };
+  clearQuestionDraft: (requestId: string) => void;
+}): Promise<boolean> {
+  const live = matchLiveInteractionRequest(
+    params.requests,
+    params.requestId,
+    params.expected,
+  );
+  if (!live) {
+    params.clearQuestionDraft(params.requestId);
+    return true;
+  }
+  await respondInteraction({
+    threadId: params.threadId,
+    requestId: params.requestId,
+    reply: params.reply,
+    generationId: live.generationId ?? null,
+    actionId: live.actionId ?? null,
+  });
+  params.clearQuestionDraft(params.requestId);
+  return true;
+}
+
+// Validates a live interaction request and saves a workspace command rule before replying.
+async function saveLiveCommandRuleAndRespond(params: {
+  threadId: string;
+  requests: readonly InteractionRequest[];
+  workspacePath: string | null;
+  requestId: string;
+  effect: CommandRuleEffect;
+  pattern: string;
+  reply: InteractionReply;
+  expected?: { generationId?: string | null; actionId?: string | null };
+  clearQuestionDraft: (requestId: string) => void;
+}): Promise<boolean> {
+  if (!params.workspacePath) return false;
+  const live = matchLiveInteractionRequest(
+    params.requests,
+    params.requestId,
+    params.expected,
+  );
+  if (!live) {
+    params.clearQuestionDraft(params.requestId);
+    return true;
+  }
+  return saveCommandRuleAndRespond({
+    threadId: params.threadId,
+    requestId: params.requestId,
+    workspacePath: params.workspacePath,
+    effect: params.effect,
+    pattern: params.pattern,
+    reply: params.reply,
+    live,
+    clearQuestionDraft: params.clearQuestionDraft,
+  });
+}
+
 // Manages interaction submission locking, command-rule persistence/rollback, and thread-switch resets.
 export function useInteractionSubmissionController(params: {
   threadId: string;
@@ -107,6 +239,8 @@ export function useInteractionSubmissionController(params: {
   const mountedRef = useRef(true);
   const activeThreadIdRef = useRef(threadId);
   activeThreadIdRef.current = threadId;
+  const requestsRef = useRef(requests);
+  requestsRef.current = requests;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -150,49 +284,42 @@ export function useInteractionSubmissionController(params: {
 
   const trimmedWorkspacePath = workspacePath?.trim() || null;
 
-  const handleRespond = (requestId: string, reply: InteractionReply) =>
-    runGuarded(requestId, async () => {
-      await respondInteraction({ threadId, requestId, reply });
-      clearQuestionDraft(requestId);
-      return true;
-    });
+  const handleRespond = (
+    requestId: string,
+    reply: InteractionReply,
+    expected?: { generationId?: string | null; actionId?: string | null },
+  ) =>
+    runGuarded(requestId, () =>
+      respondToLiveInteraction({
+        threadId,
+        requests: requestsRef.current,
+        requestId,
+        reply,
+        expected,
+        clearQuestionDraft,
+      }),
+    );
 
   const handleSaveCommandRule = (
     requestId: string,
     effect: CommandRuleEffect,
     pattern: string,
     reply: InteractionReply,
+    expected?: { generationId?: string | null; actionId?: string | null },
   ): Promise<boolean> =>
-    runGuarded(requestId, async () => {
-      if (!trimmedWorkspacePath) return false;
-      const ruleId = createClientId("rule");
-      const saved = await useSettingsStore
-        .getState()
-        .upsertWorkspaceCommandRule(trimmedWorkspacePath, {
-          id: ruleId,
-          effect,
-          pattern,
-          createdAt: Date.now(),
-        });
-      if (!saved) return false;
-      try {
-        await respondInteraction({ threadId, requestId, reply });
-        clearQuestionDraft(requestId);
-        return true;
-      } catch (error) {
-        try {
-          const rolledBack = await useSettingsStore
-            .getState()
-            .deleteWorkspaceCommandRule(trimmedWorkspacePath, ruleId);
-          if (!rolledBack) {
-            appToast.errorKey("errors.saveSettingsFailed");
-          }
-        } catch (rollbackError) {
-          appToast.errorFromUnknown(rollbackError, "errors.saveSettingsFailed");
-        }
-        throw error;
-      }
-    });
+    runGuarded(requestId, () =>
+      saveLiveCommandRuleAndRespond({
+        threadId,
+        requests: requestsRef.current,
+        workspacePath: trimmedWorkspacePath,
+        requestId,
+        effect,
+        pattern,
+        reply,
+        expected,
+        clearQuestionDraft,
+      }),
+    );
 
   return {
     trimmedWorkspacePath,
