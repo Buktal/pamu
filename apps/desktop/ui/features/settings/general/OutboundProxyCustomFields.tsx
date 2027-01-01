@@ -6,6 +6,11 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import {
+  FormField,
+  FormFieldError,
+  FormFieldLabel,
+} from "@/components/FormField";
 import { Input } from "@/components/ui/input";
 import { isImeComposing } from "@/lib/shortcuts";
 
@@ -19,6 +24,7 @@ export interface OutboundProxyCustomFieldsProps {
   isDirty: boolean;
   saving: boolean;
   urlInputId: string;
+  error: string | null;
   onCustomUrlChange: (value: string) => void;
   onNoProxyChange: (value: string) => void;
   onUsernameChange: (value: string) => void;
@@ -47,13 +53,13 @@ export function OutboundProxyCustomFields(
   return (
     <div className="flex flex-col gap-2">
       <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <label
+        <FormField className="gap-1">
+          <FormFieldLabel
             htmlFor={props.urlInputId}
-            className="text-sm text-subtle-foreground"
+            className="text-sm font-normal text-subtle-foreground"
           >
             {t("settings.general.outboundProxy.urlLabel")}
-          </label>
+          </FormFieldLabel>
           <Input
             id={props.urlInputId}
             data-testid="outbound-proxy-url-input"
@@ -63,7 +69,15 @@ export function OutboundProxyCustomFields(
             placeholder={t("settings.general.outboundProxy.urlPlaceholder")}
             className="h-8 bg-input font-mono text-sm"
           />
-        </div>
+          {props.error && (
+            <FormFieldError
+              data-testid="outbound-proxy-error"
+              className="text-xs"
+            >
+              {props.error}
+            </FormFieldError>
+          )}
+        </FormField>
 
         <div className="flex flex-col gap-1">
           <label

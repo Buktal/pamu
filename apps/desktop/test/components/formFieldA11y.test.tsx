@@ -37,6 +37,8 @@ import {
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import { CustomModelInlineEditor } from "@/features/providers/models/CustomModelInlineEditor";
 import { ProviderModelsQuickAdd } from "@/features/providers/models/ProviderModelsQuickAdd";
+import { OutboundProxyCustomFields } from "@/features/settings/general/OutboundProxyCustomFields";
+import { GitCreateBranchDialogBody } from "@/features/workspace/git-workflow/GitCreateBranchDialog";
 import i18n from "@/i18n";
 import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
@@ -627,6 +629,103 @@ describe("FormFieldError consumers and accessible naming", () => {
       "link",
     ] as const) {
       expect(appButtonVariants({ variant })).toContain("aria-disabled:hover:");
+    }
+  });
+
+  test("GitCreateBranchDialogBody links branch input to description and FormFieldError", async () => {
+    await i18n.changeLanguage("en-US");
+    const html = renderWithI18n(
+      <Dialog open>
+        <GitCreateBranchDialogBody
+          branchName="feat/conflict"
+          mutationPending={false}
+          errorKey="git.errorBranchAlreadyExists"
+          errorDetail={null}
+          onBranchNameChange={() => {}}
+          onSubmit={() => {}}
+          onCancel={() => {}}
+        />
+      </Dialog>,
+    );
+
+    const inputTag = extractTagByTestId(html, "git-create-branch-input");
+    const errTag = extractTagByTestId(html, "git-create-branch-error");
+    const descMatch = /<p[^>]*data-slot="field-description"[^>]*>/.exec(html);
+    expect(descMatch).not.toBeNull();
+    const descId = extractAttr(descMatch?.[0] ?? "", "id");
+    const errId = extractAttr(errTag, "id");
+
+    expect(descId).toBeTruthy();
+    expect(errId).toBeTruthy();
+    expect(extractAttr(inputTag, "aria-invalid")).toBe("true");
+    expect(extractAttr(inputTag, "aria-describedby")).toBe(
+      `${descId} ${errId}`,
+    );
+    expect(errTag).not.toContain('role="alert"');
+    expect(extractAttr(errTag, "aria-live")).toBe("polite");
+    expect(extractAttr(errTag, "aria-atomic")).toBe("true");
+  });
+
+  test("OutboundProxyCustomFields scopes URL error strictly to outbound-proxy-url-input", async () => {
+    await i18n.changeLanguage("en-US");
+    const html = renderWithI18n(
+      <FormField
+        orientation="vertical"
+        data-testid="outbound-proxy-setting-row"
+      >
+        <FormFieldLabel>Outbound proxy</FormFieldLabel>
+        <FormFieldDescription>Global proxy policy</FormFieldDescription>
+        <AppSelect
+          value="custom"
+          onValueChange={() => {}}
+          ariaLabel="Outbound proxy"
+          testId="outbound-proxy-mode-select"
+          options={[{ value: "custom", label: "Custom" }]}
+        />
+        <OutboundProxyCustomFields
+          customUrl="not-a-valid-url"
+          noProxy="localhost"
+          username="alice"
+          password=""
+          hasSavedPassword={false}
+          clearPassword={false}
+          isDirty={true}
+          saving={false}
+          urlInputId="proxy-url-id"
+          error="Enter a valid proxy URL"
+          onCustomUrlChange={() => {}}
+          onNoProxyChange={() => {}}
+          onUsernameChange={() => {}}
+          onPasswordChange={() => {}}
+          onToggleClearPassword={() => {}}
+          onSave={() => {}}
+        />
+      </FormField>,
+    );
+
+    const urlInput = extractTagByTestId(html, "outbound-proxy-url-input");
+    const errTag = extractTagByTestId(html, "outbound-proxy-error");
+    const errId = extractAttr(errTag, "id");
+
+    expect(errId).toBeTruthy();
+    expect(extractAttr(urlInput, "id")).toBe("proxy-url-id");
+    expect(html).toContain('for="proxy-url-id"');
+    expect(extractAttr(urlInput, "aria-invalid")).toBe("true");
+    expect(extractAttr(urlInput, "aria-describedby")).toBe(errId);
+    expect(extractAttr(errTag, "aria-live")).toBe("polite");
+    expect(extractAttr(errTag, "aria-atomic")).toBe("true");
+
+    for (const siblingTestId of [
+      "outbound-proxy-mode-select",
+      "outbound-proxy-noproxy-input",
+      "outbound-proxy-username-input",
+      "outbound-proxy-password-input",
+    ]) {
+      const siblingTag = extractTagByTestId(html, siblingTestId);
+      expect(extractAttr(siblingTag, "aria-invalid")).not.toBe("true");
+      expect(extractAttr(siblingTag, "aria-describedby") ?? "").not.toContain(
+        errId ?? "",
+      );
     }
   });
 });

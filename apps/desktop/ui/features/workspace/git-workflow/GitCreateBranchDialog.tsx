@@ -3,13 +3,13 @@
  * Validates non-empty branch names and surfaces localized backend errors without losing user input.
  * Exports a pure `GitCreateBranchDialogBody` for direct static-markup tests alongside the modal wrapper.
  */
-import { AlertCircle } from "lucide-react";
 import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   FormField,
   FormFieldDescription,
+  FormFieldError,
   FormFieldLabel,
 } from "@/components/FormField";
 import {
@@ -20,7 +20,6 @@ import {
   AppDialogTitle,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import type { TranslationKey } from "@/i18n";
@@ -92,17 +91,12 @@ export function GitCreateBranchDialogBody({
             <FormFieldDescription className="text-xs">
               {t("git.createBranchNameHelper")}
             </FormFieldDescription>
+            {localizedError && (
+              <FormFieldError data-testid="git-create-branch-error">
+                {localizedError}
+              </FormFieldError>
+            )}
           </FormField>
-
-          {localizedError && (
-            <StatusAlert
-              tone="destructive"
-              data-testid="git-create-branch-error"
-              icon={<AlertCircle />}
-              description={localizedError}
-              className="rounded-xl py-2.5"
-            />
-          )}
         </div>
 
         <AppDialogFooter className="mx-0 mb-0 bg-transparent px-5 py-3.5">
