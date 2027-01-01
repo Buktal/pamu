@@ -12,6 +12,7 @@ mod session;
 mod sessions;
 mod sse;
 mod subagents;
+mod text_gen;
 
 #[cfg(test)]
 mod tests;
@@ -25,7 +26,7 @@ use pamu_provider_api::{
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderConfig, ProviderDescription, ProviderError, ProviderEvent, ProviderFuture,
     ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
-    SessionContext, WorkspaceBinding,
+    SessionContext, TextGenerationRequest, TextGenerationResult, WorkspaceBinding,
 };
 pub(crate) use session::mcp::RemoteMcpRegistry;
 
@@ -85,6 +86,16 @@ impl ProviderAdapter for OpenCodeAdapter {
     /// Reports that OpenCode overrides native MCP declarations matching configured server names.
     fn overrides_native_mcp_by_name(&self) -> bool {
         true
+    }
+
+    /// Runs a stateless, tool-denied ephemeral OpenCode 2.x generation session and deletes it on exit.
+    fn generate_text(
+        &self,
+        request: TextGenerationRequest,
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<TextGenerationResult, ProviderError>> {
+        let servers = Arc::clone(&self.local_servers);
+        Box::pin(text_gen::run_generate_text(request, launch, servers))
     }
 
     /// Immediately drains any idle retained local `opencode serve` processes on runtime shutdown.

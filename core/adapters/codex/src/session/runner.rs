@@ -1,7 +1,7 @@
 //! Live Codex app-server session runner: subprocess launch, `initialize`/`thread/*` handshake,
 //! per-turn dispatch, reverse-request approval handling, and bounded per-turn reasoning tracking.
 
-use std::{num::NonZeroUsize, path::PathBuf};
+use std::{collections::HashMap, num::NonZeroUsize, path::PathBuf};
 
 use lru::LruCache;
 use serde_json::{Value, json};
@@ -42,6 +42,7 @@ pub(crate) struct Turn {
     pub(super) start_request: u64,
     pub(super) native: Option<String>,
     pub(super) interrupt_request: Option<u64>,
+    pub(super) steer_requests: HashMap<u64, Uuid>,
     pub(super) observed_model_id: Option<String>,
     pub(super) accumulated_usage: events::CodexTokenBreakdown,
     pub(crate) reasoning_channel: LruCache<String, ReasoningChannel>,
@@ -60,6 +61,7 @@ impl Turn {
             start_request,
             native: None,
             interrupt_request: None,
+            steer_requests: HashMap::new(),
             observed_model_id: model_id,
             accumulated_usage: events::CodexTokenBreakdown::default(),
             reasoning_channel: LruCache::new(
@@ -256,6 +258,9 @@ impl Session {
                 command = input.recv() => match command {
                     Some(ProviderCommand::Start { turn_id, input }) => self.start(turn_id, input).await?,
                     Some(ProviderCommand::Interrupt { turn_id }) => self.interrupt(turn_id).await?,
+                    Some(ProviderCommand::Steer { turn_id, steer_id, input }) => {
+                        self.steer(turn_id, steer_id, input).await?;
+                    }
                     Some(ProviderCommand::Respond { request_id, reply }) => self.respond(request_id, reply).await?,
                     Some(ProviderCommand::Compact { turn_id, .. }) => self.compact(turn_id).await?,
                     Some(ProviderCommand::CancelSubagent { native_subagent_id }) => {
@@ -348,6 +353,57 @@ impl Session {
             return Ok(());
         }
         self.send_turn_interrupt().await
+    }
+
+    /// Injects mid-turn guidance into the active Codex turn via `turn/steer` without interrupting it.
+    async fn steer(
+        &mut self,
+        turn_id: Uuid,
+        steer_id: Uuid,
+        input: TurnInput,
+    ) -> Result<(), String> {
+        let native_turn = match self.turn.as_ref() {
+            Some(turn)
+                if turn.driver.id() == turn_id
+                    && !turn.driver.is_stopping()
+                    && !turn.driver.is_manual_compaction()
+                    && input.skills.is_empty() =>
+            {
+                turn.native.clone()
+            }
+            _ => None,
+        };
+        let Some(expected_turn_id) = native_turn else {
+            let reason = if !input.skills.is_empty() {
+                "Codex mid-turn steering does not support skill invocations"
+            } else {
+                "Active Codex turn is not steerable"
+            };
+            self.emit(ProviderEvent::SteerRejected {
+                turn_id,
+                steer_id,
+                reason: reason.into(),
+            })
+            .await?;
+            return Ok(());
+        };
+        let codex_input = build_codex_turn_input(&input).await;
+        let req_id = self
+            .peer
+            .send(
+                "turn/steer",
+                json!({
+                    "threadId": self.native_session_id,
+                    "expectedTurnId": expected_turn_id,
+                    "input": codex_input,
+                    "clientUserMessageId": steer_id.to_string(),
+                }),
+            )
+            .await?;
+        if let Some(turn) = self.turn.as_mut().filter(|t| t.driver.id() == turn_id) {
+            turn.steer_requests.insert(req_id, steer_id);
+        }
+        Ok(())
     }
 
     /// Sends `turn/interrupt` once for the active turn when its native turn ID is known and not yet interrupted.
@@ -451,6 +507,22 @@ impl Session {
         } else if request_id.is_some() && request_id == turn.interrupt_request {
             // Codex may finish the turn concurrently before handling `turn/interrupt`; ignore late RPC errors.
             let _ = unpack(frame);
+        } else if let Some(req_id) = request_id
+            && let Some((turn_id, steer_id)) = self.turn.as_mut().and_then(|t| {
+                t.steer_requests
+                    .remove(&req_id)
+                    .map(|sid| (t.driver.id(), sid))
+            })
+        {
+            let event = match unpack(frame) {
+                Ok(_) => ProviderEvent::SteerAccepted { turn_id, steer_id },
+                Err(reason) => ProviderEvent::SteerRejected {
+                    turn_id,
+                    steer_id,
+                    reason,
+                },
+            };
+            self.emit(event).await?;
         }
         Ok(())
     }

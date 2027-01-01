@@ -8,6 +8,7 @@ mod mcp_overrides;
 mod probe;
 mod runner;
 mod sessions;
+mod text_gen;
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ use pamu_provider_api::{
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
     ProviderAdapter, ProviderCatalog, ProviderDescription, ProviderError, ProviderFuture,
     ProviderKind, ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    TextGenerationRequest, TextGenerationResult,
 };
 
 pub(crate) use self::runner::{
@@ -112,6 +114,15 @@ impl ProviderAdapter for ClaudeAdapter {
 
     fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
         Some(env::continuation_identity(launch))
+    }
+
+    /// Runs a stateless, tool-free `claude -p` generation call in an isolated temporary directory.
+    fn generate_text(
+        &self,
+        request: TextGenerationRequest,
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<TextGenerationResult, ProviderError>> {
+        Box::pin(text_gen::run_generate_text(request, launch))
     }
 
     /// Returns the effective `CLAUDE_CONFIG_DIR` for per-instance read-only discovery isolation.

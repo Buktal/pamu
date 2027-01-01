@@ -850,3 +850,63 @@ console.log(JSON.stringify({
             if c.ends_with("\nrm -rf /tmp/secret") && c.len() > 4500
     ));
 }
+
+/// Verifies `build_pi_text_gen_args` always enforces ephemeral `--mode rpc --no-session --no-extensions --no-tools`.
+#[test]
+fn pi_text_gen_args_enforces_ephemeral_tool_free_mode() {
+    let args = crate::text_gen::build_pi_text_gen_args(&["--provider".into(), "anthropic".into()]);
+    assert_eq!(
+        args,
+        vec![
+            "--mode",
+            "rpc",
+            "--no-session",
+            "--no-extensions",
+            "--no-tools",
+            "--provider",
+            "anthropic",
+        ]
+    );
+}
+
+/// Verifies `apply_pi_text_gen_frame` extracts `message.content` on `message_end` and propagates `stopReason == "error"`.
+#[test]
+fn pi_text_gen_frame_extracts_message_end_content_and_propagates_errors() {
+    use crate::text_gen::{PiTextGenStep, apply_pi_text_gen_frame};
+
+    let mut acc = String::new();
+    let mut final_text = String::new();
+    let msg_end = json!({
+        "type": "message_end",
+        "message": {
+            "role": "assistant",
+            "content": [{ "type": "text", "text": "{\"subject\":\"fix: handle frame\",\"body\":\"\"}" }]
+        }
+    });
+    assert_eq!(
+        apply_pi_text_gen_frame(&msg_end, "p-1", &mut acc, &mut final_text).unwrap(),
+        PiTextGenStep::Continue
+    );
+    assert_eq!(
+        apply_pi_text_gen_frame(
+            &json!({ "type": "agent_settled" }),
+            "p-1",
+            &mut acc,
+            &mut final_text
+        )
+        .unwrap(),
+        PiTextGenStep::Finished("{\"subject\":\"fix: handle frame\",\"body\":\"\"}".into())
+    );
+
+    let err_end = json!({
+        "type": "message_end",
+        "message": {
+            "role": "assistant",
+            "stopReason": "error",
+            "errorMessage": "rate limit exceeded",
+            "content": []
+        }
+    });
+    let err = apply_pi_text_gen_frame(&err_end, "p-1", &mut acc, &mut final_text).unwrap_err();
+    assert_eq!(err, "rate limit exceeded");
+}
