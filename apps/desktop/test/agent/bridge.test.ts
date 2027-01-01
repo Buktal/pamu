@@ -31,6 +31,7 @@ import {
 import {
   attachTerminal,
   getThreadHistoryPage,
+  listArchivedThreadIds,
   listArchivedThreads,
   onGitChanged,
   sendTurn,
@@ -110,6 +111,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     const fake = installFakeTauriBridge();
 
     await listArchivedThreads();
+    await listArchivedThreadIds({ workspaceId: "ws-1" });
     await getThreadHistoryPage({ threadId: "t-1", cursor: "turn-5" });
     await setThreadExecutionSettings({
       threadId: "t-1",
@@ -133,7 +135,27 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     expect(fake.invokes).toEqual([
       {
         command: "agent_archived_threads",
-        args: { query: { workspaceId: null, query: null, sort: "updatedAt" } },
+        args: {
+          query: {
+            workspaceId: null,
+            query: null,
+            sort: "updatedAt",
+            limit: null,
+            offset: null,
+          },
+        },
+      },
+      {
+        command: "agent_archived_thread_ids",
+        args: {
+          query: {
+            workspaceId: "ws-1",
+            query: null,
+            sort: "updatedAt",
+            limit: null,
+            offset: null,
+          },
+        },
       },
       {
         command: "agent_get_thread_history_page",

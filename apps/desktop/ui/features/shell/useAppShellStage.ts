@@ -19,7 +19,6 @@ import { useWorkspaceGitSync } from "@/features/workspace/git";
 import {
   useActiveThread,
   useActiveWorkspaceSync,
-  useArchivedThreadsQuery,
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
@@ -35,6 +34,8 @@ import {
 } from "@/state";
 import { useShellRuntime } from "./lifecycle/shellRuntime";
 import { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
+
+const EMPTY_ARCHIVED_THREADS: readonly Thread[] = [];
 
 // Indexes provider capabilities by instance identifier for quick stage lookup.
 function buildProviderCapabilitiesMap(
@@ -194,8 +195,6 @@ export function useAppShellStage() {
 
   const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
-  const { archivedThreads } = useArchivedThreadsQuery();
-  const activeThread = useActiveThread(threads, archivedThreads);
   useActiveWorkspaceSync(workspaces);
 
   const { instances, orderedConfigs, readinessMap } = useProviderInstances();
@@ -229,8 +228,13 @@ export function useAppShellStage() {
   const stageThreadId =
     activeView === "home" && !showOnboarding ? activeThreadId : null;
   const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
-  const projectedActiveThread =
-    activeThreadProjection?.snapshot?.thread ?? activeThread;
+  const projectedThread = activeThreadProjection?.snapshot?.thread ?? null;
+  const projectedArchivedThreads = useMemo(
+    () => (projectedThread ? [projectedThread] : EMPTY_ARCHIVED_THREADS),
+    [projectedThread],
+  );
+  const activeThread = useActiveThread(threads, projectedArchivedThreads);
+  const projectedActiveThread = projectedThread ?? activeThread;
   const { activeThreadWorkspace, activeSidePaneWorkspace } =
     resolveStageWorkspaces(
       workspaces,

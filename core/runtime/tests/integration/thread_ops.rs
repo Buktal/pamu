@@ -700,8 +700,10 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
         .list_archived_threads(ArchivedThreadsQuery::default())
         .await
         .unwrap();
-    assert_eq!(by_updated.len(), 3);
-    assert_eq!(by_updated[0].id, t1);
+    assert_eq!(by_updated.items.len(), 3);
+    assert_eq!(by_updated.total_count, 3);
+    assert!(!by_updated.has_more);
+    assert_eq!(by_updated.items[0].id, t1);
 
     // CreatedAt DESC: t3 was created last, then t2, then t1.
     let by_created = runtime
@@ -709,10 +711,12 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
             workspace_id: None,
             query: None,
             sort: ArchivedThreadSort::CreatedAt,
+            limit: None,
+            offset: None,
         })
         .await
         .unwrap();
-    let created_ids: Vec<Uuid> = by_created.into_iter().map(|t| t.id).collect();
+    let created_ids: Vec<Uuid> = by_created.items.into_iter().map(|t| t.id).collect();
     assert_eq!(created_ids, vec![t3, t2, t1]);
 
     // Filter by workspace alpha.
@@ -721,10 +725,12 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
             workspace_id: Some(ws_a_id),
             query: None,
             sort: ArchivedThreadSort::UpdatedAt,
+            limit: None,
+            offset: None,
         })
         .await
         .unwrap();
-    let alpha_ids: Vec<Uuid> = alpha_only.into_iter().map(|t| t.id).collect();
+    let alpha_ids: Vec<Uuid> = alpha_only.items.into_iter().map(|t| t.id).collect();
     assert_eq!(alpha_ids, vec![t1, t2]);
 
     // Filter by CJK keyword across workspaces.
@@ -733,10 +739,12 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
             workspace_id: None,
             query: Some("支付".into()),
             sort: ArchivedThreadSort::CreatedAt,
+            limit: None,
+            offset: None,
         })
         .await
         .unwrap();
-    let keyword_ids: Vec<Uuid> = keyword_hits.into_iter().map(|t| t.id).collect();
+    let keyword_ids: Vec<Uuid> = keyword_hits.items.into_iter().map(|t| t.id).collect();
     assert_eq!(keyword_ids, vec![t3, t1]);
 
     // Preview batch delete impact for alpha's archived threads.
@@ -770,11 +778,13 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
             workspace_id: Some(ws_b_id),
             query: None,
             sort: ArchivedThreadSort::UpdatedAt,
+            limit: None,
+            offset: None,
         })
         .await
         .unwrap();
-    assert_eq!(remaining_archived.len(), 1);
-    assert_eq!(remaining_archived[0].id, t3);
+    assert_eq!(remaining_archived.items.len(), 1);
+    assert_eq!(remaining_archived.items[0].id, t3);
 
     // Workspace alpha is now empty and can still be removed cleanly.
     runtime.remove_workspace(ws_a_id).await.unwrap();
@@ -790,6 +800,7 @@ async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_r
             .list_archived_threads(ArchivedThreadsQuery::default())
             .await
             .unwrap()
+            .items
             .is_empty()
     );
     assert!(
@@ -1032,6 +1043,7 @@ async fn cascade_remove_workspace_stops_active_turn_cleans_attachments_and_keeps
             .list_archived_threads(ArchivedThreadsQuery::default())
             .await
             .unwrap()
+            .items
             .is_empty()
     );
     assert!(
@@ -1088,5 +1100,94 @@ async fn cascade_remove_workspace_stops_active_turn_cleans_attachments_and_keeps
             .unwrap();
         assert_eq!(rollup_turns, 1, "usage_daily_rollups must be preserved");
     }
+    runtime.shutdown().await;
+}
+
+/// Verifies paginated `list_archived_threads`, bounded execution-root status annotation,
+/// and `list_archived_thread_ids` across multiple archived pages.
+#[tokio::test]
+async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_a = dir.path().join("page-alpha");
+    let ws_b = dir.path().join("page-beta");
+    std::fs::create_dir_all(&ws_a).unwrap();
+    std::fs::create_dir_all(&ws_b).unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-page"));
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(db_path, [adapter])
+        .build()
+        .unwrap();
+
+    let mut expected_ids = Vec::new();
+    for idx in 0..5 {
+        let ws = if idx < 3 { &ws_a } else { &ws_b };
+        let tid = new_thread(&runtime, ws, "org-page").await;
+        runtime
+            .rename_thread(tid, format!("Page thread {idx}"))
+            .await
+            .unwrap();
+        runtime.archive_thread(tid).await.unwrap();
+        expected_ids.push(tid);
+    }
+    let workspaces = runtime.workspaces().await.unwrap();
+    let ws_a_id = workspaces
+        .iter()
+        .find(|w| w.name == "page-alpha")
+        .unwrap()
+        .id;
+
+    let page1 = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::CreatedAt,
+            limit: Some(2),
+            offset: Some(0),
+        })
+        .await
+        .unwrap();
+    assert_eq!(page1.items.len(), 2);
+    assert_eq!(page1.total_count, 5);
+    assert!(page1.has_more);
+    assert!(page1.items.iter().all(|t| t.execution_root_available));
+
+    let page2 = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::CreatedAt,
+            limit: Some(2),
+            offset: Some(2),
+        })
+        .await
+        .unwrap();
+    assert_eq!(page2.items.len(), 2);
+    assert!(page2.has_more);
+
+    let page3 = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::CreatedAt,
+            limit: Some(2),
+            offset: Some(4),
+        })
+        .await
+        .unwrap();
+    assert_eq!(page3.items.len(), 1);
+    assert!(!page3.has_more);
+
+    // Full ID query returns all 3 IDs for page-alpha in one call.
+    let alpha_ids = runtime
+        .list_archived_thread_ids(ArchivedThreadsQuery {
+            workspace_id: Some(ws_a_id),
+            query: None,
+            sort: ArchivedThreadSort::CreatedAt,
+            limit: None,
+            offset: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(alpha_ids.len(), 3);
     runtime.shutdown().await;
 }

@@ -2,7 +2,12 @@
  * Pure grouping, filtering, expansion, keyboard Escape handling, and timestamp utilities
  * for Settings -> Archive Management. Kept React-free for direct unit testing.
  */
-import type { ArchivedThreadSort, Thread, Workspace } from "@pamu/contracts";
+import type {
+  ArchivedThreadSort,
+  ArchivedWorkspaceCount,
+  Thread,
+  Workspace,
+} from "@pamu/contracts";
 import {
   extractPathBasename,
   normalizeExecutionRootPathKey,
@@ -21,6 +26,7 @@ export interface ArchiveWorkspaceGroup {
   workspacePath: string;
   workspaceAvailable: boolean;
   threads: Thread[];
+  totalCount: number;
 }
 
 export interface ArchiveWorkspaceOption {
@@ -86,14 +92,21 @@ function resolveArchiveGroupIdentity(
   return { key, matchedWorkspace };
 }
 
-// Collects the unique set of workspace group keys present across archived threads without sorting.
-export function collectArchiveWorkspaceGroupKeys(
+// Collects unfiltered workspace group keys from SQLite per-workspace counts plus any loaded orphan threads.
+export function collectArchiveWorkspaceGroupKeysFromCounts(
   workspaces: readonly Workspace[],
-  archivedThreads: readonly Thread[],
+  workspaceCounts: readonly ArchivedWorkspaceCount[],
+  loadedThreads: readonly Thread[],
 ): ReadonlySet<string> {
   const { workspaceById, workspaceByPath } = buildWorkspaceLookup(workspaces);
   const keys = new Set<string>();
-  for (const thread of archivedThreads) {
+  for (const entry of workspaceCounts) {
+    if (entry.workspaceId && entry.count > 0) {
+      const matched = workspaceById.get(entry.workspaceId);
+      keys.add(`ws:${matched?.id ?? entry.workspaceId}`);
+    }
+  }
+  for (const thread of loadedThreads) {
     keys.add(
       resolveArchiveGroupIdentity(thread, workspaceById, workspaceByPath).key,
     );
@@ -106,8 +119,17 @@ export function groupArchivedThreadsByWorkspace(
   workspaces: readonly Workspace[],
   archivedThreads: readonly Thread[],
   sort: ArchivedThreadSort,
+  workspaceCounts?: readonly ArchivedWorkspaceCount[],
 ): ArchiveWorkspaceGroup[] {
   const { workspaceById, workspaceByPath } = buildWorkspaceLookup(workspaces);
+  const countByWorkspaceId = new Map<string, number>();
+  if (workspaceCounts) {
+    for (const entry of workspaceCounts) {
+      if (entry.workspaceId) {
+        countByWorkspaceId.set(entry.workspaceId, entry.count);
+      }
+    }
+  }
 
   const groupsByKey = new Map<string, ArchiveWorkspaceGroup>();
   for (const thread of archivedThreads) {
@@ -127,6 +149,7 @@ export function groupArchivedThreadsByWorkspace(
         workspacePath: matchedWorkspace?.path ?? thread.workspace,
         workspaceAvailable: matchedWorkspace?.available ?? false,
         threads: [],
+        totalCount: 0,
       };
       groupsByKey.set(key, group);
     }
@@ -136,6 +159,10 @@ export function groupArchivedThreadsByWorkspace(
   const groups = Array.from(groupsByKey.values());
   for (const group of groups) {
     group.threads.sort((a, b) => compareArchivedThreads(a, b, sort));
+    const reportedCount = group.workspaceId
+      ? countByWorkspaceId.get(group.workspaceId)
+      : undefined;
+    group.totalCount = Math.max(group.threads.length, reportedCount ?? 0);
   }
 
   groups.sort((a, b) => {
@@ -148,26 +175,19 @@ export function groupArchivedThreadsByWorkspace(
   return groups;
 }
 
-// Derives unique registered workspace filter options with archived thread counts.
-export function buildArchiveWorkspaceOptions(
+// Derives unique registered workspace filter options from SQLite per-workspace archive counts.
+export function buildArchiveWorkspaceOptionsFromCounts(
   workspaces: readonly Workspace[],
-  archivedThreads: readonly Thread[],
+  workspaceCounts: readonly ArchivedWorkspaceCount[],
 ): ArchiveWorkspaceOption[] {
   const counts = new Map<string, number>();
-  const workspaceByPath = new Map<string, string>();
-  for (const workspace of workspaces) {
-    workspaceByPath.set(
-      normalizeExecutionRootPathKey(workspace.path),
-      workspace.id,
-    );
-  }
-
-  for (const thread of archivedThreads) {
-    const ownerId =
-      thread.workspaceId ??
-      workspaceByPath.get(normalizeExecutionRootPathKey(thread.workspace));
-    if (!ownerId) continue;
-    counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+  for (const entry of workspaceCounts) {
+    if (entry.workspaceId && entry.count > 0) {
+      counts.set(
+        entry.workspaceId,
+        (counts.get(entry.workspaceId) ?? 0) + entry.count,
+      );
+    }
   }
 
   const options: ArchiveWorkspaceOption[] = [];

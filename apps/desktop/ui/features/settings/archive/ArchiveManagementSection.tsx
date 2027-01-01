@@ -2,29 +2,17 @@
  * Settings -> Archive Management section.
  * Combines the bare page heading, flat auto-archive preferences card, resource header with
  * permanent batch delete, IME-safe filters toolbar, transparent dashed empty state, and
- * lazy-mounting collapsible workspace groups with per-row restore concurrency locks.
+ * lazy-mounting collapsible workspace groups backed by paginated SQLite archive queries.
  */
 import type {
   ArchivedThreadSort,
   DeleteThreadOptions,
   Thread,
 } from "@pamu/contracts";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  listArchivedThreads,
-  previewBatchThreadDelete,
-  previewThreadDelete,
-} from "@/agent/client";
+import { previewBatchThreadDelete, previewThreadDelete } from "@/agent/client";
 import { Button } from "@/components/Button";
 import {
   SettingsCard,
@@ -39,27 +27,17 @@ import {
   BatchThreadDeleteDialog,
   ThreadDeleteDialog,
 } from "@/components/thread-dialogs";
-import {
-  archivedThreadsFilteredQueryKey,
-  useArchivedThreadsQuery,
-  useNavigationStore,
-  useWorkspacesQuery,
-} from "@/state";
 import { ArchiveFiltersToolbar } from "./ArchiveFiltersToolbar";
 import { type ArchiveGroupActions, ArchiveGroupCard } from "./ArchiveGroupCard";
 import { AutoArchiveSettingsCard } from "./AutoArchiveSettingsCard";
 import {
-  ARCHIVE_WORKSPACE_FILTER_ALL,
   type ArchiveWorkspaceGroup,
-  buildArchiveWorkspaceOptions,
-  collectArchiveWorkspaceGroupKeys,
   createArchiveGroupExpansionState,
-  groupArchivedThreadsByWorkspace,
   reconcileArchiveGroupExpansionState,
   resolveArchiveGroupExpanded,
-  resolveArchiveWorkspaceFilter,
   toggleArchiveGroupExpansion,
 } from "./archiveUtils";
+import { useArchiveManagementState } from "./useArchiveManagementState";
 
 export interface ArchiveManagementSectionProps {
   onRestoreThread?: (threadId: string) => Promise<unknown>;
@@ -70,17 +48,22 @@ export interface ArchiveManagementSectionProps {
   onDeleteArchivedThreads?: (threadIds: string[]) => Promise<boolean>;
 }
 
-// Renders the archive list area: error alert, loading indicator, dashed empty state, or groups.
+// Renders the archive list area: error alert, loading indicator, dashed empty state, or paginated groups.
 function ArchiveResults({
   status,
   hasAnyArchived,
   groups,
   unfilteredGroupKeys,
+  totalCount,
+  loadedCount,
+  hasMore,
+  isFetchingNextPage,
   sort,
   busy,
   pendingThreadIds,
   isFiltered,
   actions,
+  onLoadMore,
   onRetry,
   onClearFilters,
 }: {
@@ -88,11 +71,16 @@ function ArchiveResults({
   hasAnyArchived: boolean;
   groups: readonly ArchiveWorkspaceGroup[];
   unfilteredGroupKeys: ReadonlySet<string>;
+  totalCount: number;
+  loadedCount: number;
+  hasMore: boolean;
+  isFetchingNextPage: boolean;
   sort: ArchivedThreadSort;
   busy: boolean;
   pendingThreadIds: ReadonlySet<string>;
   isFiltered: boolean;
   actions: ArchiveGroupActions;
+  onLoadMore: () => void;
   onRetry: () => void;
   onClearFilters: () => void;
 }) {
@@ -160,6 +148,9 @@ function ArchiveResults({
       />
     );
   }
+
+  const remainingUnloaded = Math.max(0, totalCount - loadedCount);
+
   return (
     <SettingsCard testId="archive-groups-card" className="divide-border">
       {groups.map((group) => (
@@ -193,6 +184,24 @@ function ArchiveResults({
           actions={actions}
         />
       ))}
+      {hasMore && remainingUnloaded > 0 && (
+        <div className="bg-card px-4 py-2">
+          <Button
+            type="button"
+            data-testid="archive-load-more-page"
+            variant="ghost"
+            size="sm"
+            disabled={isFetchingNextPage}
+            onClick={onLoadMore}
+            className="w-full text-muted-foreground hover:text-foreground"
+          >
+            {isFetchingNextPage ? (
+              <AppSpinner data-icon="inline-start" className="size-3.5" />
+            ) : null}
+            {t("archive.showMore", { count: remainingUnloaded })}
+          </Button>
+        </div>
+      )}
     </SettingsCard>
   );
 }
@@ -200,22 +209,22 @@ function ArchiveResults({
 // Renders the archived-thread group heading and permanent batch-delete button.
 function ArchiveListHeader({
   showControls,
-  threads,
+  totalCount,
   disabled,
   isFiltered,
   onRequestBatchDelete,
 }: {
   showControls: boolean;
-  threads: readonly Thread[];
+  totalCount: number;
   disabled: boolean;
   isFiltered: boolean;
-  onRequestBatchDelete: (target: BatchDeleteTarget) => void;
+  onRequestBatchDelete: () => void;
 }): ReactNode {
   const { t } = useTranslation();
   return (
     <SettingsResourceGroupHeader
       title={t("archive.listTitle")}
-      count={showControls ? threads.length : undefined}
+      count={showControls ? totalCount : undefined}
       actions={
         showControls ? (
           <Button
@@ -224,18 +233,7 @@ function ArchiveListHeader({
             variant="destructive-outline"
             size="default"
             disabled={disabled}
-            onClick={() =>
-              onRequestBatchDelete({
-                title: isFiltered
-                  ? t("archive.batchDeleteFilteredTarget", {
-                      count: threads.length,
-                    })
-                  : t("archive.batchDeleteAllTarget", {
-                      count: threads.length,
-                    }),
-                threadIds: threads.map((thread) => thread.id),
-              })
-            }
+            onClick={onRequestBatchDelete}
           >
             <Trash2 data-icon="inline-start" />
             {isFiltered
@@ -296,170 +294,7 @@ export function ArchiveManagementSection({
   onDeleteArchivedThreads,
 }: ArchiveManagementSectionProps) {
   const { t } = useTranslation();
-  const selectThread = useNavigationStore((state) => state.selectThread);
-  const { workspaces } = useWorkspacesQuery();
-  const baseArchivedQuery = useArchivedThreadsQuery();
-  const allArchivedThreads = baseArchivedQuery.archivedThreads;
-
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [sort, setSort] = useState<ArchivedThreadSort>("updatedAt");
-  const [workspaceFilter, setWorkspaceFilter] = useState<string>(
-    ARCHIVE_WORKSPACE_FILTER_ALL,
-  );
-  const [busyRestoringGroup, setBusyRestoringGroup] = useState(false);
-  const busyRestoringGroupRef = useRef(false);
-  const [pendingThreadIds, setPendingThreadIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const pendingThreadIdsRef = useRef(new Set<string>());
-  const [pendingSingleDelete, setPendingSingleDelete] = useState<Thread | null>(
-    null,
-  );
-  const [pendingBatchDelete, setPendingBatchDelete] =
-    useState<BatchDeleteTarget | null>(null);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(query), 200);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  const normalizedQuery = debouncedQuery.trim();
-  const workspaceOptions = useMemo(
-    () => buildArchiveWorkspaceOptions(workspaces, allArchivedThreads),
-    [allArchivedThreads, workspaces],
-  );
-  const effectiveWorkspaceFilter = resolveArchiveWorkspaceFilter(
-    workspaceFilter,
-    workspaceOptions,
-  );
-  useEffect(() => {
-    if (workspaceFilter !== effectiveWorkspaceFilter) {
-      setWorkspaceFilter(effectiveWorkspaceFilter);
-    }
-  }, [effectiveWorkspaceFilter, workspaceFilter]);
-
-  const selectedWorkspaceId =
-    effectiveWorkspaceFilter === ARCHIVE_WORKSPACE_FILTER_ALL
-      ? null
-      : effectiveWorkspaceFilter;
-  const isFiltered = normalizedQuery.length > 0 || selectedWorkspaceId !== null;
-  const filteredQuery = useQuery({
-    queryKey: archivedThreadsFilteredQueryKey({
-      workspaceId: selectedWorkspaceId,
-      query: normalizedQuery,
-      sort,
-    }),
-    queryFn: () =>
-      listArchivedThreads({
-        workspaceId: selectedWorkspaceId,
-        query: normalizedQuery.length > 0 ? normalizedQuery : null,
-        sort,
-      }),
-    enabled: isFiltered,
-    staleTime: 10_000,
-    placeholderData: keepPreviousData,
-  });
-
-  const activeQuery = isFiltered ? filteredQuery : baseArchivedQuery;
-  const resultsStatus = activeQuery.isError
-    ? "error"
-    : activeQuery.isLoading
-      ? "loading"
-      : "ready";
-  const filteredThreads = isFiltered
-    ? (filteredQuery.data ?? [])
-    : allArchivedThreads;
-  const groups = useMemo(
-    () => groupArchivedThreadsByWorkspace(workspaces, filteredThreads, sort),
-    [filteredThreads, sort, workspaces],
-  );
-  const unfilteredGroupKeys = useMemo(
-    () => collectArchiveWorkspaceGroupKeys(workspaces, allArchivedThreads),
-    [allArchivedThreads, workspaces],
-  );
-
-  // Tracks a single thread restore under the synchronous per-row ref lock.
-  const runSingleThreadRestore = useCallback(
-    async (threadId: string) => {
-      if (!onRestoreThread || pendingThreadIdsRef.current.has(threadId)) {
-        return;
-      }
-      pendingThreadIdsRef.current.add(threadId);
-      setPendingThreadIds(new Set(pendingThreadIdsRef.current));
-      try {
-        await onRestoreThread(threadId);
-      } finally {
-        pendingThreadIdsRef.current.delete(threadId);
-        setPendingThreadIds(new Set(pendingThreadIdsRef.current));
-      }
-    },
-    [onRestoreThread],
-  );
-
-  // Restores one archived thread with a synchronous ref lock preventing double submissions.
-  const handleRestoreThread = useCallback(
-    async (thread: Thread) => {
-      if (busyRestoringGroupRef.current) {
-        return;
-      }
-      await runSingleThreadRestore(thread.id);
-    },
-    [runSingleThreadRestore],
-  );
-
-  // Restores every archived thread belonging to one workspace group under a synchronous lock.
-  const handleRestoreGroup = useCallback(
-    async (groupThreads: Thread[]) => {
-      if (
-        !onRestoreThread ||
-        busyRestoringGroupRef.current ||
-        pendingThreadIdsRef.current.size > 0
-      ) {
-        return;
-      }
-      busyRestoringGroupRef.current = true;
-      setBusyRestoringGroup(true);
-      try {
-        for (const thread of groupThreads) {
-          await runSingleThreadRestore(thread.id);
-        }
-      } finally {
-        busyRestoringGroupRef.current = false;
-        setBusyRestoringGroup(false);
-      }
-    },
-    [onRestoreThread, runSingleThreadRestore],
-  );
-
-  const groupActions = useMemo<ArchiveGroupActions>(
-    () => ({
-      onOpenThread: (thread) => selectThread(thread.id, thread.workspaceId),
-      onRestoreThread: handleRestoreThread,
-      onRestoreGroup: handleRestoreGroup,
-      onRequestDeleteThread: setPendingSingleDelete,
-      onRequestDeleteGroup: (group) =>
-        setPendingBatchDelete({
-          title: t("archive.batchDeleteGroupTarget", {
-            name: group.workspaceName,
-            count: group.threads.length,
-          }),
-          threadIds: group.threads.map((thread) => thread.id),
-        }),
-    }),
-    [handleRestoreGroup, handleRestoreThread, selectThread, t],
-  );
-
-  const showControls = allArchivedThreads.length > 0 || isFiltered;
-  const isSearchDebouncing = query.trim() !== normalizedQuery;
-  const isBatchDeleteDisabled =
-    busyRestoringGroup ||
-    pendingThreadIds.size > 0 ||
-    activeQuery.isLoading ||
-    activeQuery.isError ||
-    (isFiltered && filteredQuery.isPlaceholderData) ||
-    isSearchDebouncing ||
-    filteredThreads.length === 0;
+  const state = useArchiveManagementState(onRestoreThread);
 
   return (
     <div
@@ -470,48 +305,49 @@ export function ArchiveManagementSection({
       <AutoArchiveSettingsCard />
       <section className="flex min-w-0 flex-col gap-3">
         <ArchiveListHeader
-          showControls={showControls}
-          threads={filteredThreads}
-          isFiltered={isFiltered}
-          disabled={isBatchDeleteDisabled}
-          onRequestBatchDelete={setPendingBatchDelete}
+          showControls={state.showControls}
+          totalCount={state.totalCount}
+          isFiltered={state.isFiltered}
+          disabled={state.isBatchDeleteDisabled}
+          onRequestBatchDelete={state.handleRequestBatchDeleteAll}
         />
-        {showControls && (
+        {state.showControls && (
           <ArchiveFiltersToolbar
-            query={query}
-            sort={sort}
-            effectiveWorkspaceFilter={effectiveWorkspaceFilter}
-            workspaceOptions={workspaceOptions}
-            onQueryChange={setQuery}
-            onSortChange={setSort}
-            onWorkspaceFilterChange={setWorkspaceFilter}
+            query={state.query}
+            sort={state.sort}
+            effectiveWorkspaceFilter={state.effectiveWorkspaceFilter}
+            workspaceOptions={state.workspaceOptions}
+            onQueryChange={state.setQuery}
+            onSortChange={state.setSort}
+            onWorkspaceFilterChange={state.setWorkspaceFilter}
           />
         )}
         <ArchiveResults
-          status={resultsStatus}
-          hasAnyArchived={allArchivedThreads.length > 0}
-          groups={groups}
-          unfilteredGroupKeys={unfilteredGroupKeys}
-          sort={sort}
-          busy={busyRestoringGroup}
-          pendingThreadIds={pendingThreadIds}
-          isFiltered={isFiltered}
-          actions={groupActions}
-          onRetry={() => void activeQuery.refetch()}
-          onClearFilters={() => {
-            setQuery("");
-            setDebouncedQuery("");
-            setWorkspaceFilter(ARCHIVE_WORKSPACE_FILTER_ALL);
-          }}
+          status={state.resultsStatus}
+          hasAnyArchived={state.hasAnyArchived}
+          groups={state.groups}
+          unfilteredGroupKeys={state.unfilteredGroupKeys}
+          totalCount={state.totalCount}
+          loadedCount={state.loadedCount}
+          hasMore={state.hasMore}
+          isFetchingNextPage={state.isFetchingNextPage}
+          sort={state.sort}
+          busy={state.busy}
+          pendingThreadIds={state.pendingThreadIds}
+          isFiltered={state.isFiltered}
+          actions={state.groupActions}
+          onLoadMore={state.onLoadMore}
+          onRetry={state.onRetry}
+          onClearFilters={state.onClearFilters}
         />
       </section>
       <ArchiveDeleteDialogs
-        pendingSingleDelete={pendingSingleDelete}
-        pendingBatchDelete={pendingBatchDelete}
+        pendingSingleDelete={state.pendingSingleDelete}
+        pendingBatchDelete={state.pendingBatchDelete}
         onDeleteThread={onDeleteThread}
         onDeleteArchivedThreads={onDeleteArchivedThreads}
-        onCloseSingle={() => setPendingSingleDelete(null)}
-        onCloseBatch={() => setPendingBatchDelete(null)}
+        onCloseSingle={() => state.setPendingSingleDelete(null)}
+        onCloseBatch={() => state.setPendingBatchDelete(null)}
       />
     </div>
   );

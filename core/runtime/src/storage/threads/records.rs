@@ -40,6 +40,13 @@ SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_
        t.title, t.is_title_locked, t.pinned_at, t.archived_at, t.created_at, t.updated_at
   FROM threads t";
 
+/// Compact SQL projection for Archive Management list pages, skipping `instance_config_json` and unused columns.
+pub(crate) const ARCHIVED_THREAD_SELECT: &str = "\
+SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_branch,
+       t.provider_id, t.server_url, t.instance_id,
+       t.title, t.archived_at, t.created_at, t.updated_at
+  FROM threads t";
+
 /// Trims `raw` and drops whitespace-only values so `NULL` / non-empty `CHECK` constraints hold.
 pub(in crate::storage) fn trim_non_empty(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim).filter(|s| !s.is_empty())
@@ -375,6 +382,58 @@ impl Store {
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ))
     }
+}
+
+/// Maps a compact archived-thread row into `Thread` without decoding `instance_config_json`.
+pub(crate) fn read_archived_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
+    let provider_id: String = row.get("provider_id")?;
+    let instance_id = row
+        .get::<_, Option<String>>("instance_id")?
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| provider_id.clone());
+    Ok(Thread {
+        id: row.get("id")?,
+        workspace_id: row.get("workspace_id")?,
+        workspace: row.get::<_, String>("execution_root_path")?.into(),
+        worktree_path: row
+            .get::<_, Option<String>>("worktree_path")?
+            .filter(|value| !value.trim().is_empty())
+            .map(Into::into),
+        worktree_branch: row
+            .get::<_, Option<String>>("worktree_branch")?
+            .filter(|value| !value.trim().is_empty()),
+        execution_root_available: true,
+        provider: ProviderLaunchSpec {
+            provider: provider_id,
+            instance_id: Some(instance_id.clone()),
+            executable_path: None,
+            server_url: row.get("server_url")?,
+            provider_config: None,
+        },
+        instance_id,
+        instance_display_name: None,
+        instance_accent_color: None,
+        instance_deleted: false,
+        title: row.get("title")?,
+        is_title_locked: false,
+        native_session_id: None,
+        forked_from_thread_id: None,
+        forked_from_turn_id: None,
+        forked_from_turn_ordinal: None,
+        side_chat_parent_thread_id: None,
+        import_source_provider_id: None,
+        is_import_history_truncated: false,
+        imported_at: None,
+        context_usage: None,
+        is_context_usage_pending: false,
+        permission_mode: PermissionMode::ReadOnly,
+        model_id: None,
+        reasoning_effort: None,
+        pinned_at: None,
+        archived_at: row.get("archived_at")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
 }
 
 /// Maps a `threads` query row into the public `Thread` model.

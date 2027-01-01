@@ -5,6 +5,7 @@
  * adapter. The module also owns the per-test override slot read by `bindCommand`.
  */
 import type {
+  ArchivedThreadsPage,
   ArchivedThreadsQuery,
   BatchDeleteThreadsResult,
   BatchThreadDeletePreview,
@@ -306,7 +307,10 @@ export interface AgentTransport {
   ): Promise<Thread>;
   archiveThread(threadId: string): Promise<Thread>;
   restoreThread(threadId: string): Promise<Thread>;
-  listArchivedThreads(query: ArchivedThreadsQuery): Promise<Thread[]>;
+  listArchivedThreads(
+    query: ArchivedThreadsQuery,
+  ): Promise<ArchivedThreadsPage>;
+  listArchivedThreadIds(query: ArchivedThreadsQuery): Promise<string[]>;
   listScheduledTasks(workspaceId: string | null): Promise<ScheduledTask[]>;
   createScheduledTask(input: CreateScheduledTaskInput): Promise<ScheduledTask>;
   updateScheduledTask(input: UpdateScheduledTaskInput): Promise<ScheduledTask>;

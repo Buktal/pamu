@@ -6,7 +6,6 @@
 import type { Thread, Workspace } from "@pamu/contracts";
 import { useEffect, useMemo } from "react";
 import {
-  useArchivedThreadsQuery,
   useNavigationStore,
   useThreadsQuery,
   useWorkspacesQuery,
@@ -16,7 +15,7 @@ import {
   useWorkspaceCommandStore,
 } from "./workspaceCommands";
 
-export { useArchivedThreadsQuery, useThreadsQuery, useWorkspacesQuery };
+export { useThreadsQuery, useWorkspacesQuery };
 
 // Resolves the currently selected Workspace object from `workspaces` and `navigationStore`.
 export function useActiveWorkspace(
