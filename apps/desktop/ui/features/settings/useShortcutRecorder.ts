@@ -93,6 +93,7 @@ export function useShortcutRecorder(params: {
       const isDefault =
         result.binding.key === base.key &&
         result.binding.requiresMod === base.requiresMod &&
+        Boolean(result.binding.requiresAlt) === Boolean(base.requiresAlt) &&
         Boolean(result.binding.requiresShift) === Boolean(base.requiresShift);
       setRecordingId(null);
       setFeedback(null);

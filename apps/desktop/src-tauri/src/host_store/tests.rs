@@ -2434,6 +2434,7 @@ mod external_mcp_store_tests {
             ShortcutBindingOverride {
                 key: "P".to_string(),
                 requires_mod: true,
+                requires_alt: false,
                 requires_shift: true,
             },
         );
@@ -2442,6 +2443,16 @@ mod external_mcp_store_tests {
             ShortcutBindingOverride {
                 key: "F12".to_string(),
                 requires_mod: false,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        );
+        valid_overrides.insert(
+            "previous-thread".to_string(),
+            ShortcutBindingOverride {
+                key: "ArrowUp".to_string(),
+                requires_mod: true,
+                requires_alt: true,
                 requires_shift: false,
             },
         );
@@ -2466,6 +2477,7 @@ mod external_mcp_store_tests {
             Some(&ShortcutBindingOverride {
                 key: "p".to_string(),
                 requires_mod: true,
+                requires_alt: false,
                 requires_shift: true,
             })
         );
@@ -2474,6 +2486,16 @@ mod external_mcp_store_tests {
             Some(&ShortcutBindingOverride {
                 key: "F12".to_string(),
                 requires_mod: false,
+                requires_alt: false,
+                requires_shift: false,
+            })
+        );
+        assert_eq!(
+            saved.shortcut_overrides.get("previous-thread"),
+            Some(&ShortcutBindingOverride {
+                key: "ArrowUp".to_string(),
+                requires_mod: true,
+                requires_alt: true,
                 requires_shift: false,
             })
         );
@@ -2483,15 +2505,16 @@ mod external_mcp_store_tests {
             reloaded.current().composer_send_key,
             ComposerSendKey::ModEnter
         );
-        assert_eq!(reloaded.current().shortcut_overrides.len(), 2);
+        assert_eq!(reloaded.current().shortcut_overrides.len(), 3);
 
-        // Reject locked `close-view`, unknown IDs, bare printable keys, and reserved Mod+Q.
+        // Reject locked `close-view`, unknown IDs, bare printable keys, bare Alt chords, and reserved Mod+Q.
         let invalid_cases = [
             (
                 "close-view",
                 ShortcutBindingOverride {
                     key: "x".to_string(),
                     requires_mod: true,
+                    requires_alt: false,
                     requires_shift: false,
                 },
             ),
@@ -2500,6 +2523,7 @@ mod external_mcp_store_tests {
                 ShortcutBindingOverride {
                     key: "x".to_string(),
                     requires_mod: true,
+                    requires_alt: false,
                     requires_shift: false,
                 },
             ),
@@ -2508,6 +2532,16 @@ mod external_mcp_store_tests {
                 ShortcutBindingOverride {
                     key: "a".to_string(),
                     requires_mod: false,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            ),
+            (
+                "new-thread",
+                ShortcutBindingOverride {
+                    key: "F4".to_string(),
+                    requires_mod: false,
+                    requires_alt: true,
                     requires_shift: false,
                 },
             ),
@@ -2516,6 +2550,7 @@ mod external_mcp_store_tests {
                 ShortcutBindingOverride {
                     key: "q".to_string(),
                     requires_mod: true,
+                    requires_alt: false,
                     requires_shift: false,
                 },
             ),

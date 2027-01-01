@@ -11,6 +11,10 @@ use super::settings::SettingsError;
 const REBINDABLE_SHORTCUT_IDS: &[&str] = &[
     "new-thread",
     "search-threads",
+    "previous-thread",
+    "next-thread",
+    "navigate-thread-back",
+    "navigate-thread-forward",
     "toggle-sidebar",
     "toggle-side-pane",
     "toggle-terminal",
@@ -76,12 +80,16 @@ pub(super) fn normalize_and_validate_shortcut_overrides(
         } else {
             trimmed_key.to_string()
         };
-        if !binding.requires_mod && !is_function_key(&canonical_key) {
+        if !binding.requires_mod && (binding.requires_alt || !is_function_key(&canonical_key)) {
             return Err(SettingsError::InvalidSettings);
         }
-        // Reserve Mod+Q for quit-app so other actions cannot shadow the OS quit chord on macOS.
+        // Reject Windows Alt+F4 and reserve Mod+Q for quit-app so other actions cannot shadow OS chords.
+        if binding.requires_alt && canonical_key.eq_ignore_ascii_case("f4") {
+            return Err(SettingsError::InvalidSettings);
+        }
         if id != "quit-app"
             && binding.requires_mod
+            && !binding.requires_alt
             && !binding.requires_shift
             && canonical_key == "q"
         {
@@ -92,6 +100,7 @@ pub(super) fn normalize_and_validate_shortcut_overrides(
             ShortcutBindingOverride {
                 key: canonical_key,
                 requires_mod: binding.requires_mod,
+                requires_alt: binding.requires_alt,
                 requires_shift: binding.requires_shift,
             },
         );

@@ -3351,6 +3351,7 @@ export type SetupTerminalAction = "install" | "upgrade" | "login";
 export type ShortcutBindingOverride = {
 	key: string,
 	requiresMod: boolean,
+	requiresAlt: boolean,
 	requiresShift: boolean,
 };
 

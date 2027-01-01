@@ -102,6 +102,8 @@ pub struct ShortcutBindingOverride {
     pub key: String,
     pub requires_mod: bool,
     #[serde(default)]
+    pub requires_alt: bool,
+    #[serde(default)]
     pub requires_shift: bool,
 }
 

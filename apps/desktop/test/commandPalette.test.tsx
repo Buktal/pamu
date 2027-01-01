@@ -3,7 +3,7 @@
  * command-only prefix (`>`), unified row ordering, and row rendering.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type {
   ThreadSearchHit,
   Workspace,
@@ -11,6 +11,7 @@ import type {
 } from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetPullRequestStoreForTests } from "#test/support/resetAppState";
 import {
   CommandPaletteEntryRow,
   CommandPaletteResultsList,
@@ -25,6 +26,9 @@ import {
   parsePaletteQuery,
 } from "@/features/shell/command-palette/commandPaletteModel";
 import { useThreadSearchPaletteEntries } from "@/features/shell/command-palette/useThreadSearchPaletteEntries";
+import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
+import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import i18n from "@/i18n";
 import { useDialogStore, useNavigationStore } from "@/state";
 
@@ -35,6 +39,11 @@ const SAMPLE_LABELS: CommandPaletteActionLabels = {
   toggleSidePane: "Toggle right side pane",
   openFilesPane: "Open Files pane",
   openChangesPane: "Open Changes pane",
+  gitCommit: "Commit changes",
+  gitPush: "Push to remote",
+  gitCreateBranch: "Create branch",
+  gitPullRequest: "Pull request",
+  manageWorktrees: "Manage worktrees",
   toggleTerminal: "Toggle integrated terminal",
   openInExternalEditor: "Open active workspace in external editor",
   cycleTheme: "Cycle appearance theme",
@@ -97,6 +106,9 @@ function RenderProbe({ run }: { run: () => void }) {
 
 afterEach(() => {
   useDialogStore.setState({ diagnosticBundleOpen: false, aboutOpen: false });
+  gitWorkflowStore.getState().reset();
+  resetPullRequestStoreForTests();
+  useManagedWorktreesDialogStore.getState().reset();
 });
 
 describe("unified Mod+K Command Palette", () => {
@@ -345,5 +357,109 @@ describe("unified Mod+K Command Palette", () => {
     exportEntry?.execute();
     expect(paletteClosed).toBe(true);
     expect(useDialogStore.getState().diagnosticBundleOpen).toBe(true);
+  });
+
+  test("exposes Git, PR, and worktree palette actions only for Git workspaces and invokes their dialog launchers", () => {
+    const gitActionIds = [
+      "action:git-commit",
+      "action:git-push",
+      "action:git-create-branch",
+      "action:git-pull-request",
+      "action:manage-worktrees",
+    ];
+    const nonGitWorkspace: Workspace = {
+      ...SAMPLE_WORKSPACES[0],
+      id: "ws-plain",
+      name: "Plain Folder",
+      isGitRepo: false,
+      gitBranch: null,
+    };
+
+    const captureEntries = (
+      activeWorkspace: Workspace | null,
+      onClose?: () => void,
+    ) => {
+      let captured: ReturnType<typeof useThreadSearchPaletteEntries> = [];
+      renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <RenderProbe
+            run={() => {
+              captured = useThreadSearchPaletteEntries({
+                workspaces: [...SAMPLE_WORKSPACES, nonGitWorkspace],
+                activeWorkspace,
+                activeWorkspaceId: activeWorkspace?.id ?? null,
+                activeWorktreePath: null,
+                setSearchDialogOpen: (open) => {
+                  if (!open) onClose?.();
+                },
+                t: i18n.t.bind(i18n),
+              });
+            }}
+          />
+        </I18nextProvider>,
+      );
+      return captured;
+    };
+
+    // Non-Git workspace and null workspace omit all five Git/worktree actions.
+    const nonGitEntries = captureEntries(nonGitWorkspace);
+    for (const id of gitActionIds) {
+      expect(nonGitEntries.some((entry) => entry.id === id)).toBe(false);
+    }
+    const noWorkspaceEntries = captureEntries(null);
+    for (const id of gitActionIds) {
+      expect(noWorkspaceEntries.some((entry) => entry.id === id)).toBe(false);
+    }
+
+    // Active Git workspace exposes all five actions and wires each launcher cleanly.
+    let closeCount = 0;
+    const gitEntries = captureEntries(SAMPLE_WORKSPACES[0], () => {
+      closeCount += 1;
+    });
+    for (const id of gitActionIds) {
+      expect(gitEntries.some((entry) => entry.id === id)).toBe(true);
+    }
+
+    const openCommitSpy = spyOn(
+      gitWorkflowStore.getState(),
+      "openCommitDialog",
+    ).mockImplementation(() => {});
+    const openPushSpy = spyOn(
+      gitWorkflowStore.getState(),
+      "openPushDialog",
+    ).mockImplementation(async () => {});
+    const openCreateBranchSpy = spyOn(
+      gitWorkflowStore.getState(),
+      "openCreateBranchDialog",
+    ).mockImplementation(() => {});
+    const openPrSpy = spyOn(
+      pullRequestStore.getState(),
+      "openCreatePullRequestDialog",
+    ).mockImplementation(async () => {});
+    const openWorktreesSpy = spyOn(
+      useManagedWorktreesDialogStore.getState(),
+      "openDialog",
+    ).mockImplementation(async () => {});
+
+    try {
+      gitEntries.find((e) => e.id === "action:git-commit")?.execute();
+      gitEntries.find((e) => e.id === "action:git-push")?.execute();
+      gitEntries.find((e) => e.id === "action:git-create-branch")?.execute();
+      gitEntries.find((e) => e.id === "action:git-pull-request")?.execute();
+      gitEntries.find((e) => e.id === "action:manage-worktrees")?.execute();
+
+      expect(closeCount).toBe(5);
+      expect(openCommitSpy).toHaveBeenCalledTimes(1);
+      expect(openPushSpy).toHaveBeenCalledTimes(1);
+      expect(openCreateBranchSpy).toHaveBeenCalledTimes(1);
+      expect(openPrSpy).toHaveBeenCalledTimes(1);
+      expect(openWorktreesSpy).toHaveBeenCalledWith("ws-alpha");
+    } finally {
+      openCommitSpy.mockRestore();
+      openPushSpy.mockRestore();
+      openCreateBranchSpy.mockRestore();
+      openPrSpy.mockRestore();
+      openWorktreesSpy.mockRestore();
+    }
   });
 });
