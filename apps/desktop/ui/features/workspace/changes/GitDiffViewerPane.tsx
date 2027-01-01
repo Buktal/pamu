@@ -54,6 +54,8 @@ export interface GitDiffViewerPaneProps {
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
   mutating: boolean;
+  readOnly?: boolean;
+  commitShortOid?: string | null;
   submittingDiffReview?: boolean;
   onSubmitDiffReview?: () => void;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
@@ -299,6 +301,8 @@ export function GitDiffViewerPane({
   diffStyle,
   wrapLines,
   mutating,
+  readOnly = false,
+  commitShortOid = null,
   submittingDiffReview = false,
   onSubmitDiffReview,
   onDiffStyleChange,
@@ -334,7 +338,7 @@ export function GitDiffViewerPane({
   const activeFileDiffs =
     classified?.kind === "code_diff" ? classified.fileDiffs : null;
   const lineCommentsEnabled = Boolean(
-    rootKey && entry && !loading && !error && activeFileDiffs,
+    !readOnly && rootKey && entry && !loading && !error && activeFileDiffs,
   );
   const diffComments = useDiffLineComments({
     rootKey,
@@ -372,11 +376,17 @@ export function GitDiffViewerPane({
           compact
           data-testid="git-diff-empty-selection"
           icon={<FileDiff className="size-4" />}
-          title={t("git.diffSelectFileTitle")}
-          description={t("git.diffSelectFileDescription")}
+          title={t(
+            readOnly ? "git.historySelectFileTitle" : "git.diffSelectFileTitle",
+          )}
+          description={t(
+            readOnly
+              ? "git.historySelectFileDescription"
+              : "git.diffSelectFileDescription",
+          )}
           className="min-h-0 flex-1"
         />
-        {onSubmitDiffReview && (
+        {!readOnly && onSubmitDiffReview && (
           <DiffReviewBar
             totalCount={diffComments.totalCommentCount}
             fileCount={diffComments.fileCount}
@@ -421,6 +431,8 @@ export function GitDiffViewerPane({
         diffStyle={diffStyle}
         wrapLines={wrapLines}
         mutating={mutating}
+        readOnly={readOnly}
+        commitShortOid={commitShortOid}
         onDiffStyleChange={onDiffStyleChange}
         onToggleWrapLines={onToggleWrapLines}
         onToggleStageEntry={onToggleStageEntry}
@@ -449,7 +461,7 @@ export function GitDiffViewerPane({
           onRetryDiff={onRetryDiff}
         />
       </div>
-      {onSubmitDiffReview && (
+      {!readOnly && onSubmitDiffReview && (
         <DiffReviewBar
           totalCount={diffComments.totalCommentCount}
           fileCount={diffComments.fileCount}

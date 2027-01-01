@@ -7,9 +7,9 @@ use uuid::Uuid;
 use pamu_agent_runtime::{
     ExecutionRoot,
     git::{
-        GitBranchListResult, GitBranchMutationResult, GitCommitRequest, GitCommitResult,
-        GitDiffResult, GitDiffScope, GitRemoteFetchRequest, GitRemotePullRequest,
-        GitRemoteSyncResult, GitStatusSnapshot,
+        GitBranchListResult, GitBranchMutationResult, GitCommitDiffResult, GitCommitFilesResult,
+        GitCommitRequest, GitCommitResult, GitDiffResult, GitDiffScope, GitLogPage,
+        GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult, GitStatusSnapshot,
     },
     pull_requests::{
         GitPushBranchRequest, GitPushBranchResult, GitPushPreview, GitPushPreviewRequest,
@@ -293,4 +293,83 @@ pub async fn agent_git_cancel_remote_sync(
         .require_services()?
         .git
         .cancel_git_remote_sync(&operation_id))
+}
+
+/// Returns a cursor-paginated page of linear commit history for `(workspace_id, worktree_path?)`.
+#[tauri::command]
+pub async fn agent_git_log(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    cursor: Option<String>,
+    limit: Option<u32>,
+    worktree_path: Option<String>,
+) -> HostResult<GitLogPage> {
+    host.require_services()?
+        .git
+        .log(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            cursor,
+            limit,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Returns the list of changed files for a historical commit `commit_oid`.
+#[tauri::command]
+pub async fn agent_git_commit_files(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    commit_oid: String,
+    worktree_path: Option<String>,
+) -> HostResult<GitCommitFilesResult> {
+    host.require_services()?
+        .git
+        .commit_files(ExecutionRoot::new(workspace_id, worktree_path), commit_oid)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Returns a bounded 8 MiB read-only diff for `path` in historical commit `commit_oid`.
+#[tauri::command]
+pub async fn agent_git_commit_diff(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    commit_oid: String,
+    path: String,
+    worktree_path: Option<String>,
+) -> HostResult<GitCommitDiffResult> {
+    host.require_services()?
+        .git
+        .commit_diff(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            commit_oid,
+            path,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Deletes a local Git branch (`git branch -d`, or `-D` when `force` is true) and returns structured diagnostics.
+#[tauri::command]
+pub async fn agent_git_delete_branch(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    branch_name: String,
+    force: bool,
+    worktree_path: Option<String>,
+) -> HostResult<GitBranchMutationResult> {
+    host.require_services()?
+        .git
+        .delete_branch(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            branch_name,
+            force,
+        )
+        .await
+        .map_err(HostCommandError::from)
 }

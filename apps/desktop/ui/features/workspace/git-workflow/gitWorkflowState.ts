@@ -38,6 +38,11 @@ export interface GitWorkflowDataState {
   createBranchErrorKey: TranslationKey | null;
   createBranchErrorDetail: string | null;
 
+  deleteBranchTarget: string | null;
+  deleteBranchForceRequired: boolean;
+  deleteBranchErrorKey: TranslationKey | null;
+  deleteBranchErrorDetail: string | null;
+
   switchAssistStep: SwitchAssistStep | null;
   switchAssistContext: GitSwitchAssistContext | null;
   switchAssistCommitDraft: string;
@@ -45,6 +50,7 @@ export interface GitWorkflowDataState {
   switchAssistError: string | null;
 
   commitDialogOpen: boolean;
+  commitAmend: boolean;
   commitIncludeUnstaged: boolean;
   commitConfirmDefaultBranch: boolean;
   commitMessageDraft: string;
@@ -82,6 +88,10 @@ export interface GitWorkflowStoreState extends GitWorkflowDataState {
   setCreateBranchName: (name: string) => void;
   submitCreateBranch: () => Promise<boolean>;
 
+  openDeleteBranchDialog: (branchName: string) => void;
+  closeDeleteBranchDialog: () => void;
+  submitDeleteBranch: (force?: boolean) => Promise<boolean>;
+
   proceedSwitchAssistToCommit: () => void;
   backSwitchAssistToBlocked: () => void;
   closeSwitchAssistDialog: () => void;
@@ -92,6 +102,7 @@ export interface GitWorkflowStoreState extends GitWorkflowDataState {
   openCommitDialog: () => void;
   closeCommitDialog: (options?: { clearDraft?: boolean }) => void;
   setCommitMessage: (message: string) => void;
+  setCommitAmend: (amend: boolean) => void;
   setCommitIncludeUnstaged: (includeUnstaged: boolean) => void;
   setCommitConfirmDefaultBranch: (confirmed: boolean) => void;
   submitCommit: () => Promise<boolean>;
@@ -154,9 +165,15 @@ export const INITIAL_GIT_WORKFLOW_STATE: GitWorkflowDataState = {
   createBranchErrorKey: null,
   createBranchErrorDetail: null,
 
+  deleteBranchTarget: null,
+  deleteBranchForceRequired: false,
+  deleteBranchErrorKey: null,
+  deleteBranchErrorDetail: null,
+
   ...EMPTY_SWITCH_ASSIST_STATE,
 
   commitDialogOpen: false,
+  commitAmend: false,
   commitIncludeUnstaged: false,
   commitConfirmDefaultBranch: false,
   commitMessageDraft: "",
@@ -178,6 +195,8 @@ export function commitBlockReasonToErrorKey(
       return "git.errorConflictsPresent";
     case "operation_in_progress":
       return "git.errorOperationInProgress";
+    case "no_head_commit":
+      return "git.commitAmendDisabledUnborn";
     case "empty_message":
       return "git.commitMessageRequired";
     case "no_changes":

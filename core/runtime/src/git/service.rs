@@ -50,7 +50,7 @@ pub(crate) type PushSucceededHook = Arc<dyn Fn(&PushInvalidationTargets) + Send 
 /// Shared interior state backing cloned `GitService` sibling handles.
 pub(crate) struct GitServiceInner {
     pub(crate) cli: Arc<GitCli>,
-    workspace_roots: WorkspaceRoots,
+    pub(super) workspace_roots: WorkspaceRoots,
     removal_gate: Arc<WorktreeRemovalGate>,
     delivery_registry: Arc<ActiveGitDeliveryRegistry>,
     push_bounds: StdRwLock<GitPushBounds>,
@@ -448,17 +448,23 @@ impl GitService {
     /// Commits changes in `request`'s execution root, serialized per physical repository.
     pub async fn commit(&self, request: GitCommitRequest) -> Result<GitCommitResult, RuntimeError> {
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
-        self.run_write(target, "git commit task failed", move |cli, root| {
-            commit::commit_workspace_changes(
-                &cli,
-                root.workspace_id,
-                &root.execution_path,
-                &request.message,
-                request.include_unstaged,
-                request.paths.as_deref(),
-            )
-        })
-        .await
+        let (result, resolved_root) = self
+            .run_write(target, "git commit task failed", move |cli, root| {
+                let result = commit::commit_workspace_changes(
+                    &cli,
+                    root.workspace_id,
+                    &root.execution_path,
+                    &request.message,
+                    request.include_unstaged,
+                    request.paths.as_deref(),
+                    request.amend,
+                )?;
+                Ok((result, root))
+            })
+            .await?;
+        let repo_root = result.summary.repo_root.clone().unwrap_or_default();
+        self.emit_git_changed(&resolved_root, repo_root, &result.summary);
+        Ok(result)
     }
 
     /// Previews target remote, branch mapping, default-branch warning, redacted remote URL,
@@ -611,8 +617,8 @@ impl GitService {
         }
     }
 
-    /// Broadcasts a `GitChangedEvent` after a successful push, fetch, or pull mutation.
-    fn emit_git_changed(
+    /// Broadcasts a `GitChangedEvent` after a successful mutating Git operation.
+    pub(super) fn emit_git_changed(
         &self,
         resolved_root: &ResolvedExecutionRoot,
         repo_root: String,
@@ -661,7 +667,7 @@ impl GitService {
     }
 
     /// Runs a blocking Git command on Tokio's blocking pool with unified join-error mapping.
-    async fn run_blocking<T, F>(
+    pub(super) async fn run_blocking<T, F>(
         &self,
         task_label: &'static str,
         operation: F,

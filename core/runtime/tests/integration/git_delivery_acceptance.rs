@@ -821,6 +821,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             message: "feat: implement delivered helper".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();
@@ -2288,6 +2289,7 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
             message: "feat: alpha commit".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();
@@ -2300,6 +2302,7 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
             message: "feat: beta commit".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();

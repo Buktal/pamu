@@ -70,6 +70,7 @@ function gitSnapshot(
       userEmail: "pamu@local",
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     unstaged: paths.map((path) => ({
       path,

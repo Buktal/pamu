@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -42,6 +43,83 @@ export interface GitBranchListPanelProps {
   onSelectComplete?: () => void;
   onBack?: () => void;
   autoFocusSearch?: boolean;
+}
+
+// Renders one local branch option row with an optional non-current delete action button.
+function GitBranchListRow({
+  branchName,
+  isCurrent,
+  isActive,
+  dirtyFileCount,
+  disabled,
+  onHover,
+  onSelect,
+  onDelete,
+}: {
+  branchName: string;
+  isCurrent: boolean;
+  isActive: boolean;
+  dirtyFileCount: number;
+  disabled: boolean;
+  onHover: () => void;
+  onSelect: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      className={cn(
+        "group flex w-full min-w-0 items-center gap-0.5 rounded-lg transition-colors",
+        isCurrent
+          ? "bg-selected font-medium text-foreground"
+          : isActive
+            ? "bg-surface-hover text-foreground"
+            : "text-foreground hover:bg-surface-hover",
+      )}
+    >
+      <Pressable
+        id={`git-branch-option-${branchName}`}
+        type="button"
+        role="option"
+        aria-selected={isCurrent}
+        data-testid={`git-branch-item-${branchName}`}
+        data-branch-current={isCurrent ? "true" : undefined}
+        disabled={disabled}
+        onMouseEnter={onHover}
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <GitBranch className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate font-mono text-sm">{branchName}</span>
+            {isCurrent && dirtyFileCount > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {t("git.branchDirtyCount", { count: dirtyFileCount })}
+              </span>
+            )}
+          </div>
+        </div>
+        {isCurrent && <Check className="size-3.5 shrink-0 text-foreground" />}
+      </Pressable>
+      {!isCurrent && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabled}
+          data-testid={`git-branch-delete-${branchName}`}
+          aria-label={t("git.deleteBranchAria", { branch: branchName })}
+          title={t("git.deleteBranchAria", { branch: branchName })}
+          onClick={onDelete}
+          className="mr-1 shrink-0 text-muted-foreground opacity-60 transition-opacity hover:bg-destructive-surface hover:text-destructive-surface-foreground group-hover:opacity-100 focus-visible:opacity-100"
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  );
 }
 
 // Renders a searchable local Git branch picker with live filter, dirty indicator, and create-branch footer action.
@@ -125,6 +203,13 @@ export function GitBranchListPanel({
     if (actionsDisabled) return;
     onSelectComplete?.();
     gitWorkflowStore.getState().openCreateBranchDialog();
+  };
+
+  // Opens the host-mounted Delete Branch confirmation dialog for a non-current branch.
+  const handleOpenDeleteBranch = (branchName: string) => {
+    if (actionsDisabled) return;
+    onSelectComplete?.();
+    gitWorkflowStore.getState().openDeleteBranchDialog(branchName);
   };
 
   return (
@@ -275,43 +360,17 @@ export function GitBranchListPanel({
           </div>
         ) : (
           filteredBranches.map((branch, index) => (
-            <Pressable
+            <GitBranchListRow
               key={branch.name}
-              id={`git-branch-option-${branch.name}`}
-              type="button"
-              role="option"
-              aria-selected={branch.isCurrent}
-              data-testid={`git-branch-item-${branch.name}`}
-              data-branch-current={branch.isCurrent ? "true" : undefined}
+              branchName={branch.name}
+              isCurrent={branch.isCurrent}
+              isActive={index === clampedActiveIndex}
+              dirtyFileCount={dirtyFileCount}
               disabled={actionsDisabled}
-              onMouseEnter={() => setActiveIndex(index)}
-              onClick={() => handleSelectBranch(branch.name)}
-              className={cn(
-                "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-                branch.isCurrent
-                  ? "bg-selected font-medium text-foreground"
-                  : index === clampedActiveIndex
-                    ? "bg-surface-hover text-foreground"
-                    : "text-foreground hover:bg-surface-hover",
-              )}
-            >
-              <div className="flex min-w-0 flex-1 items-start gap-2">
-                <GitBranch className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-mono text-sm">
-                    {branch.name}
-                  </span>
-                  {branch.isCurrent && dirtyFileCount > 0 && (
-                    <span className="text-xs text-muted-foreground">
-                      {t("git.branchDirtyCount", { count: dirtyFileCount })}
-                    </span>
-                  )}
-                </div>
-              </div>
-              {branch.isCurrent && (
-                <Check className="size-3.5 shrink-0 text-foreground" />
-              )}
-            </Pressable>
+              onHover={() => setActiveIndex(index)}
+              onSelect={() => handleSelectBranch(branch.name)}
+              onDelete={() => handleOpenDeleteBranch(branch.name)}
+            />
           ))
         )}
       </div>

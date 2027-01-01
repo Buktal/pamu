@@ -267,6 +267,7 @@ function makeGitStatus(unstagedPaths: string[]): GitStatusSnapshot {
       userEmail: "pamu@local",
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     unstaged: unstagedPaths.map((path) => ({
       path,

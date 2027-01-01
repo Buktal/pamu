@@ -387,6 +387,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
             message: "commit in managed worktree".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();

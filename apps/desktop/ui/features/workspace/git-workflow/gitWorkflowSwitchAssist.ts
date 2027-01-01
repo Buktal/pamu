@@ -178,6 +178,7 @@ async function executeSwitchAssistCommit(
       message: state.switchAssistCommitDraft,
       includeUnstaged: true,
       paths: null,
+      amend: false,
     });
     if (getWorkspaceGen() !== expectedWsGen) return false;
   } catch (error) {

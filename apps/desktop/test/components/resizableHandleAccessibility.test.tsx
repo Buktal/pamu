@@ -126,6 +126,7 @@ function makeGitStatus(): GitStatusSnapshot {
       conflictedCount: 0,
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
       totalAdditions: 3,
       totalDeletions: 1,
       userName: "Test User",

@@ -80,6 +80,7 @@ function makeStatus(overrides?: {
       userEmail: "dev@pamu.local",
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     staged: [],
     unstaged,

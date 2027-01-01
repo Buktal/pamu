@@ -54,6 +54,7 @@ function makeSnapshot(workspaceId: string): GitStatusSnapshot {
       userEmail: "tester@pamu.local",
       operationInProgress: null,
       preparedCommitMessage: null,
+      headCommitMessage: null,
     },
     unstaged: [],
     staged: [],
