@@ -89,6 +89,27 @@ function resolveStatusMeta(
   return { label: t("terminal.statusError"), tone: "destructive" };
 }
 
+// Moves keyboard focus from the setup terminal viewport to the first enabled modal control.
+export function focusSetupTerminalControl(
+  dialogEl: HTMLElement | null,
+): boolean {
+  if (!dialogEl) return false;
+  const selectors = [
+    '[data-testid="setup-terminal-stop"]:not(:disabled)',
+    '[data-testid="setup-terminal-retry"]:not(:disabled)',
+    '[data-testid="setup-terminal-close"]:not(:disabled)',
+    '[data-slot="dialog-close"]:not(:disabled)',
+  ];
+  for (const selector of selectors) {
+    const target = dialogEl.querySelector<HTMLElement>(selector);
+    if (target) {
+      target.focus();
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface SetupTerminalModalPanelProps {
   request: SetupTerminalRequest;
   platform: HostPlatform;
@@ -99,6 +120,7 @@ export interface SetupTerminalModalPanelProps {
   onStop: () => Promise<void> | void;
   onRetry: () => void;
   onClose: () => void;
+  onEscapeFocus?: () => void;
 }
 
 // Renders the setup terminal dialog header, terminal surface, inline error/recheck feedback, and footer controls.
@@ -112,18 +134,11 @@ export function SetupTerminalModalPanel({
   onStop,
   onRetry,
   onClose,
+  onEscapeFocus,
 }: SetupTerminalModalPanelProps) {
   const { t } = useTranslation();
-  const footerRef = useRef<HTMLDivElement | null>(null);
   const { session, spawning, spawnError, actionError, stopping, rechecking } =
     snapshot;
-
-  const handleEscapeTerminalFocus = useCallback(() => {
-    const firstEnabled = footerRef.current?.querySelector<HTMLButtonElement>(
-      "button:not([disabled])",
-    );
-    firstEnabled?.focus();
-  }, []);
 
   const isRunning =
     session !== null &&
@@ -149,6 +164,9 @@ export function SetupTerminalModalPanel({
           <StatusBadge
             tone={statusMeta.tone}
             data-testid="setup-terminal-status"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
             className="shrink-0"
           >
             {statusMeta.label}
@@ -181,7 +199,7 @@ export function SetupTerminalModalPanel({
               platform={platform}
               autoFocus
               allowEscapeFocusInModal
-              onEscapeFocus={handleEscapeTerminalFocus}
+              onEscapeFocus={onEscapeFocus}
               showClear={false}
               showQuoteSelection={false}
               onSessionChange={onSessionChange}
@@ -201,6 +219,7 @@ export function SetupTerminalModalPanel({
           ) : (
             <div
               data-testid="setup-terminal-error"
+              role="alert"
               className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
             >
               <p className="text-sm font-medium text-destructive-surface-foreground">
@@ -239,10 +258,7 @@ export function SetupTerminalModalPanel({
       </AppDialogBody>
 
       <AppDialogFooter flush={false} className="justify-between gap-2">
-        <div
-          ref={footerRef}
-          className="flex w-full items-center justify-between gap-2"
-        >
+        <div className="flex w-full items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {isRunning && (
               <Button
@@ -299,6 +315,7 @@ export function SetupTerminalModal({
   platform,
   onClose,
 }: SetupTerminalModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const {
     session,
     spawning,
@@ -314,6 +331,10 @@ export function SetupTerminalModal({
     handleRetry,
   } = useSetupTerminalSession(request);
 
+  const handleEscapeTerminalFocus = useCallback(() => {
+    focusSetupTerminalControl(dialogRef.current);
+  }, []);
+
   if (!request) return null;
 
   return (
@@ -324,6 +345,7 @@ export function SetupTerminalModal({
       }}
     >
       <AppDialogContent
+        ref={dialogRef}
         data-testid="setup-terminal-modal"
         className="flex max-h-[85dvh] w-[min(92vw,48rem)] max-w-none flex-col gap-0 overflow-hidden p-0"
       >
@@ -345,6 +367,7 @@ export function SetupTerminalModal({
           onStop={handleStop}
           onRetry={handleRetry}
           onClose={onClose}
+          onEscapeFocus={handleEscapeTerminalFocus}
         />
       </AppDialogContent>
     </Dialog>

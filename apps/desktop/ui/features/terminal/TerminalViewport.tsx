@@ -226,6 +226,9 @@ export function attachTerminalKeyboardPolicy(
     if (decision.preventDefault) {
       event.preventDefault();
     }
+    if (decision.stopPropagation) {
+      event.stopPropagation();
+    }
     if (decision.action === "copy") {
       void writeClipboardText(term.getSelection());
     } else if (decision.action === "paste") {
@@ -369,8 +372,8 @@ function mountTerminalViewport(
   params: {
     executionRootRef: { current: ExecutionRootContext | null };
     platformRef: { current: HostPlatform };
-    allowEscapeFocusInModalRef: { current: boolean };
     isResizingRef: { current: boolean };
+    allowEscapeFocusInModalRef: { current: boolean };
     callbacksRef: {
       current: {
         onSessionChange: (session: TerminalSessionInfo) => void;
@@ -404,6 +407,7 @@ function mountTerminalViewport(
     executionRootRef,
     platformRef,
     isResizingRef,
+    allowEscapeFocusInModalRef,
     callbacksRef,
     searchCallbacksRef,
     onHoverPathLinkChange,
@@ -431,7 +435,7 @@ function mountTerminalViewport(
   attachTerminalKeyboardPolicy(term, controller, platformRef, {
     onOpenFind: () => searchCallbacksRef.current.openSearchBar(),
     onEscapeFocus: () => callbacksRef.current.onEscapeFocus?.(),
-    allowEscapeFocusInModalRef: params.allowEscapeFocusInModalRef,
+    allowEscapeFocusInModalRef,
   });
   const selectionDisposable = term.onSelectionChange(() => {
     callbacksRef.current.onSelectionStateChange?.(term.hasSelection());
@@ -604,8 +608,8 @@ export function TerminalViewport({
     const mounted = mountTerminalViewport(host, {
       executionRootRef,
       platformRef,
-      allowEscapeFocusInModalRef,
       isResizingRef,
+      allowEscapeFocusInModalRef,
       callbacksRef,
       searchCallbacksRef,
       onHoverPathLinkChange: setHoveringPathLink,

@@ -15,6 +15,7 @@ import {
 export interface TerminalKeyDecision {
   allowXterm: boolean;
   preventDefault: boolean;
+  stopPropagation?: boolean;
   action:
     | "none"
     | "copy"
@@ -59,6 +60,7 @@ export function evaluateTerminalKeyEvent(params: {
     return {
       allowXterm: false,
       preventDefault: true,
+      stopPropagation: true,
       action: isKeyDown ? "escape-focus" : "none",
     };
   }
