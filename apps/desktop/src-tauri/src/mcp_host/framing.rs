@@ -1,0 +1,228 @@
+//! Shared bounded NDJSON line framing, incremental UTF-8-safe SSE event parsing, and bounded
+//! HTTP response helpers reused across `bridge`, `http_stdio_bridge`, `compat_shim`,
+//! `compat_shim_sse`, `local_pipe`, and `oauth::gateway_http`.
+
+use std::{io, time::Duration};
+
+use pamu_platform::http::read_bounded_response;
+use pamu_provider_api::redaction::redact_secrets;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+
+/// Maximum NDJSON line or SSE event payload accepted by local MCP stdio bridges and shims (8 MiB).
+pub const MAX_BRIDGE_LINE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Maximum concurrent in-flight HTTP forwards permitted inside `pamu mcp --http-proxy`.
+pub const MAX_INFLIGHT_PROXY_REQUESTS: usize = 32;
+
+/// Maximum wait for upstream HTTP response headers on MCP proxy/shim forwards (30 s).
+pub const BRIDGE_UPSTREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Maximum UTF-8 bytes echoed from an upstream HTTP error body into JSON-RPC error messages.
+pub const MAX_HTTP_ERROR_SNIPPET_BYTES: usize = 512;
+
+/// One completed Server-Sent Event parsed incrementally by [`BoundedSseEventParser`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SseEvent {
+    pub event: String,
+    pub data: String,
+}
+
+/// Reads one newline-delimited UTF-8 line up to `max_bytes`, preserving partial bytes in `scratch`
+/// so cancellation inside `tokio::select!` never loses buffered input.
+pub(crate) async fn read_bounded_ndjson_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    scratch: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<Option<String>> {
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if scratch.is_empty() {
+                return Ok(None);
+            }
+            let raw = std::mem::take(scratch);
+            let text = String::from_utf8(raw)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            return Ok(Some(text));
+        }
+        if let Some(newline_pos) = available.iter().position(|&b| b == b'\n') {
+            let take = newline_pos + 1;
+            if scratch.len().saturating_add(take) > max_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "NDJSON frame exceeded maximum line length",
+                ));
+            }
+            scratch.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            let raw = std::mem::take(scratch);
+            let text = String::from_utf8(raw)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            return Ok(Some(text));
+        }
+        let chunk_len = available.len();
+        if scratch.len().saturating_add(chunk_len) > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "NDJSON frame exceeded maximum line length",
+            ));
+        }
+        scratch.extend_from_slice(available);
+        reader.consume(chunk_len);
+    }
+}
+
+/// Writes one NDJSON line terminated by `\n` and flushes immediately.
+pub(crate) async fn write_ndjson_line<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    line: &str,
+) -> io::Result<()> {
+    writer.write_all(line.as_bytes()).await?;
+    writer.write_all(b"\n").await?;
+    writer.flush().await
+}
+
+/// Appends `chunk` to byte buffer `pending`, enforcing `max_line_bytes` on any unterminated line
+/// and returning completed `\n`-delimited lines decoded cleanly as UTF-8.
+pub(crate) fn push_bounded_sse_chunk(
+    pending: &mut Vec<u8>,
+    chunk: &[u8],
+    max_line_bytes: usize,
+) -> Result<Vec<String>, ()> {
+    let mut lines = Vec::new();
+    let mut cursor = 0;
+    while cursor < chunk.len() {
+        if let Some(rel_nl) = chunk[cursor..].iter().position(|&b| b == b'\n') {
+            let take = rel_nl + 1;
+            if pending.len().saturating_add(take) > max_line_bytes {
+                return Err(());
+            }
+            pending.extend_from_slice(&chunk[cursor..cursor + take]);
+            let line_bytes = std::mem::take(pending);
+            lines.push(String::from_utf8_lossy(&line_bytes).into_owned());
+            cursor += take;
+        } else {
+            let rest = &chunk[cursor..];
+            if pending.len().saturating_add(rest.len()) > max_line_bytes {
+                return Err(());
+            }
+            pending.extend_from_slice(rest);
+            break;
+        }
+    }
+    Ok(lines)
+}
+
+/// Incremental byte-bounded SSE parser capping both line length and cumulative `data:` event bytes.
+pub(crate) struct BoundedSseEventParser {
+    max_bytes: usize,
+    pending_line: Vec<u8>,
+    event_name: String,
+    data_lines: Vec<String>,
+    data_bytes: usize,
+}
+
+impl BoundedSseEventParser {
+    /// Creates a new bounded SSE event parser enforcing `max_bytes` per line and per event.
+    pub(crate) fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            pending_line: Vec::new(),
+            event_name: String::new(),
+            data_lines: Vec::new(),
+            data_bytes: 0,
+        }
+    }
+
+    /// Feeds one raw byte chunk and returns any complete SSE events terminated by a blank line.
+    pub(crate) fn push_chunk(&mut self, chunk: &[u8]) -> Result<Vec<SseEvent>, &'static str> {
+        let lines = push_bounded_sse_chunk(&mut self.pending_line, chunk, self.max_bytes)
+            .map_err(|()| "SSE line exceeded maximum length")?;
+        let mut events = Vec::new();
+        for raw_line in lines {
+            if let Some(ev) = self.process_line(&raw_line)? {
+                events.push(ev);
+            }
+        }
+        Ok(events)
+    }
+
+    /// Flushes any trailing partial line and buffered event upon upstream EOF.
+    pub(crate) fn finish(&mut self) -> Result<Option<SseEvent>, &'static str> {
+        if !self.pending_line.is_empty() {
+            let tail_bytes = std::mem::take(&mut self.pending_line);
+            let tail = String::from_utf8_lossy(&tail_bytes).into_owned();
+            if let Some(ev) = self.process_line(&tail)? {
+                return Ok(Some(ev));
+            }
+        }
+        Ok(self.flush_event())
+    }
+
+    /// Processes one complete SSE line, buffering `event:` / `data:` or flushing on blank line.
+    fn process_line(&mut self, raw_line: &str) -> Result<Option<SseEvent>, &'static str> {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if line.is_empty() {
+            return Ok(self.flush_event());
+        }
+        if let Some(ev) = line.strip_prefix("event:") {
+            self.event_name = ev.trim().to_string();
+        } else if let Some(data) = line.strip_prefix("data:") {
+            let payload = data.trim_start();
+            let next_bytes = self.data_bytes.saturating_add(payload.len() + 1);
+            if next_bytes > self.max_bytes {
+                return Err("SSE event data exceeded maximum size");
+            }
+            self.data_bytes = next_bytes;
+            self.data_lines.push(payload.to_string());
+        }
+        Ok(None)
+    }
+
+    /// Finalizes the currently buffered event if non-empty.
+    fn flush_event(&mut self) -> Option<SseEvent> {
+        if self.data_lines.is_empty() {
+            self.event_name.clear();
+            self.data_bytes = 0;
+            return None;
+        }
+        let joined = self.data_lines.join("\n");
+        let name = std::mem::take(&mut self.event_name);
+        self.data_lines.clear();
+        self.data_bytes = 0;
+        let trimmed = joined.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(SseEvent {
+            event: name,
+            data: trimmed.to_string(),
+        })
+    }
+}
+
+/// Streams a non-SSE HTTP response body into UTF-8 text capped strictly at `max_bytes`.
+pub(crate) async fn read_bounded_http_text(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    let bytes = read_bounded_response(resp, max_bytes)
+        .await
+        .map_err(|err| format!("HTTP response read failed: {err}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Formats a scrubbed, UTF-8-safely truncated upstream HTTP error string for JSON-RPC errors.
+pub(crate) fn format_scrubbed_http_error(status: reqwest::StatusCode, raw_body: &str) -> String {
+    let scrubbed = redact_secrets(raw_body.trim());
+    let mut end = scrubbed.len().min(MAX_HTTP_ERROR_SNIPPET_BYTES);
+    while end > 0 && !scrubbed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let snippet = &scrubbed[..end];
+    if snippet.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        format!("HTTP {status}: {snippet}")
+    }
+}
