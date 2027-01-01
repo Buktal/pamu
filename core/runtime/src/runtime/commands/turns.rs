@@ -20,7 +20,7 @@ use crate::runtime::{
     AgentRuntime,
     commands::pre_dispatch::{
         PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
-        enter_local_worktree_guard,
+        ensure_no_active_restore, enter_local_worktree_guard,
     },
     compaction::QueuedPostCompactionTurn,
     connection::{stop_watchdog, stop_watchdog_after},
@@ -185,7 +185,9 @@ impl AgentRuntime {
             let mut state = self.inner.state.lock().await;
             state.seed_thread_seq(thread_id, fresh_snapshot.db_seq);
             state.cache_thread_meta(&fresh_snapshot.record);
-            if let Err(error) = validate_turn_can_stage(&state, thread_id) {
+            if let Err(error) = validate_turn_can_stage(&state, thread_id)
+                .and_then(|()| ensure_no_active_restore(&self.inner, &fresh_snapshot.record))
+            {
                 drop(state);
                 rollback_claimed_off_lock(&self.inner, claimed_batch).await;
                 return Err(error);
@@ -219,31 +221,32 @@ impl AgentRuntime {
         }
 
         let mut state = self.inner.state.lock().await;
-        state.starting_send_turns.remove(&thread_id);
-        let (turn, placement) = match stage_turn_placement(
-            &mut state,
-            thread_id,
-            turn_id,
-            &fresh_snapshot.record,
-            fresh_snapshot.next_ordinal,
-            input,
-            now_ms,
-        ) {
+        let (turn, placement) = match ensure_no_active_restore(&self.inner, &fresh_snapshot.record)
+            .and_then(|()| {
+                stage_turn_placement(
+                    &mut state,
+                    thread_id,
+                    turn_id,
+                    &fresh_snapshot.record,
+                    fresh_snapshot.next_ordinal,
+                    input,
+                    now_ms,
+                )
+            }) {
             Ok(staged) => staged,
             Err(error) => {
-                state.advance_thread_queues(thread_id, None);
-                drop(state);
-                starting_guard.clear_turn_persisted();
-                starting_guard.disarm();
-                let _ = self
-                    .inner
-                    .store
-                    .write(move |store| store.delete_unstarted_turn(thread_id, turn_id))
-                    .await;
-                rollback_claimed_off_lock(&self.inner, claimed_batch).await;
+                self.abort_unstarted_turn_publish(
+                    state,
+                    thread_id,
+                    turn_id,
+                    claimed_batch,
+                    starting_guard,
+                )
+                .await;
                 return Err(error);
             }
         };
+        state.starting_send_turns.remove(&thread_id);
         starting_guard.clear_turn_persisted();
         starting_guard.disarm();
         let (should_dispatch, next_seq) = self.publish_persisted_turn(
@@ -278,6 +281,29 @@ impl AgentRuntime {
         .await;
         commit_claimed_off_lock(&self.inner, claimed_batch).await;
         Ok(pre_dispatch_guard)
+    }
+
+    /// Rolls back an unstarted persisted turn and its claimed attachments before releasing `starting_send_turns`.
+    async fn abort_unstarted_turn_publish(
+        &self,
+        state: tokio::sync::MutexGuard<'_, State>,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        claimed_batch: crate::attachments::ClaimedBatch,
+        starting_guard: &mut ThreadSlotGuard,
+    ) {
+        drop(state);
+        let _ = self
+            .inner
+            .store
+            .write(move |store| store.delete_unstarted_turn(thread_id, turn_id))
+            .await;
+        rollback_claimed_off_lock(&self.inner, claimed_batch).await;
+        let mut state = self.inner.state.lock().await;
+        state.starting_send_turns.remove(&thread_id);
+        state.advance_thread_queues(thread_id, None);
+        starting_guard.clear_turn_persisted();
+        starting_guard.disarm();
     }
 
     /// Persists either the initial turn checkpoint (for immediate dispatch) or the coalesced sequence
@@ -356,6 +382,7 @@ impl AgentRuntime {
         let binding = provider.workspace_binding(&runtime_launch.spec);
         let is_local_binding = binding == pamu_provider_api::WorkspaceBinding::Local;
         let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
+        ensure_no_active_restore(&self.inner, &record)?;
 
         let effective_caps = {
             let mut state = self.inner.state.lock().await;

@@ -472,17 +472,7 @@ impl ManagedWorktreeService {
 
         // Close all bound terminals first, then tear down idle provider subprocesses and active
         // watchers on this execution root so Windows releases directory handles before deletion.
-        self.inner
-            .terminals
-            .close_for_execution_root(target.workspace_id, &target.execution_root_key)
-            .await;
-        self.inner
-            .runtime
-            .teardown_idle_connections_for_execution_root(&target.execution_root_key)
-            .await;
-        self.inner
-            .watcher_control
-            .stop_watchers_for_execution_root(&target.execution_root_key)
+        self.teardown_execution_root_handles(target.workspace_id, &target.execution_root_key)
             .await;
 
         let branch_candidate = target.porcelain.branch.clone();

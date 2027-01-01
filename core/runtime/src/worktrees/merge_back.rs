@@ -11,6 +11,7 @@ use crate::{
         DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, detect_operation_in_progress, read_head_orientation,
     },
     host_contracts::CommandFailureCode,
+    workspace::normalize_identity_key,
 };
 
 use super::{
@@ -81,9 +82,14 @@ impl ManagedWorktreeService {
         };
         self.inner.removal_gate.settle(&target.canonical_wt).await;
 
-        let blockers = self
+        let mut blockers = self
             .collect_blockers(&target.canonical_wt, &target.execution_root_key, None)
             .await;
+        let main_exec_key = normalize_identity_key(&target.source.checkout_root.to_string_lossy());
+        blockers.extend(
+            self.collect_blockers(&target.source.checkout_root, &main_exec_key, None)
+                .await,
+        );
         if !blockers.is_empty() {
             return Ok(blocked_merge_result(
                 &target.wt_str,
@@ -98,6 +104,8 @@ impl ManagedWorktreeService {
         let _common_guard = self
             .write_common_dir(&target.source.git_common_dir_key)
             .await;
+        let main_git_dir_key = normalize_identity_key(&target.source.git_dir.to_string_lossy());
+        let _main_git_dir_guard = self.inner.git_locks.lock_git_dir(&main_git_dir_key).await;
 
         let preflight = self
             .run_merge_back_preflight(&target, &source_branch, &request)
@@ -294,17 +302,7 @@ impl ManagedWorktreeService {
         ),
         RuntimeError,
     > {
-        self.inner
-            .terminals
-            .close_for_execution_root(target.workspace_id, &target.execution_root_key)
-            .await;
-        self.inner
-            .runtime
-            .teardown_idle_connections_for_execution_root(&target.execution_root_key)
-            .await;
-        self.inner
-            .watcher_control
-            .stop_watchers_for_execution_root(&target.execution_root_key)
+        self.teardown_execution_root_handles(target.workspace_id, &target.execution_root_key)
             .await;
 
         let cli = Arc::clone(&self.inner.cli);

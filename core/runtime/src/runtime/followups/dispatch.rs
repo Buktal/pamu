@@ -15,7 +15,7 @@ use crate::{
         commands::{
             pre_dispatch::{
                 PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch,
-                dispatch_prepared_turn, enter_local_worktree_guard,
+                dispatch_prepared_turn, ensure_no_active_restore, enter_local_worktree_guard,
             },
             turn_skills::{normalize_and_strip_turn_skills, resolve_turn_skills_off_lock},
             turn_staging::{build_standard_turn, validate_turn_execution_inputs_off_lock},
@@ -160,6 +160,7 @@ async fn prepare_followup_turn_inputs(
     let binding = provider.workspace_binding(&runtime_launch.spec);
     let is_local_binding = binding == pamu_provider_api::WorkspaceBinding::Local;
     let removal_guard = enter_local_worktree_guard(inner, record, &runtime_launch)?;
+    ensure_no_active_restore(inner, record)?;
     validate_turn_execution_inputs_off_lock(binding, record).await?;
     let effective_caps = {
         let state = inner.state.lock().await;
@@ -319,6 +320,11 @@ pub(in crate::runtime) async fn promote_queued_followup(
             restore_pending_immediate_if_forced(&mut state, thread_id, target_id, force_immediate);
             return;
         }
+        if let Err(err) = ensure_no_active_restore(&inner, &prepared.record) {
+            drop(state);
+            pause_failed_promotion(&inner, thread_id, err.summary().to_string()).await;
+            return;
+        }
         let item_for_rollback = item.clone();
         let write = inner.store.enqueue_write(move |store| {
             store.insert_turn_and_delete_followup(thread_id, &turn_for_db, followup_id, now_ms)
@@ -382,6 +388,21 @@ async fn finalize_promoted_followup(
                 Some(ThreadSlotKind::FollowupPromotion),
             )
             .await;
+            return;
+        }
+        if let Err(err) = ensure_no_active_restore(&inner, &commit.prepared.record) {
+            promotion_guard.clear_turn_persisted();
+            drop(state);
+            finish_unstarted_followup_rollback(
+                &inner,
+                commit.thread_id,
+                commit.prepared.turn_id,
+                commit.item,
+                true,
+                None,
+            )
+            .await;
+            pause_failed_promotion(&inner, commit.thread_id, err.summary().to_string()).await;
             return;
         }
         state.followups.promoting.remove(&commit.thread_id);
