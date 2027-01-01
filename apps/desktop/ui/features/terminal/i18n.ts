@@ -80,6 +80,8 @@ export const terminalLocale = defineLocaleBundle({
         "在主目录的内置终端中运行官方命令，退出后自动重新检测就绪状态。",
       setupModalCommandLabel: "官方命令",
       setupModalRecheckingNotice: "命令已退出，正在自动重新检测就绪状态…",
+      setupModalStopping: "停止中…",
+      setupModalActionError: "操作失败：{{message}}",
       setupModalRetry: "重试",
     },
   },
@@ -167,6 +169,8 @@ export const terminalLocale = defineLocaleBundle({
       setupModalCommandLabel: "Official command",
       setupModalRecheckingNotice:
         "Command exited. Checking agent status automatically…",
+      setupModalStopping: "Stopping…",
+      setupModalActionError: "Action failed: {{message}}",
       setupModalRetry: "Retry",
     },
   },
