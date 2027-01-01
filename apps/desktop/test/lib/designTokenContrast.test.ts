@@ -17,8 +17,19 @@ interface RgbaColor {
 const MIN_NON_TEXT_CONTRAST = 3.0;
 const MIN_TEXT_CONTRAST = 4.5;
 
-const SURFACES = ["--background", "--card", "--input", "--sidebar"] as const;
-const INTERACTIVE_BORDERS = ["--control-border"] as const;
+const SURFACES = [
+  "--background",
+  "--card",
+  "--panel",
+  "--input",
+  "--sidebar",
+] as const;
+const INTERACTIVE_BORDERS = [
+  "--control-border",
+  "--input-border",
+  "--input-border-hover",
+  "--input-border-focused",
+] as const;
 
 // Extracts `--token: value;` declarations from a top-level CSS rule block in App.css.
 function parseCssBlockTokens(
@@ -109,9 +120,8 @@ function relativeLuminance(color: RgbaColor): number {
   );
 }
 
-// Computes the WCAG 2.2 contrast ratio of `fg` rendered over opaque `bg`.
-function contrastRatio(fgRaw: string, bgRaw: string): number {
-  const bg = parseColor(bgRaw);
+// Computes the WCAG 2.2 contrast ratio of `fg` rendered over an already-opaque `bg` color.
+function contrastRatioOverColor(fgRaw: string, bg: RgbaColor): number {
   const fg = compositeOver(parseColor(fgRaw), bg);
   const l1 = relativeLuminance(fg);
   const l2 = relativeLuminance(bg);
@@ -120,11 +130,28 @@ function contrastRatio(fgRaw: string, bgRaw: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-// Reads a required token from a parsed CSS token map.
-function requireToken(tokens: Record<string, string>, name: string): string {
+// Computes the WCAG 2.2 contrast ratio of `fg` rendered over opaque `bg`.
+function contrastRatio(fgRaw: string, bgRaw: string): number {
+  return contrastRatioOverColor(fgRaw, parseColor(bgRaw));
+}
+
+// Reads a required token from a parsed CSS token map and resolves `var(--...)` references.
+function requireToken(
+  tokens: Record<string, string>,
+  name: string,
+  seen = new Set<string>(),
+): string {
+  if (seen.has(name)) {
+    throw new Error(`Circular CSS token reference detected at ${name}`);
+  }
   const value = tokens[name];
   if (!value) {
     throw new Error(`Missing required CSS token ${name}`);
+  }
+  const varRef = value.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/);
+  if (varRef?.[1]) {
+    seen.add(name);
+    return requireToken(tokens, varRef[1], seen);
   }
   return value;
 }
@@ -157,6 +184,7 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
       "--placeholder-foreground",
       "--info",
       "--success",
+      "--destructive",
       "--primary-surface-foreground",
       "--info-surface-foreground",
       "--success-surface-foreground",
@@ -240,19 +268,20 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     expect(destructiveSolidFgRatio).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
   });
 
-  test("preserves translucent hairline borders, focus ring, and Tailwind @theme inline mappings", () => {
-    // Structural dividers and input/outline borders remain calm translucent hairlines.
+  test("preserves structural hairlines, upgraded input borders, focus ring, and Tailwind @theme inline mappings", () => {
+    // Structural dividers remain calm translucent hairlines while input borders meet >= 3.0:1.
     expect(lightTokens["--border"]).toBe("rgb(13 13 13 / 10%)");
     expect(lightTokens["--border-subtle"]).toBe("rgb(13 13 13 / 6%)");
-    expect(lightTokens["--input-border"]).toBe("rgb(13 13 13 / 12%)");
-    expect(lightTokens["--input-border-hover"]).toBe("rgb(13 13 13 / 18%)");
-    expect(lightTokens["--input-border-focused"]).toBe("rgb(13 13 13 / 24%)");
+    expect(lightTokens["--input-border"]).toBe("var(--control-border)");
+    expect(lightTokens["--input-border-hover"]).toBe("rgb(13 13 13 / 55%)");
+    expect(lightTokens["--input-border-focused"]).toBe("rgb(13 13 13 / 65%)");
     expect(lightTokens["--warning"]).toBe("#b86000");
+    expect(lightTokens["--destructive"]).toBe("#c92a2a");
     expect(darkTokens["--border"]).toBe("rgb(255 255 255 / 10%)");
     expect(darkTokens["--border-subtle"]).toBe("rgb(255 255 255 / 6%)");
-    expect(darkTokens["--input-border"]).toBe("rgb(255 255 255 / 10%)");
-    expect(darkTokens["--input-border-hover"]).toBe("rgb(255 255 255 / 16%)");
-    expect(darkTokens["--input-border-focused"]).toBe("rgb(255 255 255 / 22%)");
+    expect(darkTokens["--input-border"]).toBe("var(--control-border)");
+    expect(darkTokens["--input-border-hover"]).toBe("rgb(255 255 255 / 50%)");
+    expect(darkTokens["--input-border-focused"]).toBe("rgb(255 255 255 / 60%)");
 
     // Focus ring tokens remain explicitly defined in both themes.
     expect(lightTokens["--ring"]).toBe("#2f6bc8");
@@ -303,26 +332,91 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     }
   });
 
-  test("Destructive menu item hover text meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) in Light and Dark themes", () => {
+  test("Destructive surface and tinted badge text meet WCAG 2.2 SC 1.4.3 (>= 4.5:1) in Light and Dark themes", () => {
+    const lightCardBg = parseColor(requireToken(lightTokens, "--card"));
+    const lightDestructive = parseColor(
+      requireToken(lightTokens, "--destructive"),
+    );
+    const lightTintedCard = compositeOver(
+      { ...lightDestructive, a: 0.1 },
+      lightCardBg,
+    );
+    const lightTintedRatio = contrastRatioOverColor(
+      requireToken(lightTokens, "--destructive"),
+      lightTintedCard,
+    );
+    expect(
+      lightTintedRatio,
+      `Light --destructive on bg-destructive/10 over --card = ${lightTintedRatio.toFixed(2)}:1`,
+    ).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+
     for (const theme of [
       { name: "Light", tokens: lightTokens },
       { name: "Dark", tokens: darkTokens },
     ]) {
-      const menuBg = parseColor(requireToken(theme.tokens, "--menu"));
-      const hoverFill = compositeOver(
-        parseColor(requireToken(theme.tokens, "--destructive-surface")),
-        menuBg,
+      const surfaceFill = parseColor(
+        requireToken(theme.tokens, "--destructive-surface"),
       );
-      const fg = parseColor(
-        requireToken(theme.tokens, "--destructive-surface-foreground"),
+      const fgRaw = requireToken(
+        theme.tokens,
+        "--destructive-surface-foreground",
       );
-      const l1 = relativeLuminance(compositeOver(fg, hoverFill));
-      const l2 = relativeLuminance(hoverFill);
-      const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
-      expect(
-        ratio,
-        `${theme.name} destructive menu hover = ${ratio.toFixed(2)}:1`,
-      ).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      for (const baseSurface of [...SURFACES, "--menu"] as const) {
+        const baseBg = parseColor(requireToken(theme.tokens, baseSurface));
+        const compositedBg = compositeOver(surfaceFill, baseBg);
+        const ratio = contrastRatioOverColor(fgRaw, compositedBg);
+        expect(
+          ratio,
+          `${theme.name} --destructive-surface-foreground on --destructive-surface over ${baseSurface} = ${ratio.toFixed(2)}:1`,
+        ).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+      }
     }
+  });
+
+  test("Base UI primitives align to accessible border and destructive foreground tokens", () => {
+    const uiRoot = resolve(import.meta.dir, "../../ui");
+    const readUiFile = (relPath: string) =>
+      readFileSync(resolve(uiRoot, relPath), "utf8");
+
+    const textarea = readUiFile("components/ui/textarea.tsx");
+    expect(textarea).toContain("border-input-border");
+    expect(textarea).toContain("hover:border-input-border-hover");
+    expect(textarea).toContain(
+      "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+    );
+    expect(textarea).not.toMatch(/\bborder-input\b(?!-)/);
+
+    const toggle = readUiFile("components/ui/toggle.tsx");
+    expect(toggle).toContain("border-input-border");
+    expect(toggle).toContain("hover:border-input-border-hover");
+    expect(toggle).toContain(
+      "focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+    );
+    expect(toggle).not.toMatch(/\bborder-input\b(?!-)/);
+
+    const field = readUiFile("components/ui/field.tsx");
+    expect(field).toContain(
+      "data-[invalid=true]:text-destructive-surface-foreground",
+    );
+    expect(field).toContain(
+      '"text-sm font-normal text-destructive-surface-foreground"',
+    );
+
+    const alert = readUiFile("components/ui/alert.tsx");
+    expect(alert).toContain("bg-card text-destructive-surface-foreground");
+    expect(alert).toContain(
+      "*:data-[slot=alert-description]:text-destructive-surface-foreground",
+    );
+    expect(alert).not.toContain("text-destructive/90");
+
+    const badge = readUiFile("components/ui/badge.tsx");
+    expect(badge).toContain(
+      "bg-destructive-surface text-destructive-surface-foreground",
+    );
+
+    const aboutDialog = readUiFile("features/shell/titlebar/AboutDialog.tsx");
+    expect(aboutDialog).toContain(
+      '<AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive-surface-foreground" />',
+    );
   });
 });

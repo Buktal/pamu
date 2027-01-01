@@ -79,9 +79,9 @@
   --border-subtle: rgb(13 13 13 / 6%);
   --border-hover: rgb(13 13 13 / 15%);
   --input: #ffffff;
-  --input-border: rgb(13 13 13 / 12%);
-  --input-border-hover: rgb(13 13 13 / 18%);
-  --input-border-focused: rgb(13 13 13 / 24%);
+  --input-border: var(--control-border);
+  --input-border-hover: rgb(13 13 13 / 55%);
+  --input-border-focused: rgb(13 13 13 / 65%);
   --control-border: rgb(13 13 13 / 45%);
   --ring: #2f6bc8;
   --switch-track-off: rgb(13 13 13 / 45%);
@@ -97,7 +97,7 @@
   --warning: #b86000;
   --warning-surface: rgb(224 123 0 / 12%);
   --warning-surface-foreground: #914e00;
-  --destructive: #e03131;
+  --destructive: #c92a2a;
   --destructive-hover: #c92a2a;
   --destructive-solid: #c92a2a;
   --destructive-solid-hover: #b42020;
@@ -276,9 +276,9 @@
   --border-subtle: rgb(255 255 255 / 6%);
   --border-hover: rgb(255 255 255 / 15%);
   --input: #2b2b2b;
-  --input-border: rgb(255 255 255 / 10%);
-  --input-border-hover: rgb(255 255 255 / 16%);
-  --input-border-focused: rgb(255 255 255 / 22%);
+  --input-border: var(--control-border);
+  --input-border-hover: rgb(255 255 255 / 50%);
+  --input-border-focused: rgb(255 255 255 / 60%);
   --control-border: rgb(255 255 255 / 40%);
   --ring: #6a9be8;
   --switch-track-off: rgb(255 255 255 / 40%);

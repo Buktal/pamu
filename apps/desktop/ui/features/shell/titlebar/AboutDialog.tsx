@@ -62,7 +62,7 @@ function AboutUpdateStatusText({
   if (hasUpdaterError(updateState)) {
     return (
       <div className="flex min-w-0 items-start gap-2 text-left text-sm text-destructive-surface-foreground">
-        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive-surface-foreground" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="break-words">
             {t(getUpdateErrorContextKey(updateState.errorContext))}
