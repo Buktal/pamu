@@ -1,13 +1,12 @@
 name: Desktop packages
 
 on:
-  workflow_call:
-    inputs:
-      frontend-artifact-name:
-        description: Optional prebuilt frontend/bridge artifact uploaded by an upstream CI job.
-        required: false
-        type: string
-        default: ""
+  # Restricted to `main` pushes with `event == 'push'` and `conclusion == 'success'` so untrusted
+  # pull requests never execute packaging jobs.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
   pull_request:
     # Opt-in on PRs via the `run-packaging` label so regular PR pushes never contend with CI
     # for GitHub's macOS ARM64 runner pool.
@@ -29,8 +28,8 @@ concurrency:
 
 jobs:
   preflight:
-    name: Check nightly schedule freshness
-    if: github.event_name == 'schedule'
+    name: Check packaging eligibility
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -39,53 +38,99 @@ jobs:
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - name: Check whether HEAD already has all four platform package artifacts
+      - name: Check out target commit for workflow_run path filtering
+        if: github.event_name == 'workflow_run'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Set up mise for workflow_run packaging diff check
+        if: github.event_name == 'workflow_run'
+        uses: ./.github/actions/setup-toolchain
+        with:
+          mise-only: "true"
+      - name: Check schedule freshness or workflow_run packaging eligibility
         id: check
+        shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          COMMIT_SHA: ${{ github.sha }}
+          GITHUB_SHA: ${{ github.sha }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          all_present=true
-          for artifact in \
-            "pamu-windows-x64-${COMMIT_SHA}" \
-            "pamu-macos-arm64-${COMMIT_SHA}" \
-            "pamu-macos-x64-${COMMIT_SHA}" \
-            "pamu-ubuntu-x64-${COMMIT_SHA}"; do
-            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${artifact}" --jq '.total_count // 0')"
-            if [[ "$count" -eq 0 ]]; then
-              all_present=false
-              break
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
+            all_present=true
+            for artifact in \
+              "pamu-windows-x64-${GITHUB_SHA}" \
+              "pamu-macos-arm64-${GITHUB_SHA}" \
+              "pamu-macos-x64-${GITHUB_SHA}" \
+              "pamu-ubuntu-x64-${GITHUB_SHA}"; do
+              count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${artifact}" --jq '.total_count // 0')"
+              if [[ "$count" -eq 0 ]]; then
+                all_present=false
+                break
+              fi
+            done
+            if [[ "$all_present" == "true" ]]; then
+              echo "HEAD (${GITHUB_SHA}) already has all four platform package artifacts; skipping nightly build."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
-          done
-          if [[ "$all_present" == "true" ]]; then
-            echo "HEAD (${COMMIT_SHA}) already has all four platform package artifacts; skipping nightly build."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # GitHub Actions attaches workflow_run check runs to default-branch HEAD (`github.sha`)
+          # at trigger time. Skip stale runs when main has already advanced past `head_sha` so
+          # check runs never attach to a different commit.
+          if [[ -z "$WORKFLOW_RUN_HEAD_SHA" || "$WORKFLOW_RUN_HEAD_SHA" != "$GITHUB_SHA" ]]; then
+            echo "workflow_run head_sha (${WORKFLOW_RUN_HEAD_SHA:-<empty>}) does not match default branch HEAD (${GITHUB_SHA}); skipping stale run."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+          if ! git rev-parse --verify -q HEAD^1 >/dev/null; then
+            echo "Parent commit unavailable for ${WORKFLOW_RUN_HEAD_SHA}; falling back to full packaging."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base_sha="$(git rev-parse HEAD^1)"
+          affected="$(mise run --affected --affected-json --affected-committed --affected-base "$base_sha" --affected-head HEAD --tag ci-route | jq -r '.tasks[].name')"
+          echo "Affected ci-route tasks (${base_sha}..${WORKFLOW_RUN_HEAD_SHA}):"
+          echo "${affected:-<none>}"
+          if grep -Fxq "ci:packaging" <<< "$affected"; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No packaging inputs changed in ${WORKFLOW_RUN_HEAD_SHA}; skipping desktop packaging."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
 
   build-frontend-assets:
     name: Build shared frontend & Claude bridge assets
     needs: [preflight]
-    if: ${{ !cancelled() && inputs.frontend-artifact-name == '' && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && needs.preflight.outputs.should_run == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - name: Build and upload shared frontend & Claude bridge assets
         uses: ./.github/actions/build-frontend-assets
         with:
-          artifact-name: frontend-assets-${{ github.sha }}
+          artifact-name: frontend-assets-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           use-cache: "true"
           mise-tools: "bun node ast-grep gitleaks actionlint shellcheck zizmor"
 
   seed-smoke-fixtures:
     name: Seed shared SQLite smoke fixtures
     needs: [preflight]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && needs.preflight.outputs.should_run == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -105,6 +150,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -129,7 +175,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
-          name: pamu-smoke-fixtures-${{ github.sha }}
+          name: pamu-smoke-fixtures-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: startup-fixtures/
           if-no-files-found: error
           compression-level: 0
@@ -137,12 +183,13 @@ jobs:
   package-windows:
     name: Package windows-x64
     needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
-    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -159,13 +206,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 3
         with:
-          name: pamu-smoke-fixtures-${{ github.sha }}
+          name: pamu-smoke-fixtures-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: startup-fixtures
       - name: Build and collect Windows desktop package
         id: pkg
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
+          artifact-name: frontend-assets-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           target: x86_64-pc-windows-msvc
           formats: nsis
       - name: Install and start on Windows
@@ -180,7 +227,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
-          name: pamu-windows-x64-${{ github.sha }}
+          name: pamu-windows-x64-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: desktop-package/
           if-no-files-found: error
           compression-level: 0
@@ -188,14 +235,15 @@ jobs:
   package-macos:
     name: Package macos (arm64 + x64)
     needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
-    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
-    runs-on: macos-26
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result == 'success' }}
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -212,13 +260,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 3
         with:
-          name: pamu-smoke-fixtures-${{ github.sha }}
+          name: pamu-smoke-fixtures-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: startup-fixtures
       - name: Build and collect macOS arm64 desktop package
         id: pkg-arm64
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
+          artifact-name: frontend-assets-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           target: aarch64-apple-darwin
           formats: dmg
       - name: Smoke test installed macOS arm64 app
@@ -230,7 +278,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
-          name: pamu-macos-arm64-${{ github.sha }}
+          name: pamu-macos-arm64-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: desktop-package/
           if-no-files-found: error
           compression-level: 0
@@ -238,7 +286,7 @@ jobs:
         id: pkg-x64
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
+          artifact-name: frontend-assets-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           download-assets: "false"
           target: x86_64-apple-darwin
           formats: dmg
@@ -252,7 +300,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
-          name: pamu-macos-x64-${{ github.sha }}
+          name: pamu-macos-x64-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: desktop-package/
           if-no-files-found: error
           compression-level: 0
@@ -260,7 +308,7 @@ jobs:
   package-ubuntu:
     name: Package ubuntu-x64
     needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
-    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -280,6 +328,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -295,14 +344,14 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 3
         with:
-          name: pamu-smoke-fixtures-${{ github.sha }}
+          name: pamu-smoke-fixtures-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: startup-fixtures
       - name: Mark shared xtask binary executable
         run: chmod +x startup-fixtures/xtask
       - name: Build and collect Ubuntu desktop packages
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
+          artifact-name: frontend-assets-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           target: x86_64-unknown-linux-gnu
           formats: deb,appimage
           check-appimage-exec: "true"
@@ -311,7 +360,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
-          name: pamu-ubuntu-x64-${{ github.sha }}
+          name: pamu-ubuntu-x64-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: desktop-package/
           if-no-files-found: error
           compression-level: 0
@@ -328,6 +377,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -338,13 +388,13 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
-          name: pamu-ubuntu-x64-${{ github.sha }}
+          name: pamu-ubuntu-x64-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: desktop-package
       - name: Download shared startup smoke fixtures
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
-          name: pamu-smoke-fixtures-${{ github.sha }}
+          name: pamu-smoke-fixtures-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           path: startup-fixtures
       - name: Run Ubuntu 24.04 and 26.04 package smoke tests
         timeout-minutes: 15

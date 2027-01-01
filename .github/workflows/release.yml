@@ -189,7 +189,7 @@ jobs:
   build-macos:
     name: Build macos (arm64 + x64)
     needs: [preflight, build-frontend-assets]
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "12.0"

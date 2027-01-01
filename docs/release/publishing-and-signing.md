@@ -97,9 +97,9 @@ PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
    ```
 
 2. 流水线共 4 个阶段：
-   - **`preflight`**：经 `xtask` 与 [verify-release-checks.sh](../../scripts/release/verify-release-checks.sh) 校验目标 GitHub Release Tag 未发布（秒级 Fail-Fast）、四处版本号、`CI Gate` 状态、[desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 四平台打包与冒烟检查（`Package windows-x64`、`Package macos (arm64 + x64)`、`Package ubuntu-x64`、`Smoke Ubuntu (24.04 + 26.04)`，同时兼容 `Desktop packages / ...` 复用工作流前缀与独立运行名称；仅 `workflow_dispatch` 且 `draft: true` 时允许通过 `skip_packaging_gate: true` 跳过）、Secrets 与签名开关，并上传运行内 Linux `xtask` 二进制产物供后续阶段复用。
+   - **`preflight`**：经 `xtask` 与 [verify-release-checks.sh](../../scripts/release/verify-release-checks.sh) 校验目标 GitHub Release Tag 未发布（秒级 Fail-Fast）、四处版本号、`CI Gate` 状态、[desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 四平台打包与冒烟检查（主干由 `CI` 通过后经 `workflow_run` 独立触发，产生 `Package windows-x64`、`Package macos (arm64 + x64)`、`Package ubuntu-x64`、`Smoke Ubuntu (24.04 + 26.04)` 检查，同时兼容历史提交的 `Desktop packages / ...` 复用工作流前缀；仅 `workflow_dispatch` 且 `draft: true` 时允许通过 `skip_packaging_gate: true` 跳过）、Secrets 与签名开关，并上传运行内 Linux `xtask` 二进制产物供后续阶段复用。
    - **`build-frontend-assets`**：单次构建并上传前端与 Claude 桥接共享产物。
-   - **三平台构建**（`build-windows`、`build-macos`、`build-ubuntu`）：下载共享产物后并行编译（macOS 在单台 `macos-26` runner 上串行构建并验收 `arm64` 与 `x64`），执行 OS 签名/公证验证、Ed25519 更新签名与分平台 `SHA256SUMS`（Ubuntu 复用 `preflight` 上传的 `xtask` 产物收集发布资产；Windows `artifact-signing-cli` 由 `.config/mise.lock` 统一锁定版本与 SHA-256）。
+   - **三平台构建**（`build-windows`、`build-macos`、`build-ubuntu`）：下载共享产物后并行编译（macOS 在单台 `macos-15` runner 上以 `MACOSX_DEPLOYMENT_TARGET=12.0` 串行构建并验收 `arm64` 与 `x64`），执行 OS 签名/公证验证、Ed25519 更新签名与分平台 `SHA256SUMS`（Ubuntu 复用 `preflight` 上传的 `xtask` 产物收集发布资产；Windows `artifact-signing-cli` 由 `.config/mise.lock` 统一锁定版本与 SHA-256）。
    - **`publish`**：复用 `preflight` 上传的 `xtask` 执行单遍 `prepare-release` 核对校验和、进程内 Ed25519 验签并生成 `release-notes.md`、`latest.json` 与汇总 `SHA256SUMS` → 执行 `actions/attest-build-provenance` 生成构建来源证明 → 经 `gh release create` 以 `Pamu vX.Y.Z` 发布。
 
 3. **发布后验收成功标志**：执行下方命令返回 HTTP 200 且满足：JSON 内 `version` 等于刚发布的 `X.Y.Z`、`pub_date` 与 `notes` 非空、`platforms` 下全部 4 个键（`windows-x86_64`、`darwin-aarch64`、`darwin-x86_64`、`linux-x86_64`）均包含可匿名下载的 `url` 与非空 `signature`：

@@ -26,6 +26,8 @@ interface WorkflowStep {
 
 interface WorkflowJob {
   name?: string;
+  if?: string;
+  "runs-on"?: string;
   permissions?: Record<string, string>;
   "timeout-minutes"?: number;
   steps?: WorkflowStep[];
@@ -34,12 +36,22 @@ interface WorkflowJob {
 }
 
 interface ParsedWorkflow {
+  name?: string;
   on?: {
     push?: unknown;
     workflow_call?: unknown;
+    workflow_run?: {
+      workflows?: string[];
+      types?: string[];
+      branches?: string[];
+    };
     workflow_dispatch?: {
       inputs?: Record<string, WorkflowInput>;
     };
+  };
+  concurrency?: {
+    group?: string;
+    "cancel-in-progress"?: unknown;
   };
   permissions?: Record<string, string>;
   jobs?: Record<string, WorkflowJob>;
@@ -220,25 +232,56 @@ describe("workflows and supply-chain security invariants", () => {
     }
   });
 
-  test("desktop-packages.yml gates main packaging behind CI Gate via workflow_call", () => {
-    expect(readRepoUtf8(".github", "zizmor.yml")).not.toContain(
-      "cache-poisoning",
-    );
+  test("desktop-packages.yml decouples main packaging via workflow_run on CI push success and uses macos-15", () => {
+    const zizmorConfig = readRepoUtf8(".github", "zizmor.yml");
+    expect(zizmorConfig).not.toContain("cache-poisoning");
+    expect(zizmorConfig).not.toContain("dangerous-triggers");
 
-    const parsed = Bun.YAML.parse(
-      readRepoUtf8(".github", "workflows", "desktop-packages.yml"),
-    ) as ParsedWorkflow;
+    const desktopRaw = readRepoUtf8(
+      ".github",
+      "workflows",
+      "desktop-packages.yml",
+    );
+    const parsed = Bun.YAML.parse(desktopRaw) as ParsedWorkflow;
     expect(parsed.on?.push).toBeUndefined();
-    expect("workflow_call" in (parsed.on ?? {})).toBe(true);
-
-    const ciParsed = Bun.YAML.parse(
-      readRepoUtf8(".github", "workflows", "ci.yml"),
-    ) as ParsedWorkflow;
-    const mainPackagingJob = ciParsed.jobs?.["desktop-packages"];
-    expect(mainPackagingJob?.uses).toBe(
-      "./.github/workflows/desktop-packages.yml",
+    expect("workflow_call" in (parsed.on ?? {})).toBe(false);
+    expect(parsed.on?.workflow_run).toEqual({
+      workflows: ["CI"],
+      types: ["completed"],
+      branches: ["main"],
+    });
+    expect(parsed.concurrency?.group).toContain(
+      `desktop-packages-\${{ github.ref }}`,
     );
-    expect(mainPackagingJob?.needs).toContain("ci-gate");
+
+    for (const jobId of [
+      "preflight",
+      "build-frontend-assets",
+      "seed-smoke-fixtures",
+    ] as const) {
+      const condition = parsed.jobs?.[jobId]?.if ?? "";
+      expect(condition).toContain("github.event.workflow_run.event == 'push'");
+      expect(condition).toContain(
+        "github.event.workflow_run.conclusion == 'success'",
+      );
+    }
+
+    const ciRaw = readRepoUtf8(".github", "workflows", "ci.yml");
+    const ciParsed = Bun.YAML.parse(ciRaw) as ParsedWorkflow;
+    expect(ciParsed.jobs?.["desktop-packages"]).toBeUndefined();
+    expect(ciRaw).not.toContain("frontend-assets-");
+    expect(ciParsed.concurrency?.group).toContain(
+      `\${{ github.workflow }}-\${{ github.ref }}`,
+    );
+
+    const releaseRaw = readRepoUtf8(".github", "workflows", "release.yml");
+    const releaseParsed = Bun.YAML.parse(releaseRaw) as ParsedWorkflow;
+    expect(ciRaw).not.toContain("macos-26");
+    expect(desktopRaw).not.toContain("macos-26");
+    expect(releaseRaw).not.toContain("macos-26");
+    expect(ciRaw).toContain('"runner":"macos-15"');
+    expect(parsed.jobs?.["package-macos"]?.["runs-on"]).toBe("macos-15");
+    expect(releaseParsed.jobs?.["build-macos"]?.["runs-on"]).toBe("macos-15");
   });
 
   test("ci.yml keeps fast-checks Rust-free and rust-ci Bun-free", () => {
@@ -363,18 +406,14 @@ describe("workflows and supply-chain security invariants", () => {
     const desktopPackages = Bun.YAML.parse(
       readRepoUtf8(".github", "workflows", "desktop-packages.yml"),
     ) as ParsedWorkflow;
-    const ciParsed = Bun.YAML.parse(
-      readRepoUtf8(".github", "workflows", "ci.yml"),
-    ) as ParsedWorkflow;
     const scriptRaw = readRepoUtf8(
       "scripts",
       "release",
       "verify-release-checks.sh",
     );
 
-    const reusableJobName = ciParsed.jobs?.["desktop-packages"]?.name;
-    expect(reusableJobName).toBe("Desktop packages");
-    expect(scriptRaw).toContain(`"${reusableJobName} / "`);
+    expect(desktopPackages.name).toBe("Desktop packages");
+    expect(scriptRaw).toContain('"Desktop packages / "');
 
     for (const jobId of [
       "package-windows",

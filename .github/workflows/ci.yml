@@ -36,7 +36,6 @@ jobs:
       contracts_only: ${{ steps.plan.outputs.contracts_only }}
       rust_platform: ${{ steps.plan.outputs.rust_platform }}
       platform_matrix: ${{ steps.plan.outputs.platform_matrix }}
-      packaging: ${{ steps.plan.outputs.packaging }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -88,10 +87,9 @@ jobs:
           set -euo pipefail
           if [[ -z "$BASE_SHA" ]]; then
             echo "Base commit unavailable; falling back to full CI matrix."
-            packaging="false"; [[ "$EVENT_NAME" == "push" && "$TARGET_REF" == "refs/heads/main" ]] && packaging="true"
             matrix='[{"platform":"windows-x64","runner":"windows-2025"}]'
-            [[ "$EVENT_NAME" != "pull_request" || "$PR_HAS_RUN_MACOS" == "true" ]] && matrix='[{"platform":"windows-x64","runner":"windows-2025"},{"platform":"macos-arm64","runner":"macos-26"}]'
-            printf 'automation=true\ndocs=true\ndocs_only=false\nrepo_static=false\nfrontend=true\ndesktop_build=true\nrust_ci=true\ncontracts_only=false\nrust_platform=true\nplatform_matrix=%s\npackaging=%s\n' "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
+            [[ "$EVENT_NAME" != "pull_request" || "$PR_HAS_RUN_MACOS" == "true" ]] && matrix='[{"platform":"windows-x64","runner":"windows-2025"},{"platform":"macos-arm64","runner":"macos-15"}]'
+            printf 'automation=true\ndocs=true\ndocs_only=false\nrepo_static=false\nfrontend=true\ndesktop_build=true\nrust_ci=true\ncontracts_only=false\nrust_platform=true\nplatform_matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           affected="$(mise run --affected --affected-json --affected-committed --affected-base "$BASE_SHA" --affected-head HEAD --tag affected --tag ci-route | jq -r '.tasks[].name')"
@@ -108,7 +106,7 @@ jobs:
             done < <(git diff --name-only -z "$BASE_SHA" HEAD -- '*.rs')
             [[ -n "$(git diff --name-only -G "$macos_cfg_re" "$BASE_SHA" HEAD -- '*.rs')" ]]
           }
-          automation="false"; desktop_build="false"; frontend="false"; rust_ci="false"; contracts_only="false"; rust_windows="false"; rust_macos="false"; packaging="false"
+          automation="false"; desktop_build="false"; frontend="false"; rust_ci="false"; contracts_only="false"; rust_windows="false"; rust_macos="false"
           has_any 'actionlint|zizmor|shellcheck|pwsh-lint' && automation="true"
           has_any 'build:desktop' && desktop_build="true"
           has_any 'biome-cycles|knip|js-audit|typecheck|test:desktop|test:claude-bridge|test:scripts|build:desktop' && frontend="true"
@@ -123,9 +121,8 @@ jobs:
             echo "Auto-enabled macos-arm64 CI: PR diff touches macOS target_os Rust code."
             rust_macos="true"
           fi
-          [[ "$EVENT_NAME" == "push" && "$TARGET_REF" == "refs/heads/main" ]] && has_any 'ci:packaging' && packaging="true"
           rust_platform="false"; [[ "$rust_windows" == "true" || "$rust_macos" == "true" ]] && rust_platform="true"
-          matrix="$(jq -cn --argjson win "$rust_windows" --argjson mac "$rust_macos" '(if $win then [{"platform":"windows-x64","runner":"windows-2025"}] else [] end) + (if $mac then [{"platform":"macos-arm64","runner":"macos-26"}] else [] end)')"
+          matrix="$(jq -cn --argjson win "$rust_windows" --argjson mac "$rust_macos" '(if $win then [{"platform":"windows-x64","runner":"windows-2025"}] else [] end) + (if $mac then [{"platform":"macos-arm64","runner":"macos-15"}] else [] end)')"
           docs="false"
           has_any 'docs-links|test:docs' && docs="true"
           docs_only="false"
@@ -134,13 +131,13 @@ jobs:
           has_any 'ast-grep|ast-grep-test|secrets-scan|repo-invariants' && [[ "$frontend" != "true" && "$docs_only" != "true" ]] && repo_static="true"
           # Fail-safe: a non-matching diff must never skip every verification job.
           [[ "$automation" != "true" && "$docs" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && repo_static="true"
-          printf 'automation=%s\ndocs=%s\ndocs_only=%s\nrepo_static=%s\nfrontend=%s\ndesktop_build=%s\nrust_ci=%s\ncontracts_only=%s\nrust_platform=%s\nplatform_matrix=%s\npackaging=%s\n' \
-            "$automation" "$docs" "$docs_only" "$repo_static" "$frontend" "$desktop_build" "$rust_ci" "$contracts_only" "$rust_platform" "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
+          printf 'automation=%s\ndocs=%s\ndocs_only=%s\nrepo_static=%s\nfrontend=%s\ndesktop_build=%s\nrust_ci=%s\ncontracts_only=%s\nrust_platform=%s\nplatform_matrix=%s\n' \
+            "$automation" "$docs" "$docs_only" "$repo_static" "$frontend" "$desktop_build" "$rust_ci" "$contracts_only" "$rust_platform" "$matrix" >> "$GITHUB_OUTPUT"
 
   fast-checks:
     name: Fast Checks (Static, Docs, Automation & Frontend)
     needs: changes
-    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.contracts_only == 'true' || needs.changes.outputs.packaging == 'true'
+    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.contracts_only == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -162,7 +159,7 @@ jobs:
         timeout-minutes: 3
         run: mise run automation-lint
       - name: Restore Bun package cache
-        if: github.event_name == 'pull_request' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
+        if: github.event_name == 'pull_request' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -170,7 +167,7 @@ jobs:
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
-        if: github.event_name == 'pull_request' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
+        if: github.event_name == 'pull_request' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true'
         run: bun install --frozen-lockfile
       - name: Lint pull request commit messages
         if: github.event_name == 'pull_request'
@@ -212,13 +209,13 @@ jobs:
         if: needs.changes.outputs.frontend == 'true'
         run: mise run check:frontend
       - name: Build desktop Vite bundle and Claude bridge
-        if: needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.packaging == 'true'
+        if: needs.changes.outputs.desktop_build == 'true'
         run: |
           mise run build:desktop
           test -s apps/desktop/dist/index.html
           test -s apps/desktop/.stage/providers/claude-bridge.mjs
       - name: Build Claude bridge for Rust CI tests
-        if: needs.changes.outputs.rust_ci == 'true' && needs.changes.outputs.desktop_build != 'true' && needs.changes.outputs.packaging != 'true'
+        if: needs.changes.outputs.rust_ci == 'true' && needs.changes.outputs.desktop_build != 'true'
         run: |
           mise run build:claude
           test -s apps/desktop/.stage/providers/claude-bridge.mjs
@@ -229,18 +226,6 @@ jobs:
         with:
           name: claude-bridge-${{ github.sha }}
           path: apps/desktop/.stage/providers/claude-bridge.mjs
-          if-no-files-found: error
-          compression-level: 0
-      - name: Upload shared frontend assets for main packaging
-        if: needs.changes.outputs.packaging == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        timeout-minutes: 3
-        with:
-          name: frontend-assets-${{ github.sha }}
-          path: |
-            apps/desktop/dist/
-            apps/desktop/.stage/providers/claude-bridge.mjs
-          include-hidden-files: true
           if-no-files-found: error
           compression-level: 0
 
@@ -356,17 +341,3 @@ jobs:
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: fast-checks,rust-ci,rust-platform-checks
-
-  desktop-packages:
-    name: Desktop packages
-    # Serialize main-branch packaging strictly after CI Gate so CI and packaging never contend for
-    # GitHub's hosted macOS runner pool simultaneously and failed main commits never build packages.
-    needs: [changes, ci-gate]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.packaging == 'true'
-    permissions:
-      contents: read
-      actions: read
-      packages: read
-    uses: ./.github/workflows/desktop-packages.yml
-    with:
-      frontend-artifact-name: frontend-assets-${{ github.sha }}
