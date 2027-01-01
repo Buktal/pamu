@@ -1,9 +1,9 @@
 /**
  * Behavioral tests for the shared GitHub bug-report host action (`buildCurrentBugReportUrl` / `openBugReport`)
  * and click-to-URL wiring across all desktop entry points:
- * generic entry points (TitleBarHelpMenu, AboutDialog, AboutSettingsSection, DiagnosticBundleDialog) pre-fill
+ * generic entry points (TitleBarHelpMenu, AboutDialog, DiagnosticBundleDialog) pre-fill
  * combined version and OS/packaging metadata in `environment`, while error surfaces (TurnFailureCard,
- * UpdaterErrorBanner / AboutSettingsSection / UpdateStatusDialog) append the traceable Pamu Error ID.
+ * UpdaterErrorBanner / UpdateStatusDialog) append the traceable Pamu Error ID.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { DesktopUpdateState, FailureDetail } from "@pamu/contracts";
@@ -25,7 +25,6 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { AboutSettingsSection } from "@/features/settings/AboutSettingsSection";
 import { UpdaterErrorBanner } from "@/features/settings/updater/UpdaterErrorBanner";
 import { UpdateStatusDialog } from "@/features/settings/updater/UpdateStatusDialog";
 import {
@@ -286,7 +285,7 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
 });
 
 describe("component click-to-URL Report Issue wiring", () => {
-  test("generic entry points (TitleBarHelpMenu, AboutDialog, AboutSettingsSection, DiagnosticBundleDialog) open URL with combined environment", () => {
+  test("generic entry points (TitleBarHelpMenu, AboutDialog, DiagnosticBundleDialog) open URL with combined environment", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -303,13 +302,7 @@ describe("component click-to-URL Report Issue wiring", () => {
     // 2. AboutDialog -> Report a bug button
     clickByTestId(createElement(AboutDialog), "about-dialog-report-bug-button");
 
-    // 3. AboutSettingsSection -> Feedback Report a bug button
-    clickByTestId(
-      createElement(AboutSettingsSection),
-      "about-report-bug-button",
-    );
-
-    // 4. DiagnosticBundleDialog -> passes generic onReportIssue to DiagnosticBundleDialogFooter
+    // 3. DiagnosticBundleDialog -> passes generic onReportIssue to DiagnosticBundleDialogFooter
     const diagRoot = renderElementOnce(
       createElement(DiagnosticBundleDialog),
     ) as AnyElement;
@@ -347,7 +340,7 @@ describe("component click-to-URL Report Issue wiring", () => {
       "diagnostic-bundle-report-issue-button",
     );
 
-    expect(opened).toHaveLength(4);
+    expect(opened).toHaveLength(3);
     for (const href of opened) {
       expectBugReportUrl(href, "Pamu 0.1.0, Windows (NSIS)");
     }
@@ -409,7 +402,7 @@ describe("component click-to-URL Report Issue wiring", () => {
     expect(opened).toHaveLength(1);
   });
 
-  test("UpdaterErrorBanner omits button without onReportIssue, and AboutSettingsSection + UpdateStatusDialog wire combined environment + errorId", () => {
+  test("UpdaterErrorBanner omits button without onReportIssue, and UpdateStatusDialog wires combined environment + errorId", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -454,19 +447,13 @@ describe("component click-to-URL Report Issue wiring", () => {
     );
     expect(bannerCalls).toBe(1);
 
-    // Container 1: AboutSettingsSection -> UpdaterErrorBanner Report Issue button.
-    clickByTestId(
-      createElement(AboutSettingsSection),
-      "about-update-error-report-issue",
-    );
-
-    // Container 2: UpdateStatusDialog -> UpdaterErrorBanner Report Issue button.
+    // Container: UpdateStatusDialog -> UpdaterErrorBanner Report Issue button.
     clickByTestId(
       createElement(UpdateStatusDialog),
       "update-dialog-error-report-issue",
     );
 
-    expect(opened).toHaveLength(2);
+    expect(opened).toHaveLength(1);
     for (const href of opened) {
       expectBugReportUrl(
         href,

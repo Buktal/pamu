@@ -68,19 +68,9 @@ const MarketplacePage = lazy(() =>
     default: m.MarketplacePage,
   })),
 );
-const ExternalMcpSection = lazy(() =>
-  import("@/features/extensions/mcp/ExternalMcpSection").then((m) => ({
-    default: m.ExternalMcpSection,
-  })),
-);
-const SkillsSection = lazy(() =>
-  import("@/features/extensions/SkillsSection").then((m) => ({
-    default: m.SkillsSection,
-  })),
-);
-const RulesSection = lazy(() =>
-  import("@/features/extensions/RulesSection").then((m) => ({
-    default: m.RulesSection,
+const ExtensionsSection = lazy(() =>
+  import("@/features/extensions/ExtensionsSection").then((m) => ({
+    default: m.ExtensionsSection,
   })),
 );
 const UsageStatsSection = lazy(() =>
@@ -246,21 +236,11 @@ export function ShellWorkspaceBody({
           onImportNativeSessions={() =>
             openNativeSessionImportDialog({ defaultScope: "all" })
           }
-          extensionsMcpSlot={
+          extensionsSlot={
             <Suspense fallback={<ShellPaneFallback />}>
-              <ExternalMcpSection
+              <ExtensionsSection
                 providerCapabilitiesByInstance={providerCapabilitiesByInstance}
               />
-            </Suspense>
-          }
-          extensionsSkillsSlot={
-            <Suspense fallback={<ShellPaneFallback />}>
-              <SkillsSection />
-            </Suspense>
-          }
-          extensionsRulesSlot={
-            <Suspense fallback={<ShellPaneFallback />}>
-              <RulesSection />
             </Suspense>
           }
           usageSlot={

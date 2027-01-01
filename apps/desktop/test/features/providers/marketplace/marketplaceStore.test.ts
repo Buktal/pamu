@@ -240,14 +240,11 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
       "appearance",
       "shortcuts",
       "providers",
-      "extensions-mcp",
-      "extensions-skills",
-      "extensions-rules",
+      "extensions",
       "permissions",
       "usage",
       "archive",
       "data-storage",
-      "about",
     ]);
     expect(
       filterSettingsNavItems("provider", (key) => i18n.t(key)).map(

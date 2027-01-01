@@ -131,11 +131,9 @@ function isExternalMcpSettingsNotice(notice: ProviderNotice): boolean {
   );
 }
 
-// Opens Settings directly on the External MCP section so users can repair failing server configs.
+// Opens Settings directly on the Extensions MCP tab so users can repair failing server configs.
 function openExternalMcpSettings(): void {
-  const nav = useNavigationStore.getState();
-  nav.setSettingsSection("extensions-mcp");
-  nav.setActiveView("settings");
+  useNavigationStore.getState().openExtensionsSettings("mcp");
 }
 
 // Filters out notices already dismissed for `threadId` in persisted lifecycle state.

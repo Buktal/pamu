@@ -76,6 +76,7 @@ export interface CommandPaletteActionLabels {
   zoomReset: string;
   openSettings: string;
   exportDiagnostics: string;
+  checkUpdates: string;
   openAbout: string;
   settingsSectionLabels: Record<SettingsSection, string>;
 }
@@ -96,6 +97,7 @@ export interface CommandPaletteActionHandlers {
   onOpenSettingsSection: (section: SettingsSection) => void;
   onSelectWorkspace: (workspaceId: string) => void;
   onExportDiagnostics: () => void;
+  onCheckUpdates: () => void;
   onOpenAbout: () => void;
 }
 
@@ -238,6 +240,22 @@ const ACTION_SPECS: readonly ActionSpec[] = [
       "日志",
     ],
     resolveHandler: (h) => h.onExportDiagnostics,
+  },
+  {
+    id: "action:check-updates",
+    labelKey: "checkUpdates",
+    keywords: [
+      "update",
+      "updates",
+      "check",
+      "version",
+      "upgrade",
+      "检查更新",
+      "更新",
+      "版本",
+      "升级",
+    ],
+    resolveHandler: (h) => h.onCheckUpdates,
   },
   {
     id: "action:open-about",

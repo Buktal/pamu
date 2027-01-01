@@ -1,7 +1,7 @@
 /**
  * Settings -> General page: single-topic cards ordered by usage frequency and domain:
  * language, default terminal, network proxy, desktop tray behavior,
- * and worktree storage directory.
+ * worktree storage directory, and update preferences.
  */
 
 import type { LanguagePreference } from "@pamu/contracts";
@@ -19,15 +19,27 @@ import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
 import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 
-// Renders the General settings section (language, default terminal, proxy, tray, worktrees).
+// Renders the General settings section (language, default terminal, proxy, tray, worktrees, updates).
 export function GeneralSettingsSection() {
   const { t } = useTranslation();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const language = useSettingsStore((state) => state.settings.language);
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
+  const autoCheckUpdates = useSettingsStore(
+    (state) => state.settings.autoCheckUpdates,
+  );
+  const autoDownloadUpdates = useSettingsStore(
+    (state) => state.settings.autoDownloadUpdates,
+  );
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const setLanguage = useSettingsStore((state) => state.setLanguage);
   const setCloseToTray = useSettingsStore((state) => state.setCloseToTray);
+  const setAutoCheckUpdates = useSettingsStore(
+    (state) => state.setAutoCheckUpdates,
+  );
+  const setAutoDownloadUpdates = useSettingsStore(
+    (state) => state.setAutoDownloadUpdates,
+  );
 
   const languageOptions: { value: LanguagePreference; label: string }[] = [
     { value: "system", label: t("settings.languageSystem") },
@@ -96,6 +108,58 @@ export function GeneralSettingsSection() {
 
         <SettingsCard>
           <WorktreesDirectorySettingRow />
+        </SettingsCard>
+
+        <SettingsCard
+          title={t("settings.updatesSectionTitle")}
+          testId="general-updates-card"
+        >
+          <SettingsRow
+            label={t("settings.autoCheckUpdatesLabel")}
+            description={t("settings.autoCheckUpdatesHint")}
+            controlWidth="auto"
+            highlighted={matchesSettingsRowSearch(settingsSearch, [
+              t("settings.autoCheckUpdatesLabel"),
+              "update",
+              "updates",
+              "auto-update",
+              "更新",
+              "自动检查",
+              "自动更新",
+            ])}
+            control={
+              <ToggleSwitch
+                testId="auto-check-updates-switch"
+                ariaLabel={t("settings.autoCheckUpdatesLabel")}
+                checked={autoCheckUpdates}
+                onCheckedChange={(enabled) => void setAutoCheckUpdates(enabled)}
+              />
+            }
+          />
+          <SettingsRow
+            label={t("settings.autoDownloadUpdatesLabel")}
+            description={t("settings.autoDownloadUpdatesHint")}
+            controlWidth="auto"
+            highlighted={matchesSettingsRowSearch(settingsSearch, [
+              t("settings.autoDownloadUpdatesLabel"),
+              "update",
+              "updates",
+              "download",
+              "自动下载",
+              "更新",
+            ])}
+            control={
+              <ToggleSwitch
+                testId="auto-download-updates-switch"
+                ariaLabel={t("settings.autoDownloadUpdatesLabel")}
+                checked={autoCheckUpdates && autoDownloadUpdates}
+                disabled={!autoCheckUpdates}
+                onCheckedChange={(enabled) =>
+                  void setAutoDownloadUpdates(enabled)
+                }
+              />
+            }
+          />
         </SettingsCard>
       </div>
     </>

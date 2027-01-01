@@ -53,6 +53,8 @@ export interface ExternalMcpSectionBodyProps {
   onToggleServer: (server: McpServerState, nextEnabled: boolean) => void;
   onProbeServer: (server: McpServerState) => void;
   onImportNativeServer?: (server: McpServerState) => void;
+  embedded?: boolean;
+  searchQuery?: string;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -218,9 +220,12 @@ export function ExternalMcpSectionBody({
   onToggleServer,
   onProbeServer,
   onImportNativeServer,
+  embedded = false,
+  searchQuery: externalSearchQuery,
 }: ExternalMcpSectionBodyProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const searchQuery = externalSearchQuery ?? localSearchQuery;
 
   const userConfigById = useMemo(
     () => new Map((userConfigs ?? []).map((cfg) => [cfg.id, cfg])),
@@ -269,22 +274,26 @@ export function ExternalMcpSectionBody({
 
   return (
     <div data-testid="external-mcp-section" className="flex flex-col gap-6">
-      <SettingsPageHeader title={t("extensions.mcp.title")} />
+      {!embedded && (
+        <>
+          <SettingsPageHeader title={t("extensions.mcp.title")} />
 
-      <ExtensionsToolbar
-        workspaces={workspaces}
-        selectedWorkspaceId={selectedWorkspaceId}
-        onSelectWorkspace={onSelectWorkspace}
-        scopeTestId="mcp-scope-selector"
-        providerInstances={providerInstances}
-        selectedProviderInstanceId={selectedProviderInstanceId}
-        defaultProviderInstanceId={defaultProviderInstanceId}
-        onSelectProviderInstance={onSelectProviderInstance}
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        searchPlaceholder={t("extensions.mcp.searchPlaceholder")}
-        searchAriaLabel={t("extensions.mcp.searchLabel")}
-      />
+          <ExtensionsToolbar
+            workspaces={workspaces}
+            selectedWorkspaceId={selectedWorkspaceId}
+            onSelectWorkspace={onSelectWorkspace}
+            scopeTestId="mcp-scope-selector"
+            providerInstances={providerInstances}
+            selectedProviderInstanceId={selectedProviderInstanceId}
+            defaultProviderInstanceId={defaultProviderInstanceId}
+            onSelectProviderInstance={onSelectProviderInstance}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setLocalSearchQuery}
+            searchPlaceholder={t("extensions.mcp.searchPlaceholder")}
+            searchAriaLabel={t("extensions.mcp.searchLabel")}
+          />
+        </>
+      )}
 
       <ExtensionsDiagnosticsAlert kind="mcp" diagnostics={mcpDiagnostics} />
 

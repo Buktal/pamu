@@ -18,6 +18,7 @@ import {
 import type { ShellTransport } from "@/agent/transport";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  ExtensionsSectionView,
   filterMcpDiagnostics,
   filterProjectRules,
   filterRuleDiagnostics,
@@ -680,7 +681,7 @@ describe("Settings Skills and Project rules views", () => {
         },
       },
     });
-    useNavigationStore.getState().setSettingsSection("extensions-skills");
+    useNavigationStore.getState().openExtensionsSettings("skills");
     await openWorkspaceExtensionFile({
       workspaceId: "ws-1",
       worktreePath: "/worktree",
@@ -734,18 +735,57 @@ describe("Settings Skills and Project rules views", () => {
     }
   });
 
-  test("indexes External MCP, Skills, and Project rules independently in Settings sidebar search", async () => {
+  test("indexes MCP, Skills, and Project rules under the unified Extensions section in Settings sidebar search", async () => {
     await i18n.changeLanguage("zh-CN");
     const mcpHits = filterSettingsNavItems("mcp", (key) => i18n.t(key));
-    expect(mcpHits.some((item) => item.id === "extensions-mcp")).toBe(true);
+    expect(mcpHits.some((item) => item.id === "extensions")).toBe(true);
     const skillsHits = filterSettingsNavItems("技能", (key) => i18n.t(key));
-    expect(skillsHits.map((item) => item.id)).toContain("extensions-skills");
+    expect(skillsHits.map((item) => item.id)).toContain("extensions");
     const rulesHits = filterSettingsNavItems("规则", (key) => i18n.t(key));
-    expect(rulesHits.map((item) => item.id)).toContain("extensions-rules");
+    expect(rulesHits.map((item) => item.id)).toContain("extensions");
     const claudeMdHits = filterSettingsNavItems("CLAUDE.md", (key) =>
       i18n.t(key),
     );
-    expect(claudeMdHits.map((item) => item.id)).toEqual(["extensions-rules"]);
+    expect(claudeMdHits.map((item) => item.id)).toEqual(["extensions"]);
+  });
+
+  test("openExtensionsSettings deep-links to target tab and ExtensionsSectionView renders segmented tabs", async () => {
+    useNavigationStore.getState().openExtensionsSettings("rules");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useNavigationStore.getState().settingsSection).toBe("extensions");
+    expect(useNavigationStore.getState().extensionsTab).toBe("rules");
+
+    await i18n.changeLanguage("en-US");
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(
+          ExtensionsSectionView,
+          {
+            activeTab: "mcp",
+            onSelectTab: () => {},
+            workspaces: SAMPLE_WORKSPACES,
+            selectedWorkspaceId: null,
+            onSelectWorkspace: () => {},
+            providerInstances: [],
+            selectedProviderInstanceId: "claude",
+            defaultProviderInstanceId: "claude",
+            onSelectProviderInstance: () => {},
+            searchQuery: "",
+            onSearchQueryChange: () => {},
+          },
+          createElement("div", { "data-testid": "tab-body-probe" }, "MCP Body"),
+        ),
+      ),
+    );
+    expect(html).toContain('data-testid="extensions-section"');
+    expect(html).toContain('data-testid="extensions-tab-mcp"');
+    expect(html).toContain('data-testid="extensions-tab-skills"');
+    expect(html).toContain('data-testid="extensions-tab-rules"');
+    expect(html).toContain('data-testid="extensions-scope-selector"');
+    expect(html).toContain('data-testid="extensions-panel-mcp"');
+    expect(html).toContain("tab-body-probe");
   });
 
   test("filters deleted workspace IDs and routes provider selection cleanly", () => {

@@ -1098,7 +1098,8 @@ describe("ProviderNoticeBanner", () => {
 
     const nav = useNavigationStore.getState();
     expect(nav.activeView).toBe("settings");
-    expect(nav.settingsSection).toBe("extensions-mcp");
+    expect(nav.settingsSection).toBe("extensions");
+    expect(nav.extensionsTab).toBe("mcp");
   });
 });
 

@@ -3,19 +3,37 @@
  * (`TitleBarHelpMenuView` / `TitleBarHelpMenuItems` / `resolveHelpMenuUpdateAction`)
  * and the copyable version control (`VersionCopyButton`).
  */
-import { describe, expect, test } from "bun:test";
-import { createElement } from "react";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import React, {
+  Children,
+  createElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { VersionCopyButton } from "@/components/VersionCopyButton";
 import {
+  createInitialUpdateState,
+  useUpdaterStore,
+} from "@/features/settings/updater/updaterStore";
+import {
   resolveHelpMenuUpdateAction,
+  TitleBarHelpMenu,
   TitleBarHelpMenuItems,
   TitleBarHelpMenuView,
 } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import i18n from "@/i18n";
+import { useDialogStore, useNavigationStore } from "@/state";
+
+// Module-level SSR probe component executing a render callback under React's hook dispatcher.
+function RenderProbe({ run }: { run: () => void }) {
+  run();
+  return null;
+}
 
 // Renders a React element under I18nextProvider and TooltipProvider in the requested locale.
 async function renderInLocale(
@@ -122,7 +140,7 @@ describe("TitleBarHelpMenu", () => {
     expect(enDisabledHtml).toContain('aria-disabled="true"');
   });
 
-  test("resolves Check for Updates action: opens update dialog when actionable, otherwise checks and navigates to Settings -> About", () => {
+  test("resolves Check for Updates action: opens update dialog when actionable, otherwise checks and opens AboutDialog in place", () => {
     expect(resolveHelpMenuUpdateAction("available")).toBe("open-update-dialog");
     expect(resolveHelpMenuUpdateAction("downloading")).toBe(
       "open-update-dialog",
@@ -143,6 +161,67 @@ describe("TitleBarHelpMenu", () => {
     expect(resolveHelpMenuUpdateAction("checking")).toBe("open-about-only");
     expect(resolveHelpMenuUpdateAction("disabled")).toBe("open-about-only");
   });
+
+  test("clicking Check for updates when idle opens AboutDialog in place without leaving active workspace view", () => {
+    let checkCalls = 0;
+    const origCheck = useUpdaterStore.getState().checkForUpdates;
+    useNavigationStore.setState({ activeView: "home", activeThreadId: "th-1" });
+    useDialogStore.setState({ aboutOpen: false });
+    useUpdaterStore.setState({
+      state: { ...createInitialUpdateState(), status: "idle" },
+      checkForUpdates: async () => {
+        checkCalls += 1;
+        return useUpdaterStore.getState().state;
+      },
+    });
+
+    const syncSpy = spyOn(React, "useSyncExternalStore").mockImplementation(
+      (_subscribe, getSnapshot) => getSnapshot(),
+    );
+    try {
+      let rendered: ReactNode = null;
+      renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(RenderProbe, {
+            run: () => {
+              rendered = TitleBarHelpMenu({});
+            },
+          }),
+        ),
+      );
+      const findOnCheck = (node: ReactNode): (() => void) | null => {
+        if (!node || !isValidElement(node)) return null;
+        const el = node as ReactElement<Record<string, unknown>>;
+        if (typeof el.props.onCheckForUpdates === "function") {
+          return el.props.onCheckForUpdates as () => void;
+        }
+        for (const child of Children.toArray(el.props.children as ReactNode)) {
+          const hit = findOnCheck(child);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const onCheck = findOnCheck(rendered);
+      expect(onCheck).not.toBeNull();
+      onCheck?.();
+
+      expect(useDialogStore.getState().aboutOpen).toBe(true);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeThreadId).toBe("th-1");
+      expect(checkCalls).toBe(1);
+    } finally {
+      syncSpy.mockRestore();
+      useUpdaterStore.setState({ checkForUpdates: origCheck });
+      useDialogStore.setState({ aboutOpen: false });
+    }
+  });
+});
+
+afterEach(() => {
+  useDialogStore.setState({ aboutOpen: false });
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
 });
 
 describe("VersionCopyButton", () => {

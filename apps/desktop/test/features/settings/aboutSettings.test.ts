@@ -1,7 +1,7 @@
 /**
- * Tests for Settings -> About (`AboutSettingsSectionView`), `autoCheckUpdates`
- * optimistic toggle & rollback via `settingsStore`, manual update check states,
- * Linux `.deb` manual download guidance, and SettingsSidebar keyword search.
+ * Tests for update preferences in Settings -> General, Diagnostics & logs in Settings -> Data & backup,
+ * `autoCheckUpdates` / `autoDownloadUpdates` persistence via `settingsStore`, in-place `AboutDialogBody`,
+ * and SettingsSidebar bilingual keyword search.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -23,10 +23,6 @@ import {
 import { getDesktopSettings } from "@/agent/shell";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import {
-  AboutSettingsSectionView,
-  type AboutSettingsSectionViewProps,
-} from "@/features/settings/AboutSettingsSection";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { AboutDialogBody } from "@/features/shell/titlebar/AboutDialog";
@@ -170,170 +166,65 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
   });
 });
 
-describe("AboutSettingsSectionView rendering across updater states", () => {
-  const noop = () => {};
-  const noopBool = (_checked: boolean) => {};
-  const noopUrl = (_url: string) => {};
-
-  const renderAboutView = (
-    locale: "zh-CN" | "en-US",
-    overrides: Partial<AboutSettingsSectionViewProps> = {},
-  ) =>
-    renderInLocale(
-      locale,
-      createElement(AboutSettingsSectionView, {
-        hostInfo: makeHostInfo(),
-        autoCheckUpdates: true,
-        autoDownloadUpdates: false,
-        updateState: makeUpdateState({ status: "up-to-date" }),
-        actionPending: false,
-        desktopHost: true,
-        onToggleAutoCheckUpdates: noopBool,
-        onToggleAutoDownloadUpdates: noopBool,
-        onCheckForUpdates: noop,
-        onOpenUpdateDialog: noop,
-        onOpenExternalUrl: noopUrl,
-        onReportBug: noop,
-        onReportUpdateError: noop,
-        onOpenLogDir: noop,
-        ...overrides,
-      }),
-    );
-
-  test("renders version, packaging badge, release notes link, autoCheckUpdates switch, log dir, and diagnostic slot", async () => {
-    const html = await renderAboutView("zh-CN", {
-      updateState: makeUpdateState({
-        status: "up-to-date",
-        packagingKind: "nsis",
-        checkedAt: "2026-11-28T08:00:00Z",
-      }),
-      diagnosticActionsSlot: createElement(
-        "button",
-        { type: "button", "data-testid": "diagnostic-slot-probe" },
-        "Export Diagnostic Bundle",
-      ),
-    });
-
-    expect(html).toContain("v0.1.0");
-    expect(html).toContain("about-settings-copy-version-button");
-    expect(html).not.toContain("Early Preview");
-    expect(html).not.toContain(">NSIS<");
-    expect(html).toContain("版本与更新");
-    expect(html).toContain("诊断与日志");
-    expect(html).toContain("支持与反馈");
-    expect(html).toContain("当前已是最新版本");
-    expect(html).toContain("查看说明");
-    expect(html).toContain("about-report-bug-button");
-    expect(html).toContain("反馈问题");
-    expect(html).toContain("about-auto-check-updates-switch");
-    expect(html).toContain("about-auto-download-updates-switch");
-    expect(html).toContain('aria-checked="true"');
-    expect(html).toContain("检查更新");
-    expect(html).toContain("about-log-dir-path");
-    expect(html).toContain("about-copy-log-dir-button");
-    expect(html).toContain("about-open-log-dir-button");
-    expect(html).toContain("打开目录");
-    expect(html).toContain("diagnostic-slot-probe");
-    const headerBlock =
-      html.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
-    expect(headerBlock).not.toContain("diagnostic-slot-probe");
-  });
-
-  test("renders checking spinner, available update CTA, and error state with Pamu Error ID and retry", async () => {
-    const checkingHtml = await renderAboutView("en-US", {
-      hostInfo: makeHostInfo({ platform: "macos" }),
-      autoCheckUpdates: false,
-      autoDownloadUpdates: true,
-      updateState: makeUpdateState({
-        status: "checking",
-        packagingKind: "dmg",
-      }),
-      actionPending: true,
-    });
-    expect(checkingHtml).not.toContain(">DMG<");
-    expect(checkingHtml).toContain("Checking…");
-    expect(checkingHtml).toContain('aria-checked="false"');
-    expect(checkingHtml).toMatch(
-      /data-testid="about-auto-download-updates-switch"[^>]*disabled=""|disabled=""[^>]*data-testid="about-auto-download-updates-switch"/,
-    );
-
-    const availableHtml = await renderAboutView("zh-CN", {
-      hostInfo: makeHostInfo({ platform: "linux" }),
-      autoDownloadUpdates: true,
-      updateState: makeUpdateState({
-        status: "available",
-        availableVersion: "0.2.0",
-        packagingKind: "appimage",
-        inAppUpdateSupported: true,
-      }),
-    });
-    expect(availableHtml).toContain("AppImage");
-    expect(availableHtml).toContain("发现新版本 v0.2.0");
-    expect(availableHtml).toContain("查看更新");
-
-    const errorHtml = await renderAboutView("en-US", {
-      updateState: makeUpdateState({
-        status: "error",
-        errorContext: "check",
-        errorId: "PAMU-CHK-500",
-        message: "Manifest fetch timed out",
-        canRetry: true,
-      }),
-    });
-    expect(errorHtml).toContain("about-update-error");
-    expect(errorHtml).toContain("about-update-error-report-issue");
-    expect(errorHtml).toContain("Report issue");
-    expect(errorHtml).toContain("PAMU-CHK-500");
-    expect(errorHtml).toContain("Manifest fetch timed out");
-    expect(errorHtml).toContain("Retry check");
-  });
-
-  test("renders Linux .deb manual download guidance when inAppUpdateSupported is false", async () => {
-    const debHtml = await renderAboutView("zh-CN", {
-      hostInfo: makeHostInfo({
-        platform: "linux",
-        logDir: "/home/u/.pamu/logs",
-      }),
-      updateState: makeUpdateState({
-        status: "available",
-        availableVersion: "0.2.0",
-        inAppUpdateSupported: false,
-        packagingKind: "deb",
-        downloadUrl: "https://github.com/Buktal/pamu/releases/tag/v0.2.0",
-      }),
-    });
-
-    expect(debHtml).toContain("DEB");
-    expect(debHtml).toContain("about-deb-manual-guidance");
-    expect(debHtml).toContain("前往下载安装包");
-  });
-
-  test("omits the decorative Dev badge when running a healthy dev build", async () => {
-    const devHtml = await renderAboutView("zh-CN", {
-      updateState: makeUpdateState({
-        status: "up-to-date",
-        packagingKind: "dev",
-      }),
-    });
-
-    expect(devHtml).not.toContain(">Dev<");
-  });
-
-  test("highlights the version row when searching for 版本", async () => {
-    const html = await renderAboutView("zh-CN", { searchQuery: "版本" });
-
-    expect(html).toMatch(
-      /data-testid="about-version-row"[^>]*data-highlighted="true"|data-highlighted="true"[^>]*data-testid="about-version-row"/,
-    );
-  });
-});
-
-describe("SettingsView integrated About acceptance & SettingsSidebar About keywords", () => {
-  test("SettingsView About section mounts BOTH AboutSettingsSection updater controls AND Export Diagnostic Bundle action", async () => {
+describe("SettingsView General Updates, Data & backup Diagnostics & logs, AboutDialog, and SettingsSidebar keywords", () => {
+  test("SettingsView General section renders Updates card with automatic update switches", async () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    useNavigationStore.setState({ settingsSection: "about" });
+    useNavigationStore.setState({ settingsSection: "general" });
+    useSettingsStore.setState({
+      hostInfo: makeHostInfo(),
+      settings: {
+        ...DEFAULT_DESKTOP_SETTINGS,
+        autoCheckUpdates: true,
+        autoDownloadUpdates: false,
+      },
+    });
+
+    const zhHtml = await renderInLocale(
+      "zh-CN",
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          TooltipProvider,
+          { delay: 0 },
+          createElement<{ section?: SettingsSection }>(SettingsView, {
+            section: "general",
+          }),
+        ),
+      ),
+    );
+    expect(zhHtml).toContain("general-updates-card");
+    expect(zhHtml).toContain("更新");
+    expect(zhHtml).toContain("auto-check-updates-switch");
+    expect(zhHtml).toContain("auto-download-updates-switch");
+    expect(zhHtml).toContain('aria-checked="true"');
+
+    const enHtml = await renderInLocale(
+      "en-US",
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          TooltipProvider,
+          { delay: 0 },
+          createElement<{ section?: SettingsSection }>(SettingsView, {
+            section: "general",
+          }),
+        ),
+      ),
+    );
+    expect(enHtml).toContain("Updates");
+    expect(enHtml).toContain("auto-check-updates-switch");
+    expect(enHtml).toContain("auto-download-updates-switch");
+  });
+
+  test("SettingsView Data & backup section renders Diagnostics & logs card with export button and log folder row", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    useNavigationStore.setState({ settingsSection: "data-storage" });
     useSettingsStore.setState({
       hostInfo: makeHostInfo(),
       settings: DEFAULT_DESKTOP_SETTINGS,
@@ -348,20 +239,19 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
           TooltipProvider,
           { delay: 0 },
           createElement<{ section?: SettingsSection }>(SettingsView, {
-            section: "about",
+            section: "data-storage",
           }),
         ),
       ),
     );
-    expect(zhHtml).toContain("about-auto-check-updates-switch");
-    expect(zhHtml).toContain("about-auto-download-updates-switch");
-    expect(zhHtml).toContain("about-check-updates-button");
-    expect(zhHtml).toContain("查看说明");
-    expect(zhHtml).toContain("about-export-diagnostic-bundle-button");
+    expect(zhHtml).toContain("diagnostics-and-logs-card");
+    expect(zhHtml).toContain("诊断与日志");
+    expect(zhHtml).toContain("export-diagnostic-bundle-button");
     expect(zhHtml).toContain("导出诊断包");
+    expect(zhHtml).toContain("log-dir-path");
+    expect(zhHtml).toContain("copy-log-dir-button");
+    expect(zhHtml).toContain("open-log-dir-button");
     expect(zhHtml).toContain("打开目录");
-    const zhHeader = zhHtml.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
-    expect(zhHeader).not.toContain("about-export-diagnostic-bundle-button");
 
     const enHtml = await renderInLocale(
       "en-US",
@@ -372,19 +262,16 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
           TooltipProvider,
           { delay: 0 },
           createElement<{ section?: SettingsSection }>(SettingsView, {
-            section: "about",
+            section: "data-storage",
           }),
         ),
       ),
     );
-    expect(enHtml).toContain("about-auto-check-updates-switch");
-    expect(enHtml).toContain("about-auto-download-updates-switch");
-    expect(enHtml).toContain("about-check-updates-button");
-    expect(enHtml).toContain("View releases");
-    expect(enHtml).toContain("about-export-diagnostic-bundle-button");
+    expect(enHtml).toContain("Diagnostics &amp; logs");
+    expect(enHtml).toContain("export-diagnostic-bundle-button");
     expect(enHtml).toContain("Export diagnostic bundle");
+    expect(enHtml).toContain("log-dir-path");
     expect(enHtml).toContain("Open folder");
-    expect(enHtml).toContain("Report issue");
   });
 
   test("TitleBar Help AboutDialog renders centered identity, update status, and links", async () => {
@@ -548,21 +435,33 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
     expect(checkErrorHtml).toContain("重试检查");
   });
 
-  test("matches update and diagnostic bundle keywords to the about settings section", async () => {
+  test("matches update keywords to general and diagnostic bundle/log keywords to data-storage", async () => {
     await i18n.changeLanguage("en-US");
-    for (const query of ["update", "release", "bundle", "diagnostics"]) {
+    for (const query of ["update", "updates"]) {
       const ids = filterSettingsNavItems(query, (key) => i18n.t(key)).map(
         (item) => item.id,
       );
-      expect(ids).toContain("about");
+      expect(ids).toContain("general");
+    }
+    for (const query of ["bundle", "diagnostics", "log"]) {
+      const ids = filterSettingsNavItems(query, (key) => i18n.t(key)).map(
+        (item) => item.id,
+      );
+      expect(ids).toContain("data-storage");
     }
 
     await i18n.changeLanguage("zh-CN");
-    for (const query of ["更新", "版本", "诊断包", "导出"]) {
+    for (const query of ["更新", "自动更新"]) {
       const ids = filterSettingsNavItems(query, (key) => i18n.t(key)).map(
         (item) => item.id,
       );
-      expect(ids).toContain("about");
+      expect(ids).toContain("general");
+    }
+    for (const query of ["诊断包", "日志"]) {
+      const ids = filterSettingsNavItems(query, (key) => i18n.t(key)).map(
+        (item) => item.id,
+      );
+      expect(ids).toContain("data-storage");
     }
   });
 });

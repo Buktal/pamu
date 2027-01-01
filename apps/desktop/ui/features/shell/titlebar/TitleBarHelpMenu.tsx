@@ -39,7 +39,6 @@ import {
   appToast,
   openBugReport,
   useDialogStore,
-  useNavigationStore,
   useSettingsStore,
 } from "@/state";
 
@@ -238,9 +237,6 @@ export function TitleBarHelpMenu({
   const setDiagnosticBundleOpen = useDialogStore(
     (state) => state.setDiagnosticBundleOpen,
   );
-  const setSettingsSection = useNavigationStore(
-    (state) => state.setSettingsSection,
-  );
   const openLogDir = useSettingsStore((state) => state.openLogDir);
   const updateState = useUpdaterStore((state) => state.state);
   const checkForUpdates = useUpdaterStore((state) => state.checkForUpdates);
@@ -252,7 +248,7 @@ export function TitleBarHelpMenu({
       setUpdateDialogOpen(true);
       return;
     }
-    setSettingsSection("about");
+    setAboutOpen(true);
     if (action === "check-and-open-about") {
       void checkForUpdates();
     }

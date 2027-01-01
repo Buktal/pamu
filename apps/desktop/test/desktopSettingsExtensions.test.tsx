@@ -194,22 +194,14 @@ describe("desktop settings extensions", () => {
     expect(shortcutsHtml).toContain("lg:grid-cols-2");
     expect(shortcutsHtml).toContain("pamu-kbd");
 
-    const aboutHtml = renderToStaticMarkup(
+    const generalUpdatesHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <SettingsView section="about" />
+        <SettingsView section="general" />
       </I18nextProvider>,
     );
-    expect(aboutHtml).not.toContain("版本信息、更新检查与诊断导出。");
-    expect(aboutHtml).toContain("版本与更新");
-    expect(aboutHtml).toContain("诊断与日志");
-    expect(aboutHtml).toContain("支持与反馈");
-    expect(aboutHtml).toContain("text-subtle-foreground");
-    const aboutHeader =
-      aboutHtml.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
-    expect(aboutHeader).not.toContain("<button");
-    expect(aboutHtml).toMatch(
-      /data-variant="outline"[^>]*data-testid="about-export-diagnostic-bundle-button"/,
-    );
+    expect(generalUpdatesHtml).toContain("general-updates-card");
+    expect(generalUpdatesHtml).toContain("auto-check-updates-switch");
+    expect(generalUpdatesHtml).toContain("auto-download-updates-switch");
 
     const storageHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -217,6 +209,9 @@ describe("desktop settings extensions", () => {
       </I18nextProvider>,
     );
     expect(storageHtml).toContain("备份与导入");
+    expect(storageHtml).toContain("诊断与日志");
+    expect(storageHtml).toContain("diagnostics-and-logs-card");
+    expect(storageHtml).toContain("export-diagnostic-bundle-button");
     expect(storageHtml).toContain("清理与重置");
   });
 

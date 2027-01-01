@@ -6,6 +6,8 @@ import type { Workspace } from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo } from "react";
 import { openInExternalEditor } from "@/agent/shell";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
+import { resolveHelpMenuUpdateAction } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
@@ -39,20 +41,18 @@ function buildPaletteLabels(t: SearchTranslator) {
     zoomReset: t("threadSearch.actionZoomReset"),
     openSettings: t("threadSearch.actionOpenSettings"),
     exportDiagnostics: t("threadSearch.actionExportDiagnostics"),
+    checkUpdates: t("threadSearch.actionCheckUpdates"),
     openAbout: t("threadSearch.actionOpenAbout"),
     settingsSectionLabels: {
       general: t("settings.navGeneral"),
       providers: t("settings.navProviders"),
       appearance: t("settings.navAppearance"),
       shortcuts: t("settings.navShortcuts"),
-      "extensions-mcp": t("extensions.navExternalMcp"),
-      "extensions-skills": t("extensions.navSkills"),
-      "extensions-rules": t("extensions.navRules"),
+      extensions: t("settings.navExtensions"),
       permissions: t("settings.navPermissions"),
       usage: t("settings.navUsage"),
       archive: t("settings.navArchive"),
       "data-storage": t("settings.navDataStorage"),
-      about: t("settings.navAbout"),
     },
   };
 }
@@ -145,6 +145,19 @@ function buildPaletteHandlers(params: {
       closeAndRun(() =>
         useDialogStore.getState().setDiagnosticBundleOpen(true),
       ),
+    onCheckUpdates: () =>
+      closeAndRun(() => {
+        const updater = useUpdaterStore.getState();
+        const action = resolveHelpMenuUpdateAction(updater.state.status);
+        if (action === "open-update-dialog") {
+          updater.setDialogOpen(true);
+          return;
+        }
+        useDialogStore.getState().setAboutOpen(true);
+        if (action === "check-and-open-about") {
+          void updater.checkForUpdates();
+        }
+      }),
     onOpenAbout: () =>
       closeAndRun(() => useDialogStore.getState().setAboutOpen(true)),
   };

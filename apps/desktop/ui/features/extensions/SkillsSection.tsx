@@ -75,6 +75,8 @@ export interface SkillsSectionBodyProps {
     skillName: string;
     enabled: boolean;
   }) => void;
+  embedded?: boolean;
+  searchQuery?: string;
 }
 
 // Read-only detail dialog inspecting one skill's full description, metadata, and file path.
@@ -317,9 +319,12 @@ export function SkillsSectionBody({
   disabledUserSkills = [],
   onToggleUserSkill,
   onToggleWorkspaceSkill,
+  embedded = false,
+  searchQuery: externalSearchQuery,
 }: SkillsSectionBodyProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const searchQuery = externalSearchQuery ?? localSearchQuery;
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
 
   const disabledUserSkillSet = useMemo(
@@ -389,22 +394,26 @@ export function SkillsSectionBody({
 
   return (
     <div data-testid="skills-section" className="flex flex-col gap-6">
-      <SettingsPageHeader title={t("extensions.skills.title")} />
+      {!embedded && (
+        <>
+          <SettingsPageHeader title={t("extensions.skills.title")} />
 
-      <ExtensionsToolbar
-        workspaces={workspaces}
-        selectedWorkspaceId={selectedWorkspaceId}
-        onSelectWorkspace={onSelectWorkspace}
-        scopeTestId="skills-scope-selector"
-        providerInstances={providerInstances}
-        selectedProviderInstanceId={selectedProviderInstanceId}
-        defaultProviderInstanceId={defaultProviderInstanceId}
-        onSelectProviderInstance={onSelectProviderInstance}
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        searchPlaceholder={t("extensions.skills.searchPlaceholder")}
-        searchAriaLabel={t("extensions.skills.searchLabel")}
-      />
+          <ExtensionsToolbar
+            workspaces={workspaces}
+            selectedWorkspaceId={selectedWorkspaceId}
+            onSelectWorkspace={onSelectWorkspace}
+            scopeTestId="skills-scope-selector"
+            providerInstances={providerInstances}
+            selectedProviderInstanceId={selectedProviderInstanceId}
+            defaultProviderInstanceId={defaultProviderInstanceId}
+            onSelectProviderInstance={onSelectProviderInstance}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setLocalSearchQuery}
+            searchPlaceholder={t("extensions.skills.searchPlaceholder")}
+            searchAriaLabel={t("extensions.skills.searchLabel")}
+          />
+        </>
+      )}
 
       <ExtensionsDiagnosticsAlert
         kind="skills"
@@ -494,7 +503,13 @@ export function SkillsSectionBody({
 }
 
 // Connected Settings -> Skills container bound to app navigation and settings stores.
-export function SkillsSection() {
+export function SkillsSection({
+  embedded = false,
+  searchQuery,
+}: {
+  embedded?: boolean;
+  searchQuery?: string;
+} = {}) {
   const {
     workspaces,
     validWorkspaceId,
@@ -549,6 +564,8 @@ export function SkillsSection() {
             appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
           });
       }}
+      embedded={embedded}
+      searchQuery={searchQuery}
     />
   );
 }

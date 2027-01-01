@@ -348,7 +348,7 @@ describe("CJK IME composition protection across WebView2, WKWebView, and WebKitG
 describe("Core shell accessibility landmarks and ARIA contracts", () => {
   test("SettingsSidebar renders aside/nav landmarks, labeled search input, and aria-current active section", async () => {
     await i18n.changeLanguage("zh-CN");
-    useNavigationStore.setState({ settingsSection: "about" });
+    useNavigationStore.setState({ settingsSection: "data-storage" });
 
     const html = renderToStaticMarkup(
       createElement(I18nextProvider, { i18n }, createElement(SettingsSidebar)),

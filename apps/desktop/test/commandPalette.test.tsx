@@ -11,6 +11,7 @@ import type {
 } from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   CommandPaletteEntryRow,
   CommandPaletteResultsList,
@@ -43,20 +44,18 @@ const SAMPLE_LABELS: CommandPaletteActionLabels = {
   zoomReset: "Reset zoom",
   openSettings: "Open settings",
   exportDiagnostics: "Export diagnostic bundle",
+  checkUpdates: "Check for updates",
   openAbout: "About Pamu",
   settingsSectionLabels: {
     general: "General",
     providers: "Providers",
     appearance: "Appearance",
     shortcuts: "Shortcuts",
-    "extensions-mcp": "External MCP",
-    "extensions-skills": "Skills",
-    "extensions-rules": "Rules",
+    extensions: "Extensions",
     permissions: "Permissions",
     usage: "Usage",
     archive: "Archive",
     "data-storage": "Data & Storage",
-    about: "About",
   },
 };
 
@@ -138,6 +137,7 @@ describe("unified Mod+K Command Palette", () => {
         onOpenSettingsSection: (s) => invoked.push(`settings:${s}`),
         onSelectWorkspace: (id) => invoked.push(`workspace:${id}`),
         onExportDiagnostics: () => invoked.push("export-diagnostics"),
+        onCheckUpdates: () => invoked.push("check-updates"),
         onOpenAbout: () => invoked.push("about"),
       },
     });
@@ -172,6 +172,16 @@ describe("unified Mod+K Command Palette", () => {
     expect(settingsMatch.map((e) => e.id)).toContain("settings:general");
     settingsMatch.find((e) => e.id === "settings:general")?.execute();
     expect(invoked).toContain("settings:general");
+
+    const aboutMatches = filterCommandPaletteEntries(entries, "about");
+    expect(aboutMatches.map((e) => e.id)).toContain("action:open-about");
+    expect(aboutMatches.some((e) => e.id === "settings:about")).toBe(false);
+
+    const updateMatches = filterCommandPaletteEntries(entries, "update");
+    expect(updateMatches.map((e) => e.id)).toContain("action:check-updates");
+    expect(updateMatches.map((e) => e.id)).toContain("settings:general");
+    updateMatches.find((e) => e.id === "action:check-updates")?.execute();
+    expect(invoked).toContain("check-updates");
   });
 
   test("merges grouped commands ahead of thread hits in deterministic linear order", () => {
@@ -195,6 +205,7 @@ describe("unified Mod+K Command Palette", () => {
         onOpenSettingsSection: noop,
         onSelectWorkspace: noop,
         onExportDiagnostics: noop,
+        onCheckUpdates: noop,
         onOpenAbout: noop,
       },
     });
@@ -345,5 +356,28 @@ describe("unified Mod+K Command Palette", () => {
     exportEntry?.execute();
     expect(paletteClosed).toBe(true);
     expect(useDialogStore.getState().diagnosticBundleOpen).toBe(true);
+
+    let checkCalls = 0;
+    const origCheck = useUpdaterStore.getState().checkForUpdates;
+    useUpdaterStore.setState({
+      state: { ...useUpdaterStore.getState().state, status: "idle" },
+      checkForUpdates: async () => {
+        checkCalls += 1;
+        return useUpdaterStore.getState().state;
+      },
+    });
+    useNavigationStore.setState({ activeView: "home" });
+    try {
+      const checkEntry = capturedEntries.find(
+        (entry) => entry.id === "action:check-updates",
+      );
+      expect(checkEntry).toBeDefined();
+      checkEntry?.execute();
+      expect(useDialogStore.getState().aboutOpen).toBe(true);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(checkCalls).toBe(1);
+    } finally {
+      useUpdaterStore.setState({ checkForUpdates: origCheck });
+    }
   });
 });

@@ -12,15 +12,12 @@ import {
   BarChart3,
   Bot,
   Database,
-  FileText,
-  Info,
   Keyboard,
   Palette,
-  Plug,
+  Puzzle,
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  WandSparkles,
   X,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -55,7 +52,7 @@ import {
 } from "@/state";
 import { useCompactSettingsRail } from "./useCompactSettingsRail";
 
-type SettingsNavGroupId = "general" | "agents" | "data" | "help";
+type SettingsNavGroupId = "general" | "agents" | "data";
 
 // Ordered sidebar groups; every nav item belongs to exactly one group, so each row renders once.
 const SETTINGS_NAV_GROUPS: readonly {
@@ -65,7 +62,6 @@ const SETTINGS_NAV_GROUPS: readonly {
   { id: "general", titleKey: "settings.groupGeneral" },
   { id: "agents", titleKey: "settings.groupAgents" },
   { id: "data", titleKey: "settings.groupData" },
-  { id: "help", titleKey: "settings.groupHelp" },
 ];
 
 interface SettingsNavItem {
@@ -102,23 +98,11 @@ const SETTINGS_NAV_ITEM_MAP: Readonly<
     labelKey: "settings.navProviders",
     icon: Bot,
   },
-  "extensions-mcp": {
-    id: "extensions-mcp",
+  extensions: {
+    id: "extensions",
     group: "agents",
-    labelKey: "extensions.navExternalMcp",
-    icon: Plug,
-  },
-  "extensions-skills": {
-    id: "extensions-skills",
-    group: "agents",
-    labelKey: "extensions.navSkills",
-    icon: WandSparkles,
-  },
-  "extensions-rules": {
-    id: "extensions-rules",
-    group: "agents",
-    labelKey: "extensions.navRules",
-    icon: FileText,
+    labelKey: "settings.navExtensions",
+    icon: Puzzle,
   },
   permissions: {
     id: "permissions",
@@ -143,12 +127,6 @@ const SETTINGS_NAV_ITEM_MAP: Readonly<
     group: "data",
     labelKey: "settings.navDataStorage",
     icon: Database,
-  },
-  about: {
-    id: "about",
-    group: "help",
-    labelKey: "settings.navAbout",
-    icon: Info,
   },
 };
 

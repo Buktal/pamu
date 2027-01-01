@@ -76,6 +76,7 @@ export {
   useLifecycleStore,
 } from "./lifecycleStore";
 export {
+  type ExtensionsTab,
   type MarketplaceView,
   type PrimedThreadSearch,
   type SettingsSection,

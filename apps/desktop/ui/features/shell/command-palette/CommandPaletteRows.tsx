@@ -24,6 +24,7 @@ import {
   PanelLeft,
   PanelRight,
   PlusCircle,
+  RefreshCw,
   RotateCcw,
   Settings,
   SquareTerminal,
@@ -122,6 +123,7 @@ const ACTION_ICON_BY_ID: Readonly<Record<string, typeof Terminal>> = {
   "action:zoom-out": ZoomOut,
   "action:zoom-reset": RotateCcw,
   "action:export-diagnostics": FileArchive,
+  "action:check-updates": RefreshCw,
   "action:open-about": Info,
 };
 

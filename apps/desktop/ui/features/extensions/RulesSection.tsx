@@ -68,6 +68,8 @@ export interface RulesSectionBodyProps {
   isFetching?: boolean;
   onRefresh: () => void;
   onOpenFile: (params: OpenExtensionFileTarget) => void;
+  embedded?: boolean;
+  searchQuery?: string;
 }
 
 // Maps rule effectiveness state to its corner indicator dot token.
@@ -303,9 +305,12 @@ export function RulesSectionBody({
   isFetching = false,
   onRefresh,
   onOpenFile,
+  embedded = false,
+  searchQuery: externalSearchQuery,
 }: RulesSectionBodyProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState("");
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const searchQuery = externalSearchQuery ?? localSearchQuery;
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
 
   const activeProviderKind = useMemo(() => {
@@ -390,22 +395,26 @@ export function RulesSectionBody({
 
   return (
     <div data-testid="rules-section" className="flex flex-col gap-6">
-      <SettingsPageHeader title={t("extensions.rules.title")} />
+      {!embedded && (
+        <>
+          <SettingsPageHeader title={t("extensions.rules.title")} />
 
-      <ExtensionsToolbar
-        workspaces={workspaces}
-        selectedWorkspaceId={selectedWorkspaceId}
-        onSelectWorkspace={onSelectWorkspace}
-        scopeTestId="rules-scope-selector"
-        providerInstances={providerInstances}
-        selectedProviderInstanceId={selectedProviderInstanceId}
-        defaultProviderInstanceId={defaultProviderInstanceId}
-        onSelectProviderInstance={onSelectProviderInstance}
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        searchPlaceholder={t("extensions.rules.searchPlaceholder")}
-        searchAriaLabel={t("extensions.rules.searchLabel")}
-      />
+          <ExtensionsToolbar
+            workspaces={workspaces}
+            selectedWorkspaceId={selectedWorkspaceId}
+            onSelectWorkspace={onSelectWorkspace}
+            scopeTestId="rules-scope-selector"
+            providerInstances={providerInstances}
+            selectedProviderInstanceId={selectedProviderInstanceId}
+            defaultProviderInstanceId={defaultProviderInstanceId}
+            onSelectProviderInstance={onSelectProviderInstance}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setLocalSearchQuery}
+            searchPlaceholder={t("extensions.rules.searchPlaceholder")}
+            searchAriaLabel={t("extensions.rules.searchLabel")}
+          />
+        </>
+      )}
 
       <ExtensionsDiagnosticsAlert kind="rules" diagnostics={ruleDiagnostics} />
 
@@ -478,7 +487,13 @@ export function RulesSectionBody({
 }
 
 // Connected Settings -> Rules container bound to app navigation and workspace scope.
-export function RulesSection() {
+export function RulesSection({
+  embedded = false,
+  searchQuery,
+}: {
+  embedded?: boolean;
+  searchQuery?: string;
+} = {}) {
   const {
     workspaces,
     validWorkspaceId,
@@ -509,6 +524,8 @@ export function RulesSection() {
         });
       }}
       onOpenFile={(params) => void openWorkspaceExtensionFile(params)}
+      embedded={embedded}
+      searchQuery={searchQuery}
     />
   );
 }

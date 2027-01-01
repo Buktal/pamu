@@ -3,6 +3,7 @@
  * External MCP settings views, editor opener, and discovery filtering helpers.
  */
 
+export { ExtensionsSectionView } from "./ExtensionsSection";
 export { openWorkspaceExtensionFile } from "./extensionFileOpener";
 export {
   buildCreateExternalMcpInput,

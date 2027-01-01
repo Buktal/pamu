@@ -6,6 +6,7 @@ import type { LocalStorageInfo } from "@pamu/contracts";
 import {
   BarChart3,
   Download,
+  FileArchive,
   FolderInput,
   KeyRound,
   RotateCcw,
@@ -27,7 +28,12 @@ import { TaskConfirmationDialog } from "@/components/task-confirmation";
 import { extractErrorMessage } from "@/i18n";
 import { formatByteSize } from "@/lib/format";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { usageQueryKey, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  usageQueryKey,
+  useDialogStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 import {
   CleanupImpactSummary,
   DataStorageShutdownConfirmContent,
@@ -62,15 +68,93 @@ function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
   return <StatusAlert tone="success" role="status" title={title} />;
 }
 
-// Renders safe backup/import and ascending-impact cleanup/reset cards separately.
+// Renders offline diagnostic bundle export and local log directory controls inside Data & backup.
+function DiagnosticsAndLogsCard({
+  searchQuery = "",
+  onExportDiagnosticBundle,
+  onOpenLogDir,
+  logDir,
+}: {
+  searchQuery?: string;
+  onExportDiagnosticBundle: () => void;
+  onOpenLogDir: () => void;
+  logDir: string | null;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <SettingsCard
+      title={t("settings.aboutDiagnosticsSectionTitle")}
+      testId="diagnostics-and-logs-card"
+    >
+      <SettingsRow
+        label={t("settings.diagnosticBundleLabel")}
+        description={t("settings.diagnosticBundleDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.diagnosticBundleLabel"),
+          "diagnostic",
+          "diagnostics",
+          "bundle",
+          "export",
+          "诊断",
+          "诊断包",
+          "导出",
+        ])}
+        control={
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            data-testid="export-diagnostic-bundle-button"
+            onClick={onExportDiagnosticBundle}
+          >
+            <FileArchive data-icon="inline-start" />
+            {t("settings.exportDiagnosticBundle")}
+          </Button>
+        }
+      />
+      <SettingsDirectoryRow
+        label={t("settings.logDirLabel")}
+        path={logDir}
+        unavailableText={t("settings.logDirUnavailable")}
+        copyLabel={t("settings.copyLogDirAction")}
+        copiedLabel={t("settings.logDirCopied")}
+        openLabel={t("settings.openLogDir")}
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.logDirLabel"),
+          "log",
+          "logs",
+          "folder",
+          "directory",
+          "日志",
+          "日志目录",
+          "目录",
+        ])}
+        onOpen={onOpenLogDir}
+        pathTestId="log-dir-path"
+        copyButtonTestId="copy-log-dir-button"
+        openButtonTestId="open-log-dir-button"
+      />
+    </SettingsCard>
+  );
+}
+
+// Renders safe backup/import, diagnostics & logs, and ascending-impact cleanup/reset cards separately.
 function DataStorageActions({
   state,
   searchQuery,
+  logDir,
   onImportNativeSessions,
+  onExportDiagnosticBundle,
+  onOpenLogDir,
 }: {
   state: DataStorageState;
   searchQuery: string;
+  logDir: string | null;
   onImportNativeSessions?: () => void;
+  onExportDiagnosticBundle: () => void;
+  onOpenLogDir: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -160,6 +244,13 @@ function DataStorageActions({
           />
         )}
       </SettingsCard>
+
+      <DiagnosticsAndLogsCard
+        searchQuery={searchQuery}
+        logDir={logDir}
+        onExportDiagnosticBundle={onExportDiagnosticBundle}
+        onOpenLogDir={onOpenLogDir}
+      />
 
       <SettingsCard
         title={t("dataStorage.cleanupSectionTitle")}
@@ -328,6 +419,11 @@ export function DataStorageSection({
   const { t } = useTranslation();
   const queryClient = useSafeQueryClient();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
+  const logDir = useSettingsStore((state) => state.hostInfo.logDir);
+  const openLogDir = useSettingsStore((state) => state.openLogDir);
+  const setDiagnosticBundleOpen = useDialogStore(
+    (state) => state.setDiagnosticBundleOpen,
+  );
   const [store] = useState(() =>
     createDataStorageStore({
       onCredentialsReset: () => useSettingsStore.getState().reloadSettings(),
@@ -378,7 +474,10 @@ export function DataStorageSection({
         <DataStorageActions
           state={state}
           searchQuery={settingsSearch}
+          logDir={logDir}
           onImportNativeSessions={onImportNativeSessions}
+          onExportDiagnosticBundle={() => setDiagnosticBundleOpen(true)}
+          onOpenLogDir={() => void openLogDir()}
         />
       </div>
 

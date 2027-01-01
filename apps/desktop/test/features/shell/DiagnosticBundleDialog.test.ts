@@ -343,11 +343,11 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     expect(enExporting).toContain("disabled");
   });
 
-  test("settings sidebar search locates About section via diagnostic bundle keywords", () => {
+  test("settings sidebar search locates Data & backup section via diagnostic bundle keywords", () => {
     const zhHits = filterSettingsNavItems("诊断包", (key) => i18n.t(key));
-    expect(zhHits.map((item) => item.id)).toContain("about");
+    expect(zhHits.map((item) => item.id)).toContain("data-storage");
 
     const enHits = filterSettingsNavItems("bundle", (key) => i18n.t(key));
-    expect(enHits.map((item) => item.id)).toContain("about");
+    expect(enHits.map((item) => item.id)).toContain("data-storage");
   });
 });

@@ -4,30 +4,20 @@
  */
 
 import type { DeleteThreadOptions, Thread } from "@pamu/contracts";
-import { FileArchive } from "lucide-react";
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
 import { SettingsPageContainer } from "@/components/SettingsLayout";
 import { AppearanceSettingsSection } from "@/features/settings/appearance";
 import { ArchiveManagementSection } from "@/features/settings/archive";
 import { GeneralSettingsSection } from "@/features/settings/general";
 import { PermissionsSettingsSection } from "@/features/settings/permissions";
 import { DataStorageSection } from "@/features/settings/storage";
-import {
-  type SettingsSection,
-  useDialogStore,
-  useNavigationStore,
-} from "@/state";
-import { AboutSettingsSection } from "./AboutSettingsSection";
+import { type SettingsSection, useNavigationStore } from "@/state";
 import { ShortcutsSettingsSection } from "./ShortcutsSettingsSection";
 
 export interface SettingsViewProps {
   section?: SettingsSection;
   providersSlot?: ReactNode;
-  extensionsMcpSlot?: ReactNode;
-  extensionsSkillsSlot?: ReactNode;
-  extensionsRulesSlot?: ReactNode;
+  extensionsSlot?: ReactNode;
   usageSlot?: ReactNode;
   onImportNativeSessions?: () => void;
   onRestoreArchivedThread?: (threadId: string) => Promise<unknown>;
@@ -42,21 +32,15 @@ export interface SettingsViewProps {
 export function SettingsView({
   section: sectionOverride,
   providersSlot,
-  extensionsMcpSlot,
-  extensionsSkillsSlot,
-  extensionsRulesSlot,
+  extensionsSlot,
   usageSlot,
   onImportNativeSessions,
   onRestoreArchivedThread,
   onDeleteArchivedThread,
   onDeleteArchivedThreads,
 }: SettingsViewProps) {
-  const { t } = useTranslation();
   const storeSection = useNavigationStore((state) => state.settingsSection);
   const section = sectionOverride ?? storeSection;
-  const setDiagnosticBundleOpen = useDialogStore(
-    (state) => state.setDiagnosticBundleOpen,
-  );
 
   if (section === "providers") {
     return (
@@ -78,11 +62,7 @@ export function SettingsView({
 
         {section === "shortcuts" && <ShortcutsSettingsSection />}
 
-        {section === "extensions-mcp" && extensionsMcpSlot}
-
-        {section === "extensions-skills" && extensionsSkillsSlot}
-
-        {section === "extensions-rules" && extensionsRulesSlot}
+        {section === "extensions" && extensionsSlot}
 
         {section === "permissions" && <PermissionsSettingsSection />}
 
@@ -98,23 +78,6 @@ export function SettingsView({
 
         {section === "data-storage" && (
           <DataStorageSection onImportNativeSessions={onImportNativeSessions} />
-        )}
-
-        {section === "about" && (
-          <AboutSettingsSection
-            diagnosticActionsSlot={
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                data-testid="about-export-diagnostic-bundle-button"
-                onClick={() => setDiagnosticBundleOpen(true)}
-              >
-                <FileArchive data-icon="inline-start" />
-                {t("settings.exportDiagnosticBundle")}
-              </Button>
-            }
-          />
         )}
       </SettingsPageContainer>
     </div>

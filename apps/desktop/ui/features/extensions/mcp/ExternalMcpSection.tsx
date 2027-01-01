@@ -181,11 +181,15 @@ export interface ExternalMcpSectionProps {
   providerCapabilitiesByInstance?: Readonly<
     Record<string, ProviderCapabilities | undefined>
   >;
+  embedded?: boolean;
+  searchQuery?: string;
 }
 
 // Stateful container wiring IPC CRUD, native import, probing, overrides, and live refresh.
 export function ExternalMcpSection({
   providerCapabilitiesByInstance,
+  embedded = false,
+  searchQuery,
 }: ExternalMcpSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -423,6 +427,8 @@ export function ExternalMcpSection({
         onToggleServer={(srv, next) => void handleToggle(srv, next)}
         onProbeServer={(srv) => void handleProbe(srv)}
         onImportNativeServer={setImportingServer}
+        embedded={embedded}
+        searchQuery={searchQuery}
       />
 
       <ExternalMcpDialogs

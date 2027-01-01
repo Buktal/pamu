@@ -8,6 +8,8 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 export const extensionsLocale = defineLocaleBundle({
   "zh-CN": {
     extensions: {
+      title: "扩展",
+      tabsLabel: "扩展分类",
       navExternalMcp: "MCP 服务器",
       navSkills: "技能",
       navRules: "规则",
@@ -331,6 +333,8 @@ export const extensionsLocale = defineLocaleBundle({
   },
   "en-US": {
     extensions: {
+      title: "Extensions",
+      tabsLabel: "Extensions sections",
       navExternalMcp: "MCP servers",
       navSkills: "Skills",
       navRules: "Rules",

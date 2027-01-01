@@ -11,19 +11,17 @@ import { useDialogStore } from "./dialogStore";
 export type ShellView = "home" | "schedules" | "settings";
 export type ThreadStageMode = "chat" | "trace";
 export type MarketplaceView = "store" | "detail" | "manage";
+export type ExtensionsTab = "mcp" | "skills" | "rules";
 export type SettingsSection =
   | "general"
   | "providers"
   | "appearance"
   | "shortcuts"
   | "permissions"
-  | "extensions-mcp"
-  | "extensions-skills"
-  | "extensions-rules"
+  | "extensions"
   | "usage"
   | "archive"
-  | "data-storage"
-  | "about";
+  | "data-storage";
 
 export interface PrimedThreadSearch {
   query: string;
@@ -69,6 +67,7 @@ export interface NavigationStoreState extends SessionStage {
   marketplaceView: MarketplaceView;
   selectedMarketplaceAgentId: string | null;
   settingsSection: SettingsSection;
+  extensionsTab: ExtensionsTab;
   selectedExtensionsWorkspaceId: string | null;
   selectedExtensionsProviderInstanceId: string | null;
   selectedSettingsInstanceId: string;
@@ -89,6 +88,8 @@ export interface NavigationStoreState extends SessionStage {
   setSearchOpen: (open: boolean) => void;
   toggleSearch: () => void;
   setSettingsSection: (section: SettingsSection) => void;
+  setExtensionsTab: (tab: ExtensionsTab) => void;
+  openExtensionsSettings: (tab?: ExtensionsTab) => void;
   openUsageSettings: () => void;
   setSelectedExtensionsWorkspaceId: (workspaceId: string | null) => void;
   setSelectedExtensionsProviderInstanceId: (instanceId: string | null) => void;
@@ -125,6 +126,7 @@ const INITIAL_NAVIGATION_STATE = {
   marketplaceView: "manage" as MarketplaceView,
   selectedMarketplaceAgentId: null as string | null,
   settingsSection: "appearance" as SettingsSection,
+  extensionsTab: "mcp" as ExtensionsTab,
   selectedExtensionsWorkspaceId: null as string | null,
   selectedExtensionsProviderInstanceId: null as string | null,
   selectedSettingsInstanceId: "claude",
@@ -456,6 +458,8 @@ function createSettingsNavigationActions(
   | "setMarketplaceView"
   | "selectMarketplaceAgent"
   | "setSettingsSection"
+  | "setExtensionsTab"
+  | "openExtensionsSettings"
   | "openUsageSettings"
   | "setSelectedExtensionsWorkspaceId"
   | "setSelectedExtensionsProviderInstanceId"
@@ -502,6 +506,12 @@ function createSettingsNavigationActions(
         marketplaceView: agentId ? "detail" : "store",
       }),
     setSettingsSection: (settingsSection) => enterSettings({ settingsSection }),
+    setExtensionsTab: (extensionsTab) => set({ extensionsTab }),
+    openExtensionsSettings: (tab) =>
+      enterSettings((state) => ({
+        settingsSection: "extensions",
+        extensionsTab: tab ?? state.extensionsTab,
+      })),
     openUsageSettings: () => enterSettings({ settingsSection: "usage" }),
     setSelectedExtensionsWorkspaceId: (selectedExtensionsWorkspaceId) =>
       set({ selectedExtensionsWorkspaceId }),
