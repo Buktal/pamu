@@ -202,14 +202,43 @@ fn scan_posix_short_flags(short: &str) -> (bool, bool, bool, usize) {
     )
 }
 
-/// Detects Windows `cmd.exe /c` (including attached `/c"..."`) and `/k` (always fail-closed).
+/// Extracts the attached command suffix after `/c`, `/r`, or `/k` inside a single or chained
+/// `cmd.exe` switch token (e.g. `/c`, `/d/c`, `/q/s/c"rm -rf /"`).
+fn extract_cmd_exec_switch_attached(flag: &str) -> Option<&str> {
+    if !flag.starts_with('/') {
+        return None;
+    }
+    let bytes = flag.as_bytes();
+    let mut pos = 0;
+    while pos < bytes.len() && bytes[pos] == b'/' {
+        let switch = bytes.get(pos + 1).copied()?;
+        if matches!(switch, b'c' | b'C' | b'r' | b'R' | b'k' | b'K') {
+            return Some(&flag[pos + 2..]);
+        }
+        if !switch.is_ascii_alphabetic() {
+            return None;
+        }
+        let next_slash = flag[pos + 2..]
+            .find('/')
+            .map(|offset| pos + 2 + offset)
+            .unwrap_or(bytes.len());
+        let seg = &flag[pos + 1..next_slash];
+        // Allow single-letter flags (`/d`, `/q`, `/s`) and colon-valued flags (`/e:on`, `/t:0a`).
+        let valid_leading_switch = seg.len() == 1 || seg.as_bytes().get(1) == Some(&b':');
+        if !valid_leading_switch {
+            return None;
+        }
+        pos = next_slash;
+    }
+    None
+}
+
+/// Detects Windows `cmd.exe /c`, `/r` (synonym for `/c`), and `/k` (including chained `/d/c` and
+/// attached `/c"..."`, always fail-closed).
 fn classify_cmd_shell(args: &[String]) -> WrapperOutcome {
     for (idx, flag) in args.iter().enumerate() {
-        if let Some(prefix) = flag.get(..2)
-            && (prefix.eq_ignore_ascii_case("/c") || prefix.eq_ignore_ascii_case("/k"))
-        {
+        if let Some(attached) = extract_cmd_exec_switch_attached(flag) {
             let tail = &args[idx + 1..];
-            let attached = &flag[2..];
             if !attached.is_empty() {
                 let inner = if tail.is_empty() {
                     attached.to_string()

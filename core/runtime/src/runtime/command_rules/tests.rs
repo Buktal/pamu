@@ -1363,3 +1363,111 @@ fn redirection_edge_cases_preserve_non_fd_tokens_quotes_and_embedded_substitutio
         );
     }
 }
+
+#[test]
+fn windows_path_quote_escapes_cannot_desync_posix_deny_or_allow() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "git status"),
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+    ];
+
+    for cmd in [
+        r#"git status ".\" "; rm -rf / # ""#,
+        r#"git status .\a\"; rm -rf / #""#,
+        r#"git status "C:\repo\" && rm -rf / ""#,
+        r#"git status "C:\repo\"; rm -rf /"#,
+        r#"echo "C:\dir\"x&&rm -rf /"#,
+        r#"echo x >"C:\dir\" & rm -rf /"#,
+        r#"echo x >C:\nonexistent\;rm -rf /"#,
+        r#"echo "a`"&rm -rf /"#,
+        r#"echo > "a`"&rm -rf /"#,
+        r#"echo "C:\foo\" ^;rm -rf /"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Deny { matched_pattern, .. } if matched_pattern == "rm -rf"
+            ),
+            "expected Deny for quote-desync payload: {cmd}"
+        );
+    }
+
+    // Even without a Deny rule, cross-shell ambiguous `\"` or `\'` never auto-allows.
+    let allow_only = vec![rule("a1", CommandRuleEffect::Allow, "git status")];
+    for cmd in [
+        r#"git status ".\" "; echo hi # ""#,
+        r#"git status .\a\"; echo hi #""#,
+        r#"git status "C:\repo\" && echo hi ""#,
+        r#"git status .\a\' && echo hi"#,
+        r"git status \; rm -rf /",
+        r"git status \& del /f /q *",
+        r#"git status "\$(rm -rf /)""#,
+        r#"git status "\`rm -rf /\`""#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &allow_only,
+                ),
+                CommandRuleDecision::Ask
+            ),
+            "expected fail-closed Ask for cross-shell quote escape: {cmd}"
+        );
+    }
+}
+
+#[test]
+fn windows_cmd_caret_and_powershell_backtick_obfuscation_still_match_deny() {
+    let deny_rules = vec![
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+        rule("d2", CommandRuleEffect::Deny, "git push"),
+    ];
+
+    for cmd in [
+        r"r^m -rf /",
+        r#"cmd.exe /c "r^m -rf /""#,
+        r#"cmd /r "rm -rf /""#,
+        r#"cmd /d/c "rm -rf /""#,
+        r#"cmd /q/s/c"rm -rf /""#,
+        r#"cmd /e:on/r "rm -rf /""#,
+        r#"cmd /c "echo ' & rm -rf /""#,
+        r#"echo hi > ' & rm -rf /"#,
+        r"rm.exe -rf /",
+        r"C:\Git\cmd\git.exe push --force",
+        r#""C:\Program Files\Git\cmd\git.exe" push --force"#,
+        r"{fd}>/dev/null rm -rf /",
+        r"cmd /c g^i^t p^u^s^h origin main",
+        r#"powershell -Command "r`m -rf /""#,
+        r#"pwsh -c 'r`m -rf /'"#,
+        r#"pwsh -c "g`it p`ush origin main""#,
+        r#"{"command":["cmd","/c","r^m -rf /"]}"#,
+        r#"{"command":["pwsh","-c","r`m -rf /"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &deny_rules,
+                ),
+                CommandRuleDecision::Deny { .. }
+            ),
+            "expected Deny for obfuscated Windows command: {cmd}"
+        );
+    }
+}

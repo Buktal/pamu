@@ -1,4 +1,4 @@
-//! Pattern matching, shared Windows-path quote-stepping helpers, and rule tokenization
+//! Pattern matching, shared double-quote stepping helpers, and rule tokenization
 //! without POSIX `#` comment stripping.
 
 use super::parser::QuoteState;
@@ -17,7 +17,7 @@ pub(super) fn executable_basename(token: &str) -> Option<String> {
 }
 
 /// Returns whether a Windows drive (`C:\`), UNC (`\\`), or relative (`.\`, `..\`) path starts at `idx`.
-pub(super) fn starts_windows_path(chars: &[char], idx: usize) -> bool {
+fn starts_windows_path(chars: &[char], idx: usize) -> bool {
     let is_drive = idx + 2 < chars.len()
         && chars[idx].is_ascii_alphabetic()
         && chars[idx + 1] == ':'
@@ -32,7 +32,7 @@ pub(super) fn starts_windows_path(chars: &[char], idx: usize) -> bool {
 }
 
 /// Returns whether a Windows path begins at `idx` (at token start or right after `=` / `:`).
-pub(super) fn enters_windows_path(chars: &[char], idx: usize, current_token: &str) -> bool {
+fn enters_windows_path(chars: &[char], idx: usize, current_token: &str) -> bool {
     let at_boundary =
         current_token.is_empty() || current_token.ends_with('=') || current_token.ends_with(':');
     at_boundary && starts_windows_path(chars, idx)
@@ -42,47 +42,25 @@ pub(super) fn enters_windows_path(chars: &[char], idx: usize, current_token: &st
 pub(super) enum DoubleQuoteStep {
     /// Consumed `consumed` characters and pushed `ch` (if `Some`) to the token.
     Char { ch: Option<char>, consumed: usize },
-    /// Closed the enclosing double-quoted section after pushing optional trailing `\`.
-    Close {
-        trailing_backslash: bool,
-        consumed: usize,
-    },
+    /// Closed the enclosing double-quoted section by consuming `"`.
+    Close,
     /// Encountered a dynamic expansion (`$` / `` ` ``) or dangling/line-continuation backslash.
     Unsafe { ch: Option<char>, consumed: usize },
 }
 
-/// Advances one character inside double quotes using POSIX escape rules while preserving Windows
-/// paths and closing trailing `\"` before EOF, whitespace, or shell separator characters.
+/// Advances one character inside double quotes using strict POSIX escape rules when
+/// `windows_literal_backslashes` is false, or literal backslash semantics (so any following `"`
+/// closes the quote, matching Windows `cmd.exe` and PowerShell) when true.
 pub(super) fn step_double_quoted_char(
     chars: &[char],
     idx: usize,
-    in_windows_path: bool,
+    windows_literal_backslashes: bool,
 ) -> DoubleQuoteStep {
     let ch = chars[idx];
     if ch == '"' {
-        return DoubleQuoteStep::Close {
-            trailing_backslash: false,
-            consumed: 1,
-        };
+        return DoubleQuoteStep::Close;
     }
-    if ch == '\\' && in_windows_path {
-        let next = chars.get(idx + 1).copied();
-        let after_next = chars.get(idx + 2).copied();
-        if next == Some('"') {
-            let ends_token = after_next.is_none_or(|c| {
-                c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')' | '>' | '<')
-            });
-            if ends_token {
-                return DoubleQuoteStep::Close {
-                    trailing_backslash: true,
-                    consumed: 2,
-                };
-            }
-            return DoubleQuoteStep::Char {
-                ch: Some('"'),
-                consumed: 2,
-            };
-        }
+    if ch == '\\' && windows_literal_backslashes {
         return DoubleQuoteStep::Char {
             ch: Some('\\'),
             consumed: 1,
@@ -158,7 +136,11 @@ impl PatternTokenizerState {
         if !self.in_windows_path && enters_windows_path(chars, self.idx, &self.current) {
             self.in_windows_path = true;
         }
-        match step_double_quoted_char(chars, self.idx, self.in_windows_path) {
+        match step_double_quoted_char(
+            chars,
+            self.idx,
+            self.in_windows_path || self.windows_literal_backslashes,
+        ) {
             DoubleQuoteStep::Char { ch, consumed } => {
                 if let Some(c) = ch {
                     self.current.push(c);
@@ -166,17 +148,10 @@ impl PatternTokenizerState {
                 }
                 self.idx += consumed;
             }
-            DoubleQuoteStep::Close {
-                trailing_backslash,
-                consumed,
-            } => {
-                if trailing_backslash {
-                    self.current.push('\\');
-                    self.trailing_wildcard = false;
-                }
+            DoubleQuoteStep::Close => {
                 self.quote = QuoteState::None;
                 self.in_windows_path = false;
-                self.idx += consumed;
+                self.idx += 1;
             }
             DoubleQuoteStep::Unsafe { ch, consumed } => {
                 if consumed == 1 && chars[self.idx] == '\\' && self.idx + 1 >= chars.len() {
@@ -253,7 +228,7 @@ fn has_token_push(has_token: &mut bool, current: &mut String, ch: char) {
 }
 
 /// Tokenizes a workspace command-rule pattern while keeping `#` literal, preserving unquoted and
-/// double-quoted Windows drive/UNC/relative paths (including trailing `\"`), and tracking quote provenance.
+/// double-quoted Windows drive/UNC/relative paths, and tracking quote provenance.
 fn tokenize_rule_pattern(
     pattern: &str,
     windows_literal_backslashes: bool,
@@ -331,6 +306,18 @@ pub(crate) fn segment_matches_pattern(segment: &[String], pattern: &str, for_den
     false
 }
 
+/// Strips common Windows executable extensions from a lowercased basename.
+fn strip_windows_exe_ext(base: &str) -> &str {
+    for ext in [".exe", ".cmd", ".bat", ".com"] {
+        if let Some(stem) = base.strip_suffix(ext)
+            && !stem.is_empty()
+        {
+            return stem;
+        }
+    }
+    base
+}
+
 /// Matches a single command token against a pattern token (exact or unquoted trailing `*` wildcard).
 fn token_matches(segment_token: &str, pattern_token: &PatternToken, allow_basename: bool) -> bool {
     if pattern_token.trailing_wildcard
@@ -360,7 +347,8 @@ fn token_matches(segment_token: &str, pattern_token: &PatternToken, allow_basena
             executable_basename(&pattern_token.text),
         )
     {
-        return seg_base == pat_base;
+        return seg_base == pat_base
+            || (!pat_base.contains('.') && strip_windows_exe_ext(&seg_base) == pat_base);
     }
     false
 }
