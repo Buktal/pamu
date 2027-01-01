@@ -11,7 +11,7 @@ flowchart LR
     Host <--> Store["宿主存储 (settings.json / secrets.enc / cache/)"]
     Host <--> Shell["托盘 / 通知 / KeepAwake / 诊断包 / 更新器"]
     Runtime <--> DB[("SQLite (agent.sqlite3)")]
-    Runtime <--> Subsystems["同级子系统 (Files / Git / PR / Worktree / Checkpoint / Terminal / Attachments / ScheduledTask)"]
+    Runtime <--> Subsystems["同级子系统 (Files / Git / PR / TextGen / Worktree / Checkpoint / Terminal / Attachments / ScheduledTask)"]
     Runtime <--> Ext["扩展控制面 (rmcp 探活) & 用量定价"]
     Runtime <--> Adapters["Provider 适配器（5 原生 + 通用 ACP）"]
     Adapters <--> Agent["外部 Agent CLI / 服务"]
@@ -83,5 +83,5 @@ Pamu/
 
 ## 模块文档
 
-- [Agent Runtime 架构](agent-runtime.md)：`core/` 包边界、Provider 适配矩阵、核心编排不变量与 8 个同级子系统。
+- [Agent Runtime 架构](agent-runtime.md)：`core/` 包边界、Provider 适配矩阵、核心编排不变量与 9 个同级子系统。
 - [桌面 UI 层架构](ui-layer.md)：前端分层依赖、状态四层分离、技术栈安全规则与共享任务确认。
