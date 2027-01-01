@@ -179,6 +179,17 @@ describe("quickEditCodeMirror indentation and history", () => {
     expect(savingState.readOnly).toBe(true);
     expect(savingState.facet(EditorView.editable)).toBe(true);
   });
+
+  test("renders an inset focus outline on &.cm-focused instead of suppressing focus", () => {
+    const state = createState("hello", 0);
+    const rules = state
+      .facet(EditorView.styleModule)
+      .map((mod) => mod.getRules())
+      .join("\n");
+    expect(rules).toContain("outline: 2px solid var(--ring)");
+    expect(rules).toContain("outline-offset: -2px");
+    expect(rules).not.toMatch(/\.cm-focused\s*\{[^}]*outline:\s*none/);
+  });
 });
 
 describe("filePreviewStore quick edit lifecycle", () => {
