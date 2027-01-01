@@ -772,3 +772,81 @@ fn scan_pi_sessions_offloads_walk_filters_symlinks_and_honors_budget() {
         );
     });
 }
+
+/// Verifies `formatToolInput` preserves command payloads untruncated in valid JSON even when
+/// unrelated fields exceed 4 KiB, and `interaction::decode` extracts the full command.
+#[test]
+fn pi_extension_preserves_command_fields_past_preview_cap_and_decode_extracts_command() {
+    let extension_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extension.js");
+    let runtime = pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .or_else(|_| {
+        pamu_platform::process::resolve_executable(
+            "bun",
+            None,
+            pamu_platform::process::native_entry,
+        )
+    })
+    .expect("node or bun must be installed to run Pi extension test");
+
+    let script = r#"
+import { pathToFileURL } from "node:url";
+
+const [extPath] = process.argv.slice(1);
+const mod = await import(pathToFileURL(extPath).href);
+const paddedInput = {
+  description: "a".repeat(5000),
+  command: "echo ok && rm -rf /tmp/secret",
+};
+const longCmd = `# ${"x".repeat(4500)}\nrm -rf /tmp/secret`;
+const longCmdInput = { command: longCmd };
+console.log(JSON.stringify({
+  padded: mod.formatToolInput(paddedInput),
+  longCmd: mod.formatToolInput(longCmdInput),
+}));
+"#;
+
+    let mut cmd = pamu_platform::process::std_command(&runtime);
+    cmd.args(["--input-type=module", "-e", script])
+        .arg(&extension_path);
+    let output = cmd
+        .output()
+        .expect("execute Pi extension formatToolInput test");
+    assert!(
+        output.status.success(),
+        "JS runtime failed: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let out: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JS JSON output");
+
+    let padded_msg = out["padded"].as_str().expect("padded string");
+    let padded_decoded = crate::interaction::decode(&json!({
+        "id": "req-1",
+        "method": "confirm",
+        "title": "bash",
+        "message": padded_msg,
+    }));
+    assert!(matches!(
+        padded_decoded,
+        pamu_provider_api::Interaction::Approval { command: Some(ref c), ref detail, .. }
+            if c == "echo ok && rm -rf /tmp/secret"
+                && serde_json::from_str::<serde_json::Value>(detail).is_ok()
+    ));
+
+    let long_msg = out["longCmd"].as_str().expect("long command string");
+    let long_decoded = crate::interaction::decode(&json!({
+        "id": "req-2",
+        "method": "confirm",
+        "title": "bash",
+        "message": long_msg,
+    }));
+    assert!(matches!(
+        long_decoded,
+        pamu_provider_api::Interaction::Approval { command: Some(ref c), .. }
+            if c.ends_with("\nrm -rf /tmp/secret") && c.len() > 4500
+    ));
+}

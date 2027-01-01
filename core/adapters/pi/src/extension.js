@@ -1,5 +1,7 @@
 // Embedded Pi approval extension enforcing Pamu's four PermissionMode tiers
 // (`read_only`, `ask`, `auto_edit`, `full_access`) with symlink-safe workspace boundary checks.
+// Mirrors `APPROVAL_COMMAND_JSON_KEYS` from `core/provider-api/src/tools.rs` and command-list keys
+// from `core/runtime/src/runtime/command_rules/mod.rs` so approval previews never truncate commands.
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -7,6 +9,17 @@ const PERMISSION_MODE_ENV = "PAMU_PI_PERMISSION_MODE";
 const WORKSPACE_ROOT_ENV = "PAMU_PI_WORKSPACE";
 const MAX_SYMLINK_HOPS = 40;
 const MAX_INPUT_PREVIEW_CHARS = 4000;
+const MAX_PREVIEW_FIELD_CHARS = 512;
+
+const COMMAND_PAYLOAD_KEYS = new Set([
+  "command",
+  "CommandLine",
+  "command_line",
+  "commandLine",
+  "cmd",
+  "commands",
+  "resources",
+]);
 
 const READ_ONLY_TOOLS = new Set(["read", "ls", "find", "grep"]);
 const FILE_EDIT_TOOLS = new Set([
@@ -53,8 +66,25 @@ function resolvePermissionMode() {
   return "ask";
 }
 
-// Formats tool call arguments for approval dialogs with a bounded preview length.
-function formatToolInput(input) {
+// Truncates one non-command field value for approval preview display while preserving valid JSON.
+function truncatePreviewValue(value, budget) {
+  if (typeof value === "string") {
+    if (value.length <= budget) return value;
+    return `${value.slice(0, budget)}... (${value.length - budget} chars omitted)`;
+  }
+  let raw;
+  try {
+    raw = JSON.stringify(value);
+  } catch {
+    raw = String(value);
+  }
+  if (raw === undefined || raw.length <= budget) return value;
+  return `${raw.slice(0, budget)}... (${raw.length - budget} chars omitted)`;
+}
+
+// Formats tool call arguments as valid JSON when `input` is an object, preserving all command
+// payload keys untruncated so Pamu's command rule engine can inspect full commands.
+export function formatToolInput(input) {
   let text;
   try {
     text = JSON.stringify(input, null, 2) ?? String(input);
@@ -62,6 +92,40 @@ function formatToolInput(input) {
     text = String(input);
   }
   if (text.length <= MAX_INPUT_PREVIEW_CHARS) return text;
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const compact = {};
+    for (const [key, value] of Object.entries(input)) {
+      if (COMMAND_PAYLOAD_KEYS.has(key)) {
+        compact[key] = value;
+      }
+    }
+    let remaining = MAX_INPUT_PREVIEW_CHARS;
+    for (const [key, value] of Object.entries(input)) {
+      if (COMMAND_PAYLOAD_KEYS.has(key)) continue;
+      if (remaining <= 0) {
+        compact._truncated = true;
+        break;
+      }
+      const next = truncatePreviewValue(
+        value,
+        Math.min(MAX_PREVIEW_FIELD_CHARS, remaining),
+      );
+      if (next !== value) {
+        compact._truncated = true;
+      }
+      compact[key] = next;
+      try {
+        remaining -= (JSON.stringify(next) ?? "").length + key.length + 6;
+      } catch {
+        remaining = 0;
+      }
+    }
+    try {
+      return JSON.stringify(compact, null, 2);
+    } catch {
+      // Fall through to bounded string preview below.
+    }
+  }
   return `${text.slice(0, MAX_INPUT_PREVIEW_CHARS)}\n... (${text.length - MAX_INPUT_PREVIEW_CHARS} more characters omitted)`;
 }
 

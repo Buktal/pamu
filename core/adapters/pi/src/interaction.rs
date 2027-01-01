@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use pamu_adapter_support::session;
+use pamu_adapter_support::{session, tools::extract_command_from_input};
 use pamu_provider_api::{
     Interaction, InteractionOptionKind, InteractionReply, Question, QuestionAnswer,
 };
@@ -26,7 +26,12 @@ pub(super) fn decode(event: &Value) -> Interaction {
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .map(str::to_string)
+            .or_else(|| {
+                serde_json::from_str::<Value>(detail)
+                    .ok()
+                    .and_then(|parsed| extract_command_from_input(&parsed))
+            });
         return Interaction::Approval {
             title: title.into(),
             detail: detail.into(),
