@@ -356,6 +356,7 @@ describe("applyStreamMessage", () => {
           textStreaming: true,
           toolProgress: true,
           interrupt: true,
+          steer: false,
           approval: true,
           question: false,
           resume: true,

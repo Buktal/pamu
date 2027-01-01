@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use pamu_agent_runtime::{
     AgentRuntime, AttachmentService, CheckpointService, CommandFailureCode, GitService,
     ManagedWorktreeService, PullRequestService, ScheduledTaskService, TerminalManager,
-    WorkspaceFilesService, diagnostics::stage,
+    TextGenerationService, WorkspaceFilesService, diagnostics::stage,
 };
 
 use crate::{
@@ -38,6 +38,7 @@ pub struct OpenedHostServices {
     pub terminals: TerminalManager,
     pub git: GitService,
     pub pull_requests: PullRequestService,
+    pub text_generation: TextGenerationService,
     pub workspace_files: WorkspaceFilesService,
     pub attachments: AttachmentService,
     pub worktrees: ManagedWorktreeService,

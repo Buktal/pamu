@@ -32,6 +32,10 @@ import type {
   FollowupReorderDirection,
   ForkThreadRequest,
   ForkThreadResult,
+  GenerateCommitMessageRequest,
+  GeneratedCommitMessage,
+  GeneratedPullRequestDraft,
+  GeneratePullRequestDraftRequest,
   GetWorkspaceExtensionsRequest,
   GitBranchListResult,
   GitBranchMutationResult,
@@ -80,6 +84,7 @@ import type {
   PullRequestReviewThreadsRequest,
   PullRequestReviewThreadsResult,
   RebuildThreadWorktreeResult,
+  RegenerateTurnInput,
   RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
   RestoreCheckpointRequest,
@@ -95,6 +100,8 @@ import type {
   StageAttachmentInput,
   StagedAttachment,
   StartWorktreeSetupRequest,
+  SteerTurnInput,
+  SteerTurnResult,
   StreamMessage,
   TerminalSessionInfo,
   TerminalSnapshot,
@@ -114,6 +121,7 @@ import type {
   ThreadSnapshot,
   ThreadTraceSnapshot,
   ThreadUsageSummary,
+  Turn,
   TurnInput,
   TurnItemDetail,
   UpdateScheduledTaskInput,
@@ -342,6 +350,14 @@ export interface AgentTransport {
     reply: InteractionReply;
   }): Promise<void>;
   interruptTurn(params: { threadId: string; turnId: string }): Promise<void>;
+  steerTurn(params: {
+    threadId: string;
+    input: SteerTurnInput;
+  }): Promise<SteerTurnResult>;
+  regenerateTurn(params: {
+    threadId: string;
+    input: RegenerateTurnInput;
+  }): Promise<Turn>;
   cancelSubagent(params: {
     threadId: string;
     nativeSubagentId: string;
@@ -409,6 +425,13 @@ export interface AgentTransport {
   pullGitRemote(request: GitRemotePullRequest): Promise<GitRemoteSyncResult>;
   cancelGitRemoteSync(operationId: string): Promise<boolean>;
   commitGitChanges(request: GitCommitRequest): Promise<GitCommitResult>;
+  generateCommitMessage(
+    request: GenerateCommitMessageRequest,
+  ): Promise<GeneratedCommitMessage>;
+  generatePullRequestDraft(
+    request: GeneratePullRequestDraftRequest,
+  ): Promise<GeneratedPullRequestDraft>;
+  cancelTextGeneration(requestId: string): Promise<void>;
   listGitBranches(
     workspaceId: string,
     worktreePath?: string | null,
