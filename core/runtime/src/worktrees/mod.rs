@@ -29,6 +29,7 @@ pub use self::reconcile::{WORKTREE_PROBE_CONCURRENCY, WorktreeProbeTarget};
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
 pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
+pub(crate) use self::thread_ops::AllocatedWorktree;
 pub use self::types::{
     ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
     CreateThreadResult, DeleteThreadOptions, ExclusiveWorktreeDeletePreview,
