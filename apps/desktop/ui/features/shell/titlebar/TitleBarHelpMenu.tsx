@@ -55,6 +55,17 @@ export interface TitleBarHelpMenuProps {
   onCheckForUpdates: () => void;
   onOpenLogDir: () => void;
   onOpenAbout: () => void;
+  side?: "top" | "bottom";
+  triggerSize?: "icon-md" | "icon-lg";
+  triggerClassName?: string;
+  testId?: string;
+}
+
+export interface TitleBarHelpMenuTriggerOptions {
+  side?: "top" | "bottom";
+  triggerSize?: "icon-md" | "icon-lg";
+  triggerClassName?: string;
+  testId?: string;
 }
 
 // Determines how the Help menu's "Check for Updates" entry reacts to the current updater status.
@@ -167,6 +178,12 @@ export function TitleBarHelpMenuItems({
 // Pure presentational Help dropdown menu exported for SSR static-markup tests and TitleBarHelpMenu.
 export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
   const { t } = useTranslation();
+  const {
+    side = "bottom",
+    triggerSize = "icon-md",
+    triggerClassName,
+    testId = "titlebar-help-menu-trigger",
+  } = props;
 
   return (
     <DropdownMenu>
@@ -177,11 +194,14 @@ export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
               render={
                 <Button
                   type="button"
-                  data-testid="titlebar-help-menu-trigger"
+                  data-testid={testId}
                   variant="ghost"
-                  size="icon-md"
+                  size={triggerSize}
                   aria-label={t("titlebar.help")}
-                  className="text-foreground hover:bg-hover hover:text-foreground"
+                  className={
+                    triggerClassName ??
+                    "text-foreground hover:bg-hover hover:text-foreground"
+                  }
                 />
               }
             />
@@ -189,15 +209,15 @@ export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
         >
           <HelpCircle />
         </TooltipTrigger>
-        <AppTooltipContent side="bottom">
+        <AppTooltipContent side={side}>
           <span className="text-sm">{t("titlebar.help")}</span>
         </AppTooltipContent>
       </Tooltip>
 
       <AppDropdownMenuContent
         align="end"
-        side="bottom"
-        sideOffset={4}
+        side={side}
+        sideOffset={side === "top" ? 6 : 4}
         className="min-w-52 w-max"
       >
         <TitleBarHelpMenuItems {...props} />
@@ -206,8 +226,13 @@ export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
   );
 }
 
-// Store-connected Help dropdown mounted in the TitleBar utility cluster.
-export function TitleBarHelpMenu() {
+// Store-connected Help dropdown mounted in the sidebar footer or Home TitleBar utility cluster.
+export function TitleBarHelpMenu({
+  side,
+  triggerSize,
+  triggerClassName,
+  testId,
+}: TitleBarHelpMenuTriggerOptions = {}) {
   const hostInfo = useSettingsStore((state) => state.hostInfo);
   const setAboutOpen = useDialogStore((state) => state.setAboutOpen);
   const setDiagnosticBundleOpen = useDialogStore(
@@ -236,6 +261,10 @@ export function TitleBarHelpMenu() {
   return (
     <TitleBarHelpMenuView
       hasLogDir={Boolean(hostInfo.logDir)}
+      side={side}
+      triggerSize={triggerSize}
+      triggerClassName={triggerClassName}
+      testId={testId}
       onOpenInstallGuide={() =>
         void openExternalUrl(PAMU_INSTALL_GUIDE_URL).catch((error) => {
           appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");

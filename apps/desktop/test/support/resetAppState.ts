@@ -53,6 +53,7 @@ import {
   useSettingsStore,
   useSetupTerminalStore,
   useThreadActivityStore,
+  useTraceToolbarStore,
   useWorkbenchSyncStore,
 } from "@/state";
 import {
@@ -181,6 +182,7 @@ export function resetAppStateForTests(): void {
   useImageComposerTargetStore.getState().reset();
   useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
+  useTraceToolbarStore.getState().reset();
   useWorkspaceTrustStore.getState().reset();
   useWorktreeSetupConfirmStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
