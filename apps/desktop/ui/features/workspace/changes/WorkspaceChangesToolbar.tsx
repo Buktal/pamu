@@ -43,12 +43,15 @@ import {
 } from "@/features/workspace/git";
 import { PullRequestStatusPopover } from "@/features/workspace/pull-requests";
 
+export type ChangesPaneSource = GitDiffScope | "history";
+
 export interface WorkspaceChangesToolbarProps {
-  activeSource: GitDiffScope;
+  activeSource: ChangesPaneSource;
   unstagedCount: number;
   stagedCount: number;
   visibleCount: number;
   totalChangeCount: number;
+  hasHeadCommit?: boolean;
   aheadCount: number;
   currentBranch: string | null;
   upstreamBranch: string | null;
@@ -62,7 +65,7 @@ export interface WorkspaceChangesToolbarProps {
   canCompleteOperation?: boolean;
   refreshing: boolean;
   displayedMutationError: string | null;
-  onSourceChange: (next: GitDiffScope) => void;
+  onSourceChange: (next: ChangesPaneSource) => void;
   onBatchStageAction: () => void;
   onOpenCommitDialog: () => void;
   onOpenPushDialog: () => void;
@@ -180,17 +183,17 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
   );
 }
 
-// Renders the unstaged/staged segmented toggle switcher with tabular file counts.
+// Renders the unstaged/staged/history segmented toggle switcher with tabular file counts.
 function ChangesSourceToggle({
   activeSource,
   unstagedCount,
   stagedCount,
   onSourceChange,
 }: {
-  activeSource: GitDiffScope;
+  activeSource: ChangesPaneSource;
   unstagedCount: number;
   stagedCount: number;
-  onSourceChange: (next: GitDiffScope) => void;
+  onSourceChange: (next: ChangesPaneSource) => void;
 }) {
   const { t } = useTranslation();
 
@@ -220,6 +223,11 @@ function ChangesSourceToggle({
               {stagedCount}
             </span>
           ),
+        },
+        {
+          value: "history",
+          label: t("git.sourceHistory"),
+          testId: "git-source-history",
         },
       ]}
     />
@@ -311,34 +319,38 @@ function ChangesStageAndCommitButtons({
   activeSource,
   visibleCount,
   totalChangeCount,
+  hasHeadCommit,
   canCompleteOperation,
   mutating,
   onBatchStageAction,
   onOpenCommitDialog,
 }: {
-  activeSource: GitDiffScope;
+  activeSource: ChangesPaneSource;
   visibleCount: number;
   totalChangeCount: number;
+  hasHeadCommit: boolean;
   canCompleteOperation: boolean;
   mutating: boolean;
   onBatchStageAction: () => void;
   onOpenCommitDialog: () => void;
 }) {
   const { t } = useTranslation();
+  const isHistorySource = activeSource === "history";
   const isStagedSource = activeSource === "staged";
   const batchDisabled = mutating || visibleCount === 0;
   const batchLabel = isStagedSource ? t("git.unstageAll") : t("git.stageAll");
   const batchTooltip = batchLabel;
   const commitDisabled =
-    mutating || (totalChangeCount === 0 && !canCompleteOperation);
+    mutating ||
+    (totalChangeCount === 0 && !canCompleteOperation && !hasHeadCommit);
   const commitTooltip =
-    totalChangeCount === 0 && !canCompleteOperation
+    totalChangeCount === 0 && !canCompleteOperation && !hasHeadCommit
       ? t("git.composerPillCommitCleanTooltip")
       : t("git.commitChangesAction");
 
   return (
     <>
-      {visibleCount > 0 && (
+      {!isHistorySource && visibleCount > 0 && (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -403,6 +415,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             activeSource={props.activeSource}
             visibleCount={props.visibleCount}
             totalChangeCount={props.totalChangeCount}
+            hasHeadCommit={Boolean(props.hasHeadCommit)}
             canCompleteOperation={Boolean(props.canCompleteOperation)}
             mutating={props.mutating}
             onBatchStageAction={props.onBatchStageAction}

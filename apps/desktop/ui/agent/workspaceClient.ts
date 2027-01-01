@@ -330,6 +330,49 @@ export const createGitBranch = bindCommand("createGitBranch", (params) =>
   ),
 );
 
+export const deleteGitBranch = bindCommand("deleteGitBranch", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentGitDeleteBranch(
+      params.workspaceId,
+      params.branchName,
+      params.force ?? false,
+      params.worktreePath ?? null,
+    ),
+  ),
+);
+
+export const getGitLog = bindCommand("getGitLog", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentGitLog(
+      params.workspaceId,
+      params.cursor ?? null,
+      params.limit ?? null,
+      params.worktreePath ?? null,
+    ),
+  ),
+);
+
+export const getGitCommitFiles = bindCommand("getGitCommitFiles", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentGitCommitFiles(
+      params.workspaceId,
+      params.commitOid,
+      params.worktreePath ?? null,
+    ),
+  ),
+);
+
+export const getGitCommitDiff = bindCommand("getGitCommitDiff", (params) =>
+  unwrapCommand(() =>
+    ipcCommands.agentGitCommitDiff(
+      params.workspaceId,
+      params.commitOid,
+      params.path,
+      params.worktreePath ?? null,
+    ),
+  ),
+);
+
 export const watchWorkspaceGit = bindCommand(
   "watchWorkspaceGit",
   (workspaceId, worktreePath) =>

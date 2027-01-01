@@ -87,6 +87,8 @@ pub struct GitStatusSummary {
     pub operation_in_progress: Option<GitOperationInProgress>,
     #[serde(default)]
     pub prepared_commit_message: Option<String>,
+    #[serde(default)]
+    pub head_commit_message: Option<String>,
 }
 
 impl GitStatusSummary {
@@ -115,6 +117,7 @@ impl GitStatusSummary {
             user_email: None,
             operation_in_progress: None,
             prepared_commit_message: None,
+            head_commit_message: None,
         }
     }
 }
@@ -166,6 +169,8 @@ pub struct GitCommitRequest {
     pub message: String,
     pub include_unstaged: bool,
     pub paths: Option<Vec<String>>,
+    #[serde(default)]
+    pub amend: bool,
 }
 
 /// Outcome returned after a local Git commit succeeds, including the refreshed repository summary.
@@ -210,6 +215,8 @@ pub enum GitBranchMutationKind {
     BranchAlreadyExists,
     TargetBranchNotFound,
     BranchInOtherWorktree,
+    BranchNotMerged,
+    CannotDeleteCurrentBranch,
     InvalidBranchName,
     Error,
 }
@@ -263,4 +270,61 @@ pub struct GitChangedEvent {
     pub current_branch: Option<String>,
     pub detached_head: bool,
     pub revision: u64,
+}
+
+/// Summary metadata for one commit in linear current-branch history.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitSummary {
+    pub oid: String,
+    pub short_oid: String,
+    pub subject: String,
+    pub author_name: String,
+    pub authored_at: i64,
+    pub parent_oids: Vec<String>,
+}
+
+/// Cursor-paginated page of recent commits returned by `GitService::log`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitLogPage {
+    pub commits: Vec<GitCommitSummary>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
+}
+
+/// One changed file entry inside a historical commit returned by `GitService::commit_files`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitFileEntry {
+    pub path: String,
+    pub workspace_relative_path: Option<String>,
+    pub original_path: Option<String>,
+    pub kind: GitChangeKind,
+    pub additions: u64,
+    pub deletions: u64,
+    pub is_binary: bool,
+}
+
+/// List of files changed in a specific commit.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitFilesResult {
+    pub commit_oid: String,
+    pub files: Vec<GitCommitFileEntry>,
+}
+
+/// Bounded 8 MiB single-file unified diff payload for a historical commit.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitDiffResult {
+    pub commit_oid: String,
+    pub path: String,
+    pub patch: String,
+    pub old_content: Option<String>,
+    pub new_content: Option<String>,
+    pub is_binary: bool,
+    pub truncated: bool,
+    pub byte_length: u64,
+    pub limit_bytes: u64,
 }

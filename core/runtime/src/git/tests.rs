@@ -1619,6 +1619,7 @@ mod remote_push_tests {
                 message: "commit bracketed path only".into(),
                 include_unstaged: false,
                 paths: Some(vec!["app/[id]/page.tsx".into()]),
+                amend: false,
             })
             .await
             .unwrap();
@@ -1938,6 +1939,7 @@ mod remote_push_tests {
                 message: "partial merge".into(),
                 include_unstaged: false,
                 paths: Some(vec!["README.md".into()]),
+                amend: false,
             })
             .await
             .expect_err("partial path commit during merge must fail");
@@ -1951,6 +1953,7 @@ mod remote_push_tests {
                 message: "Merge branch 'side'".into(),
                 include_unstaged: false,
                 paths: None,
+                amend: false,
             })
             .await
             .expect("zero-diff merge completion commit must succeed");
@@ -1967,6 +1970,7 @@ mod remote_push_tests {
                 message: "blocked during rebase".into(),
                 include_unstaged: false,
                 paths: None,
+                amend: false,
             })
             .await
             .expect_err("commit during rebase must fail");
@@ -1982,6 +1986,7 @@ mod remote_push_tests {
                 message: "blocked during bisect".into(),
                 include_unstaged: false,
                 paths: None,
+                amend: false,
             })
             .await
             .expect_err("commit during bisect must fail");
@@ -2166,6 +2171,7 @@ mod remote_push_tests {
                     message: format!("partial {label}"),
                     include_unstaged: false,
                     paths: Some(vec!["base.txt".into()]),
+                    amend: false,
                 })
                 .await
                 .expect_err("partial commit during completion op must fail");
@@ -2182,6 +2188,7 @@ mod remote_push_tests {
                     message: format!("complete {label}"),
                     include_unstaged: false,
                     paths: None,
+                    amend: false,
                 })
                 .await
                 .unwrap_or_else(|e| panic!("zero-diff {label} completion commit failed: {e}"));
@@ -2483,7 +2490,8 @@ mod metadata_batching_tests {
 
         // 4. Commit success path.
         let commit_res =
-            commit_workspace_changes(&cli, ws_id, &work, "regression commit", false, None).unwrap();
+            commit_workspace_changes(&cli, ws_id, &work, "regression commit", false, None, false)
+                .unwrap();
         assert!(!commit_res.commit_oid.is_empty());
 
         // 5. Branch switch success path.
@@ -2581,6 +2589,7 @@ mod metadata_batching_tests {
                 &format!("bench commit {i}"),
                 false,
                 None,
+                false,
             )
             .unwrap();
             commit_ms.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -2607,5 +2616,332 @@ mod metadata_batching_tests {
             median_ms(&mut commit_ms),
             median_ms(&mut switch_ms),
         );
+    }
+}
+
+mod git_v1_1_tests {
+    use std::{fs, path::Path, process::Command};
+
+    use uuid::Uuid;
+
+    use crate::{
+        ExecutionRoot, RuntimeBuilder, RuntimeServices, RuntimeServicesOptions,
+        git::{GitBranchMutationKind, GitChangeKind, GitCommitRequest},
+    };
+
+    use super::super::{
+        cli::{GitBinaryPolicy, GitCli},
+        history::{collect_commit_file_diff, collect_commit_files, collect_commit_log},
+    };
+
+    fn run_git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git must be installed");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    fn init_repo(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        run_git(dir, &["init", "-b", "main"]);
+        run_git(dir, &["config", "user.name", "Pamu Tester"]);
+        run_git(dir, &["config", "user.email", "tester@pamu.local"]);
+    }
+
+    async fn open_services_with_workspace(root: &Path, work: &Path) -> (RuntimeServices, Uuid) {
+        let services = RuntimeBuilder::new(root.join("agent.sqlite3"), [])
+            .services_options(RuntimeServicesOptions::default())
+            .build_services()
+            .unwrap();
+        let ws = services
+            .runtime
+            .register_workspace(work.to_path_buf())
+            .await
+            .unwrap();
+        (services, ws.id)
+    }
+
+    #[test]
+    fn commit_history_log_pagination_files_and_diff() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        init_repo(&repo);
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+        // Unborn repository returns empty page cleanly.
+        let unborn = collect_commit_log(&cli, &repo, None, Some(10)).unwrap();
+        assert!(unborn.commits.is_empty());
+        assert!(!unborn.has_more);
+        assert!(unborn.next_cursor.is_none());
+
+        // Commit 1 (root commit): add alpha.txt and bin.dat
+        fs::write(repo.join("alpha.txt"), "line1\nline2\n").unwrap();
+        fs::write(repo.join("bin.dat"), [0u8, 1, 2, 3, 255]).unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "feat: initial commit"]);
+        let c1 = run_git(&repo, &["rev-parse", "HEAD"]);
+
+        // Commit 2: modify alpha.txt and add beta.txt
+        fs::write(repo.join("alpha.txt"), "line1\nline2-edited\nline3\n").unwrap();
+        fs::write(repo.join("beta.txt"), "beta\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "fix: update alpha and add beta"]);
+        let c2 = run_git(&repo, &["rev-parse", "HEAD"]);
+
+        // Commit 3: rename beta.txt -> gamma.txt
+        run_git(&repo, &["mv", "beta.txt", "gamma.txt"]);
+        run_git(&repo, &["commit", "-m", "refactor: rename beta to gamma"]);
+        let c3 = run_git(&repo, &["rev-parse", "HEAD"]);
+
+        // Page 1 (limit 2): c3, c2 with next_cursor == c2
+        let page1 = collect_commit_log(&cli, &repo, None, Some(2)).unwrap();
+        assert_eq!(page1.commits.len(), 2);
+        assert_eq!(page1.commits[0].oid, c3);
+        assert_eq!(page1.commits[0].subject, "refactor: rename beta to gamma");
+        assert_eq!(page1.commits[1].oid, c2);
+        assert!(page1.has_more);
+        assert_eq!(page1.next_cursor.as_deref(), Some(c2.as_str()));
+
+        // Page 2 (cursor c2): c1, has_more == false
+        let page2 = collect_commit_log(&cli, &repo, page1.next_cursor.as_deref(), Some(2)).unwrap();
+        assert_eq!(page2.commits.len(), 1);
+        assert_eq!(page2.commits[0].oid, c1);
+        assert!(!page2.has_more);
+        assert!(page2.next_cursor.is_none());
+
+        // Root commit files & diffs (text + binary)
+        let c1_files = collect_commit_files(&cli, &repo, &c1).unwrap();
+        assert_eq!(c1_files.files.len(), 2);
+        let alpha_diff = collect_commit_file_diff(&cli, &repo, &c1, "alpha.txt").unwrap();
+        assert!(!alpha_diff.is_binary);
+        assert_eq!(alpha_diff.old_content.as_deref(), Some(""));
+        assert_eq!(alpha_diff.new_content.as_deref(), Some("line1\nline2\n"));
+        let bin_diff = collect_commit_file_diff(&cli, &repo, &c1, "bin.dat").unwrap();
+        assert!(bin_diff.is_binary);
+
+        // Commit 2 diff shows old and new contents
+        let c2_diff = collect_commit_file_diff(&cli, &repo, &c2, "alpha.txt").unwrap();
+        assert_eq!(c2_diff.old_content.as_deref(), Some("line1\nline2\n"));
+        assert_eq!(
+            c2_diff.new_content.as_deref(),
+            Some("line1\nline2-edited\nline3\n")
+        );
+
+        // Commit 3 files detect rename
+        let c3_files = collect_commit_files(&cli, &repo, &c3).unwrap();
+        assert_eq!(c3_files.files.len(), 1);
+        assert_eq!(c3_files.files[0].kind, GitChangeKind::Renamed);
+        assert_eq!(c3_files.files[0].path, "gamma.txt");
+        assert_eq!(c3_files.files[0].original_path.as_deref(), Some("beta.txt"));
+    }
+
+    #[tokio::test]
+    async fn commit_amend_supports_message_only_staged_unstaged_and_blocks_invalid_states() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        init_repo(&repo);
+        let (services, reg_ws_id) = open_services_with_workspace(temp.path(), &repo).await;
+        let target = ExecutionRoot::new(reg_ws_id, None);
+
+        // Unborn HEAD cannot amend.
+        let unborn_err = services
+            .git
+            .commit(GitCommitRequest {
+                workspace_id: reg_ws_id,
+                worktree_path: None,
+                message: "amend unborn".into(),
+                include_unstaged: false,
+                paths: None,
+                amend: true,
+            })
+            .await
+            .expect_err("amend on unborn HEAD must fail");
+        assert!(unborn_err.to_string().contains("no commits yet"));
+
+        // Create initial commit.
+        fs::write(repo.join("a.txt"), "v1\n").unwrap();
+        run_git(&repo, &["add", "a.txt"]);
+        run_git(&repo, &["commit", "-m", "initial subject\n\ninitial body"]);
+        let orig_oid = run_git(&repo, &["rev-parse", "HEAD"]);
+
+        let status = services.git.status(target.clone()).await.unwrap();
+        assert_eq!(
+            status.summary.head_commit_message.as_deref(),
+            Some("initial subject\n\ninitial body")
+        );
+
+        // Partial path amend is rejected.
+        let partial_err = services
+            .git
+            .commit(GitCommitRequest {
+                workspace_id: reg_ws_id,
+                worktree_path: None,
+                message: "partial amend".into(),
+                include_unstaged: false,
+                paths: Some(vec!["a.txt".to_string()]),
+                amend: true,
+            })
+            .await
+            .expect_err("partial amend must fail");
+        assert!(partial_err.to_string().contains("Partial commits"));
+
+        // Message-only amend with clean working tree succeeds and rewrites HEAD.
+        let mut rx = services.git.subscribe_changed();
+        let msg_only = services
+            .git
+            .commit(GitCommitRequest {
+                workspace_id: reg_ws_id,
+                worktree_path: None,
+                message: "amended message only".into(),
+                include_unstaged: false,
+                paths: None,
+                amend: true,
+            })
+            .await
+            .unwrap();
+        assert_ne!(msg_only.commit_oid, orig_oid);
+        assert_eq!(
+            msg_only.summary.head_commit_message.as_deref(),
+            Some("amended message only")
+        );
+        let ev = rx
+            .try_recv()
+            .expect("commit amend must emit GitChangedEvent");
+        assert_eq!(ev.workspace_id, reg_ws_id);
+
+        // Amend with include_unstaged folds unstaged file into HEAD.
+        fs::write(repo.join("b.txt"), "extra\n").unwrap();
+        let with_unstaged = services
+            .git
+            .commit(GitCommitRequest {
+                workspace_id: reg_ws_id,
+                worktree_path: None,
+                message: "amended with unstaged".into(),
+                include_unstaged: true,
+                paths: None,
+                amend: true,
+            })
+            .await
+            .unwrap();
+        assert!(!with_unstaged.summary.dirty);
+        let files = services
+            .git
+            .commit_files(target.clone(), with_unstaged.commit_oid.clone())
+            .await
+            .unwrap();
+        assert!(files.files.iter().any(|f| f.path == "b.txt"));
+
+        // Active merge blocks amend.
+        let head = run_git(&repo, &["rev-parse", "HEAD"]);
+        fs::write(repo.join(".git/MERGE_HEAD"), format!("{head}\n")).unwrap();
+        let merge_err = services
+            .git
+            .commit(GitCommitRequest {
+                workspace_id: reg_ws_id,
+                worktree_path: None,
+                message: "amend during merge".into(),
+                include_unstaged: false,
+                paths: None,
+                amend: true,
+            })
+            .await
+            .expect_err("amend during merge must fail");
+        assert!(merge_err.to_string().contains("Cannot amend"));
+        let _ = fs::remove_file(repo.join(".git/MERGE_HEAD"));
+    }
+
+    #[tokio::test]
+    async fn delete_branch_enforces_safe_force_current_and_worktree_guards() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        init_repo(&repo);
+
+        fs::write(repo.join("base.txt"), "base\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "base"]);
+
+        // Merged branch.
+        run_git(&repo, &["branch", "merged-br"]);
+
+        // Unmerged branch with unique commit.
+        run_git(&repo, &["checkout", "-b", "unmerged-br"]);
+        fs::write(repo.join("u.txt"), "u\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "unmerged commit"]);
+        run_git(&repo, &["checkout", "main"]);
+
+        // Branch checked out in linked worktree.
+        let wt_dir = temp.path().join("linked-wt");
+        run_git(
+            &repo,
+            &["worktree", "add", "-b", "wt-br", wt_dir.to_str().unwrap()],
+        );
+
+        let (services, reg_ws_id) = open_services_with_workspace(temp.path(), &repo).await;
+        let target = ExecutionRoot::new(reg_ws_id, None);
+
+        // 1. Current branch cannot be deleted.
+        let cur = services
+            .git
+            .delete_branch(target.clone(), "main".into(), false)
+            .await
+            .unwrap();
+        assert!(!cur.ok);
+        assert_eq!(cur.kind, GitBranchMutationKind::CannotDeleteCurrentBranch);
+
+        // 2. Missing branch returns TargetBranchNotFound.
+        let missing = services
+            .git
+            .delete_branch(target.clone(), "does-not-exist".into(), false)
+            .await
+            .unwrap();
+        assert!(!missing.ok);
+        assert_eq!(missing.kind, GitBranchMutationKind::TargetBranchNotFound);
+
+        // 3. Linked worktree branch returns BranchInOtherWorktree (even with force).
+        let in_wt = services
+            .git
+            .delete_branch(target.clone(), "wt-br".into(), true)
+            .await
+            .unwrap();
+        assert!(!in_wt.ok);
+        assert_eq!(in_wt.kind, GitBranchMutationKind::BranchInOtherWorktree);
+
+        // 4. Unmerged branch blocked with -d (BranchNotMerged), succeeds with -D via GitService.
+        let unmerged = services
+            .git
+            .delete_branch(target.clone(), "unmerged-br".into(), false)
+            .await
+            .unwrap();
+        assert!(!unmerged.ok);
+        assert_eq!(unmerged.kind, GitBranchMutationKind::BranchNotMerged);
+
+        let mut rx = services.git.subscribe_changed();
+        let forced = services
+            .git
+            .delete_branch(target.clone(), "unmerged-br".into(), true)
+            .await
+            .unwrap();
+        assert!(forced.ok && forced.did_change);
+        let ev = rx
+            .try_recv()
+            .expect("delete_branch must emit GitChangedEvent");
+        assert_eq!(ev.workspace_id, reg_ws_id);
+
+        // 5. Merged branch succeeds with -d.
+        let merged = services
+            .git
+            .delete_branch(target, "merged-br".into(), false)
+            .await
+            .unwrap();
+        assert!(merged.ok && merged.did_change);
     }
 }

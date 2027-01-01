@@ -53,6 +53,7 @@ function makeSummary(
     userEmail: "dev@pamu.local",
     operationInProgress: null,
     preparedCommitMessage: null,
+    headCommitMessage: null,
     ...overrides,
   };
 }

@@ -580,4 +580,168 @@ impl super::service::GitService {
         )
         .await
     }
+
+    /// Deletes a local branch in `target` (`git branch -d`, or `-D` when `force` is true),
+    /// serialized under `common_dir -> git_dir`, and broadcasts `GitChangedEvent` on success.
+    pub async fn delete_branch(
+        &self,
+        target: crate::workspace::ExecutionRoot,
+        branch_name: String,
+        force: bool,
+    ) -> Result<GitBranchMutationResult, RuntimeError> {
+        let (result, resolved_root) = self
+            .run_common_and_dir_write(target, "git delete branch task failed", move |cli, root| {
+                let result = delete_workspace_branch(
+                    &cli,
+                    root.workspace_id,
+                    &root.execution_path,
+                    &branch_name,
+                    force,
+                )?;
+                Ok((result, root))
+            })
+            .await?;
+        if result.ok && result.did_change {
+            let repo_root = result.summary.repo_root.clone().unwrap_or_default();
+            self.emit_git_changed(&resolved_root, repo_root, &result.summary);
+        }
+        Ok(result)
+    }
+}
+
+/// Deletes a local branch via `git branch -d -- <branch_name>` (or `-D` when `force` is true).
+pub(crate) fn delete_workspace_branch(
+    cli: &GitCli,
+    workspace_id: Uuid,
+    workspace_path: &Path,
+    branch_name: &str,
+    force: bool,
+) -> Result<GitBranchMutationResult, RuntimeError> {
+    let repo = cli
+        .resolve_repository(workspace_path)
+        .map_err(unavailable_reason_to_error)?;
+    let trimmed = branch_name.trim();
+
+    if trimmed.is_empty() {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
+        return Ok(mutation_failure(
+            GitBranchMutationKind::InvalidBranchName,
+            None,
+            Vec::new(),
+            "Branch name is invalid.",
+            None,
+            summary,
+        ));
+    }
+
+    let check_out = cli.run(
+        &repo.repo_root,
+        &["check-ref-format", "--branch", trimmed],
+        &[],
+        64 * 1024,
+        None,
+    )?;
+    if check_out.exit_code != Some(0) {
+        let detail = check_out.stderr.trim();
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
+        return Ok(mutation_failure(
+            GitBranchMutationKind::InvalidBranchName,
+            Some(trimmed.to_string()),
+            Vec::new(),
+            "Branch name is invalid.",
+            (!detail.is_empty()).then(|| detail.to_string()),
+            summary,
+        ));
+    }
+
+    let (current_branch, detached_head) = read_head_orientation(&repo.git_dir);
+    if !detached_head && current_branch.as_deref() == Some(trimmed) {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
+        return Ok(mutation_failure(
+            GitBranchMutationKind::CannotDeleteCurrentBranch,
+            Some(trimmed.to_string()),
+            Vec::new(),
+            "Cannot delete the currently checked-out branch.",
+            None,
+            summary,
+        ));
+    }
+
+    let flag = if force { "-D" } else { "-d" };
+    let output = cli.run(
+        &repo.repo_root,
+        &["branch", flag, "--", trimmed],
+        &[],
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+        None,
+    )?;
+    if !output.succeeded() {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
+        return Ok(parse_branch_delete_error(
+            &output.stderr,
+            &output.stdout_lossy(),
+            trimmed,
+            summary,
+        ));
+    }
+
+    let next_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
+    Ok(GitBranchMutationResult {
+        ok: true,
+        kind: GitBranchMutationKind::Ok,
+        branch_name: Some(trimmed.to_string()),
+        created: false,
+        did_change: true,
+        affected_paths: Vec::new(),
+        message: None,
+        detail: None,
+        summary: next_status.summary,
+    })
+}
+
+/// Classifies `git branch -d/-D` stderr into a structured `GitBranchMutationResult`.
+fn parse_branch_delete_error(
+    stderr: &str,
+    stdout: &str,
+    branch_name: &str,
+    summary: GitStatusSummary,
+) -> GitBranchMutationResult {
+    let raw_detail = if !stderr.trim().is_empty() {
+        stderr.trim()
+    } else {
+        stdout.trim()
+    };
+    let detail = (!raw_detail.is_empty()).then(|| raw_detail.to_string());
+    let lower = raw_detail.to_lowercase();
+
+    let (kind, message) = if lower.contains("is not fully merged") {
+        (
+            GitBranchMutationKind::BranchNotMerged,
+            "Branch is not fully merged.",
+        )
+    } else if lower.contains("used by worktree at") || lower.contains("checked out at") {
+        (
+            GitBranchMutationKind::BranchInOtherWorktree,
+            "Branch is currently checked out in another worktree.",
+        )
+    } else if lower.contains("not found") {
+        (
+            GitBranchMutationKind::TargetBranchNotFound,
+            "Target branch was not found.",
+        )
+    } else {
+        (
+            GitBranchMutationKind::Error,
+            "Git could not delete the branch.",
+        )
+    };
+
+    mutation_failure(
+        kind,
+        Some(branch_name.to_string()),
+        Vec::new(),
+        message,
+        detail,
+        summary,
+    )
 }

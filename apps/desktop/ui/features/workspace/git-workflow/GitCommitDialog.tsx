@@ -55,6 +55,10 @@ import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import {
+  GitCommitAmendControls,
+  GitCommitScopeCard,
+} from "./GitCommitAmendControls";
+import {
   type CommitPushPartialState,
   canCommitAndPush,
   formatPushFailureDetails,
@@ -62,7 +66,9 @@ import {
   resolvePushFailureCopyKeys,
 } from "./gitPushModel";
 import {
+  type CommitAmendEligibility,
   computeCommitScopeSummary,
+  evaluateCommitAmendEligibility,
   evaluateCommitSubmitGuard,
   hasGitIdentity,
   isCompletableGitOperation,
@@ -72,6 +78,7 @@ import { gitWorkflowStore, useGitWorkflowStore } from "./gitWorkflowStore";
 export interface GitCommitDialogBodyProps {
   status: GitStatusSnapshot | null;
   platform: HostPlatform;
+  amend?: boolean;
   includeUnstaged: boolean;
   confirmDefaultBranch?: boolean;
   message: string;
@@ -83,6 +90,7 @@ export interface GitCommitDialogBodyProps {
   commitPushPartial?: CommitPushPartialState | null;
   branchSwitcherSlot?: ReactNode;
   onMessageChange: (message: string) => void;
+  onAmendChange?: (amend: boolean) => void;
   onIncludeUnstagedChange: (includeUnstaged: boolean) => void;
   onConfirmDefaultBranchChange?: (confirmed: boolean) => void;
   onSubmit: () => void;
@@ -176,44 +184,6 @@ function GitCommitCancelPushButton({
           : t("git.pushCancelActiveAction")}
       </span>
     </Button>
-  );
-}
-
-// Renders the commit scope summary card (staged-only vs include-unstaged counts and diff stats).
-function GitCommitScopeCard({
-  includeUnstaged,
-  scope,
-}: {
-  includeUnstaged: boolean;
-  scope: ReturnType<typeof computeCommitScopeSummary>;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-recessed px-3.5 py-2.5">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">
-          {includeUnstaged
-            ? t("git.commitScopeAllLabel")
-            : t("git.commitScopeStagedOnlyLabel")}
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {t("git.commitScopeCountsBreakdown", {
-            staged: scope.stagedCount,
-            unstaged: scope.unstagedCount,
-          })}
-        </span>
-      </div>
-      <div
-        data-testid="git-commit-scope-stats"
-        className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums"
-      >
-        <span className="text-muted-foreground">
-          {t("git.fileCountLabel", { count: scope.fileCount })}
-        </span>
-        <span className="text-git-added">+{scope.totalAdditions}</span>
-        <span className="text-git-deleted">-{scope.totalDeletions}</span>
-      </div>
-    </div>
   );
 }
 
@@ -313,6 +283,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
 
 // Renders the Commit dialog footer with Cancel (or Cancel push while pushing), Commit, and Commit & Push actions.
 function GitCommitFooterActions({
+  amend,
   canSubmit,
   canPush,
   pushDisabledTooltip,
@@ -323,6 +294,7 @@ function GitCommitFooterActions({
   onCancelActivePush,
   onSubmitAndPush,
 }: {
+  amend: boolean;
   canSubmit: boolean;
   canPush: boolean;
   pushDisabledTooltip: string | null;
@@ -390,15 +362,19 @@ function GitCommitFooterActions({
           disabled={!canSubmit}
         >
           {busy && !pushing && <AppSpinner />}
-          <span>{t("git.commitConfirmAction")}</span>
+          <span>
+            {amend ? t("git.commitAmendAction") : t("git.commitConfirmAction")}
+          </span>
         </Button>
       </div>
     </AppDialogFooter>
   );
 }
 
-// Renders the scope card, message textarea, include-unstaged toggle, and error alert inside the commit form.
+// Renders the scope card, message textarea, include-unstaged/amend toggles, and error alert inside the commit form.
 function GitCommitFormInputs({
+  amend,
+  amendEligibility,
   includeUnstaged,
   defaultBranchName,
   confirmDefaultBranch,
@@ -410,9 +386,12 @@ function GitCommitFormInputs({
   localizedError,
   onTextareaKeyDown,
   onMessageChange,
+  onAmendChange,
   onIncludeUnstagedChange,
   onConfirmDefaultBranchChange,
 }: {
+  amend: boolean;
+  amendEligibility: CommitAmendEligibility;
   includeUnstaged: boolean;
   defaultBranchName: string | null;
   confirmDefaultBranch: boolean;
@@ -424,6 +403,7 @@ function GitCommitFormInputs({
   localizedError: string | null;
   onTextareaKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   onMessageChange: (message: string) => void;
+  onAmendChange?: (amend: boolean) => void;
   onIncludeUnstagedChange: (includeUnstaged: boolean) => void;
   onConfirmDefaultBranchChange?: (confirmed: boolean) => void;
 }) {
@@ -479,7 +459,14 @@ function GitCommitFormInputs({
         </span>
       </label>
 
-      {scope.fileCount === 0 && !completingOp && (
+      <GitCommitAmendControls
+        amend={amend}
+        eligibility={amendEligibility}
+        busy={busy}
+        onAmendChange={onAmendChange}
+      />
+
+      {!amend && scope.fileCount === 0 && !completingOp && (
         <p className="m-0 text-xs text-muted-foreground">
           {t("git.commitNoChangesInScope")}
         </p>
@@ -542,6 +529,12 @@ function GitCommitDialogForm(props: {
       ),
     [dialogProps.includeUnstaged, dialogProps.status],
   );
+  const amend = Boolean(dialogProps.amend);
+  const summary = dialogProps.status?.summary ?? null;
+  const amendEligibility = useMemo(
+    () => evaluateCommitAmendEligibility(summary),
+    [summary],
+  );
   const guard = useMemo(
     () =>
       evaluateCommitSubmitGuard({
@@ -549,8 +542,10 @@ function GitCommitDialogForm(props: {
         includeUnstaged: dialogProps.includeUnstaged,
         message: dialogProps.message,
         pending: busy,
+        amend,
       }),
     [
+      amend,
       busy,
       dialogProps.includeUnstaged,
       dialogProps.message,
@@ -558,18 +553,22 @@ function GitCommitDialogForm(props: {
     ],
   );
 
-  const summary = dialogProps.status?.summary ?? null;
   const onDefaultBranch = isCommitTargetDefaultBranch(summary);
   const confirmDefaultBranch = Boolean(dialogProps.confirmDefaultBranch);
+  const amendBlocksPush = amend && amendEligibility.isHeadPushed;
   const canPush =
-    canCommitAndPush(summary) && (!onDefaultBranch || confirmDefaultBranch);
-  const pushDisabledTooltip = summary?.detachedHead
-    ? t("git.commitAndPushDisabledDetached")
-    : (summary?.remotes.length ?? 0) === 0
-      ? t("git.commitAndPushDisabledNoRemote")
-      : onDefaultBranch && !confirmDefaultBranch
-        ? t("git.commitAndPushDisabledDefaultBranch")
-        : null;
+    !amendBlocksPush &&
+    canCommitAndPush(summary) &&
+    (!onDefaultBranch || confirmDefaultBranch);
+  const pushDisabledTooltip = amendBlocksPush
+    ? t("git.commitAmendPushedWarning")
+    : summary?.detachedHead
+      ? t("git.commitAndPushDisabledDetached")
+      : (summary?.remotes.length ?? 0) === 0
+        ? t("git.commitAndPushDisabledNoRemote")
+        : onDefaultBranch && !confirmDefaultBranch
+          ? t("git.commitAndPushDisabledDefaultBranch")
+          : null;
   const shortcutHint =
     dialogProps.platform === "macos" ? "⌘+Enter" : "Ctrl+Enter";
   const localizedError = dialogProps.errorKey
@@ -599,6 +598,7 @@ function GitCommitDialogForm(props: {
     >
       <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
         <GitCommitScopeCard
+          amend={amend}
           includeUnstaged={dialogProps.includeUnstaged}
           scope={scope}
         />
@@ -608,6 +608,8 @@ function GitCommitDialogForm(props: {
           operationInProgress={summary?.operationInProgress ?? null}
         />
         <GitCommitFormInputs
+          amend={amend}
+          amendEligibility={amendEligibility}
           includeUnstaged={dialogProps.includeUnstaged}
           defaultBranchName={
             onDefaultBranch ? (summary?.currentBranch ?? null) : null
@@ -623,6 +625,7 @@ function GitCommitDialogForm(props: {
           localizedError={localizedError}
           onTextareaKeyDown={handleTextareaKeyDown}
           onMessageChange={dialogProps.onMessageChange}
+          onAmendChange={dialogProps.onAmendChange}
           onIncludeUnstagedChange={dialogProps.onIncludeUnstagedChange}
           onConfirmDefaultBranchChange={
             dialogProps.onConfirmDefaultBranchChange
@@ -630,6 +633,7 @@ function GitCommitDialogForm(props: {
         />
       </AppDialogBody>
       <GitCommitFooterActions
+        amend={amend}
         canSubmit={guard.canSubmit}
         canPush={canPush}
         pushDisabledTooltip={pushDisabledTooltip}
@@ -695,6 +699,7 @@ export function GitCommitDialog() {
   const status = useWorkspaceGitStore((state) => state.status);
 
   const open = useGitWorkflowStore((state) => state.commitDialogOpen);
+  const amend = useGitWorkflowStore((state) => state.commitAmend);
   const includeUnstaged = useGitWorkflowStore(
     (state) => state.commitIncludeUnstaged,
   );
@@ -729,6 +734,7 @@ export function GitCommitDialog() {
         <GitCommitDialogBody
           status={status}
           platform={platform}
+          amend={amend}
           includeUnstaged={includeUnstaged}
           confirmDefaultBranch={confirmDefaultBranch}
           message={message}
@@ -741,6 +747,9 @@ export function GitCommitDialog() {
           branchSwitcherSlot={<GitBranchSwitcher variant="dialog" />}
           onMessageChange={(next) =>
             gitWorkflowStore.getState().setCommitMessage(next)
+          }
+          onAmendChange={(next) =>
+            gitWorkflowStore.getState().setCommitAmend(next)
           }
           onIncludeUnstagedChange={(next) =>
             gitWorkflowStore.getState().setCommitIncludeUnstaged(next)

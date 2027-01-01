@@ -340,6 +340,7 @@ async fn parallel_worktree_writes_and_concurrent_local_git_commits_without_block
             message: "commit on wt B while wt A writes".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();

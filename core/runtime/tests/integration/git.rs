@@ -489,6 +489,7 @@ async fn mixed_staged_and_unstaged_commits_preserve_unselected_work() {
             message: "   ".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap_err();
@@ -506,6 +507,7 @@ async fn mixed_staged_and_unstaged_commits_preserve_unselected_work() {
             message: "commit staged a only".into(),
             include_unstaged: false,
             paths: Some(vec!["a.txt".into()]),
+            amend: false,
         })
         .await
         .unwrap();
@@ -545,6 +547,7 @@ async fn mixed_staged_and_unstaged_commits_preserve_unselected_work() {
             message: "commit remaining staged b".into(),
             include_unstaged: false,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();
@@ -562,6 +565,7 @@ async fn mixed_staged_and_unstaged_commits_preserve_unselected_work() {
             message: "commit unstaged c".into(),
             include_unstaged: true,
             paths: Some(vec!["c.txt".into()]),
+            amend: false,
         })
         .await
         .unwrap();
@@ -865,6 +869,7 @@ async fn active_agent_turn_allows_concurrent_git_reads_and_writes() {
             message: "concurrent".into(),
             include_unstaged: true,
             paths: None,
+            amend: false,
         })
         .await
         .unwrap();
@@ -1068,6 +1073,7 @@ async fn staged_rename_commits_cleanly_in_staged_only_subset() {
             message: "commit staged rename only".into(),
             include_unstaged: false,
             paths: Some(vec!["new.txt".into()]),
+            amend: false,
         })
         .await
         .unwrap();

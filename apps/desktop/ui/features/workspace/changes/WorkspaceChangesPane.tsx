@@ -29,6 +29,7 @@ import {
   useDiffCommentStore,
 } from "@/state";
 import { GitChangeList } from "./GitChangeList";
+import { GitCommitHistoryList } from "./GitCommitHistoryList";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
 import { useWorkspaceChangesPane } from "./useWorkspaceChangesPane";
 import {
@@ -229,12 +230,32 @@ export function WorkspaceChangesPane({
   }
 
   const totalChangeCount = vm.unstagedEntries.length + vm.stagedEntries.length;
+  const hasHeadCommit = Boolean(vm.status?.summary.headOid);
   const canCompleteOperation =
     isCompletableGitOperation(vm.status?.summary.operationInProgress ?? null) &&
     (vm.status?.summary.conflictedCount ?? 0) === 0;
   const displayedMutationError = vm.mutationError;
 
-  const listSection = (
+  const listSection = vm.historyMode ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <GitCommitHistoryList
+        commits={vm.history.commits}
+        hasMore={vm.history.hasMore}
+        loading={vm.history.loading}
+        loadingMore={vm.history.loadingMore}
+        error={vm.history.error}
+        expandedOid={vm.history.expandedOid}
+        filesByOid={vm.history.filesByOid}
+        filesLoadingOid={vm.history.filesLoadingOid}
+        filesErrorByOid={vm.history.filesErrorByOid}
+        selectedFile={vm.history.selectedFile}
+        onToggleCommit={vm.history.toggleCommit}
+        onSelectFile={vm.history.selectCommitFile}
+        onLoadMore={vm.history.loadMore}
+        onRetry={vm.history.refresh}
+      />
+    </div>
+  ) : (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {totalChangeCount === 0 ? (
         <ChangesCleanTreeState
@@ -268,7 +289,34 @@ export function WorkspaceChangesPane({
     </div>
   );
 
-  const diffSection = (
+  const diffSection = vm.historyMode ? (
+    <GitDiffViewerPane
+      rootKey={executionRoot.rootKey}
+      entry={vm.history.selectedEntry}
+      scope="staged"
+      diff={vm.history.activeDiff}
+      loading={vm.history.diffLoading}
+      error={vm.history.diffError}
+      diffStyle={vm.diffStyle}
+      wrapLines={vm.wrapLines}
+      mutating={false}
+      readOnly
+      commitShortOid={vm.history.selectedFile?.shortOid ?? null}
+      onDiffStyleChange={(next) =>
+        workspaceGitStore.getState().setDiffStyle(next)
+      }
+      onToggleWrapLines={() => workspaceGitStore.getState().toggleWrapLines()}
+      onToggleStageEntry={vm.handleToggleStageEntry}
+      onOpenExternal={vm.handleOpenExternal}
+      onRevealInFileManager={vm.handleRevealInFileManager}
+      onRetryDiff={vm.history.retryDiff}
+      onCloseDiff={
+        !vm.isWideLayout && vm.history.selectedEntry
+          ? vm.history.clearSelection
+          : undefined
+      }
+    />
+  ) : (
     <GitDiffViewerPane
       rootKey={executionRoot.rootKey}
       entry={vm.selectedEntry}
@@ -304,11 +352,12 @@ export function WorkspaceChangesPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <WorkspaceChangesToolbar
-        activeSource={vm.activeSource}
+        activeSource={vm.paneSource}
         unstagedCount={vm.unstagedEntries.length}
         stagedCount={vm.stagedEntries.length}
         visibleCount={vm.visibleEntries.length}
         totalChangeCount={totalChangeCount}
+        hasHeadCommit={hasHeadCommit}
         aheadCount={vm.status?.summary.aheadCount ?? 0}
         currentBranch={vm.status?.summary.currentBranch ?? null}
         upstreamBranch={vm.status?.summary.upstreamBranch ?? null}
@@ -341,8 +390,14 @@ export function WorkspaceChangesPane({
       />
       <ChangesSplitLayout
         isWideLayout={vm.isWideLayout}
-        totalChangeCount={totalChangeCount}
-        hasSelectedEntry={vm.selectedEntry !== null}
+        totalChangeCount={
+          vm.historyMode ? vm.history.commits.length : totalChangeCount
+        }
+        hasSelectedEntry={
+          vm.historyMode
+            ? vm.history.selectedEntry !== null
+            : vm.selectedEntry !== null
+        }
         listSection={listSection}
         diffSection={diffSection}
       />

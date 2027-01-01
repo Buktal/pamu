@@ -21,7 +21,10 @@ import {
   isCommitTargetDefaultBranch,
   mapCommandFailureCodeToPushFailureKind,
 } from "./gitPushModel";
-import { evaluateCommitSubmitGuard } from "./gitWorkflowModel";
+import {
+  evaluateCommitAmendEligibility,
+  evaluateCommitSubmitGuard,
+} from "./gitWorkflowModel";
 import {
   commitBlockReasonToErrorKey,
   EMPTY_PUSH_STATE,
@@ -421,11 +424,22 @@ async function executeSubmitCommitAndPush(
 
   const state = ctx.get();
   const gitState = ctx.gitStore.getState();
+  const amendEligibility = evaluateCommitAmendEligibility(
+    gitState.status?.summary ?? null,
+  );
+  if (state.commitAmend && amendEligibility.isHeadPushed) {
+    ctx.set({
+      commitErrorKey: "git.commitAmendPushedWarning",
+      commitError: null,
+    });
+    return false;
+  }
   const guard = evaluateCommitSubmitGuard({
     status: gitState.status,
     includeUnstaged: state.commitIncludeUnstaged,
     message: state.commitMessageDraft,
     pending: state.mutationPending || state.pushing,
+    amend: state.commitAmend,
   });
   if (!guard.canSubmit) {
     const errorKey = commitBlockReasonToErrorKey(guard.blockReason);
@@ -467,6 +481,7 @@ async function executeSubmitCommitAndPush(
       message: state.commitMessageDraft,
       includeUnstaged: state.commitIncludeUnstaged,
       paths: null,
+      amend: state.commitAmend,
     });
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
     commitOid = commitResult.commitOid;

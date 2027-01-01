@@ -8,6 +8,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import {
   commitGitChanges,
   createGitBranch,
+  deleteGitBranch,
   listGitBranches,
   switchGitBranch,
 } from "@/agent/client";
@@ -22,7 +23,9 @@ import {
 } from "@/lib/executionRoot";
 import {
   buildSwitchAssistContext,
+  evaluateCommitAmendEligibility,
   evaluateCommitSubmitGuard,
+  isCompletableGitOperation,
   isSwitchAssistOverwriteKind,
   resolveBranchMutationErrorKey,
   resolveDefaultIncludeUnstaged,
@@ -304,6 +307,72 @@ async function executeSubmitCreateBranch(
   }
 }
 
+// Deletes a local branch in the active execution root, escalating to explicit force confirmation if unmerged.
+async function executeSubmitDeleteBranch(
+  ctx: WorkflowRuntimeContext,
+  force = false,
+): Promise<boolean> {
+  const root = ctx.activeExecutionRoot();
+  const branchName = ctx.get().deleteBranchTarget?.trim() ?? "";
+  if (!root || !branchName || ctx.get().mutationPending || ctx.get().pushing) {
+    return false;
+  }
+
+  const expectedWsGen = ctx.gens.workspace;
+  ctx.set({
+    mutationPending: true,
+    deleteBranchErrorKey: null,
+    deleteBranchErrorDetail: null,
+  });
+
+  try {
+    const result = await deleteGitBranch({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      branchName,
+      force,
+    });
+    if (ctx.gens.workspace !== expectedWsGen) return false;
+
+    if (!result.ok) {
+      const needsForce = result.kind === "branch_not_merged" && !force;
+      ctx.set({
+        mutationPending: false,
+        deleteBranchForceRequired:
+          needsForce || ctx.get().deleteBranchForceRequired,
+        deleteBranchErrorKey: resolveBranchMutationErrorKey(result.kind),
+        deleteBranchErrorDetail: result.detail ?? result.message,
+      });
+      return false;
+    }
+
+    ctx.set({
+      mutationPending: false,
+      deleteBranchTarget: null,
+      deleteBranchForceRequired: false,
+      deleteBranchErrorKey: null,
+      deleteBranchErrorDetail: null,
+      branchesResult: null,
+    });
+    await ctx.gitStore
+      .getState()
+      .refreshStatus({ silent: true, invalidateDiffs: true });
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.deleteBranchSuccess", {
+      branch: result.branchName ?? branchName,
+    });
+    return true;
+  } catch (error) {
+    if (ctx.gens.workspace !== expectedWsGen) return false;
+    ctx.set({
+      mutationPending: false,
+      deleteBranchErrorKey: "git.errorBranchMutationGeneric",
+      deleteBranchErrorDetail: extractErrorMessage(error),
+    });
+    return false;
+  }
+}
+
 // Submits a local Git commit in the active execution root, preserving the draft on failure.
 async function executeSubmitCommit(
   ctx: WorkflowRuntimeContext,
@@ -318,6 +387,7 @@ async function executeSubmitCommit(
     includeUnstaged: state.commitIncludeUnstaged,
     message: state.commitMessageDraft,
     pending: state.mutationPending || state.pushing,
+    amend: state.commitAmend,
   });
   if (!guard.canSubmit) {
     const errorKey = commitBlockReasonToErrorKey(guard.blockReason);
@@ -328,6 +398,7 @@ async function executeSubmitCommit(
   }
 
   const expectedWsGen = ctx.gens.workspace;
+  const isAmend = state.commitAmend;
   ctx.set({
     mutationPending: true,
     commitErrorKey: null,
@@ -341,6 +412,7 @@ async function executeSubmitCommit(
       message: state.commitMessageDraft,
       includeUnstaged: state.commitIncludeUnstaged,
       paths: null,
+      amend: isAmend,
     });
     if (ctx.gens.workspace !== expectedWsGen) return false;
 
@@ -348,6 +420,7 @@ async function executeSubmitCommit(
     ctx.set({
       mutationPending: false,
       commitDialogOpen: false,
+      commitAmend: false,
       commitMessageDraft: "",
       commitErrorKey: null,
       commitError: null,
@@ -357,9 +430,12 @@ async function executeSubmitCommit(
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
     invalidateGitWorkflowQueries();
-    notifyGitWorkflowSuccess("git.commitSuccess", {
-      shortOid: result.commitOid.slice(0, 7),
-    });
+    notifyGitWorkflowSuccess(
+      isAmend ? "git.commitAmendSuccess" : "git.commitSuccess",
+      {
+        shortOid: result.commitOid.slice(0, 7),
+      },
+    );
     return true;
   } catch (error) {
     if (ctx.gens.workspace !== expectedWsGen) return false;
@@ -373,8 +449,8 @@ async function executeSubmitCommit(
   }
 }
 
-// Builds Create Branch and Commit dialog open/close/draft setter actions.
-function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
+// Builds Create Branch and Delete Branch dialog open/close/input actions.
+function createBranchDialogControlActions(ctx: WorkflowRuntimeContext) {
   return {
     // Opens the host-mounted Create Branch dialog (closing any open Commit or idle Push dialog while preserving commit draft).
     openCreateBranchDialog: () =>
@@ -403,18 +479,62 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
         createBranchErrorDetail: null,
       }),
 
-    // Opens the local Commit Dialog with smart default `includeUnstaged` and prepared message prefill.
+    // Opens the host-mounted Delete Branch confirmation dialog for a non-current local branch.
+    openDeleteBranchDialog: (branchName: string) =>
+      ctx.set({
+        deleteBranchTarget: branchName.trim(),
+        deleteBranchForceRequired: false,
+        deleteBranchErrorKey: null,
+        deleteBranchErrorDetail: null,
+      }),
+
+    // Closes the Delete Branch confirmation dialog and clears transient error/force state.
+    closeDeleteBranchDialog: () =>
+      ctx.set((state) => {
+        if (state.mutationPending) return state;
+        return {
+          deleteBranchTarget: null,
+          deleteBranchForceRequired: false,
+          deleteBranchErrorKey: null,
+          deleteBranchErrorDetail: null,
+        };
+      }),
+  };
+}
+
+// Builds Create/Delete Branch and Commit dialog open/close/draft setter actions.
+function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
+  return {
+    ...createBranchDialogControlActions(ctx),
+
+    // Opens the local Commit Dialog with smart default `includeUnstaged`, amend auto-detection on clean trees, and message prefill.
     openCommitDialog: () => {
       const status = ctx.gitStore.getState().status;
       const prepared = status?.summary.preparedCommitMessage?.trim() ?? "";
+      const headMsg = status?.summary.headCommitMessage?.trim() ?? "";
+      const totalChanges =
+        (status?.staged.length ?? 0) + (status?.unstaged.length ?? 0);
+      const completableOp = isCompletableGitOperation(
+        status?.summary.operationInProgress ?? null,
+      );
+      const amendEligibility = evaluateCommitAmendEligibility(
+        status?.summary ?? null,
+      );
+      const defaultAmend =
+        totalChanges === 0 && !completableOp && amendEligibility.canAmend;
       ctx.set((state) => ({
         ...(state.pushing ? {} : EMPTY_PUSH_STATE),
         commitDialogOpen: true,
+        commitAmend: defaultAmend,
         commitIncludeUnstaged: resolveDefaultIncludeUnstaged(status),
         commitConfirmDefaultBranch: false,
         commitMessageDraft:
-          state.commitMessageDraft.trim().length === 0 && prepared.length > 0
-            ? prepared
+          state.commitMessageDraft.trim().length === 0
+            ? defaultAmend && headMsg.length > 0
+              ? headMsg
+              : prepared.length > 0
+                ? prepared
+                : state.commitMessageDraft
             : state.commitMessageDraft,
         commitErrorKey: null,
         commitError: null,
@@ -428,6 +548,7 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
         if (state.pushing || state.mutationPending) return state;
         return {
           commitDialogOpen: false,
+          commitAmend: false,
           commitConfirmDefaultBranch: false,
           commitErrorKey: null,
           commitError: null,
@@ -445,6 +566,21 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
         commitErrorKey: null,
         commitError: null,
       }),
+
+    // Toggles amend mode, prefilling the HEAD commit message when the draft is currently empty.
+    setCommitAmend: (amend: boolean) => {
+      const headMsg =
+        ctx.gitStore.getState().status?.summary.headCommitMessage?.trim() ?? "";
+      ctx.set((state) => ({
+        commitAmend: amend,
+        commitMessageDraft:
+          amend && state.commitMessageDraft.trim().length === 0 && headMsg
+            ? headMsg
+            : state.commitMessageDraft,
+        commitErrorKey: null,
+        commitError: null,
+      }));
+    },
 
     // Toggles whether unstaged working-tree edits are included in the pending commit.
     setCommitIncludeUnstaged: (includeUnstaged: boolean) =>
@@ -513,6 +649,7 @@ export function createGitWorkflowStore(
       requestSwitchBranch: (branchName) =>
         executeRequestSwitchBranch(ctx, branchName),
       submitCreateBranch: () => executeSubmitCreateBranch(ctx),
+      submitDeleteBranch: (force) => executeSubmitDeleteBranch(ctx, force),
       submitCommit: () => executeSubmitCommit(ctx),
 
       // Resets all Git workflow state cleanly (used in test isolation).
