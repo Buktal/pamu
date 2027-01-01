@@ -189,50 +189,63 @@ pub fn discover_provider_native_mcps_with_diagnostics(
     (deduped, diagnostics)
 }
 
-/// Computes a stable conflict-comparison fingerprint for a user-level Pamu MCP config.
-pub fn fingerprint_user_mcp_config(config: &ExternalMcpServerConfig) -> String {
-    let payload = match &config.transport {
-        ExternalMcpTransportConfig::Stdio { command, args, .. } => serde_json::json!({
+/// Computes a stable SHA-256 fingerprint for an MCP server transport definition.
+fn fingerprint_mcp_transport(
+    transport_kind: ExternalMcpTransportKind,
+    command: Option<&str>,
+    args: &[String],
+    url: Option<&str>,
+) -> String {
+    let payload = match transport_kind {
+        ExternalMcpTransportKind::Stdio => serde_json::json!({
             "kind": "stdio",
-            "command": command.trim(),
+            "command": command.map(str::trim),
             "args": args,
         }),
-        ExternalMcpTransportConfig::StreamableHttp(remote) => serde_json::json!({
+        ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
             "kind": "streamable_http",
-            "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
+            "url": url.map(|raw| redact_url(raw, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
-        ExternalMcpTransportConfig::Sse(remote) => serde_json::json!({
+        ExternalMcpTransportKind::Sse => serde_json::json!({
             "kind": "sse",
-            "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
+            "url": url.map(|raw| redact_url(raw, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
     };
     pamu_provider_api::util::sha256_hex(payload.to_string().as_bytes())
 }
 
+/// Computes a stable conflict-comparison fingerprint for a user-level Pamu MCP config.
+pub fn fingerprint_user_mcp_config(config: &ExternalMcpServerConfig) -> String {
+    match &config.transport {
+        ExternalMcpTransportConfig::Stdio { command, args, .. } => fingerprint_mcp_transport(
+            ExternalMcpTransportKind::Stdio,
+            Some(command.as_str()),
+            args,
+            None,
+        ),
+        ExternalMcpTransportConfig::StreamableHttp(remote) => fingerprint_mcp_transport(
+            ExternalMcpTransportKind::StreamableHttp,
+            None,
+            &[],
+            Some(remote.url.as_str()),
+        ),
+        ExternalMcpTransportConfig::Sse(remote) => fingerprint_mcp_transport(
+            ExternalMcpTransportKind::Sse,
+            None,
+            &[],
+            Some(remote.url.as_str()),
+        ),
+    }
+}
+
 /// Computes a stable conflict-comparison fingerprint for a workspace `.mcp.json` declaration.
 pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
-    let payload = match decl.transport_kind {
-        ExternalMcpTransportKind::Stdio => serde_json::json!({
-            "kind": "stdio",
-            "command": decl.command.as_deref().map(str::trim),
-            "args": &decl.args,
-        }),
-        ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
-            "kind": "streamable_http",
-            "url": decl
-                .url
-                .as_deref()
-                .map(|url| redact_url(url, UrlRedactionPolicy::ExtensionDeclaration)),
-        }),
-        ExternalMcpTransportKind::Sse => serde_json::json!({
-            "kind": "sse",
-            "url": decl
-                .url
-                .as_deref()
-                .map(|url| redact_url(url, UrlRedactionPolicy::ExtensionDeclaration)),
-        }),
-    };
-    pamu_provider_api::util::sha256_hex(payload.to_string().as_bytes())
+    fingerprint_mcp_transport(
+        decl.transport_kind,
+        decl.command.as_deref(),
+        &decl.args,
+        decl.url.as_deref(),
+    )
 }
 
 /// Applies honest conflict classification across User Pamu, Workspace `.mcp.json`, and
@@ -497,25 +510,8 @@ pub(super) fn parse_json_mcp_entry(
         });
     let env = extract_json_string_map(obj, &["env", "environment"]);
     let headers = extract_json_string_map(obj, &["headers"]);
-    let fp_payload = match transport_kind {
-        ExternalMcpTransportKind::Stdio => serde_json::json!({
-            "kind": "stdio",
-            "command": command,
-            "args": args,
-        }),
-        ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
-            "kind": "streamable_http",
-            "url": url
-                .as_deref()
-                .map(|raw| redact_url(raw, UrlRedactionPolicy::ExtensionDeclaration)),
-        }),
-        ExternalMcpTransportKind::Sse => serde_json::json!({
-            "kind": "sse",
-            "url": url
-                .as_deref()
-                .map(|raw| redact_url(raw, UrlRedactionPolicy::ExtensionDeclaration)),
-        }),
-    };
+    let fingerprint =
+        fingerprint_mcp_transport(transport_kind, command.as_deref(), &args, url.as_deref());
     Some(ProviderNativeMcpEntry {
         provider: provider.to_string(),
         name: trimmed_name.to_string(),
@@ -529,7 +525,7 @@ pub(super) fn parse_json_mcp_entry(
         url,
         env,
         headers,
-        fingerprint: pamu_provider_api::util::sha256_hex(fp_payload.to_string().as_bytes()),
+        fingerprint,
     })
 }
 
@@ -629,21 +625,13 @@ fn parse_codex_toml_mcp_entry(
         .unwrap_or(true);
     let url = toml_trimmed_string(table, "url");
 
-    let (kind, payload) = if let Some(cmd_str) = command.as_deref() {
-        (
-            ExternalMcpTransportKind::Stdio,
-            serde_json::json!({ "kind": "stdio", "command": cmd_str, "args": args }),
-        )
+    let kind = if command.is_some() {
+        ExternalMcpTransportKind::Stdio
     } else {
-        let u_str = url.as_deref()?;
-        (
-            ExternalMcpTransportKind::StreamableHttp,
-            serde_json::json!({
-                "kind": "streamable_http",
-                "url": redact_url(u_str, UrlRedactionPolicy::ExtensionDeclaration),
-            }),
-        )
+        url.as_deref()?;
+        ExternalMcpTransportKind::StreamableHttp
     };
+    let fingerprint = fingerprint_mcp_transport(kind, command.as_deref(), &args, url.as_deref());
 
     let mut env = BTreeMap::new();
     collect_toml_string_map(table, "env", &mut env, false);
@@ -702,7 +690,7 @@ fn parse_codex_toml_mcp_entry(
         url,
         env,
         headers,
-        fingerprint: pamu_provider_api::util::sha256_hex(payload.to_string().as_bytes()),
+        fingerprint,
     })
 }
 
