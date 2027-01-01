@@ -1,4 +1,4 @@
-# 架构决策记录（ADR 0001–0020）
+# 架构决策记录（ADR 0001–0021）
 
 AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边界匹配的条目。
 
@@ -22,3 +22,4 @@ AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边�
 - [ADR 0018 · CI 门禁与多语言工具链](0018-ci-gates-and-toolchain-standardization.md) — **触发域**：`mise --affected`/Clippy/Biome/`ast-grep`/`gitleaks`/`knip`、`tsc -b`、CI `rust-ci`/`nextest`/`workflow_call`、`release.yml`、`xtask`
 - [ADR 0019 · `core/platform`、`DesktopHost` 与零阻塞锁](0019-platform-layer-desktop-host-and-state-lock.md) — **触发域**：`pamu-platform` 单向 DAG、`DesktopHost`、`StreamSubscriptionRegistry`、`Mutex<State>` 零阻塞 I/O、共享 `GitCli`、`LinesCodec`
 - [ADR 0020 · 本地定时任务与零轮询调度](0020-scheduled-tasks.md) — **触发域**：`ScheduledTaskService`、`TaskSchedule`（`jiff`）、`15 s` 唤醒稳定与 `15 min` 宽限、`gate_command`、三模式会话归属、零并发信号量阻塞、工作区级联清理与干净临时 Worktree 回收
+- [ADR 0021 · 本地双向 MCP 平台、安全本地管道与双监听器隔离](0021-bidirectional-mcp-platform.md) — **触发域**：`local_ipc`（Windows SID DACL Named Pipe / Unix `0700` UDS `peer_cred`）、`threads` 三列演进与 `ON DELETE SET NULL`、`mcp-scratch/`、公共临时 Worktree 回收、`LocalMcpSettings`/`VaultResetTeardownHook`、双 HTTP 监听器物理隔离、NDJSON 重连桥、入站编排工具与出站 OAuth 2.1 网关

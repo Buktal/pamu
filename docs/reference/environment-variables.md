@@ -24,6 +24,9 @@
 | `PAMU_ANTIGRAVITY_VERSION_TIMEOUT_SECS`    | `90 s`（上限 `180 s`）        | 覆盖 Antigravity 版本探测超时秒数                                               |
 | `PAMU_ANTIGRAVITY_USAGE_TIMEOUT_SECS`      | `60 s`（上限 `180 s`）        | 覆盖 Antigravity 配额窗口读取超时秒数                                           |
 | `PAMU_ANTIGRAVITY_CATALOG_TIMEOUT_SECS`    | `90 s`（上限 `180 s`）        | 覆盖 Antigravity 模型目录探测超时秒数                                           |
+| `PAMU_MCP_PROXY_TOKEN`                     | 未设                          | 由 ACP Stdio 自动桥接注入给 `pamu mcp --http-proxy` 的短效 Bearer 鉴权令牌      |
+| `PAMU_MCP_SHIM_HEADERS_JSON`               | 未设                          | 由 Pamu 注入给按需启动的 `pamu mcp-compat-shim` 兼容垫片的请求头 JSON           |
+| `PAMU_PI_MCP_CONFIG_FILE`                  | 未设                          | 由 Pi 适配器注入给内置扩展的 `0600` 临时 MCP 服务配置文件路径                   |
 
 ## 识别的外部 / 适配器环境变量
 

@@ -180,6 +180,10 @@ _Avoid_: 插件（Plugin）、扩展包（Extension Pack）、提示词模板
 由用户配置或工作区声明、运行于 Pamu 之外的独立模型上下文协议（MCP）服务；对具备原生 MCP 能力的 Provider 经按会话配置原生直传，支持按工作区独立启用/禁用覆盖及经标准 MCP 客户端按需探活。
 _Avoid_: 内置工具、Agent 插件、远端函数
 
+**本地 MCP 服务（Local MCP Service）**:
+由 Pamu 同进程承载的双向模型上下文协议（MCP）平台，经跨平台同用户安全本地管道（Stdio 重连桥）与物理隔离的双 HTTP 监听器，对外向本机或授权外部 AI 客户端开放受控编排工具，对内为 Pamu 线程提供跨模型受管 Worktree 委派、精选工作台能力与出站 OAuth 2.1 令牌注入网关。
+_Avoid_: 内置 MCP 插件、本地 RPC 代理、远程守护进程
+
 ## 用量统计
 
 **用量记录（Usage Record）**:
