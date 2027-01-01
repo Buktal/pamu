@@ -15,6 +15,7 @@ import { formatPromptSelectionPreview } from "@/lib/selection-quotes";
 
 export type TraceStepKind =
   | "user_turn"
+  | "user_steer"
   | "reasoning"
   | "tool_call"
   | "subagent_summary"
