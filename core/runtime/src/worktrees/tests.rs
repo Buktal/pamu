@@ -1234,3 +1234,16 @@ fn round7_detect_initialized_submodules_ignores_gitmodules_includes() {
     let cli = GitCli::new(GitBinaryPolicy::Auto);
     assert!(!detect_initialized_submodules(&cli, &wt_root, &admin_dir));
 }
+
+/// Verifies `parse_merge_tree_conflict_files` extracts deduplicated NUL-delimited conflict paths
+/// before the empty terminator while skipping the leading tree OID and trailing messages.
+#[test]
+fn parses_merge_tree_conflict_files_from_nul_output() {
+    use super::merge_back::parse_merge_tree_conflict_files;
+
+    let raw = b"0123456789abcdef0123456789abcdef01234567\0src/app.rs\0README.md\0src/app.rs\0\0CONFLICT (content): Merge conflict in src/app.rs\0";
+    assert_eq!(
+        parse_merge_tree_conflict_files(raw),
+        vec!["src/app.rs".to_string(), "README.md".to_string()]
+    );
+}

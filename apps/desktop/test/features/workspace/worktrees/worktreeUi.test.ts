@@ -89,6 +89,7 @@ function makeWorktree(
     prunable: false,
     prunableReason: null,
     hasSubmodules: false,
+    mergedIntoTarget: false,
     dirty: {
       stagedCount: 1,
       unstagedCount: 2,

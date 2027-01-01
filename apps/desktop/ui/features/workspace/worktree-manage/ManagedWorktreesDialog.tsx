@@ -9,8 +9,9 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
   ManagedWorktreeThreadRef,
+  WorktreeMergeStrategy,
 } from "@pamu/contracts";
-import { AlertTriangle, FolderGit2, RefreshCw } from "lucide-react";
+import { AlertTriangle, FolderGit2, RefreshCw, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -26,13 +27,16 @@ import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 
 import { useWorkspacesQuery } from "@/features/workspace";
+import { BulkCleanupConfirmDialog } from "./BulkCleanupConfirmDialog";
 import {
+  type MergeBackPanelState,
   useManagedWorktreesDialogStore,
   type WorktreeRowError,
 } from "./managedWorktreesDialogStore";
 import { RemoveWorktreeConfirmDialog } from "./RemoveWorktreeConfirmDialog";
 import { useManagedWorktreesNavigationHandlers } from "./useManagedWorktreesNavigation";
 import { WorktreeManageRow } from "./WorktreeManageRow";
+import { classifyBulkCleanupCandidates } from "./worktreeManageModel";
 
 export interface ManagedWorktreesDialogBodyProps {
   workspaceName: string;
@@ -42,6 +46,8 @@ export interface ManagedWorktreesDialogBodyProps {
   pruningPath: string | null;
   busy: boolean;
   rowErrors: Record<string, WorktreeRowError>;
+  mergeBackPanel?: MergeBackPanelState | null;
+  merging?: boolean;
   autoRunWorktreeSetup?: boolean;
   togglingAutoRun?: boolean;
   onToggleAutoRunWorktreeSetup?: (next: boolean) => void;
@@ -51,19 +57,30 @@ export interface ManagedWorktreesDialogBodyProps {
   onRevealPath: (worktree: ManagedWorktreeInfo) => void;
   onRequestRemove: (worktree: ManagedWorktreeInfo) => void;
   onPrune: (worktree: ManagedWorktreeInfo) => void;
+  onOpenMergeBack?: (worktree: ManagedWorktreeInfo) => void;
+  onCloseMergeBack?: () => void;
+  onMergeBackTargetChange?: (branch: string) => void;
+  onMergeBackStrategyChange?: (strategy: WorktreeMergeStrategy) => void;
+  onMergeBackRemoveAfterChange?: (checked: boolean) => void;
+  onSubmitMergeBack?: () => void;
+  onRequestBulkCleanup?: () => void;
 }
 
-// Renders the Managed Worktrees dialog header with workspace title and refresh trigger.
+// Renders the Managed Worktrees dialog header with workspace title, bulk cleanup button, and refresh trigger.
 function ManagedWorktreesDialogHeader({
   workspaceName,
   loading,
   busy,
+  bulkCleanupCount,
   onReload,
+  onRequestBulkCleanup,
 }: {
   workspaceName: string;
   loading: boolean;
   busy: boolean;
+  bulkCleanupCount: number;
   onReload: () => void;
+  onRequestBulkCleanup?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -72,18 +89,38 @@ function ManagedWorktreesDialogHeader({
         <AppDialogTitle className="truncate text-xl font-semibold">
           {t("worktreeManage.dialogTitle")}
         </AppDialogTitle>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-testid="managed-worktrees-refresh"
-          disabled={loading || busy}
-          aria-label={t("worktreeManage.refreshAria")}
-          onClick={onReload}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          {loading ? <AppSpinner className="size-3.5" /> : <RefreshCw />}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onRequestBulkCleanup && bulkCleanupCount > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="managed-worktrees-bulk-cleanup"
+              disabled={loading || busy}
+              onClick={onRequestBulkCleanup}
+              className="rounded-lg"
+            >
+              <Sparkles data-icon="inline-start" />
+              <span>
+                {t("worktreeManage.bulkCleanup.headerAction", {
+                  count: bulkCleanupCount,
+                })}
+              </span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-testid="managed-worktrees-refresh"
+            disabled={loading || busy}
+            aria-label={t("worktreeManage.refreshAria")}
+            onClick={onReload}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            {loading ? <AppSpinner className="size-3.5" /> : <RefreshCw />}
+          </Button>
+        </div>
       </div>
       <AppDialogDescription className="break-words">
         {t("worktreeManage.dialogDescription", {
@@ -103,6 +140,8 @@ export function ManagedWorktreesDialogBody({
   pruningPath,
   busy,
   rowErrors,
+  mergeBackPanel,
+  merging,
   autoRunWorktreeSetup,
   togglingAutoRun,
   onToggleAutoRunWorktreeSetup,
@@ -112,9 +151,17 @@ export function ManagedWorktreesDialogBody({
   onRevealPath,
   onRequestRemove,
   onPrune,
+  onOpenMergeBack,
+  onCloseMergeBack,
+  onMergeBackTargetChange,
+  onMergeBackStrategyChange,
+  onMergeBackRemoveAfterChange,
+  onSubmitMergeBack,
+  onRequestBulkCleanup,
 }: ManagedWorktreesDialogBodyProps) {
   const { t } = useTranslation();
   const worktrees = list?.worktrees ?? [];
+  const bulkCleanupPlan = classifyBulkCleanupCandidates(worktrees);
 
   return (
     <>
@@ -122,7 +169,9 @@ export function ManagedWorktreesDialogBody({
         workspaceName={workspaceName}
         loading={loading}
         busy={busy}
+        bulkCleanupCount={bulkCleanupPlan.eligible.length}
         onReload={onReload}
+        onRequestBulkCleanup={onRequestBulkCleanup}
       />
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
@@ -201,11 +250,19 @@ export function ManagedWorktreesDialogBody({
                 error={rowErrors[worktree.path]}
                 pruning={pruningPath === worktree.path}
                 busy={busy}
+                mergeBackPanel={mergeBackPanel}
+                merging={merging}
                 onOpenThread={onOpenThread}
                 onStartThreadInWorktree={onStartThreadInWorktree}
                 onRevealPath={onRevealPath}
                 onRequestRemove={onRequestRemove}
                 onPrune={onPrune}
+                onOpenMergeBack={onOpenMergeBack}
+                onCloseMergeBack={onCloseMergeBack}
+                onMergeBackTargetChange={onMergeBackTargetChange}
+                onMergeBackStrategyChange={onMergeBackStrategyChange}
+                onMergeBackRemoveAfterChange={onMergeBackRemoveAfterChange}
+                onSubmitMergeBack={onSubmitMergeBack}
               />
             ))}
           </ul>
@@ -229,7 +286,14 @@ export function ManagedWorktreesDialog() {
   const workspace =
     workspaces.find((item) => item.id === dialog.workspaceId) ?? null;
   const workspaceName = workspace?.name ?? dialog.workspaceId ?? "";
-  const busy = dialog.removing || dialog.pruningPath !== null;
+  const busy =
+    dialog.removing ||
+    dialog.pruningPath !== null ||
+    dialog.merging ||
+    dialog.bulkCleaning;
+  const bulkCleanupPlan = classifyBulkCleanupCandidates(
+    dialog.list?.worktrees ?? [],
+  );
 
   return (
     <>
@@ -254,6 +318,8 @@ export function ManagedWorktreesDialog() {
             pruningPath={dialog.pruningPath}
             busy={busy}
             rowErrors={dialog.rowErrors}
+            mergeBackPanel={dialog.mergeBackPanel}
+            merging={dialog.merging}
             autoRunWorktreeSetup={workspace?.autoRunWorktreeSetup ?? false}
             togglingAutoRun={dialog.togglingAutoRun}
             onToggleAutoRunWorktreeSetup={(next) =>
@@ -265,6 +331,13 @@ export function ManagedWorktreesDialog() {
             onRevealPath={handleRevealPath}
             onRequestRemove={dialog.requestRemove}
             onPrune={(worktree) => void dialog.pruneWorktree(worktree)}
+            onOpenMergeBack={(worktree) => void dialog.openMergeBack(worktree)}
+            onCloseMergeBack={dialog.closeMergeBack}
+            onMergeBackTargetChange={dialog.setMergeBackTargetBranch}
+            onMergeBackStrategyChange={dialog.setMergeBackStrategy}
+            onMergeBackRemoveAfterChange={dialog.setMergeBackRemoveAfterMerge}
+            onSubmitMergeBack={() => void dialog.submitMergeBack()}
+            onRequestBulkCleanup={dialog.requestBulkCleanup}
           />
         </AppDialogContent>
       </Dialog>
@@ -276,6 +349,15 @@ export function ManagedWorktreesDialog() {
         onDeleteMergedBranchChange={dialog.setDeleteMergedBranch}
         onCancel={dialog.cancelRemove}
         onConfirm={() => void dialog.confirmRemove()}
+      />
+
+      <BulkCleanupConfirmDialog
+        confirm={dialog.bulkCleanupConfirm}
+        plan={bulkCleanupPlan}
+        cleaning={dialog.bulkCleaning}
+        onDeleteMergedBranchesChange={dialog.setBulkCleanupDeleteMergedBranches}
+        onCancel={dialog.cancelBulkCleanup}
+        onConfirm={() => void dialog.confirmBulkCleanup()}
       />
     </>
   );
