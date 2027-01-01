@@ -61,12 +61,16 @@ export function ShellSidebarFooter({
 }: ShellSidebarFooterProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const settingsLabel = settingsActive
     ? t("settings.backToWorkspace")
     : t("sidebar.settings");
   const settingsShortcut = formatShortcutLabel(
     getShortcutSpec(settingsActive ? "close-view" : "open-settings"),
     platform,
+    shortcutOverrides,
   );
   const isMac = platform === "macos";
 

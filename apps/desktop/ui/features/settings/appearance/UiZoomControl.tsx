@@ -37,9 +37,12 @@ export function buildZoomOptions(
 // Renders slash-separated platform shortcut hints for window zoom inside the row description.
 export function ZoomShortcutHint({ text }: { text: string }) {
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const items = ZOOM_SHORTCUT_SPECS.map((spec) => ({
     id: spec.id,
-    keys: formatShortcutKeys(spec, platform),
+    keys: formatShortcutKeys(spec, platform, shortcutOverrides),
   }));
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

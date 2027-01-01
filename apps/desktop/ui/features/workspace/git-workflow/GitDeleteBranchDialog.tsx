@@ -22,6 +22,68 @@ export interface GitDeleteBranchDialogBodyProps {
   onCancel: () => void;
 }
 
+// Renders Cancel and Delete/Force-delete footer actions shared by modal and body views.
+function GitDeleteBranchFooter({
+  forceRequired,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  forceRequired: boolean;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={pending}
+        data-testid="git-delete-branch-cancel"
+        onClick={onCancel}
+      >
+        {t("deleteThreadDialog.cancel")}
+      </Button>
+      <Button
+        type="button"
+        variant="destructive"
+        disabled={pending}
+        data-testid={
+          forceRequired
+            ? "git-delete-branch-force-confirm"
+            : "git-delete-branch-confirm"
+        }
+        onClick={onConfirm}
+      >
+        {pending && <AppSpinner />}
+        <span>
+          {forceRequired
+            ? t("git.deleteBranchForceConfirmAction")
+            : t("git.deleteBranchConfirmAction")}
+        </span>
+      </Button>
+    </>
+  );
+}
+
+// Renders the inline branch-delete error alert when a delete attempt fails or requires force.
+function GitDeleteBranchError({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <StatusAlert
+      tone="destructive"
+      data-testid="git-delete-branch-error"
+      icon={<AlertCircle />}
+      description={
+        <span className="whitespace-pre-wrap break-words">{error}</span>
+      }
+      className="rounded-xl py-2.5"
+    />
+  );
+}
+
 // Pure confirmation body shared between the modal dialog and static-markup tests.
 export function GitDeleteBranchDialogBody({
   branchName,
@@ -49,50 +111,15 @@ export function GitDeleteBranchDialogBody({
           : t("git.deleteBranchDialogDescription", { branch: branchName })
       }
       footer={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            data-testid="git-delete-branch-cancel"
-            onClick={onCancel}
-          >
-            {t("deleteThreadDialog.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={pending}
-            data-testid={
-              forceRequired
-                ? "git-delete-branch-force-confirm"
-                : "git-delete-branch-confirm"
-            }
-            onClick={() => onConfirm(forceRequired)}
-          >
-            {pending && <AppSpinner />}
-            <span>
-              {forceRequired
-                ? t("git.deleteBranchForceConfirmAction")
-                : t("git.deleteBranchConfirmAction")}
-            </span>
-          </Button>
-        </>
+        <GitDeleteBranchFooter
+          forceRequired={forceRequired}
+          pending={pending}
+          onCancel={onCancel}
+          onConfirm={() => onConfirm(forceRequired)}
+        />
       }
     >
-      {localizedError && (
-        <StatusAlert
-          tone="destructive"
-          data-testid="git-delete-branch-error"
-          icon={<AlertCircle />}
-          description={
-            <span className="whitespace-pre-wrap break-words">
-              {localizedError}
-            </span>
-          }
-          className="rounded-xl py-2.5"
-        />
-      )}
+      <GitDeleteBranchError error={localizedError} />
     </ConfirmDialogBody>
   );
 }
@@ -135,54 +162,17 @@ export function GitDeleteBranchDialog() {
         }
       }}
       footer={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            data-testid="git-delete-branch-cancel"
-            onClick={() =>
-              gitWorkflowStore.getState().closeDeleteBranchDialog()
-            }
-          >
-            {t("deleteThreadDialog.cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={pending}
-            data-testid={
-              forceRequired
-                ? "git-delete-branch-force-confirm"
-                : "git-delete-branch-confirm"
-            }
-            onClick={() =>
-              void gitWorkflowStore.getState().submitDeleteBranch(forceRequired)
-            }
-          >
-            {pending && <AppSpinner />}
-            <span>
-              {forceRequired
-                ? t("git.deleteBranchForceConfirmAction")
-                : t("git.deleteBranchConfirmAction")}
-            </span>
-          </Button>
-        </>
+        <GitDeleteBranchFooter
+          forceRequired={forceRequired}
+          pending={pending}
+          onCancel={() => gitWorkflowStore.getState().closeDeleteBranchDialog()}
+          onConfirm={() =>
+            void gitWorkflowStore.getState().submitDeleteBranch(forceRequired)
+          }
+        />
       }
     >
-      {localizedError && (
-        <StatusAlert
-          tone="destructive"
-          data-testid="git-delete-branch-error"
-          icon={<AlertCircle />}
-          description={
-            <span className="whitespace-pre-wrap break-words">
-              {localizedError}
-            </span>
-          }
-          className="rounded-xl py-2.5"
-        />
-      )}
+      <GitDeleteBranchError error={localizedError} />
     </ConfirmDialog>
   );
 }

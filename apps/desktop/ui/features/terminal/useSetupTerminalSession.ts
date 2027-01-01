@@ -11,6 +11,7 @@ import {
   createSetupTerminal,
   stopTerminal,
 } from "@/agent/client";
+import { extractErrorMessage } from "@/i18n";
 import type { SetupTerminalRequest } from "@/state";
 import type { TerminalConnectionState } from "./terminalViewportController";
 
@@ -45,10 +46,7 @@ export interface UseSetupTerminalSessionResult
 }
 
 function formatSetupError(error: unknown): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return String(error);
+  return extractErrorMessage(error) ?? String(error);
 }
 
 // Awaits the caller's sync or async readiness recheck and delivers completion or error in finally.

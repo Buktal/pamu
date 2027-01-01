@@ -487,9 +487,11 @@ function useTraceToolbarBridge(params: {
   }, [anomalyCount, loading, nativeSession, refreshing]);
 
   useEffect(() => {
-    if (refreshNonce === lastRefreshNonceRef.current) return;
+    const prev = lastRefreshNonceRef.current;
     lastRefreshNonceRef.current = refreshNonce;
-    onRefresh();
+    if (refreshNonce > prev) {
+      onRefresh();
+    }
   }, [onRefresh, refreshNonce]);
 }
 

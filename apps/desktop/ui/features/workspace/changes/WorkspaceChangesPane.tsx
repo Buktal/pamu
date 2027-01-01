@@ -244,6 +244,7 @@ export function WorkspaceChangesPane({
         loading={vm.history.loading}
         loadingMore={vm.history.loadingMore}
         error={vm.history.error}
+        loadMoreError={vm.history.loadMoreError}
         expandedOid={vm.history.expandedOid}
         filesByOid={vm.history.filesByOid}
         filesLoadingOid={vm.history.filesLoadingOid}

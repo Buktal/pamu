@@ -168,14 +168,19 @@ export function useThreadSearchPaletteEntries(params: {
     t,
   } = params;
   const hostPlatform = useSettingsStore((state) => state.hostInfo.platform);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
   const activeView = useNavigationStore((state) => state.activeView);
 
   const formatShortcutHint = useCallback(
     (id: Parameters<typeof getShortcutSpec>[0]) =>
-      formatShortcutKeys(getShortcutSpec(id), hostPlatform).join(
-        hostPlatform === "macos" ? "" : "+",
-      ),
-    [hostPlatform],
+      formatShortcutKeys(
+        getShortcutSpec(id),
+        hostPlatform,
+        shortcutOverrides,
+      ).join(hostPlatform === "macos" ? "" : "+"),
+    [hostPlatform, shortcutOverrides],
   );
 
   return useMemo(() => {

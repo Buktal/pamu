@@ -34,6 +34,7 @@ export interface GitHistoryState {
   loading: boolean;
   loadingMore: boolean;
   error: string | null;
+  loadMoreError: string | null;
   expandedOid: string | null;
   filesByOid: Record<string, GitCommitFileEntry[]>;
   filesLoadingOid: string | null;
@@ -57,7 +58,7 @@ export interface GitHistoryState {
 function toHistoryChangeEntry(file: GitCommitFileEntry): GitChangeEntry {
   return {
     path: file.path,
-    workspaceRelativePath: file.path,
+    workspaceRelativePath: file.workspaceRelativePath,
     originalPath: file.originalPath,
     kind: file.kind,
     staged: false,
@@ -97,6 +98,7 @@ function useHistoryLogList(
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [reloadGeneration, setReloadGeneration] = useState(0);
   const logSeqRef = useRef(0);
   const prevRootKeyRef = useRef<string | null>(rootKey);
@@ -108,14 +110,19 @@ function useHistoryLogList(
     setCommits([]);
     setNextCursor(null);
     setHasMore(false);
+    setLoading(false);
+    setLoadingMore(false);
     setError(null);
+    setLoadMoreError(null);
   }, [rootKey]);
 
   useEffect(() => {
     if (!active || !workspaceId || !refreshKey) return;
     const seq = ++logSeqRef.current;
     setLoading(true);
+    setLoadingMore(false);
     setError(null);
+    setLoadMoreError(null);
     void getGitLog({
       workspaceId,
       cursor: null,
@@ -146,6 +153,7 @@ function useHistoryLogList(
     }
     const seq = ++logSeqRef.current;
     setLoadingMore(true);
+    setLoadMoreError(null);
     void getGitLog({
       workspaceId,
       cursor: nextCursor,
@@ -164,7 +172,7 @@ function useHistoryLogList(
       })
       .catch((err) => {
         if (logSeqRef.current !== seq) return;
-        setError(extractErrorMessage(err));
+        setLoadMoreError(extractErrorMessage(err));
       })
       .finally(() => {
         if (logSeqRef.current === seq) {
@@ -179,6 +187,7 @@ function useHistoryLogList(
     loading,
     loadingMore,
     error,
+    loadMoreError,
     reloadGeneration,
     loadMore,
   };
@@ -205,17 +214,12 @@ function useHistoryCommitFiles(
   useEffect(() => {
     const nextResetKey = `${rootKey ?? ""}:${reloadGeneration}`;
     if (prevResetKeyRef.current === nextResetKey) return;
-    const rootChanged = !prevResetKeyRef.current.startsWith(
-      `${rootKey ?? ""}:`,
-    );
     prevResetKeyRef.current = nextResetKey;
     filesSeqRef.current += 1;
     setFilesByOid({});
     setFilesErrorByOid({});
     setFilesLoadingOid(null);
-    if (rootChanged) {
-      setExpandedOid(null);
-    }
+    setExpandedOid(null);
   }, [rootKey, reloadGeneration]);
 
   const loadCommitFiles = useCallback(
@@ -280,6 +284,7 @@ function useHistoryCommitDiff(
   rootKey: string | null,
   workspaceId: string | null,
   worktreePath: string | null,
+  reloadGeneration: number,
 ) {
   const [selectedFile, setSelectedFile] = useState<SelectedHistoryFile | null>(
     null,
@@ -290,17 +295,18 @@ function useHistoryCommitDiff(
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
   const diffSeqRef = useRef(0);
-  const prevRootKeyRef = useRef<string | null>(rootKey);
+  const prevResetKeyRef = useRef(`${rootKey ?? ""}:${reloadGeneration}`);
 
   useEffect(() => {
-    if (prevRootKeyRef.current === rootKey) return;
-    prevRootKeyRef.current = rootKey;
+    const nextResetKey = `${rootKey ?? ""}:${reloadGeneration}`;
+    if (prevResetKeyRef.current === nextResetKey) return;
+    prevResetKeyRef.current = nextResetKey;
     diffSeqRef.current += 1;
     setSelectedFile(null);
     setCommitDiff(null);
     setDiffError(null);
     setDiffLoading(false);
-  }, [rootKey]);
+  }, [rootKey, reloadGeneration]);
 
   const loadCommitDiff = useCallback(
     async (commitOid: string, path: string) => {
@@ -402,7 +408,12 @@ export function useGitHistory(
     worktreePath,
     log.reloadGeneration,
   );
-  const diff = useHistoryCommitDiff(rootKey, workspaceId, worktreePath);
+  const diff = useHistoryCommitDiff(
+    rootKey,
+    workspaceId,
+    worktreePath,
+    log.reloadGeneration,
+  );
   const refresh = useCallback(() => {
     setManualNonce((n) => n + 1);
   }, []);
@@ -413,6 +424,7 @@ export function useGitHistory(
     loading: log.loading,
     loadingMore: log.loadingMore,
     error: log.error,
+    loadMoreError: log.loadMoreError,
     expandedOid: files.expandedOid,
     filesByOid: files.filesByOid,
     filesLoadingOid: files.filesLoadingOid,

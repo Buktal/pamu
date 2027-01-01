@@ -20,7 +20,10 @@ import {
 import i18n, { extractErrorMessage } from "@/i18n";
 import { appToast } from "@/state";
 import type { ManagedWorktreesDialogState } from "./managedWorktreesDialogStore";
-import { resolveMergeTargetOptions } from "./worktreeManageModel";
+import {
+  resolveMergeTargetOptions,
+  worktreeBranchRetentionReasonKey,
+} from "./worktreeManageModel";
 
 export interface MergeBackPanelState {
   worktreePath: string;
@@ -150,11 +153,12 @@ export async function executeOpenMergeBack(
   }
 }
 
-// Emits a localized toast summarizing a completed merge-back result.
+// Emits localized toasts summarizing a completed merge-back result and any skipped cleanup or retained branch.
 function emitMergeBackSuccessToast(
   result: MergeBackManagedWorktreeResult,
   fallbackSource: string,
   fallbackTarget: string,
+  removeAfterMerge: boolean,
 ): void {
   const source = result.sourceBranch ?? fallbackSource;
   const target = result.targetBranch ?? fallbackTarget;
@@ -167,12 +171,25 @@ function emitMergeBackSuccessToast(
         }),
       ),
     );
-    return;
+  } else {
+    const key = result.removedWorktree
+      ? "worktreeManage.mergeBack.mergedAndCleanedNotice"
+      : "worktreeManage.mergeBack.mergedNotice";
+    appToast.success(String(i18n.t(key, { source, target })));
   }
-  const key = result.removedWorktree
-    ? "worktreeManage.mergeBack.mergedAndCleanedNotice"
-    : "worktreeManage.mergeBack.mergedNotice";
-  appToast.success(String(i18n.t(key, { source, target })));
+  if (result.branchRetentionReason) {
+    appToast.info(
+      String(
+        i18n.t(worktreeBranchRetentionReasonKey(result.branchRetentionReason), {
+          branch: source,
+        }),
+      ),
+    );
+  } else if (removeAfterMerge && !result.removedWorktree) {
+    appToast.info(
+      String(i18n.t("worktreeManage.mergeBack.cleanupSkippedNotice")),
+    );
+  }
 }
 
 // Executes local merge-back for the active inline panel, updating errors or refreshing the dialog.
@@ -208,7 +225,12 @@ export async function executeSubmitMergeBack(
     });
 
     if (result.status === "merged" || result.status === "already_merged") {
-      emitMergeBackSuccessToast(result, panel.sourceBranch, panel.targetBranch);
+      emitMergeBackSuccessToast(
+        result,
+        panel.sourceBranch,
+        panel.targetBranch,
+        panel.removeAfterMerge,
+      );
       if (result.removedWorktree) {
         callbacks.notifyRemoved(workspaceId, panel.worktreePath);
         await callbacks.syncActiveThread(workspaceId, panel.worktreePath);

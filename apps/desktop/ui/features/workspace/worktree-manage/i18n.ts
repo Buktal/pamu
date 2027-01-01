@@ -129,6 +129,7 @@ export const worktreeManageLocale = defineLocaleBundle({
         mergedAndCleanedNotice:
           "已将「{{source}}」合并到「{{target}}」，并清理了工作副本。",
         alreadyMergedNotice: "「{{source}}」已合并到「{{target}}」。",
+        cleanupSkippedNotice: "该工作副本因受保护而保留未删除。",
         errorTitle: "无法合并回分支",
         errorMainCheckoutDirty:
           "主工作区存在未提交改动，请先提交或暂存后再合并。",
@@ -300,6 +301,8 @@ export const worktreeManageLocale = defineLocaleBundle({
           'Merged "{{source}}" into "{{target}}" and cleaned up the worktree.',
         alreadyMergedNotice:
           '"{{source}}" is already merged into "{{target}}".',
+        cleanupSkippedNotice:
+          "The worktree was kept because it is locked or contains submodules.",
         errorTitle: "Cannot merge back",
         errorMainCheckoutDirty:
           "Main workspace checkout has uncommitted changes. Commit or stash them before merging.",

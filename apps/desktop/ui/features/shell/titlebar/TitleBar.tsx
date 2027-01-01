@@ -4,6 +4,7 @@
  * side-pane toggle, and Win/Linux window buttons (when the main sheet is the rightmost sheet).
  */
 
+import type { HostPlatform, ShortcutBindingOverride } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   ChevronRight,
@@ -252,6 +253,40 @@ function ReturnToSidePaneButton() {
   );
 }
 
+// Formats the platform-aware shortcut tooltip labels displayed across TitleBar controls.
+function formatTitleBarShortcuts(
+  platform: HostPlatform,
+  overrides: Readonly<Record<string, ShortcutBindingOverride | undefined>>,
+) {
+  return {
+    newThreadShortcutLabel: formatShortcutLabel(
+      NEW_THREAD_SPEC,
+      platform,
+      overrides,
+    ),
+    findShortcutLabel: formatShortcutLabel(
+      FIND_IN_THREAD_SPEC,
+      platform,
+      overrides,
+    ),
+    sidebarShortcutLabel: formatShortcutLabel(
+      TOGGLE_SIDEBAR_SPEC,
+      platform,
+      overrides,
+    ),
+    sidePaneShortcutLabel: formatShortcutLabel(
+      TOGGLE_SIDE_PANE_SPEC,
+      platform,
+      overrides,
+    ),
+    terminalShortcutLabel: formatShortcutLabel(
+      TOGGLE_TERMINAL_SPEC,
+      platform,
+      overrides,
+    ),
+  };
+}
+
 // Single canvas-integrated h-12 (48px) top bar unifying window dragging, thread header, utilities, and native-feel controls.
 export function TitleBar({
   threadChrome = null,
@@ -273,26 +308,22 @@ export function TitleBar({
   const activeView = useNavigationStore((state) => state.activeView);
   const startNewThread = useNavigationStore((state) => state.startNewThread);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
+  );
 
   const isMac = platform === "macos";
   const isWindows = platform === "windows";
   const showCollapsedBrandControls =
     !hideCollapsedBrandControls && !sidebarOpen && activeView !== "settings";
   const hostActionsAvailable = isDesktopHost();
-  const newThreadShortcutLabel = formatShortcutLabel(NEW_THREAD_SPEC, platform);
-  const findShortcutLabel = formatShortcutLabel(FIND_IN_THREAD_SPEC, platform);
-  const sidebarShortcutLabel = formatShortcutLabel(
-    TOGGLE_SIDEBAR_SPEC,
-    platform,
-  );
-  const sidePaneShortcutLabel = formatShortcutLabel(
-    TOGGLE_SIDE_PANE_SPEC,
-    platform,
-  );
-  const terminalShortcutLabel = formatShortcutLabel(
-    TOGGLE_TERMINAL_SPEC,
-    platform,
-  );
+  const {
+    newThreadShortcutLabel,
+    findShortcutLabel,
+    sidebarShortcutLabel,
+    sidePaneShortcutLabel,
+    terminalShortcutLabel,
+  } = formatTitleBarShortcuts(platform, shortcutOverrides);
   const reservedLeftClass = resolveLeftHeaderReserveClass(
     reservedLeftSlot,
     isMac,
