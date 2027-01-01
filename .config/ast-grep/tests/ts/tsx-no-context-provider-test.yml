@@ -1,0 +1,39 @@
+id: tsx-no-context-provider
+valid:
+  - |
+    export function FieldWrapper({ value, children }: { value: string; children: ReactNode }) {
+      return <FormFieldContext value={value}>{children}</FormFieldContext>;
+    }
+  - |
+    export function TooltipWrapper({ children }: { children: ReactNode }) {
+      return <TooltipPrimitive.Provider delay={0}>{children}</TooltipPrimitive.Provider>;
+    }
+  - |
+    export function ToasterWrapper({ children }: { children: ReactNode }) {
+      return <Toast.Provider timeout={4000}>{children}</Toast.Provider>;
+    }
+  - |
+    export function renderWithContext(ctx: unknown, child: ReactNode) {
+      return createElement(MarkdownWorkspaceContext, { value: ctx }, child);
+    }
+  - |
+    export function renderWithReactContext(pool: unknown, child: ReactNode) {
+      return React.createElement(WorkerPoolContext, { value: pool }, child);
+    }
+invalid:
+  - |
+    export function FieldWrapper({ value, children }: { value: string; children: ReactNode }) {
+      return <FormFieldContext.Provider value={value}>{children}</FormFieldContext.Provider>;
+    }
+  - |
+    export function SelfClosingProvider({ value }: { value: boolean }) {
+      return <InsideMarkdownLinkContext.Provider value={value} />;
+    }
+  - |
+    export function renderWithLegacyProvider(ctx: unknown, child: ReactNode) {
+      return createElement(MarkdownWorkspaceContext.Provider, { value: ctx }, child);
+    }
+  - |
+    export function renderWithReactLegacyProvider(pool: unknown, child: ReactNode) {
+      return React.createElement(WorkerPoolContext.Provider, { value: pool }, child);
+    }

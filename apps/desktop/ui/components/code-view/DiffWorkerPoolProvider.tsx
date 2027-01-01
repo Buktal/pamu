@@ -10,9 +10,5 @@ import { useDiffWorkerPool } from "./useDiffWorkerPool";
 // Provides the shared ref-counted `@pierre/diffs` `WorkerPoolContext` to descendant `<CodeView>` instances.
 export function DiffWorkerPoolProvider({ children }: { children?: ReactNode }) {
   const workerPool = useDiffWorkerPool();
-  return (
-    <WorkerPoolContext.Provider value={workerPool}>
-      {children}
-    </WorkerPoolContext.Provider>
-  );
+  return <WorkerPoolContext value={workerPool}>{children}</WorkerPoolContext>;
 }

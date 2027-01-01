@@ -1,0 +1,39 @@
+id: tsx-no-context-provider
+language: tsx
+severity: error
+message: "React 19 deprecates `<*Context.Provider>` and `createElement(*Context.Provider, ...)`; render `<*Context value={...}>` or pass the Context directly instead."
+files:
+  - "apps/desktop/ui/**/*.{ts,tsx}"
+  - "apps/desktop/test/**/*.{ts,tsx}"
+rule:
+  any:
+    - kind: member_expression
+      inside:
+        any:
+          - kind: jsx_opening_element
+          - kind: jsx_self_closing_element
+      all:
+        - has:
+            field: object
+            regex: "Context$"
+        - has:
+            field: property
+            regex: "^Provider$"
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            any:
+              - pattern: createElement
+              - pattern: React.createElement
+        - has:
+            field: arguments
+            has:
+              kind: member_expression
+              all:
+                - has:
+                    field: object
+                    regex: "Context$"
+                - has:
+                    field: property
+                    regex: "^Provider$"

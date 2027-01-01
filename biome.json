@@ -95,6 +95,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -163,6 +169,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -203,6 +215,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -259,6 +277,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -309,6 +333,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -352,6 +382,10 @@
               "level": "error",
               "options": {
                 "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  },
                   "@/components/ui/dialog": {
                     "importNames": [
                       "DialogContent",
@@ -471,6 +505,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -521,6 +561,12 @@
             "noRestrictedImports": {
               "level": "error",
               "options": {
+                "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  }
+                },
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
@@ -579,6 +625,10 @@
               "level": "error",
               "options": {
                 "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  },
                   "@/components/ui/dialog": {
                     "importNames": [
                       "DialogContent",
@@ -687,6 +737,10 @@
               "level": "error",
               "options": {
                 "paths": {
+                  "react": {
+                    "importNames": ["forwardRef", "ForwardedRef"],
+                    "message": "React 19 deprecates forwardRef and ForwardedRef; pass `ref?: Ref<T>` as a regular component prop instead."
+                  },
                   "@/components/ui/dialog": {
                     "importNames": [
                       "DialogContent",

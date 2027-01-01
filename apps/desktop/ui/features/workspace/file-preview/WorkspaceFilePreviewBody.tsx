@@ -97,9 +97,9 @@ function PreviewMarkdownContent({
       data-selection-source-path={relativePath}
       className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
     >
-      <MarkdownWorkspaceContext.Provider value={markdownPreviewCtx}>
+      <MarkdownWorkspaceContext value={markdownPreviewCtx}>
         <MarkdownContent content={content} />
-      </MarkdownWorkspaceContext.Provider>
+      </MarkdownWorkspaceContext>
       {selectionBar.activeThreadId ? (
         <SelectionActionFloatingBar
           selection={selectionBar.selection}

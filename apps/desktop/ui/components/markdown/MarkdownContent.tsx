@@ -418,7 +418,7 @@ export const MarkdownContent = memo(function MarkdownContent({
         </div>
       )}
     >
-      <MarkdownRenderContext.Provider value={renderContext}>
+      <MarkdownRenderContext value={renderContext}>
         <div
           ref={containerRef}
           data-markdown-content=""
@@ -445,7 +445,7 @@ export const MarkdownContent = memo(function MarkdownContent({
             {normalizedMarkdown}
           </Streamdown>
         </div>
-      </MarkdownRenderContext.Provider>
+      </MarkdownRenderContext>
     </ErrorBoundary>
   );
 });

@@ -628,6 +628,21 @@ describe("check-repo-invariants.ts", () => {
       expect(rawOverlay.exitCode).not.toBe(0);
       expect(rawOverlay.stderr).toContain("lint/style/noRestrictedImports");
     }
+    for (const target of [
+      "apps/desktop/ui/features/threads/bad-forward-ref.tsx",
+      "apps/desktop/ui/components/bad-forward-ref.tsx",
+      "apps/desktop/ui/lib/bad-forward-ref.ts",
+      "apps/desktop/test/bad-forward-ref.test.ts",
+    ]) {
+      const forwardRefImport = lintFixture(
+        target,
+        'import { forwardRef, type ForwardedRef } from "react";\nexport { forwardRef, type ForwardedRef };\n',
+      );
+      expect(forwardRefImport.exitCode).not.toBe(0);
+      expect(forwardRefImport.stderr).toContain(
+        "lint/style/noRestrictedImports",
+      );
+    }
     const allowedDialogContainer = lintFixture(
       "apps/desktop/ui/features/threads/ok-dialog.tsx",
       'import { Dialog, DialogHeader } from "@/components/ui/dialog";\nexport { Dialog, DialogHeader };\n',

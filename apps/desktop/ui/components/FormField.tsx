@@ -307,13 +307,13 @@ export function FormField({
   );
 
   return (
-    <FormFieldRegistryContext.Provider value={registryValue}>
-      <FormFieldContext.Provider value={contextValue}>
+    <FormFieldRegistryContext value={registryValue}>
+      <FormFieldContext value={contextValue}>
         <Field className={cn("gap-1.5", className)} {...props}>
           {children}
         </Field>
-      </FormFieldContext.Provider>
-    </FormFieldRegistryContext.Provider>
+      </FormFieldContext>
+    </FormFieldRegistryContext>
   );
 }
 

@@ -9,9 +9,5 @@ import { StatusCapsuleContext } from "./useStatusCapsuleOpen";
 export function StatusCapsuleGroup({ children }: { children: ReactNode }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const value = useMemo(() => ({ openId, setOpenId }), [openId]);
-  return (
-    <StatusCapsuleContext.Provider value={value}>
-      {children}
-    </StatusCapsuleContext.Provider>
-  );
+  return <StatusCapsuleContext value={value}>{children}</StatusCapsuleContext>;
 }

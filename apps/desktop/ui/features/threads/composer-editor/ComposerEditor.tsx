@@ -37,8 +37,8 @@ import {
   type LexicalNode,
 } from "lexical";
 import {
-  forwardRef,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -106,6 +106,7 @@ export interface ComposerEditorProps {
   onSubmit: () => void;
   onModEnterSubmit?: () => void;
   onPasteFiles?: (event: ClipboardEvent, bypassOversizedText?: boolean) => void;
+  ref?: Ref<ComposerEditorHandle>;
 }
 
 // Replaces editor contents with plain text paragraphs synchronously without triggering user-edit loops.
@@ -364,7 +365,7 @@ interface ComposerInnerBridgeProps {
   onChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
   onModEnterSubmit?: () => void;
-  editorHandleRef: React.ForwardedRef<ComposerEditorHandle>;
+  editorHandleRef: Ref<ComposerEditorHandle> | undefined;
 }
 
 // Internal Lexical plugin bridging imperative handles, draft hydration, IME-safe Enter submit, and change listeners.
@@ -584,36 +585,31 @@ function ComposerInnerBridge({
 }
 
 // Shared Lexical rich-token composer editor supporting atomic `@` workspace references, IME safety, and slash extensions.
-export const ComposerEditor = forwardRef<
-  ComposerEditorHandle,
-  ComposerEditorProps
->(function ComposerEditor(
-  {
-    editorKey,
-    workspaceId = null,
-    worktreePath = null,
-    providerInstanceId = null,
-    activeProvider = null,
-    value,
-    richDraft,
-    placeholder,
-    ariaLabel,
-    disabled = false,
-    allowEmptySubmit = false,
-    submitOnEnter = true,
-    minRows = 2,
-    className,
-    extraNodes = [],
-    extraPlugins,
-    extraPopoverOpen = false,
-    promptHistory,
-    onChange,
-    onSubmit,
-    onModEnterSubmit,
-    onPasteFiles,
-  },
-  forwardedRef,
-) {
+export function ComposerEditor({
+  editorKey,
+  workspaceId = null,
+  worktreePath = null,
+  providerInstanceId = null,
+  activeProvider = null,
+  value,
+  richDraft,
+  placeholder,
+  ariaLabel,
+  disabled = false,
+  allowEmptySubmit = false,
+  submitOnEnter = true,
+  minRows = 2,
+  className,
+  extraNodes = [],
+  extraPlugins,
+  extraPopoverOpen = false,
+  promptHistory,
+  onChange,
+  onSubmit,
+  onModEnterSubmit,
+  onPasteFiles,
+  ref,
+}: ComposerEditorProps) {
   const mentionPopoverOpenRef = useRef(false);
   const skillPopoverOpenRef = useRef(false);
   const extraPopoverOpenRef = useRef(extraPopoverOpen);
@@ -755,9 +751,9 @@ export const ComposerEditor = forwardRef<
           onChange={onChange}
           onSubmit={onSubmit}
           onModEnterSubmit={onModEnterSubmit}
-          editorHandleRef={forwardedRef}
+          editorHandleRef={ref}
         />
       </LexicalComposer>
     </div>
   );
-});
+}
