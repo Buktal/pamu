@@ -23,7 +23,7 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -422,9 +422,11 @@ function SettingsNavGroup({
 export function SettingsSidebar({
   hideBrandBadge = false,
   compact,
+  footerLeadingSlot,
 }: {
   hideBrandBadge?: boolean;
   compact?: boolean;
+  footerLeadingSlot?: ReactNode;
 } = {}) {
   const { t } = useTranslation();
   const hookCompact = useCompactSettingsRail();
@@ -568,6 +570,7 @@ export function SettingsSidebar({
           onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
           settingsActive
           onOpenSettings={() => setActiveView("home")}
+          leadingSlot={footerLeadingSlot}
         />
       )}
     </aside>

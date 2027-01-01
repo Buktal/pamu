@@ -60,6 +60,7 @@ import {
   resolveActiveLogFilePath,
 } from "@/features/shell/thread-menu";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
+import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { useThreadExport } from "@/features/threads/export";
 import {
   evaluateSidebarThreadForkAvailability,
@@ -214,6 +215,18 @@ function SidebarThreadListHeader({
         </AppTooltipContent>
       </Tooltip>
     </div>
+  );
+}
+
+// Renders the Help dropdown trigger styled for the bottom sidebar footer rail.
+function SidebarFooterHelpMenu() {
+  return (
+    <TitleBarHelpMenu
+      side="top"
+      triggerSize="icon-lg"
+      triggerClassName="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      testId="sidebar-help-menu-trigger"
+    />
   );
 }
 
@@ -763,6 +776,7 @@ export function Sidebar({
         onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
         settingsActive={false}
         onOpenSettings={() => setActiveView("settings")}
+        leadingSlot={<SidebarFooterHelpMenu />}
       />
 
       <SidebarDialogs

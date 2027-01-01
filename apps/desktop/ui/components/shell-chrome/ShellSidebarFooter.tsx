@@ -7,6 +7,7 @@
 import type { ThemePreference } from "@pamu/contracts";
 import { cn } from "cn";
 import { Monitor, Moon, Settings, Sun } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -31,6 +32,7 @@ export interface ShellSidebarFooterProps {
   onSelectTheme: (theme: ThemePreference) => void;
   settingsActive: boolean;
   onOpenSettings: () => void;
+  leadingSlot?: ReactNode;
 }
 
 const THEME_OPTIONS: readonly {
@@ -55,6 +57,7 @@ export function ShellSidebarFooter({
   onSelectTheme,
   settingsActive,
   onOpenSettings,
+  leadingSlot,
 }: ShellSidebarFooterProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
@@ -72,6 +75,7 @@ export function ShellSidebarFooter({
       data-testid="shell-sidebar-footer"
       className="flex items-center justify-end gap-1.5 pt-2 pr-2.5 pb-4 pl-3.5"
     >
+      {leadingSlot}
       <DropdownMenu>
         <Tooltip>
           <TooltipTrigger

@@ -5,7 +5,7 @@
 import type { HostPlatform, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
 import { MessageCirclePlus } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, type RefObject, Suspense, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
@@ -66,8 +66,11 @@ import {
   type TitleBarBreadcrumbItem,
   type TitleBarThreadChrome,
 } from "./titlebar/TitleBar";
+import { TitleBarHelpMenu } from "./titlebar/TitleBarHelpMenu";
 import type { TitleBarThreadTitleMenuConfig } from "./titlebar/TitleBarThreadTitle";
+import type { TitleBarTraceControlsConfig } from "./titlebar/TitleBarTraceControls";
 import { useTitleBarThreadMenu } from "./titlebar/useTitleBarThreadMenu";
+import { useTitleBarTraceControls } from "./titlebar/useTitleBarTraceControls";
 import { useAppShellStage } from "./useAppShellStage";
 
 const NEW_THREAD_SPEC = getShortcutSpec("new-thread");
@@ -280,6 +283,7 @@ function buildTitleBarThreadChrome(params: {
   threadSearchOpen: boolean;
   toggleThreadSearch: () => void;
   threadMenu: TitleBarThreadTitleMenuConfig | null;
+  traceControls: TitleBarTraceControlsConfig | null;
   t: SimpleTranslateFn;
 }): TitleBarThreadChrome | null {
   const {
@@ -293,6 +297,7 @@ function buildTitleBarThreadChrome(params: {
     threadSearchOpen,
     toggleThreadSearch,
     threadMenu,
+    traceControls,
     t,
   } = params;
   if (!stageThreadId || !projectedActiveThread) return null;
@@ -323,7 +328,7 @@ function buildTitleBarThreadChrome(params: {
       activeExecutionRoot?.gitBranch ??
       projectedActiveThread.worktreeBranch ??
       null,
-    gitBranchSlot: <GitBranchSwitcher variant="titlebar" />,
+    gitBranchSlot: <GitBranchSwitcher variant="titlebar" embedded />,
     isArchived: projectedActiveThread.archivedAt !== null,
     isRecovering,
     stageMode,
@@ -331,6 +336,7 @@ function buildTitleBarThreadChrome(params: {
     searchOpen: threadSearchOpen,
     onToggleSearch: toggleThreadSearch,
     threadMenu,
+    traceControls,
   };
 }
 
@@ -352,12 +358,14 @@ function openCodeReviewComment(
 function DesktopStageContent({
   stage,
   composerGitSlot,
+  traceSearchInputRef,
   onBreadcrumbChange,
   onRequestDeleteThread,
   onOpenCodeComment,
 }: {
   stage: ReturnType<typeof useAppShellStage>;
   composerGitSlot: React.ReactNode;
+  traceSearchInputRef: RefObject<HTMLInputElement | null>;
   onBreadcrumbChange: (value: readonly TitleBarBreadcrumbItem[] | null) => void;
   onRequestDeleteThread: (thread: Thread) => void;
   onOpenCodeComment: (comment: CodeReviewCommentTarget) => void;
@@ -378,6 +386,7 @@ function DesktopStageContent({
         <ThreadTraceView
           key={`trace:${stage.activeThread.id}`}
           thread={stage.projectedActiveThread ?? stage.activeThread}
+          searchInputRef={traceSearchInputRef}
         />
       ) : (
         <ThreadView
@@ -416,7 +425,12 @@ export function DesktopShell() {
   const [schedulesBreadcrumb, setSchedulesBreadcrumb] = useState<
     readonly TitleBarBreadcrumbItem[] | null
   >(null);
+  const traceSearchInputRef = useRef<HTMLInputElement | null>(null);
   const stage = useAppShellStage();
+  const { traceControls, traceNativeSession } = useTitleBarTraceControls({
+    stageMode: stage.threadStageMode,
+    searchInputRef: traceSearchInputRef,
+  });
   const gitStatus = useWorkspaceGitStore((state) => state.status);
   const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
@@ -460,6 +474,8 @@ export function DesktopShell() {
       stage.activeExecutionRoot?.isGitRepo ??
       stage.activeThreadWorkspace?.isGitRepo ??
       false,
+    stageMode: stage.threadStageMode,
+    traceNativeSession,
     onRequestDelete: setPendingBannerDelete,
   });
 
@@ -474,6 +490,7 @@ export function DesktopShell() {
     threadSearchOpen: stage.threadSearchOpen,
     toggleThreadSearch: stage.toggleThreadSearch,
     threadMenu: titleBarThreadMenu,
+    traceControls,
     t,
   });
 
@@ -481,6 +498,7 @@ export function DesktopShell() {
     <DesktopStageContent
       stage={stage}
       composerGitSlot={composerGitSlot}
+      traceSearchInputRef={traceSearchInputRef}
       onBreadcrumbChange={setSchedulesBreadcrumb}
       onRequestDeleteThread={setPendingBannerDelete}
       onOpenCodeComment={handleOpenCodeComment}
@@ -572,7 +590,18 @@ export function DesktopShell() {
         platform={stage.platform}
       >
         {isSettingsView ? (
-          <SettingsSidebar hideBrandBadge compact={settingsCompact} />
+          <SettingsSidebar
+            hideBrandBadge
+            compact={settingsCompact}
+            footerLeadingSlot={
+              <TitleBarHelpMenu
+                side="top"
+                triggerSize="icon-lg"
+                triggerClassName="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                testId="sidebar-help-menu-trigger"
+              />
+            }
+          />
         ) : (
           <Sidebar showHeaderToggle={false} />
         )}

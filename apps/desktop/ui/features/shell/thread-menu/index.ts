@@ -6,6 +6,7 @@ export { InlineThreadRenameInput } from "./InlineThreadRenameInput";
 export {
   ThreadActionContextMenuContent,
   ThreadActionDropdownMenu,
+  type ThreadActionGitBranchMenuConfig,
   ThreadActionMenuItems,
   type ThreadActionMenuProps,
   type ThreadMenuPrimitives,

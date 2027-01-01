@@ -384,4 +384,46 @@ describe("ThreadActionMenuItems & TitleBar integration", () => {
     expect(menuHtml).toContain('data-testid="thread-menu-view-trace"');
     expect(menuHtml).toContain("查看调用轨迹");
   });
+
+  test("renders worktree management, git branch switching submenu, and Trace external session entries", () => {
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ThreadActionMenuItems
+          primitives={SSR_MENU_PRIMITIVES}
+          thread={makeThread({ nativeSessionId: "ext-session-99" })}
+          liveStatus="idle"
+          platform="macos"
+          isGitRepo
+          hostActionsAvailable
+          workspaceAvailable
+          onRevealDirectory={() => {}}
+          onCopyDirectoryPath={() => {}}
+          onManageWorktrees={() => {}}
+          gitBranchMenu={{
+            currentBranch: "feat/trace-header",
+            branches: [
+              { name: "feat/trace-header", isCurrent: true },
+              { name: "main", isCurrent: false },
+            ],
+            onSelectBranch: () => {},
+            onCreateBranch: () => {},
+          }}
+          onCopyLogPath={() => {}}
+          onCopyThreadId={() => {}}
+          onCopyExternalSession={() => {}}
+          onReportBug={() => {}}
+          onRequestDelete={() => {}}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(html).toContain('data-testid="thread-menu-manage-worktrees"');
+    expect(html).toContain('data-testid="thread-menu-switch-branch-sub"');
+    expect(html).toContain(
+      'data-testid="thread-menu-branch-feat/trace-header"',
+    );
+    expect(html).toContain('data-testid="thread-menu-branch-main"');
+    expect(html).toContain('data-testid="thread-menu-create-branch"');
+    expect(html).toContain('data-testid="thread-menu-copy-external-session"');
+  });
 });

@@ -317,6 +317,7 @@ export interface TitleBarWorkspaceBadgeProps {
   worktreePath: string | null;
   gitBranch: string | null;
   showFallbackBranch?: boolean;
+  embedded?: boolean;
   available: boolean;
   isGitRepo: boolean;
   hostActionsAvailable: boolean;
@@ -328,6 +329,7 @@ function TitleBarWorkspaceTrigger({
   workspaceName,
   gitBranch,
   showFallbackBranch,
+  embedded,
   available,
   isWorktree,
   tooltipText,
@@ -335,6 +337,7 @@ function TitleBarWorkspaceTrigger({
   workspaceName: string;
   gitBranch: string | null;
   showFallbackBranch: boolean;
+  embedded: boolean;
   available: boolean;
   isWorktree: boolean;
   tooltipText: string;
@@ -344,7 +347,7 @@ function TitleBarWorkspaceTrigger({
     <Tooltip>
       <TooltipTrigger
         render={
-          <span className="hidden sm:inline-flex">
+          <span className="inline-flex min-w-0 items-center">
             <PopoverTrigger
               render={
                 <Pressable
@@ -353,24 +356,52 @@ function TitleBarWorkspaceTrigger({
                   data-worktree={isWorktree ? "true" : "false"}
                   aria-label={t("worktreeFlow.titlebarWorkspaceAria")}
                   className={cn(
-                    "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 text-xs font-normal text-muted-foreground transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-xs font-normal text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    embedded
+                      ? "h-7 px-2 @max-[480px]/titlebar:px-1.5"
+                      : "h-6 rounded-md border border-border-subtle bg-surface px-2 hover:border-border-hover",
                     !available &&
-                      "border-warning/30 bg-warning-surface text-warning-surface-foreground",
+                      (embedded
+                        ? "text-warning-surface-foreground"
+                        : "border-warning/30 bg-warning-surface text-warning-surface-foreground"),
                   )}
                 />
               }
             >
               {isWorktree ? (
-                <FolderGit2 className="size-3 shrink-0 text-subtle-foreground" />
+                <FolderGit2 className="size-3.5 shrink-0 text-subtle-foreground" />
               ) : (
-                <Folder className="size-3 shrink-0 text-subtle-foreground" />
+                <Folder className="size-3.5 shrink-0 text-subtle-foreground" />
               )}
-              <span className="max-w-44 truncate">{workspaceName}</span>
+              <span
+                className={cn(
+                  "truncate text-foreground",
+                  embedded
+                    ? "max-w-28 @max-[620px]/titlebar:max-w-16 @max-[480px]/titlebar:hidden"
+                    : "max-w-44",
+                )}
+              >
+                {workspaceName}
+              </span>
               {showFallbackBranch && gitBranch && (
                 <>
-                  <span className="text-subtle-foreground">/</span>
+                  <span
+                    className={cn(
+                      "text-subtle-foreground",
+                      embedded && "@max-[480px]/titlebar:hidden",
+                    )}
+                  >
+                    /
+                  </span>
                   <GitBranch className="size-3 shrink-0" />
-                  <span className="max-w-40 truncate font-mono">
+                  <span
+                    className={cn(
+                      "truncate font-mono",
+                      embedded
+                        ? "max-w-32 @max-[620px]/titlebar:max-w-20 @max-[480px]/titlebar:hidden"
+                        : "max-w-40",
+                    )}
+                  >
                     {gitBranch}
                   </span>
                 </>
@@ -394,6 +425,7 @@ export function TitleBarWorkspaceBadge({
   worktreePath,
   gitBranch,
   showFallbackBranch = false,
+  embedded = false,
   available,
   isGitRepo,
   hostActionsAvailable,
@@ -436,6 +468,7 @@ export function TitleBarWorkspaceBadge({
         workspaceName={workspaceName}
         gitBranch={gitBranch}
         showFallbackBranch={showFallbackBranch}
+        embedded={embedded}
         available={available}
         isWorktree={isWorktree}
         tooltipText={tooltipText}

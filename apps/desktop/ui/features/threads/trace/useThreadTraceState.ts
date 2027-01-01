@@ -16,6 +16,7 @@ import { useThreadProjection } from "@/agent/projection";
 import { startLiveElapsedTicker } from "@/features/threads/turn/liveElapsedTicker";
 import { extractErrorMessage } from "@/i18n";
 import { useShortcut } from "@/lib/shortcuts";
+import { useTraceToolbarStore } from "@/state";
 import {
   buildTraceModel,
   filterTraceTurnGroups,
@@ -377,46 +378,119 @@ function useTraceDerivedView(
   return { mergedResult, model, filtered, waterfall };
 }
 
-// Tracks raw vs IME-committed trace search text and the anomalies-only toggle.
-function useTraceFilterState() {
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
-  const searchComposingRef = useRef(false);
-  const [onlyAnomalies, setOnlyAnomalies] = useState(false);
+export const TRACE_WATERFALL_COLLAPSE_BREAKPOINT_PX = 720;
 
-  const handleSearchInputChange = useCallback((value: string) => {
-    setSearchInput(value);
-    if (!searchComposingRef.current) {
-      setSearchQuery(value);
-    }
-  }, []);
-  const handleSearchCompositionChange = useCallback(
-    (composing: boolean, value: string) => {
-      searchComposingRef.current = composing;
-      if (!composing) {
-        setSearchInput(value);
-        setSearchQuery(value);
-      }
-    },
-    [],
+// Resolves whether TraceWaterfallBar should be expanded given an optional user override and narrow container state.
+export function resolveTraceWaterfallExpanded(
+  manualOverride: boolean | null,
+  isNarrowContainer: boolean,
+): boolean {
+  return manualOverride ?? !isNarrowContainer;
+}
+
+// Tracks raw vs IME-committed trace search text and anomalies-only toggle in the shared trace toolbar store.
+function useTraceFilterState(threadId: string) {
+  const searchInput = useTraceToolbarStore((state) => state.searchInput);
+  const searchQuery = useTraceToolbarStore((state) => state.searchQuery);
+  const onlyAnomalies = useTraceToolbarStore((state) => state.onlyAnomalies);
+  const handleSearchInputChange = useTraceToolbarStore(
+    (state) => state.setSearchInput,
   );
-  const clearFilters = useCallback(() => {
-    setSearchInput("");
-    setSearchQuery("");
-    searchComposingRef.current = false;
-    setOnlyAnomalies(false);
-  }, []);
+  const handleSearchCompositionChange = useTraceToolbarStore(
+    (state) => state.setSearchComposition,
+  );
+  const setOnlyAnomalies = useTraceToolbarStore(
+    (state) => state.setOnlyAnomalies,
+  );
+  const clearFilters = useTraceToolbarStore((state) => state.clearFilters);
+
+  useEffect(() => {
+    useTraceToolbarStore.getState().syncThread(threadId);
+  }, [threadId]);
 
   return {
     searchInput,
     searchQuery,
-    setSearchQuery,
     handleSearchInputChange,
     handleSearchCompositionChange,
     onlyAnomalies,
     setOnlyAnomalies,
     clearFilters,
   };
+}
+
+// Defaults TraceWaterfallBar to collapsed below 720px container width while honoring explicit user toggles.
+function useTraceWaterfallCollapse(
+  threadId: string,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+) {
+  const [isNarrow, setIsNarrow] = useState(false);
+  const [manualOverride, setManualOverride] = useState<boolean | null>(null);
+  const prevThreadIdRef = useRef(threadId);
+
+  useEffect(() => {
+    if (prevThreadIdRef.current !== threadId) {
+      prevThreadIdRef.current = threadId;
+      setManualOverride(null);
+    }
+  }, [threadId]);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const updateWidth = (width: number) => {
+      if (width <= 0) return;
+      setIsNarrow(width < TRACE_WATERFALL_COLLAPSE_BREAKPOINT_PX);
+    };
+    updateWidth(element.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      updateWidth(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [containerRef]);
+
+  const waterfallExpanded = resolveTraceWaterfallExpanded(
+    manualOverride,
+    isNarrow,
+  );
+  const toggleWaterfallExpanded = useCallback(() => {
+    setManualOverride((prev) => !resolveTraceWaterfallExpanded(prev, isNarrow));
+  }, [isNarrow]);
+
+  return { waterfallExpanded, toggleWaterfallExpanded };
+}
+
+// Publishes live trace metadata to traceToolbarStore and reacts to TitleBar refresh requests.
+function useTraceToolbarBridge(params: {
+  anomalyCount: number;
+  loading: boolean;
+  refreshing: boolean;
+  nativeSession: string | null;
+  onRefresh: () => void;
+}) {
+  const { anomalyCount, loading, refreshing, nativeSession, onRefresh } =
+    params;
+  const refreshNonce = useTraceToolbarStore((state) => state.refreshNonce);
+  const lastRefreshNonceRef = useRef(refreshNonce);
+
+  useEffect(() => {
+    useTraceToolbarStore.getState().syncTraceStatus({
+      anomalyCount,
+      loading,
+      refreshing,
+      nativeSession,
+    });
+  }, [anomalyCount, loading, nativeSession, refreshing]);
+
+  useEffect(() => {
+    if (refreshNonce === lastRefreshNonceRef.current) return;
+    lastRefreshNonceRef.current = refreshNonce;
+    onRefresh();
+  }, [onRefresh, refreshNonce]);
 }
 
 // Resets trace collapse, selection, and filters on thread switches and picks an initial step when missing.
@@ -476,12 +550,50 @@ export function extractBoundedLiveTerminalTurnIdsKey(
     .join("\0");
 }
 
+// Resolves the currently selected step and provides a reveal-and-select callback that expands its turn group.
+function useTraceSelectedStep(params: {
+  groups: readonly TraceTurnGroup[];
+  visibleSteps: readonly TraceStepEntry[];
+  selectedStepId: string | null;
+  setSelectedStepId: (id: string | null) => void;
+  setFocusedNodeKey: (key: string | null) => void;
+  setTurnCollapsed: (turnId: string, collapsed: boolean) => void;
+}) {
+  const {
+    groups,
+    visibleSteps,
+    selectedStepId,
+    setSelectedStepId,
+    setFocusedNodeKey,
+    setTurnCollapsed,
+  } = params;
+  const selectedStep = useMemo(
+    () => visibleSteps.find((step) => step.id === selectedStepId) ?? null,
+    [visibleSteps, selectedStepId],
+  );
+  const revealAndSelectStep = useCallback(
+    (stepId: string) => {
+      const owner = groups.find((g) => g.steps.some((s) => s.id === stepId));
+      if (owner) setTurnCollapsed(owner.turn.id, false);
+      setFocusedNodeKey(`step:${stepId}`);
+      setSelectedStepId(stepId);
+    },
+    [groups, setFocusedNodeKey, setSelectedStepId, setTurnCollapsed],
+  );
+  return { selectedStep, revealAndSelectStep };
+}
+
 // Coordinates data loading, live overlay, filters, collapse state, waterfall layout, and selection for ThreadTraceView.
-export function useThreadTraceState(threadId: string) {
-  const filter = useTraceFilterState();
+export function useThreadTraceState(
+  threadId: string,
+  externalSearchInputRef?: React.RefObject<HTMLInputElement | null>,
+) {
+  const filter = useTraceFilterState(threadId);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [focusedNodeKey, setFocusedNodeKey] = useState<string | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const fallbackSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = externalSearchInputRef ?? fallbackSearchInputRef;
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const projection = useThreadProjection(threadId);
   const liveSnapshot = projection?.hasNewerHistory
     ? null
@@ -523,22 +635,30 @@ export function useThreadTraceState(threadId: string) {
     setTurnCollapsed: collapse.setTurnCollapsed,
     searchInputRef,
   });
-  const selectedStep = useMemo(
-    () =>
-      filtered.visibleSteps.find((step) => step.id === selectedStepId) ?? null,
-    [filtered.visibleSteps, selectedStepId],
+  const waterfallState = useTraceWaterfallCollapse(threadId, containerRef);
+  const nativeSession =
+    liveSnapshot?.thread.nativeSessionId ??
+    loader.trace?.thread.nativeSessionId ??
+    null;
+  const refresh = useCallback(
+    () => void loader.loadTrace("refresh"),
+    [loader.loadTrace],
   );
-  const revealAndSelectStep = useCallback(
-    (stepId: string) => {
-      const owner = filtered.groups.find((g) =>
-        g.steps.some((s) => s.id === stepId),
-      );
-      if (owner) collapse.setTurnCollapsed(owner.turn.id, false);
-      setFocusedNodeKey(`step:${stepId}`);
-      setSelectedStepId(stepId);
-    },
-    [collapse.setTurnCollapsed, filtered.groups],
-  );
+  useTraceToolbarBridge({
+    anomalyCount: model.metrics.anomalyCount,
+    loading: loader.loading,
+    refreshing: loader.refreshing,
+    nativeSession,
+    onRefresh: refresh,
+  });
+  const { selectedStep, revealAndSelectStep } = useTraceSelectedStep({
+    groups: filtered.groups,
+    visibleSteps: filtered.visibleSteps,
+    selectedStepId,
+    setSelectedStepId,
+    setFocusedNodeKey,
+    setTurnCollapsed: collapse.setTurnCollapsed,
+  });
   const totalTurnCount = Math.max(
     loader.trace?.totalTurnCount ?? 0,
     mergedResult.turns.length + mergedResult.trimmedCount,
@@ -552,6 +672,8 @@ export function useThreadTraceState(threadId: string) {
       (loader.trace?.omittedOlderTurnCount ?? 0) + mergedResult.trimmedCount,
     totalTurnCount,
     ...filter,
+    containerRef,
+    ...waterfallState,
     selectedStepId,
     setSelectedStepId,
     revealAndSelectStep,
@@ -565,12 +687,9 @@ export function useThreadTraceState(threadId: string) {
     waterfall,
     searchInputRef,
     handleTreeKeyDown,
-    refresh: () => void loader.loadTrace("refresh"),
+    refresh,
     retry: () => void loader.loadTrace("initial"),
-    nativeSession:
-      liveSnapshot?.thread.nativeSessionId ??
-      loader.trace?.thread.nativeSessionId ??
-      null,
+    nativeSession,
     activeThread: liveSnapshot?.thread ?? loader.trace?.thread ?? null,
   };
 }
