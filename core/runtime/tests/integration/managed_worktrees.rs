@@ -3135,7 +3135,11 @@ async fn worktree_bulk_cleanup_removes_safe_and_skips_unsafe() {
 
     assert!(result.removed_paths.contains(&wt_merged_str));
     assert!(result.removed_paths.contains(&wt_orphan.path));
-    assert_eq!(result.pruned_paths, vec![wt_missing.path.clone()]);
+    assert_eq!(result.pruned_paths.len(), 1);
+    assert_eq!(
+        Path::new(&result.pruned_paths[0]),
+        Path::new(&wt_missing.path)
+    );
     assert!(
         result
             .deleted_branches
