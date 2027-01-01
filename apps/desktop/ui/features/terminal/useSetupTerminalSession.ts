@@ -18,7 +18,7 @@ export interface SetupTerminalSessionSnapshot {
   session: TerminalSessionInfo | null;
   spawning: boolean;
   spawnError: string | null;
-  stopError: string | null;
+  actionError: string | null;
   stopping: boolean;
   connectionState: TerminalConnectionState;
   rechecking: boolean;
@@ -51,11 +51,33 @@ function formatSetupError(error: unknown): string {
   return String(error);
 }
 
+// Awaits the caller's sync or async readiness recheck and delivers completion or error in finally.
+function runExitRecheck(
+  onExitRecheck: () => unknown,
+  onSettled: (error: string | null) => void,
+): void {
+  let pending: unknown;
+  try {
+    pending = onExitRecheck();
+  } catch (error) {
+    onSettled(formatSetupError(error));
+    return;
+  }
+  let recheckError: string | null = null;
+  void Promise.resolve(pending)
+    .catch((error: unknown) => {
+      recheckError = formatSetupError(error);
+    })
+    .finally(() => {
+      onSettled(recheckError);
+    });
+}
+
 const INITIAL_SNAPSHOT: SetupTerminalSessionSnapshot = {
   session: null,
   spawning: false,
   spawnError: null,
-  stopError: null,
+  actionError: null,
   stopping: false,
   connectionState: "connecting",
   rechecking: false,
@@ -73,7 +95,7 @@ function applySetupTerminalClosed(
     emit({
       session: { ...state.session, status: "exited", pid: null },
       stopping: false,
-      stopError: null,
+      actionError: null,
     });
     triggerExitRecheck(terminalId);
   } else if (state.stopping) {
@@ -108,23 +130,18 @@ export function createSetupTerminalSessionDriver(
   const triggerExitRecheck = (terminalId: string) => {
     if (recheckedTerminalId === terminalId) return;
     recheckedTerminalId = terminalId;
-    if (!request.onExitRecheck) return;
+    const onExitRecheck = request.onExitRecheck;
+    if (!onExitRecheck) return;
     const myGen = generation;
     emit({ rechecking: true });
-    let pending: unknown;
-    try {
-      pending = request.onExitRecheck();
-    } catch {
-      if (!disposed && myGen === generation) emit({ rechecking: false });
-      return;
-    }
-    void Promise.resolve(pending)
-      .catch(() => {})
-      .finally(() => {
-        if (!disposed && myGen === generation) {
-          emit({ rechecking: false });
-        }
-      });
+    runExitRecheck(onExitRecheck, (recheckError) => {
+      if (disposed || myGen !== generation) return;
+      emit(
+        recheckError !== null
+          ? { rechecking: false, actionError: recheckError }
+          : { rechecking: false },
+      );
+    });
   };
 
   const start = async () => {
@@ -135,7 +152,7 @@ export function createSetupTerminalSessionDriver(
       session: null,
       spawning: true,
       spawnError: null,
-      stopError: null,
+      actionError: null,
       stopping: false,
       connectionState: "connecting",
       rechecking: false,
@@ -170,7 +187,7 @@ export function createSetupTerminalSessionDriver(
         return;
       emit({
         session: updated,
-        ...(updated.status === "exited" ? { stopError: null } : undefined),
+        ...(updated.status === "exited" ? { actionError: null } : undefined),
       });
       if (updated.status === "exited") triggerExitRecheck(updated.terminalId);
     },
@@ -188,7 +205,7 @@ export function createSetupTerminalSessionDriver(
       const id = activeTerminalId;
       if (!id || state.stopping || disposed) return;
       const myGen = generation;
-      emit({ stopping: true, stopError: null });
+      emit({ stopping: true, actionError: null });
       try {
         const updated = await stopTerminal(id);
         if (disposed || myGen !== generation) return;
@@ -197,7 +214,7 @@ export function createSetupTerminalSessionDriver(
         emit({
           ...(apply ? { session: updated } : undefined),
           stopping: false,
-          stopError: null,
+          actionError: null,
         });
         if (apply && updated.status === "exited") {
           triggerExitRecheck(updated.terminalId);
@@ -206,7 +223,7 @@ export function createSetupTerminalSessionDriver(
         if (disposed || myGen !== generation) return;
         emit({
           ...(activeTerminalId === id && state.session?.status !== "exited"
-            ? { stopError: formatSetupError(error) }
+            ? { actionError: formatSetupError(error) }
             : undefined),
           stopping: false,
         });
