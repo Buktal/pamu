@@ -26,6 +26,7 @@ mod support;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
+pub mod text_generation;
 mod turn;
 pub mod usage;
 mod workspace;
@@ -77,7 +78,8 @@ pub use pamu_provider_api::{
     EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver,
     MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS,
-    PRICING_CATALOG_MAX_BYTES, USAGE_THREAD_RANKING_LIMIT,
+    PRICING_CATALOG_MAX_BYTES, TEXT_GENERATION_MAX_OUTPUT_BYTES, TEXT_GENERATION_MAX_PROMPT_BYTES,
+    TEXT_GENERATION_TIMEOUT_MS, USAGE_THREAD_RANKING_LIMIT,
 };
 pub use pull_requests::{
     GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
@@ -122,6 +124,13 @@ pub use terminal::{
     TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalManager,
     TerminalPolicy, TerminalSubscription, is_valid_terminal_shell, normalize_terminal_shell_input,
     resolve_terminal_shell, strip_outer_quotes,
+};
+pub use text_generation::{
+    GIT_AI_COMMIT_LOG_MAX_BYTES, GIT_AI_DIFF_MAX_BYTES, GIT_AI_PR_TEMPLATE_MAX_BYTES,
+    GIT_AI_RECENT_SUBJECTS_LIMIT, GIT_AI_STAT_MAX_BYTES, GenerateCommitMessageRequest,
+    GeneratePullRequestDraftRequest, GeneratedCommitMessage, GeneratedPullRequestDraft,
+    MAX_CONCURRENT_TEXT_GENERATIONS, MAX_GENERATED_COMMIT_MESSAGE_BYTES,
+    MAX_GENERATED_PR_BODY_BYTES, MAX_GENERATED_PR_TITLE_CHARS, TextGenerationService,
 };
 pub use turn::{StreamingConfig, truncate_utf8_head_str as truncate_utf8_head};
 pub use workspace::roots as workspace_roots;

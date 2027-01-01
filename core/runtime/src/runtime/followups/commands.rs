@@ -21,12 +21,12 @@ use crate::{
 
 use super::dispatch::promote_queued_followup;
 
-/// Maximum UTF-8 byte length allowed for a queued follow-up prompt.
-const MAX_FOLLOWUP_PROMPT_BYTES: usize = 256 * 1024;
+/// Maximum UTF-8 byte length allowed for a queued follow-up or mid-turn steer prompt.
+pub(in crate::runtime) const MAX_FOLLOWUP_PROMPT_BYTES: usize = 256 * 1024;
 /// Maximum UTF-8 byte length allowed for a queued follow-up rich editor JSON payload.
 const MAX_FOLLOWUP_RICH_PROMPT_BYTES: usize = 512 * 1024;
-/// Maximum number of workspace references stored on a queued follow-up item.
-const MAX_FOLLOWUP_REFERENCES: usize = 64;
+/// Maximum number of workspace references stored on a queued follow-up or mid-turn steer item.
+pub(in crate::runtime) const MAX_FOLLOWUP_REFERENCES: usize = 64;
 
 /// Ensures a queued follow-up payload carries at least prompt text, attachments, references, or skills.
 fn ensure_followup_non_empty(

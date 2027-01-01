@@ -5,6 +5,7 @@ mod commands;
 mod dispatch;
 mod registry;
 
+pub(in crate::runtime) use self::commands::{MAX_FOLLOWUP_PROMPT_BYTES, MAX_FOLLOWUP_REFERENCES};
 pub(in crate::runtime) use self::dispatch::{
     pause_followups_if_non_empty, promote_queued_followup,
 };
