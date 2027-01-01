@@ -26,6 +26,8 @@ mod interaction;
 mod managed_worktrees;
 mod marketplace_acceptance;
 mod marketplace_registry;
+mod mcp_internal;
+mod mcp_protocol;
 mod multi_instance;
 mod native_session_import;
 mod native_subagents;
