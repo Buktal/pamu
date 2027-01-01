@@ -105,7 +105,11 @@ impl AgentRuntime {
         };
         self.inner
             .extensions
-            .probe_external_mcp(&request.server_id, resolved_root)
+            .probe_external_mcp(
+                &request.server_id,
+                resolved_root,
+                self.inner.internal_mcp_bridge.get(),
+            )
             .await
     }
 
@@ -144,9 +148,18 @@ impl AgentRuntime {
         &self,
         record: &Thread,
     ) -> PreparedSessionMcps {
+        let requires_strict_mcp_schema = self
+            .inner
+            .providers
+            .get(record.provider.provider.as_str())
+            .is_some_and(|provider| provider.requires_strict_mcp_tool_schema());
         self.inner
             .extensions
-            .prepare_session_mcp_servers(record)
+            .prepare_session_mcp_servers(
+                record,
+                self.inner.internal_mcp_bridge.get(),
+                requires_strict_mcp_schema,
+            )
             .await
     }
 

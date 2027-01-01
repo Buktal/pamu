@@ -1,4 +1,4 @@
-//! Single-source SQLite baseline DDL (18 `STRICT` tables, 35 explicit indexes, 1 FTS5 trigger).
+//! Single-source SQLite baseline DDL (18 `STRICT` tables, 36 explicit indexes, 1 FTS5 trigger).
 //! Single-baseline schema contract: missing baseline tables fail closed without recreation.
 
 use rusqlite::{Connection, Transaction};
@@ -120,6 +120,16 @@ CREATE TABLE threads (
         followup_pause_reason IS NULL
         OR followup_pause_reason IN ('stopped', 'failed', 'restarted')
     ),
+    origin TEXT NOT NULL DEFAULT 'desktop'
+        CHECK (origin IN ('desktop', 'scheduled_task', 'mcp_external', 'mcp_internal')),
+    mcp_caller_label TEXT CHECK (
+        mcp_caller_label IS NULL
+        OR (length(trim(mcp_caller_label)) > 0 AND length(mcp_caller_label) <= 128)
+    ),
+    mcp_parent_thread_id BLOB REFERENCES threads(id) ON DELETE SET NULL CHECK (
+        mcp_parent_thread_id IS NULL
+        OR (typeof(mcp_parent_thread_id) = 'blob' AND length(mcp_parent_thread_id) = 16 AND mcp_parent_thread_id != id)
+    ),
     pinned_at INTEGER,
     archived_at INTEGER,
     created_at INTEGER NOT NULL,
@@ -141,6 +151,9 @@ CREATE INDEX idx_threads_archived_created
 CREATE INDEX idx_threads_side_chat_parent
     ON threads(side_chat_parent_thread_id, updated_at DESC, id DESC)
     WHERE side_chat_parent_thread_id IS NOT NULL;
+CREATE INDEX idx_threads_mcp_parent
+    ON threads(mcp_parent_thread_id, updated_at DESC, id DESC)
+    WHERE mcp_parent_thread_id IS NOT NULL;
 CREATE INDEX idx_threads_worktree_identity
     ON threads(worktree_identity_key)
     WHERE worktree_identity_key IS NOT NULL;
@@ -612,6 +625,9 @@ pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), Stor
     let required_columns = [
         ("workspaces", "auto_run_worktree_setup"),
         ("threads", "followup_pause_reason"),
+        ("threads", "origin"),
+        ("threads", "mcp_caller_label"),
+        ("threads", "mcp_parent_thread_id"),
         ("thread_drafts", "skills_json"),
         ("turn_checkpoints", "concurrent_sibling_turn"),
     ];

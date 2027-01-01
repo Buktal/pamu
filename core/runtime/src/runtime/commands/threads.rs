@@ -184,6 +184,9 @@ fn build_initial_thread_record(
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
         side_chat_parent_thread_id: input.side_chat_parent_thread_id,
+        origin: crate::model::ThreadOrigin::Desktop,
+        mcp_caller_label: None,
+        mcp_parent_thread_id: None,
         import_source_provider_id: None,
         is_import_history_truncated: false,
         imported_at: None,
@@ -197,6 +200,15 @@ fn build_initial_thread_record(
         created_at: now_ms,
         updated_at: now_ms,
     }
+}
+
+/// Optional non-desktop provenance metadata applied when creating a thread from scheduled tasks
+/// or bidirectional MCP orchestration tools.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadProvenance {
+    pub origin: crate::model::ThreadOrigin,
+    pub mcp_caller_label: Option<String>,
+    pub mcp_parent_thread_id: Option<Uuid>,
 }
 
 impl AgentRuntime {
@@ -321,6 +333,41 @@ impl AgentRuntime {
         input: CreateThread,
         locked_title: Option<String>,
     ) -> Result<Thread, RuntimeError> {
+        self.create_thread_with_provenance(input, locked_title, ThreadProvenance::default())
+            .await
+    }
+
+    /// Creates and persists a new thread with explicit provenance metadata and optional locked title.
+    pub async fn create_thread_with_provenance(
+        &self,
+        input: CreateThread,
+        locked_title: Option<String>,
+        provenance: ThreadProvenance,
+    ) -> Result<Thread, RuntimeError> {
+        self.create_thread_with_provenance_and_registration(input, locked_title, provenance, true)
+            .await
+    }
+
+    /// Creates and persists a workspace-less ephemeral thread anchored to an empty scratch root
+    /// without inserting the scratch directory into the registered `workspaces` table.
+    pub(crate) async fn create_ephemeral_scratch_thread(
+        &self,
+        input: CreateThread,
+        locked_title: Option<String>,
+        provenance: ThreadProvenance,
+    ) -> Result<Thread, RuntimeError> {
+        self.create_thread_with_provenance_and_registration(input, locked_title, provenance, false)
+            .await
+    }
+
+    /// Creates and persists a new thread with explicit provenance and optional workspace registration.
+    async fn create_thread_with_provenance_and_registration(
+        &self,
+        input: CreateThread,
+        locked_title: Option<String>,
+        provenance: ThreadProvenance,
+        register_workspace: bool,
+    ) -> Result<Thread, RuntimeError> {
         let normalized_locked_title = locked_title
             .as_deref()
             .map(crate::storage::normalize_and_validate_title)
@@ -367,6 +414,10 @@ impl AgentRuntime {
             &root_resolution,
             now_ms,
         );
+        thread.origin = provenance.origin;
+        thread.mcp_caller_label =
+            normalize_optional_non_empty(provenance.mcp_caller_label.as_deref());
+        thread.mcp_parent_thread_id = provenance.mcp_parent_thread_id;
         if let Some(title) = normalized_locked_title {
             thread.title = Some(title);
             thread.is_title_locked = true;
@@ -382,7 +433,11 @@ impl AgentRuntime {
                 ));
             }
         }
-        let canonical_workspace = root_resolution.canonical_workspace;
+        let canonical_workspace = if register_workspace {
+            root_resolution.canonical_workspace
+        } else {
+            None
+        };
         let _removal_guard = root_resolution.removal_guard;
         let thread = self
             .inner
@@ -447,7 +502,7 @@ impl AgentRuntime {
         let policy = self.inner.options.search;
         self.inner
             .store
-            .read(move |store| store.search_threads_with_policy(&query, policy))
+            .read_heavy(move |store| store.search_threads_with_policy(&query, policy))
             .await
     }
 
@@ -549,7 +604,7 @@ impl AgentRuntime {
         let policy = self.inner.options.history_page;
         self.inner
             .store
-            .read(move |store| {
+            .read_heavy(move |store| {
                 let live = live_turn
                     .as_ref()
                     .map(|turn| crate::storage::LiveTurnOverlay {
@@ -587,7 +642,7 @@ impl AgentRuntime {
         let policy = self.inner.options.history_page;
         self.inner
             .store
-            .read(move |store| {
+            .read_heavy(move |store| {
                 let live = live_turn
                     .as_ref()
                     .map(|turn| crate::storage::LiveTurnOverlay {

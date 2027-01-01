@@ -9,14 +9,15 @@
 use std::sync::{Arc, Weak};
 
 use pamu_provider_api::{
-    ProviderAdapter, ResolvedProviderLaunch, SessionMcpPolicy, TurnInput, TurnStatus,
-    WorkspaceBinding,
+    PermissionMode, ProviderAdapter, ResolvedProviderLaunch, SessionMcpPolicy, TurnInput,
+    TurnStatus, WorkspaceBinding, compute_external_mcp_fingerprint,
 };
 use uuid::Uuid;
 
 use crate::{
     extensions::PreparedSessionMcps,
-    model::Thread,
+    mcp::{INTERNAL_PAMU_MCP_SERVER_ID, McpInvocationScope, is_pamu_self_mcp_server},
+    model::{Thread, ThreadOrigin},
     runtime::{
         hooks::CheckpointLifecycleHook,
         state::{ProviderTurnDispatch, RuntimeInner},
@@ -190,16 +191,29 @@ pub(in crate::runtime) fn enter_local_worktree_guard(
     Ok(None)
 }
 
-/// Resolves session external MCP servers and session MCP policy strictly outside `Mutex<State>`.
-async fn prepare_session_mcps(
+/// Resolves session external MCP servers, enforces internal subagent anti-recursion stripping,
+/// and provisions Pamu's internal loopback MCP binding strictly outside `Mutex<State>`.
+pub(crate) async fn prepare_session_mcps(
     inner: &RuntimeInner,
     record: &Thread,
+    permission_mode: PermissionMode,
 ) -> (PreparedSessionMcps, SessionMcpPolicy) {
-    let mut prepared_mcps = inner.extensions.prepare_session_mcp_servers(record).await;
+    let requires_strict_mcp_schema = inner
+        .providers
+        .get(record.provider.provider.as_str())
+        .is_some_and(|provider| provider.requires_strict_mcp_tool_schema());
+    let mut prepared_mcps = inner
+        .extensions
+        .prepare_session_mcp_servers(
+            record,
+            inner.internal_mcp_bridge.get(),
+            requires_strict_mcp_schema,
+        )
+        .await;
     let servers = std::mem::take(&mut prepared_mcps.servers);
     let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);
     let enabled_user_names = std::mem::take(&mut prepared_mcps.enabled_user_names);
-    let session_mcp = inner
+    let mut session_mcp = inner
         .extensions
         .resolve_session_mcp_policy(
             record.workspace_id,
@@ -209,7 +223,113 @@ async fn prepare_session_mcps(
             enabled_user_names,
         )
         .await;
+    apply_internal_mcp_session_policy(inner, record, permission_mode, &mut session_mcp).await;
     (prepared_mcps, session_mcp)
+}
+
+/// Applies internal anti-recursion (`is_subagent = true` + Pamu self-MCP stripping) or injects
+/// Pamu's per-thread internal loopback MCP binding when internal collaboration is enabled.
+async fn apply_internal_mcp_session_policy(
+    inner: &RuntimeInner,
+    record: &Thread,
+    permission_mode: PermissionMode,
+    session_mcp: &mut SessionMcpPolicy,
+) {
+    let is_subagent =
+        record.origin == ThreadOrigin::McpInternal || record.mcp_parent_thread_id.is_some();
+    session_mcp.is_subagent = is_subagent;
+    let bridge = inner.internal_mcp_bridge.get();
+
+    if is_subagent {
+        let before = session_mcp.external_mcp_servers.len();
+        let mut stripped_workspace_names = Vec::new();
+        session_mcp.external_mcp_servers.retain(|server| {
+            let is_pamu = is_pamu_self_mcp_server(server)
+                || bridge.is_some_and(|b| b.matches_local_mcp_endpoint(server));
+            if is_pamu
+                && (server.id.starts_with("workspace:")
+                    || session_mcp.native_mcp_json_names.contains(&server.name))
+            {
+                stripped_workspace_names.push(server.name.clone());
+            }
+            !is_pamu
+        });
+        for name in stripped_workspace_names {
+            if !session_mcp.disabled_workspace_mcp_names.contains(&name) {
+                session_mcp.disabled_workspace_mcp_names.push(name);
+            }
+        }
+        if session_mcp.external_mcp_servers.len() != before {
+            session_mcp.external_mcp_fingerprint =
+                compute_external_mcp_fingerprint(&session_mcp.external_mcp_servers);
+        }
+        return;
+    }
+
+    let Some(bridge) = bridge else {
+        return;
+    };
+    if !bridge.is_internal_bridge_enabled() {
+        return;
+    }
+    if let Some(reused) =
+        reuse_active_internal_mcp_server(inner, record.id, permission_mode, bridge.as_ref()).await
+    {
+        session_mcp
+            .external_mcp_servers
+            .retain(|s| s.id != INTERNAL_PAMU_MCP_SERVER_ID);
+        session_mcp.external_mcp_servers.push(reused);
+        session_mcp.external_mcp_fingerprint =
+            compute_external_mcp_fingerprint(&session_mcp.external_mcp_servers);
+        return;
+    }
+
+    let scope = McpInvocationScope::InternalThread {
+        thread_id: record.id,
+        caller_label: Some(record.instance_id.clone()),
+        ceiling: permission_mode,
+    };
+    match bridge.provision_for_thread(scope).await {
+        Ok(Some(server)) => {
+            session_mcp
+                .external_mcp_servers
+                .retain(|s| s.id != INTERNAL_PAMU_MCP_SERVER_ID);
+            session_mcp.external_mcp_servers.push(server);
+            session_mcp.external_mcp_fingerprint =
+                compute_external_mcp_fingerprint(&session_mcp.external_mcp_servers);
+        }
+        Ok(None) => {}
+        Err(err) => {
+            log::warn!(
+                target: "pamu::mcp",
+                "Failed to provision internal loopback MCP binding for thread {}: {}",
+                record.id,
+                err
+            );
+        }
+    }
+}
+
+/// Reuses a warm connection's existing internal Pamu MCP server entry when its per-thread token
+/// is still valid and matches `permission_mode`, avoiding needless provider restarts.
+async fn reuse_active_internal_mcp_server(
+    inner: &RuntimeInner,
+    thread_id: Uuid,
+    permission_mode: PermissionMode,
+    bridge: &dyn crate::mcp::InternalMcpBridge,
+) -> Option<pamu_provider_api::ResolvedExternalMcpServer> {
+    if !bridge.has_active_token(thread_id, permission_mode) {
+        return None;
+    }
+    let state = inner.state.lock().await;
+    state
+        .connections
+        .get(&thread_id)?
+        .applied_workspace_trust
+        .external_mcp_servers
+        .iter()
+        .find(|server| server.id == INTERNAL_PAMU_MCP_SERVER_ID)
+        .cloned()
 }
 
 /// Runs `abort_before`, then clears `pre_dispatch_turns`, settles the turn if still live,
@@ -299,6 +419,32 @@ async fn capture_before_if_eligible(
     }
 }
 
+/// Loads session MCP policy, pending handoff, and canonical repo root key strictly outside `Mutex<State>`.
+async fn load_off_lock_dispatch_context(
+    inner: &RuntimeInner,
+    record: &Thread,
+    permission_mode: PermissionMode,
+) -> (
+    PreparedSessionMcps,
+    SessionMcpPolicy,
+    Option<crate::runtime::session_ops::PendingHandoff>,
+    String,
+) {
+    let (prepared_mcps, workspace_trust) =
+        prepare_session_mcps(inner, record, permission_mode).await;
+    let db_pending_handoff = load_pending_handoff_off_lock(inner, record.id).await;
+    let repo_root_key = crate::runtime::connection::resolve_repo_root_key_off_lock(
+        record.execution_root().to_path_buf(),
+    )
+    .await;
+    (
+        prepared_mcps,
+        workspace_trust,
+        db_pending_handoff,
+        repo_root_key,
+    )
+}
+
 /// Executes the unified off-lock pre-dispatch pipeline (`capture_before`, session MCPs, and
 /// pending handoff) and dispatches the turn to its provider connection under a short lock.
 ///
@@ -339,11 +485,8 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
         &provider,
     )
     .await;
-    let (prepared_mcps, workspace_trust) = prepare_session_mcps(&inner, &record).await;
-    let db_pending_handoff = load_pending_handoff_off_lock(&inner, thread_id).await;
-    let workspace_for_key = record.execution_root().to_path_buf();
-    let repo_root_key =
-        crate::runtime::connection::resolve_repo_root_key_off_lock(workspace_for_key).await;
+    let (prepared_mcps, workspace_trust, db_pending_handoff, repo_root_key) =
+        load_off_lock_dispatch_context(&inner, &record, input.permission_mode).await;
 
     let action = {
         let mut state = inner.state.lock().await;

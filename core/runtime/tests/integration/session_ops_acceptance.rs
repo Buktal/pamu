@@ -371,10 +371,14 @@ impl ProviderAdapter for SessionOpsMockAdapter {
                                         request: InteractionRequest {
                                             id: req_id,
                                             turn_id,
+                                            generation_id: None,
+                                            action_id: None,
                                             interaction: Interaction::Approval {
                                                 title: "Run verification".into(),
                                                 detail: "cargo test".into(),
                                                 command: None,
+                                                url: None,
+                                                redacted_field_count: 0,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),

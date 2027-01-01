@@ -19,3 +19,4 @@ mod worktrees;
 pub(crate) use self::thread_org::{
     PrepareScheduledThreadRequest, PreparedScheduledThread, ScheduledThreadPrepMode,
 };
+pub use self::threads::ThreadProvenance;

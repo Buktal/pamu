@@ -56,3 +56,59 @@ fn serializes_install_outcome_tagged_union() {
     assert_eq!(value["activeTurns"], 2);
     assert_eq!(value["pendingApprovals"], 1);
 }
+
+/// Verifies `LocalMcpSettings` defaults, secret-ref ownership/clearing, port bounds, and LAN auth guard.
+#[test]
+fn local_mcp_settings_enforces_bounds_lan_token_and_secret_ref_clearing() {
+    use pamu_provider_api::PermissionMode;
+
+    use super::settings::{LocalMcpHttpBindMode, LocalMcpSettings};
+
+    let defaults = LocalMcpSettings::default();
+    assert!(!defaults.enabled);
+    assert!(!defaults.http_enabled);
+    assert_eq!(defaults.http_bind_mode, LocalMcpHttpBindMode::Loopback);
+    assert_eq!(defaults.max_permission_mode, PermissionMode::AutoEdit);
+    assert!(defaults.default_use_worktree);
+    assert!(!defaults.allow_model_override);
+    assert!(!defaults.internal_agent_bridge_enabled);
+    assert!(defaults.clone().normalize_and_validate().is_ok());
+
+    // Privileged port (< 1024) must fail validation.
+    let bad_port = LocalMcpSettings {
+        http_port: Some(80),
+        ..LocalMcpSettings::default()
+    };
+    assert!(bad_port.normalize_and_validate().is_err());
+
+    // LAN exposure without a token secretRef must fail closed.
+    let lan_no_token = LocalMcpSettings {
+        enabled: true,
+        http_enabled: true,
+        http_bind_mode: LocalMcpHttpBindMode::Lan,
+        http_port: Some(38421),
+        http_auth_token_secret_ref: None,
+        ..LocalMcpSettings::default()
+    };
+    assert!(lan_no_token.normalize_and_validate().is_err());
+
+    // Valid LAN exposure with a `sec_*` token clears both token and `http_enabled` on vault reset.
+    let mut lan_valid = LocalMcpSettings {
+        enabled: true,
+        http_enabled: true,
+        http_bind_mode: LocalMcpHttpBindMode::Lan,
+        http_port: Some(38421),
+        http_auth_token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".to_string()),
+        ..LocalMcpSettings::default()
+    }
+    .normalize_and_validate()
+    .unwrap();
+    assert_eq!(
+        lan_valid.owned_secret_refs(),
+        vec!["sec_0123456789abcdef0123456789abcdef".to_string()]
+    );
+    assert_eq!(lan_valid.clear_secret_refs(), 1);
+    assert!(lan_valid.owned_secret_refs().is_empty());
+    assert!(!lan_valid.http_enabled);
+    assert!(lan_valid.normalize_and_validate().is_ok());
+}

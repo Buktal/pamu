@@ -375,8 +375,8 @@ impl AgentRuntime {
         Ok(threads)
     }
 
-    /// Detaches an idle scheduled-task thread from an untouched ephemeral worktree back to `workspace_root`.
-    pub(crate) async fn detach_idle_scheduled_thread_worktree(
+    /// Detaches an idle thread from an untouched ephemeral worktree back to `workspace_root`.
+    pub(crate) async fn detach_idle_thread_worktree(
         &self,
         thread_id: Uuid,
         workspace_root: &Path,

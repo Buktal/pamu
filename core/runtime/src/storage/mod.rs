@@ -30,6 +30,7 @@ pub use self::backup::{
     quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
+pub use self::handle::HEAVY_HISTORY_READ_MAX_CONCURRENCY;
 pub(crate) use self::handle::{PendingStoreWrite, StoreHandle};
 pub(crate) use self::scheduled_tasks::{
     CompleteScheduledTaskRunRow, InsertScheduledTaskRow, InsertScheduledTaskRunRow,

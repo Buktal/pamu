@@ -303,6 +303,11 @@ impl ExtensionsCoordinator {
         self.external_mcp_prober
             .overlay_live_states(&root_key, &mut mcp_servers)
             .await;
+        for state in &mut mcp_servers {
+            if state.source == crate::extensions::McpServerSource::UserPamu {
+                state.oauth_status = self.external_mcp_resolver.oauth_status(&state.id);
+            }
+        }
 
         let failed_mcp_count = mcp_servers
             .iter()
@@ -364,10 +369,12 @@ impl ExtensionsCoordinator {
     }
 
     /// Explicitly probes an enabled external MCP server under the global concurrency cap.
+    /// User-managed OAuth servers route through Listener A `/mcp/up/<id>` via `internal_bridge`.
     pub async fn probe_external_mcp(
         &self,
         server_id: &str,
         resolved_root: Option<ResolvedExecutionRoot>,
+        internal_bridge: Option<&Arc<dyn crate::mcp::InternalMcpBridge>>,
     ) -> Result<McpProbeResult, RuntimeError> {
         let server_id = server_id.trim();
         if server_id.is_empty() {
@@ -386,42 +393,16 @@ impl ExtensionsCoordinator {
         let exec_path = resolved_root.as_ref().map(|r| r.execution_path.clone());
 
         if let Some(ws_name) = server_id.strip_prefix("workspace:") {
-            let Some(path) = exec_path.as_deref() else {
-                return Err(RuntimeError::Extensions(ExtensionsError::NotFound(
-                    server_id.to_string(),
-                )));
-            };
-            let path_owned = path.to_path_buf();
-            let discovered = tokio::task::spawn_blocking(move || {
-                discover_workspace_mcp_declarations(&path_owned)
-            })
-            .await
-            .map_err(|err| {
-                RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-                    format!("workspace MCP discovery task failed: {err}"),
-                )))
-            })?;
-            let decl = discovered
-                .declarations
-                .into_iter()
-                .find(|d| d.name == ws_name)
-                .ok_or_else(|| {
-                    RuntimeError::Extensions(ExtensionsError::NotFound(server_id.to_string()))
-                })?;
-            let enabled = overrides
-                .iter()
-                .find(|entry| {
-                    entry.extension_kind == WorkspaceExtensionKind::McpServer
-                        && entry.extension_key == decl.name
-                })
-                .is_none_or(|entry| entry.is_enabled);
-            if !enabled {
-                return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
-            }
-            return Ok(self
-                .external_mcp_prober
-                .probe_server(server_id, workspace_id, Some(path), &root_key, Some(&decl))
-                .await);
+            return self
+                .probe_workspace_mcp_server(
+                    server_id,
+                    ws_name,
+                    workspace_id,
+                    exec_path.as_deref(),
+                    &root_key,
+                    &overrides,
+                )
+                .await;
         }
 
         let configs = self.external_mcp_resolver.list_configs();
@@ -441,15 +422,71 @@ impl ExtensionsCoordinator {
         if !effective_enabled {
             return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
         }
+        let gateway_override = match (cfg.uses_oauth(), internal_bridge) {
+            (true, Some(bridge)) => bridge
+                .provision_oauth_gateway_server(server_id, false)
+                .await
+                .map_err(|err| RuntimeError::Extensions(ExtensionsError::InvalidConfig(err)))?,
+            _ => None,
+        };
         Ok(self
             .external_mcp_prober
-            .probe_server(
+            .probe_server_with_override_and_budget(
                 server_id,
                 workspace_id,
                 exec_path.as_deref(),
                 &root_key,
                 None,
+                gateway_override,
+                Duration::from_millis(pamu_provider_api::EXTERNAL_MCP_PROBE_TIMEOUT_MS),
             )
+            .await)
+    }
+
+    /// Probes one enabled workspace-declared `.mcp.json` server under the shared deadline.
+    async fn probe_workspace_mcp_server(
+        &self,
+        server_id: &str,
+        ws_name: &str,
+        workspace_id: Option<Uuid>,
+        exec_path: Option<&std::path::Path>,
+        root_key: &str,
+        overrides: &[WorkspaceExtensionOverride],
+    ) -> Result<McpProbeResult, RuntimeError> {
+        let Some(path) = exec_path else {
+            return Err(RuntimeError::Extensions(ExtensionsError::NotFound(
+                server_id.to_string(),
+            )));
+        };
+        let path_owned = path.to_path_buf();
+        let discovered =
+            tokio::task::spawn_blocking(move || discover_workspace_mcp_declarations(&path_owned))
+                .await
+                .map_err(|err| {
+                    RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+                        format!("workspace MCP discovery task failed: {err}"),
+                    )))
+                })?;
+        let decl = discovered
+            .declarations
+            .into_iter()
+            .find(|d| d.name == ws_name)
+            .ok_or_else(|| {
+                RuntimeError::Extensions(ExtensionsError::NotFound(server_id.to_string()))
+            })?;
+        let enabled = overrides
+            .iter()
+            .find(|entry| {
+                entry.extension_kind == WorkspaceExtensionKind::McpServer
+                    && entry.extension_key == decl.name
+            })
+            .is_none_or(|entry| entry.is_enabled);
+        if !enabled {
+            return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
+        }
+        Ok(self
+            .external_mcp_prober
+            .probe_server(server_id, workspace_id, Some(path), root_key, Some(&decl))
             .await)
     }
 

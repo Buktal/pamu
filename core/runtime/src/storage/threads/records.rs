@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::Thread,
+    model::{MAX_MCP_CALLER_LABEL_CHARS, Thread, ThreadOrigin},
     storage::{Store, advance_thread_seq_preserving_recency, workspaces::upsert_workspace_in_tx},
     workspace::{CanonicalWorkspace, normalize_identity_key},
 };
@@ -33,6 +33,7 @@ pub(crate) const THREAD_SELECT: &str = "\
 SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_branch,
        t.provider_id, t.executable_path, t.native_session_id,
        t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal, t.side_chat_parent_thread_id,
+       t.origin, t.mcp_caller_label, t.mcp_parent_thread_id,
        t.import_source_provider_id, t.is_import_history_truncated, t.imported_at,
        t.context_used_tokens, t.context_max_tokens, t.is_context_usage_pending,
        t.server_url, t.instance_id, t.instance_display_name, t.instance_accent_color, t.instance_config_json,
@@ -43,6 +44,7 @@ SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_
 /// Compact SQL projection for Archive Management list pages, skipping `instance_config_json` and unused columns.
 pub(crate) const ARCHIVED_THREAD_SELECT: &str = "\
 SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_branch,
+       t.origin, t.mcp_caller_label, t.mcp_parent_thread_id,
        t.provider_id, t.server_url, t.instance_id,
        t.title, t.archived_at, t.created_at, t.updated_at
   FROM threads t";
@@ -88,6 +90,86 @@ pub(in crate::storage) fn normalize_stored_title(raw: Option<&str>) -> Option<St
     Some(collapsed)
 }
 
+/// Normalized column payloads prepared prior to inserting a row into `threads`.
+struct PreparedThreadInsertFields {
+    workspace_str: String,
+    worktree_path_str: Option<String>,
+    worktree_identity_key: Option<String>,
+    executable_path_str: Option<String>,
+    sanitized_snapshot: Option<String>,
+    normalized_title: Option<String>,
+    native_session_id: Option<String>,
+    normalized_mcp_caller_label: Option<String>,
+    context_used_tokens: Option<i64>,
+    context_max_tokens: Option<i64>,
+}
+
+/// Validates path UTF-8 encoding and normalizes optional fields before inserting `thread`.
+fn prepare_thread_insert_fields(
+    thread: &mut Thread,
+) -> Result<PreparedThreadInsertFields, RuntimeError> {
+    let invalid_path = || RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath);
+    let workspace_str = thread
+        .workspace
+        .to_str()
+        .ok_or_else(invalid_path)?
+        .to_string();
+    let worktree_path_str = thread
+        .worktree_path
+        .as_deref()
+        .map(|path| path.to_str().ok_or_else(invalid_path))
+        .transpose()?
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let worktree_identity_key =
+        compute_worktree_identity_key(worktree_path_str.as_deref().map(Path::new));
+    let executable_path_str = thread
+        .provider
+        .executable_path
+        .as_deref()
+        .map(|path| path.to_str().ok_or_else(invalid_path))
+        .transpose()?
+        .map(str::to_string);
+    let sanitized_snapshot = thread
+        .provider
+        .provider_config
+        .as_ref()
+        .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
+        .transpose()
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+    let normalized_title = normalize_stored_title(thread.title.as_deref());
+    thread.title = normalized_title.clone();
+    let normalized_mcp_caller_label = thread
+        .mcp_caller_label
+        .as_deref()
+        .map(|raw| collapse_and_truncate_title(raw, MAX_MCP_CALLER_LABEL_CHARS))
+        .filter(|s| !s.is_empty());
+    thread.mcp_caller_label = normalized_mcp_caller_label.clone();
+    let native_session_id = trim_non_empty(thread.native_session_id.as_deref()).map(str::to_string);
+    let context_used_tokens = thread
+        .context_usage
+        .as_ref()
+        .map(|usage| usage.used_tokens.min(i64::MAX as u64) as i64);
+    let context_max_tokens = thread
+        .context_usage
+        .as_ref()
+        .and_then(|usage| usage.max_tokens)
+        .map(|max| max.min(i64::MAX as u64) as i64);
+    Ok(PreparedThreadInsertFields {
+        workspace_str,
+        worktree_path_str,
+        worktree_identity_key,
+        executable_path_str,
+        sanitized_snapshot,
+        normalized_title,
+        native_session_id,
+        normalized_mcp_caller_label,
+        context_used_tokens,
+        context_max_tokens,
+    })
+}
+
 impl Store {
     /// Persists a newly created thread, optionally registering its local workspace in the same transaction.
     pub fn insert_thread_with_workspace(
@@ -101,98 +183,62 @@ impl Store {
             let stored = upsert_workspace_in_tx(&tx, canonical, now_ms)?;
             thread.workspace_id = Some(stored.id);
         }
-        let sanitized_snapshot = thread
-            .provider
-            .provider_config
-            .as_ref()
-            .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
-            .transpose()
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let worktree_path_str = thread
-            .worktree_path
-            .as_deref()
-            .map(|path| {
-                path.to_str().ok_or(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::InvalidPath,
-                ))
-            })
-            .transpose()?
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let worktree_identity_key = compute_worktree_identity_key(worktree_path_str.map(Path::new));
-        let normalized_title = normalize_stored_title(thread.title.as_deref());
-        thread.title = normalized_title.clone();
-        let context_used_tokens = thread
-            .context_usage
-            .as_ref()
-            .map(|usage| usage.used_tokens.min(i64::MAX as u64) as i64);
-        let context_max_tokens = thread
-            .context_usage
-            .as_ref()
-            .and_then(|usage| usage.max_tokens)
-            .map(|max| max.min(i64::MAX as u64) as i64);
-        let native_session_id = thread
-            .native_session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let fields = prepare_thread_insert_fields(thread)?;
         tx.prepare_cached(
             "INSERT INTO threads (
                  id, workspace_id, execution_root_path, worktree_path, worktree_identity_key, worktree_branch,
                  provider_id, executable_path, server_url, instance_id, instance_display_name,
                  instance_accent_color, instance_config_json, title, is_title_locked,
                  native_session_id, forked_from_thread_id, forked_from_turn_id,
-                 forked_from_turn_ordinal, side_chat_parent_thread_id, import_source_provider_id,
-                 is_import_history_truncated, imported_at,
+                 forked_from_turn_ordinal, side_chat_parent_thread_id,
+                 origin, mcp_caller_label, mcp_parent_thread_id,
+                 import_source_provider_id, is_import_history_truncated, imported_at,
                  context_used_tokens, context_max_tokens, is_context_usage_pending,
                  permission_mode, model_id, reasoning_effort, created_at, updated_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(params![
             thread.id,
             thread.workspace_id,
-            thread
-                .workspace
-                .to_str()
-                .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath))?,
-            worktree_path_str,
-            worktree_identity_key,
-            thread.worktree_branch.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            fields.workspace_str,
+            fields.worktree_path_str,
+            fields.worktree_identity_key,
+            trim_non_empty(thread.worktree_branch.as_deref()),
             thread.provider.provider,
-            thread
-                .provider
-                .executable_path
-                .as_deref()
-                .map(|path| path
-                    .to_str()
-                    .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath)))
-                .transpose()?,
+            fields.executable_path_str,
             thread.provider.server_url,
             thread.instance_id,
             thread.instance_display_name,
             thread.instance_accent_color.map(ProviderAccentColor::as_str),
-            sanitized_snapshot,
-            normalized_title,
+            fields.sanitized_snapshot,
+            fields.normalized_title,
             i64::from(thread.is_title_locked),
-            native_session_id,
+            fields.native_session_id,
             thread.forked_from_thread_id,
             thread.forked_from_turn_id,
             thread.forked_from_turn_ordinal.map(i64::from),
             thread.side_chat_parent_thread_id,
-            thread.import_source_provider_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            thread.origin.as_str(),
+            fields.normalized_mcp_caller_label,
+            thread.mcp_parent_thread_id,
+            trim_non_empty(thread.import_source_provider_id.as_deref()),
             i64::from(thread.is_import_history_truncated),
             thread.imported_at,
-            context_used_tokens,
-            context_max_tokens,
+            fields.context_used_tokens,
+            fields.context_max_tokens,
             i64::from(thread.is_context_usage_pending),
             thread.permission_mode.as_str(),
-            thread.model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-            thread.reasoning_effort.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            trim_non_empty(thread.model_id.as_deref()),
+            trim_non_empty(thread.reasoning_effort.as_deref()),
             now_ms,
             thread.updated_at,
         ])?;
-        crate::storage::search::upsert_title_index(&tx, thread.id, normalized_title.as_deref())?;
+        crate::storage::search::upsert_title_index(
+            &tx,
+            thread.id,
+            fields.normalized_title.as_deref(),
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -360,6 +406,19 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Lists all child thread IDs delegated by `parent_thread_id` via bidirectional MCP.
+    pub fn list_mcp_child_thread_ids(
+        &self,
+        parent_thread_id: Uuid,
+    ) -> Result<Vec<Uuid>, RuntimeError> {
+        let mut stmt = self
+            .connection
+            .prepare_cached("SELECT id FROM threads WHERE mcp_parent_thread_id = ?")?;
+        let rows = stmt.query_map([parent_thread_id], |row| row.get::<_, Uuid>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(RuntimeError::from)
+    }
+
     /// Loads a single persisted thread by identifier.
     pub fn thread(&self, id: Uuid) -> Result<Thread, RuntimeError> {
         let sql = format!("{THREAD_SELECT} WHERE t.id = ?");
@@ -386,6 +445,9 @@ impl Store {
 
 /// Maps a compact archived-thread row into `Thread` without decoding `instance_config_json`.
 pub(crate) fn read_archived_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
+    let origin_raw: String = row.get("origin")?;
+    let origin =
+        ThreadOrigin::parse(&origin_raw).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
     let provider_id: String = row.get("provider_id")?;
     let instance_id = row
         .get::<_, Option<String>>("instance_id")?
@@ -421,6 +483,11 @@ pub(crate) fn read_archived_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
         side_chat_parent_thread_id: None,
+        origin,
+        mcp_caller_label: row
+            .get::<_, Option<String>>("mcp_caller_label")?
+            .filter(|value| !value.trim().is_empty()),
+        mcp_parent_thread_id: row.get("mcp_parent_thread_id")?,
         import_source_provider_id: None,
         is_import_history_truncated: false,
         imported_at: None,
@@ -441,6 +508,9 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
     let permission_raw: String = row.get("permission_mode")?;
     let permission_mode =
         PermissionMode::parse(&permission_raw).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
+    let origin_raw: String = row.get("origin")?;
+    let origin =
+        ThreadOrigin::parse(&origin_raw).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
     let provider_id: String = row.get("provider_id")?;
     let instance_id = row
         .get::<_, Option<String>>("instance_id")?
@@ -494,6 +564,9 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
             .get::<_, Option<i64>>("forked_from_turn_ordinal")?
             .map(|value| value.max(0) as u32),
         side_chat_parent_thread_id: row.get("side_chat_parent_thread_id")?,
+        origin,
+        mcp_caller_label: row.get("mcp_caller_label")?,
+        mcp_parent_thread_id: row.get("mcp_parent_thread_id")?,
         import_source_provider_id: row.get("import_source_provider_id")?,
         is_import_history_truncated: row.get::<_, i64>("is_import_history_truncated")? != 0,
         imported_at,

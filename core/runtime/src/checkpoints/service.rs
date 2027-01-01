@@ -464,6 +464,14 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
 }
 
 impl CheckpointService {
+    /// Reports whether any active checkpoint restore currently targets `thread_id` or overlaps `execution_root`.
+    pub fn has_active_restore(&self, thread_id: Uuid, execution_root: &std::path::Path) -> bool {
+        let root_key = normalize_identity_key(&execution_root.to_string_lossy());
+        self.inner
+            .active_restores
+            .has_active_for(thread_id, &root_key)
+    }
+
     /// Creates a `CheckpointService` wired to shared `cli`, `locks`, `runtime`, and `removal_gate`.
     pub(crate) fn new(
         policy: CheckpointPolicy,

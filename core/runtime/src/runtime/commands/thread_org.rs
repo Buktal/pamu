@@ -315,6 +315,7 @@ impl AgentRuntime {
                 .settle_and_teardown(&self.inner, now_ms, false)
                 .await;
         }
+        self.inner.revoke_internal_mcp_token(thread_id);
         if let Some(bindings) = self.inner.sibling_bindings.get() {
             bindings.lifecycle_hooks.notify_threads_inactivated();
         }

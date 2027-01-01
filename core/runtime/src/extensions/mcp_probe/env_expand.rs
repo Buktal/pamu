@@ -305,6 +305,14 @@ fn expand_remote_transport_fields(
     Ok(expanded)
 }
 
+/// Expands `${env:VAR}` placeholders inside a user-managed remote MCP URL (`allow_bare_var = false`)
+/// and validates that the expanded URL is a safe `http://` or `https://` endpoint.
+pub fn expand_user_remote_url(raw_url: &str) -> Result<String, EnvExpandError> {
+    let mut unused_secrets = Vec::new();
+    let expanded = expand_remote_transport_fields(raw_url, &[], None, false, &mut unused_secrets)?;
+    Ok(expanded.url)
+}
+
 /// Expands placeholders inside an in-memory hydrated MCP server definition and validates remote
 /// URLs post-expansion. Only `workspace:*` entries allow `${VAR}` / `${VAR:-default}` syntax.
 pub fn expand_resolved_server(

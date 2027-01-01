@@ -237,7 +237,7 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
     assert_eq!(MAX_WORKSPACE_SKILLS, 128);
     assert_eq!(MAX_SKILL_DESCRIPTION_CHARS, 250);
     assert_eq!(EXTERNAL_MCP_STDERR_MAX_BYTES, 4 * 1024);
-    assert_eq!(EXTERNAL_MCP_PROBE_TIMEOUT_MS, 30_000);
+    assert_eq!(EXTERNAL_MCP_PROBE_TIMEOUT_MS, 20_000);
     assert_eq!(EXTERNAL_MCP_PING_TIMEOUT_MS, 5_000);
     assert_eq!(EXTERNAL_MCP_PROBE_MAX_CONCURRENCY, 4);
 

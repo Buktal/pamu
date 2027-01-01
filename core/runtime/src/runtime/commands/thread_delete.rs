@@ -223,6 +223,9 @@ impl AgentRuntime {
             })
             .await?;
 
+        for &id in &cascade_ids {
+            self.inner.revoke_internal_mcp_token(id);
+        }
         let detached_connections = self
             .detach_connections_for_delete(&mut parent_guard, &cascade_ids)
             .await;
@@ -369,6 +372,29 @@ impl AgentRuntime {
         }
     }
 
+    /// Loads cascade side-chat IDs, revokes internal MCP tokens, and interrupts any active
+    /// delegated MCP child turns before deletion.
+    async fn prepare_thread_delete_scope(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<(Option<Uuid>, Vec<Uuid>), RuntimeError> {
+        let (workspace_id, cascade_ids) = self
+            .inner
+            .store
+            .read(move |store| {
+                let ws_id = store.thread(thread_id)?.workspace_id;
+                let mut ids = store.list_side_chat_thread_ids(thread_id)?;
+                ids.push(thread_id);
+                Ok((ws_id, ids))
+            })
+            .await?;
+        for &id in &cascade_ids {
+            self.inner.revoke_internal_mcp_token(id);
+        }
+        self.cascade_interrupt_mcp_children(thread_id).await;
+        Ok((workspace_id, cascade_ids))
+    }
+
     /// Safely stops any active turn (including pre-dispatch `Starting` turns) and pending
     /// interactions, reclaims its provider subprocess, then hard-deletes SQLite records and
     /// thread attachments strictly outside `Mutex<State>`.
@@ -381,16 +407,7 @@ impl AgentRuntime {
         }
         let mut parent_guard =
             DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), vec![thread_id]);
-        let (workspace_id, cascade_ids) = self
-            .inner
-            .store
-            .read(move |store| {
-                let ws_id = store.thread(thread_id)?.workspace_id;
-                let mut ids = store.list_side_chat_thread_ids(thread_id)?;
-                ids.push(thread_id);
-                Ok((ws_id, ids))
-            })
-            .await?;
+        let (workspace_id, cascade_ids) = self.prepare_thread_delete_scope(thread_id).await?;
 
         let (stopped_active_turn, closed_pending_interactions, detached_connections) = {
             let mut state = self.inner.state.lock().await;

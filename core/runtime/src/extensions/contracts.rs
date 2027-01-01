@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+pub use pamu_provider_api::McpOAuthStatus;
 use pamu_provider_api::{ExternalMcpServerConfig, ExternalMcpTransportKind};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -356,6 +357,8 @@ pub struct McpServerState {
     pub tool_count: Option<usize>,
     pub tools: Vec<McpToolSummary>,
     pub last_diagnostic: Option<McpFailureDiagnostic>,
+    #[serde(default)]
+    pub oauth_status: Option<McpOAuthStatus>,
     #[serde(default)]
     pub native_import_preview: Option<NativeMcpImportPreview>,
 }

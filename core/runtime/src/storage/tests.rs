@@ -201,6 +201,9 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
         side_chat_parent_thread_id: None,
+        origin: crate::model::ThreadOrigin::Desktop,
+        mcp_caller_label: None,
+        mcp_parent_thread_id: None,
         import_source_provider_id: None,
         is_import_history_truncated: false,
         imported_at: None,
@@ -3604,6 +3607,9 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
             side_chat_parent_thread_id: None,
+            origin: crate::model::ThreadOrigin::Desktop,
+            mcp_caller_label: None,
+            mcp_parent_thread_id: None,
             import_source_provider_id: None,
             is_import_history_truncated: false,
             imported_at: None,
@@ -5480,4 +5486,107 @@ fn list_archived_threads_sql_keyword_escaping_matches_literals_across_fields() {
         })
         .unwrap();
     assert_eq!(ws_name_hits, vec![t_ws_name]);
+}
+
+/// Verifies `threads` baseline v1 exposes `origin`, `mcp_caller_label`, and `mcp_parent_thread_id`
+/// with `ON DELETE SET NULL` (strictly NOT `CASCADE`), enforces column `CHECK` constraints, and
+/// rejects candidate snapshots missing any of the 3 new columns.
+#[test]
+fn threads_mcp_columns_round_trip_and_parent_delete_sets_null_without_cascade() {
+    use crate::model::ThreadOrigin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws_dir = dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let canonical = crate::workspace::canonicalize_local_workspace(&ws_dir).unwrap();
+
+    let (mut store, _) = Store::open(&db_path).unwrap();
+
+    let mut parent = sample_thread(ws_dir.clone(), "claude");
+    parent.origin = ThreadOrigin::McpExternal;
+    parent.mcp_caller_label = Some("Cursor".to_string());
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut parent, 1_000)
+        .unwrap();
+
+    let loaded_parent = store.thread(parent.id).unwrap();
+    assert_eq!(loaded_parent.origin, ThreadOrigin::McpExternal);
+    assert_eq!(loaded_parent.mcp_caller_label.as_deref(), Some("Cursor"));
+    assert_eq!(loaded_parent.mcp_parent_thread_id, None);
+
+    let mut child = sample_thread(ws_dir.clone(), "codex");
+    child.origin = ThreadOrigin::McpInternal;
+    child.mcp_caller_label = Some("pamu-internal".to_string());
+    child.mcp_parent_thread_id = Some(parent.id);
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut child, 2_000)
+        .unwrap();
+
+    let loaded_child = store.thread(child.id).unwrap();
+    assert_eq!(loaded_child.origin, ThreadOrigin::McpInternal);
+    assert_eq!(
+        loaded_child.mcp_caller_label.as_deref(),
+        Some("pamu-internal")
+    );
+    assert_eq!(loaded_child.mcp_parent_thread_id, Some(parent.id));
+
+    // Reject invalid origin and self-parenting at the SQLite CHECK boundary.
+    assert!(
+        store
+            .connection
+            .execute(
+                "UPDATE threads SET origin = 'invalid_origin' WHERE id = ?1",
+                [child.id],
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .connection
+            .execute(
+                "UPDATE threads SET mcp_parent_thread_id = id WHERE id = ?1",
+                [child.id],
+            )
+            .is_err()
+    );
+
+    // Deleting the parent thread must preserve the child thread with `mcp_parent_thread_id = NULL`.
+    store.delete_thread(parent.id).unwrap();
+    assert!(store.thread(parent.id).is_err());
+    let surviving_child = store.thread(child.id).unwrap();
+    assert_eq!(surviving_child.id, child.id);
+    assert_eq!(surviving_child.origin, ThreadOrigin::McpInternal);
+    assert_eq!(surviving_child.mcp_parent_thread_id, None);
+
+    // Candidate snapshot missing `mcp_parent_thread_id` must fail baseline table verification.
+    let legacy_conn = rusqlite::Connection::open_in_memory().unwrap();
+    legacy_conn
+        .execute_batch("PRAGMA user_version = 1;")
+        .unwrap();
+    for table in [
+        "workspaces",
+        "workspace_extension_overrides",
+        "threads",
+        "thread_session_cursors",
+        "turns",
+        "turn_items",
+        "turn_checkpoints",
+        "thread_plans",
+        "thread_drafts",
+        "thread_queued_followups",
+        "thread_pull_requests",
+        "thread_context_handoffs",
+        "thread_search_docs",
+        "thread_search_fts",
+        "scheduled_tasks",
+        "scheduled_task_runs",
+        "usage_records",
+        "usage_daily_rollups",
+    ] {
+        legacy_conn
+            .execute(&format!("CREATE TABLE {table} (id INTEGER)"), [])
+            .unwrap();
+    }
+    assert!(super::schema::verify_required_tables(&legacy_conn).is_err());
 }

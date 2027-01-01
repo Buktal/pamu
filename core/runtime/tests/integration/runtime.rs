@@ -99,10 +99,14 @@ impl ProviderAdapter for ReplayAdapter {
                                     id: Uuid::new_v4(),
                                     turn_id,
                                     subagent_origin: None,
+                                    generation_id: None,
+                                    action_id: None,
                                     interaction: Interaction::Approval {
                                         title: "Write file".into(),
                                         detail: "fixture.txt".into(),
                                         command: None,
+                                        url: None,
+                                        redacted_field_count: 0,
                                         options: vec![InteractionOption {
                                             id: "native-allow-once".into(),
                                             label: "Allow once".into(),

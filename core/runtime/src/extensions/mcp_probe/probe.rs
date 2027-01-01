@@ -5,13 +5,7 @@
 //! under the caller's time budget and immediately cancels/tears down the transport when finished,
 //! leaving zero resident upstream processes or loopback proxy listeners.
 
-use std::{
-    collections::HashMap,
-    path::Path,
-    process::Stdio,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use pamu_platform::process::{ManagedChild, ManagedSpawnError};
 use pamu_provider_api::{
@@ -20,31 +14,30 @@ use pamu_provider_api::{
     ResolvedExternalMcpServer,
 };
 use reqwest::header::{HeaderName, HeaderValue};
-use rmcp::{
-    ServiceExt,
-    model::Tool,
-    transport::streamable_http_client::{
-        StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
-    },
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 use tokio::{
     io::AsyncReadExt,
     process::{ChildStdin, ChildStdout},
     sync::Mutex,
-    time::timeout,
+    time::{Instant, timeout},
 };
 use uuid::Uuid;
 
 use crate::{
     extensions::{
-        McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpToolSummary,
-        WorkspaceMcpDeclaration, scrub_text_with_external_mcp_resolver,
+        McpFailureDiagnostic, McpFailureKind, McpFailureStage, WorkspaceMcpDeclaration,
+        scrub_text_with_external_mcp_resolver,
     },
     redaction::{is_sensitive_key, redact_secrets_with_values},
 };
 
 pub use super::env_expand::{EnvExpandError, expand_resolved_server};
-use super::stderr_ring::StderrRingBuffer;
+use super::{
+    session_probe::{ProbeOutcome, ProbeSessionError, run_shared_deadline_probe},
+    stderr_ring::StderrRingBuffer,
+};
 
 /// Scoped redaction context passed through probe helpers to build scrubbed failure diagnostics.
 #[derive(Clone, Copy)]
@@ -161,13 +154,14 @@ pub fn expand_server_for_connect(
     })
 }
 
-/// Probes an external MCP server via `rmcp` (`initialize` + `tools/list`) and tears down immediately.
+/// Probes an external MCP server via `rmcp` (`initialize` + paginated `tools/list` + initial
+/// `list_changed`) under one shared `budget` deadline and tears down immediately.
 pub(in crate::extensions) async fn probe_server_with_rmcp(
     server: &ResolvedExternalMcpServer,
     execution_root: Option<&Path>,
     resolver: &dyn ExternalMcpResolver,
     budget: Duration,
-) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
+) -> Result<ProbeOutcome, McpFailureDiagnostic> {
     let expanded = expand_server_for_connect(server, resolver)?;
     let ctx = ErrCtx {
         secrets: &expanded.secret_values,
@@ -200,7 +194,8 @@ pub fn is_same_origin(base_url: &str, target_url: &str) -> bool {
         && base.port_or_known_default() == target.port_or_known_default()
 }
 
-/// Probes a local stdio MCP server via `ManagedChild` and tears down the process tree after `tools/list`.
+/// Probes a local stdio MCP server via `ManagedChild` under one shared `budget` deadline and
+/// tears down the process tree immediately after `tools/list` (or on timeout).
 async fn probe_stdio_rmcp(
     command: &str,
     args: &[String],
@@ -208,16 +203,19 @@ async fn probe_stdio_rmcp(
     execution_root: Option<&Path>,
     ctx: ErrCtx<'_>,
     budget: Duration,
-) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
-    let started = Instant::now();
+) -> Result<ProbeOutcome, McpFailureDiagnostic> {
+    let deadline = Instant::now() + budget;
     let (mut child, transport, stderr_ring, stderr_task) =
         spawn_stdio_transport(command, args, env_entries, execution_root, ctx)?;
 
-    let service = match timeout(budget, ().serve(transport)).await {
-        Err(_) => {
-            let _ = child.kill_tree().await;
+    let outcome = run_shared_deadline_probe(transport, deadline).await;
+    let _ = child.kill_tree().await;
+
+    match outcome {
+        Ok(res) => Ok(res),
+        Err(ProbeSessionError::InitializeTimeout) => {
             let tail = drain_stderr(stderr_task, &stderr_ring, ctx).await;
-            return Err(ctx.fail(
+            Err(ctx.fail(
                 McpFailureKind::Timeout,
                 McpFailureStage::McpInitialize,
                 format!(
@@ -226,12 +224,10 @@ async fn probe_stdio_rmcp(
                 ),
                 Vec::new(),
                 tail,
-            ));
+            ))
         }
-        Ok(Err(err)) => {
-            let _ = child.kill_tree().await;
+        Err(ProbeSessionError::InitializeFailed(raw)) => {
             let tail = drain_stderr(stderr_task, &stderr_ring, ctx).await;
-            let raw = err.to_string();
             let kind = if tail.is_some()
                 || raw.contains("connection closed")
                 || raw.contains("EOF")
@@ -241,46 +237,37 @@ async fn probe_stdio_rmcp(
             } else {
                 McpFailureKind::ProtocolHandshakeFailed
             };
-            return Err(ctx.fail(
+            Err(ctx.fail(
                 kind,
                 McpFailureStage::McpInitialize,
                 format!("External MCP stdio initialize failed: {raw}"),
                 Vec::new(),
                 tail,
-            ));
+            ))
         }
-        Ok(Ok(service)) => service,
-    };
-
-    let remaining = budget
-        .saturating_sub(started.elapsed())
-        .max(Duration::from_secs(1));
-    let tools_result = timeout(remaining, service.peer().list_all_tools()).await;
-    let _ = timeout(Duration::from_secs(2), service.cancel()).await;
-    let _ = child.kill_tree().await;
-
-    match tools_result {
-        Err(_) => {
+        Err(ProbeSessionError::ToolsListTimeout) => {
             let tail = drain_stderr(stderr_task, &stderr_ring, ctx).await;
             Err(ctx.fail(
                 McpFailureKind::Timeout,
                 McpFailureStage::ToolsList,
-                "External MCP 'tools/list' timed out",
+                format!(
+                    "External MCP 'tools/list' timed out within {}ms startup deadline",
+                    budget.as_millis()
+                ),
                 Vec::new(),
                 tail,
             ))
         }
-        Ok(Err(err)) => {
+        Err(ProbeSessionError::ToolsListFailed(raw)) => {
             let tail = drain_stderr(stderr_task, &stderr_ring, ctx).await;
             Err(ctx.fail(
                 McpFailureKind::ToolsListFailed,
                 McpFailureStage::ToolsList,
-                format!("External MCP 'tools/list' failed: {err}"),
+                format!("External MCP 'tools/list' failed: {raw}"),
                 Vec::new(),
                 tail,
             ))
         }
-        Ok(Ok(tools)) => Ok(map_tool_summaries(tools)),
     }
 }
 
@@ -407,14 +394,14 @@ fn spawn_stdio_transport(
     Ok((child, (stdout, stdin), stderr_ring, stderr_task))
 }
 
-/// Probes a remote Streamable HTTP or legacy 2024 SSE MCP server via official `rmcp` transport.
+/// Probes a remote Streamable HTTP or legacy 2024 SSE MCP server under one shared `budget` deadline.
 async fn probe_remote_rmcp(
     remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
     is_sse: bool,
     ctx: ErrCtx<'_>,
     budget: Duration,
-) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
-    let started = Instant::now();
+) -> Result<ProbeOutcome, McpFailureDiagnostic> {
+    let deadline = Instant::now() + budget;
     let is_loopback = reqwest::Url::parse(&remote.url)
         .ok()
         .is_some_and(|parsed| pamu_platform::http::is_loopback_url(&parsed));
@@ -424,17 +411,13 @@ async fn probe_remote_rmcp(
         pamu_platform::http::shared_same_origin_redirect_http_client()
     };
     if is_sse {
-        let transport = super::legacy_sse::LegacySseTransport::connect(
-            client,
-            remote,
-            budget.min(Duration::from_secs(15)),
-            ctx,
-        )
-        .await?;
-        let remaining = budget
-            .saturating_sub(started.elapsed())
-            .max(Duration::from_secs(1));
-        return run_remote_probe_session(transport, remaining, ctx).await;
+        let connect_rem = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_default();
+        let transport =
+            super::legacy_sse::LegacySseTransport::connect(client, remote, connect_rem, ctx)
+                .await?;
+        return run_remote_probe_session(transport, deadline, budget, ctx).await;
     }
 
     let mut config = StreamableHttpClientTransportConfig::with_uri(remote.url.as_str());
@@ -443,53 +426,43 @@ async fn probe_remote_rmcp(
     config.custom_headers = build_rmcp_custom_headers(remote.effective_custom_headers(), ctx)?;
 
     let transport = StreamableHttpClientTransport::with_client(client, config);
-    run_remote_probe_session(transport, budget, ctx).await
+    run_remote_probe_session(transport, deadline, budget, ctx).await
 }
 
-/// Runs `initialize` + `list_all_tools` + bounded teardown on an already-constructed `rmcp` transport.
+/// Runs `initialize` + paginated `tools/list` + initial `list_changed` before `deadline`.
 async fn run_remote_probe_session<T, E, A>(
     transport: T,
+    deadline: Instant,
     budget: Duration,
     ctx: ErrCtx<'_>,
-) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic>
+) -> Result<ProbeOutcome, McpFailureDiagnostic>
 where
     T: rmcp::transport::IntoTransport<rmcp::RoleClient, E, A>,
     E: std::error::Error + Send + Sync + 'static,
 {
-    let started = Instant::now();
-    let service = match timeout(budget, ().serve(transport)).await {
-        Err(_) => {
-            return Err(ctx.simple(
-                McpFailureKind::Timeout,
-                McpFailureStage::McpInitialize,
-                format!(
-                    "Remote MCP handshake timed out after {}ms",
-                    budget.as_millis()
-                ),
-            ));
-        }
-        Ok(Err(err)) => {
-            let msg = err.to_string();
+    match run_shared_deadline_probe(transport, deadline).await {
+        Ok(res) => Ok(res),
+        Err(ProbeSessionError::InitializeTimeout) => Err(ctx.simple(
+            McpFailureKind::Timeout,
+            McpFailureStage::McpInitialize,
+            format!(
+                "Remote MCP handshake timed out after {}ms",
+                budget.as_millis()
+            ),
+        )),
+        Err(ProbeSessionError::InitializeFailed(msg)) => {
             let (kind, stage) = classify_remote_error(&msg, McpFailureStage::McpInitialize);
-            return Err(ctx.simple(kind, stage, format!("Remote MCP handshake failed: {msg}")));
+            Err(ctx.simple(kind, stage, format!("Remote MCP handshake failed: {msg}")))
         }
-        Ok(Ok(service)) => service,
-    };
-
-    let remaining = budget
-        .saturating_sub(started.elapsed())
-        .max(Duration::from_secs(1));
-    let tools_result = timeout(remaining, service.peer().list_all_tools()).await;
-    let _ = timeout(Duration::from_secs(2), service.cancel()).await;
-
-    match tools_result {
-        Err(_) => Err(ctx.simple(
+        Err(ProbeSessionError::ToolsListTimeout) => Err(ctx.simple(
             McpFailureKind::Timeout,
             McpFailureStage::ToolsList,
-            "Remote MCP 'tools/list' timed out",
+            format!(
+                "Remote MCP 'tools/list' timed out within {}ms startup deadline",
+                budget.as_millis()
+            ),
         )),
-        Ok(Err(err)) => {
-            let msg = err.to_string();
+        Err(ProbeSessionError::ToolsListFailed(msg)) => {
             let (kind, stage) = classify_remote_error(&msg, McpFailureStage::ToolsList);
             Err(ctx.simple(
                 kind,
@@ -497,19 +470,7 @@ where
                 format!("Remote MCP 'tools/list' failed: {msg}"),
             ))
         }
-        Ok(Ok(tools)) => Ok(map_tool_summaries(tools)),
     }
-}
-
-/// Maps `rmcp::model::Tool` entries into Pamu's wire `McpToolSummary` list.
-fn map_tool_summaries(tools: Vec<Tool>) -> Vec<McpToolSummary> {
-    tools
-        .into_iter()
-        .map(|tool| McpToolSummary {
-            name: tool.name.into_owned(),
-            description: tool.description.map(|d| d.into_owned()),
-        })
-        .collect()
 }
 
 /// Validates and converts configured HTTP headers into `rmcp` `HeaderName`/`HeaderValue` pairs.
@@ -558,6 +519,8 @@ fn classify_remote_error(
     }
     if lower.contains("auth required")
         || lower.contains("insufficient scope")
+        || lower.contains("oauth_reauth_required")
+        || lower.contains("-32001")
         || lower.contains("401")
         || lower.contains("403")
         || lower.contains("unauthorized")

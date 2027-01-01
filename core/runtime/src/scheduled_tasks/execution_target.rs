@@ -1,21 +1,17 @@
 //! Execution-root resolution, optional managed worktree creation with trusted setup-hook
 //! execution, `@` reference filtering, and clean ephemeral worktree reclamation for scheduled runs.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 use pamu_provider_api::WorkspaceReference;
 
 use crate::{
-    git::cli::GitCli,
     scheduled_tasks::{
         ScheduledTask, ScheduledTaskSkipReason, ScheduledTaskWorktreeConfig,
         gate::run_gate_command,
         runner::{FinalizedRunOutcome, RunnerContext},
     },
-    worktrees::{CreateManagedWorktreeRequest, RemoveManagedWorktreeRequest},
+    worktrees::CreateManagedWorktreeRequest,
 };
 
 /// Resolved execution root and optional ephemeral managed worktree created strictly for this run.
@@ -27,36 +23,8 @@ pub(super) struct RunExecutionTarget {
     pub ephemeral_head_oid: Option<String>,
 }
 
-/// Checks whether a newly created scheduled-run worktree remains clean at its starting commit.
-fn is_ephemeral_worktree_untouched(cli: &GitCli, wt_path: &Path, initial_head: &str) -> bool {
-    let Ok(status_out) = cli.run(
-        wt_path,
-        &[
-            "-c",
-            "status.showUntrackedFiles=normal",
-            "status",
-            "--porcelain",
-        ],
-        &[],
-        64 * 1024,
-        None,
-    ) else {
-        return false;
-    };
-    if !status_out.succeeded() || !status_out.stdout.is_empty() {
-        return false;
-    }
-    let Ok(head_out) = cli.run(wt_path, &["rev-parse", "HEAD"], &[], 1024, None) else {
-        return false;
-    };
-    if !head_out.succeeded() {
-        return false;
-    }
-    head_out.stdout_lossy().trim() == initial_head.trim()
-}
-
 /// Reclaims an ephemeral managed worktree created by this run when clean and unchanged.
-/// When a bound thread was temporarily attached to it, detaches that thread back to the workspace root first.
+/// Delegates to `ManagedWorktreeService::maybe_reclaim_ephemeral_worktree` for single-source reuse.
 pub(super) async fn maybe_reclaim_ephemeral_worktree(
     ctx: &RunnerContext,
     workspace_id: uuid::Uuid,
@@ -64,35 +32,15 @@ pub(super) async fn maybe_reclaim_ephemeral_worktree(
     attached_thread_id: Option<uuid::Uuid>,
 ) {
     let (Some(wt_path), Some(initial_head)) = (
-        target.worktree_path.clone(),
-        target.ephemeral_head_oid.clone(),
+        target.worktree_path.as_deref(),
+        target.ephemeral_head_oid.as_deref(),
     ) else {
         return;
     };
-    let cli = Arc::clone(&ctx.git_cli);
-    let check_path = wt_path.clone();
-    let untouched = tokio::task::spawn_blocking(move || {
-        is_ephemeral_worktree_untouched(&cli, &check_path, &initial_head)
-    })
-    .await
-    .unwrap_or(false);
-    if !untouched {
-        return;
-    }
-    if let Some(thread_id) = attached_thread_id {
-        let _ = ctx
-            .runtime
-            .detach_idle_scheduled_thread_worktree(thread_id, Path::new(&target.workspace_path))
-            .await;
-    }
+    let detach = attached_thread_id.map(|thread_id| (thread_id, Path::new(&target.workspace_path)));
     let _ = ctx
         .worktrees
-        .remove(RemoveManagedWorktreeRequest {
-            workspace_id,
-            worktree_path: wt_path.to_string_lossy().into_owned(),
-            force: false,
-            delete_merged_branch: true,
-        })
+        .maybe_reclaim_ephemeral_worktree(workspace_id, wt_path, initial_head, detach)
         .await;
 }
 

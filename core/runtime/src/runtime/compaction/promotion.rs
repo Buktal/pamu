@@ -11,7 +11,7 @@ use crate::{
     runtime::{
         commands::pre_dispatch::{
             PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
-            ensure_no_active_restore, enter_local_worktree_guard,
+            ensure_no_active_restore, enter_local_worktree_guard, prepare_session_mcps,
         },
         state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
         work_status::ThreadSlotGuard,
@@ -44,7 +44,8 @@ struct PromotedCompactionStoreState {
     persisted_turn: Option<Turn>,
 }
 
-/// Resolves session MCP servers and workspace trust off-lock for a promotable compaction turn.
+/// Resolves session MCP servers and internal anti-recursion policy off-lock for a promotable
+/// compaction turn via the single shared `prepare_session_mcps` path.
 async fn resolve_promoted_compaction_mcps(
     inner: &RuntimeInner,
     record: Option<&Thread>,
@@ -54,23 +55,7 @@ async fn resolve_promoted_compaction_mcps(
     pamu_provider_api::SessionMcpPolicy,
 ) {
     match (record, resolved) {
-        (Some(rec), Some(Ok(_))) => {
-            let mut mcps = inner.extensions.prepare_session_mcp_servers(rec).await;
-            let servers = std::mem::take(&mut mcps.servers);
-            let fingerprint = std::mem::take(&mut mcps.fingerprint);
-            let enabled_user_names = std::mem::take(&mut mcps.enabled_user_names);
-            let trust = inner
-                .extensions
-                .resolve_session_mcp_policy(
-                    rec.workspace_id,
-                    rec.execution_root().to_path_buf(),
-                    servers,
-                    fingerprint,
-                    enabled_user_names,
-                )
-                .await;
-            (mcps, trust)
-        }
+        (Some(rec), Some(Ok(_))) => prepare_session_mcps(inner, rec, rec.permission_mode).await,
         _ => (
             crate::extensions::PreparedSessionMcps::default(),
             pamu_provider_api::SessionMcpPolicy::default(),

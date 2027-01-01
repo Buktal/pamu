@@ -894,6 +894,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                oauth_status: None,
                 native_import_preview: None,
             },
             pamu_agent_runtime::extensions::McpServerState {
@@ -909,6 +910,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                oauth_status: None,
                 native_import_preview: None,
             },
             pamu_agent_runtime::extensions::McpServerState {
@@ -924,6 +926,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                oauth_status: None,
                 native_import_preview: None,
             },
         ]

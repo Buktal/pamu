@@ -105,10 +105,14 @@ impl ProviderAdapter for OrgFixtureAdapter {
                                             id: Uuid::new_v4(),
                                             turn_id,
                                             subagent_origin: None,
+                                            generation_id: None,
+                                            action_id: None,
                                             interaction: Interaction::Approval {
                                                 title: "Delete temp files".into(),
                                                 detail: "rm -rf /tmp/demo".into(),
                                                 command: None,
+                                                url: None,
+                                                redacted_field_count: 0,
                                                 options: vec![InteractionOption {
                                                     id: "allow".into(),
                                                     label: "Allow".into(),

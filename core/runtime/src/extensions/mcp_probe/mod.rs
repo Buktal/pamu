@@ -8,6 +8,7 @@ pub mod native_discovery;
 pub mod native_import;
 pub mod probe;
 mod prober;
+mod session_probe;
 pub mod stderr_ring;
 
 pub use prober::{DiagnosticExternalMcpSnapshot, ExternalMcpProber};

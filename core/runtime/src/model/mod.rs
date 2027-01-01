@@ -179,6 +179,43 @@ pub struct WorkspaceRemovePreview {
     pub scheduled_task_count: u64,
 }
 
+/// Maximum character length allowed for an optional MCP caller label stored on a thread.
+pub const MAX_MCP_CALLER_LABEL_CHARS: usize = 128;
+
+/// Provenance indicating how a persisted thread was created.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadOrigin {
+    #[default]
+    Desktop,
+    ScheduledTask,
+    McpExternal,
+    McpInternal,
+}
+
+impl ThreadOrigin {
+    /// Returns the canonical SQLite wire representation for this thread origin.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::ScheduledTask => "scheduled_task",
+            Self::McpExternal => "mcp_external",
+            Self::McpInternal => "mcp_internal",
+        }
+    }
+
+    /// Parses a persisted SQLite `threads.origin` string into its strongly typed enum variant.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "desktop" => Some(Self::Desktop),
+            "scheduled_task" => Some(Self::ScheduledTask),
+            "mcp_external" => Some(Self::McpExternal),
+            "mcp_internal" => Some(Self::McpInternal),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
@@ -208,6 +245,15 @@ pub struct Thread {
     #[serde(default)]
     #[specta(optional)]
     pub side_chat_parent_thread_id: Option<Uuid>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub origin: ThreadOrigin,
+    #[serde(default)]
+    #[specta(optional)]
+    pub mcp_caller_label: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub mcp_parent_thread_id: Option<Uuid>,
     #[serde(default)]
     pub import_source_provider_id: Option<String>,
     #[serde(default)]

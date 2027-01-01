@@ -18,7 +18,6 @@ use uuid::Uuid;
 
 use crate::{
     AgentRuntime, ManagedWorktreeService, RuntimeError, WorkspaceFilesService,
-    git::cli::GitCli,
     host_contracts::ScheduledTasksChangedEvent,
     scheduled_tasks::{
         CreateScheduledTaskInput, ScheduledTask, ScheduledTaskDestinationMode, ScheduledTaskError,
@@ -75,7 +74,6 @@ impl ScheduledTaskService {
         runtime: AgentRuntime,
         worktrees: ManagedWorktreeService,
         workspace_files: WorkspaceFilesService,
-        git_cli: Arc<GitCli>,
     ) -> Self {
         let (changed_tx, _) = broadcast::channel(CHANGED_EVENT_CAPACITY);
         let shutdown = CancellationToken::new();
@@ -83,7 +81,6 @@ impl ScheduledTaskService {
             runtime,
             worktrees,
             workspace_files,
-            git_cli,
             store: store.clone(),
             policy,
             changed_tx: changed_tx.clone(),

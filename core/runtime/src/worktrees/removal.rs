@@ -222,6 +222,38 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Checks whether an ephemeral managed worktree remains clean and still sits on `initial_head`.
+pub(crate) fn is_ephemeral_worktree_untouched_blocking(
+    cli: &GitCli,
+    worktree_path: &Path,
+    initial_head: &str,
+) -> bool {
+    let Ok(status_out) = cli.run(
+        worktree_path,
+        &[
+            "-c",
+            "status.showUntrackedFiles=normal",
+            "status",
+            "--porcelain",
+        ],
+        &[],
+        64 * 1024,
+        None,
+    ) else {
+        return false;
+    };
+    if !status_out.succeeded() || !status_out.stdout.is_empty() {
+        return false;
+    }
+    let Ok(head_out) = cli.run(worktree_path, &["rev-parse", "HEAD"], &[], 1024, None) else {
+        return false;
+    };
+    if !head_out.succeeded() {
+        return false;
+    }
+    head_out.stdout_lossy().trim() == initial_head.trim()
+}
+
 /// Resolved target metadata validated at the entry of worktree removal or merge-back.
 pub(super) struct RemovalTarget {
     pub(super) workspace_id: Uuid,
@@ -518,6 +550,58 @@ impl ManagedWorktreeService {
             lock_reason: None,
             has_submodules: safety.has_submodules,
         })
+    }
+
+    /// Checks asynchronously whether an ephemeral managed worktree has zero dirty files and zero
+    /// new commits relative to `initial_head`.
+    pub async fn is_ephemeral_worktree_untouched(
+        &self,
+        worktree_path: &Path,
+        initial_head: &str,
+    ) -> bool {
+        let cli = Arc::clone(&self.inner.cli);
+        let wt_path = worktree_path.to_path_buf();
+        let initial = initial_head.to_string();
+        tokio::task::spawn_blocking(move || {
+            is_ephemeral_worktree_untouched_blocking(&cli, &wt_path, &initial)
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// Reclaims an untouched ephemeral managed worktree (zero dirty changes and zero new commits
+    /// relative to `initial_head`), optionally detaching an idle thread back to `workspace_root`
+    /// beforehand. Returns `true` only when the worktree was removed.
+    pub async fn maybe_reclaim_ephemeral_worktree(
+        &self,
+        workspace_id: Uuid,
+        worktree_path: &Path,
+        initial_head: &str,
+        detach_thread: Option<(Uuid, &Path)>,
+    ) -> bool {
+        if !self
+            .is_ephemeral_worktree_untouched(worktree_path, initial_head)
+            .await
+        {
+            return false;
+        }
+        if let Some((thread_id, workspace_root)) = detach_thread {
+            let _ = self
+                .inner
+                .runtime
+                .detach_idle_thread_worktree(thread_id, workspace_root)
+                .await;
+        }
+        matches!(
+            self.remove(RemoveManagedWorktreeRequest {
+                workspace_id,
+                worktree_path: worktree_path.to_string_lossy().into_owned(),
+                force: false,
+                delete_merged_branch: true,
+            })
+            .await,
+            Ok(outcome) if outcome.status == RemoveManagedWorktreeStatus::Removed
+        )
     }
 
     /// Prunes stale `prunable` worktree metadata entries for `workspace_id` under the `git_common_dir` lock.

@@ -207,7 +207,6 @@ pub(super) fn assemble_runtime_services(
         runtime.clone(),
         worktrees.clone(),
         workspace_files.clone(),
-        shared_git_cli,
     );
 
     wire_git_runtime_hooks(&runtime, &git, &pull_requests);

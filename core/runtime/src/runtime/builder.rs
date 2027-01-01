@@ -53,6 +53,7 @@ pub struct RuntimeBuilder {
     pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
     pricing_resolver: Option<Arc<dyn PricingResolver>>,
     pricing_catalog_service: Option<Arc<PricingCatalogService>>,
+    internal_mcp_bridge: Option<Arc<dyn crate::mcp::InternalMcpBridge>>,
     exit_blocker_sources: Vec<Arc<dyn ExitBlockerSource>>,
     pub(super) checkpoint_lifecycle_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
 }
@@ -75,6 +76,7 @@ impl RuntimeBuilder {
             pull_request_provider: None,
             pricing_resolver: None,
             pricing_catalog_service: None,
+            internal_mcp_bridge: None,
             exit_blocker_sources: Vec::new(),
             checkpoint_lifecycle_hook: None,
         }
@@ -146,6 +148,12 @@ impl RuntimeBuilder {
     /// Injects an explicit `PricingCatalogService` bound as both sync service and default resolver.
     pub fn pricing_catalog_service(mut self, service: Arc<PricingCatalogService>) -> Self {
         self.pricing_catalog_service = Some(service);
+        self
+    }
+
+    /// Injects an `InternalMcpBridge` provisioning per-thread internal loopback MCP access.
+    pub fn internal_mcp_bridge(mut self, bridge: Arc<dyn crate::mcp::InternalMcpBridge>) -> Self {
+        self.internal_mcp_bridge = Some(bridge);
         self
     }
 
@@ -234,6 +242,10 @@ impl RuntimeBuilder {
             let _ = tokio_handle.set(handle);
         }
 
+        let internal_mcp_bridge = OnceLock::new();
+        if let Some(bridge) = self.internal_mcp_bridge {
+            let _ = internal_mcp_bridge.set(bridge);
+        }
         let runtime_options = self.options.runtime;
         let inner = Arc::new_cyclic(|weak_inner| RuntimeInner {
             tokio_handle,
@@ -244,6 +256,7 @@ impl RuntimeBuilder {
             worktree_roots_provider: worktree_roots,
             worktree_removal_gate: Arc::new(WorktreeRemovalGate::default()),
             sibling_bindings: OnceLock::new(),
+            internal_mcp_bridge,
             usage,
             extensions,
             catalog_cache: StdMutex::new(ProviderCatalogCache::new(runtime_options.catalog)),
