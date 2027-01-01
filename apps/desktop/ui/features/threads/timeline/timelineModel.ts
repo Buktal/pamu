@@ -34,10 +34,15 @@ export interface TimelineRow {
   presentation: TurnWorkPresentation;
   status: TurnStatus;
   canRetry: boolean;
+  isLatestStandardTurn: boolean;
 }
 
 export type TimelineSearchTargetKind =
-  "user_prompt" | "assistant_text" | "tool_call" | "failure_summary";
+  | "user_prompt"
+  | "user_steer"
+  | "assistant_text"
+  | "tool_call"
+  | "failure_summary";
 
 export type SearchTargetHighlight = "none" | "match" | "active";
 
@@ -88,23 +93,26 @@ export function isSyntheticForkNoticeTurn(turn: Turn): boolean {
 interface CachedTimelineRowEntry {
   hasPendingInteraction: boolean;
   canRetry: boolean;
+  isLatestStandardTurn: boolean;
   row: TimelineRow;
 }
 
 // Memoizes projected TimelineRow objects per immutable Turn reference to preserve row identity across unrelated updates.
 const timelineRowCache = new WeakMap<Turn, CachedTimelineRowEntry>();
 
-// Projects one Turn into a cached TimelineRow, reusing presentation when only retry eligibility changes.
+// Projects one Turn into a cached TimelineRow, reusing presentation when only retry/latest eligibility changes.
 export function buildSingleTimelineRow(
   turn: Turn,
   hasPendingInteraction: boolean,
   canRetry: boolean,
+  isLatestStandardTurn = false,
 ): TimelineRow {
   const cached = timelineRowCache.get(turn);
   if (
     cached &&
     cached.hasPendingInteraction === hasPendingInteraction &&
-    cached.canRetry === canRetry
+    cached.canRetry === canRetry &&
+    cached.isLatestStandardTurn === isLatestStandardTurn
   ) {
     return cached.row;
   }
@@ -123,8 +131,14 @@ export function buildSingleTimelineRow(
     presentation,
     status: turn.status,
     canRetry,
+    isLatestStandardTurn,
   };
-  timelineRowCache.set(turn, { hasPendingInteraction, canRetry, row });
+  timelineRowCache.set(turn, {
+    hasPendingInteraction,
+    canRetry,
+    isLatestStandardTurn,
+    row,
+  });
   return row;
 }
 
@@ -132,12 +146,24 @@ export function buildSingleTimelineRow(
 export function buildTimelineRows(
   turns: readonly Turn[],
   pendingInteractionTurnId: string | null = null,
+  hasNewerHistory = false,
 ): TimelineRow[] {
+  let latestStandardTurnId: string | null = null;
+  if (!hasNewerHistory) {
+    for (let idx = turns.length - 1; idx >= 0; idx -= 1) {
+      const candidate = turns[idx];
+      if (candidate?.kind === "standard") {
+        latestStandardTurnId = candidate.id;
+        break;
+      }
+    }
+  }
   return turns.map((turn) =>
     buildSingleTimelineRow(
       turn,
       pendingInteractionTurnId === turn.id,
       isLatestFailedTurn(turns, turn.id),
+      turn.id === latestStandardTurnId,
     ),
   );
 }
@@ -258,6 +284,16 @@ function extractSegmentFields(
           .visibleText,
         "assistant_text",
         segment.id,
+        ancestors,
+      );
+      continue;
+    }
+    if (segment.kind === "user_steer") {
+      appendSearchableField(
+        fields,
+        parsePromptSelectionQuotes(segment.item.prompt).visiblePrompt,
+        "user_steer",
+        segment.item.id,
         ancestors,
       );
       continue;

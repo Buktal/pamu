@@ -388,6 +388,67 @@ function ThreadComposerBanners({
   );
 }
 
+// Resolves the `Mod+Enter` handler during an active turn: native steer when allowed, else interrupt-and-send-now.
+function resolveActiveTurnModEnterHandler(params: {
+  editingQueuedFollowup: boolean;
+  activeTurnRunning: boolean;
+  canInterrupt: boolean;
+  canSteerActiveTurn: boolean;
+  followupQueue?: ThreadFollowupQueueControls;
+}): (() => void) | undefined {
+  if (params.editingQueuedFollowup || !params.activeTurnRunning) {
+    return undefined;
+  }
+  if (params.canSteerActiveTurn) {
+    return params.followupQueue?.onSteerFromComposer;
+  }
+  return params.canInterrupt
+    ? params.followupQueue?.onSendNowFromComposer
+    : undefined;
+}
+
+// Renders the context-usage & compaction button slot inside `ComposerTray` when no switch is pending.
+function ThreadComposerContextControl({
+  thread,
+  provider,
+  activity,
+  execution,
+  compaction,
+  compactionState,
+  pendingSwitchDraft,
+}: {
+  thread: Thread;
+  provider: ThreadComposerProviderSlice;
+  activity: ThreadActivityState;
+  execution: ThreadComposerExecutionSlice;
+  compaction?: ThreadComposerCompactionSlice;
+  compactionState: ComposerCompactionState;
+  pendingSwitchDraft: boolean;
+}) {
+  if (!compaction?.onCompact || pendingSwitchDraft) return null;
+  return (
+    <ContextUsageButton
+      threadId={thread.id}
+      instanceId={thread.instanceId}
+      usage={thread.contextUsage}
+      pending={thread.isContextUsagePending}
+      compactSupported={Boolean(provider.capabilities?.compact)}
+      hasCompletedTurns={execution.hasCompletedTurns ?? false}
+      activeTurnRunning={activity.activeTurnRunning}
+      compactionState={compactionState}
+      disabled={
+        !activity.composerEditable ||
+        execution.exitSettling ||
+        execution.isSubmitting
+      }
+      busy={compaction.busy ?? false}
+      onCompact={compaction.onCompact}
+      onCancelCompaction={compaction.onCancel}
+      onOpenFullStats={compaction.onOpenFullUsageStats}
+    />
+  );
+}
+
 // Renders the active thread's bottom footer in archived, deleted-instance, or interactive mode.
 export function ThreadComposerArea({
   thread,
@@ -420,6 +481,14 @@ export function ThreadComposerArea({
     (richDraft?.skills?.length ?? 0) > 0 ||
     (draftState.attachments?.readyMetas?.length ?? 0) > 0 ||
     pendingQuotes.length > 0;
+  const draftAllowsSteer =
+    !draftState.draft.trimStart().startsWith("/") &&
+    (richDraft?.skills?.length ?? 0) === 0;
+  const canSteerActiveTurn = Boolean(
+    followupQueue?.canSteerActiveTurn &&
+      followupQueue.onSteerFromComposer &&
+      draftAllowsSteer,
+  );
   const compactionState = compaction?.state ?? "idle";
   const { compactionReminder, dismissCompactionReminder } =
     useComposerBannerDismissals({
@@ -570,14 +639,13 @@ export function ThreadComposerArea({
                   ? followupQueue.onEnqueue
                   : execution.onSend
             }
-            onModEnterSubmit={
-              !editingQueuedFollowup &&
-              activity.activeTurnRunning &&
-              activity.canInterrupt &&
-              followupQueue?.onSendNowFromComposer
-                ? followupQueue.onSendNowFromComposer
-                : undefined
-            }
+            onModEnterSubmit={resolveActiveTurnModEnterHandler({
+              editingQueuedFollowup: Boolean(editingQueuedFollowup),
+              activeTurnRunning: activity.activeTurnRunning,
+              canInterrupt: activity.canInterrupt,
+              canSteerActiveTurn,
+              followupQueue,
+            })}
             promptHistory={draftState.promptHistory}
             onPermissionModeChange={execution.onPermissionModeChange}
             onExecutionSettingsChange={(next) =>
@@ -585,27 +653,15 @@ export function ThreadComposerArea({
             }
             onOpenProviderSettings={provider.onOpenSettings}
             contextControl={
-              compaction?.onCompact && !pendingSwitchDraft ? (
-                <ContextUsageButton
-                  threadId={thread.id}
-                  instanceId={thread.instanceId}
-                  usage={thread.contextUsage}
-                  pending={thread.isContextUsagePending}
-                  compactSupported={Boolean(provider.capabilities?.compact)}
-                  hasCompletedTurns={execution.hasCompletedTurns ?? false}
-                  activeTurnRunning={activity.activeTurnRunning}
-                  compactionState={compactionState}
-                  disabled={
-                    !activity.composerEditable ||
-                    execution.exitSettling ||
-                    execution.isSubmitting
-                  }
-                  busy={compaction.busy ?? false}
-                  onCompact={compaction.onCompact}
-                  onCancelCompaction={compaction.onCancel}
-                  onOpenFullStats={compaction.onOpenFullUsageStats}
-                />
-              ) : undefined
+              <ThreadComposerContextControl
+                thread={thread}
+                provider={provider}
+                activity={activity}
+                execution={execution}
+                compaction={compaction}
+                compactionState={compactionState}
+                pendingSwitchDraft={pendingSwitchDraft !== null}
+              />
             }
             submitControl={
               <ComposerSubmitControls
@@ -613,6 +669,7 @@ export function ThreadComposerArea({
                 isSubmitting={execution.isSubmitting}
                 exitSettling={execution.exitSettling}
                 followupQueue={followupQueue}
+                canSteerActiveTurn={canSteerActiveTurn}
                 hasQueueableContent={hasQueueableContent}
                 onInterrupt={execution.onInterrupt}
                 onSend={execution.onSend}

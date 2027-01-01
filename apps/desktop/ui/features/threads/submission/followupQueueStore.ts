@@ -74,9 +74,11 @@ export interface ThreadFollowupQueueControls {
   pauseReason?: FollowupQueuePauseReason | null;
   pendingImmediateItemId?: string | null;
   canSendNow?: boolean;
+  canSteerActiveTurn?: boolean;
   onEnqueue: () => void;
   onSendNow?: (id: string) => void;
   onSendNowFromComposer?: () => void;
+  onSteerFromComposer?: () => void;
   onResumeQueue?: () => void;
   onEdit: (id: string) => void;
   onSaveEdit: () => void;

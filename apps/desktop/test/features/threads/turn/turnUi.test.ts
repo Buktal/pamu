@@ -25,6 +25,7 @@ import {
   filterVisibleProviderNotices,
   ProviderNoticeBanner,
 } from "@/features/threads/ProviderNoticeBanner";
+import { SubagentSummaryRow } from "@/features/threads/subagents/SubagentSummaryRow";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   ThreadHistoryBottomBar,
@@ -33,7 +34,6 @@ import {
 import { ThreadSearchBar } from "@/features/threads/timeline/ThreadSearchBar";
 import { AnsiOutputBox } from "@/features/threads/turn/AnsiOutputBox";
 import { ExecutionPlanCapsule } from "@/features/threads/turn/ExecutionPlanCapsule";
-import { SubagentSummaryRow } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolCallRow } from "@/features/threads/turn/ToolCallRow";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { ReasoningRow } from "@/features/threads/turn/TurnWorkSection";

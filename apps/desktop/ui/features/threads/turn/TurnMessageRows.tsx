@@ -10,7 +10,7 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Ban, Check, ChevronDown, ChevronUp, Copy, Pencil } from "lucide-react";
+import { Ban, ChevronDown, ChevronUp, Pencil } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -44,12 +44,10 @@ import {
   TurnFailureCard,
   type TurnFailureRecoveryActions,
 } from "@/features/threads/failure";
-import {
-  ForkDestinationMenu,
-  type ThreadForkContext,
-} from "@/features/threads/fork";
+import type { ThreadForkContext } from "@/features/threads/fork";
 import { AssistantPreviewCards } from "@/features/threads/preview-cards";
 import { SentSelectionQuotesList } from "@/features/threads/selection-quotes";
+import type { SubagentRowControls } from "@/features/threads/subagents/SubagentSummaryRow";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
 import { extractAssistantTurnMarkdown } from "@/features/threads/submission/turnHistory";
@@ -60,19 +58,20 @@ import {
   type TimelineSearchMatch,
   userPromptTargetId,
 } from "@/features/threads/timeline/timelineModel";
-import { useCopyFeedback } from "@/lib/clipboard";
 import {
   buildCodeReviewCommentTargets,
   type CodeReviewCommentTarget,
 } from "@/lib/code-comments";
-import { formatTurnTimestampLabel } from "@/lib/format";
 import { parsePromptSelectionQuotes } from "@/lib/selection-quotes";
+import {
+  AssistantTurnFooterActions,
+  CopyMarkdownActionButton,
+} from "./AssistantTurnFooterActions";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,
 } from "./CompactionDivider";
 import { formatLiveElapsed, startLiveElapsedTicker } from "./liveElapsedTicker";
-import type { SubagentRowControls } from "./SubagentSummaryRow";
 
 export { startLiveElapsedTicker } from "./liveElapsedTicker";
 
@@ -131,54 +130,6 @@ function LiveElapsedCounter({ startedAt }: { startedAt: number | string }) {
     <span className="font-mono text-sm text-muted-foreground tabular-nums">
       {label}
     </span>
-  );
-}
-
-// Compact icon-only copy-to-clipboard action button with tooltip and transient Check feedback.
-function CopyMarkdownActionButton({
-  text,
-  testId,
-}: {
-  text: string;
-  testId: string;
-}) {
-  const { t } = useTranslation();
-  const [copied, copyText] = useCopyFeedback(1500);
-
-  const handleCopy = () => {
-    if (!text) return;
-    void copyText(text);
-  };
-
-  const label = copied
-    ? t("thread.copiedMarkdownAction")
-    : t("thread.copyMarkdownAction");
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid={testId}
-            aria-label={label}
-            onClick={handleCopy}
-            className="text-muted-foreground hover:text-foreground"
-          />
-        }
-      >
-        {copied ? (
-          <Check className="size-3.5 text-success" />
-        ) : (
-          <Copy className="size-3.5" />
-        )}
-      </TooltipTrigger>
-      <AppTooltipContent side="bottom">
-        <span className="text-sm">{label}</span>
-      </AppTooltipContent>
-    </Tooltip>
   );
 }
 
@@ -425,6 +376,9 @@ interface AssistantMessageRowProps {
   canRetry: boolean;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  isLatestStandardTurn?: boolean;
+  regenerateDisabled?: boolean;
+  onRegenerateTurn?: (turnId: string) => void;
   failureRecovery?: TurnFailureRecoveryActions;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
@@ -439,85 +393,6 @@ interface AssistantMessageRowProps {
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }
 
-// Renders completed assistant footer icon actions (copy, fork) beside a quiet completion timestamp.
-function AssistantTurnFooterActions({
-  turn,
-  assistantMarkdown,
-  showCopy,
-  showFork,
-  forkContext,
-}: {
-  turn: Turn;
-  assistantMarkdown: string;
-  showCopy: boolean;
-  showFork: boolean;
-  forkContext?: ThreadForkContext;
-}) {
-  const { t, i18n } = useTranslation();
-  const turnForkAvailability =
-    showFork && forkContext
-      ? forkContext.resolveTurnForkAvailability(turn)
-      : null;
-  const isForkingThisTurn =
-    showFork &&
-    forkContext !== undefined &&
-    forkContext.forkingTurnId === turn.id;
-  const timestampLabel =
-    turn.kind === "standard" &&
-    turn.status === "completed" &&
-    !isSyntheticForkNoticeTurn(turn)
-      ? formatTurnTimestampLabel(
-          turn.completedAt ?? turn.startedAt,
-          i18n.language,
-          (time) => t("thread.turnTimestampYesterday", { time }),
-        )
-      : null;
-
-  if (
-    !showCopy &&
-    !(showFork && turnForkAvailability && forkContext) &&
-    !timestampLabel
-  ) {
-    return null;
-  }
-
-  return (
-    <div
-      data-testid="turn-hover-actions"
-      className={cn(
-        "flex items-center gap-1 pt-0.5 transition-opacity duration-150",
-        isForkingThisTurn
-          ? "opacity-100"
-          : "opacity-0 group-hover/assistant-turn:opacity-100 group-focus-within/assistant-turn:opacity-100",
-      )}
-    >
-      {showCopy && (
-        <CopyMarkdownActionButton
-          text={assistantMarkdown}
-          testId="copy-assistant-markdown-button"
-        />
-      )}
-      {showFork && turnForkAvailability && forkContext && (
-        <ForkDestinationMenu
-          turnId={turn.id}
-          isGitRepo={forkContext.isGitRepo}
-          availability={turnForkAvailability}
-          isForking={isForkingThisTurn}
-          onSelectTarget={(target) => forkContext.onForkAtTurn(turn.id, target)}
-        />
-      )}
-      {timestampLabel && (
-        <span
-          data-testid="turn-completed-timestamp"
-          className="ml-1 select-none text-sm tabular-nums text-subtle-foreground"
-        >
-          {timestampLabel}
-        </span>
-      )}
-    </div>
-  );
-}
-
 // Renders one assistant response row with two-level work folding, Markdown prose, calm failure card, and status banners.
 export const AssistantMessageRow = memo(function AssistantMessageRow({
   threadId,
@@ -527,6 +402,9 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
   canRetry,
   retryDisabled,
   onRetryTurn,
+  isLatestStandardTurn = false,
+  regenerateDisabled = false,
+  onRegenerateTurn,
   failureRecovery,
   matches,
   activeMatchIndex,
@@ -623,6 +501,12 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
     turn.kind === "standard" &&
     turn.status === "completed" &&
     assistantMarkdown.length > 0 &&
+    !isSyntheticForkNoticeTurn(turn);
+  const showRegenerateAction =
+    Boolean(onRegenerateTurn) &&
+    isLatestStandardTurn &&
+    turn.kind === "standard" &&
+    (turn.status === "completed" || turn.status === "interrupted") &&
     !isSyntheticForkNoticeTurn(turn);
 
   return (
@@ -743,6 +627,11 @@ export const AssistantMessageRow = memo(function AssistantMessageRow({
         turn={turn}
         assistantMarkdown={assistantMarkdown}
         showCopy={showAssistantCopyAction}
+        showRegenerate={showRegenerateAction}
+        regenerateDisabled={regenerateDisabled}
+        onRegenerate={
+          onRegenerateTurn ? () => onRegenerateTurn(turn.id) : undefined
+        }
         showFork={showTurnForkAction}
         forkContext={forkContext}
       />

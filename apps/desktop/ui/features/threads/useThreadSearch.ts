@@ -4,7 +4,6 @@
  * registered via the central `appShortcutRegistry` (zero standalone window keydown listeners).
  */
 
-import type { Turn } from "@pamu/contracts";
 import {
   useCallback,
   useEffect,
@@ -13,7 +12,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { threadProjectionStore } from "@/agent/projection";
+import {
+  type ThreadProjection,
+  threadProjectionStore,
+} from "@/agent/projection";
 import { isImeComposing, useShortcut } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
@@ -49,24 +51,46 @@ export function isLiveSearchQueryActive(
   return searchOpen && searchQuery.trim().length > 0;
 }
 
-// Subscribes to live thread turns only while in-thread search is open with a non-empty query.
-function useLiveSearchTurns(
+// Subscribes to the live thread projection only while in-thread search is active and rebuilds rows with pagination flags.
+function useLiveSearchRows(
   threadId: string | null,
   enabled: boolean,
-): readonly Turn[] | null {
+  pendingInteractionTurnId: string | null,
+  fallbackRows: readonly TimelineRow[],
+): readonly TimelineRow[] {
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
       enabled ? threadProjectionStore.subscribe(onStoreChange) : () => {},
     [enabled],
   );
-  const getSnapshot = useCallback((): readonly Turn[] | null => {
+  const getSnapshot = useCallback((): ThreadProjection | null => {
     if (!enabled || !threadId) return null;
-    return (
-      threadProjectionStore.getState().projections[threadId]?.snapshot?.turns ??
-      null
-    );
+    return threadProjectionStore.getState().projections[threadId] ?? null;
   }, [enabled, threadId]);
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const liveProjection = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    getSnapshot,
+  );
+  const liveTurns = liveProjection?.snapshot?.turns ?? null;
+  const liveHasNewerHistory = liveProjection?.hasNewerHistory ?? false;
+  return useMemo(
+    () =>
+      enabled && liveTurns
+        ? buildTimelineRows(
+            liveTurns,
+            pendingInteractionTurnId,
+            liveHasNewerHistory,
+          )
+        : fallbackRows,
+    [
+      enabled,
+      fallbackRows,
+      liveHasNewerHistory,
+      liveTurns,
+      pendingInteractionTurnId,
+    ],
+  );
 }
 
 // Resolves the best matching index for a primed workspace-search jump inside the loaded rows.
@@ -259,13 +283,11 @@ export function useThreadSearch({
     searchOpen,
     committedSearchQuery,
   );
-  const liveTurns = useLiveSearchTurns(threadId, hasActiveSearchQuery);
-  const searchRows = useMemo(
-    () =>
-      hasActiveSearchQuery && liveTurns
-        ? buildTimelineRows(liveTurns, pendingInteractionTurnId)
-        : rows,
-    [hasActiveSearchQuery, liveTurns, pendingInteractionTurnId, rows],
+  const searchRows = useLiveSearchRows(
+    threadId,
+    hasActiveSearchQuery,
+    pendingInteractionTurnId,
+    rows,
   );
   const matches = useMemo(
     () =>
