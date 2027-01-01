@@ -1725,3 +1725,170 @@ fn preview_marks_git_metadata_and_symlinks_non_editable() {
         ));
     }
 }
+
+/// Verifies `compare_file_names` orders non-hidden names before dotfiles lexicographically
+/// and matches end-to-end deterministic traversal order across `scan_workspace_entries` and
+/// `grep_workspace_files`.
+#[test]
+fn compare_file_names_and_walker_preserve_non_hidden_before_hidden_order() {
+    use std::ffi::OsStr;
+
+    let mut names = vec![
+        OsStr::new(".mcp.json"),
+        OsStr::new("src"),
+        OsStr::new(".env"),
+        OsStr::new("Cargo.toml"),
+        OsStr::new("README.md"),
+        OsStr::new(".gitignore"),
+        OsStr::new("alpha.rs"),
+    ];
+    names.sort_by(|left, right| search::compare_file_names(left, right));
+    assert_eq!(
+        names,
+        vec![
+            OsStr::new("Cargo.toml"),
+            OsStr::new("README.md"),
+            OsStr::new("alpha.rs"),
+            OsStr::new("src"),
+            OsStr::new(".env"),
+            OsStr::new(".gitignore"),
+            OsStr::new(".mcp.json"),
+        ]
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    fs::write(root.join("ignored.txt"), "TOKEN\n").unwrap();
+    fs::write(root.join(".env"), "TOKEN=env\n").unwrap();
+    fs::write(root.join(".mcp.json"), r#"{"token":"TOKEN"}"#).unwrap();
+    fs::write(root.join("Cargo.toml"), "token = \"TOKEN\"\n").unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/.hidden.rs"), "// TOKEN\n").unwrap();
+    fs::write(root.join("src/a.rs"), "// TOKEN\n").unwrap();
+    fs::write(root.join("src/b.rs"), "// TOKEN\n").unwrap();
+
+    let scanned = search::scan_workspace_entries(&root);
+    let scanned_paths: Vec<&str> = scanned
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.as_str())
+        .collect();
+    assert_eq!(
+        scanned_paths,
+        vec![
+            "Cargo.toml",
+            "src",
+            "src/a.rs",
+            "src/b.rs",
+            "src/.hidden.rs",
+            ".env",
+            ".gitignore",
+            ".mcp.json",
+        ]
+    );
+
+    let grepped = grep_workspace_files(
+        &root,
+        &WorkspaceGrepRequest {
+            query: "TOKEN".into(),
+            case_sensitive: true,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    let match_paths: Vec<&str> = grepped
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(
+        match_paths,
+        vec![
+            "Cargo.toml",
+            "src/a.rs",
+            "src/b.rs",
+            "src/.hidden.rs",
+            ".env",
+            ".mcp.json",
+        ]
+    );
+    assert!(!grepped.truncated);
+}
+
+/// Verifies regular subdirectories inserted directly into `visited_dirs` without per-directory
+/// canonicalization still prevent symlink cycles from re-traversing already-visited subtrees
+/// while traversing nested subdirectories inside external local symlink targets.
+#[test]
+fn walker_prevents_subdir_symlink_cycles_and_traverses_external_nested_dirs() {
+    let outer = tempfile::tempdir().unwrap();
+    let workspace = outer.path().join("workspace");
+    let external = outer.path().join("external");
+    fs::create_dir_all(workspace.join("a/nested")).unwrap();
+    fs::write(workspace.join("a/nested/file.txt"), "CYCLE_TOKEN\n").unwrap();
+    fs::create_dir_all(external.join("deep/sub")).unwrap();
+    fs::write(external.join("deep/sub/ext.txt"), "CYCLE_TOKEN\n").unwrap();
+
+    let linked_external = workspace.join("ext_link");
+    let cycle_to_nested = workspace.join("a/nested/loop_back");
+    let link_ok = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(&external, &linked_external).is_ok()
+                && symlink(workspace.join("a/nested"), &cycle_to_nested).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::symlink_dir;
+            let ok1 = symlink_dir(&external, &linked_external).is_ok()
+                || pamu_platform::process::create_windows_junction(&linked_external, &external)
+                    .is_ok();
+            let ok2 = symlink_dir(workspace.join("a/nested"), &cycle_to_nested).is_ok()
+                || pamu_platform::process::create_windows_junction(
+                    &cycle_to_nested,
+                    &workspace.join("a/nested"),
+                )
+                .is_ok();
+            ok1 && ok2
+        }
+    };
+    if !link_ok {
+        return;
+    }
+
+    let canonical_ws = dunce::canonicalize(&workspace).unwrap();
+    let scanned = search::scan_workspace_entries(&canonical_ws);
+    let paths: Vec<&str> = scanned
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.as_str())
+        .collect();
+    assert!(paths.contains(&"a/nested/file.txt"));
+    assert!(paths.contains(&"ext_link/deep/sub/ext.txt"));
+    assert!(
+        !paths.iter().any(|p| p.contains("loop_back/file.txt")),
+        "cyclic symlink to already-visited regular subdirectory must not re-traverse its children: {paths:?}"
+    );
+
+    let grepped = grep_workspace_files(
+        &workspace,
+        &WorkspaceGrepRequest {
+            query: "CYCLE_TOKEN".into(),
+            case_sensitive: true,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    let match_paths: Vec<&str> = grepped
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(
+        match_paths,
+        vec!["a/nested/file.txt", "ext_link/deep/sub/ext.txt"]
+    );
+}

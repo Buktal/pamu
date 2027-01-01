@@ -5,7 +5,9 @@
 //! junctions using a visited canonical directory set to prevent cycles, and blocks UNC/network paths.
 
 use std::{
+    cmp::Ordering,
     collections::{HashSet, VecDeque},
+    ffi::OsStr,
     fs,
     ops::ControlFlow,
     path::{Path, PathBuf},
@@ -18,9 +20,9 @@ use nucleo_matcher::{
     Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str,
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
 };
-use pamu_platform::paths::{
-    is_symlink_or_name_surrogate, is_within_canonical_root, resolve_local_canonical_path_from_base,
-};
+#[cfg(windows)]
+use pamu_platform::paths::is_symlink_or_name_surrogate;
+use pamu_platform::paths::{is_within_canonical_root, resolve_local_canonical_path_from_base};
 use pamu_provider_api::WorkspaceReferenceKind;
 
 use super::{
@@ -128,6 +130,53 @@ where
     }
 }
 
+/// Classification result for one directory entry inspected inside `filter_entry`.
+enum WalkEntryKind {
+    Regular { is_dir: bool },
+    DeferredLink,
+    Skip,
+}
+
+/// Compares directory entry names placing non-hidden entries before dotfiles without heap allocations.
+pub(super) fn compare_file_names(left: &OsStr, right: &OsStr) -> Ordering {
+    let left_hidden = left.as_encoded_bytes().starts_with(b".");
+    let right_hidden = right.as_encoded_bytes().starts_with(b".");
+    left_hidden.cmp(&right_hidden).then_with(|| left.cmp(right))
+}
+
+/// Classifies one `ignore::DirEntry`, reading `readdir` `file_type` on Unix (falling back to
+/// `fs::symlink_metadata` only when absent) and checking Windows name-surrogate reparse points.
+fn classify_walk_entry(entry: &ignore::DirEntry) -> WalkEntryKind {
+    #[cfg(windows)]
+    {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            return WalkEntryKind::Skip;
+        };
+        if is_symlink_or_name_surrogate(entry.path(), &meta).unwrap_or(true) {
+            return WalkEntryKind::DeferredLink;
+        }
+        WalkEntryKind::Regular {
+            is_dir: meta.is_dir(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let file_type = match entry.file_type() {
+            Some(ft) => ft,
+            None => match fs::symlink_metadata(entry.path()) {
+                Ok(meta) => meta.file_type(),
+                Err(_) => return WalkEntryKind::Skip,
+            },
+        };
+        if file_type.is_symlink() {
+            return WalkEntryKind::DeferredLink;
+        }
+        WalkEntryKind::Regular {
+            is_dir: file_type.is_dir(),
+        }
+    }
+}
+
 /// Builds a `follow_links(false)` `ignore::Walk` for one verified local directory segment,
 /// deferring symlinks and Windows NTFS junctions into `pending_links` so network paths are
 /// rejected before any OS metadata probe.
@@ -146,11 +195,7 @@ fn build_segment_walker(
         .require_git(false)
         .follow_links(false)
         .max_depth(Some(max_depth))
-        .sort_by_file_name(|left, right| {
-            let left_hidden = left.to_string_lossy().starts_with('.');
-            let right_hidden = right.to_string_lossy().starts_with('.');
-            left_hidden.cmp(&right_hidden).then_with(|| left.cmp(right))
-        })
+        .sort_by_file_name(compare_file_names)
         .filter_entry(move |entry| {
             if entry.depth() == 0 {
                 return true;
@@ -161,27 +206,25 @@ fn build_segment_walker(
             if is_git_metadata_name(name) {
                 return false;
             }
-            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
-                return false;
+            let is_dir = match classify_walk_entry(entry) {
+                WalkEntryKind::Regular { is_dir } => is_dir,
+                WalkEntryKind::DeferredLink => {
+                    pending_links
+                        .lock()
+                        .expect("lock poisoned")
+                        .push((entry.path().to_path_buf(), entry.depth()));
+                    return false;
+                }
+                WalkEntryKind::Skip => return false,
             };
-            if is_symlink_or_name_surrogate(entry.path(), &meta).unwrap_or(true) {
-                pending_links
-                    .lock()
-                    .expect("lock poisoned")
-                    .push((entry.path().to_path_buf(), entry.depth()));
-                return false;
-            }
-            let is_dir = meta.is_dir();
             if is_common_ignored_entry(name, is_dir) {
                 return false;
             }
             if is_dir {
-                let canonical = dunce::canonicalize(entry.path())
-                    .unwrap_or_else(|_| entry.path().to_path_buf());
                 return visited_dirs
                     .lock()
                     .expect("lock poisoned")
-                    .insert(canonical);
+                    .insert(entry.path().to_path_buf());
             }
             true
         })
