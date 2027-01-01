@@ -235,4 +235,48 @@ describe("resolveSidebarThreadTimestamp and SidebarThreadRow", () => {
     );
     expect(extractTimestampText(tenMinutesLaterHtml)).toBe("10分钟");
   });
+
+  test("subscribes to the live clock leaf when nowMs is omitted and skips closed row fork evaluation", () => {
+    const thread = makeThread("t-live-leaf", Date.now());
+    let resolveForkCalls = 0;
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SidebarThreadRow
+          thread={thread}
+          workspace={{
+            id: "ws-1",
+            name: "Pamu",
+            path: "/tmp/ws-1",
+            available: true,
+            isGitRepo: true,
+            gitBranch: "main",
+            lastOpenedAt: 1000,
+            defaultInstanceId: null,
+            defaultModelId: null,
+            defaultPermissionMode: null,
+            autoRunWorktreeSetup: false,
+          }}
+          isSelected={false}
+          liveStatus="idle"
+          locale="zh-CN"
+          resolveForkAvailability={() => {
+            resolveForkCalls += 1;
+            return {
+              allowed: true,
+              disabledReasonKey: null,
+              requiresTurnFork: false,
+            };
+          }}
+          onSelect={() => {}}
+          onRename={async () => true}
+          onTogglePin={async () => {}}
+          onArchive={async () => {}}
+          onRequestDelete={() => {}}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(extractTimestampText(html)).toBeTruthy();
+    expect(resolveForkCalls).toBe(0);
+  });
 });
