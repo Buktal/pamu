@@ -177,6 +177,7 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
   const baseTextMeta = {
     contentSha256: "sha256-fixture",
     modifiedUnixMs: 1_700_000_000_000,
+    editable: true,
   };
 
   test("Normal: loads UTF-8 code, Markdown, safe base64 SVG, and static raster image cleanly", async () => {
@@ -622,6 +623,7 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
             extension: "txt",
             contentSha256: "sha256-plain",
             modifiedUnixMs: 1_700_000_000_000,
+            editable: true,
           }),
         },
       });

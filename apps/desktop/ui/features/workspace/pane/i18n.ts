@@ -139,6 +139,7 @@ export const workspacePaneLocale = defineLocaleBundle({
       savedNotice: "已保存 {{name}}",
       editEditorAriaLabel: "编辑 {{path}}",
       editDisabledTruncated: "文件超过 8 MiB 预览上限，仅支持只读查看",
+      editDisabledReadOnly: "受保护或链接文件仅支持只读预览",
       editDisabledBinary: "二进制文件不支持内置文本编辑",
       editDisabledImage: "图片文件不支持内置文本编辑",
       editDisabledDocument: "文档文件仅支持只读预览",
@@ -305,6 +306,8 @@ export const workspacePaneLocale = defineLocaleBundle({
       editEditorAriaLabel: "Edit {{path}}",
       editDisabledTruncated:
         "Files larger than 8 MiB are read-only in quick preview",
+      editDisabledReadOnly:
+        "Protected or linked files are read-only in preview",
       editDisabledBinary: "Binary files cannot be edited inline",
       editDisabledImage: "Image files cannot be edited inline",
       editDisabledDocument: "Documents are read-only in preview",

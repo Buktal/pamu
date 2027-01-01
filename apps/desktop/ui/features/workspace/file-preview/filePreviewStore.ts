@@ -32,9 +32,12 @@ import {
   MAX_FILE_PREVIEW_TABS,
   type OpenFileTabResult,
   previewPayloadBytes,
+  reconcileExternalPreviewForEditingTab,
   removePreviewRootPaths,
+  removePreviewTab as removeTab,
   retargetPreviewRootPaths,
   type SaveFileTabResult,
+  updatePreviewTab,
   type WorkspaceFileEditState,
 } from "./quickEditHelpers";
 
@@ -128,50 +131,13 @@ export function getExecutionRootFilePreviewSlice(
   return (rootKey ? byRoot[rootKey] : null) ?? EMPTY_SLICE;
 }
 
-// Updates one existing tab through the store's internal root contract.
-function updateTab(
+// Typed alias preserving contextual `WorkspaceFilePreviewTab` inference at store call sites.
+const updateTab = (
   byRoot: WorkspaceFilePreviewStoreState["byRoot"],
   rootKey: string,
   relativePath: string,
   change: (tab: WorkspaceFilePreviewTab) => WorkspaceFilePreviewTab,
-): WorkspaceFilePreviewStoreState["byRoot"] {
-  const root = byRoot[rootKey];
-  if (!root) return byRoot;
-  return {
-    ...byRoot,
-    [rootKey]: {
-      ...root,
-      tabs: root.tabs.map((tab) =>
-        tab.relativePath === relativePath ? change(tab) : tab,
-      ),
-    },
-  };
-}
-
-// Removes one tab and releases its root bucket when the final tab closes.
-function removeTab(
-  byRoot: WorkspaceFilePreviewStoreState["byRoot"],
-  rootKey: string,
-  relativePath: string,
-): WorkspaceFilePreviewStoreState["byRoot"] {
-  const root = byRoot[rootKey];
-  if (!root) return byRoot;
-  const index = root.tabs.findIndex((tab) => tab.relativePath === relativePath);
-  if (index === -1) return byRoot;
-  const tabs = root.tabs.filter((tab) => tab.relativePath !== relativePath);
-  const next = { ...byRoot };
-  if (tabs.length === 0) delete next[rootKey];
-  else
-    next[rootKey] = {
-      ...root,
-      tabs,
-      activeTabPath:
-        root.activeTabPath === relativePath
-          ? tabs[Math.min(index, tabs.length - 1)].relativePath
-          : root.activeTabPath,
-    };
-  return next;
-}
+) => updatePreviewTab(byRoot, rootKey, relativePath, change);
 
 // Evicts least-recently selected inactive clean content until the global payload limit is satisfied.
 function trimPreviewPayloads(
@@ -396,6 +362,55 @@ class FilePreviewActions {
           tabs.findIndex((item) => item.relativePath === root.activeTabPath)
         ];
       if (tab.status.kind === "evicted")
+        void this.load(rootKey, tab.relativePath);
+    }
+  };
+
+  // Retargets open tabs after a rename, cancelling stale loads and reloading changed extensions.
+  retargetPaths = (rootKey: string, fromPath: string, toPath: string): void => {
+    const result = retargetPreviewRootPaths(
+      this.store.get().byRoot,
+      rootKey,
+      fromPath,
+      toPath,
+    );
+    if (result.remappedPaths.length === 0) return;
+    for (const { from } of result.remappedPaths) {
+      this.reads.cancel(rootKey, from);
+      this.externalCheckTokens.delete(`${rootKey}\0${from}`);
+    }
+    this.store.set({ byRoot: result.byRoot });
+    for (const path of result.reloadPaths) {
+      const tab = result.byRoot[rootKey]?.tabs.find(
+        (item) => item.relativePath === path,
+      );
+      if (tab?.edit !== null && tab?.edit !== undefined) {
+        void this.checkExternalModification(rootKey, path);
+      } else {
+        void this.load(rootKey, path, true);
+      }
+    }
+  };
+
+  // Closes all tabs under a trashed path, cancels queued reads, and reloads an evicted fallback tab.
+  closeTabsForPath = (rootKey: string, targetPath: string): void => {
+    const { byRoot, removedPaths } = removePreviewRootPaths(
+      this.store.get().byRoot,
+      rootKey,
+      targetPath,
+    );
+    if (removedPaths.length === 0) return;
+    for (const path of removedPaths) {
+      this.reads.cancel(rootKey, path);
+      this.externalCheckTokens.delete(`${rootKey}\0${path}`);
+    }
+    this.store.set({ byRoot });
+    const root = byRoot[rootKey];
+    if (root?.activeTabPath && this.store.get().activeRootKey === rootKey) {
+      const tab = root.tabs.find(
+        (item) => item.relativePath === root.activeTabPath,
+      );
+      if (tab?.status.kind === "evicted")
         void this.load(rootKey, tab.relativePath);
     }
   };
@@ -633,38 +648,18 @@ class FilePreviewActions {
       const tab = state.byRoot[rootKey]?.tabs.find(
         (item) => item.relativePath === relativePath,
       );
-      if (isStale(tab)) return;
-      const unchanged =
-        latest.kind === "text" &&
-        !latest.truncated &&
-        latest.contentSha256 !== null &&
-        latest.contentSha256 === capturedBaseSha;
-      if (unchanged) return;
-      if (tab && isTabDirty(tab)) {
-        this.store.set({
-          byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) =>
-            current.edit
-              ? { ...current, edit: { ...current.edit, conflict: true } }
-              : current,
-          ),
-        });
-        return;
-      }
+      if (!tab || isStale(tab)) return;
+      const updated = reconcileExternalPreviewForEditingTab(
+        tab,
+        latest,
+        capturedBaseSha,
+      );
+      if (!updated) return;
       const byRoot = updateTab(
         state.byRoot,
         rootKey,
         relativePath,
-        (current) => ({
-          ...current,
-          status: {
-            kind: "ready",
-            preview: latest,
-            payloadBytes: previewPayloadBytes(latest),
-          },
-          edit: isPreviewEditable(latest)
-            ? createEditStateFromPreview(latest)
-            : null,
-        }),
+        () => updated,
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...state, byRoot }) });
     } catch {
@@ -731,20 +726,8 @@ export function createWorkspaceFilePreviewStore() {
       openFileTab: actions.openFileTab,
       selectFileTab: actions.selectFileTab,
       closeFileTab: actions.closeFileTab,
-      retargetPaths: (rootKey, fromPath, toPath) =>
-        set({
-          byRoot: retargetPreviewRootPaths(
-            get().byRoot,
-            rootKey,
-            fromPath,
-            toPath,
-          ),
-        }),
-      closeTabsForPath: (rootKey, targetPath) =>
-        set({
-          byRoot: removePreviewRootPaths(get().byRoot, rootKey, targetPath)
-            .byRoot,
-        }),
+      retargetPaths: actions.retargetPaths,
+      closeTabsForPath: actions.closeTabsForPath,
       closeExecutionRootTabs: actions.closeExecutionRootTabs,
       closeWorkspaceTabs: actions.closeWorkspaceTabs,
       refreshExecutionRoot: actions.refreshExecutionRoot,

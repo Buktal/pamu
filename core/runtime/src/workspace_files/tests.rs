@@ -1662,3 +1662,66 @@ fn workspace_index_cache_invalidate_root_evicts_cached_entries() {
     cache.lock().unwrap().invalidate_root(&root);
     assert!(!cache.lock().unwrap().indices.contains(&root));
 }
+
+#[test]
+fn preview_marks_git_metadata_and_symlinks_non_editable() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(root.join("regular.txt"), "hello\n").unwrap();
+    fs::write(root.join(".git/config"), "[core]\n").unwrap();
+    fs::write(outside.join("ext.txt"), "external\n").unwrap();
+
+    let regular = read_workspace_file_preview(&root, "regular.txt").unwrap();
+    assert!(matches!(
+        regular,
+        WorkspaceFilePreview::Text {
+            editable: true,
+            content_sha256: Some(_),
+            ..
+        }
+    ));
+
+    let git_cfg = read_workspace_file_preview(&root, ".git/config").unwrap();
+    assert!(matches!(
+        git_cfg,
+        WorkspaceFilePreview::Text {
+            editable: false,
+            content_sha256: None,
+            ..
+        }
+    ));
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside.join("ext.txt"), root.join("linked.txt")).unwrap();
+        let linked = read_workspace_file_preview(&root, "linked.txt").unwrap();
+        assert!(matches!(
+            linked,
+            WorkspaceFilePreview::Text {
+                editable: false,
+                content_sha256: None,
+                ..
+            }
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        let link_dir = root.join("linked-dir");
+        if std::os::windows::fs::symlink_dir(&outside, &link_dir).is_err() {
+            pamu_platform::process::create_windows_junction(&link_dir, &outside).unwrap();
+        }
+        let linked = read_workspace_file_preview(&root, "linked-dir/ext.txt").unwrap();
+        assert!(matches!(
+            linked,
+            WorkspaceFilePreview::Text {
+                editable: false,
+                content_sha256: None,
+                ..
+            }
+        ));
+    }
+}

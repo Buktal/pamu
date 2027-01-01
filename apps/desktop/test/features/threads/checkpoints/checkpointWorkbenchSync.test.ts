@@ -35,6 +35,7 @@ function textPreview(
     extension: "ts",
     contentSha256: `sha256-${relativePath}-${content.length}`,
     modifiedUnixMs: 1_700_000_000_000,
+    editable: true,
   };
 }
 

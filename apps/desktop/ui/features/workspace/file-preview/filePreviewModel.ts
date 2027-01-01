@@ -23,6 +23,7 @@ export type ClassifiedFilePreview =
       byteLength: number;
       lineCount: number;
       truncated: boolean;
+      editable: boolean;
       limitBytes: number;
       extension: string | null;
       highLineMode: boolean;
@@ -34,6 +35,7 @@ export type ClassifiedFilePreview =
       byteLength: number;
       lineCount: number;
       truncated: boolean;
+      editable: boolean;
       limitBytes: number;
       extension: string;
       defaultMode: PreviewViewMode;
@@ -45,6 +47,7 @@ export type ClassifiedFilePreview =
       byteLength: number;
       lineCount: number;
       truncated: boolean;
+      editable: boolean;
       limitBytes: number;
       safeDataUrl: string | null;
       defaultMode: PreviewViewMode;
@@ -164,6 +167,7 @@ export function classifyWorkspaceFilePreview(
       byteLength: preview.byteLength,
       lineCount: preview.lineCount,
       truncated: preview.truncated,
+      editable: preview.editable,
       limitBytes: preview.limitBytes,
       extension: ext,
       defaultMode: preview.truncated ? "source" : "rendered",
@@ -181,6 +185,7 @@ export function classifyWorkspaceFilePreview(
       byteLength: preview.byteLength,
       lineCount: preview.lineCount,
       truncated: preview.truncated,
+      editable: preview.editable,
       limitBytes: preview.limitBytes,
       safeDataUrl,
       defaultMode: preview.truncated ? "source" : "rendered",
@@ -194,6 +199,7 @@ export function classifyWorkspaceFilePreview(
     byteLength: preview.byteLength,
     lineCount: preview.lineCount,
     truncated: preview.truncated,
+    editable: preview.editable,
     limitBytes: preview.limitBytes,
     extension: ext,
     highLineMode: preview.lineCount > highLineThreshold,

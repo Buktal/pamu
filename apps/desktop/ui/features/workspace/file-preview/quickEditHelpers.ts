@@ -65,7 +65,12 @@ export function isTabEvictable(tab: {
 export function isPreviewEditable(
   preview: WorkspaceFilePreview | null,
 ): preview is Extract<WorkspaceFilePreview, { kind: "text" }> {
-  return preview !== null && preview.kind === "text" && !preview.truncated;
+  return (
+    preview !== null &&
+    preview.kind === "text" &&
+    !preview.truncated &&
+    preview.editable
+  );
 }
 
 // Builds a clean initial edit state snapshot from an editable text preview payload.
@@ -81,6 +86,54 @@ export function createEditStateFromPreview(
     saving: false,
     saveError: null,
     conflict: false,
+  };
+}
+
+// Reconciles an externally re-read preview against an active editing tab, returning null when unchanged.
+export function reconcileExternalPreviewForEditingTab<
+  TTab extends {
+    edit: WorkspaceFileEditState | null;
+    status: { kind: string; preview?: WorkspaceFilePreview };
+  },
+>(
+  tab: TTab,
+  latest: WorkspaceFilePreview,
+  capturedBaseSha: string | null,
+): TTab | null {
+  const unchanged =
+    latest.kind === "text" &&
+    !latest.truncated &&
+    latest.editable &&
+    latest.contentSha256 !== null &&
+    latest.contentSha256 === capturedBaseSha;
+  if (unchanged) {
+    if (
+      tab.status.kind === "ready" &&
+      tab.status.preview?.kind === "text" &&
+      tab.status.preview.extension !== latest.extension
+    ) {
+      return {
+        ...tab,
+        status: {
+          kind: "ready",
+          preview: latest,
+          payloadBytes: previewPayloadBytes(latest),
+        },
+      };
+    }
+    return null;
+  }
+  if (isTabDirty(tab)) {
+    return tab.edit ? { ...tab, edit: { ...tab.edit, conflict: true } } : null;
+  }
+  return {
+    ...tab,
+    status: {
+      kind: "ready",
+      preview: latest,
+      payloadBytes: previewPayloadBytes(latest),
+    },
+    edit: isPreviewEditable(latest) ? createEditStateFromPreview(latest) : null,
   };
 }
 
@@ -118,6 +171,7 @@ export function applySavedPreviewToTab<
 
 export type PreviewEditDisabledReasonKey =
   | "files.editDisabledTruncated"
+  | "files.editDisabledReadOnly"
   | "files.editDisabledBinary"
   | "files.editDisabledImage"
   | "files.editDisabledDocument";
@@ -138,6 +192,7 @@ export function resolvePreviewEditDisabledReason(
     return "files.editDisabledDocument";
   }
   if (classified.truncated) return "files.editDisabledTruncated";
+  if (!classified.editable) return "files.editDisabledReadOnly";
   return null;
 }
 
@@ -227,6 +282,56 @@ export function findOldestEvictableTab<TTab extends EvictablePreviewTab>(
   return minBy(evictable, (entry) => entry.tab.lastUsed);
 }
 
+// Updates one existing tab within a root map cleanly without mutating sibling roots.
+export function updatePreviewTab<
+  TRoot extends { tabs: Array<{ relativePath: string }> },
+>(
+  byRoot: Record<string, TRoot>,
+  rootKey: string,
+  relativePath: string,
+  change: (tab: TRoot["tabs"][number]) => TRoot["tabs"][number],
+): Record<string, TRoot> {
+  const root = byRoot[rootKey];
+  if (!root) return byRoot;
+  return {
+    ...byRoot,
+    [rootKey]: {
+      ...root,
+      tabs: root.tabs.map((tab) =>
+        tab.relativePath === relativePath ? change(tab) : tab,
+      ),
+    },
+  };
+}
+
+// Removes one tab and releases its root bucket when the final tab closes.
+export function removePreviewTab<
+  TTab extends { relativePath: string },
+  TRoot extends { tabs: TTab[]; activeTabPath: string | null },
+>(
+  byRoot: Record<string, TRoot>,
+  rootKey: string,
+  relativePath: string,
+): Record<string, TRoot> {
+  const root = byRoot[rootKey];
+  if (!root) return byRoot;
+  const index = root.tabs.findIndex((tab) => tab.relativePath === relativePath);
+  if (index === -1) return byRoot;
+  const tabs = root.tabs.filter((tab) => tab.relativePath !== relativePath);
+  const next = { ...byRoot };
+  if (tabs.length === 0) delete next[rootKey];
+  else
+    next[rootKey] = {
+      ...root,
+      tabs,
+      activeTabPath:
+        root.activeTabPath === relativePath
+          ? tabs[Math.min(index, tabs.length - 1)].relativePath
+          : root.activeTabPath,
+    };
+  return next;
+}
+
 // Rewrites `candidate` if it equals `fromPath` or descends from `fromPath/`, returning null when unchanged.
 export function remapRelativePathPrefix(
   candidate: string,
@@ -248,19 +353,38 @@ export function matchesRelativePathOrDescendant(
   return candidate === targetPath || candidate.startsWith(`${targetPath}/`);
 }
 
-// Retargets open preview tabs in one execution root after a file or directory rename.
+// Extracts a lowercase leaf extension from a POSIX relative path, or null when absent.
+function pathExtension(relativePath: string): string | null {
+  const leaf = relativePath.split("/").pop() ?? relativePath;
+  const dot = leaf.lastIndexOf(".");
+  if (dot <= 0 || dot === leaf.length - 1) return null;
+  return leaf.slice(dot + 1).toLowerCase();
+}
+
+// Retargets open preview tabs in one execution root after a file or directory rename, returning
+// renamed pairs and paths needing reload (in-flight loads or extension changes).
 export function retargetPreviewRootPaths<
-  TTab extends { relativePath: string },
+  TTab extends {
+    relativePath: string;
+    status: { kind: string; preview?: WorkspaceFilePreview };
+  },
   TRoot extends { tabs: TTab[]; activeTabPath: string | null },
 >(
   byRoot: Record<string, TRoot>,
   rootKey: string,
   fromPath: string,
   toPath: string,
-): Record<string, TRoot> {
+): {
+  byRoot: Record<string, TRoot>;
+  remappedPaths: Array<{ from: string; to: string }>;
+  reloadPaths: string[];
+} {
   const root = byRoot[rootKey];
-  if (!root || fromPath === toPath) return byRoot;
-  let changed = false;
+  if (!root || fromPath === toPath) {
+    return { byRoot, remappedPaths: [], reloadPaths: [] };
+  }
+  const remappedPaths: Array<{ from: string; to: string }> = [];
+  const reloadPaths: string[] = [];
   const nextTabs = root.tabs.map((tab) => {
     const remapped = remapRelativePathPrefix(
       tab.relativePath,
@@ -268,21 +392,43 @@ export function retargetPreviewRootPaths<
       toPath,
     );
     if (!remapped) return tab;
-    changed = true;
-    return { ...tab, relativePath: remapped };
+    remappedPaths.push({ from: tab.relativePath, to: remapped });
+    const extChanged =
+      pathExtension(tab.relativePath) !== pathExtension(remapped);
+    if (
+      tab.status.kind === "loading" ||
+      (tab.status.kind === "ready" && extChanged)
+    ) {
+      reloadPaths.push(remapped);
+    }
+    const nextStatus =
+      tab.status.kind === "ready" && tab.status.preview
+        ? {
+            ...tab.status,
+            preview: { ...tab.status.preview, relativePath: remapped },
+          }
+        : tab.status;
+    return { ...tab, relativePath: remapped, status: nextStatus };
   });
   const nextActive = root.activeTabPath
     ? (remapRelativePathPrefix(root.activeTabPath, fromPath, toPath) ??
       root.activeTabPath)
     : null;
-  if (!changed && nextActive === root.activeTabPath) return byRoot;
+  if (remappedPaths.length === 0 && nextActive === root.activeTabPath) {
+    return { byRoot, remappedPaths, reloadPaths };
+  }
   return {
-    ...byRoot,
-    [rootKey]: { ...root, tabs: nextTabs, activeTabPath: nextActive },
+    remappedPaths,
+    reloadPaths,
+    byRoot: {
+      ...byRoot,
+      [rootKey]: { ...root, tabs: nextTabs, activeTabPath: nextActive },
+    },
   };
 }
 
-// Removes preview tabs in one execution root matching a trashed file or directory subtree.
+// Removes preview tabs in one execution root matching a trashed file or directory subtree,
+// pruning the execution-root entry once its last tab closes.
 export function removePreviewRootPaths<
   TTab extends { relativePath: string },
   TRoot extends { tabs: TTab[]; activeTabPath: string | null },
@@ -302,6 +448,11 @@ export function removePreviewRootPaths<
     return true;
   });
   if (removedPaths.length === 0) return { byRoot, removedPaths };
+  if (nextTabs.length === 0) {
+    const nextByRoot = { ...byRoot };
+    delete nextByRoot[rootKey];
+    return { byRoot: nextByRoot, removedPaths };
+  }
   const activeRemoved =
     root.activeTabPath !== null &&
     matchesRelativePathOrDescendant(root.activeTabPath, targetPath);
