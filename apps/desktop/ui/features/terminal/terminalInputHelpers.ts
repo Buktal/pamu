@@ -277,7 +277,9 @@ export function evaluateTerminalKeyEvent(params: {
   );
   if (
     matchedAppShortcut &&
-    getTerminalBubbledShortcuts(platform).has(matchedAppShortcut)
+    getTerminalBubbledShortcuts(platform, shortcutOverrides).has(
+      matchedAppShortcut,
+    )
   ) {
     return {
       allowXterm: false,
