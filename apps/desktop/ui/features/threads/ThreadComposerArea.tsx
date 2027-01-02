@@ -38,6 +38,7 @@ import {
   ComposerDraftNotices,
   ComposerSubmitControls,
 } from "@/features/threads/composer/ThreadComposerSlots";
+import { isLeadingSlashCommandPrompt } from "@/features/threads/composer-editor/slashCommandHelpers";
 import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
@@ -388,11 +389,14 @@ function ThreadComposerBanners({
   );
 }
 
-// Resolves the `Mod+Enter` handler during an active turn: native steer when allowed, else interrupt-and-send-now.
-function resolveActiveTurnModEnterHandler(params: {
+// Resolves the `Mod+Enter` handler during an active turn: native steer when eligible,
+// follow-up queue on steer-capable runtimes during startup or non-steerable input, and
+// interrupt-and-send-now fallback only on runtimes without native steer.
+export function resolveActiveTurnModEnterHandler(params: {
   editingQueuedFollowup: boolean;
   activeTurnRunning: boolean;
   canInterrupt: boolean;
+  providerSupportsSteer: boolean;
   canSteerActiveTurn: boolean;
   followupQueue?: ThreadFollowupQueueControls;
 }): (() => void) | undefined {
@@ -401,6 +405,9 @@ function resolveActiveTurnModEnterHandler(params: {
   }
   if (params.canSteerActiveTurn) {
     return params.followupQueue?.onSteerFromComposer;
+  }
+  if (params.providerSupportsSteer) {
+    return params.followupQueue?.onEnqueue;
   }
   return params.canInterrupt
     ? params.followupQueue?.onSendNowFromComposer
@@ -482,8 +489,9 @@ export function ThreadComposerArea({
     (draftState.attachments?.readyMetas?.length ?? 0) > 0 ||
     pendingQuotes.length > 0;
   const draftAllowsSteer =
-    !draftState.draft.trimStart().startsWith("/") &&
+    !isLeadingSlashCommandPrompt(draftState.draft) &&
     (richDraft?.skills?.length ?? 0) === 0;
+  const providerSupportsSteer = Boolean(provider.capabilities?.steer);
   const canSteerActiveTurn = Boolean(
     followupQueue?.canSteerActiveTurn &&
       followupQueue.onSteerFromComposer &&
@@ -645,6 +653,7 @@ export function ThreadComposerArea({
               editingQueuedFollowup: Boolean(editingQueuedFollowup),
               activeTurnRunning: activity.activeTurnRunning,
               canInterrupt: activity.canInterrupt,
+              providerSupportsSteer,
               canSteerActiveTurn,
               followupQueue,
             })}
@@ -671,6 +680,7 @@ export function ThreadComposerArea({
                 isSubmitting={execution.isSubmitting}
                 exitSettling={execution.exitSettling}
                 followupQueue={followupQueue}
+                providerSupportsSteer={providerSupportsSteer}
                 canSteerActiveTurn={canSteerActiveTurn}
                 compactionRunning={compactionRunning}
                 hasQueueableContent={hasQueueableContent}

@@ -104,7 +104,7 @@ export function buildThreadDailyDriverParams(params: {
     Boolean(summary.snapshot?.capabilities?.steer) &&
     actions.activity.activeTurnRunning &&
     summary.activeTurn?.kind === "standard" &&
-    summary.activeTurn.status !== "stopping" &&
+    summary.activeTurn?.status === "running" &&
     summary.compactionState === "idle" &&
     !hasPendingInteraction &&
     !hasPendingProviderSwitch &&

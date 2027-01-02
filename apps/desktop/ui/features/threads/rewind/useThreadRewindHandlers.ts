@@ -5,11 +5,64 @@
 
 import type { ProviderCapabilities, Turn, Workspace } from "@pamu/contracts";
 import { useCallback, useMemo } from "react";
+import {
+  checkpointRestoreDialogStore,
+  isCheckpointRestoreActiveForRoot,
+} from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import type { ThreadProjectionSummary } from "@/features/threads/submission/useThreadProjectionState";
 import { parsePromptSelectionQuotes } from "@/lib/selection-quotes";
 import { useSettingsStore } from "@/state";
-import { openRewindDialog } from "./rewindDialogStore";
+import {
+  type OpenRewindDialogInput,
+  openRewindDialog,
+} from "./rewindDialogStore";
+import {
+  evaluateRewindAvailability,
+  shouldSkipRewindDialogForTurn,
+} from "./rewindModel";
+
+export interface OpenTurnRewindOrLoadPromptParams
+  extends Omit<OpenRewindDialogInput, "entryPoint" | "onLoadPromptOnly"> {
+  composerEditable: boolean;
+  onLoadPromptOnly: (source: EditAndResendSource) => void;
+}
+
+// Evaluates turn-level rewind capability and either skips directly to composer edit-and-resend or opens the dialog.
+export function openTurnRewindOrLoadPrompt(
+  params: OpenTurnRewindOrLoadPromptParams,
+): "load_prompt" | "dialog" {
+  const restoreInProgress = isCheckpointRestoreActiveForRoot(
+    checkpointRestoreDialogStore.getState(),
+    params.executionRoot,
+  );
+  const availability = evaluateRewindAvailability({
+    thread: params.thread,
+    turns: params.turns,
+    targetTurnId: params.targetTurnId,
+    workspace: params.workspace,
+    executionRoot: params.executionRoot,
+    liveCapabilities: params.liveCapabilities,
+    hasActiveWork: params.hasActiveWork,
+    hasActiveCompaction: params.hasActiveCompaction,
+    hasPendingInteraction: params.hasPendingInteraction,
+    restoreInProgress,
+    availableInstanceIds: params.availableInstanceIds,
+    entryPoint: "turn",
+  });
+  if (shouldSkipRewindDialogForTurn(availability, params.composerEditable)) {
+    params.onLoadPromptOnly(params.targetTurnSource);
+    return "load_prompt";
+  }
+  openRewindDialog({
+    ...params,
+    entryPoint: "turn",
+    onLoadPromptOnly: params.composerEditable
+      ? params.onLoadPromptOnly
+      : undefined,
+  });
+  return "dialog";
+}
 
 export interface UseThreadRewindHandlersParams {
   summary: ThreadProjectionSummary;
@@ -51,7 +104,7 @@ export function useThreadRewindHandlers({
         onLoadPromptOnly(source);
         return;
       }
-      openRewindDialog({
+      openTurnRewindOrLoadPrompt({
         thread: summary.projectedThread,
         turns: summary.turns,
         targetTurnId: source.turnId,
@@ -63,8 +116,8 @@ export function useThreadRewindHandlers({
         hasActiveCompaction,
         hasPendingInteraction,
         availableInstanceIds,
-        entryPoint: "turn",
-        onLoadPromptOnly: composerEditable ? onLoadPromptOnly : undefined,
+        composerEditable,
+        onLoadPromptOnly,
       });
     },
     [
