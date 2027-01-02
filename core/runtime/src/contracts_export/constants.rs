@@ -4,29 +4,26 @@
 use std::fmt::Write as _;
 
 use pamu_provider_api::{
-    ALL_PROVIDER_KINDS, INLINE_CODE_COMMENT_INSTRUCTIONS, MAX_CUSTOM_MODEL_EFFORT_LEVELS,
-    MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_ENV_VARS_PER_INSTANCE, MAX_EXTERNAL_MCP_ENV_VARS,
-    MAX_EXTERNAL_MCP_HEADERS, MAX_MODEL_PREFERENCES_PER_INSTANCE, MAX_PROVIDER_INSTANCES,
-    MAX_TURN_SKILLS, PRICING_CATALOG_TTL_SECS, PRICING_FETCH_TIMEOUT_SECS,
+    MAX_CUSTOM_MODEL_EFFORT_LEVELS, MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_ENV_VARS_PER_INSTANCE,
+    MAX_EXTERNAL_MCP_ENV_VARS, MAX_EXTERNAL_MCP_HEADERS, MAX_MODEL_PREFERENCES_PER_INSTANCE,
+    MAX_PROVIDER_INSTANCES, MAX_TURN_SKILLS, PRICING_CATALOG_TTL_SECS, PRICING_FETCH_TIMEOUT_SECS,
     PRICING_SYNC_COOLDOWN_SECS, USAGE_RAW_MAX_ROWS, USAGE_RAW_RETENTION_DAYS,
 };
 
 use crate::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, CHECKPOINT_BASELINE_TIMEOUT_MS,
     CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS,
-    DEFAULT_PRICING_CATALOG_URL, DEFAULT_RELEASES_PAGE_URL, DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
+    DIAGNOSTIC_BUNDLE_MAX_BYTES, EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
     EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, GH_CLI_MAX_CONCURRENCY,
     GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS, HISTORY_PAGE_MAX_BYTES,
-    HISTORY_PAGE_MAX_TURNS, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
-    INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
-    MAX_ACTIVE_TERMINALS_GLOBAL, MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
-    MAX_INLINE_EXPAND_TEXT_BYTES, MAX_PREVIOUS_WORKTREE_DIRS, MAX_PROJECT_RULE_PREVIEW_BYTES,
-    MAX_RICH_PROMPT_SCAN_DEPTH, MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS,
-    MAX_SCHEDULED_TASK_PROMPT_BYTES, MAX_SCHEDULED_TASK_REFERENCES,
-    MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES, MAX_SCHEDULED_TASK_TITLE_CHARS, MAX_SCHEDULED_TASKS,
-    MAX_SKILL_DESCRIPTION_CHARS, MAX_TERMINAL_SHELL_CHARS, MAX_THREAD_TITLE_CHARS,
-    MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, MAX_USER_EXTERNAL_MCP_SERVERS,
+    HISTORY_PAGE_MAX_TURNS, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_CHECKPOINT_FILES_SUMMARY,
+    MAX_CHECKPOINTS_PER_THREAD, MAX_INLINE_EXPAND_TEXT_BYTES, MAX_PREVIOUS_WORKTREE_DIRS,
+    MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_RICH_PROMPT_SCAN_DEPTH, MAX_RUNS_PER_SCHEDULED_TASK,
+    MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS, MAX_SCHEDULED_TASK_PROMPT_BYTES,
+    MAX_SCHEDULED_TASK_REFERENCES, MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES,
+    MAX_SCHEDULED_TASK_TITLE_CHARS, MAX_SCHEDULED_TASKS, MAX_SKILL_DESCRIPTION_CHARS,
+    MAX_TERMINAL_SHELL_CHARS, MAX_THREAD_TITLE_CHARS, MAX_TURN_ATTACHMENTS,
+    MAX_TURN_ATTACHMENTS_TOTAL_BYTES, MAX_USER_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS,
     MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
     MIN_SCHEDULE_INTERVAL_MS, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, PR_CACHE_MAX_ENTRIES,
@@ -42,25 +39,20 @@ use crate::{
     attachments::MAX_STAGING_CONCURRENCY_PER_SCOPE,
     git_delivery::GIT_REMOTE_SYNC_TIMEOUT_MS,
     host_contracts::{
-        ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
-        ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, ANTIGRAVITY_AUTH_EVENT,
-        AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
-        AUTO_ARCHIVE_STARTUP_DELAY_MS, BROWSER_PREVIEW_EVENT, CURRENT_SETTINGS_VERSION,
-        CommandFailureCode, DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_CODE_FONT_SIZE,
-        DEFAULT_UI_FONT_SIZE, DEFAULT_UI_ZOOM_PERCENT, EXIT_PROMPT_DISMISSED_EVENT,
-        EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT, LOCAL_MCP_MAX_HTTP_PORT,
-        LOCAL_MCP_MIN_HTTP_PORT, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
-        MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
-        MAX_BROWSER_LOCAL_ASSET_BYTES, MAX_BROWSER_URL_CHARS, MAX_CODE_FONT_SIZE,
-        MAX_COMMAND_RULE_PATTERN_CHARS, MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS,
-        MAX_EXTERNAL_EDITOR_CHARS, MAX_IPC_ERROR_DETAIL_BYTES, MAX_LOCAL_MCP_HTTP_SESSIONS,
-        MAX_OPEN_BROWSER_TABS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WEB_ELEMENT_HTML_CHARS,
+        ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_MAX_BYTES,
+        AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
+        AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
+        DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE, DEFAULT_UI_ZOOM_PERCENT,
+        LOCAL_MCP_MAX_HTTP_PORT, LOCAL_MCP_MIN_HTTP_PORT, MARKETPLACE_CACHE_TTL_MS,
+        MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY,
+        MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS, MAX_BROWSER_LOCAL_ASSET_BYTES,
+        MAX_BROWSER_URL_CHARS, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS,
+        MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
+        MAX_IPC_ERROR_DETAIL_BYTES, MAX_LOCAL_MCP_HTTP_SESSIONS, MAX_OPEN_BROWSER_TABS,
+        MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WEB_ELEMENT_HTML_CHARS,
         MAX_WEB_ELEMENT_TEXT_CHARS, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
-        MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MENU_ACTION_EVENT,
-        MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, NOTIFICATION_CLICKED_EVENT,
-        PROVIDER_AUTH_CHANGED_EVENT, RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT,
-        SCHEDULED_TASKS_CHANGED_EVENT, THREADS_AUTO_ARCHIVED_EVENT, UPDATER_STATE_EVENT,
-        WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
+        MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE,
+        MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
     },
     model::{
         MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_EDITING_FOLLOWUP_THREADS,
@@ -87,7 +79,7 @@ use crate::{
         NATIVE_SESSION_SCAN_TIMEOUT_MS, THREAD_FORK_NATIVE_TIMEOUT_MS,
     },
     storage::{
-        drafts::{MAX_THREAD_DRAFT_BYTES, MAX_THREAD_DRAFTS},
+        drafts::{MAX_THREAD_DRAFT_BYTES, MAX_THREAD_DRAFT_METADATA_BYTES, MAX_THREAD_DRAFTS},
         search::matching::SEARCH_FTS_MIN_CHARS,
         threads::lifecycle::AUTO_THREAD_TITLE_MAX_CHARS,
     },
@@ -113,13 +105,6 @@ fn push_string_const(out: &mut String, name: &str, value: &str) {
 fn push_number_consts(out: &mut String, entries: &[(&str, u128)]) {
     for &(name, value) in entries {
         push_number_const(out, name, value);
-    }
-}
-
-/// Emits a table of string TypeScript `export const` declarations in deterministic order.
-fn push_string_consts(out: &mut String, entries: &[(&str, &str)]) {
-    for &(name, value) in entries {
-        push_string_const(out, name, value);
     }
 }
 
@@ -261,6 +246,10 @@ const CORE_STORAGE_AND_TERMINAL_CONSTS: &[(&str, u128)] = &[
         MAX_QUEUED_FOLLOWUPS_PER_THREAD as u128,
     ),
     ("MAX_THREAD_DRAFT_BYTES", MAX_THREAD_DRAFT_BYTES as u128),
+    (
+        "MAX_THREAD_DRAFT_METADATA_BYTES",
+        MAX_THREAD_DRAFT_METADATA_BYTES as u128,
+    ),
     ("MAX_THREAD_DRAFTS", MAX_THREAD_DRAFTS as u128),
     (
         "MAX_STAGING_CONCURRENCY_PER_SCOPE",
@@ -637,148 +626,6 @@ fn push_session_ops_number_consts(out: &mut String) {
     push_number_consts(out, SESSION_OPS_AND_EXT_CONSTS);
 }
 
-/// Emits shared interruption reasons and desktop IPC event channel names.
-fn push_host_string_consts(out: &mut String) {
-    push_string_consts(
-        out,
-        &[
-            ("ACP_REGISTRY_URL", ACP_REGISTRY_URL),
-            ("ACP_REGISTRY_ICON_PREFIX", ACP_REGISTRY_ICON_PREFIX),
-            ("DEFAULT_PRICING_CATALOG_URL", DEFAULT_PRICING_CATALOG_URL),
-            ("DEFAULT_RELEASES_PAGE_URL", DEFAULT_RELEASES_PAGE_URL),
-            (
-                "INLINE_CODE_COMMENT_INSTRUCTIONS",
-                INLINE_CODE_COMMENT_INSTRUCTIONS,
-            ),
-            (
-                "INTERRUPTED_BY_RESTART_REASON",
-                INTERRUPTED_BY_RESTART_REASON,
-            ),
-            (
-                "INTERRUPTED_UNSTARTED_BY_RESTART_REASON",
-                INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
-            ),
-            ("INTERRUPTED_BY_EXIT_REASON", INTERRUPTED_BY_EXIT_REASON),
-            (
-                "INTERRUPTED_UNSTARTED_BY_EXIT_REASON",
-                INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
-            ),
-            ("ANTIGRAVITY_AUTH_EVENT", ANTIGRAVITY_AUTH_EVENT),
-            ("BROWSER_PREVIEW_EVENT", BROWSER_PREVIEW_EVENT),
-            ("EXIT_PROMPT_EVENT", EXIT_PROMPT_EVENT),
-            ("EXIT_PROMPT_DISMISSED_EVENT", EXIT_PROMPT_DISMISSED_EVENT),
-            ("EXIT_SETTLING_EVENT", EXIT_SETTLING_EVENT),
-            ("GIT_CHANGED_EVENT", GIT_CHANGED_EVENT),
-            ("MENU_ACTION_EVENT", MENU_ACTION_EVENT),
-            ("NOTIFICATION_CLICKED_EVENT", NOTIFICATION_CLICKED_EVENT),
-            ("PROVIDER_AUTH_CHANGED_EVENT", PROVIDER_AUTH_CHANGED_EVENT),
-            ("RUNTIME_QUOTA_UPDATED_EVENT", RUNTIME_QUOTA_UPDATED_EVENT),
-            (
-                "RUNTIME_THREAD_ACTIVITY_EVENT",
-                RUNTIME_THREAD_ACTIVITY_EVENT,
-            ),
-            (
-                "SCHEDULED_TASKS_CHANGED_EVENT",
-                SCHEDULED_TASKS_CHANGED_EVENT,
-            ),
-            ("THREADS_AUTO_ARCHIVED_EVENT", THREADS_AUTO_ARCHIVED_EVENT),
-            ("UPDATER_STATE_EVENT", UPDATER_STATE_EVENT),
-            ("WORKSPACE_DIRS_CHANGED_EVENT", WORKSPACE_DIRS_CHANGED_EVENT),
-            (
-                "WORKTREE_CREATION_PROGRESS_EVENT",
-                WORKTREE_CREATION_PROGRESS_EVENT,
-            ),
-        ],
-    );
-}
-
-/// Appends the allowed inactivity retention day options for automatic thread archiving.
-fn push_auto_archive_allowed_days(out: &mut String) {
-    let items: Vec<String> = AUTO_ARCHIVE_ALLOWED_DAYS
-        .iter()
-        .map(|day| day.to_string())
-        .collect();
-    writeln!(
-        out,
-        "export const AUTO_ARCHIVE_ALLOWED_DAYS = [{}] as const;",
-        items.join(", ")
-    )
-    .expect("write AUTO_ARCHIVE_ALLOWED_DAYS");
-}
-
-/// Appends the canonical camelCase `DesktopSettings` field names derived from `DesktopSettings::default()`.
-fn push_desktop_settings_keys(out: &mut String) {
-    let serialized = serde_json::to_value(crate::host_contracts::DesktopSettings::default())
-        .expect("serialize default DesktopSettings");
-    let map = serialized
-        .as_object()
-        .expect("DesktopSettings must serialize as a JSON object");
-    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
-    keys.sort_unstable();
-    writeln!(out, "export const DESKTOP_SETTINGS_KEYS = [")
-        .expect("write DESKTOP_SETTINGS_KEYS header");
-    for key in keys {
-        let encoded = serde_json::to_string(key).expect("encode settings key");
-        writeln!(out, "  {encoded},").expect("write settings key element");
-    }
-    writeln!(out, "] as const;").expect("write DESKTOP_SETTINGS_KEYS footer");
-}
-
-/// Appends the exhaustive machine-readable IPC command failure codes for runtime envelope validation.
-fn push_command_failure_codes(out: &mut String) {
-    writeln!(out, "export const COMMAND_FAILURE_CODES = [")
-        .expect("write COMMAND_FAILURE_CODES header");
-    for code in CommandFailureCode::ALL {
-        let encoded = serde_json::to_string(code.as_str()).expect("encode failure code");
-        writeln!(out, "  {encoded},").expect("write failure code element");
-    }
-    writeln!(out, "] as const;").expect("write COMMAND_FAILURE_CODES footer");
-}
-
-/// Emits shared provider default accent presets and baseline capabilities generated from `ProviderKind`.
-fn push_provider_baselines(out: &mut String) {
-    writeln!(
-        out,
-        "export const DEFAULT_PROVIDER_ACCENT_COLOR: Readonly<\n  Record<ProviderKind, ProviderAccentColor>\n> = {{"
-    )
-    .expect("write DEFAULT_PROVIDER_ACCENT_COLOR header");
-    for &provider_kind in ALL_PROVIDER_KINDS {
-        writeln!(
-            out,
-            "  {}: {},",
-            provider_kind.as_str(),
-            serde_json::to_string(provider_kind.default_accent_color().as_str())
-                .expect("encode accent color"),
-        )
-        .expect("write accent color entry");
-    }
-    writeln!(out, "}};").expect("write DEFAULT_PROVIDER_ACCENT_COLOR footer");
-
-    writeln!(
-        out,
-        "export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<\n  Record<ProviderKind, ProviderCapabilities>\n> = {{"
-    )
-    .expect("write DEFAULT_PROVIDER_CAPABILITIES header");
-    for &provider_kind in ALL_PROVIDER_KINDS {
-        let pretty = serde_json::to_string_pretty(&provider_kind.baseline_capabilities())
-            .expect("serialize baseline capabilities");
-        let mut lines = pretty.lines();
-        let first = lines.next().unwrap_or("{}");
-        writeln!(out, "  {}: {first}", provider_kind.as_str()).expect("write capabilities opener");
-        for line in lines {
-            if line == "}" {
-                writeln!(out, "  }},").expect("write capabilities closer");
-            } else if let Some((raw_key, raw_val)) =
-                line.trim().trim_end_matches(',').split_once(": ")
-            {
-                let key = raw_key.trim_matches('"');
-                writeln!(out, "    {key}: {raw_val},").expect("write capabilities field");
-            }
-        }
-    }
-    writeln!(out, "}};").expect("write DEFAULT_PROVIDER_CAPABILITIES footer");
-}
-
 /// Renders `packages/contracts/constants.ts` from Rust single-source capacity bounds,
 /// provider baseline defaults, interruption reasons, and IPC event channel names.
 pub fn render_constants_ts() -> String {
@@ -788,10 +635,6 @@ pub fn render_constants_ts() -> String {
     push_core_number_consts(&mut out);
     push_session_ops_number_consts(&mut out);
     super::text_gen::push_text_gen_and_steer_consts(&mut out);
-    push_host_string_consts(&mut out);
-    push_auto_archive_allowed_days(&mut out);
-    push_desktop_settings_keys(&mut out);
-    push_command_failure_codes(&mut out);
-    push_provider_baselines(&mut out);
+    super::host_and_providers::push_host_and_provider_consts(&mut out);
     out
 }

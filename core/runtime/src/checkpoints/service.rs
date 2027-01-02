@@ -518,14 +518,10 @@ impl CheckpointService {
             let upgraded = weak.upgrade();
             Box::pin(async move {
                 if let Some(inner) = upgraded {
-                    tokio::join!(
-                        inner
-                            .timeout_backoff
-                            .cancel_all_and_wait_probes(SHUTDOWN_RESTORE_DRAIN_BUDGET),
-                        inner
-                            .in_flight_after
-                            .cancel_all_and_wait(SHUTDOWN_RESTORE_DRAIN_BUDGET),
-                    );
+                    inner
+                        .in_flight_after
+                        .cancel_all_and_wait(SHUTDOWN_RESTORE_DRAIN_BUDGET)
+                        .await;
                     inner
                         .active_restores
                         .wait_until_drained(SHUTDOWN_RESTORE_DRAIN_BUDGET)

@@ -8,7 +8,7 @@ import type {
 } from "@pamu/contracts";
 import { create } from "zustand";
 import { readWorkspaceFilePreview, writeWorkspaceFile } from "@/agent/client";
-import { CommandFailure } from "@/agent/errors";
+import { CommandFailure, hasCommandFailureCode } from "@/agent/errors";
 import { invalidateWorkspaceMarkdownImages } from "@/components/markdown";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
@@ -656,7 +656,10 @@ class FilePreviewActions {
         () => updated,
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...state, byRoot }) });
-    } catch {
+    } catch (error) {
+      if (!hasCommandFailureCode(error, "workspace_entry_not_found")) {
+        return;
+      }
       const state = this.store.get();
       const tab = state.byRoot[rootKey]?.tabs.find(
         (item) => item.relativePath === relativePath,

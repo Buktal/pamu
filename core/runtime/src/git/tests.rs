@@ -2526,6 +2526,54 @@ mod metadata_batching_tests {
         assert!(create_res.ok && create_res.created && create_res.did_change);
     }
 
+    /// Verifies Git status refresh enforces an explicit cumulative read-byte budget across untracked
+    /// files, counting exact-fit files up to 8 MiB and skipping line counting for remaining files.
+    #[test]
+    fn git_status_enforces_cumulative_byte_budget_for_untracked_line_counting() {
+        let (_root, work) = setup_representative_repo();
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let ws_id = Uuid::new_v4();
+        let resolved = cli.resolve_repository(&work).unwrap();
+
+        // Each file is exactly 1 MiB (1024 lines of 1023 'a' + '\n'); 8 files fit the 8 MiB budget exactly.
+        let one_mib_line = format!("{}\n", "a".repeat(1023));
+        let one_mib_payload = one_mib_line.repeat(1024);
+        assert_eq!(one_mib_payload.len(), 1024 * 1024);
+
+        for idx in 0..8 {
+            fs::write(work.join(format!("u_{idx:02}.txt")), &one_mib_payload).unwrap();
+        }
+        // 9th and 10th untracked files exceed the cumulative 8 MiB read budget and must skip counting.
+        fs::write(work.join("u_08.txt"), "line1\nline2\nline3\n").unwrap();
+        fs::write(work.join("u_09.txt"), "extra1\nextra2\n").unwrap();
+
+        let status = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
+        assert_eq!(status.unstaged.len(), 10);
+
+        let by_path: std::collections::HashMap<&str, &crate::git::GitChangeEntry> = status
+            .unstaged
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry))
+            .collect();
+        for idx in 0..8 {
+            let name = format!("u_{idx:02}.txt");
+            let entry = by_path[name.as_str()];
+            assert_eq!(
+                entry.additions, 1024,
+                "{name} within 8 MiB cumulative budget must be counted"
+            );
+            assert!(!entry.is_binary);
+        }
+        for skipped in ["u_08.txt", "u_09.txt"] {
+            let entry = by_path[skipped];
+            assert_eq!(
+                entry.additions, 0,
+                "{skipped} beyond 8 MiB cumulative budget must skip line counting"
+            );
+            assert!(!entry.is_binary);
+        }
+    }
+
     /// Initializes a representative repository with an upstream `origin/main` and a second branch `topic`.
     fn setup_representative_repo() -> (tempfile::TempDir, std::path::PathBuf) {
         let root = tempfile::tempdir().unwrap();

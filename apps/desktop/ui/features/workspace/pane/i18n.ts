@@ -130,6 +130,9 @@ export const workspacePaneLocale = defineLocaleBundle({
       truncatedBannerTitle: "文件超出预览体积上限，已截取开头部分",
       truncatedBannerDescription:
         "完整文件大小 {{size}}（上限 {{limit}}），以下仅展示前 {{prefix}} 只读内容。",
+      nonUtf8BannerTitle: "非 UTF-8 编码文件（{{encoding}}），仅支持只读预览",
+      nonUtf8BannerDescription:
+        "已按 {{encoding}} 解码展示文本内容；为避免破坏原始字节编码，不支持内置编辑，请使用外部应用修改。",
       collapseFileTree: "收起文件树",
       expandFileTree: "展开文件树",
       openTabsAriaLabel: "已打开的工作区文件标签",
@@ -145,6 +148,7 @@ export const workspacePaneLocale = defineLocaleBundle({
       unsavedBadge: "未保存",
       savedNotice: "已保存 {{name}}",
       editEditorAriaLabel: "编辑 {{path}}",
+      editDisabledNonUtf8: "非 UTF-8 编码文件（{{encoding}}）仅支持只读预览",
       editDisabledTruncated: "文件超过 8 MiB 预览上限，仅支持只读查看",
       editDisabledReadOnly: "受保护或链接文件仅支持只读预览",
       editDisabledBinary: "二进制文件不支持内置文本编辑",
@@ -303,6 +307,9 @@ export const workspacePaneLocale = defineLocaleBundle({
         "File exceeds preview size cap; showing opening prefix",
       truncatedBannerDescription:
         "Total size is {{size}} (limit {{limit}}). Showing the first {{prefix}} read-only.",
+      nonUtf8BannerTitle: "Non-UTF-8 file ({{encoding}}) — read-only preview",
+      nonUtf8BannerDescription:
+        "Decoded as {{encoding}} for viewing. Built-in editing is disabled to preserve the original byte encoding; use an external app to modify.",
       collapseFileTree: "Collapse file tree",
       expandFileTree: "Expand file tree",
       openTabsAriaLabel: "Open workspace file tabs",
@@ -318,6 +325,8 @@ export const workspacePaneLocale = defineLocaleBundle({
       unsavedBadge: "Unsaved",
       savedNotice: "Saved {{name}}",
       editEditorAriaLabel: "Edit {{path}}",
+      editDisabledNonUtf8:
+        "Non-UTF-8 files ({{encoding}}) are read-only in preview",
       editDisabledTruncated:
         "Files larger than 8 MiB are read-only in quick preview",
       editDisabledReadOnly:

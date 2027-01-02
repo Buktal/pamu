@@ -4175,6 +4175,103 @@ fn thread_draft_skills_round_trip_strip_paths_and_survive_rich_overflow() {
     assert_eq!(reloaded.rich_prompt_json, None);
 }
 
+/// Verifies oversized (>256 KiB) drafts reserve bounded metadata budget for workspace references
+/// and skills before truncating body text, clearing `rich_prompt_json` whenever body is truncated.
+#[test]
+fn thread_draft_reserves_bounded_metadata_budget_before_body_truncation() {
+    use pamu_provider_api::{SkillReference, WorkspaceReference, WorkspaceReferenceKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("draft-meta-reserve.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/draft-meta-ws"),
+        path_str: "/tmp/draft-meta-ws".into(),
+        identity_key: "/tmp/draft-meta-ws".into(),
+        name: "draft-meta-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let refs = vec![WorkspaceReference {
+        relative_path: "src/main.rs".into(),
+        label: "main.rs".into(),
+        kind: WorkspaceReferenceKind::File,
+    }];
+    let skills = vec![SkillReference {
+        name: "tdd".into(),
+        path: Some(".agents/skills/tdd/SKILL.md".into()),
+        resolved_path: Some("/abs/tdd/SKILL.md".into()),
+        user_invocation_only: false,
+    }];
+    let huge_body = "中".repeat(MAX_THREAD_DRAFT_BYTES / 3 + 200);
+    let saved = store
+        .upsert_thread_draft(
+            thread.id,
+            &huge_body,
+            Some(r#"{"root":{"children":[]}}"#),
+            &refs,
+            &skills,
+            200,
+        )
+        .unwrap();
+
+    let expected_skills = vec![SkillReference {
+        name: "tdd".into(),
+        path: Some(".agents/skills/tdd/SKILL.md".into()),
+        resolved_path: None,
+        user_invocation_only: false,
+    }];
+    let refs_bytes = serde_json::to_string(&refs).unwrap().len();
+    let skills_bytes = serde_json::to_string(&expected_skills).unwrap().len();
+    assert!(saved.is_truncated);
+    assert_eq!(saved.rich_prompt_json, None);
+    assert_eq!(saved.references, refs);
+    assert_eq!(saved.skills, expected_skills);
+    assert!(saved.prompt.len() + refs_bytes + skills_bytes <= MAX_THREAD_DRAFT_BYTES);
+    assert!(saved.prompt.len() > MAX_THREAD_DRAFT_BYTES - refs_bytes - skills_bytes - 4);
+
+    let reloaded = store.get_thread_draft(thread.id).unwrap().unwrap();
+    assert_eq!(reloaded, saved);
+
+    // Pathological >64 KiB references alongside an oversized body must remain bounded at <=64 KiB
+    // so body retains >=192 KiB and total payload stays <=256 KiB.
+    let huge_refs: Vec<WorkspaceReference> = (0..400)
+        .map(|idx| WorkspaceReference {
+            relative_path: format!("dir/{}file-{idx}.rs", "segment/".repeat(25)),
+            label: format!("file-{idx}.rs"),
+            kind: WorkspaceReferenceKind::File,
+        })
+        .collect();
+    let bounded = store
+        .upsert_thread_draft(
+            thread.id,
+            &huge_body,
+            Some(r#"{"root":{}}"#),
+            &huge_refs,
+            &skills,
+            300,
+        )
+        .unwrap();
+    let kept_refs_bytes = if bounded.references.is_empty() {
+        0
+    } else {
+        serde_json::to_string(&bounded.references).unwrap().len()
+    };
+    let kept_skills_bytes = if bounded.skills.is_empty() {
+        0
+    } else {
+        serde_json::to_string(&bounded.skills).unwrap().len()
+    };
+    assert!(bounded.is_truncated);
+    assert_eq!(bounded.rich_prompt_json, None);
+    assert!(!bounded.references.is_empty());
+    assert!(kept_refs_bytes + kept_skills_bytes <= 64 * 1024);
+    assert!(bounded.prompt.len() >= 192 * 1024 - 4);
+    assert!(bounded.prompt.len() + kept_refs_bytes + kept_skills_bytes <= MAX_THREAD_DRAFT_BYTES);
+}
+
 /// Verifies `thread_queued_followups` 64-item bound, reorder, cold-restart pause reconciliation,
 /// atomic `insert_turn_and_delete_followup`, and cascade deletion.
 #[test]

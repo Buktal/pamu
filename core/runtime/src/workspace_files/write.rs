@@ -170,6 +170,7 @@ pub(crate) fn write_workspace_file_with_limit(
         content_sha256: Some(sha256_hex(&disk_bytes)),
         modified_unix_ms,
         editable: true,
+        encoding: None,
     })
 }
 

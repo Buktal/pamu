@@ -451,6 +451,86 @@ fn preview_handles_emoji_boundary_and_invalid_utf8_bytes() {
     }
 }
 
+/// Verifies non-UTF-8 text files without NUL bytes decode as read-only text previews using
+/// `chardetng` + `encoding_rs` while keeping NUL-containing files binary and rejecting writes.
+#[test]
+fn preview_decodes_non_utf8_text_read_only_and_keeps_nul_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let gbk_source = "你好世界，这是 GBK 编码文本。\n第二行内容用于只读预览。\n";
+    let (gbk_bytes, _, had_encode_errors) = encoding_rs::GBK.encode(gbk_source);
+    assert!(!had_encode_errors);
+    assert!(std::str::from_utf8(&gbk_bytes).is_err());
+    fs::write(root.join("gbk_notes.txt"), gbk_bytes.as_ref()).unwrap();
+
+    match preview::read_workspace_file_preview(root, "gbk_notes.txt").unwrap() {
+        WorkspaceFilePreview::Text {
+            content,
+            editable,
+            content_sha256,
+            byte_length,
+            encoding,
+            ..
+        } => {
+            assert_eq!(content, gbk_source);
+            assert!(!editable, "non-UTF-8 decoded preview must be read-only");
+            assert_eq!(content_sha256, None);
+            assert_eq!(byte_length, gbk_bytes.len() as u64);
+            assert!(
+                matches!(encoding.as_deref(), Some("GBK" | "gb18030")),
+                "expected GBK/gb18030 encoding tag, got {encoding:?}"
+            );
+        }
+        other => panic!("expected read-only Text preview for GBK text, got {other:?}"),
+    }
+
+    let latin_source = "café résumé naïve — Windows-1252 preview\n";
+    let (latin_bytes, _, had_latin_errors) = encoding_rs::WINDOWS_1252.encode(latin_source);
+    assert!(!had_latin_errors);
+    assert!(std::str::from_utf8(&latin_bytes).is_err());
+    fs::write(root.join("latin1.txt"), latin_bytes.as_ref()).unwrap();
+
+    match preview::read_workspace_file_preview(root, "latin1.txt").unwrap() {
+        WorkspaceFilePreview::Text {
+            content,
+            editable,
+            content_sha256,
+            encoding,
+            ..
+        } => {
+            assert_eq!(content, latin_source);
+            assert!(!editable);
+            assert_eq!(content_sha256, None);
+            assert_eq!(encoding.as_deref(), Some("windows-1252"));
+        }
+        other => panic!("expected read-only Text preview for Windows-1252 text, got {other:?}"),
+    }
+
+    // NUL-containing payload must remain Binary even if surrounding bytes are ASCII.
+    fs::write(root.join("nul_blob.txt"), b"hello\0world\n").unwrap();
+    assert!(matches!(
+        preview::read_workspace_file_preview(root, "nul_blob.txt").unwrap(),
+        WorkspaceFilePreview::Binary { .. }
+    ));
+
+    // Inline write must continue rejecting non-UTF-8 files.
+    let write_err = write::write_workspace_file(
+        root,
+        &WorkspaceFileWriteRequest {
+            relative_path: "gbk_notes.txt".into(),
+            content: "overwrite".into(),
+            expected_sha256: None,
+            force_overwrite: true,
+        },
+    )
+    .expect_err("non-UTF-8 file must not be writable inline");
+    assert!(matches!(
+        write_err,
+        RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnwritable)
+    ));
+}
+
 /// Verifies `ignore`-backed search and directory listing honor `.gitignore` (including negation)
 /// while keeping hidden config dotfiles (`.mcp.json`, `.env`) visible via `.hidden(false)`.
 #[test]

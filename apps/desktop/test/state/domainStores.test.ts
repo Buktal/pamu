@@ -1209,4 +1209,114 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       fakeBridge.restore();
     }
   });
+
+  test("reserves bounded metadata budget for references and skills before truncating oversized body and clears rich JSON", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    const persisted = new Map<
+      string,
+      {
+        prompt: string;
+        richPromptJson: string | null;
+        references: unknown[];
+        skills: unknown[];
+      }
+    >();
+    installTestTransports({
+      agent: {
+        upsertThreadDraft: async (input) => {
+          persisted.set(input.threadId, {
+            prompt: input.prompt,
+            richPromptJson: input.richPromptJson ?? null,
+            references: input.references ?? [],
+            skills: input.skills ?? [],
+          });
+          return {
+            threadId: input.threadId,
+            prompt: input.prompt,
+            richPromptJson: input.richPromptJson ?? null,
+            references: input.references ?? [],
+            skills: input.skills ?? [],
+            isTruncated: true,
+            updatedAt: 2000,
+          };
+        },
+        deleteThreadDraft: async () => true,
+      },
+    });
+    const ref = {
+      relativePath: "src/main.rs",
+      label: "main.rs",
+      kind: "file" as const,
+    };
+    const skill = {
+      name: "tdd",
+      path: ".agents/skills/tdd/SKILL.md",
+      userInvocationOnly: false,
+    };
+
+    try {
+      useDraftStore.getState().reset();
+      const hugeBody = "中".repeat(Math.ceil(MAX_THREAD_DRAFT_BYTES / 3) + 200);
+      useDraftStore.getState().setThreadDraft("t-over-body", hugeBody, {
+        editorStateJson: '{"root":{"children":[]}}',
+        references: [ref],
+        skills: [skill],
+      });
+      await useDraftStore.getState().flushThreadDraft("t-over-body");
+
+      const state = useDraftStore.getState();
+      const keptBody = state.threadDrafts["t-over-body"] ?? "";
+      const keptRich = state.threadRichDrafts["t-over-body"];
+      expect(state.threadDraftTruncated["t-over-body"]).toBe(true);
+      expect(keptRich).toEqual({
+        editorStateJson: "",
+        references: [ref],
+        skills: [skill],
+      });
+      const refsBytes = utf8ByteLength(JSON.stringify([ref]));
+      const skillsBytes = utf8ByteLength(JSON.stringify([skill]));
+      expect(
+        utf8ByteLength(keptBody) + refsBytes + skillsBytes,
+      ).toBeLessThanOrEqual(MAX_THREAD_DRAFT_BYTES);
+      expect(utf8ByteLength(keptBody)).toBeGreaterThan(
+        MAX_THREAD_DRAFT_BYTES - refsBytes - skillsBytes - 4,
+      );
+      expect(persisted.get("t-over-body")).toEqual({
+        prompt: keptBody,
+        richPromptJson: null,
+        references: [ref],
+        skills: [skill],
+      });
+
+      // Pathological >64 KiB metadata alongside an oversized body must stay bounded so prompt retains >=192 KiB.
+      const manyRefs = Array.from({ length: 400 }, (_, idx) => ({
+        relativePath: `dir/${"segment/".repeat(25)}file-${idx}.ts`,
+        label: `file-${idx}.ts`,
+        kind: "file" as const,
+      }));
+      useDraftStore.getState().setThreadDraft("t-huge-meta", hugeBody, {
+        editorStateJson: '{"root":{}}',
+        references: manyRefs,
+        skills: [skill],
+      });
+      const metaState = useDraftStore.getState();
+      const metaBody = metaState.threadDrafts["t-huge-meta"] ?? "";
+      const metaRich = metaState.threadRichDrafts["t-huge-meta"];
+      const keptRefsBytes = metaRich?.references.length
+        ? utf8ByteLength(JSON.stringify(metaRich.references))
+        : 0;
+      const keptSkillsBytes = metaRich?.skills?.length
+        ? utf8ByteLength(JSON.stringify(metaRich.skills))
+        : 0;
+      expect(metaRich?.editorStateJson).toBe("");
+      expect(keptRefsBytes + keptSkillsBytes).toBeLessThanOrEqual(64 * 1024);
+      expect(utf8ByteLength(metaBody)).toBeGreaterThanOrEqual(192 * 1024 - 4);
+      expect(
+        utf8ByteLength(metaBody) + keptRefsBytes + keptSkillsBytes,
+      ).toBeLessThanOrEqual(MAX_THREAD_DRAFT_BYTES);
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
+  });
 });
