@@ -70,13 +70,13 @@ function buildPaletteLabels(t: SearchTranslator) {
   };
 }
 
-// Builds Git, pull request, and worktree palette handlers only when the active workspace is a Git repository.
+// Builds Git, pull request, and worktree palette handlers only when the active workspace is an available Git repository.
 function buildGitPaletteHandlers(params: {
   activeWorkspace: Workspace | null;
   closeAndRun: (action: () => void) => void;
 }) {
   const { activeWorkspace, closeAndRun } = params;
-  if (!activeWorkspace?.isGitRepo) {
+  if (!activeWorkspace?.available || !activeWorkspace.isGitRepo) {
     return {};
   }
   const workspaceId = activeWorkspace.id;

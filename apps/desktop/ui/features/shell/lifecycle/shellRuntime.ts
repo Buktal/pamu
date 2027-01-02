@@ -344,6 +344,8 @@ export function useShellRuntime(params: {
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
       getCachedThreads: () =>
         queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
+      getCachedWorkspaces: () =>
+        queryClientRef.current.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY),
     });
     const stopWindowKeydown = appShortcutRegistry.attachWindowListener(() => {
       const { hostInfo, settings } = useSettingsStore.getState();

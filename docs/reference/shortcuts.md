@@ -15,10 +15,10 @@
 | ------------------------- | ------------------- | ---------- | --------------------------------- | ------------------------------------------ |
 | `new-thread`              | `Mod+N`             | `global`   | 否                                | 新建线程                                   |
 | `search-threads`          | `Mod+K`             | `global`   | 否                                | 打开统一命令面板                           |
-| `previous-thread`         | `Mod+Alt+ArrowUp`   | `global`   | 否                                | 切换到上一条活跃对话                       |
-| `next-thread`             | `Mod+Alt+ArrowDown` | `global`   | 否                                | 切换到下一条活跃对话                       |
-| `navigate-thread-back`    | `Mod+[`             | `global`   | 否                                | 返回上一访问对话（Win/Linux 保留 TTY Esc） |
-| `navigate-thread-forward` | `Mod+]`             | `global`   | 否                                | 前进到下一访问对话                         |
+| `previous-thread`         | `Mod+Alt+ArrowUp`   | `global`   | 否                                | 切换到上一条活跃线程                       |
+| `next-thread`             | `Mod+Alt+ArrowDown` | `global`   | 否                                | 切换到下一条活跃线程                       |
+| `navigate-thread-back`    | `Mod+[`             | `global`   | 否                                | 返回上一访问线程（Win/Linux 保留 TTY Esc） |
+| `navigate-thread-forward` | `Mod+]`             | `global`   | 否                                | 前进到下一访问线程                         |
 | `toggle-sidebar`          | `Mod+B`             | `global`   | 仅 macOS                          | 切换左侧栏（Win/Linux 留给 TTY）           |
 | `toggle-side-pane`        | `Mod+Shift+E`       | `global`   | 是                                | 切换右侧工作区面板                         |
 | `toggle-terminal`         | `Mod+J`             | `global`   | 仅 macOS                          | 切换底部集成终端（Win/Linux 留给 TTY）     |
