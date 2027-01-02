@@ -13,7 +13,11 @@ import { ClaudeSubagentTracker } from "@/subagents";
 import { ClaudeCompactionTracker } from "@/turn/compaction";
 import { PlanTracker } from "@/turn/plan";
 import type { Outcome, Turn } from "@/turn/turns";
-import type { QueryRun } from "./query";
+import {
+  CONTROL_CALL_TIMEOUT_MS,
+  IDLE_CLOSE_TIMEOUT_MS,
+  type QueryRun,
+} from "./query";
 
 /** Narrow structural subset of the Claude SDK `Query` handle consumed by `ClaudeBridgeSession`. */
 export type ClaudeQueryLike = AsyncIterable<SDKMessage> &
@@ -34,6 +38,8 @@ export interface ClaudeBridgeDeps {
   emit: (event: BridgeEvent) => void;
   queryFn?: ClaudeQueryFn;
   getSubagentMessagesFn?: typeof getSubagentMessages;
+  controlCallTimeoutMs?: number;
+  idleCloseTimeoutMs?: number;
 }
 
 /** Internal mutable container wired across one bridge session's query, turn, and subagent helpers. */
@@ -44,6 +50,8 @@ export interface BridgeSessionState {
   readonly emit: (event: BridgeEvent) => void;
   readonly queryFn: ClaudeQueryFn | undefined;
   readonly getSubagentMessagesFn: typeof getSubagentMessages | undefined;
+  readonly controlCallTimeoutMs: number;
+  readonly idleCloseTimeoutMs: number;
   readonly plan: PlanTracker;
   readonly compaction: ClaudeCompactionTracker;
   readonly subagents: ClaudeSubagentTracker;
@@ -51,6 +59,8 @@ export interface BridgeSessionState {
   readonly requests: Map<string, (reply: InteractionReply) => void>;
   nativeSession: string | undefined;
   preparingTurnId: string | null;
+  preparingAbort: AbortController | null;
+  preparingInterrupted: boolean;
   active: Turn | undefined;
   activePermissionMode: PermissionMode;
   activeModelId: string | null;
@@ -139,6 +149,8 @@ export function createBridgeSessionState(
     emit: deps.emit,
     queryFn: deps.queryFn,
     getSubagentMessagesFn: deps.getSubagentMessagesFn,
+    controlCallTimeoutMs: deps.controlCallTimeoutMs ?? CONTROL_CALL_TIMEOUT_MS,
+    idleCloseTimeoutMs: deps.idleCloseTimeoutMs ?? IDLE_CLOSE_TIMEOUT_MS,
     plan: new PlanTracker(),
     compaction: new ClaudeCompactionTracker(deps.emit),
     subagents,
@@ -146,6 +158,8 @@ export function createBridgeSessionState(
     requests,
     nativeSession: deps.initialSessionId,
     preparingTurnId: null,
+    preparingAbort: null,
+    preparingInterrupted: false,
     active: undefined,
     activePermissionMode: "ask",
     activeModelId: null,

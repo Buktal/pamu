@@ -26,6 +26,9 @@ export const STREAM_RECONNECT_BACKOFF_MS = [
   250, 500, 1000, 2000, 4000,
 ] as const;
 
+/** Minimum continuous live duration (ms) before resetting exponential reconnect backoff. */
+export const STREAM_RECONNECT_STABLE_WINDOW_MS = 10_000;
+
 /** Reserved lease identifier held by the main stage (`activateThread`). */
 export const PRIMARY_STAGE_LEASE_ID = "__primary_stage__";
 
@@ -42,6 +45,7 @@ export interface ThreadStreamSlot {
   recoveryBuffer: StreamEventMessage[];
   reconnectAttempts: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  stableTimer: ReturnType<typeof setTimeout> | null;
   pendingAnchor: { generation: number; turnId: string } | null;
   lastTouchedAt: number;
 }
@@ -55,10 +59,13 @@ export interface ProjectionStoreSession {
   nextLeaseSeq: number;
   nextTouchSeq: number;
   metadataListeners: Set<(threadId: string) => void>;
+  onSlotMembershipChange?: (threadId: string, active: boolean) => void;
 }
 
 // Creates a fresh multi-lease projection session with monotonic generation tracking.
-export function createProjectionSession(): ProjectionStoreSession {
+export function createProjectionSession(
+  onSlotMembershipChange?: (threadId: string, active: boolean) => void,
+): ProjectionStoreSession {
   return {
     slots: new Map(),
     retiredGenerations: new LRUCache<string, number>({
@@ -69,6 +76,7 @@ export function createProjectionSession(): ProjectionStoreSession {
     nextLeaseSeq: 0,
     nextTouchSeq: 0,
     metadataListeners: new Set(),
+    onSlotMembershipChange,
   };
 }
 
@@ -124,19 +132,34 @@ export function ensureStreamSlot(params: {
     recoveryBuffer: [],
     reconnectAttempts: 0,
     reconnectTimer: null,
+    stableTimer: null,
     pendingAnchor: null,
     lastTouchedAt: 0,
   };
   slotRef = slot;
   touchSlot(session, slot);
   session.slots.set(threadId, slot);
+  session.onSlotMembershipChange?.(threadId, true);
   return slot;
+}
+
+// Clears both reconnect backoff and stable-window timers armed on `slot`.
+export function clearSlotTimers(slot: ThreadStreamSlot): void {
+  if (slot.reconnectTimer !== null) {
+    clearTimeout(slot.reconnectTimer);
+    slot.reconnectTimer = null;
+  }
+  if (slot.stableTimer !== null) {
+    clearTimeout(slot.stableTimer);
+    slot.stableTimer = null;
+  }
 }
 
 // Invalidates, records the retired generation, clears, and detaches one stream slot synchronously.
 function detachSlotHandle(
   session: ProjectionStoreSession,
   threadId: string,
+  notify = true,
 ): ThreadSubscriptionHandle | null {
   const slot = session.slots.get(threadId);
   if (!slot) return null;
@@ -146,16 +169,16 @@ function detachSlotHandle(
   slot.recoveringGeneration = null;
   slot.highestGapSeq = 0;
   slot.recoveryBuffer = [];
-  if (slot.reconnectTimer !== null) {
-    clearTimeout(slot.reconnectTimer);
-    slot.reconnectTimer = null;
-  }
+  clearSlotTimers(slot);
   slot.pendingAnchor = null;
   slot.deltaBatcher.clear();
   slot.leaseIds.clear();
   const handle = slot.handle;
   slot.handle = null;
   session.slots.delete(threadId);
+  if (notify) {
+    session.onSlotMembershipChange?.(threadId, false);
+  }
   return handle;
 }
 
@@ -177,7 +200,7 @@ export function detachAndCloseSlot(
 ): void {
   const handle = detachSlotHandle(session, threadId);
   if (handle) {
-    void handle.unsubscribe();
+    void Promise.resolve(handle.unsubscribe()).catch(() => {});
   }
 }
 
@@ -214,7 +237,10 @@ export function retireThreadGeneration(
 // Detaches and clears every open stream slot and advances the session generation floor across reset.
 export function releaseAllSlots(session: ProjectionStoreSession): void {
   for (const threadId of [...session.slots.keys()]) {
-    detachAndCloseSlot(session, threadId);
+    const handle = detachSlotHandle(session, threadId, false);
+    if (handle) {
+      void Promise.resolve(handle.unsubscribe()).catch(() => {});
+    }
   }
   session.nextGenerationSeq += 1;
   session.generationFloor = session.nextGenerationSeq;

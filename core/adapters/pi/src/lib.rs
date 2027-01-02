@@ -29,7 +29,7 @@ use pamu_provider_api::{
 };
 
 pub(crate) use self::extension::materialize_extension;
-pub(crate) use self::launch::locate;
+pub(crate) use self::launch::locate_for_launch;
 
 /// Environment variable passing Pamu's active `PermissionMode` (`read_only` | `ask` | `auto_edit` | `full_access`) into `extension.js`.
 pub(crate) const PERMISSION_MODE_ENV: &str = "PAMU_PI_PERMISSION_MODE";

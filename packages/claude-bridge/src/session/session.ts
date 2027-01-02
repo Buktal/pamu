@@ -16,7 +16,12 @@ import {
   type ClaudeBridgeDeps,
   createBridgeSessionState,
 } from "./context";
-import { openQuery, reconcileIdleQueryForPolicy } from "./query";
+import {
+  awaitWithTimeout,
+  closeIdleQuery,
+  openQuery,
+  reconcileIdleQueryForPolicy,
+} from "./query";
 
 // Emits a structured notice whenever local/enterprise policy downgrades bypass mode.
 function emitPermissionDowngradeNotice(
@@ -79,11 +84,13 @@ export class ClaudeBridgeSession {
         await this.handleCompactCommand(command);
         break;
       case "cancelSubagent":
-        await ctx.subagents
-          .cancelSubagent(command.nativeSubagentId)
-          .catch(() => {
-            // Cancellation is best-effort if the underlying task already settled.
-          });
+        await awaitWithTimeout(
+          ctx.subagents.cancelSubagent(command.nativeSubagentId),
+          ctx.controlCallTimeoutMs,
+          "Claude cancelSubagent timed out",
+        ).catch(() => {
+          // Cancellation is best-effort if the underlying task already settled or timed out.
+        });
         break;
       case "respond":
         ctx.requests.get(command.requestId)?.(command.reply);
@@ -94,23 +101,30 @@ export class ClaudeBridgeSession {
           ctx.active.steersClosed = true;
           ctx.dismissRequests();
           ctx.current?.abort.abort();
+        } else if (ctx.preparingTurnId === command.turnId) {
+          ctx.preparingInterrupted = true;
+          ctx.dismissRequests();
+          ctx.preparingAbort?.abort();
         }
         break;
       case "shutdown":
         ctx.closing = true;
+        ctx.dismissRequests();
+        ctx.preparingAbort?.abort();
+        ctx.current?.abort.abort();
         break;
     }
   }
 
-  // Idempotently closes this session, dismissing pending interactions and awaiting query teardown.
+  // Idempotently closes this session, dismissing pending interactions and bounding query teardown.
   async close(): Promise<void> {
     const ctx = this.state;
     ctx.closing = true;
     ctx.dismissRequests();
+    ctx.preparingAbort?.abort();
     const run = ctx.current;
     if (run) {
-      run.abort.abort();
-      await run.done;
+      await closeIdleQuery(ctx, run);
     }
   }
 
@@ -155,10 +169,21 @@ export class ClaudeBridgeSession {
       return;
     }
     ctx.preparingTurnId = turnId;
+    const prepAbort = new AbortController();
+    ctx.preparingAbort = prepAbort;
+    ctx.preparingInterrupted = false;
     try {
       const prepared = await params.prepare();
-      await reconcileIdleQueryForPolicy(ctx, prepared.policy);
-      if (ctx.active || ctx.closing || ctx.preparingTurnId !== turnId) {
+      if (ctx.preparingInterrupted || ctx.closing) {
+        this.emitInterruptedDuringPrep(turnId);
+        return;
+      }
+      await reconcileIdleQueryForPolicy(ctx, prepared.policy, prepAbort.signal);
+      if (ctx.preparingInterrupted || ctx.closing) {
+        this.emitInterruptedDuringPrep(turnId);
+        return;
+      }
+      if (ctx.active || ctx.preparingTurnId !== turnId) {
         this.rejectBusyCommand(
           turnId,
           params.stateChangedMessage,
@@ -184,6 +209,10 @@ export class ClaudeBridgeSession {
         session_id: ctx.nativeSession ?? "",
       } satisfies SDKUserMessage);
     } catch (error) {
+      if (ctx.preparingInterrupted || ctx.closing) {
+        this.emitInterruptedDuringPrep(turnId);
+        return;
+      }
       const message = errorText(error);
       if (ctx.active?.id === turnId) {
         if (isCompaction) {
@@ -203,8 +232,22 @@ export class ClaudeBridgeSession {
     } finally {
       if (ctx.preparingTurnId === turnId) {
         ctx.preparingTurnId = null;
+        ctx.preparingAbort = null;
+        ctx.preparingInterrupted = false;
       }
     }
+  }
+
+  // Emits a clean `interrupted` completion when `interrupt` or `shutdown` cancels turn prep.
+  private emitInterruptedDuringPrep(turnId: string): void {
+    this.state.emit({
+      type: "turnFinished",
+      turnId,
+      status: "interrupted",
+      error: null,
+      rawErrorCode: null,
+      rawErrorMessage: null,
+    });
   }
 
   // Dispatches one native `/compact` command after reconciling the idle query against active policy.

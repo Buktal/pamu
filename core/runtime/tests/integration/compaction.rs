@@ -483,20 +483,19 @@ async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_du
     assert_eq!(summary_running_compact.active_compactions.len(), 1);
     assert_eq!(summary_running_compact.active_turns.len(), 0);
 
-    // Send a normal turn while compaction is active -> waits as Starting behind compaction cleanly.
+    // Send a normal turn while compaction is active -> enters persisted follow-up queue cleanly.
     let turn_after = Uuid::new_v4();
     runtime
         .send(thread_id, turn_after, "after compact".into())
         .await
         .unwrap();
     let snap_queued_normal = runtime.snapshot(thread_id).await.unwrap();
-    assert_eq!(
+    assert!(
         snap_queued_normal
-            .turns
+            .queued_followups
             .iter()
-            .find(|t| t.id == turn_after)
-            .map(|t| t.status),
-        Some(TurnStatus::Starting)
+            .any(|item| item.id == turn_after && item.prompt == "after compact"),
+        "turn submitted during compaction must be persisted in queued_followups"
     );
 
     // Release compaction -> compaction completes (with fresh usage 9_500, pending=false), then turn_after runs & completes!
@@ -658,7 +657,7 @@ async fn compaction_timeout_and_interrupt_watchdog_settle_hung_provider() {
 }
 
 #[tokio::test]
-async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained() {
+async fn unified_compaction_followup_queue_enforces_cap_and_drains_after_compaction() {
     let dir = tempfile::tempdir().unwrap();
     let adapter = Arc::new(CompactionTestAdapter::new(
         ProviderCapabilities::default().with_overrides(|caps| {
@@ -687,7 +686,7 @@ async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained()
         TurnStatus::Completed
     );
 
-    // Hold compaction active so subsequent normal turns enter the bounded post-compaction queue.
+    // Hold compaction active so subsequent normal turns enter the unified persisted follow-up queue.
     adapter.hold_compaction.store(true, Ordering::Release);
     let compact_res = runtime
         .compact_thread(CompactThreadRequest {
@@ -712,10 +711,10 @@ async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained()
     .await
     .unwrap();
 
-    // Enqueue up to `MAX_POST_COMPACTION_TURNS_PER_THREAD` (16) queued turns cleanly.
-    let mut queued_turn_ids =
-        Vec::with_capacity(pamu_agent_runtime::MAX_POST_COMPACTION_TURNS_PER_THREAD);
-    for idx in 0..pamu_agent_runtime::MAX_POST_COMPACTION_TURNS_PER_THREAD {
+    // Enqueue up to `MAX_QUEUED_FOLLOWUPS_PER_THREAD` (64) queued turns cleanly.
+    let max_queued = pamu_agent_runtime::model::MAX_QUEUED_FOLLOWUPS_PER_THREAD;
+    let mut queued_turn_ids = Vec::with_capacity(max_queued);
+    for idx in 0..max_queued {
         let turn_id = Uuid::new_v4();
         runtime
             .send(thread_id, turn_id, format!("queued-{idx}"))
@@ -724,21 +723,30 @@ async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained()
         queued_turn_ids.push(turn_id);
     }
 
-    // The 17th post-compaction turn exceeds the explicit bound and rejects cleanly.
+    // The 65th turn exceeds the unified persisted queue cap and rejects with `FollowupQueueFull`.
     let overflow_err = runtime
         .send(thread_id, Uuid::new_v4(), "overflow".into())
         .await
         .unwrap_err();
-    assert_eq!(overflow_err.code(), CommandFailureCode::TurnInProgress);
+    assert_eq!(overflow_err.code(), CommandFailureCode::FollowupQueueFull);
 
-    // Archiving while compaction and queued post-compaction turns exist must fail cleanly.
+    // All 64 queued items are persisted in SQLite (`queued_followups`), preserving FIFO order.
+    let queued_snap = runtime.snapshot(thread_id).await.unwrap();
+    assert_eq!(queued_snap.queued_followups.len(), max_queued);
+    assert_eq!(queued_snap.queued_followups[0].id, queued_turn_ids[0]);
+    assert_eq!(
+        queued_snap.queued_followups[max_queued - 1].id,
+        queued_turn_ids[max_queued - 1]
+    );
+
+    // Archiving while compaction is active must fail cleanly.
     let archive_err = runtime.archive_thread(thread_id).await.unwrap_err();
     assert_eq!(
         archive_err.code(),
         CommandFailureCode::ActiveTurnCannotArchive
     );
 
-    // Releasing compaction drains all 16 queued turns sequentially to completion.
+    // Releasing compaction drains all queued follow-ups sequentially to completion.
     adapter.hold_compaction.store(false, Ordering::Release);
     adapter.release_compaction.notify_one();
     assert_eq!(

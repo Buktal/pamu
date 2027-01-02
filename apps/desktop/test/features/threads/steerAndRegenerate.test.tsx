@@ -16,10 +16,13 @@ import {
 import { resetTestTransports } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ComposerSubmitControls } from "@/features/threads/composer/ThreadComposerSlots";
+import { isLeadingSlashCommandPrompt } from "@/features/threads/composer-editor/slashCommandHelpers";
 import { steerActiveTurnFromComposer } from "@/features/threads/submission/followupQueueOperations";
 import type { ThreadActivityState } from "@/features/threads/submission/threadActivityModel";
 import { submitRegenerateTurn } from "@/features/threads/submission/turnSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
+import { resolveActiveTurnModEnterHandler } from "@/features/threads/ThreadComposerArea";
+import { buildThreadDailyDriverParams } from "@/features/threads/threadViewProps";
 import { TimelineTurnRow } from "@/features/threads/timeline/TimelineTurnRow";
 import {
   buildTimelineRows,
@@ -201,7 +204,10 @@ describe("Regenerate last reply & Native mid-turn steer", () => {
   test("submitRegenerateTurn invokes agent_regenerate_turn with current composer execution settings", async () => {
     const fake = installFakeTauriBridge({
       handlers: {
-        agent_regenerate_turn: () => makeTurn({ id: "t-new" }),
+        agent_regenerate_turn: () => ({
+          turn: makeTurn({ id: "t-new" }),
+          skippedAttachmentCount: 0,
+        }),
       },
     });
     const guard = new TurnSubmitGuard();
@@ -287,6 +293,32 @@ describe("Regenerate last reply & Native mid-turn steer", () => {
     );
     expect(fallbackHtml).toContain('data-testid="send-now-followup-button"');
     expect(fallbackHtml).not.toContain('data-testid="steer-turn-button"');
+
+    // During dedicated compaction (no active standard turn), submit control switches to queue follow-up.
+    const idleActivity: ThreadActivityState = {
+      ...activity,
+      phase: "idle",
+      activeTurnRunning: false,
+      activeTurnInterruptible: false,
+      canInterrupt: false,
+      canAcceptTurnSubmission: true,
+      sendDisabled: false,
+    };
+    const compactingHtml = renderWrapped(
+      <ComposerSubmitControls
+        activity={idleActivity}
+        isSubmitting={false}
+        exitSettling={false}
+        followupQueue={queue}
+        canSteerActiveTurn={false}
+        compactionRunning={true}
+        hasQueueableContent={true}
+        onInterrupt={() => {}}
+        onSend={() => {}}
+      />,
+    );
+    expect(compactingHtml).toContain('data-testid="queue-followup-button"');
+    expect(compactingHtml).not.toContain('data-testid="steer-turn-button"');
   });
 
   test("renders inline UserSteerRow chronologically across pending, accepted, and rejected statuses", () => {
@@ -493,5 +525,253 @@ describe("Regenerate last reply & Native mid-turn steer", () => {
     expect(userBubbleSection).not.toContain("<mark");
     expect(steerRowSection).toContain("<mark");
     expect(steerRowSection).toContain("verification");
+  });
+
+  test("distinguishes leading slash commands from filesystem path prefixes and double-slash comments", () => {
+    expect(isLeadingSlashCommandPrompt("/compact")).toBe(true);
+    expect(isLeadingSlashCommandPrompt("  /review:pr 123")).toBe(true);
+    expect(isLeadingSlashCommandPrompt("/compact\nfocus on auth")).toBe(true);
+    expect(isLeadingSlashCommandPrompt("/init_v2-beta")).toBe(true);
+
+    expect(isLeadingSlashCommandPrompt("/src/app.ts fix bug")).toBe(false);
+    expect(isLeadingSlashCommandPrompt("/etc/hosts")).toBe(false);
+    expect(isLeadingSlashCommandPrompt("/Users/dev/project")).toBe(false);
+    expect(isLeadingSlashCommandPrompt("// comment about /compact")).toBe(
+      false,
+    );
+    expect(isLeadingSlashCommandPrompt("/")).toBe(false);
+    expect(isLeadingSlashCommandPrompt("/123")).toBe(false);
+    expect(isLeadingSlashCommandPrompt("check /src/app.ts")).toBe(false);
+  });
+
+  test("gates canSteerActiveTurn strictly to activeTurn.status === running", () => {
+    const baseThread = {
+      id: "th-steer-gate",
+      workspaceId: "ws-1",
+      worktreePath: null,
+    } as Parameters<typeof buildThreadDailyDriverParams>[0]["thread"];
+    const baseSummary = {
+      snapshot: {
+        capabilities: { steer: true },
+      },
+      turns: [],
+      compactionState: "idle",
+      isArchived: false,
+    };
+    const baseActions = {
+      activity: makeRunningActivity(),
+      handleCompact: async () => true,
+    } as unknown as Parameters<
+      typeof buildThreadDailyDriverParams
+    >[0]["actions"];
+    const baseSession = {
+      hasUnsentDraft: true,
+    } as Parameters<typeof buildThreadDailyDriverParams>[0]["session"];
+    const editorRef = { current: null };
+
+    const startingParams = buildThreadDailyDriverParams({
+      thread: baseThread,
+      workspace: null,
+      summary: {
+        ...baseSummary,
+        activeTurn: makeTurn({ status: "starting" }),
+      } as unknown as Parameters<
+        typeof buildThreadDailyDriverParams
+      >[0]["summary"],
+      actions: baseActions,
+      session: baseSession,
+      hasPendingInteraction: false,
+      hasPendingProviderSwitch: false,
+      exitSettling: false,
+      composerEditorRef: editorRef,
+    });
+    expect(startingParams.canSteerActiveTurn).toBe(false);
+
+    const stoppingParams = buildThreadDailyDriverParams({
+      thread: baseThread,
+      workspace: null,
+      summary: {
+        ...baseSummary,
+        activeTurn: makeTurn({ status: "stopping" }),
+      } as unknown as Parameters<
+        typeof buildThreadDailyDriverParams
+      >[0]["summary"],
+      actions: baseActions,
+      session: baseSession,
+      hasPendingInteraction: false,
+      hasPendingProviderSwitch: false,
+      exitSettling: false,
+      composerEditorRef: editorRef,
+    });
+    expect(stoppingParams.canSteerActiveTurn).toBe(false);
+
+    const runningParams = buildThreadDailyDriverParams({
+      thread: baseThread,
+      workspace: null,
+      summary: {
+        ...baseSummary,
+        activeTurn: makeTurn({ status: "running" }),
+      } as unknown as Parameters<
+        typeof buildThreadDailyDriverParams
+      >[0]["summary"],
+      actions: baseActions,
+      session: baseSession,
+      hasPendingInteraction: false,
+      hasPendingProviderSwitch: false,
+      exitSettling: false,
+      composerEditorRef: editorRef,
+    });
+    expect(runningParams.canSteerActiveTurn).toBe(true);
+  });
+
+  test("routes Mod+Enter to follow-up queue on steer-capable runtimes when input is non-steerable or turn is starting, while preserving non-steer interrupt fallback", () => {
+    const called: string[] = [];
+    const followupQueue = {
+      items: [],
+      editingSession: null,
+      hasUnsentDraft: true,
+      canSteerActiveTurn: false,
+      onEnqueue: () => called.push("enqueue"),
+      onSendNowFromComposer: () => called.push("send_now"),
+      onSteerFromComposer: () => called.push("steer"),
+      onEdit: () => {},
+      onSaveEdit: () => {},
+      onCancelEdit: () => {},
+      onReorder: () => {},
+      onRemove: () => {},
+    };
+
+    // Steer-capable runtime + steerable running turn -> native steer.
+    resolveActiveTurnModEnterHandler({
+      editingQueuedFollowup: false,
+      activeTurnRunning: true,
+      canInterrupt: true,
+      providerSupportsSteer: true,
+      canSteerActiveTurn: true,
+      followupQueue,
+    })?.();
+
+    // Steer-capable runtime + non-steerable input or starting turn -> follow-up queue (never silent interrupt).
+    resolveActiveTurnModEnterHandler({
+      editingQueuedFollowup: false,
+      activeTurnRunning: true,
+      canInterrupt: true,
+      providerSupportsSteer: true,
+      canSteerActiveTurn: false,
+      followupQueue,
+    })?.();
+
+    // Non-steer runtime -> preserves ADR 0006 interrupt-and-send-now fallback.
+    resolveActiveTurnModEnterHandler({
+      editingQueuedFollowup: false,
+      activeTurnRunning: true,
+      canInterrupt: true,
+      providerSupportsSteer: false,
+      canSteerActiveTurn: false,
+      followupQueue,
+    })?.();
+
+    expect(called).toEqual(["steer", "enqueue", "send_now"]);
+  });
+
+  test("steerActiveTurnFromComposer steers leading file paths and queues non-steerable slash commands or skills", async () => {
+    const fake = installFakeTauriBridge({
+      handlers: {
+        agent_steer_turn: () => ({ steerId: "st-path", turnId: "t-1" }),
+        agent_enqueue_thread_followup: () => ({
+          threadId: "th-path",
+          items: [
+            {
+              id: "fq-slash-1",
+              prompt: "/review:pr 42",
+              richPromptJson: null,
+              references: [],
+              skills: [],
+              attachments: [],
+              createdAt: 1000,
+              updatedAt: 1000,
+            },
+          ],
+          pauseReason: null,
+          pendingImmediateItemId: null,
+          editing: false,
+        }),
+      },
+    });
+    const messages = {
+      providerSwitchBlocked: "switch blocked",
+      attachmentsBlocked: "att blocked",
+      queueFull: "full",
+    };
+
+    const dispatchCommands = () =>
+      fake.invokes
+        .map((call) => call.command)
+        .filter(
+          (cmd) =>
+            cmd === "agent_steer_turn" ||
+            cmd === "agent_enqueue_thread_followup",
+        );
+
+    // Path prefix `/src/...` is NOT a slash command and steers cleanly.
+    useDraftStore
+      .getState()
+      .setThreadDraft("th-path", "/src/app.ts fix strict null check", null);
+    const steered = await steerActiveTurnFromComposer({
+      threadId: "th-path",
+      activeTurnRunning: true,
+      isArchived: false,
+      exitSettling: false,
+      hasPendingRequests: false,
+      hasPendingProviderSwitch: false,
+      messages,
+    });
+    expect(steered).toBe(true);
+    expect(dispatchCommands()).toEqual(["agent_steer_turn"]);
+
+    // Genuine leading slash command routes to follow-up queue instead of agent_steer_turn.
+    useDraftStore.getState().setThreadDraft("th-path", "/review:pr 42", null);
+    const queued = await steerActiveTurnFromComposer({
+      threadId: "th-path",
+      activeTurnRunning: true,
+      isArchived: false,
+      exitSettling: false,
+      hasPendingRequests: false,
+      hasPendingProviderSwitch: false,
+      messages,
+    });
+    expect(queued).toBe(true);
+    expect(dispatchCommands()).toEqual([
+      "agent_steer_turn",
+      "agent_enqueue_thread_followup",
+    ]);
+
+    // Skill-bearing input also routes to follow-up queue rather than agent_steer_turn.
+    useDraftStore.getState().setThreadDraft("th-path", "run $tdd", {
+      editorStateJson: "",
+      references: [],
+      skills: [
+        {
+          name: "tdd",
+          path: "/skills/tdd/SKILL.md",
+          userInvocationOnly: false,
+        },
+      ],
+    });
+    const skillQueued = await steerActiveTurnFromComposer({
+      threadId: "th-path",
+      activeTurnRunning: true,
+      isArchived: false,
+      exitSettling: false,
+      hasPendingRequests: false,
+      hasPendingProviderSwitch: false,
+      messages,
+    });
+    expect(skillQueued).toBe(true);
+    expect(dispatchCommands()).toEqual([
+      "agent_steer_turn",
+      "agent_enqueue_thread_followup",
+      "agent_enqueue_thread_followup",
+    ]);
   });
 });

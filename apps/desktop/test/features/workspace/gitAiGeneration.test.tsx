@@ -142,6 +142,37 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
     resolveScopePending({ message: "stale scope result" });
     await scopeGen;
     expect(workflow.getState().commitMessageDraft).toBe("chore: keep my draft");
+
+    // Typing in the commit textarea mid-generation immediately cancels AI generation and preserves user text.
+    resetTauriBridge();
+    let resolveEditPending = (_v: { message: string }) => {};
+    const editFake = installFakeTauriBridge({
+      handlers: {
+        agent_git_generate_commit_message: () =>
+          new Promise<{ message: string }>((resolve) => {
+            resolveEditPending = resolve;
+          }),
+        agent_cancel_text_generation: () => undefined,
+      },
+    });
+    const editGen = workflow.getState().generateCommitMessage();
+    const editReqId = workflow.getState().commitGenerationRequestId;
+    expect(editReqId).toBeTruthy();
+    workflow.getState().setCommitMessage("feat: user typed manually");
+    expect(workflow.getState().commitGeneratingMessage).toBe(false);
+    expect(workflow.getState().commitGenerationRequestId).toBeNull();
+    expect(
+      editFake.invokes.some(
+        (i) =>
+          i.command === "agent_cancel_text_generation" &&
+          (i.args as { requestId?: string })?.requestId === editReqId,
+      ),
+    ).toBe(true);
+    resolveEditPending({ message: "stale AI output must be dropped" });
+    await editGen;
+    expect(workflow.getState().commitMessageDraft).toBe(
+      "feat: user typed manually",
+    );
   });
 
   test("pullRequestStore generates PR draft, preserves existing title/body on error, and cancels on close", async () => {
@@ -246,6 +277,46 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
     ).toBe(true);
     resolveBasePending({ title: "stale", body: "stale" });
     await baseGen;
+
+    // Editing PR title or body mid-generation immediately cancels AI generation and ignores late responses.
+    for (const field of ["title", "body"] as const) {
+      resetTauriBridge();
+      let resolveEditPr = (_v: { title: string; body: string }) => {};
+      const editFake = installFakeTauriBridge({
+        handlers: {
+          agent_pr_generate_draft: () =>
+            new Promise<{ title: string; body: string }>((resolve) => {
+              resolveEditPr = resolve;
+            }),
+          agent_cancel_text_generation: () => undefined,
+        },
+      });
+      store.setState({ dialogOpen: true, baseBranch: "main" });
+      const gen = store.getState().generatePullRequestDraft();
+      const editReqId = store.getState().generationRequestId;
+      expect(editReqId).toBeTruthy();
+      if (field === "title") {
+        store.getState().setTitle("Manual PR title");
+      } else {
+        store.getState().setBody("Manual PR body");
+      }
+      expect(store.getState().generatingDraft).toBe(false);
+      expect(store.getState().generationRequestId).toBeNull();
+      expect(
+        editFake.invokes.some(
+          (i) =>
+            i.command === "agent_cancel_text_generation" &&
+            (i.args as { requestId?: string })?.requestId === editReqId,
+        ),
+      ).toBe(true);
+      resolveEditPr({ title: "stale title", body: "stale body" });
+      await gen;
+      if (field === "title") {
+        expect(store.getState().title).toBe("Manual PR title");
+      } else {
+        expect(store.getState().body).toBe("Manual PR body");
+      }
+    }
   });
 
   test("renders AI generate buttons and conflict Send-to-Agent buttons across Commit, PR, and Merge-Back surfaces", () => {
@@ -289,7 +360,8 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
         status={conflictStatus}
         platform="windows"
         includeUnstaged={true}
-        message=""
+        message="wip"
+        generatingMessage={true}
         mutationPending={false}
         errorKey={null}
         errorDetail={null}
@@ -305,6 +377,11 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
     expect(commitHtml).toContain(
       'data-testid="git-commit-resolve-conflicts-agent"',
     );
+    const commitTextareaMatch = commitHtml.match(
+      /<textarea[^>]*data-testid="git-commit-message-input"[^>]*>/,
+    );
+    expect(commitTextareaMatch?.[0]).toBeTruthy();
+    expect(commitTextareaMatch?.[0]).not.toContain('disabled=""');
 
     const prepareResult = {
       unavailableReason: null,
@@ -335,9 +412,10 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
         prepareError={null}
         prepareErrorId={null}
         baseBranch="main"
-        title=""
-        body=""
+        title="wip title"
+        body="wip body"
         draft={false}
+        generatingDraft={true}
         creating={false}
         createResult={null}
         createError={null}
@@ -357,6 +435,16 @@ describe("AI commit & PR draft generation + conflict handoff UI", () => {
       />,
     );
     expect(prHtml).toContain('data-testid="pr-generate-draft-button"');
+    const prTitleMatch = prHtml.match(
+      /<input[^>]*data-testid="pr-title-input"[^>]*>/,
+    );
+    const prBodyMatch = prHtml.match(
+      /<textarea[^>]*data-testid="pr-body-input"[^>]*>/,
+    );
+    expect(prTitleMatch?.[0]).toBeTruthy();
+    expect(prTitleMatch?.[0]).not.toContain('disabled=""');
+    expect(prBodyMatch?.[0]).toBeTruthy();
+    expect(prBodyMatch?.[0]).not.toContain('disabled=""');
 
     const mergeBackHtml = renderWrapped(
       <WorktreeMergeBackPanel

@@ -894,11 +894,33 @@ mod window_tests {
             None
         ));
     }
+    /// Verifies Windows session-end subclass registration failures degrade to a non-blocking
+    /// diagnostic warning instead of aborting main-window startup.
+    #[test]
+    fn windows_session_end_subclass_failure_degrades_without_aborting_startup() {
+        let mut invoked = false;
+        assert!(!attach_windows_session_end_hook(None, |_| {
+            invoked = true;
+            Ok(())
+        }));
+        assert!(!invoked);
+
+        assert!(!attach_windows_session_end_hook(Some(42), |hwnd| {
+            assert_eq!(hwnd, 42);
+            Err(std::io::Error::from_raw_os_error(5))
+        }));
+
+        assert!(attach_windows_session_end_hook(Some(99), |hwnd| {
+            assert_eq!(hwnd, 99);
+            Ok(())
+        }));
+    }
 }
 
 mod exit_tests {
     use pamu_agent_runtime::model::RuntimeExitSummary;
 
+    use super::super::exit::coordinator::ExitRequestDecision;
     use super::super::exit::*;
 
     /// Gives racing normal-exit and system-session-end callers one completed host cleanup.
@@ -944,15 +966,17 @@ mod exit_tests {
         assert!(!coordinator.is_shutting_down());
         assert!(!coordinator.is_ready_to_exit());
 
-        assert!(coordinator.begin_prompt());
-        assert!(!coordinator.begin_prompt());
-        assert!(coordinator.cancel_prompt());
-        assert!(!coordinator.cancel_prompt());
+        let first_id = coordinator.begin_prompt().expect("first prompt ID");
+        assert_eq!(first_id, 1);
+        assert!(coordinator.begin_prompt().is_none());
+        assert!(coordinator.cancel_prompt_for(first_id));
+        assert!(!coordinator.cancel_prompt_for(first_id));
 
-        assert!(coordinator.begin_prompt());
+        let second_id = coordinator.begin_prompt().expect("second prompt ID");
+        assert_eq!(second_id, 2);
         assert!(coordinator.begin_shutdown());
         assert!(coordinator.is_shutting_down());
-        assert!(!coordinator.cancel_prompt());
+        assert!(!coordinator.cancel_prompt_for(second_id));
         assert!(!coordinator.begin_shutdown());
 
         // Update handoff enters INSTALLING_UPDATE and never rolls back to IDLE after settlement.
@@ -962,11 +986,79 @@ mod exit_tests {
         coordinator.mark_host_settled();
         assert!(coordinator.is_host_settled());
         assert!(!coordinator.begin_shutdown());
-        assert!(!coordinator.cancel_prompt());
+        assert!(!coordinator.cancel_prompt_for(second_id));
 
         // Final exit or restart marks READY_TO_EXIT cleanly.
         coordinator.mark_ready_to_exit();
         assert!(coordinator.is_ready_to_exit());
+    }
+
+    /// Verifies external exit requests are intercepted while a `data_action` guard is active
+    /// without blocking the holder's own internal cold-restart `begin_shutdown()` handoff.
+    #[test]
+    fn active_data_action_intercepts_external_exit_without_blocking_internal_cold_restart_handoff()
+    {
+        let coordinator = ExitCoordinator::default();
+        let active_summary = RuntimeExitSummary {
+            shutting_down: false,
+            active_turns: vec![pamu_agent_runtime::model::ActiveTurnSummary {
+                thread_id: uuid::Uuid::new_v4(),
+                turn_id: uuid::Uuid::new_v4(),
+                thread_title: Some("Running".into()),
+                provider: "claude".into(),
+                workspace_id: None,
+                side_chat_parent_thread_id: None,
+                status: pamu_provider_api::TurnStatus::Running,
+                pending_requests: 0,
+            }],
+            ..RuntimeExitSummary::default()
+        };
+
+        // 1. Hold a data_action guard (e.g. snapshot export or restore prep).
+        let guard = coordinator
+            .try_begin_data_action()
+            .expect("initial data action must be admitted");
+        assert!(coordinator.is_data_action_active());
+        assert_eq!(
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
+            ExitRequestDecision::DataActionInProgress
+        );
+        assert_eq!(
+            coordinator.evaluate_exit_request(active_summary.clone(), true),
+            ExitRequestDecision::DataActionInProgress
+        );
+        assert!(coordinator.begin_prompt().is_none());
+        assert!(!coordinator.begin_external_shutdown());
+        assert!(!coordinator.is_shutting_down());
+
+        // 2. Dropping the guard restores normal external exit admission immediately.
+        drop(guard);
+        assert!(!coordinator.is_data_action_active());
+        assert_eq!(
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
+            ExitRequestDecision::ShutdownImmediately
+        );
+
+        // 3. While an exit prompt is active, new data actions are rejected cleanly.
+        let prompt_id = coordinator.begin_prompt().expect("prompt admitted");
+        assert!(coordinator.try_begin_data_action().is_none());
+        assert!(coordinator.cancel_prompt_for(prompt_id));
+
+        // 4. Internal cold-restart/update handoff holds DataActionGuard and MUST still succeed in begin_shutdown().
+        let restore_guard = coordinator
+            .try_begin_data_action()
+            .expect("restore data action admitted");
+        assert!(!coordinator.begin_external_shutdown());
+        assert!(
+            coordinator.begin_shutdown(),
+            "internal cold-restart handoff must not be blocked by its own data_action guard"
+        );
+        assert!(coordinator.is_shutting_down());
+        assert_eq!(
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
+            ExitRequestDecision::AlreadyShuttingDown
+        );
+        drop(restore_guard);
     }
 
     // Verifies platform window close classification across macOS Dock hide and Windows/Linux closeToTray fallback.
@@ -1061,18 +1153,20 @@ mod exit_tests {
             },
             true,
         );
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
+        let prompt_id = match decision {
+            ExitRequestDecision::Prompt { prompt_id, summary } => {
+                assert!(prompt_id >= 1);
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
                 assert_eq!(summary.active_worktree_creations, vec![creation]);
+                prompt_id
             }
             other => {
                 panic!("expected Prompt for active worktree creation, got {other:?}")
             }
-        }
+        };
 
-        coordinator.cancel_prompt();
+        assert!(coordinator.cancel_prompt_for(prompt_id));
         assert_eq!(
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
@@ -1104,19 +1198,21 @@ mod exit_tests {
             },
             true,
         );
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
+        let prompt_id = match decision {
+            ExitRequestDecision::Prompt { prompt_id, summary } => {
+                assert!(prompt_id >= 1);
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
                 assert!(summary.active_worktree_creations.is_empty());
                 assert_eq!(summary.active_checkpoint_restores, vec![restore]);
+                prompt_id
             }
             other => {
                 panic!("expected Prompt for active checkpoint restore, got {other:?}")
             }
-        }
+        };
 
-        coordinator.cancel_prompt();
+        assert!(coordinator.cancel_prompt_for(prompt_id));
         assert_eq!(
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
@@ -1149,20 +1245,22 @@ mod exit_tests {
             },
             true,
         );
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
+        let prompt_id = match decision {
+            ExitRequestDecision::Prompt { prompt_id, summary } => {
+                assert!(prompt_id >= 1);
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
                 assert!(summary.active_worktree_creations.is_empty());
                 assert!(summary.active_checkpoint_restores.is_empty());
                 assert_eq!(summary.active_git_deliveries, vec![delivery]);
+                prompt_id
             }
             other => {
                 panic!("expected Prompt for active git delivery, got {other:?}")
             }
-        }
+        };
 
-        coordinator.cancel_prompt();
+        assert!(coordinator.cancel_prompt_for(prompt_id));
         assert_eq!(
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
@@ -1290,6 +1388,75 @@ mod exit_tests {
         );
         assert!(drained.load(Ordering::Acquire));
         assert!(threads.cancel(sub_id).unwrap().is_none());
+    }
+
+    /// Verifies `StreamSubscriptionRegistry::try_register` drops its internal mutex BEFORE
+    /// invoking `on_reserved` (so concurrent `try_register`/`cancel` never deadlock on slow
+    /// `Channel::send` IPC) and rolls back only its own reserved slot token on failure.
+    #[test]
+    fn subscription_try_register_runs_snapshot_callback_lock_free_and_rolls_back_on_error() {
+        use pamu_agent_runtime::CommandFailureCode;
+        use uuid::Uuid;
+
+        use crate::lifecycle::subscriptions::ThreadSubscriptions;
+
+        let exit = ExitCoordinator::default();
+        let threads = ThreadSubscriptions::for_threads();
+        let primary_id = Uuid::new_v4();
+        let sibling_id = Uuid::new_v4();
+
+        // 1. Inside `on_reserved`, the registry mutex must NOT be held: registering a sibling ID
+        //    and rejecting a duplicate of the reserved `primary_id` must succeed without deadlock.
+        let threads_inside = threads.clone();
+        let exit_inside = ExitCoordinator::default();
+        let err = threads
+            .try_register(&exit, primary_id, (), move || {
+                // Sibling registration must acquire the lock immediately without blocking.
+                let _sibling_rx = threads_inside
+                    .try_register(&exit_inside, sibling_id, (), || Ok(()))
+                    .expect("sibling try_register must not deadlock while snapshot sends");
+                // Reserved primary_id is already visible so duplicate registration fails fast.
+                let dup_err = threads_inside
+                    .try_register(&exit_inside, primary_id, (), || Ok(()))
+                    .expect_err("duplicate registration of reserved slot must fail");
+                assert_eq!(
+                    dup_err.envelope().code,
+                    CommandFailureCode::SubscriptionConflict
+                );
+                // Return error to trigger slot rollback.
+                Err(crate::commands::HostCommandError::host(
+                    CommandFailureCode::HostCommandFailed,
+                    pamu_agent_runtime::diagnostics::stage::HOST,
+                    "simulated channel send failure",
+                ))
+            })
+            .expect_err("failed snapshot send must return error");
+        assert_eq!(err.envelope().code, CommandFailureCode::HostCommandFailed);
+
+        // After rollback, `primary_id` is freed while `sibling_id` remains active.
+        assert!(threads.cancel(primary_id).unwrap().is_none());
+        assert!(threads.cancel(sibling_id).unwrap().is_some());
+
+        // 2. If `primary_id` was cancelled and re-registered while a failing `on_reserved` ran,
+        //    rolling back the old failed slot must NOT remove the newer re-registered slot.
+        let re_id = Uuid::new_v4();
+        let threads_re = threads.clone();
+        let exit_re = ExitCoordinator::default();
+        let _ = threads.try_register(&exit, re_id, (), move || {
+            assert!(threads_re.cancel(re_id).unwrap().is_some());
+            let _replacement = threads_re
+                .try_register(&exit_re, re_id, (), || Ok(()))
+                .expect("re-registering cancelled slot must succeed");
+            Err(crate::commands::HostCommandError::host(
+                CommandFailureCode::HostCommandFailed,
+                pamu_agent_runtime::diagnostics::stage::HOST,
+                "stale send failed after replacement",
+            ))
+        });
+        assert!(
+            threads.cancel(re_id).unwrap().is_some(),
+            "rollback of stale token must preserve the newer re-registered slot"
+        );
     }
 
     // Verifies `forward_broadcast_stream` invokes the resync callback on `RecvError::Lagged(skipped)`
@@ -1634,7 +1801,8 @@ mod lifecycle_health_and_exit_tests {
 
     use pamu_agent_runtime::model::RuntimeExitSummary;
 
-    use super::super::exit::{ExitCoordinator, ExitRequestDecision};
+    use super::super::exit::ExitCoordinator;
+    use super::super::exit::coordinator::ExitRequestDecision;
     use super::super::startup::Startup;
 
     /// Verifies reversible UI health transitions: Waiting -> Fallback -> Ready -> Fallback -> Ready.
@@ -1674,18 +1842,26 @@ mod lifecycle_health_and_exit_tests {
                 worktree_path: Some(r"D:\Worktrees\deadbeef\Pamu".into()),
             },
         );
-        assert!(matches!(
-            coordinator.evaluate_exit_request(summary.clone(), false),
-            ExitRequestDecision::NativePrompt(_)
-        ));
+        let prompt_id = match coordinator.evaluate_exit_request(summary.clone(), false) {
+            ExitRequestDecision::NativePrompt { prompt_id, .. } => prompt_id,
+            other => panic!("expected NativePrompt, got {other:?}"),
+        };
+        assert_eq!(prompt_id, 1);
         assert!(coordinator.is_prompting());
+        assert!(coordinator.is_prompting_id(prompt_id));
         assert!(matches!(
             coordinator.evaluate_exit_request(summary, false),
             ExitRequestDecision::AlreadyPrompting
         ));
 
-        coordinator.reset_exit_prompt_ack();
-        coordinator.ack_exit_prompt();
+        // Stale prompt ID ACK must be ignored while the active prompt ID ACKs cleanly.
+        assert!(!coordinator.ack_exit_prompt(prompt_id + 99));
+        assert!(
+            !coordinator
+                .wait_for_exit_prompt_ack(Duration::from_millis(20))
+                .await
+        );
+        assert!(coordinator.ack_exit_prompt(prompt_id));
         assert!(
             coordinator
                 .wait_for_exit_prompt_ack(Duration::from_millis(50))
@@ -1703,6 +1879,179 @@ mod lifecycle_health_and_exit_tests {
             coordinator
                 .wait_for_draft_flush(Duration::from_millis(50))
                 .await
+        );
+    }
+
+    /// Verifies monotonic exit `prompt_id` guards stale ACK/cancel/confirm/handoff races and
+    /// rejects unsolicited confirmations when no prompt is active.
+    #[tokio::test]
+    async fn exit_prompt_monotonic_id_prevents_stale_confirm_cancel_and_handoff_races() {
+        use super::super::exit::coordinator::{
+            EXIT_PROMPT_ACK_BUDGET, EXIT_PROMPT_HIDDEN_WAKE_ACK_BUDGET, exit_prompt_ack_budget,
+        };
+
+        // Hidden-window wakeup widens ACK budget beyond the normal visible budget.
+        assert_eq!(exit_prompt_ack_budget(false), EXIT_PROMPT_ACK_BUDGET);
+        assert_eq!(
+            exit_prompt_ack_budget(true),
+            EXIT_PROMPT_HIDDEN_WAKE_ACK_BUDGET
+        );
+        assert!(exit_prompt_ack_budget(true) > exit_prompt_ack_budget(false));
+
+        let coordinator = ExitCoordinator::default();
+        // Unsolicited confirm while IDLE must be rejected without starting shutdown.
+        assert!(!coordinator.is_prompting());
+        assert!(!coordinator.try_confirm_prompt(1));
+        assert!(!coordinator.is_shutting_down());
+
+        // Start prompt #1 and simulate ACK timeout handoff to native dialog (#2).
+        let webview_id = coordinator.begin_prompt().expect("prompt 1");
+        assert_eq!(webview_id, 1);
+        let native_id = coordinator
+            .handoff_prompt_to_native(webview_id)
+            .expect("native handoff allocates prompt 2");
+        assert_eq!(native_id, 2);
+        assert!(!coordinator.is_prompting_id(webview_id));
+        assert!(coordinator.is_prompting_id(native_id));
+
+        // Late WebView ACK, cancel, or confirm carrying prompt #1 must all be rejected.
+        assert!(!coordinator.ack_exit_prompt(webview_id));
+        assert!(!coordinator.cancel_prompt_for(webview_id));
+        assert!(!coordinator.try_confirm_prompt(webview_id));
+        assert!(coordinator.is_prompting_id(native_id));
+        assert!(!coordinator.is_shutting_down());
+
+        // Native Stay cancels prompt #2; next prompt allocates monotonic ID #3.
+        assert!(coordinator.cancel_prompt_for(native_id));
+        assert!(!coordinator.is_prompting());
+        assert!(!coordinator.try_confirm_prompt(native_id));
+
+        let third_id = coordinator.begin_prompt().expect("prompt 3");
+        assert_eq!(third_id, 3);
+        assert!(!coordinator.try_confirm_prompt(webview_id));
+        assert!(!coordinator.try_confirm_prompt(native_id));
+        assert!(coordinator.try_confirm_prompt(third_id));
+        assert!(coordinator.is_shutting_down());
+        assert!(!coordinator.is_prompting());
+        assert!(!coordinator.try_confirm_prompt(third_id));
+    }
+
+    /// Verifies platform tray availability classification across macOS, Windows, and Linux watcher states.
+    #[test]
+    fn tray_availability_classifies_macos_windows_and_linux_watcher_states() {
+        use super::super::tray::resolve_tray_availability;
+
+        // macOS relies on Dock residency rather than a tray icon.
+        assert!(!resolve_tray_availability(true, false, false, false, false));
+        // Windows supports system tray unless mounting actually failed.
+        assert!(resolve_tray_availability(false, false, false, false, false));
+        assert!(resolve_tray_availability(false, false, true, false, false));
+        assert!(!resolve_tray_availability(false, false, false, true, false));
+        // Linux requires an active StatusNotifierWatcher host (or an already-mounted tray).
+        assert!(!resolve_tray_availability(false, true, false, false, false));
+        assert!(resolve_tray_availability(false, true, false, false, true));
+        assert!(resolve_tray_availability(false, true, true, false, false));
+    }
+
+    /// Verifies macOS menu accelerators follow shortcut overrides, validate against Tauri's
+    /// Accelerator parser, and clear to `None` while shortcut recording is paused.
+    #[test]
+    fn macos_menu_accelerators_follow_overrides_and_pause_during_recording() {
+        use std::collections::BTreeMap;
+
+        use pamu_agent_runtime::host_contracts::ShortcutBindingOverride;
+
+        use super::super::window::{
+            MacOsMenuAccelerators, format_macos_menu_accelerator, resolve_macos_menu_accelerators,
+        };
+
+        let empty = BTreeMap::new();
+        assert_eq!(
+            resolve_macos_menu_accelerators(&empty, false),
+            MacOsMenuAccelerators {
+                settings: Some("CmdOrCtrl+,".into()),
+                quit: Some("CmdOrCtrl+Q".into()),
+                toggle_sidebar: Some("CmdOrCtrl+B".into()),
+            }
+        );
+
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "open-settings".into(),
+            ShortcutBindingOverride {
+                key: ";".into(),
+                requires_mod: true,
+                requires_alt: true,
+                requires_shift: false,
+            },
+        );
+        overrides.insert(
+            "toggle-sidebar".into(),
+            ShortcutBindingOverride {
+                key: "b".into(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            },
+        );
+        overrides.insert(
+            "quit-app".into(),
+            ShortcutBindingOverride {
+                key: "F10".into(),
+                requires_mod: false,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        );
+        let resolved = resolve_macos_menu_accelerators(&overrides, false);
+        assert_eq!(
+            resolved,
+            MacOsMenuAccelerators {
+                settings: Some("CmdOrCtrl+Alt+;".into()),
+                quit: Some("F10".into()),
+                toggle_sidebar: Some("CmdOrCtrl+Shift+B".into()),
+            }
+        );
+        for (idx, accel) in [&resolved.settings, &resolved.quit, &resolved.toggle_sidebar]
+            .into_iter()
+            .enumerate()
+        {
+            let text = accel.as_deref().expect("expected valid accelerator");
+            let app = tauri::test::mock_builder()
+                .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                .expect("build mock app");
+            assert!(
+                tauri::menu::MenuItem::with_id(
+                    &app,
+                    format!("item-{idx}"),
+                    "Label",
+                    true,
+                    Some(text)
+                )
+                .is_ok(),
+                "generated accelerator must be accepted by Tauri MenuItem: {text}"
+            );
+        }
+
+        // Recording mode pauses all custom native menu accelerators.
+        assert_eq!(
+            resolve_macos_menu_accelerators(&overrides, true),
+            MacOsMenuAccelerators {
+                settings: None,
+                quit: None,
+                toggle_sidebar: None,
+            }
+        );
+
+        // Unsupported/unrepresentable keys gracefully omit the accelerator instead of failing menu construction.
+        assert_eq!(
+            format_macos_menu_accelerator(&ShortcutBindingOverride {
+                key: "UnsupportedKey".into(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: false,
+            }),
+            None
         );
     }
 }
@@ -1896,7 +2245,7 @@ mod background_and_cli_lifecycle_tests {
         let vault_error =
             vault_error.expect("locked keyring with existing vault must report error");
         assert_eq!(vault_error.kind, HostStartupErrorKind::KeyringUnavailable);
-        assert_eq!(vault_error.code, CommandFailureCode::IoError);
+        assert_eq!(vault_error.code, CommandFailureCode::KeyringUnavailable);
         assert!(!vault_error.summary_zh.is_empty());
         assert!(
             !vault_error
@@ -2232,5 +2581,171 @@ mod background_and_cli_lifecycle_tests {
             .expect("headless host with enabled=false & http_enabled=true must auto-exit")
             .unwrap();
         assert!(triggered.load(Ordering::Acquire));
+    }
+}
+
+mod scheduled_task_loop_tests {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::scheduled_tasks::{
+        LoopFuture, ScheduledTaskLoopDriver, compute_error_backoff, run_scheduled_task_loop,
+    };
+
+    struct FakeSchedulerDriver {
+        due_always_overdue: AtomicBool,
+        fail_ticks_remaining: AtomicUsize,
+        fail_due_queries_remaining: AtomicUsize,
+        tick_calls: AtomicUsize,
+        due_calls: AtomicUsize,
+        cancel_on_tick: Option<(usize, CancellationToken)>,
+        notify: Notify,
+    }
+
+    impl ScheduledTaskLoopDriver for FakeSchedulerDriver {
+        fn earliest_due_at(&self) -> LoopFuture<'_, Result<Option<i64>, &'static str>> {
+            Box::pin(async move {
+                self.due_calls.fetch_add(1, Ordering::AcqRel);
+                let remaining = self.fail_due_queries_remaining.load(Ordering::Acquire);
+                if remaining > 0 {
+                    self.fail_due_queries_remaining
+                        .fetch_sub(1, Ordering::AcqRel);
+                    return Err("simulated storage read failure");
+                }
+                if self.due_always_overdue.load(Ordering::Acquire) {
+                    Ok(Some(1))
+                } else {
+                    Ok(None)
+                }
+            })
+        }
+
+        fn tick_with_grace_credit(
+            &self,
+            _now_ms: i64,
+            _grace_credit_ms: i64,
+        ) -> LoopFuture<'_, Result<(), &'static str>> {
+            Box::pin(async move {
+                let count = self.tick_calls.fetch_add(1, Ordering::AcqRel) + 1;
+                if let Some((target, token)) = &self.cancel_on_tick
+                    && count >= *target
+                {
+                    token.cancel();
+                }
+                let remaining = self.fail_ticks_remaining.load(Ordering::Acquire);
+                if remaining > 0 {
+                    self.fail_ticks_remaining.fetch_sub(1, Ordering::AcqRel);
+                    return Err("simulated storage write failure");
+                }
+                Ok(())
+            })
+        }
+
+        fn recompute_local_timezone_schedules(
+            &self,
+            _now_ms: i64,
+        ) -> LoopFuture<'_, Result<(), &'static str>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn notified(&self) -> LoopFuture<'_, ()> {
+            Box::pin(async move { self.notify.notified().await })
+        }
+    }
+
+    /// Verifies exponential error backoff doubles per failure and clamps at the configured cap.
+    #[test]
+    fn persistence_error_backoff_grows_exponentially_and_caps() {
+        let base = Duration::from_secs(1);
+        let max = Duration::from_secs(30);
+        assert_eq!(compute_error_backoff(1, base, max), Duration::from_secs(1));
+        assert_eq!(compute_error_backoff(2, base, max), Duration::from_secs(2));
+        assert_eq!(compute_error_backoff(3, base, max), Duration::from_secs(4));
+        assert_eq!(compute_error_backoff(4, base, max), Duration::from_secs(8));
+        assert_eq!(compute_error_backoff(5, base, max), Duration::from_secs(16));
+        assert_eq!(compute_error_backoff(6, base, max), Duration::from_secs(30));
+        assert_eq!(
+            compute_error_backoff(100, base, max),
+            Duration::from_secs(30)
+        );
+    }
+
+    /// Verifies the host scheduler loop exits immediately on shutdown cancellation even when a
+    /// task remains overdue (preventing 100% CPU shutdown spin).
+    #[tokio::test]
+    async fn scheduler_loop_exits_promptly_on_shutdown_while_task_is_due() {
+        let shutdown = CancellationToken::new();
+        let driver = Arc::new(FakeSchedulerDriver {
+            due_always_overdue: AtomicBool::new(true),
+            fail_ticks_remaining: AtomicUsize::new(0),
+            fail_due_queries_remaining: AtomicUsize::new(0),
+            tick_calls: AtomicUsize::new(0),
+            due_calls: AtomicUsize::new(0),
+            // Call 1 is startup tick; call 2 is first loop tick -> triggers shutdown cancellation.
+            cancel_on_tick: Some((2, shutdown.clone())),
+            notify: Notify::new(),
+        });
+
+        let driver_for_loop = Arc::clone(&driver);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run_scheduled_task_loop(
+                driver_for_loop.as_ref(),
+                shutdown,
+                Duration::from_millis(20),
+                Duration::from_millis(200),
+            ),
+        )
+        .await
+        .expect("scheduler loop must exit promptly when shutdown cancels during overdue ticks");
+
+        assert_eq!(driver.tick_calls.load(Ordering::Acquire), 2);
+    }
+
+    /// Verifies repeated storage persistence failures apply exponential backoff instead of spinning
+    /// tightly, and still exit immediately when shutdown fires during backoff.
+    #[tokio::test]
+    async fn scheduler_loop_backs_off_exponentially_on_persistence_errors() {
+        let shutdown = CancellationToken::new();
+        let driver = Arc::new(FakeSchedulerDriver {
+            due_always_overdue: AtomicBool::new(true),
+            // Startup tick succeeds (0), then 2 due query errors + 2 tick errors before cancel.
+            fail_ticks_remaining: AtomicUsize::new(3),
+            fail_due_queries_remaining: AtomicUsize::new(0),
+            tick_calls: AtomicUsize::new(0),
+            due_calls: AtomicUsize::new(0),
+            // Cancel on 4th tick attempt (after 3 failures backed off by 30ms + 60ms + 120ms = 210ms).
+            cancel_on_tick: Some((4, shutdown.clone())),
+            notify: Notify::new(),
+        });
+
+        let started = Instant::now();
+        let driver_for_loop = Arc::clone(&driver);
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            run_scheduled_task_loop(
+                driver_for_loop.as_ref(),
+                shutdown,
+                Duration::from_millis(30),
+                Duration::from_millis(250),
+            ),
+        )
+        .await
+        .expect("scheduler loop must finish after bounded exponential backoff");
+        let elapsed = started.elapsed();
+
+        assert_eq!(driver.tick_calls.load(Ordering::Acquire), 4);
+        assert!(
+            elapsed >= Duration::from_millis(180),
+            "expected exponential backoff >= 180ms across 3 failures, got {elapsed:?}"
+        );
     }
 }

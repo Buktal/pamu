@@ -294,6 +294,7 @@ export function ManagedWorktreesDialog() {
   const conflictAvailability = useConflictAgentAvailability({
     dispatching: dialog.dispatchingConflictToAgent,
     targetWorkspaceId: dialog.workspaceId,
+    requireMainWorkspaceRoot: true,
   });
 
   const { workspaces } = useWorkspacesQuery();
@@ -364,7 +365,9 @@ export function ManagedWorktreesDialog() {
             onMergeBackStrategyChange={dialog.setMergeBackStrategy}
             onMergeBackRemoveAfterChange={dialog.setMergeBackRemoveAfterMerge}
             onResolveMergeBackConflictsWithAgent={() =>
-              void dialog.resolveMergeBackConflictsWithAgent()
+              void dialog.resolveMergeBackConflictsWithAgent(
+                workspace?.path ?? null,
+              )
             }
             onSubmitMergeBack={() => void dialog.submitMergeBack()}
             onRequestBulkCleanup={dialog.requestBulkCleanup}

@@ -318,9 +318,10 @@ fn show_issue_with_data_dir(
         });
 }
 
-/// Presents a non-destructive native exit confirmation dialog when the WebView cannot confirm in time.
+/// Presents a non-destructive native exit confirmation dialog bound to `prompt_id` when the WebView cannot confirm in time.
 pub(in crate::lifecycle) fn show_native_exit_confirmation(
     app: &AppHandle,
+    prompt_id: u64,
     active_turns: usize,
     pending_interactions: usize,
     other_background_jobs: usize,
@@ -366,9 +367,17 @@ pub(in crate::lifecycle) fn show_native_exit_confirmation(
         ))
         .show(move |quit_anyway| {
             if quit_anyway {
-                exit::execute_shutdown(host);
+                if host
+                    .state::<DesktopHost>()
+                    .exit
+                    .try_confirm_prompt(prompt_id)
+                {
+                    exit::execute_shutdown_confirmed(host);
+                }
             } else {
-                host.state::<DesktopHost>().exit.cancel_prompt();
+                host.state::<DesktopHost>()
+                    .exit
+                    .cancel_prompt_for(prompt_id);
             }
         });
 }

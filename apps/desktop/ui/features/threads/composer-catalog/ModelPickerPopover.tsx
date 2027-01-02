@@ -30,14 +30,17 @@ import type { TranslationKey } from "@/i18n";
 import {
   formatShortcutLabel,
   getShortcutSpec,
+  isImeComposing,
   useShortcut,
 } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import {
+  isPointInSubmenuCorridor,
   ModelOptionList,
   ModelPickerErrorBanner,
   ModelPickerHeader,
   ModelPickerInstanceList,
+  ModelPickerProviderSubmenu,
   ModelPickerSearchBar,
   type ProviderInstanceSwitchControl,
   ReasoningEffortSlider,
@@ -78,39 +81,6 @@ export interface ModelPickerContentProps {
   favoriteModels?: readonly string[];
 }
 
-// Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.
-function isPointInSubmenuCorridor(
-  x: number,
-  y: number,
-  triggerRect: DOMRect,
-  submenuRect: DOMRect,
-  submenuSide: "left" | "right",
-): boolean {
-  const isPointInRect = (rect: DOMRect, pad = 4): boolean =>
-    x >= rect.left - pad &&
-    x <= rect.right + pad &&
-    y >= rect.top - pad &&
-    y <= rect.bottom + pad;
-  if (isPointInRect(triggerRect) || isPointInRect(submenuRect)) {
-    return true;
-  }
-  const corridorLeft = Math.min(triggerRect.right, submenuRect.left) - 4;
-  const corridorRight = Math.max(triggerRect.left, submenuRect.right) + 4;
-  const corridorTop = Math.min(triggerRect.top, submenuRect.top) - 6;
-  const corridorBottom = Math.max(triggerRect.bottom, submenuRect.bottom) + 6;
-  const inHorizontalBridge =
-    submenuSide === "right"
-      ? x >= triggerRect.left && x <= submenuRect.right
-      : x >= submenuRect.left && x <= triggerRect.right;
-  return (
-    inHorizontalBridge &&
-    x >= corridorLeft &&
-    x <= corridorRight &&
-    y >= corridorTop &&
-    y <= corridorBottom
-  );
-}
-
 // Resolves the discrete reasoning effort label and index for the selected model.
 function resolveModelPickerEffortView(
   selectedModel: ModelInfo | null,
@@ -134,43 +104,13 @@ function resolveModelPickerEffortView(
   return { effortLevels, activeEffort, activeEffortIndex, activeEffortLabel };
 }
 
-// Renders the floating cascading provider-instance submenu anchored beside the picker popover.
-function ModelPickerProviderSubmenu({
-  submenuRef,
-  submenuSide,
-  ariaLabel,
-  switcher,
-  onClose,
-  onOpenProviderSettings,
-}: {
-  submenuRef: React.RefObject<HTMLDivElement | null>;
-  submenuSide: "left" | "right";
-  ariaLabel: string;
-  switcher: ProviderInstanceSwitchControl;
-  onClose: () => void;
-  onOpenProviderSettings?: () => void;
-}) {
+// Returns whether a capture-phase keydown should close the provider submenu without breaking IME composition.
+function shouldCloseSubmenuOnEscape(
+  submenuOpen: boolean,
+  event: React.KeyboardEvent<HTMLDivElement>,
+): boolean {
   return (
-    <div
-      ref={submenuRef}
-      role="dialog"
-      aria-label={ariaLabel}
-      data-testid="model-picker-provider-submenu"
-      className={
-        submenuSide === "right"
-          ? "absolute top-0 left-full z-30 pl-1.5"
-          : "absolute top-0 right-full z-30 pr-1.5"
-      }
-    >
-      <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md">
-        <ModelPickerInstanceList
-          switcher={switcher}
-          compactSubmenu
-          onBack={onClose}
-          onOpenProviderSettings={onOpenProviderSettings}
-        />
-      </div>
-    </div>
+    submenuOpen && event.key === "Escape" && !isImeComposing(event.nativeEvent)
   );
 }
 
@@ -246,7 +186,7 @@ export function ModelPickerContent({
   // Handles Escape inside the popover capture phase so closing the submenu preserves the outer picker.
   const handleContentKeyDownCapture = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (!submenuOpen || event.key !== "Escape") return;
+      if (!shouldCloseSubmenuOnEscape(submenuOpen, event)) return;
       event.preventDefault();
       event.stopPropagation();
       setSubmenuOpen(false);
@@ -665,6 +605,7 @@ export function ModelPickerPopover({
       scope: "composer",
       enabled: shortcutEnabled && !disabled,
       allowWhenModalOpen: false,
+      containerRef: triggerRef,
     },
   );
   useShortcut(
@@ -686,6 +627,7 @@ export function ModelPickerPopover({
       scope: "composer",
       enabled: shortcutEnabled && !disabled && !modelCatalogDisabled,
       allowWhenModalOpen: false,
+      containerRef: triggerRef,
     },
   );
 

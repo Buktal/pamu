@@ -420,8 +420,8 @@ struct AskDispatchHandle {
     archived_rx: tokio::sync::oneshot::Receiver<bool>,
 }
 
-/// Runs the under-lock TOCTOU policy recheck, creates the `read_only` thread, subscribes,
-/// dispatches the single turn, and spawns the background auto-archiver.
+/// Performs a live policy check, creates the `read_only` thread, subscribes, dispatches the
+/// single turn, and spawns the background auto-archiver without a global dispatch lock.
 async fn dispatch_ask_turn(
     session: &McpServerSession,
     target: &AskTarget,
@@ -431,7 +431,6 @@ async fn dispatch_ask_turn(
     reasoning_effort: Option<String>,
     caller_label: Option<String>,
 ) -> ToolResult<AskDispatchHandle> {
-    let _policy_guard = session.core.policy_dispatch_lock.lock().await;
     let fresh_policy = session.core.policy_provider.local_mcp_settings();
     if !session.scope.is_enabled_by_policy(&fresh_policy) {
         return Err(tool_err(

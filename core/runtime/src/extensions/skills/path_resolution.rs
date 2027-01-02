@@ -14,7 +14,7 @@ use pamu_platform::paths::{
 use crate::extensions::ProviderConfigRoots;
 
 use super::roots::{
-    SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_root_for_spec,
+    SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_roots_for_spec,
     join_relative_dir,
 };
 
@@ -106,13 +106,19 @@ fn resolve_home_relative_skill(
             && spec_matches_provider(spec, active_provider)
     })?;
     let (canonical_home, _) = resolve_local_canonical_path(roots.home_dir.as_deref()?).ok()?;
-    let effective_root = effective_user_root_for_spec(roots, Some(&canonical_home), spec)?;
     let default_root = join_relative_dir(&canonical_home, spec.relative_dir);
-    let (effective_cmp, _) = resolve_local_future_path(&effective_root).ok()?;
     let (default_cmp, _) = resolve_local_future_path(&default_root).ok()?;
-    if !(is_within_canonical_root(&effective_cmp, &default_cmp)
-        && is_within_canonical_root(&default_cmp, &effective_cmp))
-    {
+    let allows_default = effective_user_roots_for_spec(roots, Some(&canonical_home), spec)
+        .into_iter()
+        .any(|effective_root| {
+            resolve_local_future_path(&effective_root)
+                .ok()
+                .is_some_and(|(effective_cmp, _)| {
+                    is_within_canonical_root(&effective_cmp, &default_cmp)
+                        && is_within_canonical_root(&default_cmp, &effective_cmp)
+                })
+        });
+    if !allows_default {
         return None;
     }
     let (target, _) =
@@ -178,32 +184,31 @@ fn resolve_absolute_user_skill(
         if !spec_matches_provider(spec, active_provider) {
             continue;
         }
-        let Some(root) = effective_user_root_for_spec(roots, canonical_home.as_deref(), spec)
-        else {
-            continue;
-        };
-        let Ok((canonical_root, _)) = resolve_local_canonical_path(&root) else {
-            continue;
-        };
-        if let Some(rel) = strip_lexical_root_prefix(&root, candidate)
-            .or_else(|| strip_lexical_root_prefix(&canonical_root, candidate))
-            && let Ok((target, _)) = resolve_local_canonical_path_from_base(&canonical_root, &rel)
-            && target.is_file()
-        {
-            return Some(target);
-        }
-        let canonical_candidate = canonical_candidate_opt.get_or_insert_with(|| {
-            resolve_local_canonical_path(candidate)
-                .ok()
-                .map(|(p, _)| p)
-                .unwrap_or_default()
-        });
-        if !canonical_candidate.as_os_str().is_empty()
-            && canonical_candidate.is_file()
-            && is_skill_md_filename(canonical_candidate)
-            && is_within_canonical_root(&canonical_root, canonical_candidate)
-        {
-            return Some(canonical_candidate.clone());
+        for root in effective_user_roots_for_spec(roots, canonical_home.as_deref(), spec) {
+            let Ok((canonical_root, _)) = resolve_local_canonical_path(&root) else {
+                continue;
+            };
+            if let Some(rel) = strip_lexical_root_prefix(&root, candidate)
+                .or_else(|| strip_lexical_root_prefix(&canonical_root, candidate))
+                && let Ok((target, _)) =
+                    resolve_local_canonical_path_from_base(&canonical_root, &rel)
+                && target.is_file()
+            {
+                return Some(target);
+            }
+            let canonical_candidate = canonical_candidate_opt.get_or_insert_with(|| {
+                resolve_local_canonical_path(candidate)
+                    .ok()
+                    .map(|(p, _)| p)
+                    .unwrap_or_default()
+            });
+            if !canonical_candidate.as_os_str().is_empty()
+                && canonical_candidate.is_file()
+                && is_skill_md_filename(canonical_candidate)
+                && is_within_canonical_root(&canonical_root, canonical_candidate)
+            {
+                return Some(canonical_candidate.clone());
+            }
         }
     }
     None

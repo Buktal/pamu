@@ -323,6 +323,7 @@ describe("GitPullRequestDialogBody", () => {
           branchPushed: true,
           aheadCount: 3,
         }),
+        onPushAndCreate: () => {},
       }),
     );
     expect(aheadHtml).toContain('data-testid="pr-branch-ahead-alert"');
@@ -330,6 +331,10 @@ describe("GitPullRequestDialogBody", () => {
     expect(extractButtonTag(aheadHtml, "pr-create-submit")).not.toContain(
       'disabled=""',
     );
+    expect(
+      extractButtonTag(aheadHtml, "pr-push-and-create-submit"),
+    ).not.toContain('disabled=""');
+    expect(aheadHtml).toContain("Push &amp; Create PR");
 
     const headEqBaseHtml = await renderDialog(
       "zh-CN",

@@ -23,6 +23,8 @@ import type {
   DesktopUpdateInstallOutcome,
   DesktopUpdateState,
   DiagnosticBundleExportResult,
+  ExitPromptDismissedPayload,
+  ExitPromptPayload,
   ExternalMcpServerConfig,
   HostInfo,
   ImportNativeMcpServerRequest,
@@ -85,6 +87,7 @@ export interface UnfocusedAttentionNotification {
 export interface ShellTransport {
   getDesktopSettings(): Promise<DesktopSettings>;
   updateDesktopSettings(patch: DesktopSettingsPatch): Promise<DesktopSettings>;
+  setShortcutRecording(recording: boolean): Promise<void>;
   getTerminalShellInfo(): Promise<TerminalShellInfo>;
   pickTerminalShell(): Promise<string | null>;
   getWorktreesDirectoryInfo(): Promise<ManagedWorktreeRootsInfo>;
@@ -226,12 +229,15 @@ export interface ShellTransport {
   getStartupRecovery(): Promise<StartupRecoveryState>;
   dismissUncleanExit(): Promise<void>;
   requestAppExit(): Promise<void>;
-  cancelAppExit(): Promise<void>;
-  confirmAppExit(): Promise<void>;
-  ackExitPrompt(): Promise<void>;
+  cancelAppExit(promptId: number): Promise<void>;
+  confirmAppExit(promptId: number): Promise<void>;
+  ackExitPrompt(promptId: number): Promise<void>;
   ackDraftsFlushed(): Promise<void>;
   subscribeExitPrompt(
-    onPrompt: (summary: RuntimeExitSummary) => void,
+    onPrompt: (payload: ExitPromptPayload) => void,
+  ): Promise<UnlistenFn>;
+  subscribeExitPromptDismissed(
+    onDismissed: (payload: ExitPromptDismissedPayload) => void,
   ): Promise<UnlistenFn>;
   subscribeExitSettling(onSettling: () => void): Promise<UnlistenFn>;
   reportUiFailure(kind: UiFailure): Promise<string>;
@@ -261,7 +267,7 @@ export interface ShellTransport {
   syncBrowserPreviewBounds(params: {
     tabId: string;
     bounds: BrowserViewportBounds;
-  }): Promise<void>;
+  }): Promise<boolean>;
   reloadBrowserPreview(tabId: string): Promise<void>;
   browserPreviewGoBack(tabId: string): Promise<void>;
   browserPreviewGoForward(tabId: string): Promise<void>;

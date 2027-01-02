@@ -3,14 +3,15 @@
  * verifies TitleBar terminal toggle, TerminalDrawer empty-workspace / running / concurrency-limit /
  * exited-with-exitCode / start-failure states, and live integration against preview terminal transport.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type {
   HostPlatform,
   TerminalSessionInfo,
   TerminalStreamEvent,
   Workspace,
 } from "@pamu/contracts";
-import { createElement } from "react";
+import { act, createElement, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
@@ -25,10 +26,12 @@ import {
   focusTerminalTabBarControl,
   TerminalDrawer,
 } from "@/features/terminal/TerminalDrawer";
+import { TerminalViewportHints } from "@/features/terminal/TerminalViewport";
 import {
   attachTerminalKeyboardPolicy,
-  TerminalViewportHints,
-} from "@/features/terminal/TerminalViewport";
+  type TerminalHostBindings,
+  terminalHostRegistry,
+} from "@/features/terminal/terminalHostRegistry";
 import {
   createTerminalStore,
   useTerminalStore,
@@ -422,11 +425,12 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
         },
         hasSelection: () => false,
         getSelection: () => "",
+        clearSelection: () => {},
+        paste: () => {},
         blur() {
           blurCount += 1;
         },
       },
-      { writeInput: async () => {} },
       platformRef,
       {
         onOpenFind: () => {},
@@ -490,11 +494,12 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           },
           hasSelection: () => false,
           getSelection: () => "",
+          clearSelection: () => {},
+          paste: () => {},
           blur() {
             drawerBlurs += 1;
           },
         },
-        { writeInput: async () => {} },
         platformRef,
         {
           onOpenFind: () => {},
@@ -542,11 +547,12 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           },
           hasSelection: () => false,
           getSelection: () => "",
+          clearSelection: () => {},
+          paste: () => {},
           blur() {
             modalBlurs += 1;
           },
         },
-        { writeInput: async () => {} },
         platformRef,
         {
           onOpenFind: () => {},
@@ -696,7 +702,7 @@ describe("scripted transport end-to-end terminal store + viewport controller flo
       onClosed: (closedId) =>
         useTerminalStore
           .getState()
-          .handleSessionClosed(SAMPLE_ROOT.rootKey, closedId),
+          .handleSessionClosed(closedId, SAMPLE_ROOT.rootKey),
     });
 
     await controller.attach(terminalId);
@@ -783,5 +789,279 @@ describe("scripted transport end-to-end terminal store + viewport controller flo
     expect(
       useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey],
     ).toBeUndefined();
+  });
+
+  test("preserves activeRootKeyRef for handleClosed under React.StrictMode and clears it on real unmount", async () => {
+    const originalWindow = globalThis.window;
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    const originalElement = (globalThis as { Element?: unknown }).Element;
+    const originalHTMLElement = (globalThis as { HTMLElement?: unknown })
+      .HTMLElement;
+    const originalNode = (globalThis as { Node?: unknown }).Node;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+
+    class FakeHTMLElement {}
+    const ownerDocument = {
+      nodeType: 9,
+      defaultView: null as unknown,
+      createElement(tag: string) {
+        return createFakeDomNode(tag);
+      },
+      createElementNS(_ns: string, tag: string) {
+        return createFakeDomNode(tag);
+      },
+      createTextNode(text: string) {
+        return {
+          nodeType: 3,
+          nodeName: "#text",
+          nodeValue: text,
+          textContent: text,
+          ownerDocument,
+          parentNode: null,
+        };
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    function createFakeDomNode(tag: string): HTMLElement {
+      const children: unknown[] = [];
+      const attrs = new Map<string, string>();
+      const node = Object.assign(new FakeHTMLElement(), {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        nodeName: tag.toUpperCase(),
+        namespaceURI: "http://www.w3.org/1999/xhtml",
+        ownerDocument,
+        childNodes: children,
+        get firstChild() {
+          return children[0] ?? null;
+        },
+        get lastChild() {
+          return children[children.length - 1] ?? null;
+        },
+        style: {},
+        setAttribute(k: string, v: string) {
+          attrs.set(k, v);
+        },
+        removeAttribute(k: string) {
+          attrs.delete(k);
+        },
+        getAttribute(k: string) {
+          return attrs.get(k) ?? null;
+        },
+        appendChild(child: unknown) {
+          children.push(child);
+          return child;
+        },
+        removeChild(child: unknown) {
+          const idx = children.indexOf(child);
+          if (idx >= 0) children.splice(idx, 1);
+          return child;
+        },
+        insertBefore(child: unknown, before: unknown) {
+          const idx = children.indexOf(before);
+          if (idx >= 0) children.splice(idx, 0, child);
+          else children.push(child);
+          return child;
+        },
+        addEventListener() {},
+        removeEventListener() {},
+        focus() {},
+        querySelector() {
+          return null;
+        },
+      });
+      return node as unknown as HTMLElement;
+    }
+
+    const memoryStorage = new Map<string, string>();
+    const fakeWindow = {
+      document: ownerDocument,
+      localStorage: {
+        getItem: (key: string) => memoryStorage.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          memoryStorage.set(key, value);
+        },
+        removeItem: (key: string) => {
+          memoryStorage.delete(key);
+        },
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      Node: FakeHTMLElement,
+      Element: FakeHTMLElement,
+      HTMLElement: FakeHTMLElement,
+      HTMLIFrameElement: class FakeIFrame {},
+      navigator: { userAgent: "bun-test" },
+    };
+    ownerDocument.defaultView = fakeWindow;
+
+    let latestBindings: TerminalHostBindings | null = null;
+    const acquireSpy = spyOn(
+      terminalHostRegistry,
+      "acquire",
+    ).mockImplementation((_id, slot, bindings) => {
+      latestBindings = bindings;
+      const stub: unknown = {
+        reused: false,
+        hostEl: slot,
+        term: { textarea: null, focus() {} },
+        searchAddon: null,
+        controller: {
+          flushFit() {},
+          setResizeThrottling() {},
+        },
+        dispose() {},
+      };
+      return stub as ReturnType<typeof terminalHostRegistry.acquire>;
+    });
+    const stashSpy = spyOn(terminalHostRegistry, "stash").mockImplementation(
+      () => {},
+    );
+    const disposeSpy = spyOn(
+      terminalHostRegistry,
+      "dispose",
+    ).mockImplementation(() => {});
+    const updateBindingsSpy = spyOn(
+      terminalHostRegistry,
+      "updateBindings",
+    ).mockImplementation(() => {});
+
+    try {
+      Object.defineProperty(globalThis, "window", {
+        value: fakeWindow,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: ownerDocument,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "Node", {
+        value: FakeHTMLElement,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "Element", {
+        value: FakeHTMLElement,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "HTMLElement", {
+        value: FakeHTMLElement,
+        configurable: true,
+        writable: true,
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = true;
+
+      const session = makeSession({ terminalId: "term-strict-1" });
+      installTestTransports({
+        agent: {
+          listTerminals: async () => [session],
+        },
+      });
+      const store = createTerminalStore({
+        drawerOpen: true,
+        byRoot: {
+          [SAMPLE_ROOT.rootKey]: {
+            tabs: [session],
+            activeTerminalId: session.terminalId,
+            splitLayout: null,
+            creating: false,
+            creationError: null,
+            notice: null,
+          },
+        },
+      });
+
+      const closedCalls: Array<{
+        terminalId: string;
+        activeRootKey: string | null | undefined;
+      }> = [];
+      const originalHandleClosed = store.getState().handleSessionClosed;
+      store.setState({
+        handleSessionClosed: (terminalId, activeRootKey) => {
+          closedCalls.push({ terminalId, activeRootKey });
+          originalHandleClosed(terminalId, activeRootKey);
+        },
+      });
+
+      const root = createRoot(createFakeDomNode("div"));
+      await act(async () => {
+        root.render(
+          createElement(
+            StrictMode,
+            null,
+            createElement(
+              I18nextProvider,
+              { i18n },
+              createElement(
+                TooltipProvider,
+                null,
+                createElement(TerminalDrawer, {
+                  executionRoot: SAMPLE_ROOT,
+                  terminalStore: store,
+                }),
+              ),
+            ),
+          ),
+        );
+      });
+
+      if (!latestBindings) {
+        throw new Error(
+          "Expected terminalHostRegistry.acquire to capture bindings",
+        );
+      }
+      const onClosed = (latestBindings as TerminalHostBindings).callbacksRef
+        .current.onClosed;
+
+      // Under StrictMode double-invoke, activeRootKeyRef must still hold SAMPLE_ROOT.rootKey.
+      await act(async () => {
+        onClosed(session.terminalId);
+      });
+      expect(closedCalls).toEqual([
+        { terminalId: session.terminalId, activeRootKey: SAMPLE_ROOT.rootKey },
+      ]);
+      expect(store.getState().drawerOpen).toBe(false);
+
+      // After real unmount, cleanup must clear activeRootKeyRef to null.
+      await act(async () => {
+        root.unmount();
+      });
+      onClosed("term-after-unmount");
+      expect(closedCalls[1]).toEqual({
+        terminalId: "term-after-unmount",
+        activeRootKey: null,
+      });
+    } finally {
+      acquireSpy.mockRestore();
+      stashSpy.mockRestore();
+      disposeSpy.mockRestore();
+      updateBindingsSpy.mockRestore();
+      const restoreGlobal = (key: string, prev: unknown) => {
+        if (prev === undefined) {
+          Reflect.deleteProperty(globalThis, key);
+        } else {
+          Object.defineProperty(globalThis, key, {
+            value: prev,
+            configurable: true,
+            writable: true,
+          });
+        }
+      };
+      restoreGlobal("window", originalWindow);
+      restoreGlobal("document", originalDocument);
+      restoreGlobal("Node", originalNode);
+      restoreGlobal("Element", originalElement);
+      restoreGlobal("HTMLElement", originalHTMLElement);
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
   });
 });

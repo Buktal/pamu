@@ -23,7 +23,9 @@ use bytes::Bytes;
 use chacha20poly1305::{Key, aead::Generate};
 use http::{Method, Request, StatusCode, header};
 use hyper::body::Incoming;
-use pamu_agent_runtime::extensions::mcp_probe::env_expand::expand_user_remote_url;
+use pamu_agent_runtime::extensions::mcp_probe::env_expand::{
+    EnvExpandError, expand_user_remote_url_and_headers,
+};
 use pamu_provider_api::{ExternalMcpAuthConfig, ExternalMcpTransportConfig};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -65,6 +67,10 @@ pub(super) const MAX_TOOLS_LIST_NORMALIZE_BYTES: usize = 8 * 1024 * 1024;
 
 /// Maximum number of concurrently registered `pamu_gw_*` token digests.
 const MAX_GATEWAY_TOKENS: usize = 512;
+
+/// Maximum concurrent long-lived GET SSE streams allowed across `/mcp/up/<id>`, isolated from
+/// POST request concurrency so long-lived SSE listeners never starve tool calls.
+pub const MAX_GATEWAY_SSE_STREAMS: usize = MAX_EXTERNAL_HTTP_CONCURRENCY;
 
 /// Formats Listener A's canonical `/mcp/up/<server_id>` gateway URL using explicit IPv4 loopback.
 pub fn format_outbound_oauth_gateway_url(port: u16, server_id: &str) -> String {
@@ -164,8 +170,13 @@ pub struct OutboundOAuthGateway {
     secrets: Arc<InstanceSecretStore>,
     oauth: Arc<OutboundOAuthManager>,
     tokens: Arc<GatewayTokenRegistry>,
-    concurrency: Arc<Semaphore>,
+    /// Bounds concurrent POST requests and GET handshakes (released once a GET transitions to SSE).
+    request_concurrency: Arc<Semaphore>,
+    /// Independent slot cap held for the lifetime of long-lived GET SSE stream bodies.
+    sse_stream_slots: Arc<Semaphore>,
     server_cancels: StdMutex<HashMap<String, CancellationToken>>,
+    /// Per-server expanded env/header secrets registered for exact-value redaction (bounded by user server cap).
+    expanded_secrets: StdMutex<HashMap<String, Vec<String>>>,
     shutdown: CancellationToken,
 }
 
@@ -182,8 +193,10 @@ impl OutboundOAuthGateway {
             secrets,
             oauth: Arc::clone(&oauth),
             tokens: Arc::new(GatewayTokenRegistry::default()),
-            concurrency: Arc::new(Semaphore::new(MAX_EXTERNAL_HTTP_CONCURRENCY)),
+            request_concurrency: Arc::new(Semaphore::new(MAX_EXTERNAL_HTTP_CONCURRENCY)),
+            sse_stream_slots: Arc::new(Semaphore::new(MAX_GATEWAY_SSE_STREAMS)),
             server_cancels: StdMutex::new(HashMap::new()),
+            expanded_secrets: StdMutex::new(HashMap::new()),
             shutdown,
         });
         let weak_gw = Arc::downgrade(&gateway);
@@ -212,6 +225,10 @@ impl OutboundOAuthGateway {
     /// streams for `server_id`.
     pub fn revoke_server_sync(&self, server_id: &str) {
         self.tokens.revoke_server(server_id);
+        self.expanded_secrets
+            .lock()
+            .expect("lock poisoned")
+            .remove(server_id);
         if let Some(ct) = self
             .server_cancels
             .lock()
@@ -225,10 +242,23 @@ impl OutboundOAuthGateway {
     /// Synchronously revokes all gateway tokens and cancels every live outbound OAuth stream.
     pub fn revoke_all_sync(&self) {
         self.tokens.revoke_all();
+        self.expanded_secrets.lock().expect("lock poisoned").clear();
         let mut guard = self.server_cancels.lock().expect("lock poisoned");
         for (_, ct) in guard.drain() {
             ct.cancel();
         }
+    }
+
+    /// Returns all active expanded env/header secret values registered by this gateway for redaction.
+    pub fn collect_expanded_secret_values(&self) -> Vec<String> {
+        let guard = self.expanded_secrets.lock().expect("lock poisoned");
+        let mut out = Vec::new();
+        for values in guard.values() {
+            for val in values {
+                push_unique_secret_value(&mut out, val);
+            }
+        }
+        out
     }
 
     /// Validates Host/Origin headers, `/mcp/up/<id>` path, and `pamu_gw_*` Bearer token.
@@ -249,6 +279,45 @@ impl OutboundOAuthGateway {
         Ok((server_id, token_ag_compat))
     }
 
+    /// Acquires request concurrency and (for `GET` SSE streams) dedicated SSE slot permits.
+    fn acquire_gateway_permits(
+        &self,
+        method: &Method,
+    ) -> Result<
+        (
+            tokio::sync::OwnedSemaphorePermit,
+            Option<tokio::sync::OwnedSemaphorePermit>,
+        ),
+        GuardResponse,
+    > {
+        let Ok(request_permit) = Arc::clone(&self.request_concurrency).try_acquire_owned() else {
+            return Err(text_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Outbound OAuth gateway concurrency limit reached",
+            ));
+        };
+        if self.shutdown.is_cancelled() {
+            return Err(text_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Gateway shutting down",
+            ));
+        }
+        let sse_slot_permit = if method == Method::GET {
+            match Arc::clone(&self.sse_stream_slots).try_acquire_owned() {
+                Ok(slot) => Some(slot),
+                Err(_) => {
+                    return Err(text_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Outbound OAuth gateway SSE stream limit reached",
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        Ok((request_permit, sse_slot_permit))
+    }
+
     /// Handles one Listener A request targeting `/mcp/up/<server_id>`.
     pub async fn handle_request(
         &self,
@@ -260,18 +329,11 @@ impl OutboundOAuthGateway {
                 Ok(auth) => auth,
                 Err(resp) => return resp,
             };
-        let Ok(permit) = Arc::clone(&self.concurrency).try_acquire_owned() else {
-            return text_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Outbound OAuth gateway concurrency limit reached",
-            );
-        };
-
-        if self.shutdown.is_cancelled() {
-            return text_response(StatusCode::SERVICE_UNAVAILABLE, "Gateway shutting down");
-        }
-
         let method = request.method().clone();
+        let (request_permit, sse_slot_permit) = match self.acquire_gateway_permits(&method) {
+            Ok(permits) => permits,
+            Err(resp) => return resp,
+        };
         let (parts, body) = request.into_parts();
         let buffered_body = if method == Method::POST {
             match read_bounded_body(
@@ -295,12 +357,14 @@ impl OutboundOAuthGateway {
             Ok(Some(target)) => target,
             Ok(None) => return text_response(StatusCode::NOT_FOUND, "OAuth MCP server not found"),
             Err(err) => {
+                let known_secrets = self.collect_expanded_secret_values();
                 return gateway_jsonrpc_error_response(
                     &method,
                     StatusCode::INTERNAL_SERVER_ERROR,
                     request_id,
                     -32002,
                     &err,
+                    &known_secrets,
                 );
             }
         };
@@ -328,31 +392,27 @@ impl OutboundOAuthGateway {
             .await
         {
             Ok(resp) => resp,
-            Err(ForwardError::AuthRequired(msg)) => {
-                return oauth_required_jsonrpc_response(
-                    &method,
-                    request_id,
-                    &server_id,
-                    &target.name,
-                    &msg,
-                );
-            }
-            Err(ForwardError::RedirectBlocked(msg) | ForwardError::UpstreamFailed(msg)) => {
-                return gateway_jsonrpc_error_response(
-                    &method,
-                    StatusCode::BAD_GATEWAY,
-                    request_id,
-                    -32002,
-                    &msg,
+            Err(err) => {
+                return map_forward_error_response(
+                    err, &method, request_id, &server_id, &target, &token,
                 );
             }
         };
 
+        // For GET streams, release `request_permit` immediately after handshake so long-lived SSE
+        // listeners hold only their dedicated `sse_stream_slots` permit and never starve POST calls.
+        let body_permit = match sse_slot_permit {
+            Some(sse_permit) => {
+                drop(request_permit);
+                sse_permit
+            }
+            None => request_permit,
+        };
         build_downstream_response(
             upstream_resp,
             stream_ct,
             antigravity_compat && is_tools_list,
-            permit,
+            body_permit,
         )
         .await
     }
@@ -374,6 +434,7 @@ impl OutboundOAuthGateway {
                 server_id,
                 &target.name,
                 "OAuth session was revoked",
+                &target.secret_values,
             )),
             res = self.oauth.get_access_token(server_id) => match res {
                 Ok(tok) => Ok(tok),
@@ -387,6 +448,7 @@ impl OutboundOAuthGateway {
                         server_id,
                         &target.name,
                         &msg,
+                        &target.secret_values,
                     ))
                 }
                 Err(OAuthAccessError::Transient(msg)) => {
@@ -396,6 +458,7 @@ impl OutboundOAuthGateway {
                         request_id,
                         -32002,
                         &msg,
+                        &target.secret_values,
                     ))
                 }
             },
@@ -473,7 +536,8 @@ impl OutboundOAuthGateway {
         Ok(second)
     }
 
-    /// Resolves the upstream URL (expanding `${env:VAR}`) and custom non-Authorization headers
+    /// Resolves the upstream URL and custom non-Authorization headers (expanding `${env:VAR}`
+    /// across both URL and custom headers and registering expanded/sensitive values for redaction)
     /// fail-closed for a Streamable HTTP OAuth `UserPamu` server without blocking the async runtime.
     async fn resolve_upstream_target(
         &self,
@@ -494,8 +558,6 @@ impl OutboundOAuthGateway {
         if !matches!(remote.auth, ExternalMcpAuthConfig::OAuth { .. }) {
             return Ok(None);
         }
-        let expanded_url = expand_user_remote_url(&remote.url)
-            .map_err(|err| format!("Failed to expand OAuth MCP endpoint URL: {err:?}"))?;
         let refs: Vec<String> = remote
             .headers
             .iter()
@@ -510,34 +572,42 @@ impl OutboundOAuthGateway {
                 .map_err(|err| format!("Vault read task aborted: {err}"))?
                 .map_err(|err| format!("Failed to decrypt custom MCP headers: {}", err.summary()))?
         };
-        let mut custom_headers = Vec::new();
-        for entry in &remote.headers {
-            if entry.name.eq_ignore_ascii_case("authorization") {
-                continue;
-            }
-            if entry.sensitive {
-                let Some(secret_ref) = &entry.secret_ref else {
-                    return Err(format!(
-                        "Missing secret reference for sensitive MCP header '{}'",
-                        entry.name
-                    ));
-                };
-                let Some(val) = secret_map.get(secret_ref) else {
-                    return Err(format!(
-                        "Missing secret value in vault for MCP header '{}'",
-                        entry.name
-                    ));
-                };
-                custom_headers.push((entry.name.clone(), (**val).clone()));
-            } else if let Some(val) = &entry.value {
-                custom_headers.push((entry.name.clone(), val.clone()));
-            }
+        let RawCustomHeaders {
+            headers: raw_headers,
+            mut secret_values,
+        } = collect_raw_custom_headers(&remote.headers, &secret_map)?;
+        let expanded = expand_user_remote_url_and_headers(&remote.url, &raw_headers).map_err(
+            |err| match err {
+                EnvExpandError::MissingVars(vars) => format!(
+                    "Missing required environment variable(s) for OAuth MCP server: {}",
+                    vars.join(", ")
+                ),
+                EnvExpandError::InvalidUrl(msg) => {
+                    format!("Failed to expand OAuth MCP endpoint URL: {msg}")
+                }
+            },
+        )?;
+        for resolved in &expanded.expanded_secrets {
+            push_unique_secret_value(&mut secret_values, resolved);
         }
+        self.register_server_expanded_secrets(server_id, &expanded.expanded_secrets);
+        validate_expanded_header_values(&expanded.headers)?;
         Ok(Some(UpstreamOAuthTarget {
             name: cfg.name,
-            url: expanded_url,
-            custom_headers,
+            url: expanded.url,
+            custom_headers: expanded.headers,
+            secret_values,
         }))
+    }
+
+    /// Records the latest expanded env/header secret values for `server_id` so redaction covers them.
+    fn register_server_expanded_secrets(&self, server_id: &str, values: &[String]) {
+        let mut guard = self.expanded_secrets.lock().expect("lock poisoned");
+        if values.is_empty() {
+            guard.remove(server_id);
+        } else {
+            guard.insert(server_id.to_string(), values.to_vec());
+        }
     }
 
     /// Returns (or lazily creates) the per-server child `CancellationToken` for live stream abort.
@@ -548,6 +618,100 @@ impl OutboundOAuthGateway {
             .or_insert_with(|| self.shutdown.child_token())
             .clone()
     }
+}
+
+/// Maps an upstream forwarding error to a scrubbed JSON-RPC `-32001` or `-32002` response.
+fn map_forward_error_response(
+    err: ForwardError,
+    method: &Method,
+    request_id: Option<serde_json::Value>,
+    server_id: &str,
+    target: &UpstreamOAuthTarget,
+    token: &str,
+) -> GuardResponse {
+    let mut known_secrets = target.secret_values.clone();
+    push_unique_secret_value(&mut known_secrets, token);
+    match err {
+        ForwardError::AuthRequired(msg) => oauth_required_jsonrpc_response(
+            method,
+            request_id,
+            server_id,
+            &target.name,
+            &msg,
+            &known_secrets,
+        ),
+        ForwardError::RedirectBlocked(msg) | ForwardError::UpstreamFailed(msg) => {
+            gateway_jsonrpc_error_response(
+                method,
+                StatusCode::BAD_GATEWAY,
+                request_id,
+                -32002,
+                &msg,
+                &known_secrets,
+            )
+        }
+    }
+}
+
+/// Raw non-Authorization custom headers paired with vaulted sensitive values prior to expansion.
+struct RawCustomHeaders {
+    headers: Vec<(String, String)>,
+    secret_values: Vec<String>,
+}
+
+/// Appends a non-empty secret value to `target` without duplicating an existing entry.
+fn push_unique_secret_value(target: &mut Vec<String>, candidate: &str) {
+    if !candidate.is_empty() && !target.iter().any(|existing| existing == candidate) {
+        target.push(candidate.to_string());
+    }
+}
+
+/// Extracts non-Authorization custom headers from config + vault secrets, recording vaulted values.
+fn collect_raw_custom_headers(
+    headers: &[pamu_provider_api::ExternalMcpHeaderEntry],
+    secret_map: &HashMap<String, Zeroizing<String>>,
+) -> Result<RawCustomHeaders, String> {
+    let mut raw_headers = Vec::new();
+    let mut secret_values = Vec::new();
+    for entry in headers {
+        if entry.name.eq_ignore_ascii_case("authorization") {
+            continue;
+        }
+        if entry.sensitive {
+            let Some(secret_ref) = &entry.secret_ref else {
+                return Err(format!(
+                    "Missing secret reference for sensitive MCP header '{}'",
+                    entry.name
+                ));
+            };
+            let Some(val) = secret_map.get(secret_ref) else {
+                return Err(format!(
+                    "Missing secret value in vault for MCP header '{}'",
+                    entry.name
+                ));
+            };
+            push_unique_secret_value(&mut secret_values, val.as_str());
+            raw_headers.push((entry.name.clone(), (**val).clone()));
+        } else if let Some(val) = &entry.value {
+            raw_headers.push((entry.name.clone(), val.clone()));
+        }
+    }
+    Ok(RawCustomHeaders {
+        headers: raw_headers,
+        secret_values,
+    })
+}
+
+/// Rejects control characters (`\r`, `\n`, `\0`) in expanded HTTP header values without echoing them.
+fn validate_expanded_header_values(headers: &[(String, String)]) -> Result<(), String> {
+    for (name, value) in headers {
+        if value.contains(['\r', '\n', '\0']) {
+            return Err(format!(
+                "Expanded MCP header '{name}' contains invalid control characters"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Extracts and validates `<server_id>` from `/mcp/up/<server_id>`, rejecting subpaths or invalid IDs.

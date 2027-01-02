@@ -12,7 +12,7 @@ use pamu_agent_runtime::{
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use tokio::sync::{OwnedMutexGuard, oneshot};
+use tokio::sync::oneshot;
 
 use crate::{
     commands::{
@@ -26,8 +26,13 @@ use crate::{
         settings_transfer::{
             commit_settings_import, export_settings_to_path, preview_settings_import,
         },
+        transaction::run_serialized_host_mutation,
     },
-    lifecycle::{exit, startup::DATABASE_FILE_NAME, window::to_tauri_theme},
+    lifecycle::{
+        exit::{self, DataActionGuard},
+        startup::DATABASE_FILE_NAME,
+        window::to_tauri_theme,
+    },
 };
 
 use super::dialogs::{file_path_to_string, pick_save_file_path};
@@ -67,18 +72,26 @@ pub async fn shell_get_storage_info(main: MainWindow) -> HostResult<LocalStorage
 
 /// Opens Pamu's host-owned local data directory in the system file manager.
 #[tauri::command]
-pub fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
+pub async fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
     let data_dir = resolve_data_dir(main.app_handle())?;
-    main.app_handle()
-        .opener()
-        .open_path(data_dir.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::STORAGE,
-                "无法打开本地数据目录",
-            )
-        })
+    let app = main.app_handle().clone();
+    run_blocking_command(
+        CommandFailureCode::HostOpenFailed,
+        stage::STORAGE,
+        "无法打开本地数据目录",
+        move || {
+            app.opener()
+                .open_path(data_dir.to_string_lossy(), None::<&str>)
+                .map_err(|_| {
+                    HostCommandError::host(
+                        CommandFailureCode::HostOpenFailed,
+                        stage::STORAGE,
+                        "无法打开本地数据目录",
+                    )
+                })
+        },
+    )
+    .await
 }
 
 /// Ensures `settings.json` exists atomically on disk and opens it in the system default editor.
@@ -223,7 +236,8 @@ pub async fn shell_import_settings(
     let file_path = PathBuf::from(request.file_path);
     let mode = request.mode;
 
-    let outcome = run_blocking_command(
+    let outcome = run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::SettingsIoError,
         stage::STORAGE,
         "导入便携设置任务异常中止",
@@ -241,15 +255,18 @@ pub async fn shell_import_settings(
         .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
     if previous.close_to_tray != updated.close_to_tray {
         if updated.close_to_tray {
-            crate::lifecycle::tray::ensure_system_tray(app);
+            crate::lifecycle::tray::ensure_system_tray_async(app.clone()).await;
         } else {
             crate::lifecycle::tray::remove_system_tray(app);
         }
     }
-    if previous.language != updated.language {
+    let language_changed = previous.language != updated.language;
+    if language_changed {
         let english = resolve_is_english(updated.language);
         crate::lifecycle::tray::refresh_tray_menu_language(app, english);
-        crate::lifecycle::window::refresh_macos_menu_language(app, english);
+    }
+    if language_changed || previous.shortcut_overrides != updated.shortcut_overrides {
+        crate::lifecycle::window::refresh_macos_menu(app, host.is_shortcut_recording());
     }
     outcome.effects.apply(services).await;
     if updated.auto_download_updates
@@ -423,7 +440,8 @@ pub async fn shell_reset_credentials_vault(
         services.mcp_host.clone(),
     );
 
-    let outcome = run_blocking_command(
+    let outcome = run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::IoError,
         stage::STORAGE,
         "本地凭据库重置任务异常中止",
@@ -441,7 +459,7 @@ pub async fn shell_reset_credentials_vault(
 }
 
 /// Admits one export, restore, or reset action before opening any native dialog.
-fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
+fn claim_data_action(app: &AppHandle) -> HostResult<DataActionGuard> {
     app.state::<DesktopHost>()
         .exit
         .try_begin_data_action()

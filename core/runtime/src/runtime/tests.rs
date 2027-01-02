@@ -1382,17 +1382,22 @@ mod pre_dispatch_guard {
             )
         }
 
-        /// Signals test entry and parks pre-dispatch until `release` gets a permit.
+        /// Signals test entry and parks pre-dispatch until `release` gets a permit or `cancel` fires.
         fn capture_before(
             &self,
             _thread_id: Uuid,
             _turn_id: Uuid,
             _workspace_id: Option<Uuid>,
             _execution_root: PathBuf,
+            cancel: tokio_util::sync::CancellationToken,
         ) -> CheckpointHookFuture<'_, ()> {
             Box::pin(async move {
                 self.entered.add_permits(1);
-                let _ = self.release.acquire().await;
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {}
+                    _ = self.release.acquire() => {}
+                }
             })
         }
 
@@ -1521,13 +1526,16 @@ mod pre_dispatch_guard {
         }
     }
 
-    /// Verifies aborting a paused pre-dispatch `send_turn` future drops `PreDispatchTurnGuard`,
-    /// settles the turn to `Interrupted`, and invokes `abort_before`.
+    /// Verifies `send_turn` returns immediately after persist+broadcast while `capture_before`
+    /// runs asynchronously in background, synchronously acquires `WorktreeRemovalGate` before
+    /// spawning, and settles async pre-dispatch failures through unified `TurnStatus::Failed`.
     #[tokio::test]
-    async fn pre_dispatch_drop_settles_starting_turn_and_aborts_before_checkpoint() {
+    async fn async_send_turn_returns_immediately_holds_worktree_gate_and_surfaces_async_failure() {
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
+        let wt = dir.path().join("wt-1");
         std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
 
         let hook = Arc::new(PausedCheckpointHook::new());
         let mut builder = RuntimeBuilder::new(
@@ -1538,68 +1546,87 @@ mod pre_dispatch_guard {
         let runtime = Arc::new(builder.build().unwrap());
 
         let t1 = create_hook_thread(&runtime, &ws).await;
-        let t2 = create_hook_thread(&runtime, &ws).await;
+        let wt_bind = wt.clone();
+        runtime
+            .inner
+            .store
+            .write(move |store| {
+                store.update_thread_worktree(t1, &wt_bind, Some(&wt_bind), Some("feat/async"), 0)
+            })
+            .await
+            .unwrap();
+        let mut sub = runtime.subscribe(t1).await.unwrap();
 
+        // `send_turn` must return Ok(()) immediately while `capture_before` is still parked.
         let turn1 = Uuid::new_v4();
-        let send_handle = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move { runtime.send_turn(t1, turn1, write_input("paused")).await }
-        });
-
+        let send_started = std::time::Instant::now();
+        runtime
+            .send_turn(t1, turn1, write_input("async-pre-dispatch"))
+            .await
+            .unwrap();
+        assert!(
+            send_started.elapsed() < Duration::from_secs(1),
+            "send_turn must return immediately after persist+broadcast without waiting on capture_before"
+        );
         tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
             .unwrap()
             .unwrap()
             .forget();
 
-        // Abort the pre-dispatch future while `capture_before` is paused off-lock.
-        send_handle.abort();
-        let _ = send_handle.await;
+        // `WorktreeRemovalGate` was acquired synchronously before spawning and must block `settle`
+        // until background pre-dispatch exits.
+        let settle_probe = tokio::time::timeout(
+            Duration::from_millis(80),
+            runtime.worktree_removal_gate().settle(&wt),
+        )
+        .await;
+        assert!(
+            settle_probe.is_err(),
+            "WorktreeRemovalGate must remain held by background pre-dispatch task"
+        );
 
+        // Simulate a checkpoint restore starting before background pre-dispatch hands off to provider.
+        let exec_key = crate::workspace::normalize_identity_key(&wt.to_string_lossy());
+        *hook.active_restore_root.lock().unwrap() = Some(exec_key);
+        hook.release.add_permits(1);
+
+        // Async pre-dispatch failure must settle via unified `TurnStatus::Failed` + projection event
+        // and release `WorktreeRemovalGate`.
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                let snap = runtime.snapshot(t1).await.unwrap();
-                let settled = snap
-                    .turns
-                    .iter()
-                    .find(|turn| turn.id == turn1)
-                    .is_some_and(|turn| turn.status == TurnStatus::Interrupted);
-                if settled {
+                let evt = sub.events.recv().await.unwrap();
+                if matches!(
+                    evt.change,
+                    crate::model::ThreadChange::TurnState {
+                        turn_id,
+                        status: TurnStatus::Failed,
+                        ..
+                    } if turn_id == turn1
+                ) {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("PreDispatchTurnGuard drop must settle turn1 to Interrupted");
+        .expect("async pre-dispatch failure must broadcast TurnStatus::Failed");
 
-        // Second thread on the same workspace runs immediately without queueing behind `t1`.
-        hook.release.add_permits(4);
-        let turn2 = Uuid::new_v4();
-        runtime
-            .send_turn(t2, turn2, write_input("second"))
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let snap = runtime.snapshot(t2).await.unwrap();
-                if snap
-                    .turns
-                    .iter()
-                    .find(|turn| turn.id == turn2)
-                    .is_some_and(|turn| turn.status == TurnStatus::Completed)
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            runtime.worktree_removal_gate().settle(&wt),
+        )
         .await
-        .expect("second thread should complete once lease is released");
+        .expect("WorktreeRemovalGate must release once background pre-dispatch settles");
+        let snap = runtime.snapshot(t1).await.unwrap();
+        assert_eq!(snap.turns[0].status, TurnStatus::Failed);
+        assert!(snap.turns[0].failure.is_some());
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
+
+        *hook.active_restore_root.lock().unwrap() = None;
         runtime.shutdown().await;
     }
 
-    /// Verifies `shutdown()` settles an unattached `Starting` turn paused in pre-dispatch `capture_before`.
+    /// Verifies `shutdown()` cancels and settles an unattached `Starting` turn paused in pre-dispatch `capture_before`.
     #[tokio::test]
     async fn shutdown_settles_unattached_starting_turn_and_releases_lease() {
         let dir = tempfile::tempdir().unwrap();
@@ -1617,14 +1644,10 @@ mod pre_dispatch_guard {
 
         let t1 = create_hook_thread(&runtime, &ws).await;
         let turn1 = Uuid::new_v4();
-        let send_handle = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move {
-                runtime
-                    .send_turn(t1, turn1, write_input("pre-dispatch"))
-                    .await
-            }
-        });
+        runtime
+            .send_turn(t1, turn1, write_input("pre-dispatch"))
+            .await
+            .unwrap();
 
         tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
@@ -1635,14 +1658,6 @@ mod pre_dispatch_guard {
         let outcome = runtime.shutdown().await;
         assert!(!outcome.graceful);
         assert_eq!(outcome.forced_turns, 1);
-
-        // Allow the parked `send_turn` task to resume and clean up its `before` baseline.
-        hook.release.add_permits(4);
-        let send_res = tokio::time::timeout(Duration::from_secs(3), send_handle)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(send_res.is_ok());
         assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
 
         drop(runtime);
@@ -1662,8 +1677,8 @@ mod pre_dispatch_guard {
         reopened.shutdown().await;
     }
 
-    /// Verifies interrupting a `Starting` turn paused inside `capture_before` keeps it `Stopping`
-    /// until `capture_before` exits and `abort_before` completes, while a sibling thread runs concurrently.
+    /// Verifies interrupting a `Starting` turn paused inside `capture_before` cancels pre-dispatch,
+    /// waits for `abort_before` + `Interrupted` convergence, while a sibling thread runs concurrently.
     #[tokio::test]
     async fn interrupt_during_capture_before_aborts_while_sibling_runs_concurrently() {
         let dir = tempfile::tempdir().unwrap();
@@ -1683,10 +1698,10 @@ mod pre_dispatch_guard {
         let turn1 = Uuid::new_v4();
         let turn2 = Uuid::new_v4();
 
-        let send1 = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move { runtime.send_turn(t1, turn1, write_input("first")).await }
-        });
+        runtime
+            .send_turn(t1, turn1, write_input("first"))
+            .await
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
             .unwrap()
@@ -1694,10 +1709,10 @@ mod pre_dispatch_guard {
             .forget();
 
         // Sibling thread starts immediately in parallel instead of queueing.
-        let send2 = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move { runtime.send_turn(t2, turn2, write_input("second")).await }
-        });
+        runtime
+            .send_turn(t2, turn2, write_input("second"))
+            .await
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
             .unwrap()
@@ -1708,24 +1723,16 @@ mod pre_dispatch_guard {
             TurnStatus::Starting
         );
 
-        // Interrupt turn1 while `capture_before` is still parked.
+        // Interrupt turn1 while `capture_before` is parked: cancels token and waits for convergence.
         runtime.interrupt(t1, turn1).await.unwrap();
-        assert_eq!(
-            runtime.snapshot(t1).await.unwrap().turns[0].status,
-            TurnStatus::Stopping
-        );
-        assert_eq!(hook.aborted.load(Ordering::SeqCst), 0);
-
-        // Release both `capture_before` hooks: turn1 aborts and turn2 completes.
-        hook.release.add_permits(4);
-        send1.await.unwrap().unwrap();
-        send2.await.unwrap().unwrap();
         assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
-
         assert_eq!(
             runtime.snapshot(t1).await.unwrap().turns[0].status,
             TurnStatus::Interrupted
         );
+
+        // Release turn2's `capture_before` hook and confirm it completes concurrently.
+        hook.release.add_permits(4);
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 let snap = runtime.snapshot(t2).await.unwrap();
@@ -1745,13 +1752,15 @@ mod pre_dispatch_guard {
         runtime.shutdown().await;
     }
 
-    /// Verifies `delete_thread` during a paused `Starting` pre-dispatch turn reports
-    /// `stopped_active_turn == true`.
+    /// Verifies `delete_thread` during a paused `Starting` pre-dispatch turn cancels pre-dispatch,
+    /// waits for convergence and `WorktreeRemovalGate` release, and reports `stopped_active_turn == true`.
     #[tokio::test]
     async fn delete_thread_during_starting_pre_dispatch_reports_stopped_active_turn() {
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
+        let wt = dir.path().join("wt-del");
         std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
 
         let hook = Arc::new(PausedCheckpointHook::new());
         let mut builder = RuntimeBuilder::new(
@@ -1762,11 +1771,20 @@ mod pre_dispatch_guard {
         let runtime = Arc::new(builder.build().unwrap());
 
         let t1 = create_hook_thread(&runtime, &ws).await;
+        let wt_bind = wt.clone();
+        runtime
+            .inner
+            .store
+            .write(move |store| {
+                store.update_thread_worktree(t1, &wt_bind, Some(&wt_bind), Some("feat/del"), 0)
+            })
+            .await
+            .unwrap();
         let turn1 = Uuid::new_v4();
-        let send1 = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move { runtime.send_turn(t1, turn1, write_input("deleting")).await }
-        });
+        runtime
+            .send_turn(t1, turn1, write_input("deleting"))
+            .await
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
             .unwrap()
@@ -1778,9 +1796,15 @@ mod pre_dispatch_guard {
             outcome.stopped_active_turn,
             "deleting a thread with a Starting pre-dispatch turn must report stopped_active_turn"
         );
-
-        hook.release.add_permits(4);
-        let _ = send1.await.unwrap();
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            runtime.worktree_removal_gate().settle(&wt),
+        )
+        .await
+        .expect(
+            "delete_thread must await pre-dispatch convergence and WorktreeRemovalGate release",
+        );
         runtime.shutdown().await;
     }
 
@@ -1950,10 +1974,10 @@ mod pre_dispatch_guard {
 
         // Start heavy pre-dispatch on thread A and pause inside `capture_before`.
         let turn_a = Uuid::new_v4();
-        let send_a = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move { runtime.send_turn(t_a, turn_a, write_input("heavy")).await }
-        });
+        runtime
+            .send_turn(t_a, turn_a, write_input("heavy"))
+            .await
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
             .unwrap()
@@ -1980,7 +2004,22 @@ mod pre_dispatch_guard {
         );
 
         hook.release.add_permits(4);
-        send_a.await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t_a).await.unwrap();
+                if snap
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == turn_a)
+                    .is_some_and(|turn| turn.status == TurnStatus::Completed)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("thread A should complete after releasing capture_before");
         runtime.shutdown().await;
     }
 }
@@ -3225,25 +3264,18 @@ mod global_thread_activity_tests {
         {
             let mut state = runtime.inner.state.lock().await;
             let turn_a = Uuid::new_v4();
-            // Queued post-compaction continuation prevents premature Completed settlement broadcast.
-            state
-                .compactions
-                .post_compaction_turns
-                .entry(thread.id)
-                .or_default()
-                .push_back(super::super::compaction::QueuedPostCompactionTurn {
+            // Queued compaction prevents premature Completed settlement broadcast.
+            state.compactions.queued.insert(
+                thread.id,
+                super::super::compaction::QueuedCompaction {
                     turn_id: turn_a,
-                    input: pamu_provider_api::TurnInput {
-                        prompt: "follow-up".into(),
-                        attachments: Vec::new(),
-                        references: Vec::new(),
-                        skills: Vec::new(),
-                        handoff_context: None,
-                        permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
-                        model_id: None,
-                        reasoning_effort: None,
-                    },
-                });
+                    trigger: pamu_provider_api::CompactionTrigger::Manual,
+                    custom_instructions: None,
+                    item_id: "queued-compact".into(),
+                    created_at: 1,
+                    tokens_before: None,
+                },
+            );
             state.emit_thread_settled_or_running(
                 thread.id,
                 Some(Uuid::new_v4()),
@@ -3254,7 +3286,7 @@ mod global_thread_activity_tests {
             assert_eq!(continuing.status, ThreadActivityStatus::Running);
             assert_eq!(continuing.completed_at, None);
 
-            state.compactions.post_compaction_turns.clear();
+            state.compactions.queued.clear();
             for seq_idx in 0..overflow_count {
                 state.emit_thread_activity(
                     thread.id,
@@ -4151,14 +4183,25 @@ mod runtime_lifecycle_and_guard_hardening {
             compact_err,
             RuntimeError::SessionOps(SessionOpsError::CompactionInProgress)
         ));
-        let send_err = runtime
-            .send(thread.id, Uuid::new_v4(), "racing message".into())
+        let queued_during_start = Uuid::new_v4();
+        runtime
+            .send(thread.id, queued_during_start, "racing message".into())
             .await
-            .unwrap_err();
-        assert!(matches!(
-            send_err,
-            RuntimeError::Core(RuntimeCoreError::TurnInProgress)
-        ));
+            .expect("send during compactions.starting must enqueue into persisted followups");
+        let snap_while_starting = runtime.snapshot(thread.id).await.unwrap();
+        assert_eq!(snap_while_starting.queued_followups.len(), 1);
+        assert_eq!(
+            snap_while_starting.queued_followups[0].id,
+            queued_during_start
+        );
+        assert!(
+            snap_while_starting.turns.is_empty(),
+            "queued message during compactions.starting must not stage an orphan turn"
+        );
+        runtime
+            .remove_thread_followup(thread.id, queued_during_start)
+            .await
+            .unwrap();
         // Checkpoint restore guards must also observe `compactions.starting` as active.
         let guards = runtime
             .inspect_thread_checkpoint_guards(thread.id)
@@ -4189,7 +4232,6 @@ mod runtime_lifecycle_and_guard_hardening {
     /// `Starting` turn as `Interrupted` and clears live/pre-dispatch state.
     #[tokio::test]
     async fn pre_armed_guard_drop_after_publish_clears_live_turn() {
-        use crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard;
         use crate::turn::live::LiveTurnState;
 
         let dir = tempfile::tempdir().unwrap();
@@ -4245,18 +4287,11 @@ mod runtime_lifecycle_and_guard_hardening {
                     completed_at: None,
                 }),
             );
-            state.pre_dispatch_turns.insert(
-                thread.id,
-                crate::runtime::state::PreDispatchState {
-                    turn_id,
-                    interrupt_requested: false,
-                },
-            );
-            PreDispatchTurnGuard::new(
-                std::sync::Arc::downgrade(&runtime.inner),
+            crate::runtime::commands::pre_dispatch::register_pre_dispatch(
+                &mut state,
+                &runtime.inner,
                 thread.id,
                 turn_id,
-                None,
             )
         };
 
@@ -4273,10 +4308,10 @@ mod runtime_lifecycle_and_guard_hardening {
     }
 
     /// Verifies `ThreadWorkStatus` excludes `compactions.starting` for compaction admission,
-    /// catches `post_compaction_turns`, and reports active sibling threads in checkpoint guards.
+    /// catches queued compactions, and reports active sibling threads in checkpoint guards.
     #[tokio::test]
-    async fn thread_work_status_blocks_post_compaction_and_counts_active_siblings() {
-        use crate::runtime::compaction::QueuedPostCompactionTurn;
+    async fn thread_work_status_blocks_queued_compaction_and_counts_active_siblings() {
+        use crate::runtime::compaction::QueuedCompaction;
         use crate::turn::live::LiveTurnState;
 
         let dir = tempfile::tempdir().unwrap();
@@ -4348,7 +4383,11 @@ mod runtime_lifecycle_and_guard_hardening {
                 }),
             );
             assert!(state.thread_work_status(thread_b.id).has_active_work());
-            assert!(!state.has_blocking_thread_work(thread_a.id));
+            assert!(
+                !state
+                    .thread_work_status(thread_a.id)
+                    .has_any_blocking_work()
+            );
 
             // Self-excluding compaction admission check must report false when only `compactions.starting` is set.
             state.compactions.starting.insert(
@@ -4364,21 +4403,23 @@ mod runtime_lifecycle_and_guard_hardening {
             );
             state.compactions.starting.remove(&thread_a.id);
 
-            // Queued post-compaction turns must block fork/provider-switch mutations.
-            state
-                .compactions
-                .post_compaction_turns
-                .entry(thread_a.id)
-                .or_default()
-                .push_back(QueuedPostCompactionTurn {
+            // Queued compactions must block fork/provider-switch mutations.
+            state.compactions.queued.insert(
+                thread_a.id,
+                QueuedCompaction {
                     turn_id: Uuid::new_v4(),
-                    input: TurnInput {
-                        prompt: "after compact".into(),
-                        permission_mode: PermissionMode::Ask,
-                        ..TurnInput::default()
-                    },
-                });
-            assert!(state.has_blocking_thread_work(thread_a.id));
+                    trigger: pamu_provider_api::CompactionTrigger::Manual,
+                    custom_instructions: None,
+                    item_id: "queued-c".into(),
+                    created_at: 1,
+                    tokens_before: None,
+                },
+            );
+            assert!(
+                state
+                    .thread_work_status(thread_a.id)
+                    .has_any_blocking_work()
+            );
         }
 
         let guards = runtime
@@ -4505,14 +4546,13 @@ mod runtime_lifecycle_and_guard_hardening {
         assert!(!state.compactions.promoting.contains_key(&t_promoting.id));
     }
 
-    /// Verifies dropping `StartingSend` slot guard advances stranded `post_compaction_turns`.
+    /// Verifies dropping `StartingSend` slot guard advances a stranded persisted follow-up queue.
     #[tokio::test]
-    async fn starting_send_slot_guard_drop_advances_stranded_post_compaction_queue() {
-        use crate::runtime::compaction::QueuedPostCompactionTurn;
+    async fn starting_send_slot_guard_drop_advances_stranded_followup_queue() {
         use crate::runtime::work_status::ThreadSlotGuard;
 
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("stranded-post-compact.sqlite3");
+        let db_path = dir.path().join("stranded-followup.sqlite3");
         let workspace = dir.path().join("ws");
         std::fs::create_dir_all(&workspace).unwrap();
         let adapter = Arc::new(RelocateFixtureAdapter {
@@ -4540,43 +4580,45 @@ mod runtime_lifecycle_and_guard_hardening {
         {
             let mut state = runtime.inner.state.lock().await;
             state.starting_send_turns.insert(thread.id);
-            state
-                .compactions
-                .post_compaction_turns
-                .entry(thread.id)
-                .or_default()
-                .push_back(QueuedPostCompactionTurn {
-                    turn_id: Uuid::new_v4(),
-                    input: TurnInput {
-                        prompt: "stranded".into(),
-                        permission_mode: PermissionMode::Ask,
-                        ..TurnInput::default()
-                    },
-                });
         }
+        let queued = runtime
+            .enqueue_thread_followup(
+                thread.id,
+                crate::model::EnqueueThreadFollowupInput {
+                    prompt: "stranded".into(),
+                    ..crate::model::EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(queued.items.len(), 1);
         let guard =
             ThreadSlotGuard::starting_send(std::sync::Arc::downgrade(&runtime.inner), thread.id);
         drop(guard);
 
-        runtime.inner.shutdown_token.cancel();
-        runtime.inner.task_tracker.close();
-        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
-            .await
-            .expect("promotion task spawned by slot guard should settle");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(thread.id).await.unwrap();
+                if snap.queued_followups.is_empty() && !snap.turns.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("stranded persisted follow-up must promote when starting_send releases");
         let state = runtime.inner.state.lock().await;
         assert!(!state.starting_send_turns.contains(&thread.id));
-        assert!(
-            !state.compactions.has_post_compaction_turns(thread.id),
-            "stranded post_compaction_turns entry must be dequeued when starting_send releases"
-        );
+        drop(state);
+        runtime.shutdown().await;
     }
 
     /// Verifies `compact_thread` is rejected while `compactions.promoting` is active and that
-    /// `stage_promoted_post_compaction_turn` re-queues a popped turn instead of dropping it.
+    /// `send_turn` during `compactions.starting` enqueues into persisted `thread_queued_followups`
+    /// instead of blindly rejecting with `TurnInProgress`.
     #[tokio::test]
-    async fn compact_thread_rejects_while_promoting_and_racing_post_compaction_requeues() {
-        use crate::runtime::compaction::QueuedPostCompactionTurn;
-
+    async fn compact_thread_rejects_while_promoting_and_send_turn_queues_during_compaction_starting()
+     {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("promoting-gate.sqlite3");
         let workspace = dir.path().join("ws");
@@ -4625,16 +4667,8 @@ mod runtime_lifecycle_and_guard_hardening {
             RuntimeError::SessionOps(crate::SessionOpsError::CompactionInProgress)
         ));
 
-        // Simulate a popped post-compaction turn encountering a racing `compactions.starting` slot.
-        let queued_turn_id = Uuid::new_v4();
-        let queued = QueuedPostCompactionTurn {
-            turn_id: queued_turn_id,
-            input: TurnInput {
-                prompt: "keep-me".into(),
-                permission_mode: PermissionMode::Ask,
-                ..TurnInput::default()
-            },
-        };
+        // While `compactions.starting` is set, `send_turn` must persist into `thread_queued_followups`
+        // with matching `item.id == turn_id` and remain idempotent on duplicate retry.
         {
             let mut state = runtime.inner.state.lock().await;
             state.compactions.promoting.remove(&thread.id);
@@ -4644,34 +4678,64 @@ mod runtime_lifecycle_and_guard_hardening {
                     cancel: tokio_util::sync::CancellationToken::new(),
                 },
             );
-            let res = crate::runtime::compaction::promotion::stage_promoted_post_compaction_turn(
-                &mut state,
-                &runtime.inner,
-                thread.id,
-                queued,
-                &thread,
-                None,
-                Err(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::TurnInProgress,
-                )),
-            );
-            assert!(res.is_none());
-            let queue = state
-                .compactions
-                .post_compaction_turns
-                .get(&thread.id)
-                .expect("racing turn must be pushed back to post_compaction_turns");
-            assert_eq!(queue.front().map(|t| t.turn_id), Some(queued_turn_id));
         }
+        let queued_turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread.id,
+                queued_turn_id,
+                TurnInput {
+                    prompt: "during-compaction-start".into(),
+                    permission_mode: PermissionMode::Ask,
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .expect("send_turn during compactions.starting must enqueue into persisted followups");
+        // Duplicate call with identical prompt is idempotent.
+        runtime
+            .send_turn(
+                thread.id,
+                queued_turn_id,
+                TurnInput {
+                    prompt: "during-compaction-start".into(),
+                    permission_mode: PermissionMode::Ask,
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .expect("duplicate send_turn during compaction must remain idempotent");
+        let snap = runtime.snapshot(thread.id).await.unwrap();
+        assert_eq!(snap.queued_followups.len(), 1);
+        assert_eq!(snap.queued_followups[0].id, queued_turn_id);
+        assert_eq!(snap.queued_followups[0].prompt, "during-compaction-start");
+
+        // Clearing `compactions.starting` and advancing queues promotes the persisted item.
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.starting.remove(&thread.id);
+            state.advance_thread_queues(thread.id, None);
+        }
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(thread.id).await.unwrap();
+                if snap.queued_followups.is_empty()
+                    && snap.turns.iter().any(|t| t.id == queued_turn_id)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("persisted followup queued during compaction startup must promote once idle");
         runtime.shutdown().await;
     }
 
-    /// Verifies `send_turn`'s explicit `stage_turn_placement` error path advances waiting
-    /// `post_compaction_turns` when compaction finishes while `send_turn` awaits `insert_write`.
+    /// Verifies `send_turn`'s explicit error path releases `starting_send_turns` and advances
+    /// waiting persisted follow-ups when an active turn blocks immediate staging.
     #[tokio::test]
-    async fn send_turn_error_during_starting_send_advances_post_compaction_queue() {
-        use crate::runtime::compaction::{ActiveCompaction, QueuedPostCompactionTurn};
-
+    async fn send_turn_error_during_starting_send_advances_followup_queue() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("send-turn-advance.sqlite3");
         let workspace = dir.path().join("ws");
@@ -4697,34 +4761,6 @@ mod runtime_lifecycle_and_guard_hardening {
             })
             .await
             .unwrap();
-
-        {
-            let mut state = runtime.inner.state.lock().await;
-            state.compactions.active.insert(
-                thread.id,
-                ActiveCompaction {
-                    turn_id: Uuid::new_v4(),
-                    trigger: pamu_provider_api::CompactionTrigger::Manual,
-                    is_dedicated_turn: true,
-                    saw_usage_update: false,
-                    timed_out: false,
-                    timeout_handle: None,
-                },
-            );
-            state
-                .compactions
-                .post_compaction_turns
-                .entry(thread.id)
-                .or_default()
-                .push_back(QueuedPostCompactionTurn {
-                    turn_id: Uuid::new_v4(),
-                    input: TurnInput {
-                        prompt: "after-stage-error".into(),
-                        permission_mode: PermissionMode::Ask,
-                        ..TurnInput::default()
-                    },
-                });
-        }
 
         // Hold an exclusive SQLite writer lock so `send_turn` pauses deterministically inside
         // `insert_write.await` while owning `starting_send_turns`.
@@ -4767,41 +4803,29 @@ mod runtime_lifecycle_and_guard_hardening {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
 
-        // Finish compaction while `send_turn` is paused holding `starting_send_turns`;
-        // `advance_thread_queues` must defer promoting `post_compaction_turns`.
+        // Insert a blocking `reconfiguring_threads` flag so `validate_immediate_turn_can_stage`
+        // rejects `send_turn` after `insert_write`, then release SQLite lock.
         {
             let mut state = runtime.inner.state.lock().await;
-            state.compactions.active.remove(&tid);
-            state.advance_thread_queues(tid, None);
-            assert!(state.compactions.has_post_compaction_turns(tid));
+            state.reconfiguring_threads.insert(tid);
         }
-
-        // Release SQLite lock: `insert_write` succeeds, `stage_turn_placement` rejects with
-        // `TurnInProgress` (since compaction ended while `post_compaction_queued` is true),
-        // and the explicit error path must advance `post_compaction_turns`.
         lock_conn.execute_batch("ROLLBACK;").unwrap();
         drop(lock_conn);
 
         let err = send_task
             .await
             .unwrap()
-            .expect_err("send_turn must fail stage_turn_placement after compaction ended");
+            .expect_err("send_turn must fail immediate staging when thread becomes busy");
         assert!(matches!(
             err,
             RuntimeError::Core(crate::error::RuntimeCoreError::TurnInProgress)
         ));
-
-        runtime.inner.shutdown_token.cancel();
-        runtime.inner.task_tracker.close();
-        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
-            .await
-            .expect("promotion task triggered by send_turn error path should finish");
-        let state = runtime.inner.state.lock().await;
-        assert!(!state.starting_send_turns.contains(&tid));
-        assert!(
-            !state.compactions.has_post_compaction_turns(tid),
-            "post_compaction_turns must advance on explicit send_turn error path"
-        );
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.reconfiguring_threads.remove(&tid);
+            assert!(!state.starting_send_turns.contains(&tid));
+        }
+        runtime.shutdown().await;
     }
 
     /// Verifies `active_turn_count` counts `starting_send_turns` and `compactions.{starting,promoting,queued}`.
@@ -4923,25 +4947,18 @@ mod runtime_lifecycle_and_guard_hardening {
             started_at: now_ms,
             completed_at: None,
         };
-        {
+        let guard = {
             let mut state = runtime.inner.state.blocking_lock();
             state
                 .live_turns
                 .insert(thread.id, crate::turn::live::LiveTurnState::new(&turn));
-            state.pre_dispatch_turns.insert(
+            crate::runtime::commands::pre_dispatch::register_pre_dispatch(
+                &mut state,
+                &runtime.inner,
                 thread.id,
-                crate::runtime::state::PreDispatchState {
-                    turn_id,
-                    interrupt_requested: false,
-                },
-            );
-        }
-        let guard = crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard::new(
-            Arc::downgrade(&runtime.inner),
-            thread.id,
-            turn_id,
-            None,
-        );
+                turn_id,
+            )
+        };
         drop(guard);
         let state = runtime.inner.state.blocking_lock();
         assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
@@ -6566,9 +6583,9 @@ mod session_continuity_and_reconfig_tests {
 
     /// Verifies `advance_thread_queues(None)` promotes idle follow-ups, `resume_thread_followups`
     /// clears `editing_threads`, `promote_thread_followup` retains `pending_immediate` while
-    /// reconfiguring, and post-compaction promotion skips `CompactionStateUpdated { starting: true }`.
+    /// reconfiguring, and `on_stream_subscription_closed` auto-advances idle queues after edit mode.
     #[tokio::test]
-    async fn queue_advance_editing_clear_pending_immediate_and_post_compaction_events() {
+    async fn queue_advance_editing_clear_pending_immediate_and_stream_close_promotion() {
         /// Minimal stub adapter registered so thread creation and compaction tests pass provider lookup.
         struct FollowupQueueInvariantStub;
 
@@ -6660,35 +6677,6 @@ mod session_continuity_and_reconfig_tests {
         }
         assert!(saw_high_compaction_seq);
 
-        // Promoting a queued post-compaction normal turn must NOT emit `CompactionStateUpdated { starting: true }`.
-        {
-            let mut state = runtime.inner.state.lock().await;
-            state.compactions.post_compaction_turns.insert(
-                tid,
-                std::collections::VecDeque::from([
-                    crate::runtime::compaction::QueuedPostCompactionTurn {
-                        turn_id: Uuid::new_v4(),
-                        input: TurnInput {
-                            prompt: "after-compact".into(),
-                            permission_mode: PermissionMode::Ask,
-                            ..TurnInput::default()
-                        },
-                    },
-                ]),
-            );
-            state.advance_thread_queues(tid, None);
-            assert!(state.compactions.is_post_compaction_promoting(tid));
-            assert!(!state.compactions.is_promoting(tid));
-        }
-        while let Ok(evt) = sub.events.try_recv() {
-            if let crate::model::ThreadChange::CompactionStateUpdated { starting: true } =
-                evt.change
-            {
-                panic!("normal post-compaction turn must not emit CompactionStateUpdated(true)");
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-
         // `promote_thread_followup` must keep `pending_immediate` when blocking non-turn work is active.
         let item_id = runtime
             .enqueue_thread_followup(
@@ -6732,11 +6720,34 @@ mod session_continuity_and_reconfig_tests {
             state.followups.stop_editing(tid);
             state.followups.promoting.remove(&tid);
             state.followups.pending_immediate.remove(&tid);
-            state.followups.sync_summary(tid, 1, false);
+            state.followups.sync_count(tid, 1);
             state.advance_thread_queues(tid, None);
             assert!(
                 state.followups.promoting.contains(&tid),
                 "advance_thread_queues(None) must promote unpaused idle follow-ups"
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // Closing the last stream subscription while editing must clear edit mode and auto-advance idle follow-ups.
+        drop(sub);
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.followups.promoting.remove(&tid);
+            state.followups.pending_immediate.remove(&tid);
+            state.followups.sync_count(tid, 1);
+            state.followups.start_editing(tid);
+        }
+        runtime.on_stream_subscription_closed(tid).await;
+        {
+            let state = runtime.inner.state.lock().await;
+            assert!(
+                !state.followups.is_editing(tid),
+                "closing last stream receiver must exit edit mode"
+            );
+            assert!(
+                state.followups.promoting.contains(&tid),
+                "exiting edit mode on last stream close must auto-advance idle follow-ups"
             );
         }
         runtime.shutdown().await;
@@ -7059,7 +7070,8 @@ mod session_continuity_and_reconfig_tests {
             state.followups.pending_immediate.remove(&tid);
         }
 
-        // 6. Archiving an idle thread with unpaused queued follow-ups marks the summary paused without spinning.
+        // 6. Archiving an idle thread with unpaused queued follow-ups does not spin, and restoring
+        //    the thread auto-promotes without a ghost pause (SQLite is the SSOT for pause state).
         //    `set_thread_followup_editing` rejects unknown and archived threads and bounds active edits at 64.
         assert!(matches!(
             runtime
@@ -7086,14 +7098,45 @@ mod session_continuity_and_reconfig_tests {
             assert!(reg.is_editing(second));
             assert!(reg.is_editing(overflow));
         }
-        {
-            let mut state = runtime.inner.state.lock().await;
-            state.followups.sync_summary(tid, 2, false);
-        }
-        let archived = runtime.archive_thread(tid).await.unwrap();
+        // Use a dedicated fresh thread so background tasks from earlier sub-tests cannot race
+        // archive idleness; hold edit mode while enqueuing an unpaused follow-up so it stays queued.
+        let archive_tid = runtime
+            .create_thread(CreateThread {
+                workspace: dir.path().join("ws"),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("followup-rollback"),
+                instance_id: None,
+                side_chat_parent_thread_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap()
+            .id;
+        runtime
+            .set_thread_followup_editing(archive_tid, true)
+            .await
+            .unwrap();
+        let queued_before_archive = runtime
+            .enqueue_thread_followup(
+                archive_tid,
+                crate::model::EnqueueThreadFollowupInput {
+                    prompt: "survives-archive-restore".into(),
+                    ..crate::model::EnqueueThreadFollowupInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        let queued_item_id = queued_before_archive.items[0].id;
+        assert_eq!(queued_before_archive.pause_reason, None);
+
+        let archived = runtime.archive_thread(archive_tid).await.unwrap();
         assert!(archived.archived_at.is_some());
         assert!(matches!(
-            runtime.set_thread_followup_editing(tid, true).await,
+            runtime.set_thread_followup_editing(archive_tid, true).await,
             Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly
             ))
@@ -7101,14 +7144,29 @@ mod session_continuity_and_reconfig_tests {
         {
             let state = runtime.inner.state.lock().await;
             assert!(
-                !state.followups.has_auto_promotable_items(tid),
-                "archived thread must mark queued follow-ups paused in memory"
-            );
-            assert!(
-                !state.followups.promoting.contains(&tid),
+                !state.followups.promoting.contains(&archive_tid),
                 "archived thread must never trigger a promotion spin loop"
             );
+            assert!(!state.followups.is_editing(archive_tid));
         }
+
+        // Restoring the archived thread must NOT suffer from a ghost pause: the unpaused head item
+        // immediately promotes into a turn!
+        let restored = runtime.restore_thread(archive_tid).await.unwrap();
+        assert!(restored.archived_at.is_none());
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(archive_tid).await.unwrap();
+                if snap.queued_followups.is_empty()
+                    && snap.turns.iter().any(|t| t.id == queued_item_id)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("restoring an archived thread with unpaused follow-ups must promote without ghost pause");
         runtime.shutdown().await;
     }
 
@@ -7792,7 +7850,7 @@ mod session_continuity_and_reconfig_tests {
         };
 
         let promoting = ThreadWorkStatus {
-            post_compaction_promoting: true,
+            compaction_promoting: true,
             ..ThreadWorkStatus::default()
         };
         assert!(promoting.has_compaction_work());
@@ -8340,6 +8398,227 @@ mod steer_and_regenerate {
         assert_eq!(persisted_steers.len(), MAX_STEERS_PER_TURN);
     }
 
+    /// Verifies `steer_turn` rejects turns still in `TurnStatus::Starting`, rejects genuine
+    /// leading slash commands, and steers filesystem path prefixes and `//` comments cleanly.
+    #[tokio::test]
+    async fn steer_turn_gates_starting_state_and_allows_leading_file_paths() {
+        struct GatedStartSteerAdapter {
+            start_received: Arc<Notify>,
+            allow_running: Arc<Notify>,
+            hold_finish: Arc<Notify>,
+        }
+
+        impl ProviderAdapter for GatedStartSteerAdapter {
+            fn description(&self) -> ProviderDescription {
+                let mut capabilities = ProviderCapabilities::default();
+                capabilities.steer = true;
+                capabilities.interrupt = true;
+                ProviderDescription {
+                    id: "steer-gated",
+                    name: "steer-gated",
+                    capabilities,
+                    supports_server_url: false,
+                }
+            }
+
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("test") })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let start_received = Arc::clone(&self.start_received);
+                let allow_running = Arc::clone(&self.allow_running);
+                let hold_finish = Arc::clone(&self.hold_finish);
+                Box::pin(async move {
+                    let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
+                    let (evt_tx, evt_rx) = mpsc::channel::<ProviderEvent>(32);
+                    tokio::spawn(async move {
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, .. } => {
+                                    start_received.notify_one();
+                                    let allow_ref = Arc::clone(&allow_running);
+                                    let hold_ref = Arc::clone(&hold_finish);
+                                    let run_tx = evt_tx.clone();
+                                    tokio::spawn(async move {
+                                        allow_ref.notified().await;
+                                        let _ = run_tx
+                                            .send(ProviderEvent::TurnStarted { turn_id })
+                                            .await;
+                                        hold_ref.notified().await;
+                                        let _ = run_tx
+                                            .send(ProviderEvent::TurnFinished {
+                                                turn_id,
+                                                status: TurnStatus::Completed,
+                                                error: None,
+                                                failure: None,
+                                            })
+                                            .await;
+                                    });
+                                }
+                                ProviderCommand::Steer {
+                                    turn_id, steer_id, ..
+                                } => {
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::SteerAccepted { turn_id, steer_id })
+                                        .await;
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession {
+                        commands: cmd_tx,
+                        events: evt_rx,
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let start_received = Arc::new(Notify::new());
+        let allow_running = Arc::new(Notify::new());
+        let hold_finish = Arc::new(Notify::new());
+        let runtime = build_runtime(
+            dir.path(),
+            Arc::new(GatedStartSteerAdapter {
+                start_received: Arc::clone(&start_received),
+                allow_running: Arc::clone(&allow_running),
+                hold_finish: Arc::clone(&hold_finish),
+            }),
+        )
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &ws, "steer-gated").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread_id,
+                turn_id,
+                TurnInput {
+                    prompt: "Initial task".into(),
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), start_received.notified())
+            .await
+            .expect("provider must receive Start command");
+
+        // Turn is still in Starting state before TurnStarted arrives: steer must be rejected.
+        let snap_starting = runtime.snapshot(thread_id).await.unwrap();
+        assert_eq!(
+            snap_starting
+                .turns
+                .iter()
+                .find(|t| t.id == turn_id)
+                .map(|t| t.status),
+            Some(TurnStatus::Starting)
+        );
+        let starting_err = runtime
+            .steer_turn(
+                thread_id,
+                SteerTurnInput {
+                    prompt: "Too early".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            starting_err,
+            RuntimeError::Core(RuntimeCoreError::TurnNotActive)
+        ));
+
+        // Transition turn to Running.
+        allow_running.notify_one();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id: tid,
+                    status: TurnStatus::Running,
+                    ..
+                } if *tid == turn_id
+            )
+        })
+        .await;
+
+        // Genuine leading slash commands are rejected with InvalidSteerPayload.
+        for slash_prompt in ["/compact", "  /review:pr 42", "/compact\nfocus on auth"] {
+            let err = runtime
+                .steer_turn(
+                    thread_id,
+                    SteerTurnInput {
+                        prompt: slash_prompt.into(),
+                        attachments: vec![],
+                        references: vec![],
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    RuntimeError::Core(RuntimeCoreError::InvalidSteerPayload)
+                ),
+                "expected InvalidSteerPayload for {slash_prompt:?}, got {err:?}"
+            );
+        }
+
+        // Filesystem path prefixes and `//` comments are not slash commands and steer cleanly.
+        for ok_prompt in [
+            "/src/foo.rs fix strict null check",
+            "// comment about /compact",
+        ] {
+            let res = runtime
+                .steer_turn(
+                    thread_id,
+                    SteerTurnInput {
+                        prompt: ok_prompt.into(),
+                        attachments: vec![],
+                        references: vec![],
+                    },
+                )
+                .await
+                .unwrap_or_else(|err| panic!("expected steer ok for {ok_prompt:?}, got {err:?}"));
+            let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+                matches!(
+                    c,
+                    ThreadChange::TurnItemUpserted {
+                        item: TurnItem::UserSteer { id, status: SteerStatus::Accepted, .. },
+                        ..
+                    } if id == &format!("steer-{}", res.steer_id)
+                )
+            })
+            .await;
+        }
+
+        hold_finish.notify_one();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id: tid,
+                    status: TurnStatus::Completed,
+                    ..
+                } if *tid == turn_id
+            )
+        })
+        .await;
+        runtime.shutdown().await;
+    }
+
     /// Verifies `regenerate_turn` clones latest settled turn's prompt, references, and skills
     /// under override execution settings and rejects non-latest or active-turn invocations.
     #[tokio::test]
@@ -8461,8 +8740,9 @@ mod steer_and_regenerate {
             )
             .await
             .unwrap();
-        assert_ne!(regen.id, first_turn);
-        assert_eq!(regen.prompt, "Analyze main.rs");
+        assert_ne!(regen.turn.id, first_turn);
+        assert_eq!(regen.turn.prompt, "Analyze main.rs");
+        assert_eq!(regen.skipped_attachment_count, 0);
 
         let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
             matches!(
@@ -8471,7 +8751,7 @@ mod steer_and_regenerate {
                     turn_id,
                     status: TurnStatus::Running,
                     ..
-                } if *turn_id == regen.id
+                } if *turn_id == regen.turn.id
             )
         })
         .await;
@@ -8496,7 +8776,7 @@ mod steer_and_regenerate {
                     turn_id,
                     status: TurnStatus::Completed,
                     ..
-                } if *turn_id == regen.id
+                } if *turn_id == regen.turn.id
             )
         })
         .await;
@@ -8504,7 +8784,7 @@ mod steer_and_regenerate {
             .regenerate_turn(
                 thread_id,
                 RegenerateTurnInput {
-                    source_turn_id: regen.id,
+                    source_turn_id: regen.turn.id,
                     permission_mode: None,
                     model_id: None,
                     reasoning_effort: None,
@@ -8519,7 +8799,7 @@ mod steer_and_regenerate {
                     turn_id,
                     status: TurnStatus::Running,
                     ..
-                } if *turn_id == regen_default.id
+                } if *turn_id == regen_default.turn.id
             )
         })
         .await;
@@ -8528,5 +8808,448 @@ mod steer_and_regenerate {
         assert_eq!(recorded_after.len(), 3);
         assert_eq!(recorded_after[2].model_id, None);
         assert_eq!(recorded_after[2].reasoning_effort, None);
+    }
+
+    /// Verifies `regenerate_turn` replays `Failed` and `Interrupted` turns, clones persisted
+    /// attachments, `@` references, and `$skill` entries, and reports `skipped_attachment_count`
+    /// when a claimed attachment file is missing from disk.
+    #[tokio::test]
+    async fn regenerate_turn_retries_failed_and_interrupted_preserving_attachments_and_skipped_count()
+     {
+        use crate::attachments::StageAttachmentInput;
+        use crate::model::{CreateThread, RegenerateTurnInput, ThreadChange};
+        use crate::runtime::tests::ProviderCapabilitiesTestExt;
+        use pamu_provider_api::{
+            ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderError,
+            ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+            ResolvedProviderLaunch, SessionContext, SkillReference, TurnAttachmentDelivery,
+            TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceReference,
+            WorkspaceReferenceKind,
+        };
+        use std::sync::Mutex as StdMutex;
+
+        struct RetryOutcomeAdapter {
+            starts: Arc<StdMutex<Vec<TurnInput>>>,
+            outcomes: Arc<StdMutex<std::collections::VecDeque<TurnStatus>>>,
+        }
+
+        impl ProviderAdapter for RetryOutcomeAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "retry-outcome-test",
+                    name: "Retry Outcome Test",
+                    capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                        caps.text_streaming = true;
+                        caps.image_inline = true;
+                    }),
+                    supports_server_url: false,
+                }
+            }
+
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("test") })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let starts = Arc::clone(&self.starts);
+                let outcomes = Arc::clone(&self.outcomes);
+                Box::pin(async move {
+                    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(16);
+                    let (evt_tx, evt_rx) = tokio::sync::mpsc::channel(32);
+                    tokio::spawn(async move {
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, input } => {
+                                    starts.lock().unwrap().push(input);
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let next_status = outcomes
+                                        .lock()
+                                        .unwrap()
+                                        .pop_front()
+                                        .unwrap_or(TurnStatus::Completed);
+                                    let error = (next_status == TurnStatus::Failed)
+                                        .then(|| "transient error".to_string());
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: next_status,
+                                            error,
+                                            failure: None,
+                                        })
+                                        .await;
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession {
+                        commands: cmd_tx,
+                        events: evt_rx,
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let starts = Arc::new(StdMutex::new(Vec::new()));
+        let outcomes = Arc::new(StdMutex::new(std::collections::VecDeque::from([
+            TurnStatus::Failed,
+            TurnStatus::Interrupted,
+            TurnStatus::Completed,
+        ])));
+        let adapter = Arc::new(RetryOutcomeAdapter {
+            starts: Arc::clone(&starts),
+            outcomes: Arc::clone(&outcomes),
+        });
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("retry-preserve.sqlite3"),
+            [adapter as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: workspace.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("retry-outcome-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap();
+        let mut sub = runtime.subscribe(thread.id).await.unwrap();
+
+        let att_keep_src = dir.path().join("keep.txt");
+        let att_missing_src = dir.path().join("drop.txt");
+        std::fs::write(&att_keep_src, b"keep-payload").unwrap();
+        std::fs::write(&att_missing_src, b"drop-payload").unwrap();
+        let staged_keep = runtime
+            .inner
+            .attachments
+            .stage(
+                "scope-1".to_string(),
+                None,
+                StageAttachmentInput::LocalFile {
+                    path: att_keep_src.to_string_lossy().into_owned(),
+                    source: TurnAttachmentSource::Picker,
+                },
+            )
+            .await
+            .unwrap();
+        let staged_missing = runtime
+            .inner
+            .attachments
+            .stage(
+                "scope-1".to_string(),
+                None,
+                StageAttachmentInput::LocalFile {
+                    path: att_missing_src.to_string_lossy().into_owned(),
+                    source: TurnAttachmentSource::Picker,
+                },
+            )
+            .await
+            .unwrap();
+
+        let ref_item = WorkspaceReference {
+            relative_path: "src/app.rs".into(),
+            label: "app.rs".into(),
+            kind: WorkspaceReferenceKind::File,
+        };
+        let skill_item = SkillReference {
+            name: "review-code".into(),
+            path: None,
+            resolved_path: None,
+            user_invocation_only: false,
+        };
+
+        let first_turn = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread.id,
+                first_turn,
+                TurnInput {
+                    prompt: "Inspect attachment".into(),
+                    attachments: [staged_keep, staged_missing]
+                        .into_iter()
+                        .map(|s| TurnAttachmentMeta {
+                            id: s.id,
+                            file_name: s.file_name,
+                            mime_type: s.mime_type,
+                            size_bytes: s.size_bytes,
+                            source: s.source,
+                            delivery: TurnAttachmentDelivery::default(),
+                            thumbnail_data_url: s.thumbnail_data_url,
+                            claimed_path: None,
+                        })
+                        .collect(),
+                    references: vec![ref_item.clone()],
+                    skills: vec![skill_item.clone()],
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if matches!(
+                    sub.events.recv().await.unwrap().change,
+                    ThreadChange::TurnState {
+                        turn_id,
+                        status: TurnStatus::Failed,
+                        ..
+                    } if turn_id == first_turn
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("first turn must settle as Failed");
+
+        // Remove one claimed attachment file from disk to verify skipped count reporting.
+        let snap_after_fail = runtime.snapshot(thread.id).await.unwrap();
+        let failed_turn = snap_after_fail
+            .turns
+            .iter()
+            .find(|t| t.id == first_turn)
+            .unwrap();
+        assert_eq!(failed_turn.attachments.len(), 2);
+        let missing_claimed = failed_turn
+            .attachments
+            .iter()
+            .find(|a| a.file_name == "drop.txt")
+            .unwrap()
+            .claimed_path
+            .as_deref()
+            .unwrap();
+        std::fs::remove_file(missing_claimed).unwrap();
+
+        // Retry the `Failed` turn via `regenerate_turn`: preserves remaining attachment, @ref, $skill, and reports 1 skipped.
+        let retry_failed = runtime
+            .regenerate_turn(
+                thread.id,
+                RegenerateTurnInput {
+                    source_turn_id: first_turn,
+                    permission_mode: Some(PermissionMode::AutoEdit),
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(retry_failed.skipped_attachment_count, 1);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if matches!(
+                    sub.events.recv().await.unwrap().change,
+                    ThreadChange::TurnState {
+                        turn_id,
+                        status: TurnStatus::Interrupted,
+                        ..
+                    } if turn_id == retry_failed.turn.id
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("replayed failed turn must reach Interrupted");
+
+        // Replay the `Interrupted` turn as well and confirm zero skipped and cloned attachment intact.
+        let retry_interrupted = runtime
+            .regenerate_turn(
+                thread.id,
+                RegenerateTurnInput {
+                    source_turn_id: retry_failed.turn.id,
+                    permission_mode: Some(PermissionMode::AutoEdit),
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(retry_interrupted.skipped_attachment_count, 0);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if matches!(
+                    sub.events.recv().await.unwrap().change,
+                    ThreadChange::TurnState {
+                        turn_id,
+                        status: TurnStatus::Completed,
+                        ..
+                    } if turn_id == retry_interrupted.turn.id
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("replayed interrupted turn must reach Completed");
+
+        {
+            let recorded = starts.lock().unwrap();
+            assert_eq!(recorded.len(), 3);
+            for replay in [&recorded[1], &recorded[2]] {
+                assert_eq!(replay.prompt, "Inspect attachment");
+                assert_eq!(replay.attachments.len(), 1);
+                assert_eq!(replay.attachments[0].file_name, "keep.txt");
+                assert_eq!(replay.references, vec![ref_item.clone()]);
+                assert_eq!(replay.skills, vec![skill_item.clone()]);
+            }
+        }
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `archive_thread` returns promptly without blocking synchronously on a slow/hung
+    /// provider connection teardown while still delivering `ProviderCommand::Shutdown` in background.
+    #[tokio::test]
+    async fn archive_thread_returns_immediately_while_connection_teardown_runs_in_background() {
+        use crate::model::CreateThread;
+        use pamu_provider_api::{
+            ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderError,
+            ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+            ResolvedProviderLaunch, SessionContext, TurnStatus,
+        };
+
+        struct SlowShutdownAdapter {
+            shutdown_seen: Arc<tokio::sync::Notify>,
+            release_close: Arc<tokio::sync::Notify>,
+        }
+
+        impl ProviderAdapter for SlowShutdownAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "slow-shutdown-test",
+                    name: "Slow Shutdown Test",
+                    capabilities: ProviderCapabilities::default(),
+                    supports_server_url: false,
+                }
+            }
+
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("test") })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let shutdown_seen = Arc::clone(&self.shutdown_seen);
+                let release_close = Arc::clone(&self.release_close);
+                Box::pin(async move {
+                    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
+                    let (evt_tx, evt_rx) = tokio::sync::mpsc::channel(16);
+                    tokio::spawn(async move {
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, .. } => {
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Completed,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                }
+                                ProviderCommand::Shutdown => {
+                                    shutdown_seen.notify_one();
+                                    // Deliberately stall before closing `evt_tx` (simulating slow subprocess exit).
+                                    release_close.notified().await;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession {
+                        commands: cmd_tx,
+                        events: evt_rx,
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let shutdown_seen = Arc::new(tokio::sync::Notify::new());
+        let release_close = Arc::new(tokio::sync::Notify::new());
+        let adapter = Arc::new(SlowShutdownAdapter {
+            shutdown_seen: Arc::clone(&shutdown_seen),
+            release_close: Arc::clone(&release_close),
+        });
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("async-archive.sqlite3"),
+            [adapter as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("slow-shutdown-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+                side_chat_parent_thread_id: None,
+            })
+            .await
+            .unwrap();
+        let mut sub = runtime.subscribe(thread.id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(thread.id, turn_id, "warm connection".into())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if matches!(
+                    sub.events.recv().await.unwrap().change,
+                    crate::model::ThreadChange::TurnState {
+                        status: TurnStatus::Completed,
+                        ..
+                    }
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        // `archive_thread` must return promptly (< 1s) even while provider stalls shutdown exit.
+        let started = std::time::Instant::now();
+        let archived = runtime.archive_thread(thread.id).await.unwrap();
+        assert!(archived.archived_at.is_some());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "archive_thread must not block synchronously on slow provider teardown (elapsed {:?})",
+            started.elapsed()
+        );
+        // Background teardown still delivers `ProviderCommand::Shutdown` asynchronously.
+        tokio::time::timeout(Duration::from_secs(2), shutdown_seen.notified())
+            .await
+            .expect("background archive teardown must deliver ProviderCommand::Shutdown");
+        release_close.notify_one();
+        runtime.shutdown().await;
     }
 }

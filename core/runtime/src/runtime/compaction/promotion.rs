@@ -1,19 +1,15 @@
-//! Off-lock background promotion tasks for queued compactions and post-compaction normal turns.
-//! Post-compaction normal turns hand off to the unified `dispatch_prepared_turn` pipeline.
+//! Off-lock background promotion task for queued context compactions.
 
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 
-use pamu_provider_api::{ProviderAdapter, ResolvedProviderLaunch, TurnInput, TurnStatus};
+use pamu_provider_api::{ResolvedProviderLaunch, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     model::{Thread, ThreadChange, Turn},
     runtime::{
-        commands::pre_dispatch::{
-            PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
-            ensure_no_active_restore, enter_local_worktree_guard, prepare_session_mcps,
-        },
-        state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
+        commands::pre_dispatch::{enter_local_worktree_guard, prepare_session_mcps},
+        state::{RuntimeInner, State, TurnStatusUpdate},
         work_status::ThreadSlotGuard,
     },
     support::now_epoch_millis,
@@ -22,7 +18,7 @@ use crate::{
 
 use tokio_util::sync::CancellationToken;
 
-use super::{CompactionDispatchContext, QueuedCompaction, QueuedPostCompactionTurn};
+use super::{CompactionDispatchContext, QueuedCompaction};
 
 /// Resolves an unarchived, non-deleting thread record for background promotion tasks.
 async fn load_promotable_thread(inner: &RuntimeInner, thread_id: Uuid) -> Option<Thread> {
@@ -281,221 +277,4 @@ fn dispatch_promoted_compaction_locked(
     for notice in notices {
         state.receive_provider_notice(thread_id, Some(queued.turn_id), notice);
     }
-}
-
-/// Settles a failed promoted post-compaction turn and advances the thread's promotion queue.
-fn fail_promoted_post_compaction_turn(
-    state: &mut State,
-    thread_id: Uuid,
-    turn_id: Uuid,
-    message: String,
-) {
-    state.set_status(
-        thread_id,
-        turn_id,
-        TurnStatusUpdate {
-            status: TurnStatus::Failed,
-            error: Some(message),
-            failure: None,
-            completed_at: Some(now_epoch_millis()),
-        },
-    );
-    state.advance_thread_queues(thread_id, None);
-}
-
-/// Promotes a normal user turn queued behind a completed compaction turn and delegates
-/// off-lock pre-dispatch to `dispatch_prepared_turn`.
-pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
-    weak_inner: Weak<RuntimeInner>,
-    thread_id: Uuid,
-    next: QueuedPostCompactionTurn,
-) {
-    let mut promotion_guard =
-        ThreadSlotGuard::post_compaction_promotion(weak_inner.clone(), thread_id);
-    let Some(inner) = weak_inner.upgrade() else {
-        promotion_guard.disarm();
-        return;
-    };
-    let _ = inner.ensure_thread_seq(thread_id).await;
-    let Some(record) = load_promotable_thread(&inner, thread_id).await else {
-        let persist = {
-            let mut state = inner.state.lock().await;
-            state
-                .compactions
-                .post_compaction_promoting
-                .remove(&thread_id);
-            promotion_guard.disarm();
-            let now_ms = now_epoch_millis();
-            state.set_status(
-                thread_id,
-                next.turn_id,
-                TurnStatusUpdate {
-                    status: TurnStatus::Interrupted,
-                    error: None,
-                    failure: None,
-                    completed_at: Some(now_ms),
-                },
-            );
-            state.advance_thread_queues(thread_id, None);
-            state.take_persist_batch()
-        };
-        let _ = persist.finish(&inner).await;
-        return;
-    };
-    let turn_id = next.turn_id;
-    let persisted_turn = inner
-        .store
-        .read(move |store| store.turn(thread_id, turn_id))
-        .await
-        .ok()
-        .flatten()
-        .filter(|turn| turn.status == TurnStatus::Starting);
-    let resolved = inner.instance_resolver.resolve_for_turn(&record);
-    let (_removal_guard, resolved) = match resolved {
-        Ok(launch) => match enter_local_worktree_guard(&inner, &record, &launch) {
-            Ok(guard) => match ensure_no_active_restore(&inner, &record) {
-                Ok(()) => (guard, Ok(launch)),
-                Err(err) => (guard, Err(err)),
-            },
-            Err(err) => (None, Err(err)),
-        },
-        Err(err) => (None, Err(err)),
-    };
-
-    let next_turn_id = next.turn_id;
-    let (ready_launch, pre_dispatch_guard, persist) = {
-        let mut state = inner.state.lock().await;
-        state
-            .compactions
-            .post_compaction_promoting
-            .remove(&thread_id);
-        promotion_guard.disarm();
-        let ready = stage_promoted_post_compaction_turn(
-            &mut state,
-            &inner,
-            thread_id,
-            next,
-            &record,
-            persisted_turn,
-            resolved,
-        );
-        // Arm `PreDispatchTurnGuard` before dropping `state` so cancellation during
-        // `persist.finish` still settles `Starting`.
-        let guard = ready.is_some().then(|| {
-            PreDispatchTurnGuard::new(
-                Arc::downgrade(&inner),
-                thread_id,
-                next_turn_id,
-                inner.checkpoint_hook(),
-            )
-        });
-        (ready, guard, state.take_persist_batch())
-    };
-    let _ = persist.finish(&inner).await;
-
-    if let (Some((runtime_launch, provider, input)), Some(guard)) =
-        (ready_launch, pre_dispatch_guard)
-    {
-        dispatch_prepared_turn(
-            inner,
-            PreparedTurnDispatch {
-                thread_id,
-                turn_id: next_turn_id,
-                record,
-                input,
-                launch: PreDispatchLaunch {
-                    runtime_launch: Box::new(runtime_launch),
-                    provider,
-                },
-                pre_armed_guard: Some(guard),
-            },
-        )
-        .await;
-    }
-}
-
-/// Validates thread liveness and registers `pre_dispatch_turns` for a promoted post-compaction
-/// normal turn under `Mutex<State>`.
-pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
-    state: &mut State,
-    inner: &RuntimeInner,
-    thread_id: Uuid,
-    next: QueuedPostCompactionTurn,
-    record: &Thread,
-    persisted_turn: Option<Turn>,
-    resolved: Result<ResolvedProviderLaunch, crate::RuntimeError>,
-) -> Option<(ResolvedProviderLaunch, Arc<dyn ProviderAdapter>, TurnInput)> {
-    if state.deleting_threads.contains(&thread_id) {
-        return None;
-    }
-    if state.shutting_down {
-        state.set_status(
-            thread_id,
-            next.turn_id,
-            TurnStatusUpdate {
-                status: TurnStatus::Interrupted,
-                error: Some(crate::storage::INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
-                failure: None,
-                completed_at: Some(now_epoch_millis()),
-            },
-        );
-        return None;
-    }
-    let status = state.thread_work_status(thread_id);
-    if status.has_active_work() {
-        // Re-queue at the front so a racing active execution never drops or orphans this turn.
-        state
-            .compactions
-            .push_front_post_compaction_turn(thread_id, next);
-        return None;
-    }
-    let Some(persisted_turn) = persisted_turn else {
-        state.advance_thread_queues(thread_id, None);
-        return None;
-    };
-    let runtime_launch = match resolved.and_then(|launch| {
-        ensure_no_active_restore(inner, record)?;
-        Ok(launch)
-    }) {
-        Ok(launch) => launch,
-        Err(error) => {
-            fail_promoted_post_compaction_turn(state, thread_id, next.turn_id, error.to_string());
-            return None;
-        }
-    };
-    let Some(provider) = inner
-        .providers
-        .get(runtime_launch.spec.provider.as_str())
-        .cloned()
-    else {
-        fail_promoted_post_compaction_turn(
-            state,
-            thread_id,
-            next.turn_id,
-            "Provider 不可用".into(),
-        );
-        return None;
-    };
-    state.cache_thread_meta(record);
-    state
-        .live_turns
-        .insert(thread_id, LiveTurnState::new(&persisted_turn));
-    state.set_status(
-        thread_id,
-        next.turn_id,
-        TurnStatusUpdate {
-            status: TurnStatus::Starting,
-            error: None,
-            failure: None,
-            completed_at: None,
-        },
-    );
-    state.pre_dispatch_turns.insert(
-        thread_id,
-        PreDispatchState {
-            turn_id: next.turn_id,
-            interrupt_requested: false,
-        },
-    );
-    Some((runtime_launch, provider, next.input))
 }

@@ -1,12 +1,37 @@
 //! Atomic two-store mutation helpers pairing `SettingsStore` and `InstanceSecretStore`
 //! under encapsulated `mutation_lock` ordering, plus unified post-commit `HostConfigEffects`.
 
-use crate::host::OpenedHostServices;
+use std::sync::Arc;
+
+use pamu_agent_runtime::CommandFailureCode;
+
+use crate::{
+    commands::{HostResult, entry::run_blocking_command},
+    host::OpenedHostServices,
+};
 
 use super::{
     secrets::{InstanceSecretStore, SecretBatchCommit, SecretBatchPatch, SecretStoreError},
     settings::{DesktopSettings, SettingsError, SettingsStore},
 };
+
+/// Serializes one host settings/vault mutation asynchronously on `settings.async_mutation_lock()`
+/// before dispatching blocking disk and keyring work to Tokio's blocking pool so concurrent async
+/// IPC writes queue as lightweight futures instead of parking multiple blocking worker threads.
+pub(crate) async fn run_serialized_host_mutation<T, F>(
+    settings: &Arc<SettingsStore>,
+    code: CommandFailureCode,
+    log_stage: &'static str,
+    join_summary: &'static str,
+    task: F,
+) -> HostResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> HostResult<T> + Send + 'static,
+{
+    let _async_guard = settings.async_mutation_lock().lock_owned().await;
+    run_blocking_command(code, log_stage, join_summary, task).await
+}
 
 /// Post-commit runtime invalidations and watcher refreshes produced by host config mutations.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -74,14 +99,12 @@ impl HostConfigEffects {
             }
         }
         if self.disconnect_local_mcp_and_oauth {
-            services.mcp_host.oauth_manager().on_vault_reset();
+            // `reset_credentials_vault_with_hook` already executed `on_vault_reset()` synchronously
+            // under `settings.lock_mutation()`; only drain the async Listener B handle here so a
+            // newly started post-reset OAuth flow is never aborted by a second revocation.
             services.mcp_host.stop_external_http().await;
         }
         for server_id in self.changed_external_mcp_ids {
-            services
-                .mcp_host
-                .oauth_manager()
-                .notify_server_changed(&server_id);
             services
                 .runtime
                 .notify_user_external_mcp_changed(&server_id)

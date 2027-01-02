@@ -289,7 +289,9 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     const activityEvents: ThreadActivityEvent[] = [];
     const clickEvents: NotificationClickedEvent[] = [];
     const unMenu = await subscribeMenuActions((a) => received.push(a));
-    const unExit = await subscribeExitPrompt(() => received.push("exit"));
+    const unExit = await subscribeExitPrompt((payload) =>
+      received.push(`exit:${payload.promptId}`),
+    );
     const unGit = await onGitChanged(() => received.push("git"));
     const unActivity = await subscribeThreadActivity((ev) =>
       activityEvents.push(ev),
@@ -298,7 +300,10 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
       clickEvents.push(ev),
     );
     fake.emit(MENU_ACTION_EVENT, "toggle-sidebar");
-    fake.emit(EXIT_PROMPT_EVENT, { shuttingDown: false });
+    fake.emit(EXIT_PROMPT_EVENT, {
+      promptId: 1,
+      summary: { shuttingDown: false },
+    });
     fake.emit(GIT_CHANGED_EVENT, { workspaceId: "ws-1" });
     fake.emit(RUNTIME_THREAD_ACTIVITY_EVENT, {
       threadId: "t-1",
@@ -331,7 +336,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
       threadId: "t-1",
       workspaceId: null,
     });
-    expect(received).toEqual(["toggle-sidebar", "exit", "git"]);
+    expect(received).toEqual(["toggle-sidebar", "exit:1", "git"]);
     expect(activityEvents).toEqual([
       {
         threadId: "t-1",

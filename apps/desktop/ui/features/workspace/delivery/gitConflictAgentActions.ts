@@ -5,6 +5,7 @@
 import type {
   GitOperationInProgress,
   GitStatusSnapshot,
+  ThreadSnapshot,
   WorktreeMergeStrategy,
 } from "@pamu/contracts";
 import { fetchThreadSnapshot, sendTurn } from "@/agent/client";
@@ -12,8 +13,7 @@ import {
   threadProjectionStore,
   useThreadStructuralProjection,
 } from "@/agent/projection";
-import type { TranslationKey } from "@/i18n";
-import { extractErrorMessage } from "@/i18n";
+import i18n, { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { isThreadWritable } from "@/lib/utils";
 import { appToast, useNavigationStore, useThreadActivityStore } from "@/state";
 
@@ -35,6 +35,8 @@ export function resolveConflictAgentDispatchAvailability(params: {
   threadWritable?: boolean;
   activeThreadWorkspaceId?: string | null;
   targetWorkspaceId?: string | null;
+  activeThreadWorktreePath?: string | null;
+  requireMainWorkspaceRoot?: boolean;
   dispatching?: boolean;
 }): ConflictAgentDispatchAvailability {
   if (!params.activeThreadId) {
@@ -51,6 +53,12 @@ export function resolveConflictAgentDispatchAvailability(params: {
     return {
       disabled: true,
       reasonKey: "git.conflictAgentDisabledWrongWorkspace",
+    };
+  }
+  if (params.requireMainWorkspaceRoot && params.activeThreadWorktreePath) {
+    return {
+      disabled: true,
+      reasonKey: "git.conflictAgentDisabledWorktreeThread",
     };
   }
   if (params.threadWritable === false) {
@@ -75,6 +83,7 @@ export function resolveConflictAgentDispatchAvailability(params: {
 export function useConflictAgentAvailability(params: {
   dispatching: boolean;
   targetWorkspaceId?: string | null;
+  requireMainWorkspaceRoot?: boolean;
 }): ConflictAgentDispatchAvailability {
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const activeThreadBusy = useThreadActivityStore((state) =>
@@ -93,6 +102,10 @@ export function useConflictAgentAvailability(params: {
     threadWritable: activeThread ? isThreadWritable(activeThread) : undefined,
     activeThreadWorkspaceId: activeThread?.workspaceId ?? null,
     targetWorkspaceId: params.targetWorkspaceId ?? null,
+    activeThreadWorktreePath: activeThread
+      ? activeThread.worktreePath
+      : undefined,
+    requireMainWorkspaceRoot: params.requireMainWorkspaceRoot,
     dispatching: params.dispatching,
   });
 }
@@ -163,25 +176,31 @@ export function buildWorktreeMergeConflictPrompt(params: {
   targetBranch: string;
   strategy: WorktreeMergeStrategy;
   worktreePath: string;
+  mainRepoPath?: string | null;
   conflictFiles: readonly string[];
 }): string {
+  const trimmedMainRepo = params.mainRepoPath?.trim();
+  const mainRepoPhrase = trimmedMainRepo
+    ? ` in the main repository checkout (\`${trimmedMainRepo}\`)`
+    : " in the main repository checkout";
   const fileSection =
     params.conflictFiles.length > 0
       ? `\n\nPredicted conflicting files:\n${formatConflictFileList(params.conflictFiles)}`
       : "";
   const prompt = [
-    `Merging worktree branch \`${params.sourceBranch}\` (${params.worktreePath}) into \`${params.targetBranch}\` using strategy \`${params.strategy}\` detected conflicts during isolated preflight. The target checkout has not been modified yet.${fileSection}`,
+    `Merging worktree branch \`${params.sourceBranch}\` (${params.worktreePath}) into \`${params.targetBranch}\`${mainRepoPhrase} using strategy \`${params.strategy}\` detected conflicts during isolated preflight. The target checkout has not been modified yet.${fileSection}`,
     "",
-    `Please perform the \`${params.strategy}\` merge of \`${params.sourceBranch}\` into \`${params.targetBranch}\`, inspect and resolve all conflict markers cleanly while preserving both intents, verify with relevant build/tests, and leave the result ready for review without pushing automatically.`,
+    `Please perform the \`${params.strategy}\` merge of \`${params.sourceBranch}\` into \`${params.targetBranch}\`${mainRepoPhrase}, inspect and resolve all conflict markers cleanly while preserving both intents, verify with relevant build/tests, and leave the result ready for review without pushing automatically.`,
   ].join("\n");
   return boundConflictPrompt(prompt, GIT_CONFLICT_PROMPT_MAX_CHARS);
 }
 
-// Verifies live active-thread writability/idle status and dispatches a structured Git conflict prompt.
+// Verifies live active-thread writability/idle status (and optional main-root binding) and dispatches a conflict prompt.
 export async function dispatchGitConflictPromptToActiveThread(params: {
-  prompt: string;
+  prompt: string | ((snapshot: ThreadSnapshot) => string);
   fallbackError: string;
   targetWorkspaceId?: string | null;
+  requireMainWorkspaceRoot?: boolean;
 }): Promise<boolean> {
   const threadId = useNavigationStore.getState().activeThreadId;
   if (!threadId) {
@@ -198,6 +217,13 @@ export async function dispatchGitConflictPromptToActiveThread(params: {
   }
   try {
     const snapshot = await fetchThreadSnapshot(threadId);
+    if (
+      params.requireMainWorkspaceRoot &&
+      snapshot.thread.worktreePath !== null
+    ) {
+      appToast.error(String(i18n.t("git.conflictAgentDisabledWorktreeThread")));
+      return false;
+    }
     if (
       useNavigationStore.getState().activeThreadId !== threadId ||
       (Boolean(params.targetWorkspaceId) &&
@@ -219,11 +245,15 @@ export async function dispatchGitConflictPromptToActiveThread(params: {
     ) {
       await threadProjectionStore.getState().jumpToLatestHistory(threadId);
     }
+    const resolvedPrompt =
+      typeof params.prompt === "function"
+        ? params.prompt(snapshot)
+        : params.prompt;
     await sendTurn({
       threadId,
       turnId: crypto.randomUUID(),
       input: {
-        prompt: params.prompt,
+        prompt: resolvedPrompt,
         attachments: [],
         references: [],
         skills: [],

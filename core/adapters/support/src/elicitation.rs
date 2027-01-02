@@ -122,8 +122,9 @@ pub fn parse_json_schema_elicitation_form(
         };
         let required = required_keys.contains(key.as_str());
         let (question, kind) = convert_json_property(&key, property, intro, required)?;
+        let effective_required = question.required;
         questions.push(question);
-        fields.push((key, kind, required));
+        fields.push((key, kind, effective_required));
     }
 
     Some((
@@ -258,6 +259,48 @@ fn resolve_json_field_order(schema: &Value, props: &Map<String, Value>) -> Vec<S
     ordered
 }
 
+/// Maps a supported JSON-Schema scalar/array type literal onto its canonical static label.
+fn supported_property_type(raw: &str) -> Option<&'static str> {
+    match raw {
+        "string" => Some("string"),
+        "boolean" => Some("boolean"),
+        "integer" => Some("integer"),
+        "number" => Some("number"),
+        "array" => Some("array"),
+        _ => None,
+    }
+}
+
+/// Resolves a JSON-Schema `type` string or single-scalar/array + `"null"` union into
+/// `(base_type, allows_null)`, rejecting multi-type, null-only, and non-nullable arrays.
+fn resolve_property_type(raw_type: Option<&Value>) -> Option<(&'static str, bool)> {
+    match raw_type? {
+        Value::String(s) => supported_property_type(s).map(|t| (t, false)),
+        Value::Array(items) => {
+            let mut base_type: Option<&'static str> = None;
+            let mut allows_null = false;
+            for item in items {
+                let s = item.as_str()?;
+                if s == "null" {
+                    allows_null = true;
+                } else {
+                    let supported = supported_property_type(s)?;
+                    if base_type.is_some_and(|existing| existing != supported) {
+                        return None;
+                    }
+                    base_type = Some(supported);
+                }
+            }
+            if allows_null {
+                base_type.map(|t| (t, true))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Converts one JSON-Schema property entry into a Pamu `Question` and typed discriminator.
 fn convert_json_property(
     key: &str,
@@ -272,12 +315,13 @@ fn convert_json_property(
         .and_then(|m| m.get("sensitive"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let prop_type = prop.get("type").and_then(Value::as_str)?;
+    let (prop_type, allows_null) = resolve_property_type(prop.get("type"))?;
+    let effective_required = required && !allows_null;
     let prompt = format_field_prompt(key, title, description, intro, None);
 
     match prop_type {
-        "string" => build_string_question(key, prompt, prop, sensitive, required),
-        "boolean" => Some(build_boolean_question(key, prompt, required)),
+        "string" => build_string_question(key, prompt, prop, sensitive, effective_required),
+        "boolean" => Some(build_boolean_question(key, prompt, effective_required)),
         "integer" | "number" => {
             let hint = if prop_type == "integer" {
                 format_bound_hint(
@@ -299,7 +343,7 @@ fn convert_json_property(
                 numeric_prompt,
                 prop,
                 prop_type,
-                required,
+                effective_required,
             ))
         }
         "array" => {
@@ -309,7 +353,7 @@ fn convert_json_property(
                 prop.get("maxItems").and_then(Value::as_u64),
             );
             let array_prompt = format_field_prompt(key, title, description, intro, hint.as_deref());
-            build_array_question(key, array_prompt, prop, required)
+            build_array_question(key, array_prompt, prop, effective_required)
         }
         _ => None,
     }

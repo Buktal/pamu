@@ -30,6 +30,48 @@ const BOUNDS_EQUAL_EPSILON = 0.25;
 const NESTED_FLOATING_SELECTOR =
   '[role="dialog"], [role="menu"], [role="listbox"]';
 
+const committedBrowserNavSeqByTab = new Map<string, number>();
+const inFlightNavSeqByTab = new Map<string, number>();
+
+// Returns the last navigationSeq already committed to the native host WebView for `tabId`.
+export function getCommittedBrowserNavSeq(tabId: string): number | undefined {
+  return committedBrowserNavSeqByTab.get(tabId);
+}
+
+// Records that `navigationSeq` has been dispatched to the native host WebView for `tabId`.
+export function setCommittedBrowserNavSeq(tabId: string, seq: number): void {
+  committedBrowserNavSeqByTab.set(tabId, seq);
+}
+
+// Clears host keep-alive session tracking for a closed, failed, or LRU-evicted browser tab.
+export function clearCommittedBrowserNavSeq(tabId: string): void {
+  committedBrowserNavSeqByTab.delete(tabId);
+  inFlightNavSeqByTab.delete(tabId);
+}
+
+// Reports whether a `navigateBrowserPreview` call is currently in flight for `tabId`.
+export function isBrowserTabNavInFlight(tabId: string): boolean {
+  return inFlightNavSeqByTab.has(tabId);
+}
+
+// Records the active in-flight `navigationSeq` for `tabId`.
+export function setBrowserTabNavInFlight(tabId: string, seq: number): void {
+  inFlightNavSeqByTab.set(tabId, seq);
+}
+
+// Clears the in-flight navigation marker when `seq` is omitted or still matches the latest in-flight seq.
+export function clearBrowserTabNavInFlight(tabId: string, seq?: number): void {
+  if (seq === undefined || inFlightNavSeqByTab.get(tabId) === seq) {
+    inFlightNavSeqByTab.delete(tabId);
+  }
+}
+
+// Clears all browser tab keep-alive session tracking state across the workspace shell.
+export function clearAllBrowserSessionState(): void {
+  committedBrowserNavSeqByTab.clear();
+  inFlightNavSeqByTab.clear();
+}
+
 // Checks whether a floating popup or any visible cascading submenu inside it intersects `viewportRect`.
 function doesElementOrSubmenuOcclude(
   element: OverlayRectNode,
@@ -213,7 +255,8 @@ export interface BrowserBoundsPump {
 // Creates a single-flight latest-wins pump that re-measures live DOM geometry after each in-flight IPC settles.
 export function createBrowserBoundsPump(options: {
   measure: () => BrowserViewportBounds;
-  send: (bounds: BrowserViewportBounds) => Promise<void>;
+  send: (bounds: BrowserViewportBounds) => Promise<boolean>;
+  onHostMissing?: (bounds: BrowserViewportBounds) => void;
 }): BrowserBoundsPump {
   let inFlight = false;
   let dirty = false;
@@ -227,7 +270,15 @@ export function createBrowserBoundsPump(options: {
     lastSent = next;
     void options
       .send(next)
-      .catch(() => {})
+      .then(
+        (alive) => {
+          if (!disposed && next.visible && alive === false) {
+            lastSent = null;
+            options.onHostMissing?.(next);
+          }
+        },
+        () => {},
+      )
       .finally(() => {
         inFlight = false;
         if (!disposed && dirty) {

@@ -72,6 +72,21 @@ export function decodeBase64ToBytes(rawInput: string): Uint8Array {
   return bytes;
 }
 
+// Builds reference-sensitive ErrorBoundary reset keys so equal-length byte edits still recover.
+export function buildDocumentPreviewResetKeys(
+  documentKind: DocumentPreviewKind,
+  identity: string,
+  bytes: Uint8Array,
+): readonly [DocumentPreviewKind, string, Uint8Array] {
+  return [documentKind, identity, bytes];
+}
+
+// Derives a valid CSS class prefix scoped to one mounted DOCX viewer instance.
+export function buildDocxScopeClassName(instanceId: string): string {
+  const sanitized = instanceId.replace(/[^a-zA-Z0-9_-]/g, "");
+  return `pamu-docx-${sanitized || "instance"}`;
+}
+
 // Returns a freshly copied byte buffer safe to transfer to a worker without detaching caller buffers.
 export function cloneBytesForWorker(bytes: Uint8Array): Uint8Array {
   return bytes.slice();

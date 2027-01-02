@@ -8,13 +8,17 @@ import {
   createBoundedSseParser,
   createTimeoutSignal,
   fetchSameOrigin,
+  formatMcpFailureDetail,
+  formatMcpToolResult,
+  formatWindowsCmdCommandLine,
+  HttpMcpClient,
   listToolsPaginated,
   MAX_MCP_HTTP_BODY_BYTES,
   MAX_MCP_SSE_EVENT_BYTES,
   MAX_MCP_STDIO_LINE_BYTES,
   MCP_CALL_TIMEOUT_MS,
   MCP_DISCOVERY_TIMEOUT_MS,
-  parseSseJsonFrames,
+  MCP_TOTAL_DISCOVERY_TIMEOUT_MS,
   readBoundedText,
 } from "./mcp_framing.js";
 
@@ -46,128 +50,6 @@ export function buildRegisteredMcpToolName(serverName, toolName, usedNames) {
   return unique;
 }
 
-// Streamable HTTP JSON-RPC 2.0 client connecting Pi extensions to Internal Listener A or HTTP MCP servers.
-class HttpMcpClient {
-  constructor(server) {
-    this.server = server;
-    this.url = server.transport.url;
-    this.headers = server.transport.headers || {};
-    this.sessionId = null;
-    this.nextId = 1;
-  }
-
-  // Posts one JSON-RPC message with manual same-origin redirects and bounded response reading.
-  async postRpc(payload, timeoutMs, externalSignal) {
-    const { signal, cleanup } = createTimeoutSignal(timeoutMs, externalSignal);
-    try {
-      const reqHeaders = {
-        ...this.headers,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      };
-      if (this.sessionId) {
-        reqHeaders["Mcp-Session-Id"] = this.sessionId;
-      }
-      const resp = await fetchSameOrigin(this.url, {
-        method: "POST",
-        headers: reqHeaders,
-        body: JSON.stringify(payload),
-        signal,
-      });
-      const nextSid = resp.headers.get("mcp-session-id");
-      if (nextSid?.trim()) {
-        this.sessionId = nextSid.trim();
-      }
-      const text = await readBoundedText(resp, MAX_MCP_HTTP_BODY_BYTES);
-      if (!resp.ok) {
-        const err = new Error(`HTTP ${resp.status}: ${text.trim()}`);
-        err.httpStatus = resp.status;
-        throw err;
-      }
-      if (!text.trim()) return null;
-      const contentType = (
-        resp.headers.get("content-type") || ""
-      ).toLowerCase();
-      if (contentType.includes("text/event-stream")) {
-        const frames = parseSseJsonFrames(text, MAX_MCP_SSE_EVENT_BYTES);
-        const match = frames.find((f) => f && f.id === payload.id);
-        return match ?? frames[frames.length - 1] ?? null;
-      }
-      return JSON.parse(text);
-    } finally {
-      cleanup();
-    }
-  }
-
-  // Sends one JSON-RPC request and returns its `result`, throwing on protocol error.
-  async request(method, params, timeoutMs, externalSignal) {
-    const id = this.nextId++;
-    const payload = {
-      jsonrpc: "2.0",
-      id,
-      method,
-      ...(params !== undefined ? { params } : {}),
-    };
-    const frame = await this.postRpc(payload, timeoutMs, externalSignal);
-    if (!frame) {
-      throw new Error(
-        `MCP server '${this.server.name}' returned empty response for ${method}`,
-      );
-    }
-    if (frame.error) {
-      throw new Error(frame.error.message || `MCP error (${frame.error.code})`);
-    }
-    return frame.result;
-  }
-
-  // Performs MCP `initialize` + `notifications/initialized` handshake.
-  async initialize() {
-    this.sessionId = null;
-    await this.request(
-      "initialize",
-      buildInitializeParams(),
-      MCP_DISCOVERY_TIMEOUT_MS,
-    );
-    await this.postRpc(
-      { jsonrpc: "2.0", method: "notifications/initialized" },
-      MCP_DISCOVERY_TIMEOUT_MS,
-    ).catch(() => {});
-  }
-
-  // Lists tools with bounded pagination up to `MAX_MCP_TOOLS_PER_SERVER`.
-  listTools() {
-    return listToolsPaginated(this);
-  }
-
-  // Invokes one tool via `tools/call`, re-initializing once strictly on HTTP 404 expired session.
-  async callTool(name, args, externalSignal) {
-    try {
-      return await this.request(
-        "tools/call",
-        { name, arguments: args ?? {} },
-        MCP_CALL_TIMEOUT_MS,
-        externalSignal,
-      );
-    } catch (err) {
-      if (err && err.httpStatus === 404 && !externalSignal?.aborted) {
-        await this.initialize();
-        return this.request(
-          "tools/call",
-          { name, arguments: args ?? {} },
-          MCP_CALL_TIMEOUT_MS,
-          externalSignal,
-        );
-      }
-      throw err;
-    }
-  }
-
-  // Releases HTTP session state.
-  close() {
-    this.sessionId = null;
-  }
-}
-
 // Resolves a legacy SSE `event: endpoint` data payload and verifies same-origin safety.
 function resolveSameOriginSseEndpoint(baseUrl, rawEndpoint) {
   const base = new URL(baseUrl);
@@ -189,16 +71,41 @@ class SseMcpClient {
     this.messageEndpoint = null;
     this.streamAbort = null;
     this.connectPromise = null;
+    this.initialized = false;
+    this.initPromise = null;
     this.pending = new Map();
     this.nextId = 1;
   }
 
   // Opens the persistent SSE GET stream once and awaits the server's `event: endpoint` frame.
-  ensureConnected() {
+  ensureConnected(externalSignal) {
     if (this.messageEndpoint) return Promise.resolve(this.messageEndpoint);
-    if (this.connectPromise) return this.connectPromise;
-    this.connectPromise = this.openSseStream();
-    return this.connectPromise;
+    if (!this.connectPromise) {
+      this.connectPromise = this.openSseStream();
+    }
+    if (!externalSignal) return this.connectPromise;
+    return new Promise((resolve, reject) => {
+      if (externalSignal.aborted) {
+        this.close();
+        reject(new Error("MCP SSE connection aborted"));
+        return;
+      }
+      const onAbort = () => {
+        this.close();
+        reject(new Error("MCP SSE connection aborted"));
+      };
+      externalSignal.addEventListener("abort", onAbort, { once: true });
+      this.connectPromise.then(
+        (endpoint) => {
+          externalSignal.removeEventListener("abort", onAbort);
+          resolve(endpoint);
+        },
+        (err) => {
+          externalSignal.removeEventListener("abort", onAbort);
+          reject(err);
+        },
+      );
+    });
   }
 
   // Establishes the GET SSE stream, resolves `endpoint`, and pumps incoming JSON-RPC messages.
@@ -285,6 +192,8 @@ class SseMcpClient {
           this.failAllPending("SSE MCP stream closed");
           this.messageEndpoint = null;
           this.connectPromise = null;
+          this.initialized = false;
+          this.initPromise = null;
         });
     });
   }
@@ -333,7 +242,10 @@ class SseMcpClient {
 
   // Posts a JSON-RPC message to the discovered SSE endpoint and resolves via inline body or SSE.
   async request(method, params, timeoutMs, externalSignal) {
-    const endpoint = await this.ensureConnected();
+    if (externalSignal?.aborted) {
+      throw new Error(`MCP request '${method}' timed out or aborted`);
+    }
+    const endpoint = await this.ensureConnected(externalSignal);
     const id = this.nextId++;
     const payload = {
       jsonrpc: "2.0",
@@ -346,6 +258,11 @@ class SseMcpClient {
         timeoutMs,
         externalSignal,
       );
+      if (signal.aborted) {
+        cleanup();
+        reject(new Error(`MCP request '${method}' timed out or aborted`));
+        return;
+      }
       const onAbort = () => {
         this.pending.delete(id);
         cleanup();
@@ -410,14 +327,19 @@ class SseMcpClient {
   }
 
   // Performs MCP `initialize` + `notifications/initialized` over legacy SSE.
-  async initialize() {
+  async initialize(externalSignal) {
+    this.initialized = false;
     await this.request(
       "initialize",
       buildInitializeParams(),
       MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
     );
     if (this.messageEndpoint) {
-      const { signal, cleanup } = createTimeoutSignal(MCP_DISCOVERY_TIMEOUT_MS);
+      const { signal, cleanup } = createTimeoutSignal(
+        MCP_DISCOVERY_TIMEOUT_MS,
+        externalSignal,
+      );
       try {
         await fetchSameOrigin(this.messageEndpoint, {
           method: "POST",
@@ -432,15 +354,31 @@ class SseMcpClient {
         cleanup();
       }
     }
+    this.initialized = true;
+  }
+
+  // Re-runs the MCP initialize handshake with single-flight coalescing after any SSE reconnect.
+  ensureInitialized(externalSignal) {
+    if (this.initialized && this.messageEndpoint) return Promise.resolve();
+    if (!this.initPromise) {
+      const promise = this.initialize(externalSignal).finally(() => {
+        if (this.initPromise === promise) {
+          this.initPromise = null;
+        }
+      });
+      this.initPromise = promise;
+    }
+    return this.initPromise;
   }
 
   // Lists tools with bounded pagination up to `MAX_MCP_TOOLS_PER_SERVER`.
-  listTools() {
-    return listToolsPaginated(this);
+  listTools(externalSignal) {
+    return listToolsPaginated(this, externalSignal);
   }
 
-  // Invokes one tool via `tools/call` over legacy SSE.
-  callTool(name, args, externalSignal) {
+  // Invokes one tool via `tools/call` over legacy SSE, re-initializing first after any disconnect.
+  async callTool(name, args, externalSignal) {
+    await this.ensureInitialized(externalSignal);
     return this.request(
       "tools/call",
       { name, arguments: args ?? {} },
@@ -457,6 +395,8 @@ class SseMcpClient {
     }
     this.messageEndpoint = null;
     this.connectPromise = null;
+    this.initialized = false;
+    this.initPromise = null;
     this.failAllPending("SSE MCP client closed");
   }
 }
@@ -466,6 +406,8 @@ class StdioMcpClient {
   constructor(server) {
     this.server = server;
     this.child = null;
+    this.initialized = false;
+    this.initPromise = null;
     this.pending = new Map();
     this.nextId = 1;
   }
@@ -478,15 +420,31 @@ class StdioMcpClient {
     delete childEnv[MCP_CONFIG_FILE_ENV];
     delete childEnv.PAMU_PI_PERMISSION_MODE;
     delete childEnv.PAMU_PI_WORKSPACE;
-    const child = spawn(command, args, {
-      stdio: ["pipe", "pipe", "ignore"],
-      env: { ...childEnv, ...env },
-      windowsHide: true,
-    });
+    const mergedEnv = { ...childEnv, ...env };
+    const isWindowsBatch =
+      process.platform === "win32" && /\.(?:cmd|bat)$/i.test(String(command));
+    const child = isWindowsBatch
+      ? spawn(
+          process.env.ComSpec || "cmd.exe",
+          ["/d", "/s", "/c", formatWindowsCmdCommandLine(command, args)],
+          {
+            stdio: ["pipe", "pipe", "ignore"],
+            env: mergedEnv,
+            windowsHide: true,
+            windowsVerbatimArguments: true,
+          },
+        )
+      : spawn(command, args, {
+          stdio: ["pipe", "pipe", "ignore"],
+          env: mergedEnv,
+          windowsHide: true,
+        });
     this.child = child;
     const failAll = (reason) => {
       if (this.child === child) {
         this.child = null;
+        this.initialized = false;
+        this.initPromise = null;
       }
       for (const entry of this.pending.values()) {
         entry.reject(new Error(reason));
@@ -528,6 +486,11 @@ class StdioMcpClient {
 
   // Sends one NDJSON JSON-RPC request and awaits its matching response within `timeoutMs`.
   request(method, params, timeoutMs, externalSignal) {
+    if (externalSignal?.aborted) {
+      return Promise.reject(
+        new Error(`MCP request '${method}' timed out or aborted`),
+      );
+    }
     this.ensureStarted();
     const id = this.nextId++;
     const payload = {
@@ -549,6 +512,11 @@ class StdioMcpClient {
         timeoutMs,
         externalSignal,
       );
+      if (signal.aborted) {
+        cleanup();
+        reject(new Error(`MCP request '${method}' timed out or aborted`));
+        return;
+      }
       const onAbort = () => {
         this.pending.delete(id);
         cleanup();
@@ -580,26 +548,46 @@ class StdioMcpClient {
   }
 
   // Performs MCP `initialize` + `notifications/initialized` over stdio.
-  async initialize() {
+  async initialize(externalSignal) {
+    this.initialized = false;
     await this.request(
       "initialize",
       buildInitializeParams(),
       MCP_DISCOVERY_TIMEOUT_MS,
+      externalSignal,
     );
     if (this.child?.stdin?.writable) {
       this.child.stdin.write(
         `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
       );
     }
+    this.initialized = true;
+  }
+
+  // Re-runs the MCP initialize handshake with single-flight coalescing after any child restart.
+  ensureInitialized(externalSignal) {
+    if (this.initialized && this.child?.stdin?.writable) {
+      return Promise.resolve();
+    }
+    if (!this.initPromise) {
+      const promise = this.initialize(externalSignal).finally(() => {
+        if (this.initPromise === promise) {
+          this.initPromise = null;
+        }
+      });
+      this.initPromise = promise;
+    }
+    return this.initPromise;
   }
 
   // Lists tools with bounded pagination up to `MAX_MCP_TOOLS_PER_SERVER`.
-  listTools() {
-    return listToolsPaginated(this);
+  listTools(externalSignal) {
+    return listToolsPaginated(this, externalSignal);
   }
 
-  // Invokes one tool via `tools/call` over stdio.
-  callTool(name, args, externalSignal) {
+  // Invokes one tool via `tools/call` over stdio, re-initializing first after any restart.
+  async callTool(name, args, externalSignal) {
+    await this.ensureInitialized(externalSignal);
     return this.request(
       "tools/call",
       { name, arguments: args ?? {} },
@@ -618,122 +606,167 @@ class StdioMcpClient {
       }
       this.child = null;
     }
+    this.initialized = false;
+    this.initPromise = null;
   }
 }
 
-// Reads authorized MCP server definitions from the private `0600` config file injected by Pamu,
+// Reads authorized MCP server definitions and optional failure report path from Pamu's `0600` config file,
 // immediately stripping the config path from `process.env` so child processes cannot read it.
-function loadConfiguredMcpServers() {
+function loadConfiguredMcpConfig() {
   const configPath = (process.env[MCP_CONFIG_FILE_ENV] || "").trim();
   delete process.env[MCP_CONFIG_FILE_ENV];
-  if (!configPath) return [];
+  if (!configPath) return { servers: [], failureReportPath: null };
   try {
     const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
     const list = Array.isArray(parsed?.servers) ? parsed.servers : [];
-    return list.slice(0, MAX_MCP_SERVERS);
+    const failureReportPath =
+      typeof parsed?.failureReportPath === "string" &&
+      parsed.failureReportPath.trim()
+        ? parsed.failureReportPath.trim()
+        : null;
+    return { servers: list.slice(0, MAX_MCP_SERVERS), failureReportPath };
   } catch {
-    return [];
+    return { servers: [], failureReportPath: null };
   }
 }
 
-// Converts an MCP `CallToolResult` into Pi's `{ content, details }` tool execution return shape.
-function formatMcpToolResult(serverName, toolName, result) {
-  const rawContent = Array.isArray(result?.content) ? result.content : [];
-  const content = rawContent.map((block) => {
-    if (block && block.type === "text" && typeof block.text === "string") {
-      return { type: "text", text: block.text };
+// Writes per-server discovery failures into Pamu's private `0600` report file for structured notices.
+function writeRegistrationFailureReport(reportPath, failures) {
+  if (!reportPath || failures.length === 0) return;
+  try {
+    fs.writeFileSync(
+      reportPath,
+      JSON.stringify({ failures: failures.slice(0, MAX_MCP_SERVERS) }),
+      { encoding: "utf8", mode: 0o600 },
+    );
+  } catch {
+    // Best-effort diagnostics write must never fail extension startup.
+  }
+}
+
+// Instantiates the matching transport client for one configured MCP server entry.
+function createMcpClient(server) {
+  const transportType = server?.transport?.type;
+  if (transportType === "http") return new HttpMcpClient(server);
+  if (transportType === "sse") return new SseMcpClient(server);
+  if (transportType === "stdio") return new StdioMcpClient(server);
+  return null;
+}
+
+// Registers discovered MCP tools for one server onto `pi`, returning the count registered.
+function registerServerTools(
+  pi,
+  server,
+  client,
+  tools,
+  usedNames,
+  readOnlyInternalMcpTools,
+) {
+  let registeredCount = 0;
+  for (const tool of tools) {
+    if (!tool || typeof tool.name !== "string" || !tool.name.trim()) continue;
+    const registeredName = buildRegisteredMcpToolName(
+      server.name,
+      tool.name,
+      usedNames,
+    );
+    const isReadOnlyInternal =
+      server.isInternal === true &&
+      tool.annotations?.readOnlyHint === true &&
+      tool.annotations?.destructiveHint !== true;
+    if (isReadOnlyInternal) {
+      readOnlyInternalMcpTools.add(registeredName.toLowerCase());
     }
-    return { type: "text", text: JSON.stringify(block) };
-  });
-  if (content.length === 0) {
-    content.push({ type: "text", text: JSON.stringify(result ?? {}) });
+    pi.registerTool({
+      name: registeredName,
+      label: `${server.name}: ${tool.name}`,
+      description:
+        typeof tool.description === "string" && tool.description.trim()
+          ? tool.description
+          : `MCP tool '${tool.name}' from server '${server.name}'`,
+      parameters:
+        tool.inputSchema && typeof tool.inputSchema === "object"
+          ? tool.inputSchema
+          : { type: "object", properties: {} },
+      async execute(_toolCallId, params, signal) {
+        const result = await client.callTool(tool.name, params, signal);
+        return formatMcpToolResult(server.name, tool.name, result);
+      },
+    });
+    registeredCount += 1;
   }
-  const isError = result?.isError === true;
-  if (isError) {
-    const msg = content.map((c) => c.text).join("\n") || "MCP tool call failed";
-    throw new Error(msg);
-  }
-  return {
-    content,
-    details: { server: serverName, tool: toolName, isError: false },
-  };
+  return registeredCount;
 }
 
-// Connects to all configured MCP servers and dynamically registers their tools on `pi`.
+// Connects concurrently to all configured MCP servers under a total discovery budget below Pi's
+// `CONTROL_RPC_TIMEOUT`, isolating per-server failures into structured registration notices.
 export async function discoverAndRegisterMcpTools(
   pi,
   readOnlyInternalMcpTools,
   activeClients,
+  options,
 ) {
-  if (typeof pi?.registerTool !== "function") return;
-  const servers = loadConfiguredMcpServers();
-  if (servers.length === 0) return;
+  if (typeof pi?.registerTool !== "function") return [];
+  const { servers, failureReportPath } = loadConfiguredMcpConfig();
+  if (servers.length === 0) return [];
 
+  const totalTimeoutMs =
+    typeof options?.totalTimeoutMs === "number" && options.totalTimeoutMs > 0
+      ? options.totalTimeoutMs
+      : MCP_TOTAL_DISCOVERY_TIMEOUT_MS;
+  const totalAbort = new AbortController();
+  const totalTimer = setTimeout(() => totalAbort.abort(), totalTimeoutMs);
   const usedNames = new Set();
-  await Promise.all(
-    servers.map(async (server) => {
-      const transportType = server?.transport?.type;
-      let client;
-      if (transportType === "http") {
-        client = new HttpMcpClient(server);
-      } else if (transportType === "sse") {
-        client = new SseMcpClient(server);
-      } else if (transportType === "stdio") {
-        client = new StdioMcpClient(server);
-      } else {
-        process.stderr.write(
-          `pamu-pi-mcp: skipping '${server?.name || "unknown"}' with unsupported transport '${String(transportType)}'\n`,
-        );
-        return;
-      }
-      try {
-        await client.initialize();
-        const tools = await client.listTools();
-        let registeredCount = 0;
-        for (const tool of tools) {
-          if (!tool || typeof tool.name !== "string" || !tool.name.trim())
-            continue;
-          const registeredName = buildRegisteredMcpToolName(
-            server.name,
-            tool.name,
-            usedNames,
+  const failures = [];
+  const recordFailure = (serverName, detail) => {
+    failures.push({ serverName, detail });
+    process.stderr.write(
+      `pamu-pi-mcp: failed to register tools for '${serverName}': ${detail}\n`,
+    );
+  };
+
+  try {
+    await Promise.all(
+      servers.map(async (server) => {
+        const serverName = String(server?.name || "unknown");
+        const client = createMcpClient(server);
+        if (!client) {
+          recordFailure(
+            serverName,
+            `Unsupported MCP transport '${String(server?.transport?.type)}'`,
           );
-          const isReadOnlyInternal =
-            server.isInternal === true &&
-            tool.annotations?.readOnlyHint === true &&
-            tool.annotations?.destructiveHint !== true;
-          if (isReadOnlyInternal) {
-            readOnlyInternalMcpTools.add(registeredName.toLowerCase());
+          return;
+        }
+        try {
+          await client.initialize(totalAbort.signal);
+          const tools = await client.listTools(totalAbort.signal);
+          const registeredCount = registerServerTools(
+            pi,
+            server,
+            client,
+            tools,
+            usedNames,
+            readOnlyInternalMcpTools,
+          );
+          if (registeredCount > 0) {
+            activeClients.push(client);
+          } else {
+            client.close();
           }
-          pi.registerTool({
-            name: registeredName,
-            label: `${server.name}: ${tool.name}`,
-            description:
-              typeof tool.description === "string" && tool.description.trim()
-                ? tool.description
-                : `MCP tool '${tool.name}' from server '${server.name}'`,
-            parameters:
-              tool.inputSchema && typeof tool.inputSchema === "object"
-                ? tool.inputSchema
-                : { type: "object", properties: {} },
-            async execute(_toolCallId, params, signal) {
-              const result = await client.callTool(tool.name, params, signal);
-              return formatMcpToolResult(server.name, tool.name, result);
-            },
-          });
-          registeredCount += 1;
-        }
-        if (registeredCount > 0) {
-          activeClients.push(client);
-        } else {
+        } catch (err) {
           client.close();
+          const detail = totalAbort.signal.aborted
+            ? `MCP tool discovery timed out after ${totalTimeoutMs}ms`
+            : formatMcpFailureDetail(err);
+          recordFailure(serverName, detail);
         }
-      } catch (err) {
-        client.close();
-        process.stderr.write(
-          `pamu-pi-mcp: failed to register tools for '${server.name}': ${err?.message || err}\n`,
-        );
-      }
-    }),
-  );
+      }),
+    );
+  } finally {
+    clearTimeout(totalTimer);
+  }
+
+  writeRegistrationFailureReport(failureReportPath, failures);
+  return failures;
 }

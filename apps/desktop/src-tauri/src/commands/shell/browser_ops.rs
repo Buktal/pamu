@@ -42,14 +42,15 @@ pub async fn shell_browser_navigate(
         .map_err(|msg| browser_err(CommandFailureCode::InvalidExternalUrl, msg))
 }
 
-/// Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView.
+/// Synchronizes physical-pixel position, size, and visibility for a right-pane child WebView,
+/// returning `false` when the host no longer retains a live WebView for `tab_id`.
 #[tauri::command]
 pub async fn shell_browser_sync_bounds(
     main: MainWindow,
     host: State<'_, DesktopHost>,
     tab_id: String,
     bounds: BrowserViewportBounds,
-) -> HostResult<()> {
+) -> HostResult<bool> {
     let scale_factor = main.window().scale_factor().unwrap_or(1.0);
     host.browser_preview
         .sync_bounds(&tab_id, bounds, scale_factor)

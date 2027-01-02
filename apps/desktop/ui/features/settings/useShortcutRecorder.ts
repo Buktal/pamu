@@ -5,10 +5,12 @@
 
 import type { HostPlatform, ShortcutBindingOverride } from "@pamu/contracts";
 import { useCallback, useEffect, useState } from "react";
+import { setShortcutRecording } from "@/agent/shell";
 import {
   captureShortcutFromKeyboardEvent,
   findShortcutConflict,
   getShortcutSpec,
+  resolveShortcutSpec,
   type ShortcutId,
   type ShortcutOverridesMap,
 } from "@/lib/shortcuts";
@@ -52,6 +54,15 @@ export function useShortcutRecorder(params: {
     setFeedback(null);
   }, []);
 
+  const isRecording = recordingId !== null;
+  useEffect(() => {
+    if (!isRecording || platform !== "macos") return;
+    void setShortcutRecording(true).catch(() => {});
+    return () => {
+      void setShortcutRecording(false).catch(() => {});
+    };
+  }, [isRecording, platform]);
+
   useEffect(() => {
     if (!recordingId || typeof window === "undefined") return;
 
@@ -89,7 +100,11 @@ export function useShortcutRecorder(params: {
         return;
       }
 
-      const base = getShortcutSpec(recordingId);
+      const base = resolveShortcutSpec(
+        getShortcutSpec(recordingId),
+        undefined,
+        platform,
+      );
       const isDefault =
         result.binding.key === base.key &&
         result.binding.requiresMod === base.requiresMod &&

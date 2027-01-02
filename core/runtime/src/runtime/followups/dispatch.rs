@@ -16,6 +16,7 @@ use crate::{
             pre_dispatch::{
                 PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch,
                 dispatch_prepared_turn, ensure_no_active_restore, enter_local_worktree_guard,
+                register_pre_dispatch,
             },
             turn_skills::{normalize_and_strip_turn_skills, resolve_turn_skills_off_lock},
             turn_staging::{build_standard_turn, validate_turn_execution_inputs_off_lock},
@@ -23,7 +24,7 @@ use crate::{
         state::{RuntimeInner, State},
         work_status::{ThreadSlotGuard, ThreadSlotKind, finish_unstarted_followup_rollback},
     },
-    storage::TurnFlushBatch,
+    storage::{PendingStoreWrite, TurnFlushBatch},
     support::now_epoch_millis,
 };
 
@@ -36,20 +37,17 @@ struct FollowupPromotionSnapshot {
     pause_reason: Option<FollowupQueuePauseReason>,
 }
 
-/// Pauses `thread_id`'s persisted follow-up queue if it currently holds one or more items.
-pub(in crate::runtime) async fn pause_followups_if_non_empty(
+/// Awaits a FIFO-enqueued SQLite pause write and broadcasts the resulting queue update.
+pub(in crate::runtime) async fn finish_enqueued_followup_pause(
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
     reason: FollowupQueuePauseReason,
+    write: PendingStoreWrite<(Vec<QueuedFollowupItem>, Option<FollowupQueuePauseReason>)>,
 ) {
     let Some(inner) = weak_inner.upgrade() else {
         return;
     };
-    let result = inner
-        .store
-        .write(move |store| store.set_followup_pause_reason(thread_id, Some(reason), true))
-        .await;
-    let Ok((items, effective_reason)) = result else {
+    let Ok((items, effective_reason)) = write.await else {
         return;
     };
     if items.is_empty() || effective_reason != Some(reason) {
@@ -102,8 +100,6 @@ async fn pause_failed_promotion(inner: &RuntimeInner, thread_id: Uuid, message: 
         })
         .await;
     let Ok((items, pause_reason)) = updated else {
-        let mut state = inner.state.lock().await;
-        state.followups.mark_paused_if_non_empty(thread_id);
         return;
     };
     let next_seq = {
@@ -207,7 +203,7 @@ async fn prepare_followup_turn_inputs(
     Ok((
         removal_guard,
         PreparedFollowupTurn {
-            turn_id: Uuid::new_v4(),
+            turn_id: item.id,
             now_ms: now_epoch_millis(),
             record: record.clone(),
             runtime_launch,
@@ -252,10 +248,86 @@ struct PromotedFollowupCommit {
     thread_id: Uuid,
     turn: crate::model::Turn,
     prepared: PreparedFollowupTurn,
+    removal_guard: Option<crate::worktrees::RemovalOperationGuard>,
     item: QueuedFollowupItem,
     remaining_items: Vec<QueuedFollowupItem>,
     pause_reason: Option<FollowupQueuePauseReason>,
     force_immediate: bool,
+}
+
+/// Releases `followups.promoting` and disarms `promotion_guard`, advancing only queued
+/// compactions or explicit `pending_immediate` promotions so paused/archived queues never spin.
+async fn release_promotion_without_auto_followup(
+    inner: &RuntimeInner,
+    thread_id: Uuid,
+    promotion_guard: &mut ThreadSlotGuard,
+    synced_count: Option<usize>,
+) {
+    let mut state = inner.state.lock().await;
+    if let Some(count) = synced_count {
+        state.followups.sync_count(thread_id, count);
+    }
+    state.followups.promoting.remove(&thread_id);
+    promotion_guard.disarm();
+    state.advance_priority_queues_without_auto_followup(thread_id);
+}
+
+/// Target parameters identifying a follow-up promotion request.
+#[derive(Clone, Copy)]
+struct FollowupPromotionTarget {
+    thread_id: Uuid,
+    target_id: Option<Uuid>,
+    force_immediate: bool,
+}
+
+/// Atomically inserts a promoted follow-up turn row and deletes its source queue row off-lock,
+/// returning `None` if blocked by concurrent work or paused on restore/storage failure.
+async fn persist_promoted_followup_turn(
+    inner: &RuntimeInner,
+    target: FollowupPromotionTarget,
+    turn: &crate::model::Turn,
+    prepared: &PreparedFollowupTurn,
+    item: &QueuedFollowupItem,
+    promotion_guard: &mut ThreadSlotGuard,
+) -> Option<(Vec<QueuedFollowupItem>, Option<FollowupQueuePauseReason>)> {
+    let thread_id = target.thread_id;
+    let followup_id = item.id;
+    let turn_for_db = turn.clone();
+    let now_ms = prepared.now_ms;
+    let promoted = {
+        let mut state = inner.state.lock().await;
+        if !can_promote_locked(&state, thread_id, target.force_immediate) {
+            restore_pending_immediate_if_forced(
+                &mut state,
+                thread_id,
+                target.target_id,
+                target.force_immediate,
+            );
+            return None;
+        }
+        if let Err(err) = ensure_no_active_restore(inner, &prepared.record) {
+            drop(state);
+            pause_failed_promotion(inner, thread_id, err.summary().to_string()).await;
+            release_promotion_without_auto_followup(inner, thread_id, promotion_guard, None).await;
+            return None;
+        }
+        let item_for_rollback = item.clone();
+        let write = inner.store.enqueue_write(move |store| {
+            store.insert_turn_and_delete_followup(thread_id, &turn_for_db, followup_id, now_ms)
+        });
+        promotion_guard.mark_followup_turn_persisted(prepared.turn_id, item_for_rollback);
+        drop(state);
+        write.await
+    };
+    match promoted {
+        Ok(next) => Some(next),
+        Err(err) => {
+            promotion_guard.clear_turn_persisted();
+            pause_failed_promotion(inner, thread_id, err.summary().to_string()).await;
+            release_promotion_without_auto_followup(inner, thread_id, promotion_guard, None).await;
+            None
+        }
+    }
 }
 
 /// Promotes the targeted or head persisted follow-up row into a live turn, leaving the row
@@ -272,16 +344,18 @@ pub(in crate::runtime) async fn promote_queued_followup(
         return;
     };
     let Some(snap) = load_promotion_snapshot(&inner, thread_id).await else {
-        let mut state = inner.state.lock().await;
-        state.followups.mark_paused_if_non_empty(thread_id);
+        release_promotion_without_auto_followup(&inner, thread_id, &mut promotion_guard, None)
+            .await;
         return;
     };
     let Some(item) = select_promotable_item(&snap, target_id, force_immediate) else {
-        let mut state = inner.state.lock().await;
-        let effective_paused = snap.pause_reason.is_some() || snap.record.archived_at.is_some();
-        state
-            .followups
-            .sync_summary(thread_id, snap.items.len(), effective_paused);
+        release_promotion_without_auto_followup(
+            &inner,
+            thread_id,
+            &mut promotion_guard,
+            Some(snap.items.len()),
+        )
+        .await;
         return;
     };
     {
@@ -294,14 +368,17 @@ pub(in crate::runtime) async fn promote_queued_followup(
         }
     }
 
-    let (_removal_guard, prepared) =
-        match prepare_followup_turn_inputs(&inner, &snap.record, &item).await {
-            Ok(ready) => ready,
-            Err(err) => {
-                pause_failed_promotion(&inner, thread_id, err.summary().to_string()).await;
-                return;
-            }
-        };
+    let (removal_guard, prepared) = match prepare_followup_turn_inputs(&inner, &snap.record, &item)
+        .await
+    {
+        Ok(ready) => ready,
+        Err(err) => {
+            pause_failed_promotion(&inner, thread_id, err.summary().to_string()).await;
+            release_promotion_without_auto_followup(&inner, thread_id, &mut promotion_guard, None)
+                .await;
+            return;
+        }
+    };
 
     let turn = build_standard_turn(
         prepared.turn_id,
@@ -311,35 +388,22 @@ pub(in crate::runtime) async fn promote_queued_followup(
         TurnStatus::Starting,
         prepared.now_ms,
     );
-    let followup_id = item.id;
-    let turn_for_db = turn.clone();
-    let now_ms = prepared.now_ms;
-    let promoted = {
-        let mut state = inner.state.lock().await;
-        if !can_promote_locked(&state, thread_id, force_immediate) {
-            restore_pending_immediate_if_forced(&mut state, thread_id, target_id, force_immediate);
-            return;
-        }
-        if let Err(err) = ensure_no_active_restore(&inner, &prepared.record) {
-            drop(state);
-            pause_failed_promotion(&inner, thread_id, err.summary().to_string()).await;
-            return;
-        }
-        let item_for_rollback = item.clone();
-        let write = inner.store.enqueue_write(move |store| {
-            store.insert_turn_and_delete_followup(thread_id, &turn_for_db, followup_id, now_ms)
-        });
-        promotion_guard.mark_followup_turn_persisted(prepared.turn_id, item_for_rollback);
-        drop(state);
-        write.await
+    let target = FollowupPromotionTarget {
+        thread_id,
+        target_id,
+        force_immediate,
     };
-    let (remaining_items, pause_reason) = match promoted {
-        Ok(next) => next,
-        Err(err) => {
-            promotion_guard.clear_turn_persisted();
-            pause_failed_promotion(&inner, thread_id, err.summary().to_string()).await;
-            return;
-        }
+    let Some((remaining_items, pause_reason)) = persist_promoted_followup_turn(
+        &inner,
+        target,
+        &turn,
+        &prepared,
+        &item,
+        &mut promotion_guard,
+    )
+    .await
+    else {
+        return;
     };
     finalize_promoted_followup(
         inner,
@@ -347,6 +411,7 @@ pub(in crate::runtime) async fn promote_queued_followup(
             thread_id,
             turn,
             prepared,
+            removal_guard,
             item,
             remaining_items,
             pause_reason,
@@ -403,6 +468,13 @@ async fn finalize_promoted_followup(
             )
             .await;
             pause_failed_promotion(&inner, commit.thread_id, err.summary().to_string()).await;
+            release_promotion_without_auto_followup(
+                &inner,
+                commit.thread_id,
+                &mut promotion_guard,
+                None,
+            )
+            .await;
             return;
         }
         state.followups.promoting.remove(&commit.thread_id);
@@ -422,6 +494,7 @@ async fn finalize_promoted_followup(
         inner,
         commit.thread_id,
         commit.prepared,
+        commit.removal_guard,
         next_seq,
         pre_dispatch_guard,
     )
@@ -466,19 +539,7 @@ fn stage_promoted_followup_locked(
     state
         .live_turns
         .insert(thread_id, crate::turn::live::LiveTurnState::new(turn));
-    state.pre_dispatch_turns.insert(
-        thread_id,
-        crate::runtime::state::PreDispatchState {
-            turn_id: prepared.turn_id,
-            interrupt_requested: false,
-        },
-    );
-    let guard = PreDispatchTurnGuard::new(
-        Arc::downgrade(inner),
-        thread_id,
-        prepared.turn_id,
-        inner.checkpoint_hook(),
-    );
+    let guard = register_pre_dispatch(state, inner, thread_id, prepared.turn_id);
     (guard, seq)
 }
 
@@ -487,6 +548,7 @@ async fn publish_and_dispatch_promoted_followup(
     inner: Arc<RuntimeInner>,
     thread_id: Uuid,
     prepared: PreparedFollowupTurn,
+    removal_guard: Option<crate::worktrees::RemovalOperationGuard>,
     next_seq: i64,
     pre_dispatch_guard: PreDispatchTurnGuard,
 ) {
@@ -518,7 +580,8 @@ async fn publish_and_dispatch_promoted_followup(
                 runtime_launch: Box::new(prepared.runtime_launch),
                 provider: prepared.provider,
             },
-            pre_armed_guard: Some(pre_dispatch_guard),
+            removal_guard,
+            pre_armed_guard: pre_dispatch_guard,
         },
     )
     .await;

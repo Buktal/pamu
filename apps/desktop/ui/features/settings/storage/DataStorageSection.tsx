@@ -39,7 +39,6 @@ import {
 import {
   CleanupImpactSummary,
   DataStorageShutdownConfirmContent,
-  DestructiveAckCheckbox,
   DestructiveConfirmDialog,
 } from "./CleanupConfirmDialogs";
 import {
@@ -583,7 +582,6 @@ export function DataStorageSection({
         cancelLabel={t("dataStorage.cancel")}
         confirmLabel={t("dataStorage.confirmResetCredentialsAction")}
         confirmTestId="confirm-reset-credentials-vault-button"
-        confirmDisabled={!ackChecked}
         errorText={errorText}
         onCancel={state.cancel}
         onConfirm={() => void state.confirm()}
@@ -594,14 +592,6 @@ export function DataStorageSection({
           removedItems={t("dataStorage.resetCredentialsImpactRemoved")}
           retainedLabel={t("dataStorage.impactRetainedLabel")}
           retainedItems={t("dataStorage.resetCredentialsImpactRetained")}
-        />
-        <DestructiveAckCheckbox
-          id="ack-reset-credentials"
-          testId="ack-reset-credentials-checkbox"
-          checked={ackChecked}
-          disabled={state.busy}
-          label={t("dataStorage.ackResetCredentials")}
-          onCheckedChange={setAckChecked}
         />
       </DestructiveConfirmDialog>
 

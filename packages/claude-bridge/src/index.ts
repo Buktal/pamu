@@ -1,7 +1,7 @@
 // Entry point: dispatches standalone bridge subcommands or runs the interactive stdin session loop.
 import { createInterface, type Interface } from "node:readline";
-import { ClaudeBridgeSession } from "@/session";
-import { parseBridgeControlCommand, tryRunStandaloneMode } from "./commands";
+import { ClaudeBridgeSession, runBridgeCommandLoop } from "@/session";
+import { tryRunStandaloneMode } from "./commands";
 import { type BridgeEvent, errorText, requireClaudeExecutable } from "./state";
 
 // Writes one bridge event as newline-delimited JSON to stdout.
@@ -9,17 +9,14 @@ function writeEvent(event: BridgeEvent) {
   process.stdout.write(`${JSON.stringify(event)}\n`);
 }
 
-// Main loop: startup validation and line-delimited command dispatch.
+// Main loop: startup validation and non-starving line-delimited command dispatch.
 async function main(
   input: Interface,
   executable: string | undefined,
   bridgeSession: ClaudeBridgeSession,
 ) {
   requireClaudeExecutable(executable);
-  for await (const line of input) {
-    await bridgeSession.handleCommand(parseBridgeControlCommand(line));
-    if (bridgeSession.isClosing()) break;
-  }
+  await runBridgeCommandLoop(input, bridgeSession);
 }
 
 const executable = process.argv[2];

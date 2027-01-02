@@ -24,7 +24,7 @@ import type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
 } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
-import { extractErrorMessage } from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import {
   parsePromptSelectionQuotes,
   type SelectionQuoteItem,
@@ -32,6 +32,7 @@ import {
 } from "@/lib/selection-quotes";
 import { deduplicateSkillReferences } from "@/lib/skillUtils";
 import {
+  appToast,
   clampGlobalSeedPermissionMode,
   homeQuoteScope,
   useDraftStore,
@@ -115,7 +116,6 @@ export interface SubmitRetryTurnParams {
   guard: TurnSubmitGuard;
   threadId: string;
   failedTurnId: string;
-  failedPrompt: string;
   execution: TurnExecutionSettings;
   pendingRecoveryTurnId: string | null;
   onSubmittingChange: (submitting: boolean) => void;
@@ -402,44 +402,62 @@ export async function submitComposerTurn(
   }
 }
 
-// Retries a failed turn as a new appended turn under the shared idempotent guard and execution-default contract.
+// Replays a settled standard turn through the backend single-source clone path and reports skipped attachments.
+async function replayStandardTurn(params: {
+  threadId: string;
+  sourceTurnId: string;
+  execution: TurnExecutionSettings;
+}): Promise<void> {
+  await ensureLatestHistoryTail(params.threadId);
+  const result = await regenerateTurn({
+    threadId: params.threadId,
+    input: {
+      sourceTurnId: params.sourceTurnId,
+      permissionMode: params.execution.permissionMode,
+      modelId: params.execution.modelId,
+      reasoningEffort: params.execution.reasoningEffort,
+    },
+  });
+  if (result.skippedAttachmentCount > 0) {
+    appToast.info(
+      i18n.t("thread.replaySkippedAttachmentsNotice", {
+        count: result.skippedAttachmentCount,
+      }),
+    );
+  }
+}
+
+// Retries a failed turn via the backend replay path so persisted attachments, references, and skills are preserved.
 export async function submitRetryTurn(
   params: SubmitRetryTurnParams,
 ): Promise<boolean> {
   if (!params.canRetry) return false;
-  return dispatchIdempotentTurn({
-    guard: params.guard,
-    threadId: params.threadId,
-    readDraft: () => params.failedPrompt,
-    send: (sendParams) =>
-      sendTurnOnLatestTail({
-        threadId: sendParams.threadId,
-        turnId: sendParams.turnId,
-        input: {
-          prompt: sendParams.prompt,
-          attachments: [],
-          references: [],
-          skills: [],
-          permissionMode: params.execution.permissionMode,
-          modelId: params.execution.modelId,
-          reasoningEffort: params.execution.reasoningEffort,
-        },
-      }),
-    onSubmittingChange: params.onSubmittingChange,
-    onBeforeSend: params.onBeforeSend,
-    onSuccess: () => {
-      // Latch the retried turnId BEFORE unlocking submitGuard so rapid clicks before turnAdded cannot fire a duplicate turn.
-      params.onLatchRetriedTurn(params.failedTurnId);
-      if (params.persistExecutionDefaults !== false) {
-        void persistTurnExecutionDefaults(params.execution);
-      }
-      if (params.pendingRecoveryTurnId) {
-        params.onDismissRecovery(params.pendingRecoveryTurnId);
-      }
-    },
-    onFailure: (message) => params.onFailure(message),
-    fallbackError: params.fallbackError,
-  });
+  if (!params.guard.tryEnterPreparation()) return false;
+
+  params.onSubmittingChange(true);
+  params.onBeforeSend();
+  try {
+    await replayStandardTurn({
+      threadId: params.threadId,
+      sourceTurnId: params.failedTurnId,
+      execution: params.execution,
+    });
+    // Latch the retried turnId BEFORE unlocking submitGuard so rapid clicks before turnAdded cannot fire a duplicate turn.
+    params.onLatchRetriedTurn(params.failedTurnId);
+    if (params.persistExecutionDefaults !== false) {
+      void persistTurnExecutionDefaults(params.execution);
+    }
+    if (params.pendingRecoveryTurnId) {
+      params.onDismissRecovery(params.pendingRecoveryTurnId);
+    }
+    return true;
+  } catch (error) {
+    params.onFailure(extractErrorMessage(error) || params.fallbackError);
+    return false;
+  } finally {
+    params.guard.leavePreparation();
+    params.onSubmittingChange(false);
+  }
 }
 
 // Regenerates the latest settled standard turn using current composer execution settings.
@@ -452,15 +470,10 @@ export async function submitRegenerateTurn(
   params.onSubmittingChange(true);
   params.onBeforeSend();
   try {
-    await ensureLatestHistoryTail(params.threadId);
-    await regenerateTurn({
+    await replayStandardTurn({
       threadId: params.threadId,
-      input: {
-        sourceTurnId: params.sourceTurnId,
-        permissionMode: params.execution.permissionMode,
-        modelId: params.execution.modelId,
-        reasoningEffort: params.execution.reasoningEffort,
-      },
+      sourceTurnId: params.sourceTurnId,
+      execution: params.execution,
     });
     if (params.persistExecutionDefaults !== false) {
       void persistTurnExecutionDefaults(params.execution);
@@ -489,20 +502,30 @@ export async function submitRecoveryContinuation(
   params.onConfirmingChange(true);
   params.onBeforeSend();
   try {
-    await sendTurnOnLatestTail({
-      threadId: params.threadId,
-      turnId: crypto.randomUUID(),
-      input: {
-        prompt: params.pendingRecovery.resumePrompt,
-        attachments: [],
-        references: [],
-        skills: [],
-        permissionMode: params.execution.permissionMode,
-        modelId: params.execution.modelId,
-        reasoningEffort: params.execution.reasoningEffort,
-      },
-    });
-    void persistTurnExecutionDefaults(params.execution);
+    if (params.pendingRecovery.wasNeverStarted) {
+      await replayStandardTurn({
+        threadId: params.threadId,
+        sourceTurnId: params.pendingRecovery.turnId,
+        execution: params.execution,
+      });
+    } else {
+      await sendTurnOnLatestTail({
+        threadId: params.threadId,
+        turnId: crypto.randomUUID(),
+        input: {
+          prompt: params.pendingRecovery.resumePrompt,
+          attachments: [],
+          references: [],
+          skills: [],
+          permissionMode: params.execution.permissionMode,
+          modelId: params.execution.modelId,
+          reasoningEffort: params.execution.reasoningEffort,
+        },
+      });
+    }
+    if (params.persistExecutionDefaults !== false) {
+      void persistTurnExecutionDefaults(params.execution);
+    }
     params.onDismissRecovery(params.pendingRecovery.turnId);
     return true;
   } catch (error) {
