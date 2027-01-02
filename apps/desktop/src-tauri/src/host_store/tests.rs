@@ -3505,3 +3505,406 @@ mod external_mcp_store_tests {
         );
     }
 }
+
+mod settings_transfer_tests {
+    use std::fs;
+
+    use pamu_agent_runtime::{
+        SettingsImportMode,
+        host_contracts::{
+            CURRENT_SETTINGS_VERSION, ComposerSendKey, LanguagePreference, OutboundProxyMode,
+            OutboundProxySettings, ShortcutBindingOverride, ThemePreference, WindowState,
+        },
+    };
+    use pamu_provider_api::{
+        ExternalMcpAuthConfig, ExternalMcpHeaderEntry, ExternalMcpRemoteTransportConfig,
+        ExternalMcpServerConfig, ExternalMcpTransportConfig, ProviderConfig, ProviderEnvVarEntry,
+        ProviderInstanceConfig, ProviderKind,
+    };
+    use serde_json::{Value, json};
+
+    use super::super::{
+        secrets::InstanceSecretStore,
+        settings::{
+            BACKUP_PREFIX, MAX_SETTINGS_BYTES, SETTINGS_FILE_NAME, SettingsError, SettingsStore,
+        },
+        settings_transfer::{
+            commit_settings_import, export_settings_to_path, preview_settings_import,
+        },
+    };
+    use super::InMemoryMasterKeyProvider;
+
+    /// Builds a valid opaque `sec_*` reference string for unit tests.
+    fn make_secret_ref(tag: &str) -> String {
+        format!("sec_{tag:0<32}")
+    }
+
+    /// Lists all `settings.json.backup-*` files inside `dir`.
+    fn list_backup_files(dir: &std::path::Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(BACKUP_PREFIX))
+            .collect()
+    }
+
+    #[test]
+    fn ensure_persisted_file_writes_default_settings_on_fresh_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        let expected_path = dir.path().join(SETTINGS_FILE_NAME);
+        assert!(!expected_path.exists());
+
+        let ensured = store.ensure_persisted_file().unwrap();
+        assert_eq!(ensured, expected_path);
+        assert!(expected_path.exists());
+
+        let parsed: Value =
+            serde_json::from_str(&fs::read_to_string(&expected_path).unwrap()).unwrap();
+        assert_eq!(parsed["version"], json!(CURRENT_SETTINGS_VERSION));
+    }
+
+    #[test]
+    fn export_redacts_all_secret_refs_and_omits_machine_local_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        let old_worktrees = dir
+            .path()
+            .join("old-worktrees")
+            .to_string_lossy()
+            .into_owned();
+        store
+            .update(|cfg| {
+                cfg.theme = ThemePreference::Dark;
+                cfg.window = Some(WindowState {
+                    width: 1400,
+                    height: 900,
+                    x: 100,
+                    y: 50,
+                    maximized: false,
+                });
+                cfg.previous_worktrees_directories = vec![old_worktrees.clone()];
+                cfg.outbound_proxy = OutboundProxySettings {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some("http://proxy.local:8080".to_string()),
+                    no_proxy: None,
+                    username: Some("alice".to_string()),
+                    password_secret_ref: Some(make_secret_ref("proxy1")),
+                    custom_ca_cert_path: None,
+                };
+                cfg.local_mcp.http_enabled = true;
+                cfg.local_mcp.http_auth_token_secret_ref = Some(make_secret_ref("localmcp1"));
+                let mut antigravity = ProviderInstanceConfig {
+                    id: "ag-custom".to_string(),
+                    provider_kind: ProviderKind::Antigravity,
+                    display_name: "Custom AG".to_string(),
+                    accent_color: None,
+                    enabled: true,
+                    builtin_default: false,
+                    environment: vec![ProviderEnvVarEntry {
+                        name: "MY_SECRET_ENV".to_string(),
+                        sensitive: true,
+                        value: None,
+                        secret_ref: Some(make_secret_ref("env1")),
+                    }],
+                    config: ProviderKind::Antigravity.default_config(),
+                    hidden_models: Vec::new(),
+                    favorite_models: Vec::new(),
+                    last_permission_mode: None,
+                    last_model_id: None,
+                    last_reasoning_effort: None,
+                    cost_multiplier_bps: None,
+                };
+                if let ProviderConfig::Antigravity(ref mut inner) = antigravity.config {
+                    inner.api_key_secret_ref = Some(make_secret_ref("agkey1"));
+                }
+                cfg.provider_instances
+                    .insert(antigravity.id.clone(), antigravity);
+                cfg.external_mcp_servers.insert(
+                    "srv-remote".to_string(),
+                    ExternalMcpServerConfig {
+                        id: "srv-remote".to_string(),
+                        name: "Remote".to_string(),
+                        enabled: true,
+                        transport: ExternalMcpTransportConfig::StreamableHttp(
+                            ExternalMcpRemoteTransportConfig {
+                                url: "https://mcp.example.com".to_string(),
+                                headers: vec![ExternalMcpHeaderEntry {
+                                    name: "X-Api-Key".to_string(),
+                                    sensitive: true,
+                                    value: None,
+                                    secret_ref: Some(make_secret_ref("hdr1")),
+                                }],
+                                auth: ExternalMcpAuthConfig::Bearer {
+                                    token_secret_ref: Some(make_secret_ref("bearer1")),
+                                },
+                            },
+                        ),
+                    },
+                );
+            })
+            .unwrap();
+
+        let export_path = dir.path().join("exported-settings.json");
+        let result = export_settings_to_path(&store, &export_path).unwrap();
+        assert!(result.saved);
+        assert_eq!(result.redacted_secret_refs, 6);
+        assert!(result.bytes_written > 0);
+
+        let raw = fs::read_to_string(&export_path).unwrap();
+        assert!(
+            !raw.contains("sec_"),
+            "export must never contain sec_* refs"
+        );
+        let json_val: Value = serde_json::from_str(&raw).unwrap();
+        let obj = json_val.as_object().unwrap();
+        assert!(!obj.contains_key("window"));
+        assert!(!obj.contains_key("previousWorktreesDirectories"));
+        assert_eq!(obj["theme"], json!("dark"));
+    }
+
+    #[test]
+    fn import_rejects_corrupt_json_oversized_and_higher_version_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
+        store
+            .update(|cfg| {
+                cfg.theme = ThemePreference::Light;
+            })
+            .unwrap();
+        let original_bytes = fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+
+        let corrupt_path = dir.path().join("corrupt.json");
+        fs::write(&corrupt_path, "{ not valid json").unwrap();
+        assert_eq!(
+            preview_settings_import(&store, &corrupt_path, SettingsImportMode::Merge),
+            Err(SettingsError::InvalidSettings)
+        );
+        assert_eq!(
+            commit_settings_import(&store, &secrets, &corrupt_path, SettingsImportMode::Merge)
+                .err(),
+            Some(SettingsError::InvalidSettings)
+        );
+
+        let future_path = dir.path().join("future.json");
+        fs::write(
+            &future_path,
+            serde_json::to_vec(&json!({
+                "version": CURRENT_SETTINGS_VERSION + 1,
+                "theme": "dark"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            preview_settings_import(&store, &future_path, SettingsImportMode::Replace),
+            Err(SettingsError::UnsupportedVersion)
+        );
+        assert_eq!(
+            commit_settings_import(&store, &secrets, &future_path, SettingsImportMode::Replace)
+                .err(),
+            Some(SettingsError::UnsupportedVersion)
+        );
+
+        let oversized_path = dir.path().join("oversized.json");
+        fs::write(
+            &oversized_path,
+            vec![b' '; (MAX_SETTINGS_BYTES + 16) as usize],
+        )
+        .unwrap();
+        assert_eq!(
+            preview_settings_import(&store, &oversized_path, SettingsImportMode::Merge),
+            Err(SettingsError::InvalidSettings)
+        );
+
+        // Fail-closed: settings.json untouched and zero backup files created.
+        assert_eq!(
+            fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
+            original_bytes
+        );
+        assert!(list_backup_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn merge_vs_replace_preview_and_commit_preserve_local_secrets_and_write_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
+
+        let local_ag_ref = make_secret_ref("localag");
+        let local_mcp_ref = make_secret_ref("localmcp");
+        store
+            .update(|cfg| {
+                cfg.theme = ThemePreference::Light;
+                cfg.language = LanguagePreference::ZhCn;
+                cfg.composer_send_key = ComposerSendKey::Enter;
+                let mut local_ag = ProviderInstanceConfig {
+                    id: "ag-shared".to_string(),
+                    provider_kind: ProviderKind::Antigravity,
+                    display_name: "Local AG".to_string(),
+                    accent_color: None,
+                    enabled: true,
+                    builtin_default: false,
+                    environment: Vec::new(),
+                    config: ProviderKind::Antigravity.default_config(),
+                    hidden_models: Vec::new(),
+                    favorite_models: Vec::new(),
+                    last_permission_mode: None,
+                    last_model_id: None,
+                    last_reasoning_effort: None,
+                    cost_multiplier_bps: None,
+                };
+                if let ProviderConfig::Antigravity(ref mut inner) = local_ag.config {
+                    inner.api_key_secret_ref = Some(local_ag_ref.clone());
+                }
+                cfg.provider_instances.insert(local_ag.id.clone(), local_ag);
+                cfg.external_mcp_servers.insert(
+                    "mcp-shared".to_string(),
+                    ExternalMcpServerConfig {
+                        id: "mcp-shared".to_string(),
+                        name: "Local MCP".to_string(),
+                        enabled: true,
+                        transport: ExternalMcpTransportConfig::StreamableHttp(
+                            ExternalMcpRemoteTransportConfig {
+                                url: "https://mcp.example.com".to_string(),
+                                headers: Vec::new(),
+                                auth: ExternalMcpAuthConfig::Bearer {
+                                    token_secret_ref: Some(local_mcp_ref.clone()),
+                                },
+                            },
+                        ),
+                    },
+                );
+                cfg.shortcut_overrides.insert(
+                    "toggle-terminal".to_string(),
+                    ShortcutBindingOverride {
+                        key: "F12".to_string(),
+                        requires_mod: false,
+                        requires_alt: false,
+                        requires_shift: false,
+                    },
+                );
+            })
+            .unwrap();
+
+        let foreign_ag_ref = make_secret_ref("foreignag");
+        let foreign_mcp_ref = make_secret_ref("foreignmcp");
+        let import_path = dir.path().join("incoming.json");
+        fs::write(
+            &import_path,
+            serde_json::to_vec_pretty(&json!({
+                "version": CURRENT_SETTINGS_VERSION,
+                "theme": "dark",
+                "composerSendKey": "mod_enter",
+                "uiZoomPercent": 999,
+                "providerInstances": {
+                    "ag-shared": {
+                        "id": "ag-shared",
+                        "providerKind": "antigravity",
+                        "displayName": "Imported AG",
+                        "enabled": true,
+                        "builtinDefault": false,
+                        "environment": [],
+                        "config": {
+                            "providerKind": "antigravity",
+                            "apiKeySecretRef": foreign_ag_ref
+                        }
+                    }
+                },
+                "externalMcpServers": {
+                    "mcp-shared": {
+                        "id": "mcp-shared",
+                        "name": "Imported MCP",
+                        "enabled": true,
+                        "transport": {
+                            "type": "streamable_http",
+                            "url": "https://mcp.example.com",
+                            "headers": [],
+                            "auth": {
+                                "kind": "bearer",
+                                "tokenSecretRef": foreign_mcp_ref
+                            }
+                        }
+                    }
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Preview in Merge mode: preserves local sec_* refs, strips foreign sec_* refs, reports clamped key.
+        let merge_preview =
+            preview_settings_import(&store, &import_path, SettingsImportMode::Merge).unwrap();
+        assert_eq!(merge_preview.mode, SettingsImportMode::Merge);
+        assert_eq!(merge_preview.stripped_secret_refs, 2);
+        assert_eq!(merge_preview.preserved_local_secret_refs, 2);
+        assert_eq!(merge_preview.changed_provider_count, 1);
+        assert_eq!(merge_preview.changed_external_mcp_count, 1);
+        assert_eq!(merge_preview.changed_shortcut_count, 0);
+        assert!(
+            merge_preview
+                .skipped_keys
+                .contains(&"uiZoomPercent".to_string())
+        );
+        assert!(list_backup_files(dir.path()).is_empty());
+
+        // Preview in Replace mode: drops local-only shortcut override and does not carry over local sec_* refs.
+        let replace_preview =
+            preview_settings_import(&store, &import_path, SettingsImportMode::Replace).unwrap();
+        assert_eq!(replace_preview.preserved_local_secret_refs, 0);
+        assert_eq!(replace_preview.changed_shortcut_count, 1);
+
+        // Commit Merge mode: creates pre-import backup, preserves local sec_* refs, updates theme/displayName.
+        let merge_outcome =
+            commit_settings_import(&store, &secrets, &import_path, SettingsImportMode::Merge)
+                .unwrap();
+        assert!(merge_outcome.result.imported);
+        let backup_name = merge_outcome.result.backup_file.clone().unwrap();
+        assert!(backup_name.starts_with(BACKUP_PREFIX));
+        assert!(dir.path().join(&backup_name).exists());
+        assert_eq!(merge_outcome.updated.theme, ThemePreference::Dark);
+        assert_eq!(merge_outcome.updated.language, LanguagePreference::ZhCn);
+        assert_eq!(
+            merge_outcome.updated.composer_send_key,
+            ComposerSendKey::ModEnter
+        );
+        let merged_ag = &merge_outcome.updated.provider_instances["ag-shared"];
+        assert_eq!(merged_ag.display_name, "Imported AG");
+        assert_eq!(merged_ag.owned_secret_refs(), vec![local_ag_ref]);
+        let merged_mcp = &merge_outcome.updated.external_mcp_servers["mcp-shared"];
+        assert_eq!(merged_mcp.name, "Imported MCP");
+        assert_eq!(merged_mcp.owned_secret_refs(), vec![local_mcp_ref]);
+        assert!(
+            merge_outcome
+                .effects
+                .changed_external_mcp_ids
+                .contains(&"mcp-shared".to_string())
+        );
+
+        // Commit Replace mode: replaces settings cleanly with zero foreign or local sec_* refs.
+        let replace_outcome =
+            commit_settings_import(&store, &secrets, &import_path, SettingsImportMode::Replace)
+                .unwrap();
+        assert!(replace_outcome.result.imported);
+        assert!(replace_outcome.updated.shortcut_overrides.is_empty());
+        assert!(
+            replace_outcome.updated.provider_instances["ag-shared"]
+                .owned_secret_refs()
+                .is_empty()
+        );
+        assert!(
+            replace_outcome.updated.external_mcp_servers["mcp-shared"]
+                .owned_secret_refs()
+                .is_empty()
+        );
+        assert_eq!(list_backup_files(dir.path()).len(), 2);
+    }
+}

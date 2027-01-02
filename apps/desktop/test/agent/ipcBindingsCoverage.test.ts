@@ -132,6 +132,7 @@ import {
   downloadUpdate,
   exportDatabaseSnapshot,
   exportDiagnosticBundle,
+  exportSettings,
   getCliPathStatus,
   getDesktopSettings,
   getHostInfo,
@@ -141,21 +142,25 @@ import {
   getTerminalShellInfo,
   getUpdateState,
   getWorktreesDirectoryInfo,
+  importSettings,
   installCliPath,
   installUpdateAndRestart,
   navigateBrowserPreview,
   openInExternalEditor,
   openLocalDataDir,
+  openSettingsFile,
   peekPendingDeepLink,
   pickAttachments,
   pickCaCertificate,
   pickDatabaseSnapshot,
+  pickSettingsImport,
   pickSkillArchive,
   pickTerminalShell,
   pickWorkspaceDirectory,
   popupBrowserMoreMenu,
   prepareBrowserWorkspaceFile,
   previewLocalMcpClientConfig,
+  previewSettingsImport,
   readLocalMcpHttpToken,
   rebindLocalMcpHttpPort,
   regenerateLocalMcpHttpToken,
@@ -191,6 +196,17 @@ describe("generated IPC bindings dispatch coverage", () => {
     await getPendingExitSummary();
     await getLocalStorageInfo();
     await openLocalDataDir();
+    await openSettingsFile();
+    await exportSettings();
+    await pickSettingsImport();
+    await previewSettingsImport({
+      filePath: "/backup/settings.json",
+      mode: "merge",
+    });
+    await importSettings({
+      filePath: "/backup/settings.json",
+      mode: "replace",
+    });
     await exportDatabaseSnapshot();
     await pickDatabaseSnapshot();
     await restoreDatabaseSnapshot({

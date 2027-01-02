@@ -27,7 +27,8 @@ pub use browser::{
 };
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
-    LocalStorageInfo,
+    LocalStorageInfo, SettingsExportResult, SettingsImportMode, SettingsImportPreview,
+    SettingsImportPreviewRequest, SettingsImportRequest, SettingsImportResult,
 };
 pub use deep_link::{
     ACTIVE_DEEP_LINK_SCHEME, DEEP_LINK_DEV_SCHEME, DEEP_LINK_PREVIEW_MAX_CHARS,

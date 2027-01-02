@@ -78,8 +78,10 @@ pub use host_contracts::{
     MAX_DEEP_LINK_PROMPT_BYTES, MAX_DEEP_LINK_RAW_URL_BYTES, MAX_PENDING_DEEP_LINKS,
     NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent, OpenInExternalEditorRequest,
     PendingDeepLinkEvent, RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT,
-    deep_link_scheme_for_build, format_thread_deep_link, is_pre_stat_network_path,
-    parse_deep_link_url, redact_deep_link_for_log,
+    SettingsExportResult, SettingsImportMode, SettingsImportPreview, SettingsImportPreviewRequest,
+    SettingsImportRequest, SettingsImportResult, deep_link_scheme_for_build,
+    format_thread_deep_link, is_pre_stat_network_path, parse_deep_link_url,
+    redact_deep_link_for_log,
 };
 pub use marketplace::{
     AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,

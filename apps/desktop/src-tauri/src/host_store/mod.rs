@@ -12,6 +12,7 @@ pub mod settings;
 pub(crate) mod settings_patch;
 mod settings_recovery;
 mod settings_shortcuts;
+pub(crate) mod settings_transfer;
 pub(crate) mod transaction;
 
 #[cfg(test)]

@@ -12,8 +12,54 @@ export const storageLocale = defineLocaleBundle({
       openDataDirAction: "打开目录",
       copyPathAction: "复制路径",
       pathCopied: "已复制",
+      settingsFileTitle: "设置文件",
+      settingsFileDescription:
+        "在默认编辑器中打开 settings.json，直接查看或编辑偏好设置。",
+      openSettingsFileAction: "打开 settings.json",
       databaseTitle: "本地数据库",
       databaseDescription: "存储本地对话、工作区索引与输入草稿。",
+      exportSettingsTitle: "导出设置",
+      exportSettingsDescription:
+        "将偏好设置、智能体、MCP 服务器与快捷键导出为 JSON，不包含已保存凭据。",
+      exportSettingsAction: "导出设置",
+      importSettingsTitle: "导入设置",
+      importSettingsDescription:
+        "校验 settings.json 文件，预览合并或替换变更，并在写入前自动备份当前设置。",
+      importSettingsAction: "导入设置",
+      confirmImportSettings: "导入设置？",
+      importSettingsDescriptionModal:
+        "选择如何应用此设置文件。写入前将自动备份当前的 settings.json。",
+      importSettingsModeLabel: "导入模式",
+      importSettingsModeMerge: "合并",
+      importSettingsModeReplace: "替换",
+      importSettingsModeMergeHint:
+        "保留现有偏好设置及未冲突的智能体与 MCP 配置，同时保留匹配项的本机凭据。",
+      importSettingsModeReplaceHint:
+        "将当前设置替换为导入的文件内容；未包含在文件中的配置将被移除。",
+      importSettingsLoadingPreview: "正在计算变更预览…",
+      importSettingsSummaryChangesLabel: "将更新",
+      importSettingsSummaryNoChanges: "与当前设置相比无可见变更。",
+      importSettingsSummaryPreferences: "{{count}} 项偏好设置",
+      importSettingsSummaryProviders: "{{count}} 个智能体",
+      importSettingsSummaryExternalMcps: "{{count}} 个外部 MCP",
+      importSettingsSummaryShortcuts: "{{count}} 组快捷键",
+      importSettingsSummaryCommandRules: "{{count}} 组命令规则",
+      importSettingsSummarySkippedLabel: "已跳过",
+      importSettingsSummarySkippedItems: "{{items}}",
+      importSettingsSummarySecretsLabel: "凭据",
+      importSettingsSummarySecretsPreserved:
+        "将保留 {{count}} 条本机凭据引用。",
+      importSettingsSummarySecretsStripped:
+        "导入文件中包含 {{count}} 条外部凭据引用，已自动剥离。",
+      importSettingsSummarySecretsExcluded:
+        "设置文件不包含密钥内容，导入后如有需要请重新填写对应凭据。",
+      importSettingsSummaryBackupLabel: "自动备份",
+      importSettingsSummaryBackupHint:
+        "应用前会在数据目录中保存 settings.json.backup-*。",
+      confirmImportSettingsAction: "导入设置",
+      settingsExported: "已导出设置（{{size}}），已排除已保存凭据。",
+      settingsImported: "已导入设置，原配置已备份为 {{backup}}。",
+      settingsImportedNoBackup: "已导入设置。",
       exportTitle: "导出数据快照",
       exportDescription:
         "将本地对话数据库导出为独立的备份快照文件，不包含应用设置与凭据。",
@@ -83,9 +129,57 @@ export const storageLocale = defineLocaleBundle({
       openDataDirAction: "Open folder",
       copyPathAction: "Copy path",
       pathCopied: "Copied",
+      settingsFileTitle: "Settings file",
+      settingsFileDescription:
+        "Open settings.json in your default editor to inspect or edit preferences directly.",
+      openSettingsFileAction: "Open settings.json",
       databaseTitle: "Local database",
       databaseDescription:
         "Stores local chats, workspace indexes, and input drafts.",
+      exportSettingsTitle: "Export settings",
+      exportSettingsDescription:
+        "Export preferences, agents, MCP servers, and shortcuts to JSON. Saved credentials are excluded.",
+      exportSettingsAction: "Export settings",
+      importSettingsTitle: "Import settings",
+      importSettingsDescription:
+        "Validate a settings.json file, preview merge or replace changes, and save an automatic backup first.",
+      importSettingsAction: "Import settings",
+      confirmImportSettings: "Import settings?",
+      importSettingsDescriptionModal:
+        "Choose how to apply this settings file. Your current settings.json will be backed up automatically first.",
+      importSettingsModeLabel: "Import mode",
+      importSettingsModeMerge: "Merge",
+      importSettingsModeReplace: "Replace",
+      importSettingsModeMergeHint:
+        "Updates imported fields while keeping existing agents, MCP servers, and local credentials for matching entries.",
+      importSettingsModeReplaceHint:
+        "Replaces current settings with the imported file. Entries omitted from the file will be removed.",
+      importSettingsLoadingPreview: "Calculating import preview...",
+      importSettingsSummaryChangesLabel: "Changes",
+      importSettingsSummaryNoChanges:
+        "No visible changes from current settings.",
+      importSettingsSummaryPreferences: "{{count}} preference(s)",
+      importSettingsSummaryProviders: "{{count}} agent(s)",
+      importSettingsSummaryExternalMcps: "{{count}} external MCP(s)",
+      importSettingsSummaryShortcuts: "{{count}} shortcut(s)",
+      importSettingsSummaryCommandRules: "{{count}} command rule scope(s)",
+      importSettingsSummarySkippedLabel: "Skipped",
+      importSettingsSummarySkippedItems: "{{items}}",
+      importSettingsSummarySecretsLabel: "Credentials",
+      importSettingsSummarySecretsPreserved:
+        "Preserves {{count}} local credential reference(s) for matching entries.",
+      importSettingsSummarySecretsStripped:
+        "Stripped {{count}} external credential reference(s) from the imported file.",
+      importSettingsSummarySecretsExcluded:
+        "Secret values are never stored in settings.json; re-enter credentials where needed.",
+      importSettingsSummaryBackupLabel: "Backup",
+      importSettingsSummaryBackupHint:
+        "Saves an automatic settings.json.backup-* copy in your data folder before applying.",
+      confirmImportSettingsAction: "Import settings",
+      settingsExported:
+        "Settings exported ({{size}}). Saved credentials excluded.",
+      settingsImported: "Settings imported. Backup saved as {{backup}}.",
+      settingsImportedNoBackup: "Settings imported.",
       exportTitle: "Export snapshot",
       exportDescription:
         "Export local chats to a standalone backup snapshot, excluding settings and credentials.",

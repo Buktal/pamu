@@ -160,7 +160,7 @@ pub struct PendingSettings {
 }
 
 /// Builds a unique timestamped backup or quarantine sibling filename for `settings.json`.
-fn make_settings_backup_name(prefix: &str) -> String {
+pub(super) fn make_settings_backup_name(prefix: &str) -> String {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
@@ -310,6 +310,21 @@ impl SettingsStore {
             .map(|base| format_worktrees_root(base))
             .collect();
         managed_worktree_roots_union(&default_dir, configured_root.as_deref(), &previous_roots)
+    }
+
+    /// Returns the full path to `settings.json` inside the Pamu user data directory.
+    pub fn settings_path(&self) -> PathBuf {
+        self.path.clone()
+    }
+
+    /// Ensures `settings.json` exists on disk by atomically writing the current snapshot when missing.
+    pub fn ensure_persisted_file(&self) -> Result<PathBuf, SettingsError> {
+        let _write_guard = self.write_lock.lock().expect("lock poisoned");
+        if !self.path.exists() {
+            let current = self.current.load();
+            write_atomic(&self.path, &current)?;
+        }
+        Ok(self.path.clone())
     }
 
     /// Returns a snapshot of the current desktop settings without locking or blocking on disk writes.
@@ -727,7 +742,7 @@ fn quarantine_corrupt(path: &Path, backup: &Path) -> Result<(), SettingsError> {
 }
 
 /// Writes settings atomically via `fs_atomic::write_bytes_atomic` (`tempfile`, `sync_all`, retry-hardened rename).
-fn write_atomic(path: &Path, settings: &DesktopSettings) -> Result<(), SettingsError> {
+pub(super) fn write_atomic(path: &Path, settings: &DesktopSettings) -> Result<(), SettingsError> {
     let mut payload = serde_json::to_vec_pretty(settings)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     payload.push(b'\n');
