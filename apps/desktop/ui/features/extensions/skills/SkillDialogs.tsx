@@ -39,6 +39,17 @@ export type PendingSkillConflict =
       conflicts: readonly SkillConflictEntry[];
     }
   | {
+      kind: "remote";
+      source: string;
+      gitRef: string | null;
+      subpath: string | null;
+      skillId: string | null;
+      scope: SkillManageScope;
+      workspaceId: string | null;
+      skillName: string;
+      conflicts: readonly SkillConflictEntry[];
+    }
+  | {
       kind: "sync";
       skillSlug: string;
       scope: SkillManageScope;
@@ -236,16 +247,18 @@ export function SkillConflictDialog({
 }) {
   const { t } = useTranslation();
   const isUninstall = conflict?.kind === "uninstall";
+  const isImportLike =
+    conflict?.kind === "import" || conflict?.kind === "remote";
   const title = !conflict
     ? ""
-    : conflict.kind === "import"
+    : isImportLike
       ? t("extensions.skills.conflictDialog.importTitle")
       : conflict.kind === "sync"
         ? t("extensions.skills.conflictDialog.syncTitle")
         : t("extensions.skills.conflictDialog.uninstallTitle");
   const description = !conflict
     ? ""
-    : conflict.kind === "import"
+    : isImportLike
       ? t("extensions.skills.conflictDialog.importDescription", {
           name: conflict.skillName,
         })
@@ -258,7 +271,7 @@ export function SkillConflictDialog({
           });
   const confirmLabel = !conflict
     ? ""
-    : conflict.kind === "import"
+    : isImportLike
       ? t("extensions.skills.conflictDialog.confirmImport")
       : conflict.kind === "sync"
         ? t("extensions.skills.conflictDialog.confirmSync")

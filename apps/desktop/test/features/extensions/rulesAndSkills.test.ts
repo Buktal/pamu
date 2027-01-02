@@ -513,13 +513,15 @@ describe("Settings Skills and Project rules views", () => {
         onOpenFile: () => {},
         onImportFolder: () => {},
         onImportArchive: () => {},
+        onOpenRemoteInstall: () => {},
         onSyncSkill: () => {},
         onUninstallSkill: () => {},
       }),
     );
 
-    // Populated scope uses an outline header import button (zero filled default buttons on screen).
+    // Populated scope uses outline header import/discover buttons (zero filled default buttons on screen).
     expect(populatedHtml).toContain('data-testid="skills-import-btn"');
+    expect(populatedHtml).toContain('data-testid="skills-discover-btn"');
     expect(populatedHtml).not.toContain(
       'data-testid="skills-empty-import-btn"',
     );
@@ -552,10 +554,14 @@ describe("Settings Skills and Project rules views", () => {
         onOpenFile: () => {},
         onImportFolder: () => {},
         onImportArchive: () => {},
+        onOpenRemoteInstall: () => {},
       }),
     );
     expect(emptyWorkspaceHtml).toContain(
       'data-testid="skills-empty-import-btn"',
+    );
+    expect(emptyWorkspaceHtml).toContain(
+      'data-testid="skills-empty-discover-btn"',
     );
     expect(
       emptyWorkspaceHtml.match(/data-variant="default"/g)?.length ?? 0,

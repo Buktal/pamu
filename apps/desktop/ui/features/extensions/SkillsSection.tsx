@@ -6,13 +6,16 @@
  */
 import type {
   ProviderInstanceConfig,
+  RemoteSkillCatalogItem,
   SkillEntry,
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
+import { Globe } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
+import { Button } from "@/components/Button";
 import {
   SettingsCard,
   SettingsDashedEmptyState,
@@ -36,6 +39,9 @@ import {
 } from "./skillHelpers";
 import {
   type PendingSkillConflict,
+  RemoteSkillInstallDialog,
+  type RemoteSkillInstallMode,
+  type RemoteSkillRepoInput,
   SkillConflictDialog,
   SkillDetailDialog,
   SkillImportMenu,
@@ -67,6 +73,12 @@ export interface SkillsSectionBodyProps {
   }) => void;
   onImportFolder?: () => void;
   onImportArchive?: () => void;
+  onOpenRemoteInstall?: (mode: RemoteSkillInstallMode) => void;
+  remoteDialogMode?: RemoteSkillInstallMode | null;
+  installingRemoteKey?: string | null;
+  onCloseRemoteInstall?: () => void;
+  onInstallFromDirectoryItem?: (item: RemoteSkillCatalogItem) => void;
+  onInstallFromRepository?: (input: RemoteSkillRepoInput) => void;
   onSyncSkill?: (skill: SkillEntry) => void;
   onUninstallSkill?: (skill: SkillEntry) => void;
   pendingConflict?: PendingSkillConflict | null;
@@ -95,6 +107,7 @@ interface SkillsGroupListProps {
   }) => void;
   onImportFolder?: () => void;
   onImportArchive?: () => void;
+  onOpenRemoteInstall?: (mode: RemoteSkillInstallMode) => void;
   onSyncSkill?: (skill: SkillEntry) => void;
   onUninstallSkill?: (skill: SkillEntry) => void;
 }
@@ -114,6 +127,7 @@ function SkillsGroupList({
   onToggleWorkspaceSkill,
   onImportFolder,
   onImportArchive,
+  onOpenRemoteInstall,
   onSyncSkill,
   onUninstallSkill,
 }: SkillsGroupListProps) {
@@ -155,6 +169,19 @@ function SkillsGroupList({
             onRefresh={onRefresh}
           />
         )}
+        {showImport && onOpenRemoteInstall && (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled={busy}
+            data-testid="skills-discover-btn"
+            onClick={() => onOpenRemoteInstall("directory")}
+          >
+            <Globe data-icon="inline-start" />
+            {t("remoteSkills.discoverAction")}
+          </Button>
+        )}
         {showImport && onImportFolder && onImportArchive && (
           <SkillImportMenu
             variant="outline"
@@ -162,6 +189,7 @@ function SkillsGroupList({
             disabled={busy}
             onImportFolder={onImportFolder}
             onImportArchive={onImportArchive}
+            onOpenRemoteInstall={onOpenRemoteInstall}
           />
         )}
       </>
@@ -189,13 +217,29 @@ function SkillsGroupList({
 
   const emptyImportCta =
     canImport && onImportFolder && onImportArchive ? (
-      <SkillImportMenu
-        variant="default"
-        testId="skills-empty-import-btn"
-        disabled={busy}
-        onImportFolder={onImportFolder}
-        onImportArchive={onImportArchive}
-      />
+      <>
+        {onOpenRemoteInstall && (
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled={busy}
+            data-testid="skills-empty-discover-btn"
+            onClick={() => onOpenRemoteInstall("directory")}
+          >
+            <Globe data-icon="inline-start" />
+            {t("remoteSkills.discoverAction")}
+          </Button>
+        )}
+        <SkillImportMenu
+          variant="default"
+          testId="skills-empty-import-btn"
+          disabled={busy}
+          onImportFolder={onImportFolder}
+          onImportArchive={onImportArchive}
+          onOpenRemoteInstall={onOpenRemoteInstall}
+        />
+      </>
     ) : undefined;
 
   return (
@@ -273,6 +317,12 @@ export function SkillsSectionBody({
   onToggleWorkspaceSkill,
   onImportFolder,
   onImportArchive,
+  onOpenRemoteInstall,
+  remoteDialogMode = null,
+  installingRemoteKey = null,
+  onCloseRemoteInstall,
+  onInstallFromDirectoryItem,
+  onInstallFromRepository,
   onSyncSkill,
   onUninstallSkill,
   pendingConflict = null,
@@ -310,6 +360,14 @@ export function SkillsSectionBody({
   const selectedSkill = selectedSkillId
     ? (snapshot.skills.find((item) => item.id === selectedSkillId) ?? null)
     : null;
+  const activeWorkspace = selectedWorkspaceId
+    ? (workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null)
+    : null;
+  const targetScopeLabel = activeWorkspace
+    ? t("remoteSkills.targetScopeWorkspace", {
+        name: activeWorkspace.name,
+      })
+    : t("remoteSkills.targetScopeGlobal");
 
   return (
     <div data-testid="skills-section" className="flex flex-col gap-6">
@@ -363,6 +421,7 @@ export function SkillsSectionBody({
           onToggleWorkspaceSkill={onToggleWorkspaceSkill}
           onImportFolder={onImportFolder}
           onImportArchive={onImportArchive}
+          onOpenRemoteInstall={onOpenRemoteInstall}
           onSyncSkill={onSyncSkill}
           onUninstallSkill={onUninstallSkill}
         />
@@ -390,6 +449,19 @@ export function SkillsSectionBody({
         onClose={() => onDismissUninstall?.()}
         onConfirm={() => onConfirmUninstall?.()}
       />
+
+      {onOpenRemoteInstall && (
+        <RemoteSkillInstallDialog
+          mode={remoteDialogMode}
+          onModeChange={onOpenRemoteInstall}
+          targetScopeLabel={targetScopeLabel}
+          busy={busy}
+          installingItemId={installingRemoteKey}
+          onClose={() => onCloseRemoteInstall?.()}
+          onInstallDirectoryItem={(item) => onInstallFromDirectoryItem?.(item)}
+          onInstallRepository={(input) => onInstallFromRepository?.(input)}
+        />
+      )}
     </div>
   );
 }
@@ -457,6 +529,12 @@ export function SkillsSection() {
       }}
       onImportFolder={management.importFromFolder}
       onImportArchive={management.importFromArchive}
+      onOpenRemoteInstall={management.openRemoteInstall}
+      remoteDialogMode={management.remoteDialogMode}
+      installingRemoteKey={management.installingRemoteKey}
+      onCloseRemoteInstall={management.closeRemoteInstall}
+      onInstallFromDirectoryItem={management.installFromDirectoryItem}
+      onInstallFromRepository={management.installFromRepository}
       onSyncSkill={management.syncCanonicalSkill}
       onUninstallSkill={management.requestUninstall}
       pendingConflict={management.pendingConflict}

@@ -22,16 +22,17 @@ use crate::{
     extensions::{
         DiscoveredProjectRules, DiscoveredSkills, DiscoveredWorkspaceMcp, ExternalMcpProber,
         GetWorkspaceExtensionsRequest, ImportLocalSkillRequest, ImportLocalSkillResult,
-        ImportNativeMcpServerRequest, McpProbeResult, McpServerState, McpServerStatus,
-        ProviderNativeMcpEntry, SkillEntry, SkillScope, SyncSkillRequest, UninstallSkillRequest,
+        ImportNativeMcpServerRequest, InstallRemoteSkillRequest, McpProbeResult, McpServerState,
+        McpServerStatus, ProviderNativeMcpEntry, SearchRemoteSkillsRequest,
+        SearchRemoteSkillsResult, SkillEntry, SkillScope, SyncSkillRequest, UninstallSkillRequest,
         UninstallSkillResult, WorkspaceExtensionKind, WorkspaceExtensionOverride,
         WorkspaceExtensionsSnapshot, append_provider_native_skills_bounded,
         discover_project_rules_with_roots, discover_skills_with_roots_and_manifest,
         discover_workspace_mcp_declarations, fingerprint_user_mcp_config,
         fingerprint_workspace_mcp, import_local_skill_with_roots, project_user_mcp_state,
         project_workspace_mcp_states, reconcile_conflict_states,
-        resolve_native_mcp_import_input_with_roots, sync_canonical_skill_with_roots,
-        uninstall_canonical_skill_with_roots,
+        resolve_native_mcp_import_input_with_roots, search_remote_skills,
+        sync_canonical_skill_with_roots, uninstall_canonical_skill_with_roots,
     },
     storage::StoreHandle,
     support::now_epoch_millis,
@@ -609,6 +610,52 @@ impl ExtensionsCoordinator {
         .map_err(|_| {
             RuntimeError::Extensions(ExtensionsError::InvalidConfig(
                 "Skill uninstall task interrupted".into(),
+            ))
+        })??;
+        self.invalidate_discovery_cache();
+        Ok(result)
+    }
+
+    /// Searches the public skills directory (`skills.sh` or `PAMU_SKILLS_REGISTRY_URL`).
+    pub async fn search_remote_skills(
+        &self,
+        request: SearchRemoteSkillsRequest,
+    ) -> Result<SearchRemoteSkillsResult, RuntimeError> {
+        search_remote_skills(&request)
+            .await
+            .map_err(RuntimeError::Extensions)
+    }
+
+    /// Downloads a public GitHub/GitLab archive off-lock, then installs into `.agents/skills` under lock.
+    pub async fn install_remote_skill(
+        &self,
+        request: InstallRemoteSkillRequest,
+        resolved_root: Option<ResolvedExecutionRoot>,
+        config_roots: crate::extensions::ProviderConfigRoots,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        let transport = crate::extensions::skills::ReqwestRemoteTransport;
+        let downloaded =
+            crate::extensions::skills::remote::download_remote_skill_archive(&request, &transport)
+                .await
+                .map_err(RuntimeError::Extensions)?;
+        let _guard = self.skill_mutation_lock.lock().await;
+        let manifest_path = self.managed_skills_manifest_path.clone();
+        let exec_path = resolved_root.map(|r| r.execution_path);
+        let result = tokio::task::spawn_blocking(move || {
+            crate::extensions::skills::remote::install_downloaded_remote_skill_for_platform(
+                &downloaded,
+                &request,
+                exec_path.as_deref(),
+                &config_roots,
+                &manifest_path,
+                crate::extensions::HostPlatform::current(),
+            )
+            .map_err(RuntimeError::Extensions)
+        })
+        .await
+        .map_err(|_| {
+            RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+                "Remote skill installation task interrupted".into(),
             ))
         })??;
         self.invalidate_discovery_cache();

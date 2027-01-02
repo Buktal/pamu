@@ -22,7 +22,7 @@ use crate::{
 
 use super::{
     hash::{hash_skill_directory, try_hash_skill_directory},
-    import::{stage_local_skill_package, validate_skill_slug},
+    import::{StagedSkillPackage, stage_local_skill_package, validate_skill_slug},
     manifest::{
         ManagedSkillRecord, ManagedSkillsManifest, ManagedSyncedTarget,
         load_managed_skills_manifest, normalize_manifest_path_key, save_managed_skills_manifest,
@@ -68,7 +68,48 @@ pub fn import_local_skill_for_platform(
 ) -> Result<ImportLocalSkillResult, ExtensionsError> {
     let scope_ctx = resolve_scope_context(scope, execution_root, roots)?;
     let staged = stage_local_skill_package(source_path)?;
+    install_staged_skill_with_context(
+        staged,
+        scope_ctx,
+        roots,
+        manifest_path,
+        overwrite_conflicts,
+        platform,
+    )
+}
 
+/// Installs an already-validated staged skill package into canonical `.agents/skills` and syncs
+/// all non-native CLIs, sharing conflict detection and manifest persistence across local and remote installs.
+pub(crate) fn install_staged_skill_for_platform(
+    staged: StagedSkillPackage,
+    scope: SkillManageScope,
+    execution_root: Option<&Path>,
+    roots: &ProviderConfigRoots,
+    manifest_path: &Path,
+    overwrite_conflicts: bool,
+    platform: HostPlatform,
+) -> Result<ImportLocalSkillResult, ExtensionsError> {
+    let scope_ctx = resolve_scope_context(scope, execution_root, roots)?;
+    install_staged_skill_with_context(
+        staged,
+        scope_ctx,
+        roots,
+        manifest_path,
+        overwrite_conflicts,
+        platform,
+    )
+}
+
+/// Installs `staged` into the resolved canonical scope root, checks conflicts, syncs targets, and updates manifest.
+fn install_staged_skill_with_context(
+    staged: StagedSkillPackage,
+    scope_ctx: SkillScopeContext,
+    roots: &ProviderConfigRoots,
+    manifest_path: &Path,
+    overwrite_conflicts: bool,
+    platform: HostPlatform,
+) -> Result<ImportLocalSkillResult, ExtensionsError> {
+    let scope = scope_ctx.scope;
     let mut manifest = load_managed_skills_manifest(manifest_path);
     let ssot_target = scope_ctx.ssot_root.join(&staged.skill_slug);
     let canonical_display = scope_ctx.display_ssot_path(&staged.skill_slug);

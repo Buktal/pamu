@@ -27,6 +27,8 @@ use super::{
 const MAX_SKILL_MD_VALIDATE_BYTES: u64 = 64 * 1024;
 /// Maximum character length allowed for a canonical skill folder slug.
 const MAX_SKILL_SLUG_CHARS: usize = 64;
+/// Maximum central-directory entries inspected in a single `.zip` archive to prevent zip-entry DoS.
+const MAX_ZIP_CENTRAL_DIR_ENTRIES: usize = 10_000;
 
 /// Windows reserved device basenames rejected as canonical skill directory slugs.
 const WINDOWS_RESERVED_SLUGS: &[&str] = &[
@@ -333,15 +335,48 @@ fn copy_contained_link_entry(
     Ok(())
 }
 
-/// Parsed, traversal-checked zip entry metadata inspected before extracting any bytes.
-struct ValidatedZipEntry {
-    index: usize,
-    segments: Vec<String>,
-    is_dir: bool,
-    declared_size: u64,
+/// Validated, traversal-checked zip entry metadata inspected before extracting any bytes.
+pub(crate) struct ValidatedZipEntry {
+    pub(crate) index: usize,
+    pub(crate) segments: Vec<String>,
+    pub(crate) is_dir: bool,
+    pub(crate) is_symlink: bool,
+    pub(crate) declared_size: u64,
 }
 
-/// Validates and extracts a bounded `.zip` archive into an ephemeral staging folder.
+/// Opens a `.zip` archive within `MAX_SKILL_ARCHIVE_BYTES`, runs entry preflight, delegates
+/// prefix/fallback selection to `select_prefix`, and extracts the bounded skill subtree.
+pub(crate) fn stage_zip_archive_with_prefix_selector<F>(
+    archive_path: &Path,
+    reject_symlinks_globally: bool,
+    select_prefix: F,
+) -> Result<StagedSkillPackage, ExtensionsError>
+where
+    F: FnOnce(&[ValidatedZipEntry]) -> Result<(Vec<String>, String), ExtensionsError>,
+{
+    let meta = fs::metadata(archive_path).map_err(|err| {
+        ExtensionsError::SkillPackageInvalid(format!("Cannot inspect skill archive: {err}"))
+    })?;
+    if !meta.is_file() {
+        return Err(ExtensionsError::SkillPackageInvalid(
+            "Skill archive is not a regular file".into(),
+        ));
+    }
+    if meta.len() > MAX_SKILL_ARCHIVE_BYTES {
+        return Err(ExtensionsError::SkillArchiveTooLarge);
+    }
+    let file = File::open(archive_path).map_err(|err| {
+        ExtensionsError::SkillPackageInvalid(format!("Cannot open skill archive: {err}"))
+    })?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|err| {
+        ExtensionsError::SkillPackageInvalid(format!("Invalid .zip skill archive: {err}"))
+    })?;
+    let raw_entries = preflight_zip_entries(&mut archive, reject_symlinks_globally)?;
+    let (prefix, fallback) = select_prefix(&raw_entries)?;
+    stage_preflighted_zip(&mut archive, &raw_entries, &prefix, &fallback)
+}
+
+/// Validates and extracts a bounded local `.zip` archive into an ephemeral staging folder.
 fn stage_from_zip(
     canonical_zip: &Path,
     archive_bytes: u64,
@@ -349,17 +384,27 @@ fn stage_from_zip(
     if archive_bytes > MAX_SKILL_ARCHIVE_BYTES {
         return Err(ExtensionsError::SkillArchiveTooLarge);
     }
-    let file = File::open(canonical_zip).map_err(|err| {
-        ExtensionsError::SkillPackageInvalid(format!("Cannot open skill archive: {err}"))
-    })?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|err| {
-        ExtensionsError::SkillPackageInvalid(format!("Invalid .zip skill archive: {err}"))
-    })?;
+    stage_zip_archive_with_prefix_selector(canonical_zip, true, |raw_entries| {
+        let strip_prefix = detect_single_wrapper_prefix(raw_entries);
+        let prefix_vec: Vec<String> = strip_prefix.iter().cloned().collect();
+        let fallback = strip_prefix.unwrap_or_else(|| {
+            canonical_zip
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+        Ok((prefix_vec, fallback))
+    })
+}
 
-    let raw_entries = preflight_zip_entries(&mut archive)?;
-    let strip_prefix = detect_single_wrapper_prefix(&raw_entries);
-    validate_zip_tree_bounds(&raw_entries, strip_prefix.as_deref())?;
-
+/// Validates bounds on the selected prefix subtree and extracts it into an ephemeral staging dir.
+fn stage_preflighted_zip(
+    archive: &mut zip::ZipArchive<File>,
+    raw_entries: &[ValidatedZipEntry],
+    prefix: &[String],
+    fallback_stem: &str,
+) -> Result<StagedSkillPackage, ExtensionsError> {
+    validate_zip_tree_bounds(raw_entries, prefix)?;
     let temp_dir = create_ephemeral_temp_dir("pamu-skill-zip-").map_err(|err| {
         ExtensionsError::InvalidConfig(format!("Failed to create zip staging directory: {err}"))
     })?;
@@ -367,37 +412,28 @@ fn stage_from_zip(
     fs::create_dir_all(&staged_root).map_err(|err| {
         ExtensionsError::InvalidConfig(format!("Failed to prepare zip staging root: {err}"))
     })?;
-
-    extract_validated_zip_entries(
-        &mut archive,
-        &raw_entries,
-        strip_prefix.as_deref(),
-        &staged_root,
-    )?;
-
-    let fallback = strip_prefix.unwrap_or_else(|| {
-        canonical_zip
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    });
-    finalize_staged_package(temp_dir, staged_root, &fallback)
+    extract_validated_zip_entries(archive, raw_entries, prefix, &staged_root)?;
+    finalize_staged_package(temp_dir, staged_root, fallback_stem)
 }
 
-/// Inspects every zip entry for traversal, absolute paths, drive prefixes, and Unix symlinks.
+/// Inspects every zip entry for central-directory bounds, traversal, absolute paths, and symlinks.
 fn preflight_zip_entries(
     archive: &mut zip::ZipArchive<File>,
+    reject_symlinks_globally: bool,
 ) -> Result<Vec<ValidatedZipEntry>, ExtensionsError> {
+    if archive.len() > MAX_ZIP_CENTRAL_DIR_ENTRIES {
+        return Err(ExtensionsError::SkillTooManyFiles);
+    }
     let mut entries = Vec::with_capacity(archive.len().min(MAX_SKILL_FILES + 64));
     for idx in 0..archive.len() {
         let entry = archive.by_index_raw(idx).map_err(|err| {
             ExtensionsError::SkillPackageInvalid(format!("Corrupt .zip entry: {err}"))
         })?;
-        if entry.is_symlink()
+        let is_symlink = entry.is_symlink()
             || entry
                 .unix_mode()
-                .is_some_and(|mode| (mode & 0o170000) == 0o120000)
-        {
+                .is_some_and(|mode| (mode & 0o170000) == 0o120000);
+        if reject_symlinks_globally && is_symlink {
             return Err(ExtensionsError::SkillUnsafePath(
                 "Skill archive contains a symlink entry".into(),
             ));
@@ -413,6 +449,7 @@ fn preflight_zip_entries(
             index: idx,
             segments,
             is_dir: entry.is_dir(),
+            is_symlink,
             declared_size: entry.size(),
         });
     }
@@ -469,18 +506,25 @@ fn detect_single_wrapper_prefix(entries: &[ValidatedZipEntry]) -> Option<String>
     (all_share_top && wrapper_has_skill_md).then(|| first_top.to_string())
 }
 
-/// Enforces file count, depth, declared unpacked byte cap, and root `SKILL.md` presence pre-extract.
+/// Enforces symlinks, file count, depth, declared unpacked byte cap, and root `SKILL.md` pre-extract.
 fn validate_zip_tree_bounds(
     entries: &[ValidatedZipEntry],
-    strip_prefix: Option<&str>,
+    strip_prefix: &[String],
 ) -> Result<(), ExtensionsError> {
     let mut file_count = 0usize;
     let mut declared_total = 0u64;
     let mut found_root_skill_md = false;
     for entry in entries {
-        let rel = strip_zip_prefix(&entry.segments, strip_prefix);
+        let Some(rel) = strip_zip_prefix(&entry.segments, strip_prefix) else {
+            continue;
+        };
         if rel.is_empty() {
             continue;
+        }
+        if entry.is_symlink {
+            return Err(ExtensionsError::SkillUnsafePath(
+                "Skill archive contains a symlink entry".into(),
+            ));
         }
         let dir_depth = if entry.is_dir {
             rel.len()
@@ -516,12 +560,14 @@ fn validate_zip_tree_bounds(
 fn extract_validated_zip_entries(
     archive: &mut zip::ZipArchive<File>,
     entries: &[ValidatedZipEntry],
-    strip_prefix: Option<&str>,
+    strip_prefix: &[String],
     staged_root: &Path,
 ) -> Result<(), ExtensionsError> {
     let mut budget = StageBudget { files: 0, bytes: 0 };
     for meta in entries {
-        let rel = strip_zip_prefix(&meta.segments, strip_prefix);
+        let Some(rel) = strip_zip_prefix(&meta.segments, strip_prefix) else {
+            continue;
+        };
         if rel.is_empty() {
             continue;
         }
@@ -549,16 +595,23 @@ fn extract_validated_zip_entries(
     Ok(())
 }
 
-/// Strips the optional single wrapper directory prefix from normalized zip path segments.
-fn strip_zip_prefix<'a>(segments: &'a [String], strip_prefix: Option<&str>) -> &'a [String] {
-    match strip_prefix {
-        Some(prefix) if segments.first().map(String::as_str) == Some(prefix) => &segments[1..],
-        _ => segments,
+/// Strips a multi-segment prefix from normalized zip path segments, returning `None` if outside.
+pub(crate) fn strip_zip_prefix<'a>(
+    segments: &'a [String],
+    strip_prefix: &[String],
+) -> Option<&'a [String]> {
+    if strip_prefix.is_empty() {
+        return Some(segments);
+    }
+    if segments.len() >= strip_prefix.len() && segments[..strip_prefix.len()] == *strip_prefix {
+        Some(&segments[strip_prefix.len()..])
+    } else {
+        None
     }
 }
 
 /// Returns whether a filename matches `SKILL.md`.
-fn is_skill_md_name(name: &str) -> bool {
+pub(crate) fn is_skill_md_name(name: &str) -> bool {
     #[cfg(windows)]
     {
         name.eq_ignore_ascii_case("SKILL.md")

@@ -36,6 +36,14 @@ pub enum ExtensionsError {
     SkillUnsafePath(String),
     #[error("Failed to move skill to the operating system Trash: {0}")]
     SkillTrashFailed(String),
+    #[error("Remote skills directory is unavailable or returned an invalid response: {0}")]
+    SkillRegistryUnavailable(String),
+    #[error("Remote skill repository, ref, or subpath is invalid: {0}")]
+    SkillRemoteSourceInvalid(String),
+    #[error("Remote skill request target or redirect was blocked by security policy: {0}")]
+    SkillRemoteTargetBlocked(String),
+    #[error("Failed to download remote skill archive: {0}")]
+    SkillRemoteDownloadFailed(String),
 }
 
 impl ExtensionsError {
@@ -57,6 +65,10 @@ impl ExtensionsError {
             Self::SkillDepthExceeded => CommandFailureCode::SkillDepthExceeded,
             Self::SkillUnsafePath(_) => CommandFailureCode::SkillUnsafePath,
             Self::SkillTrashFailed(_) => CommandFailureCode::SkillTrashFailed,
+            Self::SkillRegistryUnavailable(_) => CommandFailureCode::SkillRegistryUnavailable,
+            Self::SkillRemoteSourceInvalid(_) => CommandFailureCode::SkillRemoteSourceInvalid,
+            Self::SkillRemoteTargetBlocked(_) => CommandFailureCode::SkillRemoteTargetBlocked,
+            Self::SkillRemoteDownloadFailed(_) => CommandFailureCode::SkillRemoteDownloadFailed,
         }
     }
 
@@ -78,6 +90,16 @@ impl ExtensionsError {
             Self::SkillDepthExceeded => "Skill package exceeds the maximum directory depth of 8",
             Self::SkillUnsafePath(_) => "Skill package contains an unsafe path or escaping symlink",
             Self::SkillTrashFailed(_) => "Failed to move skill to the operating system Trash",
+            Self::SkillRegistryUnavailable(_) => {
+                "Remote skills directory is unavailable or returned an invalid response"
+            }
+            Self::SkillRemoteSourceInvalid(_) => {
+                "Remote skill repository, ref, or subpath is invalid"
+            }
+            Self::SkillRemoteTargetBlocked(_) => {
+                "Remote skill request target or redirect was blocked by security policy"
+            }
+            Self::SkillRemoteDownloadFailed(_) => "Failed to download remote skill archive",
         }
     }
 }

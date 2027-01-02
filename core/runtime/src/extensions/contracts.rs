@@ -229,6 +229,58 @@ pub struct UninstallSkillResult {
     pub conflicts: Vec<SkillConflictEntry>,
 }
 
+/// Request payload for `agent_search_remote_skills`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRemoteSkillsRequest {
+    pub query: String,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// One validated skill entry returned from the public skills directory (`skills.sh`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSkillCatalogItem {
+    pub id: String,
+    pub skill_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub source: String,
+    pub subpath: Option<String>,
+    pub installs: Option<u64>,
+    pub url: Option<String>,
+}
+
+/// Bounded response returned by `agent_search_remote_skills`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRemoteSkillsResult {
+    pub query: String,
+    pub items: Vec<RemoteSkillCatalogItem>,
+    pub truncated: bool,
+}
+
+/// Request payload for `agent_install_remote_skill`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRemoteSkillRequest {
+    pub source: String,
+    #[serde(default)]
+    pub git_ref: Option<String>,
+    #[serde(default)]
+    pub subpath: Option<String>,
+    #[serde(default)]
+    pub skill_id: Option<String>,
+    pub scope: SkillManageScope,
+    #[serde(default)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub overwrite_conflicts: bool,
+}
+
 /// Metadata for one discovered skill (`SKILL.md` or provider-native).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

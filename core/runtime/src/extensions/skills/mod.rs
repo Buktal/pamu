@@ -8,6 +8,7 @@ mod import;
 mod manage;
 mod manifest;
 mod path_resolution;
+pub mod remote;
 mod roots;
 mod sync;
 
@@ -39,6 +40,15 @@ pub use self::manage::{
 };
 pub use self::path_resolution::{
     resolve_verified_skill_path, resolve_verified_skill_path_with_roots,
+};
+pub use self::remote::{
+    DEFAULT_SKILLS_REGISTRY_URL, ParsedRemoteSkillSource, RedirectScope, RemoteHttpTransport,
+    RemoteSkillHost, ReqwestRemoteTransport, SKILLS_REGISTRY_MAX_RESPONSE_BYTES,
+    SKILLS_REGISTRY_MAX_RESULTS, SKILLS_REGISTRY_SEARCH_TIMEOUT_MS, SKILLS_REGISTRY_URL_ENV_VAR,
+    SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS, SKILLS_REMOTE_MAX_REDIRECTS,
+    install_remote_skill_for_platform_and_transport, install_remote_skill_with_roots,
+    is_ssrf_blocked_ip, parse_remote_skill_source, search_remote_skills,
+    search_remote_skills_with_transport,
 };
 pub use self::roots::USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS;
 pub use self::sync::{CLI_SKILL_SYNC_MATRIX, CliSkillSyncSpec, HostPlatform, SkillSyncStrategy};

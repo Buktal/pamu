@@ -14,6 +14,10 @@ import {
 import { pickSkillArchive, pickWorkspaceDirectory } from "@/agent/shell";
 import { appToast, type NoticeErrorKey } from "@/state";
 import type { PendingSkillConflict } from "./SkillDialogs";
+import {
+  executeRemoteSkillInstall,
+  useRemoteSkillInstallActions,
+} from "./useRemoteSkillInstall";
 
 export interface UseSkillManagementParams {
   selectedWorkspaceId: string | null;
@@ -181,6 +185,24 @@ export function confirmSkillConflict(
       fallbackErrorKey: "errors.importSkillFailed",
     };
   }
+  if (conflict.kind === "remote") {
+    return {
+      task: () =>
+        executeRemoteSkillInstall(
+          {
+            source: conflict.source,
+            gitRef: conflict.gitRef,
+            subpath: conflict.subpath,
+            skillId: conflict.skillId,
+            scope: conflict.scope,
+            workspaceId: conflict.workspaceId,
+            overwriteConflicts: true,
+          },
+          callbacks,
+        ),
+      fallbackErrorKey: "errors.installRemoteSkillFailed",
+    };
+  }
   if (conflict.kind === "sync") {
     return {
       task: () =>
@@ -313,10 +335,17 @@ export function useSkillManagement({
     void runExclusive(task, fallbackErrorKey);
   };
 
+  const remoteActions = useRemoteSkillInstallActions({
+    selectedWorkspaceId,
+    runExclusive,
+    callbacks,
+  });
+
   return {
     busy,
     pendingConflict,
     pendingUninstall,
+    ...remoteActions,
     importFromFolder: () => importFromSource("folder"),
     importFromArchive: () => importFromSource("archive"),
     syncCanonicalSkill,

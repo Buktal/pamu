@@ -8,8 +8,9 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     extensions::{
         GetWorkspaceExtensionsRequest, ImportLocalSkillRequest, ImportLocalSkillResult,
-        ImportNativeMcpServerRequest, ImportNativeMcpServerResult, McpProbeResult,
-        ProbeExternalMcpRequest, SetWorkspaceExtensionOverrideRequest, SyncSkillRequest,
+        ImportNativeMcpServerRequest, ImportNativeMcpServerResult, InstallRemoteSkillRequest,
+        McpProbeResult, ProbeExternalMcpRequest, SearchRemoteSkillsRequest,
+        SearchRemoteSkillsResult, SetWorkspaceExtensionOverrideRequest, SyncSkillRequest,
         UninstallSkillRequest, UninstallSkillResult, WorkspaceExtensionOverride,
         WorkspaceExtensionsSnapshot,
     },
@@ -248,6 +249,34 @@ pub async fn agent_uninstall_skill(
     host.require_services()?
         .runtime
         .uninstall_skill(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Searches the public skills directory (`skills.sh` or `PAMU_SKILLS_REGISTRY_URL`).
+#[tauri::command]
+pub async fn agent_search_remote_skills(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: SearchRemoteSkillsRequest,
+) -> HostResult<SearchRemoteSkillsResult> {
+    host.require_services()?
+        .runtime
+        .search_remote_skills(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Downloads a public GitHub/GitLab repository archive and installs it into canonical `.agents/skills`.
+#[tauri::command]
+pub async fn agent_install_remote_skill(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    request: InstallRemoteSkillRequest,
+) -> HostResult<ImportLocalSkillResult> {
+    host.require_services()?
+        .runtime
+        .install_remote_skill(request)
         .await
         .map_err(HostCommandError::from)
 }
