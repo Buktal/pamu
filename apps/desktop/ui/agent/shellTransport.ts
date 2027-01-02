@@ -45,6 +45,11 @@ import type {
   ProviderCatalogSnapshot,
   ProviderInstanceConfig,
   RuntimeExitSummary,
+  SettingsExportResult,
+  SettingsImportPreview,
+  SettingsImportPreviewRequest,
+  SettingsImportRequest,
+  SettingsImportResult,
   StartupRecoveryState,
   TerminalShellInfo,
   ThreadActivityEvent,
@@ -234,6 +239,13 @@ export interface ShellTransport {
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
   getLocalStorageInfo(): Promise<LocalStorageInfo>;
   openLocalDataDir(): Promise<void>;
+  openSettingsFile(): Promise<void>;
+  exportSettings(): Promise<SettingsExportResult>;
+  pickSettingsImport(): Promise<string | null>;
+  previewSettingsImport(
+    request: SettingsImportPreviewRequest,
+  ): Promise<SettingsImportPreview>;
+  importSettings(request: SettingsImportRequest): Promise<SettingsImportResult>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;
   resetLocalData(): Promise<void>;
   resetCredentialsVault(): Promise<CredentialsVaultResetResult>;

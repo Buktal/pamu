@@ -18,6 +18,7 @@ import {
   LocalStorageSummaryCard,
 } from "@/features/settings/storage/DataStorageSection";
 import { createDataStorageStore } from "@/features/settings/storage/dataStorageStore";
+import { SettingsImportConfirmContent } from "@/features/settings/storage/SettingsImportConfirmDialog";
 import i18n from "@/i18n";
 
 afterEach(resetTestTransports);
@@ -450,5 +451,198 @@ describe("Data and storage", () => {
       "清除已保存凭据？",
     );
     expect(i18n.t("dataStorage.confirmReset")).toBe("重置本地数据？");
+  });
+
+  test("renders Open settings.json, Export settings, and Import settings in expected card order", async () => {
+    for (const locale of ["en-US", "zh-CN"] as const) {
+      await i18n.changeLanguage(locale);
+      const sectionHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(DataStorageSection, {
+            onImportNativeSessions: () => {},
+          }),
+        ),
+      );
+      const exportSettingsIdx = sectionHtml.indexOf(
+        'data-testid="export-settings-button"',
+      );
+      const importSettingsIdx = sectionHtml.indexOf(
+        'data-testid="import-settings-button"',
+      );
+      const exportSnapshotIdx = sectionHtml.indexOf(
+        'data-testid="export-database-snapshot-button"',
+      );
+      expect(exportSettingsIdx).toBeGreaterThan(-1);
+      expect(importSettingsIdx).toBeGreaterThan(exportSettingsIdx);
+      expect(exportSnapshotIdx).toBeGreaterThan(importSettingsIdx);
+
+      const summaryHtml = decodeHtml(
+        renderToStaticMarkup(
+          createElement(
+            I18nextProvider,
+            { i18n },
+            createElement(LocalStorageSummaryCard, {
+              storageInfo: {
+                dataDir: "/tmp/pamu-data",
+                databasePath: "/tmp/pamu-data/agent.sqlite3",
+                databaseBytes: 2048,
+              },
+              busy: false,
+              onOpenDataDir: () => {},
+              onOpenSettingsFile: () => {},
+            }),
+          ),
+        ),
+      );
+      const dirIdx = summaryHtml.indexOf('data-testid="open-data-dir-button"');
+      const settingsFileIdx = summaryHtml.indexOf(
+        'data-testid="open-settings-file-button"',
+      );
+      const dbIdx = summaryHtml.indexOf(
+        'data-testid="local-storage-database-size"',
+      );
+      expect(dirIdx).toBeGreaterThan(-1);
+      expect(settingsFileIdx).toBeGreaterThan(dirIdx);
+      expect(dbIdx).toBeGreaterThan(settingsFileIdx);
+      expect(summaryHtml).toContain(
+        i18n.t("dataStorage.openSettingsFileAction"),
+      );
+    }
+  });
+
+  test("opens settings.json, exports portable settings, and previews merge vs replace before importing", async () => {
+    let openedSettings = 0;
+    let reloaded = 0;
+    const previewRequests: Array<{ filePath: string; mode: string }> = [];
+    const importRequests: Array<{ filePath: string; mode: string }> = [];
+    installTestTransports({
+      shell: {
+        openSettingsFile: async () => {
+          openedSettings += 1;
+        },
+        exportSettings: async () => ({
+          saved: true,
+          filePath: "/tmp/pamu-settings.json",
+          bytesWritten: 1536,
+          redactedSecretRefs: 2,
+        }),
+        pickSettingsImport: async () => "/tmp/incoming-settings.json",
+        previewSettingsImport: async (request) => {
+          previewRequests.push(request);
+          return {
+            filePath: request.filePath,
+            mode: request.mode,
+            changedPreferenceCount: request.mode === "replace" ? 4 : 2,
+            changedProviderCount: 1,
+            changedExternalMcpCount: 1,
+            changedShortcutCount: request.mode === "replace" ? 1 : 0,
+            changedCommandRuleScopeCount: 0,
+            skippedKeys: ["uiZoomPercent"],
+            skippedEntries: [],
+            strippedSecretRefs: 1,
+            preservedLocalSecretRefs: request.mode === "merge" ? 2 : 0,
+          };
+        },
+        importSettings: async (request) => {
+          importRequests.push(request);
+          return {
+            imported: true,
+            mode: request.mode,
+            backupFile: "settings.json.backup-1700000000",
+            changedPreferenceCount: 4,
+            changedProviderCount: 1,
+            changedExternalMcpCount: 1,
+            changedShortcutCount: 1,
+            changedCommandRuleScopeCount: 0,
+            skippedKeys: ["uiZoomPercent"],
+            skippedEntries: [],
+            strippedSecretRefs: 1,
+            preservedLocalSecretRefs: 0,
+          };
+        },
+      },
+    });
+
+    const store = createDataStorageStore({
+      onSettingsImported: () => {
+        reloaded += 1;
+      },
+    });
+
+    await store.getState().openSettingsFile();
+    expect(openedSettings).toBe(1);
+
+    await store.getState().exportSettings();
+    expect(store.getState().notice).toEqual({
+      kind: "settings_exported",
+      bytesWritten: 1536,
+      redactedSecretRefs: 2,
+    });
+
+    await store.getState().prepareImportSettings();
+    expect(importRequests).toEqual([]);
+    expect(previewRequests).toEqual([
+      { filePath: "/tmp/incoming-settings.json", mode: "merge" },
+    ]);
+    expect(store.getState().pending?.kind).toBe("import_settings");
+
+    await store.getState().setImportSettingsMode("replace");
+    expect(previewRequests).toEqual([
+      { filePath: "/tmp/incoming-settings.json", mode: "merge" },
+      { filePath: "/tmp/incoming-settings.json", mode: "replace" },
+    ]);
+
+    await store.getState().confirm();
+    expect(importRequests).toEqual([
+      { filePath: "/tmp/incoming-settings.json", mode: "replace" },
+    ]);
+    expect(reloaded).toBe(1);
+    expect(store.getState().pending).toBeNull();
+    expect(store.getState().notice).toEqual({
+      kind: "settings_imported",
+      backupFile: "settings.json.backup-1700000000",
+    });
+  });
+
+  test("renders SettingsImportConfirmContent preview summary in en-US and zh-CN", async () => {
+    for (const locale of ["en-US", "zh-CN"] as const) {
+      await i18n.changeLanguage(locale);
+      const html = decodeHtml(
+        renderToStaticMarkup(
+          createElement(
+            I18nextProvider,
+            { i18n },
+            createElement(SettingsImportConfirmContent, {
+              busy: false,
+              filePath: "/tmp/incoming-settings.json",
+              mode: "merge",
+              preview: {
+                filePath: "/tmp/incoming-settings.json",
+                mode: "merge",
+                changedPreferenceCount: 2,
+                changedProviderCount: 1,
+                changedExternalMcpCount: 0,
+                changedShortcutCount: 0,
+                changedCommandRuleScopeCount: 0,
+                skippedKeys: ["uiZoomPercent"],
+                skippedEntries: [],
+                strippedSecretRefs: 1,
+                preservedLocalSecretRefs: 2,
+              },
+              loadingPreview: false,
+              errorText: null,
+              onModeChange: () => {},
+            }),
+          ),
+        ),
+      );
+      expect(html).toContain('data-testid="settings-import-preview-summary"');
+      expect(html).toContain("/tmp/incoming-settings.json");
+      expect(html).toContain("uiZoomPercent");
+      expect(html).toContain(i18n.t("dataStorage.importSettingsModeMerge"));
+      expect(html).toContain(i18n.t("dataStorage.importSettingsModeReplace"));
+    }
   });
 });

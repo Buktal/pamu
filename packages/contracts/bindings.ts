@@ -47,6 +47,21 @@ export const commands = {
 	/** Opens Pamu's host-owned local data directory in the system file manager. */
 	shellOpenDataDir: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_open_data_dir", undefined, options)),
+	/** Ensures `settings.json` exists atomically on disk and opens it in the system default editor. */
+	shellOpenSettingsFile: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_open_settings_file", undefined, options)),
+	/** Prompts for a native Save path and exports a secret-redacted portable `settings.json` file. */
+	shellExportSettings: (options?: InvokeOptions) =>
+		typedError<SettingsExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_export_settings", undefined, options)),
+	/** Opens a native single-file picker filtered for JSON settings files (`.json`). */
+	shellPickSettingsImport: (options?: InvokeOptions) =>
+		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_settings_import", undefined, options)),
+	/** Validates a candidate settings JSON file read-only and returns a structured import preview. */
+	shellPreviewSettingsImport: (request: SettingsImportPreviewRequest, options?: InvokeOptions) =>
+		typedError<SettingsImportPreview, CommandFailureEnvelope>(__TAURI_INVOKE("shell_preview_settings_import", { request }, options)),
+	/** Backs up `settings.json`, commits validated imported settings atomically, and refreshes live host state. */
+	shellImportSettings: (request: SettingsImportRequest, options?: InvokeOptions) =>
+		typedError<SettingsImportResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_import_settings", { request }, options)),
 	/** Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`. */
 	shellExportDatabaseSnapshot: (options?: InvokeOptions) =>
 		typedError<DataExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_export_database_snapshot", undefined, options)),
@@ -3487,6 +3502,60 @@ export type SetWorkspaceExtensionOverrideRequest = {
 	extensionKind: WorkspaceExtensionKind,
 	extensionKey: string,
 	isEnabled: boolean,
+};
+
+/**  Reports whether the user exported a redacted portable `settings.json` through a native save dialog. */
+export type SettingsExportResult = {
+	saved: boolean,
+	filePath: string | null,
+	bytesWritten: number,
+	redactedSecretRefs: number,
+};
+
+/**  Mode selected when importing a portable `settings.json` file. */
+export type SettingsImportMode = "merge" | "replace";
+
+/**  Structured read-only diff and sanitization preview shown before committing a settings import. */
+export type SettingsImportPreview = {
+	filePath: string,
+	mode: SettingsImportMode,
+	changedPreferenceCount: number,
+	changedProviderCount: number,
+	changedExternalMcpCount: number,
+	changedShortcutCount: number,
+	changedCommandRuleScopeCount: number,
+	skippedKeys: string[],
+	skippedEntries: string[],
+	strippedSecretRefs: number,
+	preservedLocalSecretRefs: number,
+};
+
+/**  Identifies a candidate settings JSON file and import mode for read-only validation and preview. */
+export type SettingsImportPreviewRequest = {
+	filePath: string,
+	mode: SettingsImportMode,
+};
+
+/**  Identifies a validated settings JSON file and mode to commit atomically after backup. */
+export type SettingsImportRequest = {
+	filePath: string,
+	mode: SettingsImportMode,
+};
+
+/**  Reports the committed settings import summary and the automatic pre-import backup filename. */
+export type SettingsImportResult = {
+	imported: boolean,
+	mode: SettingsImportMode,
+	backupFile: string | null,
+	changedPreferenceCount: number,
+	changedProviderCount: number,
+	changedExternalMcpCount: number,
+	changedShortcutCount: number,
+	changedCommandRuleScopeCount: number,
+	skippedKeys: string[],
+	skippedEntries: string[],
+	strippedSecretRefs: number,
+	preservedLocalSecretRefs: number,
 };
 
 /**  Outcome category recorded when startup recovers a partially or fully corrupted `settings.json`. */

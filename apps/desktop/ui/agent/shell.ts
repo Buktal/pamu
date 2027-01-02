@@ -396,6 +396,28 @@ export const openLocalDataDir = bindCommand("openLocalDataDir", () =>
   unwrapVoidCommand(() => ipcCommands.shellOpenDataDir()),
 );
 
+export const openSettingsFile = bindCommand("openSettingsFile", () =>
+  unwrapVoidCommand(() => ipcCommands.shellOpenSettingsFile()),
+);
+
+export const exportSettings = bindCommand("exportSettings", () =>
+  unwrapCommand(() => ipcCommands.shellExportSettings()),
+);
+
+export const pickSettingsImport = bindCommand("pickSettingsImport", () =>
+  unwrapCommand(() => ipcCommands.shellPickSettingsImport()),
+);
+
+export const previewSettingsImport = bindCommand(
+  "previewSettingsImport",
+  (request) =>
+    unwrapCommand(() => ipcCommands.shellPreviewSettingsImport(request)),
+);
+
+export const importSettings = bindCommand("importSettings", (request) =>
+  unwrapCommand(() => ipcCommands.shellImportSettings(request)),
+);
+
 export const exportDatabaseSnapshot = bindCommand(
   "exportDatabaseSnapshot",
   () => unwrapCommand(() => ipcCommands.shellExportDatabaseSnapshot()),

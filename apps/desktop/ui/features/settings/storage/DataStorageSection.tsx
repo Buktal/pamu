@@ -1,11 +1,12 @@
 /**
- * Presents local storage metadata, SQLite snapshot export/restore, external chat import,
- * usage statistics clearing, saved credentials clearing, and local-data reset with confirmations.
+ * Presents local storage metadata, direct settings.json access, portable settings export/import,
+ * SQLite snapshot export/restore, external chat import, usage/credentials clearing, and local reset.
  */
 import type { LocalStorageInfo } from "@pamu/contracts";
 import {
   BarChart3,
   Download,
+  FileCode2,
   FolderInput,
   KeyRound,
   RotateCcw,
@@ -46,10 +47,11 @@ import {
   type DataStorageNotice,
   type DataStorageState,
 } from "./dataStorageStore";
+import { SettingsImportConfirmDialog } from "./SettingsImportConfirmDialog";
 
 export { DataStorageShutdownConfirmContent };
 
-// Renders the localized success StatusAlert for a completed backup, usage, or credentials action.
+// Renders the localized success StatusAlert for a completed backup, settings, usage, or credentials action.
 function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
   const { t } = useTranslation();
   const title =
@@ -59,18 +61,28 @@ function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
         ? t("dataStorage.exported", {
             size: formatByteSize(notice.bytesWritten, { standard: "jedec" }),
           })
-        : notice.kind === "usage_reset"
-          ? t("dataStorage.usageResetDone")
-          : notice.clearedSecretRefs > 0
-            ? t("dataStorage.credentialsResetCleared", {
-                count: notice.clearedSecretRefs,
-              })
-            : t("dataStorage.credentialsResetDone");
+        : notice.kind === "settings_exported"
+          ? t("dataStorage.settingsExported", {
+              size: formatByteSize(notice.bytesWritten, { standard: "jedec" }),
+            })
+          : notice.kind === "settings_imported"
+            ? notice.backupFile
+              ? t("dataStorage.settingsImported", {
+                  backup: notice.backupFile,
+                })
+              : t("dataStorage.settingsImportedNoBackup")
+            : notice.kind === "usage_reset"
+              ? t("dataStorage.usageResetDone")
+              : notice.clearedSecretRefs > 0
+                ? t("dataStorage.credentialsResetCleared", {
+                    count: notice.clearedSecretRefs,
+                  })
+                : t("dataStorage.credentialsResetDone");
   return <StatusAlert tone="success" role="status" title={title} />;
 }
 
-// Renders safe backup/import and ascending-impact cleanup/reset cards separately.
-function DataStorageActions({
+// Renders portable settings transfer, database snapshots, and external chat import rows.
+function BackupImportCard({
   state,
   searchQuery,
   onImportNativeSessions,
@@ -81,193 +93,259 @@ function DataStorageActions({
 }) {
   const { t } = useTranslation();
   return (
-    <>
-      <SettingsCard title={t("dataStorage.backupSectionTitle")}>
+    <SettingsCard title={t("dataStorage.backupSectionTitle")}>
+      <SettingsRow
+        label={t("dataStorage.exportSettingsTitle")}
+        description={t("dataStorage.exportSettingsDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.exportSettingsTitle"),
+          "export settings",
+          "settings.json",
+          "json",
+          "preferences",
+          "portable",
+          "导出设置",
+          "配置文件",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="outline"
+            disabled={state.busy}
+            data-testid="export-settings-button"
+            onClick={() => void state.exportSettings()}
+          >
+            <Download data-icon="inline-start" />
+            {t("dataStorage.exportSettingsAction")}
+          </Button>
+        }
+      />
+      <SettingsRow
+        label={t("dataStorage.importSettingsTitle")}
+        description={t("dataStorage.importSettingsDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.importSettingsTitle"),
+          "import settings",
+          "settings.json",
+          "json",
+          "merge",
+          "replace",
+          "导入设置",
+          "配置文件",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="outline"
+            disabled={state.busy}
+            data-testid="import-settings-button"
+            onClick={() => void state.prepareImportSettings()}
+          >
+            <Upload data-icon="inline-start" />
+            {t("dataStorage.importSettingsAction")}
+          </Button>
+        }
+      />
+      <SettingsRow
+        label={t("dataStorage.exportTitle")}
+        description={t("dataStorage.exportDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.exportTitle"),
+          "export",
+          "backup",
+          "snapshot",
+          "备份",
+          "导出",
+          "快照",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="outline"
+            disabled={state.busy}
+            data-testid="export-database-snapshot-button"
+            onClick={() => void state.exportSnapshot()}
+          >
+            <Download data-icon="inline-start" />
+            {t("dataStorage.exportAction")}
+          </Button>
+        }
+      />
+      <SettingsRow
+        label={t("dataStorage.restoreTitle")}
+        description={t("dataStorage.restoreDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.restoreTitle"),
+          "restore",
+          "backup",
+          "snapshot",
+          "恢复",
+          "快照",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="outline"
+            disabled={state.busy}
+            data-testid="restore-database-snapshot-button"
+            onClick={() => void state.prepareRestore()}
+          >
+            <Upload data-icon="inline-start" />
+            {t("dataStorage.restoreAction")}
+          </Button>
+        }
+      />
+      {onImportNativeSessions && (
         <SettingsRow
-          label={t("dataStorage.exportTitle")}
-          description={t("dataStorage.exportDescription")}
+          label={t("dataStorage.importExternalTitle")}
+          description={t("dataStorage.importExternalDescription")}
           controlWidth="auto"
           highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.exportTitle"),
-            "export",
-            "backup",
-            "snapshot",
-            "备份",
-            "导出",
-            "快照",
+            t("dataStorage.importExternalTitle"),
+            "import",
+            "external",
+            "claude",
+            "codex",
+            "opencode",
+            "pi",
+            "acp",
+            "local",
+            "导入",
+            "外部对话",
           ])}
           control={
             <Button
               size="lg"
               variant="outline"
               disabled={state.busy}
-              data-testid="export-database-snapshot-button"
-              onClick={() => void state.exportSnapshot()}
+              data-testid="import-native-sessions-button"
+              onClick={onImportNativeSessions}
             >
-              <Download data-icon="inline-start" />
-              {t("dataStorage.exportAction")}
+              <FolderInput data-icon="inline-start" />
+              {t("dataStorage.importExternalAction")}
             </Button>
           }
         />
-        <SettingsRow
-          label={t("dataStorage.restoreTitle")}
-          description={t("dataStorage.restoreDescription")}
-          controlWidth="auto"
-          highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.restoreTitle"),
-            "restore",
-            "backup",
-            "snapshot",
-            "恢复",
-            "快照",
-          ])}
-          control={
-            <Button
-              size="lg"
-              variant="outline"
-              disabled={state.busy}
-              data-testid="restore-database-snapshot-button"
-              onClick={() => void state.prepareRestore()}
-            >
-              <Upload data-icon="inline-start" />
-              {t("dataStorage.restoreAction")}
-            </Button>
-          }
-        />
-        {onImportNativeSessions && (
-          <SettingsRow
-            label={t("dataStorage.importExternalTitle")}
-            description={t("dataStorage.importExternalDescription")}
-            controlWidth="auto"
-            highlighted={matchesSettingsRowSearch(searchQuery, [
-              t("dataStorage.importExternalTitle"),
-              "import",
-              "external",
-              "claude",
-              "codex",
-              "opencode",
-              "pi",
-              "acp",
-              "local",
-              "导入",
-              "外部对话",
-            ])}
-            control={
-              <Button
-                size="lg"
-                variant="outline"
-                disabled={state.busy}
-                data-testid="import-native-sessions-button"
-                onClick={onImportNativeSessions}
-              >
-                <FolderInput data-icon="inline-start" />
-                {t("dataStorage.importExternalAction")}
-              </Button>
-            }
-          />
-        )}
-      </SettingsCard>
-
-      <SettingsCard
-        title={t("dataStorage.cleanupSectionTitle")}
-        tone="destructive"
-      >
-        <SettingsRow
-          label={t("dataStorage.resetUsageTitle")}
-          description={t("dataStorage.resetUsageDescription")}
-          controlWidth="auto"
-          highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.resetUsageTitle"),
-            "usage",
-            "stats",
-            "token",
-            "clear",
-            "reset",
-            "用量",
-            "统计",
-            "清除",
-            "重置",
-          ])}
-          control={
-            <Button
-              size="lg"
-              variant="destructive-outline"
-              disabled={state.busy}
-              data-testid="reset-usage-stats-button"
-              onClick={() => state.prepareResetUsage()}
-            >
-              <BarChart3 data-icon="inline-start" />
-              {t("dataStorage.resetUsageAction")}
-            </Button>
-          }
-        />
-        <SettingsRow
-          label={t("dataStorage.resetCredentialsTitle")}
-          description={t("dataStorage.resetCredentialsDescription")}
-          controlWidth="auto"
-          highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.resetCredentialsTitle"),
-            "key",
-            "keys",
-            "credential",
-            "credentials",
-            "secret",
-            "密钥",
-            "凭据",
-          ])}
-          control={
-            <Button
-              size="lg"
-              variant="destructive-outline"
-              disabled={state.busy}
-              data-testid="reset-credentials-vault-button"
-              onClick={() => state.prepareResetCredentials()}
-            >
-              <KeyRound data-icon="inline-start" />
-              {t("dataStorage.resetCredentialsAction")}
-            </Button>
-          }
-        />
-        <SettingsRow
-          label={t("dataStorage.resetTitle")}
-          description={t("dataStorage.resetDescription")}
-          controlWidth="auto"
-          highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.resetTitle"),
-            "reset",
-            "clear",
-            "重置",
-            "清除",
-            "数据",
-          ])}
-          control={
-            <Button
-              size="lg"
-              variant="destructive-outline"
-              disabled={state.busy}
-              data-testid="reset-local-data-button"
-              onClick={() => void state.prepareReset()}
-            >
-              <RotateCcw data-icon="inline-start" />
-              {t("dataStorage.resetAction")}
-            </Button>
-          }
-        />
-      </SettingsCard>
-    </>
+      )}
+    </SettingsCard>
   );
 }
 
-// Renders a flat O(1) read-only summary card for `<data_dir>` and `agent.sqlite3` size.
+// Renders ascending-impact destructive cleanup and reset actions.
+function CleanupResetCard({
+  state,
+  searchQuery,
+}: {
+  state: DataStorageState;
+  searchQuery: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsCard
+      title={t("dataStorage.cleanupSectionTitle")}
+      tone="destructive"
+    >
+      <SettingsRow
+        label={t("dataStorage.resetUsageTitle")}
+        description={t("dataStorage.resetUsageDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.resetUsageTitle"),
+          "usage",
+          "stats",
+          "token",
+          "clear",
+          "reset",
+          "用量",
+          "统计",
+          "清除",
+          "重置",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="destructive-outline"
+            disabled={state.busy}
+            data-testid="reset-usage-stats-button"
+            onClick={() => state.prepareResetUsage()}
+          >
+            <BarChart3 data-icon="inline-start" />
+            {t("dataStorage.resetUsageAction")}
+          </Button>
+        }
+      />
+      <SettingsRow
+        label={t("dataStorage.resetCredentialsTitle")}
+        description={t("dataStorage.resetCredentialsDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.resetCredentialsTitle"),
+          "key",
+          "keys",
+          "credential",
+          "credentials",
+          "secret",
+          "密钥",
+          "凭据",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="destructive-outline"
+            disabled={state.busy}
+            data-testid="reset-credentials-vault-button"
+            onClick={() => state.prepareResetCredentials()}
+          >
+            <KeyRound data-icon="inline-start" />
+            {t("dataStorage.resetCredentialsAction")}
+          </Button>
+        }
+      />
+      <SettingsRow
+        label={t("dataStorage.resetTitle")}
+        description={t("dataStorage.resetDescription")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("dataStorage.resetTitle"),
+          "reset",
+          "clear",
+          "重置",
+          "清除",
+          "数据",
+        ])}
+        control={
+          <Button
+            size="lg"
+            variant="destructive-outline"
+            disabled={state.busy}
+            data-testid="reset-local-data-button"
+            onClick={() => void state.prepareReset()}
+          >
+            <RotateCcw data-icon="inline-start" />
+            {t("dataStorage.resetAction")}
+          </Button>
+        }
+      />
+    </SettingsCard>
+  );
+}
+
+// Renders a flat O(1) read-only summary card for `<data_dir>`, `settings.json`, and `agent.sqlite3` size.
 export function LocalStorageSummaryCard({
   storageInfo,
   busy,
   onOpenDataDir,
+  onOpenSettingsFile,
   searchQuery = "",
 }: {
   storageInfo: LocalStorageInfo;
   busy: boolean;
   onOpenDataDir: () => void;
+  onOpenSettingsFile?: () => void;
   searchQuery?: string;
 }) {
   const { t } = useTranslation();
@@ -278,6 +356,15 @@ export function LocalStorageSummaryCard({
     "path",
     "目录",
     "路径",
+  ]);
+  const settingsFileHighlighted = matchesSettingsRowSearch(searchQuery, [
+    t("dataStorage.settingsFileTitle"),
+    "settings.json",
+    "settings file",
+    "json",
+    "editor",
+    "设置文件",
+    "配置文件",
   ]);
   const dbHighlighted = matchesSettingsRowSearch(searchQuery, [
     t("dataStorage.databaseTitle"),
@@ -306,6 +393,26 @@ export function LocalStorageSummaryCard({
         copyButtonTestId="copy-data-dir-button"
         openButtonTestId="open-data-dir-button"
       />
+      {onOpenSettingsFile && (
+        <SettingsRow
+          label={t("dataStorage.settingsFileTitle")}
+          description={t("dataStorage.settingsFileDescription")}
+          controlWidth="auto"
+          highlighted={settingsFileHighlighted}
+          control={
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={busy}
+              data-testid="open-settings-file-button"
+              onClick={onOpenSettingsFile}
+            >
+              <FileCode2 data-icon="inline-start" />
+              {t("dataStorage.openSettingsFileAction")}
+            </Button>
+          }
+        />
+      )}
       <SettingsRow
         label={t("dataStorage.databaseTitle")}
         description={t("dataStorage.databaseDescription")}
@@ -335,26 +442,28 @@ export function DataStorageSection({
   const { t } = useTranslation();
   const queryClient = useSafeQueryClient();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
-  const [store] = useState(() =>
-    createDataStorageStore({
-      onCredentialsReset: async () => {
-        await useSettingsStore.getState().reloadSettings();
-        await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: LOCAL_MCP_STATE_QUERY_KEY,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
-          }),
-          queryClient.invalidateQueries({
-            queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
-          }),
-        ]);
-      },
+  const [store] = useState(() => {
+    const refreshSettingsAndIntegrations = async () => {
+      await useSettingsStore.getState().reloadSettings();
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: LOCAL_MCP_STATE_QUERY_KEY,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+        }),
+        queryClient.invalidateQueries({
+          queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+        }),
+      ]);
+    };
+    return createDataStorageStore({
+      onSettingsImported: refreshSettingsAndIntegrations,
+      onCredentialsReset: refreshSettingsAndIntegrations,
       onUsageReset: () =>
         queryClient.invalidateQueries({ queryKey: usageQueryKey() }),
-    }),
-  );
+    });
+  });
   const state = useStore(store);
   const [ackChecked, setAckChecked] = useState(false);
   const pendingKind = state.pending?.kind ?? null;
@@ -370,6 +479,8 @@ export function DataStorageSection({
     state.pending?.kind === "restore" || state.pending?.kind === "reset"
       ? state.pending
       : null;
+  const importSettingsPending =
+    state.pending?.kind === "import_settings" ? state.pending : null;
   const resetting = shutdownPending?.kind === "reset";
   const resettingCredentials = state.pending?.kind === "reset_credentials";
   const resettingUsage = state.pending?.kind === "reset_usage";
@@ -392,15 +503,30 @@ export function DataStorageSection({
             busy={state.busy}
             searchQuery={settingsSearch}
             onOpenDataDir={() => void state.openDataDir()}
+            onOpenSettingsFile={() => void state.openSettingsFile()}
           />
         )}
 
-        <DataStorageActions
+        <BackupImportCard
           state={state}
           searchQuery={settingsSearch}
           onImportNativeSessions={onImportNativeSessions}
         />
+        <CleanupResetCard state={state} searchQuery={settingsSearch} />
       </div>
+
+      <SettingsImportConfirmDialog
+        open={importSettingsPending !== null}
+        busy={state.busy}
+        filePath={importSettingsPending?.filePath ?? null}
+        mode={importSettingsPending?.mode ?? "merge"}
+        preview={importSettingsPending?.preview ?? null}
+        loadingPreview={importSettingsPending?.loadingPreview ?? false}
+        errorText={errorText}
+        onModeChange={(mode) => void state.setImportSettingsMode(mode)}
+        onCancel={state.cancel}
+        onConfirm={() => void state.confirm()}
+      />
 
       <TaskConfirmationDialog
         open={shutdownPending !== null}

@@ -25,7 +25,8 @@ pub use browser::{
 };
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
-    LocalStorageInfo,
+    LocalStorageInfo, SettingsExportResult, SettingsImportMode, SettingsImportPreview,
+    SettingsImportPreviewRequest, SettingsImportRequest, SettingsImportResult,
 };
 pub use errors::{CommandFailureCode, CommandFailureEnvelope, MAX_IPC_ERROR_DETAIL_BYTES};
 pub use local_mcp::{

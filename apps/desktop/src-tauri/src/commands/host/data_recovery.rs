@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use pamu_agent_runtime::{
     CommandFailureCode, CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest,
-    DatabaseRestoreResult, LocalStorageInfo, StorageError,
+    DatabaseRestoreResult, LocalStorageInfo, SettingsExportResult, SettingsImportPreview,
+    SettingsImportPreviewRequest, SettingsImportRequest, SettingsImportResult, StorageError,
     diagnostics::{self, stage},
     format_utc_compact_timestamp, prepare_database_restore,
 };
@@ -19,8 +20,14 @@ use crate::{
         entry::{await_dialog_selection, run_blocking_command},
     },
     host::DesktopHost,
-    host_store::data_reset::{reset_credentials_vault_with_hook, reset_local_data},
-    lifecycle::{exit, startup::DATABASE_FILE_NAME},
+    host_store::{
+        data_reset::{reset_credentials_vault_with_hook, reset_local_data},
+        settings::resolve_is_english,
+        settings_transfer::{
+            commit_settings_import, export_settings_to_path, preview_settings_import,
+        },
+    },
+    lifecycle::{exit, startup::DATABASE_FILE_NAME, window::to_tauri_theme},
 };
 
 use super::dialogs::{file_path_to_string, pick_save_file_path};
@@ -72,6 +79,192 @@ pub fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
                 "无法打开本地数据目录",
             )
         })
+}
+
+/// Ensures `settings.json` exists atomically on disk and opens it in the system default editor.
+#[tauri::command]
+pub async fn shell_open_settings_file(main: MainWindow) -> HostResult<()> {
+    let app = main.app_handle();
+    let settings = app
+        .state::<DesktopHost>()
+        .require_services()?
+        .settings
+        .clone();
+    let settings_path = run_blocking_command(
+        CommandFailureCode::SettingsIoError,
+        stage::STORAGE,
+        "无法初始化设置文件",
+        move || {
+            settings
+                .ensure_persisted_file()
+                .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))
+        },
+    )
+    .await?;
+    app.opener()
+        .open_path(settings_path.to_string_lossy(), None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::STORAGE,
+                "无法打开设置文件",
+            )
+        })
+}
+
+/// Prompts for a native Save path and exports a secret-redacted portable `settings.json` file.
+#[tauri::command]
+pub async fn shell_export_settings(main: MainWindow) -> HostResult<SettingsExportResult> {
+    let app = main.app_handle();
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let suggested_name = format!(
+        "pamu-settings-{}.json",
+        format_utc_compact_timestamp(now_secs)
+    );
+    let target_path = pick_save_file_path(
+        &main,
+        &suggested_name,
+        "JSON Settings",
+        &["json"],
+        stage::STORAGE,
+        "无法读取设置导出保存路径",
+    )
+    .await?;
+
+    let Some(target_path) = target_path else {
+        return Ok(SettingsExportResult {
+            saved: false,
+            file_path: None,
+            bytes_written: 0,
+            redacted_secret_refs: 0,
+        });
+    };
+
+    let _action = claim_data_action(app)?;
+    let settings = app
+        .state::<DesktopHost>()
+        .require_services()?
+        .settings
+        .clone();
+    let result = run_blocking_command(
+        CommandFailureCode::SettingsIoError,
+        stage::STORAGE,
+        "导出便携设置任务异常中止",
+        move || {
+            export_settings_to_path(&settings, &target_path)
+                .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))
+        },
+    )
+    .await?;
+
+    diagnostics::info(stage::STORAGE, "已导出脱敏便携设置文件");
+    Ok(result)
+}
+
+/// Opens a native single-file picker filtered for JSON settings files (`.json`).
+#[tauri::command]
+pub async fn shell_pick_settings_import(main: MainWindow) -> HostResult<Option<String>> {
+    let (tx, rx) = oneshot::channel();
+    main.app_handle()
+        .dialog()
+        .file()
+        .set_parent(main.window())
+        .add_filter("JSON Settings", &["json"])
+        .add_filter("All Files", &["*"])
+        .pick_file(move |selection| {
+            let _ = tx.send(selection);
+        });
+    let selection = await_dialog_selection(rx, stage::STORAGE, "无法读取设置文件选择结果").await?;
+    Ok(selection.and_then(file_path_to_string))
+}
+
+/// Validates a candidate settings JSON file read-only and returns a structured import preview.
+#[tauri::command]
+pub async fn shell_preview_settings_import(
+    main: MainWindow,
+    request: SettingsImportPreviewRequest,
+) -> HostResult<SettingsImportPreview> {
+    let app = main.app_handle();
+    let settings = app
+        .state::<DesktopHost>()
+        .require_services()?
+        .settings
+        .clone();
+    let file_path = PathBuf::from(request.file_path);
+    let mode = request.mode;
+    run_blocking_command(
+        CommandFailureCode::InvalidSettings,
+        stage::STORAGE,
+        "预览设置导入任务异常中止",
+        move || {
+            preview_settings_import(&settings, &file_path, mode)
+                .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))
+        },
+    )
+    .await
+}
+
+/// Backs up `settings.json`, commits validated imported settings atomically, and refreshes live host state.
+#[tauri::command]
+pub async fn shell_import_settings(
+    main: MainWindow,
+    request: SettingsImportRequest,
+) -> HostResult<SettingsImportResult> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
+    let host = app.state::<DesktopHost>();
+    let services = host.require_services()?;
+    let previous = services.settings.current();
+    let settings = services.settings.clone();
+    let secrets = services.secrets.clone();
+    let file_path = PathBuf::from(request.file_path);
+    let mode = request.mode;
+
+    let outcome = run_blocking_command(
+        CommandFailureCode::SettingsIoError,
+        stage::STORAGE,
+        "导入便携设置任务异常中止",
+        move || {
+            commit_settings_import(&settings, &secrets, &file_path, mode)
+                .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))
+        },
+    )
+    .await?;
+
+    let updated = outcome.updated;
+    let _ = main.window().set_theme(to_tauri_theme(updated.theme));
+    let _ = main
+        .webview()
+        .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
+    if previous.close_to_tray != updated.close_to_tray {
+        if updated.close_to_tray {
+            crate::lifecycle::tray::ensure_system_tray(app);
+        } else {
+            crate::lifecycle::tray::remove_system_tray(app);
+        }
+    }
+    if previous.language != updated.language {
+        let english = resolve_is_english(updated.language);
+        crate::lifecycle::tray::refresh_tray_menu_language(app, english);
+        crate::lifecycle::window::refresh_macos_menu_language(app, english);
+    }
+    outcome.effects.apply(services).await;
+    if updated.auto_download_updates
+        && !previous.auto_download_updates
+        && let Some(updater) = host.updater()
+    {
+        updater.maybe_trigger_auto_download();
+    }
+    if updated.auto_archive_enabled
+        && (!previous.auto_archive_enabled
+            || previous.auto_archive_after_days != updated.auto_archive_after_days)
+    {
+        services.auto_archive.trigger_scan();
+    }
+    Ok(outcome.result)
 }
 
 /// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.

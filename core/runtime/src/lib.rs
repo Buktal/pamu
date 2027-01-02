@@ -67,7 +67,8 @@ pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
     DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageInfo, NOTIFICATION_CLICKED_EVENT,
     NotificationClickedEvent, OpenInExternalEditorRequest, RUNTIME_THREAD_ACTIVITY_EVENT,
-    SCHEDULED_TASKS_CHANGED_EVENT,
+    SCHEDULED_TASKS_CHANGED_EVENT, SettingsExportResult, SettingsImportMode, SettingsImportPreview,
+    SettingsImportPreviewRequest, SettingsImportRequest, SettingsImportResult,
 };
 pub use marketplace::{
     AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,
