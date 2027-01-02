@@ -685,6 +685,9 @@ export async function deleteWorkspaceThreadsBatch(
     },
   );
   if (succeeded.length > 0) {
+    for (const thread of succeeded) {
+      useDiffCommentStore.getState().clearThreadCheckpointComments(thread.id);
+    }
     await purgeThreadsAndSelectFallback(succeeded, queryClient);
     await invalidateWorkspaceThreadQueries(queryClient);
   }
