@@ -291,7 +291,7 @@ mod shell_tests {
     use super::super::shell::{
         external_editor::{
             build_external_editor_args, is_macos_app_bundle,
-            resolve_allowlisted_user_extension_path, resolve_external_editor,
+            resolve_allowlisted_user_extension_path_with_roots, resolve_external_editor,
             resolve_macos_app_bundle_cli,
         },
         system_ops::{allowlisted_provider_docs_url, validate_external_url},
@@ -516,10 +516,17 @@ mod shell_tests {
         }
     }
 
-    /// Verifies user-global external editor opening strictly allowlists known rule files and skill roots.
+    /// Verifies user-global external editor opening allows default roots, safe local symlinked
+    /// skills/rules, and custom `ProviderConfigRoots` while blocking traversal and non-allowlisted files.
     #[test]
     fn allowlists_only_known_user_global_rule_and_skill_paths() {
+        use pamu_agent_runtime::extensions::ProviderConfigRoots;
+
         let home = tempfile::tempdir().unwrap();
+        let home_roots = [ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            ..Default::default()
+        }];
         let claude_rule = home.path().join(".claude").join("CLAUDE.md");
         std::fs::create_dir_all(claude_rule.parent().unwrap()).unwrap();
         std::fs::write(&claude_rule, "# Global rule\n").unwrap();
@@ -546,31 +553,106 @@ mod shell_tests {
         std::fs::write(&non_skill_file, "#!/bin/sh\necho secret\n").unwrap();
 
         assert!(
-            resolve_allowlisted_user_extension_path(home.path(), "~/.claude/CLAUDE.md").is_ok()
+            resolve_allowlisted_user_extension_path_with_roots(&home_roots, "~/.claude/CLAUDE.md")
+                .is_ok()
         );
         assert!(
-            resolve_allowlisted_user_extension_path(
-                home.path(),
+            resolve_allowlisted_user_extension_path_with_roots(
+                &home_roots,
                 "~/.claude/skills/refactor/SKILL.md"
             )
             .is_ok()
         );
         assert!(
-            resolve_allowlisted_user_extension_path(
-                home.path(),
+            resolve_allowlisted_user_extension_path_with_roots(
+                &home_roots,
                 "~/.claude/skills/refactor/secret.sh"
             )
             .is_err()
         );
-        assert!(resolve_allowlisted_user_extension_path(home.path(), "~/.ssh/id_rsa").is_err());
         assert!(
-            resolve_allowlisted_user_extension_path(
-                home.path(),
+            resolve_allowlisted_user_extension_path_with_roots(&home_roots, "~/.ssh/id_rsa")
+                .is_err()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &home_roots,
                 "~/.claude/skills/../../.ssh/id_rsa"
             )
             .is_err()
         );
-        assert!(resolve_allowlisted_user_extension_path(home.path(), "/etc/passwd").is_err());
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(&home_roots, "/etc/passwd").is_err()
+        );
+
+        // Safe local symlinked/junctioned skill directory under `~/.claude/skills` is permitted.
+        let external_skill_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            external_skill_dir.path().join("SKILL.md"),
+            "---\nname: linked\n---\n",
+        )
+        .unwrap();
+        let linked_skill = home.path().join(".claude").join("skills").join("linked");
+        #[cfg(windows)]
+        let linked_ok = std::os::windows::fs::symlink_dir(external_skill_dir.path(), &linked_skill)
+            .is_ok()
+            || pamu_platform::process::create_windows_junction(
+                &linked_skill,
+                external_skill_dir.path(),
+            )
+            .is_ok();
+        #[cfg(unix)]
+        let linked_ok =
+            std::os::unix::fs::symlink(external_skill_dir.path(), &linked_skill).is_ok();
+        if linked_ok {
+            assert!(
+                resolve_allowlisted_user_extension_path_with_roots(
+                    &home_roots,
+                    "~/.claude/skills/linked/SKILL.md",
+                )
+                .is_ok(),
+                "local symlinked/junctioned skill directory must be allowed"
+            );
+        }
+
+        // Custom `ProviderConfigRoots` (`CLAUDE_CONFIG_DIR`) rule and skill absolute paths are allowed.
+        let custom_claude = tempfile::tempdir().unwrap();
+        let custom_rule = custom_claude.path().join("CLAUDE.md");
+        std::fs::write(&custom_rule, "# Custom Claude rule\n").unwrap();
+        let custom_skill = custom_claude
+            .path()
+            .join("skills")
+            .join("custom-s")
+            .join("SKILL.md");
+        std::fs::create_dir_all(custom_skill.parent().unwrap()).unwrap();
+        std::fs::write(&custom_skill, "---\nname: custom-s\n---\n").unwrap();
+
+        let custom_roots = [ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            claude_config_dir: Some(custom_claude.path().to_path_buf()),
+            ..Default::default()
+        }];
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &custom_roots,
+                &custom_rule.to_string_lossy(),
+            )
+            .is_ok()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &custom_roots,
+                &custom_skill.to_string_lossy(),
+            )
+            .is_ok()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &custom_roots,
+                &ssh_key.to_string_lossy(),
+            )
+            .is_err()
+        );
     }
 
     /// Verifies external provider documentation lookup allows only static official URLs.

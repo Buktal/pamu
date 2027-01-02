@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::external_editor::{
     build_external_editor_args, build_external_editor_command,
-    resolve_allowlisted_user_extension_path, resolve_external_editor,
+    resolve_allowlisted_user_extension_path_with_roots, resolve_external_editor,
 };
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
@@ -71,21 +71,22 @@ pub async fn shell_open_in_external_editor(
             .await
             .map_err(HostCommandError::from)?
     } else if let Some(ext_path) = user_extension_path {
-        let home_dir = pamu_platform::paths::user_home_dir().ok_or_else(|| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法定位当前用户主目录",
-            )
-        })?;
+        let runtime = services.runtime.clone();
         run_blocking_command(
             CommandFailureCode::HostOpenFailed,
             stage::HOST,
             "无法解析用户扩展文件路径",
             move || {
-                resolve_allowlisted_user_extension_path(&home_dir, &ext_path).map_err(|summary| {
-                    HostCommandError::host(CommandFailureCode::InvalidPath, stage::HOST, summary)
-                })
+                let roots = runtime.collect_configured_provider_config_roots();
+                resolve_allowlisted_user_extension_path_with_roots(&roots, &ext_path).map_err(
+                    |summary| {
+                        HostCommandError::host(
+                            CommandFailureCode::InvalidPath,
+                            stage::HOST,
+                            summary,
+                        )
+                    },
+                )
             },
         )
         .await?

@@ -27,7 +27,7 @@ use crate::extensions::{
 use super::{
     parse_skill_frontmatter,
     roots::{
-        SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_root_for_spec,
+        SkillRootSpec, USER_SKILL_ROOTS, WORKSPACE_SKILL_ROOTS, effective_user_roots_for_spec,
         join_relative_dir,
     },
 };
@@ -65,32 +65,55 @@ const NON_SKILL_BUILTIN_COMMANDS: &[&str] = &[
     "status", "cost", "doctor", "exit", "quit",
 ];
 
-/// Incremental within-scope skill collector preventing cross-provider merges while enforcing a hard cap.
+/// Priority tier used to guarantee active-provider skills across workspace and user-global scopes
+/// are discovered before inactive-provider roots can exhaust `MAX_WORKSPACE_SKILLS`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkillRootTier {
+    All,
+    ActiveOnly,
+    InactiveOnly,
+}
+
+/// Incremental within-scope skill collector merging `recognized_by` on canonical path collision,
+/// preventing cross-provider metadata overwrites, and enforcing the shared skill budget.
+#[derive(Default)]
 struct SkillScopeAccumulator {
     skills: Vec<SkillEntry>,
     claimed_providers_by_name: HashMap<String, HashSet<String>>,
-    max_entries: usize,
+    seen_file_indices: HashMap<PathBuf, usize>,
     truncated: bool,
 }
 
 impl SkillScopeAccumulator {
-    /// Creates an empty collector accepting at most `max_entries` distinct skill entries.
-    fn new(max_entries: usize) -> Self {
-        Self {
-            skills: Vec::new(),
-            claimed_providers_by_name: HashMap::new(),
-            max_entries,
-            truncated: false,
+    /// Merges `incoming` providers into an existing entry when `canonical_file` was already seen
+    /// in this scope, returning `true` if a canonical collision was handled without consuming budget.
+    fn merge_recognized_by(&mut self, canonical_file: &Path, incoming: &[&str]) -> bool {
+        let Some(&idx) = self.seen_file_indices.get(canonical_file) else {
+            return false;
+        };
+        let key = self.skills[idx].name.to_ascii_lowercase();
+        let claimed = self.claimed_providers_by_name.entry(key).or_default();
+        for &provider in incoming {
+            if !self.skills[idx]
+                .recognized_by
+                .iter()
+                .any(|existing| existing == provider)
+                && !claimed.contains(provider)
+            {
+                self.skills[idx].recognized_by.push(provider.to_string());
+                claimed.insert(provider.to_string());
+            }
         }
-    }
-
-    /// Returns whether the skill budget has been reached.
-    fn is_at_capacity(&self) -> bool {
-        self.skills.len() >= self.max_entries
+        true
     }
 
     /// Inserts `entry` for its unclaimed providers without overwriting another provider's metadata.
-    fn push(&mut self, mut entry: SkillEntry) {
+    fn push(
+        &mut self,
+        canonical_file: PathBuf,
+        mut entry: SkillEntry,
+        remaining_budget: &mut usize,
+    ) {
         let key = entry.name.to_ascii_lowercase();
         let claimed = self.claimed_providers_by_name.entry(key).or_default();
         if !entry.recognized_by.is_empty() {
@@ -101,11 +124,14 @@ impl SkillScopeAccumulator {
                 return;
             }
         }
-        if self.skills.len() >= self.max_entries {
+        if *remaining_budget == 0 {
             self.truncated = true;
             return;
         }
+        *remaining_budget -= 1;
         claimed.extend(entry.recognized_by.iter().cloned());
+        self.seen_file_indices
+            .insert(canonical_file, self.skills.len());
         self.skills.push(entry);
     }
 }
@@ -154,6 +180,8 @@ pub fn discover_skills(
 }
 
 /// Discovers read-only skills using resolved per-instance `ProviderConfigRoots`.
+/// When `active_provider` is set, scans its workspace and user-global roots before inactive
+/// provider roots so inactive providers can never starve the `MAX_WORKSPACE_SKILLS` cap.
 pub fn discover_skills_with_roots(
     workspace_id: Option<Uuid>,
     execution_root: Option<&Path>,
@@ -162,18 +190,39 @@ pub fn discover_skills_with_roots(
     active_provider: Option<&str>,
 ) -> DiscoveredSkills {
     let mut out = DiscoveredSkills::default();
-    let mut ws_acc = SkillScopeAccumulator::new(MAX_WORKSPACE_SKILLS);
-    scan_workspace_skill_roots(
-        execution_root,
-        workspace_id,
-        active_provider,
-        &mut ws_acc,
-        &mut out.diagnostics,
-    );
+    let canonical_exec = resolve_canonical_exec_root(execution_root, &mut out.diagnostics);
+    let canonical_home =
+        resolve_canonical_home_root(roots.home_dir.as_deref(), &mut out.diagnostics);
 
-    let remaining_budget = MAX_WORKSPACE_SKILLS.saturating_sub(ws_acc.skills.len());
-    let mut user_acc = SkillScopeAccumulator::new(remaining_budget);
-    scan_user_skill_roots(roots, active_provider, &mut user_acc, &mut out.diagnostics);
+    let mut ws_acc = SkillScopeAccumulator::default();
+    let mut user_acc = SkillScopeAccumulator::default();
+    let mut remaining_budget = MAX_WORKSPACE_SKILLS;
+    let normalized_active = active_provider.map(str::trim).filter(|p| !p.is_empty());
+    let tiers: &[SkillRootTier] = if normalized_active.is_some() {
+        &[SkillRootTier::ActiveOnly, SkillRootTier::InactiveOnly]
+    } else {
+        &[SkillRootTier::All]
+    };
+    for &tier in tiers {
+        scan_workspace_skill_roots(
+            canonical_exec.as_deref(),
+            workspace_id,
+            normalized_active,
+            tier,
+            &mut ws_acc,
+            &mut remaining_budget,
+            &mut out.diagnostics,
+        );
+        scan_user_skill_roots(
+            roots,
+            canonical_home.as_deref(),
+            normalized_active,
+            tier,
+            &mut user_acc,
+            &mut remaining_budget,
+            &mut out.diagnostics,
+        );
+    }
 
     let mut ws_dedup = ws_acc.skills;
     let mut user_dedup = user_acc.skills;
@@ -189,7 +238,7 @@ pub fn discover_skills_with_roots(
     append_provider_native_skills_bounded(
         &mut out,
         provider_native_commands,
-        active_provider,
+        normalized_active,
         workspace_id,
     );
     out
@@ -214,44 +263,32 @@ pub fn append_provider_native_skills_bounded(
     }
 }
 
-/// Orders skill root specs so roots recognized by `active_provider` are scanned first,
-/// preventing unrelated providers from exhausting the `MAX_WORKSPACE_SKILLS` cap.
-fn prioritized_skill_roots(
+/// Filters skill root specs belonging to `tier` for the optional `active_provider`.
+fn filtered_skill_roots(
     specs: &'static [SkillRootSpec],
     active_provider: Option<&str>,
+    tier: SkillRootTier,
 ) -> Vec<&'static SkillRootSpec> {
-    let active = active_provider.map(str::trim).filter(|p| !p.is_empty());
-    let mut prioritized = Vec::with_capacity(specs.len());
-    if let Some(provider) = active {
-        for spec in specs {
-            if spec.recognized_by.contains(&provider) {
-                prioritized.push(spec);
+    specs
+        .iter()
+        .filter(|spec| match (tier, active_provider) {
+            (SkillRootTier::All, _) | (_, None) => true,
+            (SkillRootTier::ActiveOnly, Some(provider)) => spec.recognized_by.contains(&provider),
+            (SkillRootTier::InactiveOnly, Some(provider)) => {
+                !spec.recognized_by.contains(&provider)
             }
-        }
-        for spec in specs {
-            if !spec.recognized_by.contains(&provider) {
-                prioritized.push(spec);
-            }
-        }
-    } else {
-        prioritized.extend(specs.iter());
-    }
-    prioritized
+        })
+        .collect()
 }
 
-/// Scans all workspace-level skill roots beneath `execution_root`, prioritizing `active_provider`.
-fn scan_workspace_skill_roots(
+/// Resolves and validates `execution_root` once before tiered workspace skill scanning.
+fn resolve_canonical_exec_root(
     execution_root: Option<&Path>,
-    workspace_id: Option<Uuid>,
-    active_provider: Option<&str>,
-    acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
-) {
-    let Some(exec_root) = execution_root else {
-        return;
-    };
-    let canonical_exec = match resolve_local_canonical_path(exec_root) {
-        Ok((path, _)) => path,
+) -> Option<PathBuf> {
+    let exec_root = execution_root?;
+    match resolve_local_canonical_path(exec_root) {
+        Ok((path, _)) => Some(path),
         Err(LocalPathError::NetworkPath) => {
             diagnostics.push(skill_diagnostic(
                 "symlink_escape",
@@ -259,7 +296,7 @@ fn scan_workspace_skill_roots(
                 Some(exec_root.to_string_lossy().into_owned()),
                 "Blocked skill discovery for network/UNC execution root",
             ));
-            return;
+            None
         }
         Err(_) => {
             diagnostics.push(skill_diagnostic(
@@ -268,77 +305,98 @@ fn scan_workspace_skill_roots(
                 Some(exec_root.to_string_lossy().into_owned()),
                 "Unable to resolve execution root for skill discovery",
             ));
-            return;
+            None
         }
+    }
+}
+
+/// Resolves and validates `home_dir` once before tiered user-global skill scanning.
+fn resolve_canonical_home_root(
+    home_dir: Option<&Path>,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Option<PathBuf> {
+    let home = home_dir?;
+    match resolve_local_canonical_path(home) {
+        Ok((path, _)) => Some(path),
+        Err(LocalPathError::NetworkPath) => {
+            diagnostics.push(skill_diagnostic(
+                "symlink_escape",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(home.to_string_lossy().into_owned()),
+                "Blocked user-global skill discovery for network/UNC home directory",
+            ));
+            None
+        }
+        Err(_) => Some(home.to_path_buf()),
+    }
+}
+
+/// Scans workspace-level skill roots beneath `canonical_exec` belonging to `tier`.
+fn scan_workspace_skill_roots(
+    canonical_exec: Option<&Path>,
+    workspace_id: Option<Uuid>,
+    active_provider: Option<&str>,
+    tier: SkillRootTier,
+    acc: &mut SkillScopeAccumulator,
+    remaining_budget: &mut usize,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) {
+    let Some(canonical_exec) = canonical_exec else {
+        return;
     };
-    let mut seen_files = HashSet::new();
-    for spec in prioritized_skill_roots(WORKSPACE_SKILL_ROOTS, active_provider) {
+    for spec in filtered_skill_roots(WORKSPACE_SKILL_ROOTS, active_provider, tier) {
         if acc.truncated {
             break;
         }
-        let root = join_relative_dir(&canonical_exec, spec.relative_dir);
+        let root = join_relative_dir(canonical_exec, spec.relative_dir);
         let ctx = SkillRootScanContext {
-            workspace_boundary: Some(&canonical_exec),
+            workspace_boundary: Some(canonical_exec),
             workspace_id,
             scope: SkillScope::Workspace,
             spec,
             display_source_label: spec.source_label.to_string(),
         };
-        scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
+        scan_skill_root(&root, &ctx, acc, remaining_budget, diagnostics);
     }
 }
 
-/// Scans all user-global skill roots using resolved `ProviderConfigRoots` (honoring `*CONFIG_DIR`/
-/// `CODEX_HOME`/`PI_CODING_AGENT_DIR`/`XDG_CONFIG_HOME`) and prioritizing `active_provider`.
+/// Scans user-global skill roots belonging to `tier` using resolved `ProviderConfigRoots`.
 fn scan_user_skill_roots(
     roots: &crate::extensions::ProviderConfigRoots,
+    canonical_home: Option<&Path>,
     active_provider: Option<&str>,
+    tier: SkillRootTier,
     acc: &mut SkillScopeAccumulator,
+    remaining_budget: &mut usize,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
-    let canonical_home = match roots.home_dir.as_deref() {
-        Some(home) => match resolve_local_canonical_path(home) {
-            Ok((path, _)) => Some(path),
-            Err(LocalPathError::NetworkPath) => {
-                diagnostics.push(skill_diagnostic(
-                    "symlink_escape",
-                    ExtensionDiagnosticSeverity::Warning,
-                    Some(home.to_string_lossy().into_owned()),
-                    "Blocked user-global skill discovery for network/UNC home directory",
-                ));
-                return;
-            }
-            Err(_) => Some(home.to_path_buf()),
-        },
-        None => None,
-    };
-    let mut seen_files = HashSet::new();
-    for spec in prioritized_skill_roots(USER_SKILL_ROOTS, active_provider) {
+    for spec in filtered_skill_roots(USER_SKILL_ROOTS, active_provider, tier) {
         if acc.truncated {
             break;
         }
-        let Some(root) = effective_user_root_for_spec(roots, canonical_home.as_deref(), spec)
-        else {
-            continue;
-        };
-        let is_home_default = canonical_home.as_ref().is_some_and(|home| {
-            root.strip_prefix(home)
-                .ok()
-                .is_some_and(|rel| rel.to_string_lossy().replace('\\', "/") == spec.relative_dir)
-        });
-        let display_source_label = if is_home_default {
-            spec.source_label.to_string()
-        } else {
-            root.to_string_lossy().replace('\\', "/")
-        };
-        let ctx = SkillRootScanContext {
-            workspace_boundary: None,
-            workspace_id: None,
-            scope: SkillScope::UserGlobal,
-            spec,
-            display_source_label,
-        };
-        scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
+        for root in effective_user_roots_for_spec(roots, canonical_home, spec) {
+            if acc.truncated {
+                break;
+            }
+            let is_home_default = canonical_home.is_some_and(|home| {
+                root.strip_prefix(home).ok().is_some_and(|rel| {
+                    rel.to_string_lossy().replace('\\', "/") == spec.relative_dir
+                })
+            });
+            let display_source_label = if is_home_default {
+                spec.source_label.to_string()
+            } else {
+                root.to_string_lossy().replace('\\', "/")
+            };
+            let ctx = SkillRootScanContext {
+                workspace_boundary: None,
+                workspace_id: None,
+                scope: SkillScope::UserGlobal,
+                spec,
+                display_source_label,
+            };
+            scan_skill_root(&root, &ctx, acc, remaining_budget, diagnostics);
+        }
     }
 }
 
@@ -409,8 +467,18 @@ fn append_provider_native_skills(
             continue;
         }
         if combined.len() >= MAX_WORKSPACE_SKILLS {
-            overflowed = true;
-            break;
+            let evicted = active_provider.and_then(|active| {
+                combined
+                    .iter()
+                    .rposition(|entry| !entry.recognized_by.iter().any(|r| r == active))
+            });
+            if let Some(evict_idx) = evicted {
+                combined.remove(evict_idx);
+                overflowed = true;
+            } else {
+                overflowed = true;
+                break;
+            }
         }
         let (description, description_truncated) =
             truncate_skill_description(cmd.description.as_deref().unwrap_or(""));
@@ -435,13 +503,13 @@ fn append_provider_native_skills(
     overflowed
 }
 
-/// Scans single-level `<skill_root>/<folder>/SKILL.md` directories, allowing local non-network
-/// symlinks/junctions while blocking UNC/network targets and truncating immediately at capacity.
+/// Scans single-level `<skill_root>/<folder>/SKILL.md` directories, merging `recognized_by` on
+/// canonical path collision, blocking UNC/network targets, and truncating immediately at capacity.
 fn scan_skill_root(
     skill_root: &Path,
     ctx: &SkillRootScanContext<'_>,
     acc: &mut SkillScopeAccumulator,
-    seen_files: &mut HashSet<PathBuf>,
+    remaining_budget: &mut usize,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
     let resolved_root = match ctx.workspace_boundary.and_then(|boundary| {
@@ -502,20 +570,20 @@ fn scan_skill_root(
     entry_names.sort();
 
     for entry_name in entry_names {
-        if acc.is_at_capacity() {
-            if matches!(
-                resolve_skill_md_file(&canonical_root, &entry_name),
-                Ok(Some(path)) if !seen_files.contains(&path)
-            ) {
+        if *remaining_budget == 0 {
+            if let Ok(Some(path)) = resolve_skill_md_file(&canonical_root, &entry_name) {
+                if acc.merge_recognized_by(&path, ctx.spec.recognized_by) {
+                    continue;
+                }
                 acc.truncated = true;
                 return;
             }
             continue;
         }
-        if let Some(entry) =
-            load_skill_folder_entry(&canonical_root, &entry_name, ctx, seen_files, diagnostics)
+        if let Some((canonical_file, entry)) =
+            load_skill_folder_entry(&canonical_root, &entry_name, ctx, acc, diagnostics)
         {
-            acc.push(entry);
+            acc.push(canonical_file, entry, remaining_budget);
         }
     }
 }
@@ -545,22 +613,24 @@ fn resolve_skill_md_file(
     }
 }
 
-/// Resolves `<canonical_root>/<entry_name>/SKILL.md` allowing local non-network symlinks/junctions
-/// while blocking UNC/network targets and deduplicating canonical file paths.
-fn resolve_contained_skill_file(
+/// Validates and parses `<canonical_root>/<entry_name>/SKILL.md`, merging `recognized_by` on
+/// canonical path collision and enforcing local non-network resolution.
+fn load_skill_folder_entry(
     canonical_root: &Path,
     entry_name: &OsStr,
-    display_rel: &str,
-    seen_files: &mut HashSet<PathBuf>,
+    ctx: &SkillRootScanContext<'_>,
+    acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
-) -> Option<PathBuf> {
+) -> Option<(PathBuf, SkillEntry)> {
+    let folder_name = entry_name.to_string_lossy().into_owned();
+    let display_rel = format!("{}/{}/SKILL.md", ctx.display_source_label, folder_name);
     let canonical_file = match resolve_skill_md_file(canonical_root, entry_name) {
         Ok(Some(path)) => path,
         Ok(None) => return None,
         Err(err) => {
             diagnostics.push(local_path_error_diagnostic(
                 ExtensionDiagnosticDomain::Skill,
-                Some(display_rel.to_string()),
+                Some(display_rel),
                 &err,
                 "skill_unreadable",
                 ExtensionDiagnosticSeverity::Error,
@@ -569,29 +639,9 @@ fn resolve_contained_skill_file(
             return None;
         }
     };
-    seen_files
-        .insert(canonical_file.clone())
-        .then_some(canonical_file)
-}
-
-/// Validates and parses `<canonical_root>/<entry_name>/SKILL.md`, enforcing local non-network
-/// resolution and deduplication.
-fn load_skill_folder_entry(
-    canonical_root: &Path,
-    entry_name: &OsStr,
-    ctx: &SkillRootScanContext<'_>,
-    seen_files: &mut HashSet<PathBuf>,
-    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
-) -> Option<SkillEntry> {
-    let folder_name = entry_name.to_string_lossy().into_owned();
-    let display_rel = format!("{}/{}/SKILL.md", ctx.display_source_label, folder_name);
-    let canonical_file = resolve_contained_skill_file(
-        canonical_root,
-        entry_name,
-        &display_rel,
-        seen_files,
-        diagnostics,
-    )?;
+    if acc.merge_recognized_by(&canonical_file, ctx.spec.recognized_by) {
+        return None;
+    }
 
     let content = match read_skill_file(&canonical_file) {
         Ok(text) => text,
@@ -631,28 +681,31 @@ fn load_skill_folder_entry(
         SkillScope::UserGlobal => "user",
         SkillScope::ProviderNative => "native",
     };
-    Some(SkillEntry {
-        id: format!("{scope_prefix}:{display_rel}"),
-        name: parsed.name,
-        description,
-        description_truncated,
-        scope: ctx.scope,
-        source_label: ctx.display_source_label.clone(),
-        display_path: Some(display_rel),
-        relative_path,
-        workspace_id: ctx.workspace_id,
-        shadowed_by_workspace: false,
-        shadows_user_global: false,
-        disabled_in_workspace: false,
-        user_invocable: parsed.user_invocable,
-        user_invocation_only: parsed.user_invocation_only,
-        recognized_by: ctx
-            .spec
-            .recognized_by
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
-    })
+    Some((
+        canonical_file,
+        SkillEntry {
+            id: format!("{scope_prefix}:{display_rel}"),
+            name: parsed.name,
+            description,
+            description_truncated,
+            scope: ctx.scope,
+            source_label: ctx.display_source_label.clone(),
+            display_path: Some(display_rel),
+            relative_path,
+            workspace_id: ctx.workspace_id,
+            shadowed_by_workspace: false,
+            shadows_user_global: false,
+            disabled_in_workspace: false,
+            user_invocable: parsed.user_invocable,
+            user_invocation_only: parsed.user_invocation_only,
+            recognized_by: ctx
+                .spec
+                .recognized_by
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+        },
+    ))
 }
 
 /// Truncates a skill description to at most `MAX_SKILL_DESCRIPTION_CHARS` (250) Unicode scalar chars.

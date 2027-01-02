@@ -127,28 +127,25 @@ impl ProviderAdapter for OpenCodeAdapter {
             } else {
                 match local_server::probe_local_cli(&launch).await {
                     Ok((path, version)) => {
-                        let auth = if let Some(endpoint_result) =
-                            pamu_adapter_support::auth::resolve_multi_provider_api_endpoint(
+                        let auth =
+                            match pamu_adapter_support::auth::resolve_multi_provider_api_endpoints(
                                 &launch.runtime.environment,
-                                false,
+                                true,
                             ) {
-                            match endpoint_result {
-                                Ok(endpoint) => {
-                                    pamu_adapter_support::auth::probe_api_endpoint_auth(
-                                        &endpoint,
+                                Ok(endpoints) if !endpoints.is_empty() => {
+                                    pamu_adapter_support::auth::probe_api_endpoints_auth(
+                                        &endpoints,
                                         &launch.runtime.secret_values,
                                     )
                                     .await
                                 }
+                                Ok(_) => local_server::inspect_local_auth(&launch),
                                 Err(error) => {
                                     pamu_provider_api::ProviderAuthStatus::Unauthenticated {
                                         detail: Some(error.to_string()),
                                     }
                                 }
-                            }
-                        } else {
-                            local_server::inspect_local_auth(&launch)
-                        };
+                            };
                         Ok((version, Some(path), auth))
                     }
                     Err(error) => Err(error),

@@ -14,6 +14,12 @@ use std::{
 use tokio::process::Command;
 use tokio::{io::AsyncReadExt, time::timeout};
 
+pub use crate::cli_discovery::{
+    KnownCli, cmd_batch_fallback_entry, extra_search_dirs, extra_search_dirs_for,
+    find_first_executable_in_dirs, npm_entry, resolve_executable,
+    resolve_executable_with_fallbacks, resolve_executable_with_path_and_fallbacks,
+    resolve_known_cli, resolve_known_cli_entry, resolve_known_cli_in,
+};
 pub use crate::command_resolve::{resolve_command_for_spawn, tokenize_cli_args};
 pub use crate::process_tree::{
     MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, ManagedSpawnError, is_pamu_owned_pid,
@@ -136,31 +142,6 @@ pub fn find_bare_executable_in_abs_path_with(
     candidates.filter_map(|path| entry_point(&path)).next()
 }
 
-/// Searches `path_env` followed by `extra_dirs` (filtering out Windows `Microsoft\WindowsApps`
-/// execution-alias directories) for the first launchable binary matching any name in `binary_names`.
-pub fn find_first_executable_in_dirs(
-    binary_names: &[String],
-    path_env: Option<&OsStr>,
-    extra_dirs: &[PathBuf],
-) -> Option<PathBuf> {
-    let search_dirs: Vec<PathBuf> = path_env
-        .map(env::split_paths)
-        .into_iter()
-        .flatten()
-        .chain(extra_dirs.iter().cloned())
-        .filter(|dir| !dir.as_os_str().is_empty() && !is_windows_apps_dir(dir))
-        .collect();
-    let joined = env::join_paths(&search_dirs).ok()?;
-    for bin_name in binary_names {
-        if let Ok(mut matches) = which::which_in_global(bin_name, Some(&joined))
-            && let Some(found) = matches.next()
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
 /// Returns whether `path` points inside Windows' `Microsoft\WindowsApps` execution-alias directory.
 pub fn is_windows_apps_dir(path: &Path) -> bool {
     let raw = path.to_string_lossy();
@@ -202,50 +183,6 @@ pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
 /// Reports whether `raw` parses as a semantic version at or above `(min_major, min_minor, min_patch)`.
 pub fn is_semver_at_least(raw: &str, min_major: u64, min_minor: u64, min_patch: u64) -> bool {
     parse_semver_tuple(raw).is_some_and(|version| version >= (min_major, min_minor, min_patch))
-}
-
-/// Resolves an executable from a custom path override or from `PATH`.
-pub fn resolve_executable(
-    name: &str,
-    configured: Option<&Path>,
-    entry_point: impl Fn(&Path) -> Option<PathBuf>,
-) -> Result<PathBuf, ProcessProbeError> {
-    resolve_executable_with_fallbacks(name, configured, &[], entry_point)
-}
-
-/// Resolves an executable from a custom override, `PATH`, or vendor default install directories,
-/// classifying failures as `ExecutableNotFound` (custom path) or `NotOnPath` (`PATH` lookup).
-pub fn resolve_executable_with_fallbacks(
-    name: &str,
-    configured: Option<&Path>,
-    fallback_dirs: &[PathBuf],
-    entry_point: impl Fn(&Path) -> Option<PathBuf>,
-) -> Result<PathBuf, ProcessProbeError> {
-    if let Some(path) = sanitize_configured_path(configured) {
-        return entry_point(&path).ok_or_else(|| ProcessProbeError {
-            kind: ProcessProbeErrorKind::ExecutableNotFound,
-            message: format!("Executable not found for {name}: {}", path.display()),
-        });
-    }
-
-    let path = env::var_os("PATH").unwrap_or_default();
-    let filtered_dirs: Vec<PathBuf> = env::split_paths(&path)
-        .chain(fallback_dirs.iter().cloned())
-        .filter(|directory| directory.is_absolute())
-        .filter(|directory| !cfg!(windows) || !is_windows_apps_dir(directory))
-        .collect();
-    if let Ok(joined) = env::join_paths(&filtered_dirs)
-        && let Ok(candidates) = which::which_in_global(name, Some(joined))
-        && let Some(resolved) = candidates
-            .filter_map(|candidate| entry_point(&candidate))
-            .next()
-    {
-        return Ok(resolved);
-    }
-    Err(ProcessProbeError {
-        kind: ProcessProbeErrorKind::NotOnPath,
-        message: format!("Could not find {name} on PATH"),
-    })
 }
 
 /// Returns the absolute path when `path` is a directly launchable native executable on this platform.
@@ -336,36 +273,30 @@ pub fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> {
     extract_cmd_shim_candidates(text, shim).into_iter().last()
 }
 
-/// Resolves an npm-installed CLI entry point across native binaries, scripts, and Windows shims.
-pub fn npm_entry(path: &Path, scripts: &[&str]) -> Option<PathBuf> {
-    native_entry(path)
-        .or_else(|| node_script_entry(path))
-        .or_else(|| cmd_shim_entry(path))
-        .or_else(|| {
-            let is_shim = cfg!(windows)
-                && path.extension().is_some_and(|extension| {
-                    extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("ps1")
-                });
-            if !is_shim || !path.is_file() {
-                return None;
-            }
-            let directory = path.parent()?.join("node_modules");
-            scripts.iter().find_map(|entry| {
-                let candidate = directory.join(entry);
-                native_entry(&candidate).or_else(|| node_script_entry(&candidate))
-            })
-        })
+/// Builds a supervised `tokio::process::Command`, routing Node.js script paths through `node`
+/// resolved with optional instance `custom_path_env`.
+pub fn cli_command_with_path(
+    path: &Path,
+    custom_path_env: Option<&OsStr>,
+) -> Result<Command, String> {
+    if !is_node_script(path) {
+        return Ok(command(path));
+    }
+    let node = resolve_executable_with_path_and_fallbacks(
+        "node",
+        None,
+        custom_path_env,
+        &[],
+        native_entry,
+    )?;
+    let mut command = command(&node);
+    command.arg(path);
+    Ok(command)
 }
 
 /// Builds a supervised `tokio::process::Command`, routing Node.js script paths through `node`.
 pub fn cli_command(path: &Path) -> Result<Command, String> {
-    if !is_node_script(path) {
-        return Ok(command(path));
-    }
-    let node = resolve_executable("node", None, native_entry)?;
-    let mut command = command(&node);
-    command.arg(path);
-    Ok(command)
+    cli_command_with_path(path, None)
 }
 
 /// Injects loopback bypass entries (`localhost,127.0.0.1,::1`) into `NO_PROXY`/`no_proxy` on a Tokio command.
@@ -457,12 +388,21 @@ pub fn probe_command(path: &Path) -> Command {
     cmd
 }
 
+/// Constructs a CLI probe command (wrapping `.js`/`.cmd` shims via `cli_command_with_path`) with
+/// `MISE_OFFLINE=1` so shims never stall probes on network toolchain downloads.
+pub fn cli_probe_command_with_path(
+    path: &Path,
+    custom_path_env: Option<&OsStr>,
+) -> Result<Command, String> {
+    let mut cmd = cli_command_with_path(path, custom_path_env)?;
+    cmd.env("MISE_OFFLINE", "1");
+    Ok(cmd)
+}
+
 /// Constructs a CLI probe command (wrapping `.js`/`.cmd` shims via `cli_command`) with
 /// `MISE_OFFLINE=1` so shims never stall probes on network toolchain downloads.
 pub fn cli_probe_command(path: &Path) -> Result<Command, String> {
-    let mut cmd = cli_command(path)?;
-    cmd.env("MISE_OFFLINE", "1");
-    Ok(cmd)
+    cli_probe_command_with_path(path, None)
 }
 
 /// Constructs a sanitized `std::process::Command` with Windows hidden-console defaults.

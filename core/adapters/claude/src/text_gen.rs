@@ -107,7 +107,12 @@ async fn run_claude_print_once(
     timeout_budget: Duration,
     launch: &ResolvedProviderLaunch,
 ) -> Result<(bool, String, String), ProviderError> {
-    let mut command = process::cli_command(claude_path).map_err(ProviderError::ConnectionFailed)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(claude_path, instance_path)
+        .map_err(ProviderError::ConnectionFailed)?;
     command.args(args).current_dir(cwd);
     env::apply_claude_env(&mut command, launch);
 

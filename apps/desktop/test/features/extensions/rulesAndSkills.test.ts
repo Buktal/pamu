@@ -27,6 +27,7 @@ import {
   groupSkills,
   openWorkspaceExtensionFile,
   RulesSectionBody,
+  resolveExtensionFileTarget,
   resolveProviderRuleHints,
   resolveSelectedExtensionsProviderId,
   SkillsSectionBody,
@@ -804,5 +805,48 @@ describe("Settings Skills and Project rules views", () => {
       },
       { discrete: true },
     );
+  });
+
+  test("resolveExtensionFileTarget accepts workspace paths, ~/ user paths, and custom config root paths", () => {
+    expect(
+      resolveExtensionFileTarget({
+        scope: "workspace",
+        workspaceId: "ws-1",
+        relativePath: ".claude/skills/tdd/SKILL.md",
+        displayPath: ".claude/skills/tdd/SKILL.md",
+      }),
+    ).toEqual({
+      workspaceId: "ws-1",
+      relativePath: ".claude/skills/tdd/SKILL.md",
+    });
+
+    expect(
+      resolveExtensionFileTarget({
+        scope: "user_global",
+        workspaceId: null,
+        relativePath: null,
+        displayPath: "~/.claude/CLAUDE.md",
+      }),
+    ).toEqual({ userExtensionPath: "~/.claude/CLAUDE.md" });
+
+    expect(
+      resolveExtensionFileTarget({
+        scope: "user_global",
+        workspaceId: null,
+        relativePath: null,
+        displayPath: "  /opt/custom-claude/skills/tdd/SKILL.md  ",
+      }),
+    ).toEqual({
+      userExtensionPath: "/opt/custom-claude/skills/tdd/SKILL.md",
+    });
+
+    expect(
+      resolveExtensionFileTarget({
+        scope: "provider_native",
+        workspaceId: null,
+        relativePath: null,
+        displayPath: null,
+      }),
+    ).toBeNull();
   });
 });

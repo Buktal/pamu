@@ -188,6 +188,130 @@ mod process {
         assert_eq!(cmd_shim_native_exe_entry(&node_only_shim), None);
     }
 
+    /// Verifies the unified `KnownCli` table covers all five built-in providers, passes custom
+    /// instance `PATH` ahead of fallbacks, skips `WindowsApps`, and falls back gracefully when
+    /// a Windows `.cmd` shim cannot be statically unpacked.
+    #[test]
+    fn known_cli_discovery_table_passes_instance_path_and_falls_back_for_cmd_shims() {
+        let local_app = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\dev\AppData\Local")
+        } else {
+            PathBuf::from("/home/dev/.local/share")
+        };
+        let app_data = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\dev\AppData\Roaming")
+        } else {
+            PathBuf::from("/home/dev/.config")
+        };
+        let home = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\dev")
+        } else {
+            PathBuf::from("/home/dev")
+        };
+
+        let agy_win = extra_search_dirs_for(
+            Some(KnownCli::Antigravity),
+            Some(&local_app),
+            Some(&app_data),
+            Some(&home),
+            true,
+            false,
+        );
+        assert!(agy_win.contains(&local_app.join("agy").join("bin")));
+        assert!(agy_win.contains(&local_app.join("Programs").join("Antigravity").join("bin")));
+        assert!(agy_win.contains(&home.join(".antigravity").join("antigravity").join("bin")));
+        assert!(agy_win.contains(&app_data.join("npm")));
+        assert_eq!(
+            KnownCli::Antigravity.binary_names(),
+            &["agy", "antigravity"]
+        );
+
+        let codex_win = extra_search_dirs_for(
+            Some(KnownCli::Codex),
+            Some(&local_app),
+            Some(&app_data),
+            Some(&home),
+            true,
+            false,
+        );
+        assert!(
+            codex_win.contains(
+                &local_app
+                    .join("Programs")
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin")
+            )
+        );
+
+        let claude_mac =
+            extra_search_dirs_for(Some(KnownCli::Claude), None, None, Some(&home), false, true);
+        assert!(claude_mac.contains(&home.join(".claude").join("local")));
+        assert!(claude_mac.contains(&home.join(".local").join("bin")));
+
+        // Instance PATH wins over fallback directories, and non-unpackable `.cmd` shims fall back gracefully.
+        let dir = tempfile::tempdir().unwrap();
+        let instance_bin = dir.path().join("instance-bin");
+        let fallback_bin = dir.path().join("fallback-bin");
+        std::fs::create_dir_all(&instance_bin).unwrap();
+        std::fs::create_dir_all(&fallback_bin).unwrap();
+
+        #[cfg(windows)]
+        {
+            let instance_cmd = instance_bin.join("codex.cmd");
+            let fallback_exe = fallback_bin.join("codex.exe");
+            // Dynamic batch shim with no statically extractable .exe/.js target.
+            std::fs::write(&instance_cmd, "@echo off\r\ncall %DYNAMIC_RUNNER% %*\r\n").unwrap();
+            std::fs::write(&fallback_exe, b"MZ").unwrap();
+
+            assert_eq!(cmd_shim_entry(&instance_cmd), None);
+            assert_eq!(
+                resolve_known_cli_entry(KnownCli::Codex, &instance_cmd),
+                Some(std::path::absolute(&instance_cmd).unwrap())
+            );
+            let resolved = resolve_known_cli_in(
+                KnownCli::Codex,
+                None,
+                Some(instance_bin.as_os_str()),
+                std::slice::from_ref(&fallback_bin),
+            )
+            .unwrap();
+            assert_eq!(resolved, std::path::absolute(&instance_cmd).unwrap());
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let instance_codex = instance_bin.join("codex");
+            let fallback_codex = fallback_bin.join("codex");
+            for path in [&instance_codex, &fallback_codex] {
+                std::fs::write(path, "#!/bin/sh\necho 1.0.0\n").unwrap();
+                let mut perms = std::fs::metadata(path).unwrap().permissions();
+                perms.set_mode(0o755);
+                std::fs::set_permissions(path, perms).unwrap();
+            }
+            let resolved = resolve_known_cli_in(
+                KnownCli::Codex,
+                None,
+                Some(instance_bin.as_os_str()),
+                std::slice::from_ref(&fallback_bin),
+            )
+            .unwrap();
+            assert_eq!(resolved, std::path::absolute(&instance_codex).unwrap());
+        }
+    }
+
+    /// Verifies `cli_probe_command_with_path` sets `MISE_OFFLINE=1` for probes.
+    #[test]
+    fn cli_probe_command_with_path_injects_mise_offline() {
+        let cmd = cli_probe_command_with_path(Path::new("dummy-cli.exe"), None).unwrap();
+        let has_mise_offline = cmd
+            .as_std()
+            .get_envs()
+            .any(|(k, v)| k == "MISE_OFFLINE" && v == Some(std::ffi::OsStr::new("1")));
+        assert!(has_mise_offline, "probe command must set MISE_OFFLINE=1");
+    }
+
     /// Verifies `std_command` applies process-wide custom outbound proxy env variables.
     #[test]
     fn std_command_propagates_active_outbound_proxy_env() {

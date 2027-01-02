@@ -11,7 +11,7 @@ use pamu_provider_api::{ProviderAuthStatus, ProviderStatus, ResolvedProviderLaun
 
 use crate::{
     home::{self, ResolvedCodexHome},
-    rpc_client::{CodexRpcClient, locate},
+    rpc_client::{CodexRpcClient, locate_for_launch},
 };
 
 const LOGIN_STATUS_MAX_BYTES: u64 = 64 * 1024;
@@ -43,8 +43,12 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
             .await
             .unwrap_or_else(|_| home::prepare_codex_home(&launch.spec));
     let cli = async {
-        let path = locate(&launch.spec)?;
-        let mut command = process::cli_probe_command(&path)?;
+        let path = locate_for_launch(&launch)?;
+        let instance_path = launch
+            .runtime
+            .env_value_non_empty("PATH")
+            .map(std::ffi::OsStr::new);
+        let mut command = process::cli_probe_command_with_path(&path, instance_path)?;
         home::apply_codex_env(&mut command, &launch, &resolved_home);
         let version = process::read_version(command, "Codex").await?;
         Ok::<_, CliProbeError>((path, version))
@@ -147,7 +151,12 @@ async fn probe_auth_via_login_status(
     launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> ProviderAuthStatus {
-    let Ok(mut command) = process::cli_probe_command(executable_path) else {
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let Ok(mut command) = process::cli_probe_command_with_path(executable_path, instance_path)
+    else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
     command.args(["login", "status"]);
