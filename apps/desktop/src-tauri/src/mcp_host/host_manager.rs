@@ -272,6 +272,7 @@ impl LocalMcpHost {
             .lock()
             .await
             .as_ref()
+            .filter(|running| !running.server.shutdown_token().is_cancelled())
             .map(|running| running.server.status().clone())
     }
 
@@ -305,7 +306,7 @@ impl LocalMcpHost {
             return Ok(None);
         }
 
-        let hydrated_token = self.hydrate_external_token(&cfg)?;
+        let hydrated_token = self.hydrate_external_token(&cfg).await?;
         let (status, port_to_persist) = {
             let mut running_slot = self.external_http.lock().await;
 
@@ -352,7 +353,6 @@ impl LocalMcpHost {
             if self.vault_reset_epoch.load(Ordering::Acquire) != reset_epoch {
                 self.clear_teardown_handle();
                 verifier.disable();
-                server.guard().revoke_all_sync();
                 server.shutdown(Duration::from_secs(2)).await;
                 *self.external_bound_port.lock().expect("lock poisoned") = None;
                 self.set_external_http_active(false);
@@ -419,6 +419,11 @@ impl LocalMcpHost {
     /// Stops external HTTP Listener B immediately, revoking all sessions and releasing its port.
     /// Physically isolated internal Listener A is never interrupted.
     pub async fn stop_external_http(&self) {
+        self.stop_external_http_within(Duration::from_secs(2)).await;
+    }
+
+    /// Stops external HTTP Listener B within `budget`, releasing its port and teardown handle.
+    async fn stop_external_http_within(&self, budget: Duration) {
         self.clear_teardown_handle();
         *self.external_bound_port.lock().expect("lock poisoned") = None;
         *self.last_http_error.lock().expect("lock poisoned") = None;
@@ -426,7 +431,7 @@ impl LocalMcpHost {
         let running = self.external_http.lock().await.take();
         if let Some(running) = running {
             running.verifier.disable();
-            running.server.shutdown(Duration::from_secs(2)).await;
+            running.server.shutdown(budget).await;
         }
     }
 
@@ -434,7 +439,7 @@ impl LocalMcpHost {
     pub async fn shutdown(&self, budget: Duration) {
         let slice = (budget / 3).max(Duration::from_millis(200));
         self.oauth.shutdown();
-        self.stop_external_http().await;
+        self.stop_external_http_within(slice).await;
         *self.internal_http_sync.lock().expect("lock poisoned") = None;
         let internal = self.internal_http.lock().await.take();
         if let Some(internal) = internal {
@@ -446,24 +451,30 @@ impl LocalMcpHost {
         }
     }
 
-    /// Hydrates and entropy-validates the configured `sec_*` access token, failing closed on LAN.
-    fn hydrate_external_token(
+    /// Hydrates and entropy-validates the configured `sec_*` access token off the async worker,
+    /// failing closed on LAN.
+    async fn hydrate_external_token(
         &self,
         cfg: &LocalMcpSettings,
     ) -> Result<Option<Zeroizing<String>>, ExternalHttpError> {
         match cfg.http_auth_token_secret_ref.as_deref() {
             Some(secret_ref) => {
-                let map = self
-                    .secrets
-                    .get_many(&[secret_ref.to_string()])
-                    .map_err(|_| ExternalHttpError::AuthTokenUnavailable)?;
-                let Some(token) = map.get(secret_ref) else {
-                    return Err(ExternalHttpError::AuthTokenUnavailable);
-                };
-                if !is_high_entropy_token(token) {
+                let secret_ref_owned = secret_ref.to_string();
+                let secrets = Arc::clone(&self.secrets);
+                let token = tokio::task::spawn_blocking(move || {
+                    let map = secrets
+                        .get_many(std::slice::from_ref(&secret_ref_owned))
+                        .map_err(|_| ExternalHttpError::AuthTokenUnavailable)?;
+                    map.get(&secret_ref_owned)
+                        .cloned()
+                        .ok_or(ExternalHttpError::AuthTokenUnavailable)
+                })
+                .await
+                .map_err(|_| ExternalHttpError::AuthTokenUnavailable)??;
+                if !is_high_entropy_token(&token) {
                     return Err(ExternalHttpError::AuthTokenLowEntropy);
                 }
-                Ok(Some(token.clone()))
+                Ok(Some(token))
             }
             None => {
                 if cfg.http_bind_mode == LocalMcpHttpBindMode::Lan {

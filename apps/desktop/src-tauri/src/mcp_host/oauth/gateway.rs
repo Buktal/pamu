@@ -291,7 +291,7 @@ impl OutboundOAuthGateway {
 
         let request_id = extract_jsonrpc_id(&buffered_body);
         let is_tools_list = is_tools_list_request(&buffered_body);
-        let target = match self.resolve_upstream_target(&server_id) {
+        let target = match self.resolve_upstream_target(&server_id).await {
             Ok(Some(target)) => target,
             Ok(None) => return text_response(StatusCode::NOT_FOUND, "OAuth MCP server not found"),
             Err(err) => {
@@ -474,8 +474,8 @@ impl OutboundOAuthGateway {
     }
 
     /// Resolves the upstream URL (expanding `${env:VAR}`) and custom non-Authorization headers
-    /// fail-closed for a Streamable HTTP OAuth `UserPamu` server.
-    fn resolve_upstream_target(
+    /// fail-closed for a Streamable HTTP OAuth `UserPamu` server without blocking the async runtime.
+    async fn resolve_upstream_target(
         &self,
         server_id: &str,
     ) -> Result<Option<UpstreamOAuthTarget>, String> {
@@ -504,8 +504,10 @@ impl OutboundOAuthGateway {
         let secret_map = if refs.is_empty() {
             HashMap::new()
         } else {
-            self.secrets
-                .get_many(&refs)
+            let secrets = Arc::clone(&self.secrets);
+            tokio::task::spawn_blocking(move || secrets.get_many(&refs))
+                .await
+                .map_err(|err| format!("Vault read task aborted: {err}"))?
                 .map_err(|err| format!("Failed to decrypt custom MCP headers: {}", err.summary()))?
         };
         let mut custom_headers = Vec::new();

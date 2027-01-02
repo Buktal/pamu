@@ -397,7 +397,6 @@ impl InternalHttpServer {
         if let Some(gateway) = &self.oauth_gateway {
             gateway.revoke_all_sync();
         }
-        self.guard.revoke_all_sync();
         self.shutdown.cancel();
         self.guard.revoke_all().await;
         self.tasks.close();

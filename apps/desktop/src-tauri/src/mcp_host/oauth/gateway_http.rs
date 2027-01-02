@@ -22,7 +22,10 @@ use tokio_util::sync::CancellationToken;
 use crate::mcp_host::{
     auth_policy::{GuardResponse, text_response},
     body_stream::wrap_response_body,
-    framing::{BoundedSseEventParser, SameOriginRequestError, SseEvent, send_same_origin_request},
+    framing::{
+        BoundedSseEventParser, SameOriginRequestError, SseEvent, send_same_origin_request,
+        upstream_header_timeout_for_method,
+    },
 };
 
 use super::gateway::{
@@ -65,6 +68,7 @@ pub(super) async fn send_upstream_same_origin(
         method.clone(),
         &initial_url,
         MAX_GATEWAY_SAME_ORIGIN_REDIRECTS,
+        upstream_header_timeout_for_method(method),
         |mut req| {
             req = req.bearer_auth(access_token);
             for (name, value) in &target.custom_headers {

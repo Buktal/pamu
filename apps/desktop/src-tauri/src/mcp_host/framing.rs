@@ -15,8 +15,21 @@ pub const MAX_BRIDGE_LINE_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum concurrent in-flight HTTP forwards permitted inside `pamu mcp --http-proxy`.
 pub const MAX_INFLIGHT_PROXY_REQUESTS: usize = 32;
 
-/// Maximum wait for upstream HTTP response headers on MCP proxy/shim forwards (30 s).
+/// Maximum wait for upstream HTTP GET/SSE response headers on MCP proxy/shim forwards (30 s).
 pub const BRIDGE_UPSTREAM_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Maximum wait for upstream JSON-RPC POST response headers on MCP proxy/shim forwards (180 s),
+/// exceeding the 150 s bounded wait budget (`MCP_WAIT_MAX_MS`) for synchronous tool calls.
+pub const BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Returns the bounded upstream header timeout appropriate for `method` (`180 s` for POST, `30 s` otherwise).
+pub(crate) fn upstream_header_timeout_for_method(method: &reqwest::Method) -> Duration {
+    if *method == reqwest::Method::POST {
+        BRIDGE_UPSTREAM_POST_HEADER_TIMEOUT
+    } else {
+        BRIDGE_UPSTREAM_HEADER_TIMEOUT
+    }
+}
 
 /// Maximum UTF-8 bytes echoed from an upstream HTTP error body into JSON-RPC error messages.
 pub const MAX_HTTP_ERROR_SNIPPET_BYTES: usize = 512;
@@ -220,18 +233,19 @@ pub(crate) enum SameOriginRequestError {
 }
 
 /// Sends one HTTP request following at most `max_redirects` strictly same-origin hops
-/// (restricting `POST` redirects to HTTP 307/308) with a bounded upstream header timeout.
+/// (restricting `POST` redirects to HTTP 307/308) with an explicit `header_timeout`.
 pub(crate) async fn send_same_origin_request(
     client: &reqwest::Client,
     method: reqwest::Method,
     initial_url: &reqwest::Url,
     max_redirects: usize,
+    header_timeout: Duration,
     mut configure: impl FnMut(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(reqwest::Url, reqwest::Response), SameOriginRequestError> {
     let mut current_url = initial_url.clone();
     for hop in 0..=max_redirects {
         let req = configure(client.request(method.clone(), current_url.clone()));
-        let resp = tokio::time::timeout(BRIDGE_UPSTREAM_HEADER_TIMEOUT, req.send())
+        let resp = tokio::time::timeout(header_timeout, req.send())
             .await
             .map_err(|_| {
                 SameOriginRequestError::Transport(

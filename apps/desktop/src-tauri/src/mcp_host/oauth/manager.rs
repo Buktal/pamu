@@ -24,7 +24,7 @@ use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
 
 use super::{
     callback::await_loopback_oauth_callback,
-    credential_store::{VaultOAuthCredentialStore, oauth_credentials_ref},
+    credential_store::{RevocationEpochGuard, VaultOAuthCredentialStore, oauth_credentials_ref},
     http_client::SharedPoolOAuthHttpClient,
 };
 
@@ -75,16 +75,25 @@ struct OAuthServerSnapshot {
 /// Callback invoked synchronously when one server (`Some(id)`) or the entire vault (`None`) is revoked.
 type StreamRevoker = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
+/// Per-server single-flight refresh mutex paired with a per-server monotonic revocation epoch
+/// so sign-out, config edits, or login cancellation on one server never abort sibling servers.
+#[derive(Clone)]
+struct ServerOAuthSyncState {
+    refresh_lock: Arc<TokioMutex<()>>,
+    revocation_epoch: Arc<AtomicU64>,
+}
+
 /// Coordinates OAuth 2.1 interactive sign-in, single-flight token refresh, passive status lookup,
 /// and synchronous stream-revocation callbacks across all `UserPamu` external MCP servers.
 pub struct OutboundOAuthManager {
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
-    refresh_locks: StdMutex<HashMap<String, Arc<TokioMutex<()>>>>,
+    server_states: StdMutex<HashMap<String, ServerOAuthSyncState>>,
     login_seq: AtomicU64,
     active_logins: StdMutex<HashMap<String, (u64, CancellationToken)>>,
     expired_servers: StdMutex<HashSet<String>>,
     revokers: StdMutex<Vec<StreamRevoker>>,
+    vault_reset_epoch: Arc<AtomicU64>,
 }
 
 impl OutboundOAuthManager {
@@ -93,11 +102,12 @@ impl OutboundOAuthManager {
         Arc::new(Self {
             settings,
             secrets,
-            refresh_locks: StdMutex::new(HashMap::new()),
+            server_states: StdMutex::new(HashMap::new()),
             login_seq: AtomicU64::new(1),
             active_logins: StdMutex::new(HashMap::new()),
             expired_servers: StdMutex::new(HashSet::new()),
             revokers: StdMutex::new(Vec::new()),
+            vault_reset_epoch: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -173,6 +183,7 @@ impl OutboundOAuthManager {
             .expect("lock poisoned")
             .remove(server_id)
         {
+            self.bump_server_epoch(server_id, false);
             ct.cancel();
             return true;
         }
@@ -192,10 +203,7 @@ impl OutboundOAuthManager {
         store
             .clear_sync()
             .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
-        self.refresh_locks
-            .lock()
-            .expect("lock poisoned")
-            .remove(server_id);
+        self.bump_server_epoch(server_id, true);
         self.fire_revokers(Some(server_id));
         Ok(())
     }
@@ -210,12 +218,9 @@ impl OutboundOAuthManager {
 
     /// Synchronously clears in-memory login/expired state and severs live gateway streams for `server_id`.
     pub fn notify_server_changed(&self, server_id: &str) {
+        self.bump_server_epoch(server_id, true);
         let _ = self.cancel_login(server_id);
         self.expired_servers
-            .lock()
-            .expect("lock poisoned")
-            .remove(server_id);
-        self.refresh_locks
             .lock()
             .expect("lock poisoned")
             .remove(server_id);
@@ -237,6 +242,7 @@ impl OutboundOAuthManager {
     /// Synchronously cancels all active logins, clears expired state, and aborts all live OAuth
     /// gateway streams when `reset_credentials_vault_with_hook` wipes `secrets.enc`.
     pub fn on_vault_reset(&self) {
+        self.vault_reset_epoch.fetch_add(1, Ordering::AcqRel);
         {
             let mut active = self.active_logins.lock().expect("lock poisoned");
             for (_, (_, ct)) in active.drain() {
@@ -244,7 +250,16 @@ impl OutboundOAuthManager {
             }
         }
         self.expired_servers.lock().expect("lock poisoned").clear();
-        self.refresh_locks.lock().expect("lock poisoned").clear();
+        let drained: Vec<ServerOAuthSyncState> = self
+            .server_states
+            .lock()
+            .expect("lock poisoned")
+            .drain()
+            .map(|(_, state)| state)
+            .collect();
+        for state in drained {
+            state.revocation_epoch.fetch_add(1, Ordering::AcqRel);
+        }
         self.fire_revokers(None);
     }
 
@@ -289,7 +304,8 @@ impl OutboundOAuthManager {
                 "OAuth sign-in required".to_string(),
             ));
         }
-        self.apply_optional_client_secret(&mut manager, &snapshot)?;
+        self.apply_optional_client_secret(&mut manager, &snapshot)
+            .await?;
         match manager.get_access_token().await {
             Ok(token) => {
                 self.expired_servers
@@ -359,7 +375,8 @@ impl OutboundOAuthManager {
                 "OAuth credentials missing; sign in again".to_string(),
             ));
         }
-        self.apply_optional_client_secret(&mut manager, &snapshot)?;
+        self.apply_optional_client_secret(&mut manager, &snapshot)
+            .await?;
 
         match manager.refresh_token().await {
             Ok(resp) => {
@@ -414,7 +431,7 @@ impl OutboundOAuthManager {
         if let Some(client_id) = snapshot.client_id.as_deref() {
             let mut client_cfg = OAuthClientConfig::new(client_id, &redirect_uri)
                 .with_scopes(snapshot.scopes.clone());
-            if let Some(secret) = self.hydrate_client_secret(snapshot)? {
+            if let Some(secret) = self.hydrate_client_secret(snapshot).await? {
                 client_cfg = client_cfg.with_client_secret((*secret).clone());
             }
             manager
@@ -480,52 +497,68 @@ impl OutboundOAuthManager {
     }
 
     /// Re-applies confidential `client_secret` on `manager` after `initialize_from_store` when configured.
-    fn apply_optional_client_secret(
+    async fn apply_optional_client_secret(
         &self,
         manager: &mut AuthorizationManager,
         snapshot: &OAuthServerSnapshot,
     ) -> Result<(), OAuthAccessError> {
-        let (Some(client_id), Some(secret_ref)) = (
-            snapshot.client_id.as_deref(),
-            snapshot.client_secret_ref.as_deref(),
-        ) else {
+        let Some(client_id) = snapshot.client_id.as_deref() else {
             return Ok(());
         };
-        let map = self
-            .secrets
-            .get_many(&[secret_ref.to_string()])
-            .map_err(|err| OAuthAccessError::Transient(err.summary().to_string()))?;
-        let Some(secret) = map.get(secret_ref) else {
-            return Err(OAuthAccessError::ReauthRequired(
-                "OAuth client secret is missing from credential vault".to_string(),
-            ));
+        let Some(secret) = self
+            .load_client_secret_blocking(snapshot.client_secret_ref.as_deref())
+            .await?
+        else {
+            return Ok(());
         };
         let cfg = OAuthClientConfig::new(client_id, REFRESH_ONLY_REDIRECT_URI)
-            .with_client_secret((**secret).clone())
+            .with_client_secret((*secret).clone())
             .with_scopes(snapshot.scopes.clone());
         manager
             .configure_client(cfg)
             .map_err(|err| OAuthAccessError::ReauthRequired(err.to_string()))
     }
 
-    /// Hydrates an optional pre-registered OAuth `client_secret` from `secrets.enc`.
-    fn hydrate_client_secret(
+    /// Hydrates an optional pre-registered OAuth `client_secret` from `secrets.enc` off the async worker.
+    async fn hydrate_client_secret(
         &self,
         snapshot: &OAuthServerSnapshot,
     ) -> Result<Option<Zeroizing<String>>, OAuthManagerError> {
-        let Some(secret_ref) = snapshot.client_secret_ref.as_deref() else {
+        self.load_client_secret_blocking(snapshot.client_secret_ref.as_deref())
+            .await
+            .map_err(|err| match err {
+                OAuthAccessError::ReauthRequired(msg) | OAuthAccessError::Transient(msg) => {
+                    OAuthManagerError::AuthFailed(msg)
+                }
+                OAuthAccessError::NotFound | OAuthAccessError::NotOAuth => {
+                    OAuthManagerError::AuthFailed("OAuth client secret unavailable".to_string())
+                }
+            })
+    }
+
+    /// Reads an optional `client_secret` from `secrets.enc` via `spawn_blocking`.
+    async fn load_client_secret_blocking(
+        &self,
+        secret_ref: Option<&str>,
+    ) -> Result<Option<Zeroizing<String>>, OAuthAccessError> {
+        let Some(secret_ref) = secret_ref.map(str::to_string) else {
             return Ok(None);
         };
-        let map = self
-            .secrets
-            .get_many(&[secret_ref.to_string()])
-            .map_err(|err| OAuthManagerError::AuthFailed(err.summary().to_string()))?;
-        let Some(secret) = map.get(secret_ref) else {
-            return Err(OAuthManagerError::AuthFailed(
-                "OAuth client secret is missing from credential vault".to_string(),
-            ));
-        };
-        Ok(Some(secret.clone()))
+        let secrets = Arc::clone(&self.secrets);
+        let secret = tokio::task::spawn_blocking(move || {
+            let map = secrets
+                .get_many(std::slice::from_ref(&secret_ref))
+                .map_err(|err| OAuthAccessError::Transient(err.summary().to_string()))?;
+            let Some(value) = map.get(&secret_ref) else {
+                return Err(OAuthAccessError::ReauthRequired(
+                    "OAuth client secret is missing from credential vault".to_string(),
+                ));
+            };
+            Ok(value.clone())
+        })
+        .await
+        .map_err(|err| OAuthAccessError::Transient(err.to_string()))??;
+        Ok(Some(secret))
     }
 
     /// Loads an OAuth server's non-secret snapshot strictly from Streamable HTTP `UserPamu` settings
@@ -568,42 +601,82 @@ impl OutboundOAuthManager {
         })
     }
 
-    /// Returns a `VaultOAuthCredentialStore` bound to `server_id` and its single-flight refresh mutex.
+    /// Returns a `VaultOAuthCredentialStore` bound to `server_id`, its single-flight refresh mutex,
+    /// and both global vault-reset and per-server revocation epoch snapshots.
     fn credential_store(&self, server_id: &str) -> VaultOAuthCredentialStore {
+        let state = self.server_sync_state(server_id);
+        let epochs = RevocationEpochGuard::capture(
+            Arc::clone(&self.vault_reset_epoch),
+            state.revocation_epoch,
+        );
         VaultOAuthCredentialStore::new(
             server_id.to_string(),
             Arc::clone(&self.settings),
             Arc::clone(&self.secrets),
-            self.refresh_lock_for(server_id),
+            state.refresh_lock,
+            epochs,
         )
     }
 
     /// Returns a `VaultOAuthCredentialStore` for callers already holding `refresh_lock_for(server_id)`.
     fn caller_locked_credential_store(&self, server_id: &str) -> VaultOAuthCredentialStore {
+        let state = self.server_sync_state(server_id);
+        let epochs = RevocationEpochGuard::capture(
+            Arc::clone(&self.vault_reset_epoch),
+            state.revocation_epoch,
+        );
         VaultOAuthCredentialStore::new_caller_locked(
             server_id.to_string(),
             Arc::clone(&self.settings),
             Arc::clone(&self.secrets),
+            epochs,
         )
+    }
+
+    /// Returns (or creates) the per-server refresh lock + revocation epoch state.
+    fn server_sync_state(&self, server_id: &str) -> ServerOAuthSyncState {
+        let mut states = self.server_states.lock().expect("lock poisoned");
+        states
+            .entry(server_id.to_string())
+            .or_insert_with(|| ServerOAuthSyncState {
+                refresh_lock: Arc::new(TokioMutex::new(())),
+                revocation_epoch: Arc::new(AtomicU64::new(0)),
+            })
+            .clone()
     }
 
     /// Returns (or creates) the per-server single-flight refresh `tokio::sync::Mutex`.
     fn refresh_lock_for(&self, server_id: &str) -> Arc<TokioMutex<()>> {
-        let mut locks = self.refresh_locks.lock().expect("lock poisoned");
-        Arc::clone(
-            locks
-                .entry(server_id.to_string())
-                .or_insert_with(|| Arc::new(TokioMutex::new(()))),
-        )
+        self.server_sync_state(server_id).refresh_lock
+    }
+
+    /// Advances `server_id`'s revocation epoch (optionally removing its map entry after bumping)
+    /// so in-flight credential saves for `server_id` fail closed without affecting other servers.
+    fn bump_server_epoch(&self, server_id: &str, remove_entry: bool) {
+        let state = {
+            let mut states = self.server_states.lock().expect("lock poisoned");
+            if remove_entry {
+                states.remove(server_id)
+            } else {
+                states.get(server_id).cloned()
+            }
+        };
+        if let Some(state) = state {
+            state.revocation_epoch.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// Installs a fresh login `(login_id, CancellationToken)` for `server_id`, cancelling any prior attempt.
     fn begin_login_slot(&self, server_id: &str) -> (u64, CancellationToken) {
         let login_id = self.login_seq.fetch_add(1, Ordering::Relaxed);
         let token = CancellationToken::new();
-        let mut active = self.active_logins.lock().expect("lock poisoned");
-        if let Some((_, prev)) = active.insert(server_id.to_string(), (login_id, token.clone())) {
-            prev.cancel();
+        let prev = {
+            let mut active = self.active_logins.lock().expect("lock poisoned");
+            active.insert(server_id.to_string(), (login_id, token.clone()))
+        };
+        if let Some((_, prev_ct)) = prev {
+            self.bump_server_epoch(server_id, false);
+            prev_ct.cancel();
         }
         (login_id, token)
     }

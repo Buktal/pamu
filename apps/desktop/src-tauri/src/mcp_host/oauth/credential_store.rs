@@ -2,7 +2,14 @@
 //! (`secrets.enc`) and `SettingsStore` (`settings.json`) with strict 1:1 `sec_*` ownership
 //! and a per-server single-flight `tokio::sync::Mutex` refresh guard.
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use pamu_provider_api::{ExternalMcpAuthConfig, ExternalMcpTransportConfig};
 use rmcp::transport::auth::{
@@ -21,6 +28,7 @@ enum VaultCredentialError {
     Settings(SettingsError),
     Secret(SecretStoreError),
     NotOAuthServer,
+    Revoked,
 }
 
 impl From<SettingsError> for VaultCredentialError {
@@ -46,7 +54,47 @@ impl VaultCredentialError {
             Self::NotOAuthServer => AuthError::CredentialStoreError(
                 "Target external MCP server is not configured for OAuth".to_string(),
             ),
+            Self::Revoked => AuthError::CredentialStoreError(
+                "OAuth session was revoked before credentials could be saved".to_string(),
+            ),
         }
+    }
+}
+
+/// Dual monotonic epoch guard checking both global vault resets and per-server revocations.
+#[derive(Clone)]
+pub(crate) struct RevocationEpochGuard {
+    vault_reset_epoch: Arc<AtomicU64>,
+    expected_vault_epoch: u64,
+    server_revocation_epoch: Arc<AtomicU64>,
+    expected_server_epoch: u64,
+}
+
+impl RevocationEpochGuard {
+    /// Captures the current global vault-reset epoch and per-server revocation epoch.
+    pub(crate) fn capture(
+        vault_reset_epoch: Arc<AtomicU64>,
+        server_revocation_epoch: Arc<AtomicU64>,
+    ) -> Self {
+        let expected_vault_epoch = vault_reset_epoch.load(Ordering::Acquire);
+        let expected_server_epoch = server_revocation_epoch.load(Ordering::Acquire);
+        Self {
+            vault_reset_epoch,
+            expected_vault_epoch,
+            server_revocation_epoch,
+            expected_server_epoch,
+        }
+    }
+
+    /// Returns whether either the global vault or this server's epoch has advanced since capture.
+    fn is_revoked(&self) -> bool {
+        self.vault_reset_epoch.load(Ordering::Acquire) != self.expected_vault_epoch
+            || self.server_revocation_epoch.load(Ordering::Acquire) != self.expected_server_epoch
+    }
+
+    /// Advances only this server's revocation epoch (never affecting sibling servers).
+    fn bump_server(&self) {
+        self.server_revocation_epoch.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -57,21 +105,25 @@ pub struct VaultOAuthCredentialStore {
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
     refresh_lock: Option<Arc<TokioMutex<()>>>,
+    epochs: RevocationEpochGuard,
 }
 
 impl VaultOAuthCredentialStore {
-    /// Creates a credential store bound to `server_id` and its shared single-flight `refresh_lock`.
-    pub fn new(
+    /// Creates a credential store bound to `server_id`, its shared single-flight `refresh_lock`,
+    /// and its captured `RevocationEpochGuard`.
+    pub(crate) fn new(
         server_id: String,
         settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
         refresh_lock: Arc<TokioMutex<()>>,
+        epochs: RevocationEpochGuard,
     ) -> Self {
         Self {
             server_id,
             settings,
             secrets,
             refresh_lock: Some(refresh_lock),
+            epochs,
         }
     }
 
@@ -81,12 +133,14 @@ impl VaultOAuthCredentialStore {
         server_id: String,
         settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
+        epochs: RevocationEpochGuard,
     ) -> Self {
         Self {
             server_id,
             settings,
             secrets,
             refresh_lock: None,
+            epochs,
         }
     }
 
@@ -119,10 +173,14 @@ impl VaultOAuthCredentialStore {
             AuthError::CredentialStoreError(format!("Failed to serialize OAuth credentials: {err}"))
         })?;
         let server_id = self.server_id.clone();
+        let epochs = self.epochs.clone();
         execute_two_store_mutation::<_, (), VaultCredentialError>(
             &self.settings,
             &self.secrets,
             |snapshot| {
+                if epochs.is_revoked() {
+                    return Err(VaultCredentialError::Revoked);
+                }
                 let server = snapshot
                     .external_mcp_servers
                     .get(&server_id)
@@ -151,12 +209,31 @@ impl VaultOAuthCredentialStore {
         .map_err(VaultCredentialError::into_auth_error)
     }
 
-    /// Clears `credentials_secret_ref` on this server in `settings.json` and deletes the old `sec_*` entry.
+    /// Clears `credentials_secret_ref` on this server in `settings.json`, advances this server's
+    /// revocation epoch under the settings mutation lock so stale `save_sync` writes for this
+    /// server fail closed without impacting sibling servers, and deletes the old `sec_*` entry.
     pub(crate) fn clear_sync(&self) -> Result<(), AuthError> {
+        self.clear_sync_inner(false)
+    }
+
+    /// Clears `credentials_secret_ref` only when neither the global vault nor this server's epoch
+    /// has advanced since capture, preventing stale `invalid_grant` callbacks from wiping freshly
+    /// re-authenticated credentials.
+    pub(crate) fn clear_if_not_revoked_sync(&self) -> Result<(), AuthError> {
+        self.clear_sync_inner(true)
+    }
+
+    /// Shared locked credential clearing helper optionally guarding against stale revocation epochs.
+    fn clear_sync_inner(&self, skip_if_revoked: bool) -> Result<(), AuthError> {
         let server_id = self.server_id.clone();
+        let epochs = self.epochs.clone();
         let removed_ref = execute_locked_settings_mutation::<Option<String>, SettingsError>(
             &self.settings,
             || {
+                if skip_if_revoked && epochs.is_revoked() {
+                    return Ok(None);
+                }
+                epochs.bump_server();
                 let (_, prev) =
                     self.settings
                         .try_update::<Option<String>, SettingsError>(|current| {
@@ -233,7 +310,8 @@ impl CredentialStore for VaultOAuthCredentialStore {
         })
     }
 
-    /// Removes definitively rejected (`invalid_grant`) refresh credentials without reacquiring the refresh lock.
+    /// Removes definitively rejected (`invalid_grant`) refresh credentials without reacquiring the
+    /// refresh lock, skipping the clear if a newer revocation/re-login superseded this store.
     fn on_refresh_token_rejected<'life0, 'life1, 'async_trait>(
         &'life0 self,
         _credentials: &'life1 StoredCredentials,
@@ -245,7 +323,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || this.clear_sync())
+            tokio::task::spawn_blocking(move || this.clear_if_not_revoked_sync())
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?
         })

@@ -171,7 +171,6 @@ impl ExternalHttpServer {
 
     /// Immediately revokes all sessions/stateless calls and gracefully drains the listener within `budget`.
     pub async fn shutdown(&self, budget: Duration) {
-        self.guard.revoke_all_sync();
         self.shutdown.cancel();
         self.guard.revoke_all().await;
         self.tasks.close();
