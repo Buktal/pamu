@@ -14,6 +14,7 @@ use pamu_agent_runtime::{
         MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, OutboundProxyMode, OutboundProxySettings,
         OutboundProxySettingsPatch, ProviderDefaultsPatch, WorkspaceCommandRule,
         WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
+        normalize_and_validate_font_family,
     },
     normalize_terminal_shell_input, resolve_canonical_repo_root_key, strip_outer_quotes,
 };
@@ -286,6 +287,44 @@ fn resolve_catalog_invalidation(patch: &DesktopSettingsPatch) -> Option<Option<S
     }
 }
 
+/// Applies appearance, typography, and global default code word-wrap fields from `patch`.
+fn apply_appearance_settings_patch(
+    settings: &mut DesktopSettings,
+    patch: &DesktopSettingsPatch,
+) -> Result<(), SettingsPatchError> {
+    if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
+        settings.ui_zoom_percent = ui_zoom_percent;
+    }
+    if let Some(ui_font_size) = patch.ui_font_size {
+        settings.ui_font_size = ui_font_size;
+    }
+    if let Some(ui_font_family_update) = &patch.ui_font_family {
+        settings.ui_font_family =
+            normalize_and_validate_font_family(ui_font_family_update.as_deref())
+                .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    if let Some(code_font_size) = patch.code_font_size {
+        settings.code_font_size = code_font_size;
+    }
+    if let Some(code_font_family_update) = &patch.code_font_family {
+        settings.code_font_family =
+            normalize_and_validate_font_family(code_font_family_update.as_deref())
+                .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    if let Some(code_word_wrap) = patch.code_word_wrap {
+        settings.code_word_wrap = code_word_wrap;
+    }
+    if let Some(terminal_font_size) = patch.terminal_font_size {
+        settings.terminal_font_size = terminal_font_size;
+    }
+    if let Some(terminal_font_family_update) = &patch.terminal_font_family {
+        settings.terminal_font_family =
+            normalize_and_validate_font_family(terminal_font_family_update.as_deref())
+                .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    Ok(())
+}
+
 /// Applies a validated `DesktopSettingsPatch`, reusing an optional off-lock canonical repo root key.
 pub(crate) fn apply_desktop_settings_patch(
     settings: &mut DesktopSettings,
@@ -293,6 +332,7 @@ pub(crate) fn apply_desktop_settings_patch(
     default_worktrees_base: Option<&std::path::Path>,
     precomputed_rule_scope: Option<&(String, String)>,
 ) -> Result<(), SettingsPatchError> {
+    apply_appearance_settings_patch(settings, &patch)?;
     if let Some(theme) = patch.theme {
         settings.theme = theme;
     }
@@ -342,15 +382,6 @@ pub(crate) fn apply_desktop_settings_patch(
     }
     if let Some(close_to_tray) = patch.close_to_tray {
         settings.close_to_tray = close_to_tray;
-    }
-    if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
-        settings.ui_zoom_percent = ui_zoom_percent;
-    }
-    if let Some(ui_font_size) = patch.ui_font_size {
-        settings.ui_font_size = ui_font_size;
-    }
-    if let Some(code_font_size) = patch.code_font_size {
-        settings.code_font_size = code_font_size;
     }
     if let Some(editor_update) = patch.preferred_external_editor {
         settings.preferred_external_editor = editor_update

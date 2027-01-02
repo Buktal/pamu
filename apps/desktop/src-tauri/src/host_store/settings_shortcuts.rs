@@ -17,6 +17,7 @@ const REBINDABLE_SHORTCUT_IDS: &[&str] = &[
     "navigate-thread-forward",
     "toggle-sidebar",
     "toggle-side-pane",
+    "reopen-closed-side-pane-tab",
     "toggle-terminal",
     "find-in-thread",
     "open-model-picker",

@@ -15,7 +15,7 @@
 
 ### `settings.json`（Tauri 宿主独占）
 
-- **schema v1**：`CURRENT_SETTINGS_VERSION = 1`，存首帧渲染、窗口几何、Provider 实例、外部 MCP 非敏感元数据（含 `autoCheckUpdates`、`autoDownloadUpdates`（默认 `false`，仅静默下载验签至 `downloaded` 就绪态等待用户显式触发重启更新）、`autoArchiveEnabled`、`autoArchiveAfterDays`（预设 `3`/`7`/`14`/`30`/`60`/`90`）、`closeToTray`、`preferredExternalEditor`、`uiFontSize`/`codeFontSize` `10–36px`、`uiZoomPercent` `50–250%`、`outboundProxy`（允许缺省 `http://` 与 `NO_PROXY` 默认回环旁路，代理认证凭据存 `secrets.enc` 仅存 `secretRef`）、`disabledUserSkills`、`workspaceReasoningEfforts`、一等 `baseUrl`/`apiKeySecretRef`）。
+- **schema v1**：`CURRENT_SETTINGS_VERSION = 1`，存首帧渲染、窗口几何、Provider 实例、外部 MCP 非敏感元数据（含 `autoCheckUpdates`、`autoDownloadUpdates`（默认 `false`，仅静默下载验签至 `downloaded` 就绪态等待用户显式触发重启更新）、`autoArchiveEnabled`、`autoArchiveAfterDays`（预设 `3`/`7`/`14`/`30`/`60`/`90`）、`closeToTray`、`preferredExternalEditor`、独立 `uiFontSize`/`codeFontSize`/`terminalFontSize` `10–36px`、可选自定义字体族 `uiFontFamily`/`codeFontFamily`/`terminalFontFamily`（严格字符白名单与 `<= 128` 字符上限，留空回退默认字体栈）、全局默认代码自动换行 `codeWordWrap`、`uiZoomPercent` `50–250%`、`outboundProxy`（允许缺省 `http://` 与 `NO_PROXY` 默认回环旁路，代理认证凭据存 `secrets.enc` 仅存 `secretRef`）、`disabledUserSkills`、`workspaceReasoningEfforts`、一等 `baseUrl`/`apiKeySecretRef`）。
 - **写入校验**：同目录 temp 文件同步落盘后原子替换；运行期 IPC 写入前完成全量严格校验（Fail-fast；含出站代理客户端构建，禁 `customUrl` 内嵌明文 `user:pass@`，错误禁回显原始代理 URL）。仅接受当前版本，`version > CURRENT` 拒启并保留原文件，`version == 0` 拒绝隐式迁移。
 
 ### `secrets.enc`（`InstanceSecretStore`）

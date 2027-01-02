@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { useSettingsStore } from "@/state";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import { splitCheckpointPath } from "./checkpointModel";
 
@@ -85,7 +86,9 @@ export function CheckpointRestoreInlineDiff({
   onRetry,
 }: CheckpointRestoreInlineDiffProps) {
   const { fileName } = splitCheckpointPath(file.path);
-  const [wrapLines, setWrapLines] = useState(false);
+  const [wrapLines, setWrapLines] = useState(
+    () => useSettingsStore.getState().settings.codeWordWrap,
+  );
 
   return (
     <div

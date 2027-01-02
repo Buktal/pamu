@@ -112,3 +112,64 @@ fn local_mcp_settings_enforces_bounds_lan_token_and_secret_ref_clearing() {
     assert!(!lan_valid.http_enabled);
     assert!(lan_valid.normalize_and_validate().is_ok());
 }
+
+/// Verifies strict font-family validation, normalization, length bounds, and CSS stack formatting.
+#[test]
+fn validates_font_families_and_formats_css_stacks_safely() {
+    use super::typography::{
+        DEFAULT_CODE_FONT_STACK, DEFAULT_UI_FONT_STACK, MAX_FONT_FAMILY_CHARS,
+        format_css_font_stack, is_valid_font_family, normalize_and_validate_font_family,
+    };
+
+    assert_eq!(normalize_and_validate_font_family(None), Ok(None));
+    assert_eq!(normalize_and_validate_font_family(Some("   ")), Ok(None));
+    assert_eq!(
+        normalize_and_validate_font_family(Some("  JetBrainsMono Nerd Font  ")),
+        Ok(Some("JetBrainsMono Nerd Font".to_string()))
+    );
+    assert_eq!(
+        normalize_and_validate_font_family(Some("Inter,  微软雅黑,  M+ 1m")),
+        Ok(Some("Inter, 微软雅黑, M+ 1m".to_string()))
+    );
+    assert!(is_valid_font_family("MesloLGS NF"));
+    assert!(is_valid_font_family("SF Pro Display"));
+    assert!(is_valid_font_family("霞鹜文楷等宽"));
+
+    // Boundary check: exact 128 chars passes, 129 chars fails.
+    let exact_cap = "A".repeat(MAX_FONT_FAMILY_CHARS);
+    assert_eq!(
+        normalize_and_validate_font_family(Some(&exact_cap)),
+        Ok(Some(exact_cap))
+    );
+    let over_cap = "A".repeat(MAX_FONT_FAMILY_CHARS + 1);
+    assert!(normalize_and_validate_font_family(Some(&over_cap)).is_err());
+
+    // Rejects quotes, semicolons, script close tags, newlines, backslashes, CSS functions, and empty entries.
+    for malicious in [
+        "Inter'; alert(1); //",
+        "Inter\"; color: red",
+        "Mono</script><script>alert(1)</script>",
+        "Font\nwindow.pwn=1",
+        "Font\r\nBad",
+        "Font\\Name",
+        "url(https://evil.example/font.woff2)",
+        "Inter, , Consolas",
+        ",",
+        "---",
+        "Font{color:red}",
+        "Font`backtick`",
+    ] {
+        assert!(
+            normalize_and_validate_font_family(Some(malicious)).is_err(),
+            "expected malicious font input to be rejected: {malicious:?}"
+        );
+        assert!(!is_valid_font_family(malicious));
+        assert!(format_css_font_stack(malicious, DEFAULT_CODE_FONT_STACK).is_none());
+    }
+
+    // Formats custom families quoted while preserving generic CSS family keywords unquoted.
+    let ui_stack = format_css_font_stack("Inter, sans-serif", DEFAULT_UI_FONT_STACK).unwrap();
+    assert!(ui_stack.starts_with("\"Inter\", sans-serif, ui-sans-serif"));
+    let term_stack = format_css_font_stack("MesloLGS NF", DEFAULT_CODE_FONT_STACK).unwrap();
+    assert!(term_stack.starts_with("\"MesloLGS NF\", \"JetBrains Mono Variable\""));
+}

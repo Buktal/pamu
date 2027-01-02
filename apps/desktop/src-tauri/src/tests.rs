@@ -93,7 +93,12 @@ mod diagnostics_bundle_tests {
             close_to_tray: true,
             ui_zoom_percent: 120,
             ui_font_size: 16,
+            ui_font_family: Some("Inter".to_string()),
             code_font_size: 15,
+            code_font_family: Some("Fira Code".to_string()),
+            code_word_wrap: true,
+            terminal_font_size: 14,
+            terminal_font_family: Some("MesloLGS NF".to_string()),
             preferred_external_editor: Some("code".to_string()),
             worktrees_directory: Some(r"D:\PamuWorktrees".to_string()),
             previous_worktrees_directories: vec![r"D:\OldWorktrees".to_string()],
@@ -113,7 +118,12 @@ mod diagnostics_bundle_tests {
         assert!(snap.close_to_tray);
         assert_eq!(snap.ui_zoom_percent, 120);
         assert_eq!(snap.ui_font_size, 16);
+        assert_eq!(snap.ui_font_family.as_deref(), Some("Inter"));
         assert_eq!(snap.code_font_size, 15);
+        assert_eq!(snap.code_font_family.as_deref(), Some("Fira Code"));
+        assert!(snap.code_word_wrap);
+        assert_eq!(snap.terminal_font_size, 14);
+        assert_eq!(snap.terminal_font_family.as_deref(), Some("MesloLGS NF"));
         assert_eq!(snap.preferred_external_editor.as_deref(), Some("code"));
         assert_eq!(
             snap.worktrees_directory.as_deref(),

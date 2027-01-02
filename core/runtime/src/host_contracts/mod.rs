@@ -11,6 +11,7 @@ pub mod local_mcp;
 pub mod marketplace;
 pub mod settings;
 pub mod shell;
+pub mod typography;
 pub mod updater;
 
 #[cfg(test)]
@@ -44,23 +45,29 @@ pub use marketplace::{
 pub use settings::{
     AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
     AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, CommandRuleEffect, ComposerSendKey,
-    DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
-    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LOCAL_MCP_MAX_HTTP_PORT,
-    LOCAL_MCP_MIN_HTTP_PORT, LanguagePreference, LocalMcpHttpBindMode, LocalMcpSettings,
-    MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS, MAX_COMMAND_RULES_PER_WORKSPACE,
-    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_LOCAL_MCP_HTTP_SESSIONS,
-    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
-    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE,
-    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode,
-    OutboundProxySettings, OutboundProxySettingsPatch, ProviderDefaultsPatch,
-    ShortcutBindingOverride, ThemePreference, WindowState, WorkspaceCommandRule,
-    WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
+    DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
+    DesktopSettingsPatch, LOCAL_MCP_MAX_HTTP_PORT, LOCAL_MCP_MIN_HTTP_PORT, LanguagePreference,
+    LocalMcpHttpBindMode, LocalMcpSettings, MAX_COMMAND_RULE_PATTERN_CHARS,
+    MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
+    MAX_LOCAL_MCP_HTTP_SESSIONS, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_UI_ZOOM_PERCENT,
+    ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, OutboundProxySettingsPatch,
+    ProviderDefaultsPatch, ShortcutBindingOverride, ThemePreference, WindowState,
+    WorkspaceCommandRule, WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch,
+    WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
     ProviderAuthChangedEvent, ScheduledTasksChangedEvent, SettingsRecoveryKind,
     SettingsRecoveryNotice, StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus,
     ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
+};
+pub use typography::{
+    DEFAULT_CODE_FONT_SIZE, DEFAULT_CODE_FONT_STACK, DEFAULT_TERMINAL_FONT_SIZE,
+    DEFAULT_UI_FONT_SIZE, DEFAULT_UI_FONT_STACK, MAX_CODE_FONT_SIZE, MAX_FONT_FAMILY_CHARS,
+    MAX_TERMINAL_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_TERMINAL_FONT_SIZE,
+    MIN_UI_FONT_SIZE, format_css_font_stack, is_valid_font_family,
+    normalize_and_validate_font_family,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,

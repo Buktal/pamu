@@ -9,6 +9,7 @@ import {
   CURRENT_SETTINGS_VERSION,
   DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   DEFAULT_CODE_FONT_SIZE,
+  DEFAULT_TERMINAL_FONT_SIZE,
   DEFAULT_UI_FONT_SIZE,
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
@@ -28,6 +29,7 @@ import {
   DEFAULT_PROVIDER_ACCENT_COLOR,
   PROVIDER_DISPLAY_NAMES,
 } from "@/lib/providerDescriptors";
+import { normalizeFontFamilyInput } from "@/lib/theme";
 
 /** Supported fixed auto-archive retention durations (in days). */
 export type AutoArchiveRetentionDays =
@@ -85,7 +87,12 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   closeToTray: false,
   uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
   uiFontSize: DEFAULT_UI_FONT_SIZE,
+  uiFontFamily: null,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
+  codeFontFamily: null,
+  codeWordWrap: false,
+  terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+  terminalFontFamily: null,
   preferredExternalEditor: null,
   outboundProxy: {
     mode: "system",
@@ -257,6 +264,42 @@ function patchWorkspaceCommandRules(
   return nextMap;
 }
 
+// Resolves an optional custom font-family patch update against the current persisted value.
+function patchOptionalFontFamily(
+  current: string | null,
+  patched: string | null | undefined,
+): string | null {
+  if (patched === undefined) return current;
+  const normalized = normalizeFontFamilyInput(patched);
+  return normalized.valid ? normalized.value : current;
+}
+
+// Applies optimistic appearance and typography patch updates cleanly.
+function patchAppearanceSettings(
+  current: DesktopSettings,
+  patch: DesktopSettingsPatch,
+) {
+  return {
+    uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
+    uiFontSize: patch.uiFontSize ?? current.uiFontSize,
+    uiFontFamily: patchOptionalFontFamily(
+      current.uiFontFamily,
+      patch.uiFontFamily,
+    ),
+    codeFontSize: patch.codeFontSize ?? current.codeFontSize,
+    codeFontFamily: patchOptionalFontFamily(
+      current.codeFontFamily,
+      patch.codeFontFamily,
+    ),
+    codeWordWrap: patch.codeWordWrap ?? current.codeWordWrap,
+    terminalFontSize: patch.terminalFontSize ?? current.terminalFontSize,
+    terminalFontFamily: patchOptionalFontFamily(
+      current.terminalFontFamily,
+      patch.terminalFontFamily,
+    ),
+  };
+}
+
 // Applies a DesktopSettingsPatch consistently with apps/desktop/src-tauri/src/commands/shell.rs for optimistic UI updates.
 export function applySettingsPatch(
   current: DesktopSettings,
@@ -333,9 +376,7 @@ export function applySettingsPatch(
     previousWorktreesDirectories,
     providerInstances,
     closeToTray: patch.closeToTray ?? current.closeToTray,
-    uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
-    uiFontSize: patch.uiFontSize ?? current.uiFontSize,
-    codeFontSize: patch.codeFontSize ?? current.codeFontSize,
+    ...patchAppearanceSettings(current, patch),
     preferredExternalEditor:
       patch.preferredExternalEditor !== undefined
         ? patch.preferredExternalEditor !== null

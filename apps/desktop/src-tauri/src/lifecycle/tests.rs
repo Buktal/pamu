@@ -617,7 +617,7 @@ mod startup_tests {
 
 mod window_tests {
     use crate::host_store::settings::{
-        ThemePreference, WindowState, resolve_is_english_with_locale,
+        DesktopSettings, ThemePreference, WindowState, resolve_is_english_with_locale,
     };
 
     use super::super::window::{builder::*, placement::*};
@@ -755,20 +755,72 @@ mod window_tests {
         assert_eq!(placement.position, Some((360, 160)));
     }
 
-    /// Verifies each theme preference and font size generates a deterministic pre-paint initialization script.
+    /// Verifies pre-paint script injects independent UI/code/terminal font sizes and validated JSON-escaped font families.
     #[test]
     fn builds_first_frame_theme_script_for_each_mode() {
-        assert!(
-            first_frame_appearance_script(ThemePreference::Dark, 14, 13).contains("var m='dark'")
-        );
-        assert!(
-            first_frame_appearance_script(ThemePreference::Light, 16, 14)
-                .contains("--ui-font-size','16px'")
-        );
-        let system_script = first_frame_appearance_script(ThemePreference::System, 14, 15);
-        assert!(system_script.contains("--code-font-size','15px'"));
-        assert!(system_script.contains("--terminal-font-size','15px'"));
-        assert!(system_script.contains("--terminal-line-height','22px'"));
+        let dark_script = first_frame_appearance_script(&DesktopSettings {
+            theme: ThemePreference::Dark,
+            ui_font_size: 14,
+            code_font_size: 13,
+            terminal_font_size: 13,
+            ..DesktopSettings::default()
+        });
+        assert!(dark_script.contains(r#""mode":"dark""#));
+
+        let light_script = first_frame_appearance_script(&DesktopSettings {
+            theme: ThemePreference::Light,
+            ui_font_size: 16,
+            ui_font_family: Some("Inter, 微软雅黑".to_string()),
+            code_font_size: 14,
+            code_font_family: Some("Fira Code".to_string()),
+            terminal_font_size: 18,
+            terminal_font_family: Some("JetBrainsMono Nerd Font".to_string()),
+            ..DesktopSettings::default()
+        });
+        assert!(light_script.contains(r#""uiFontSize":"16px""#));
+        assert!(light_script.contains(r#""codeFontSize":"14px""#));
+        assert!(light_script.contains(r#""codeLineHeight":"21px""#));
+        assert!(light_script.contains(r#""terminalFontSize":"18px""#));
+        assert!(light_script.contains(r#""terminalLineHeight":"25px""#));
+        assert!(light_script.contains(r#"\"Inter\", \"微软雅黑\""#));
+        assert!(light_script.contains(r#"\"Fira Code\""#));
+        assert!(light_script.contains(r#"\"JetBrainsMono Nerd Font\""#));
+
+        // System mode with decoupled code vs terminal sizes and unset font families omits font-family overrides.
+        let system_script = first_frame_appearance_script(&DesktopSettings {
+            theme: ThemePreference::System,
+            ui_font_size: 14,
+            code_font_size: 15,
+            terminal_font_size: 12,
+            ..DesktopSettings::default()
+        });
+        assert!(system_script.contains(r#""mode":"system""#));
+        assert!(system_script.contains(r#""codeFontSize":"15px""#));
+        assert!(system_script.contains(r#""codeLineHeight":"22px""#));
+        assert!(system_script.contains(r#""terminalFontSize":"12px""#));
+        assert!(system_script.contains(r#""terminalLineHeight":"19px""#));
+        assert!(system_script.contains(r#""uiFontFamily":null"#));
+        assert!(system_script.contains(r#""codeFontFamily":null"#));
+        assert!(system_script.contains(r#""terminalFontFamily":null"#));
+    }
+
+    /// Verifies malicious font-family inputs with quotes, semicolons, newlines, or script tags are stripped from pre-paint output.
+    #[test]
+    fn first_frame_appearance_script_rejects_malicious_font_family_injections() {
+        let hostile = DesktopSettings {
+            theme: ThemePreference::Dark,
+            ui_font_family: Some("Inter'; alert(1); //".to_string()),
+            code_font_family: Some("Mono\"; background:red}</script><script>alert(1)".to_string()),
+            terminal_font_family: Some("Nerd\nwindow.pwned=1".to_string()),
+            ..DesktopSettings::default()
+        };
+        let script = first_frame_appearance_script(&hostile);
+        assert!(!script.contains("alert(1)"));
+        assert!(!script.contains("</script>"));
+        assert!(!script.contains("window.pwned"));
+        assert!(script.contains(r#""uiFontFamily":null"#));
+        assert!(script.contains(r#""codeFontFamily":null"#));
+        assert!(script.contains(r#""terminalFontFamily":null"#));
     }
 
     /// Ignores zero-sized monitor entries and avoids signed clamp overflow on extreme dimensions.

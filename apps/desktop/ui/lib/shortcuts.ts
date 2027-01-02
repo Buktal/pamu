@@ -19,6 +19,7 @@ export type ShortcutLabelKey =
   | "settings.shortcutNavigateThreadForward"
   | "settings.shortcutToggleSidebar"
   | "settings.shortcutToggleSidePane"
+  | "settings.shortcutReopenClosedSidePaneTab"
   | "settings.shortcutToggleTerminal"
   | "settings.shortcutFindInThread"
   | "settings.shortcutOpenModelPicker"
@@ -41,6 +42,7 @@ export type ShortcutId =
   | "navigate-thread-forward"
   | "toggle-sidebar"
   | "toggle-side-pane"
+  | "reopen-closed-side-pane-tab"
   | "toggle-terminal"
   | "find-in-thread"
   | "open-model-picker"
@@ -181,6 +183,15 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
     id: "toggle-side-pane",
     labelKey: "settings.shortcutToggleSidePane",
     key: "e",
+    requiresMod: true,
+    requiresShift: true,
+    scope: "global",
+    bubbleFromTerminal: true,
+  },
+  {
+    id: "reopen-closed-side-pane-tab",
+    labelKey: "settings.shortcutReopenClosedSidePaneTab",
+    key: "t",
     requiresMod: true,
     requiresShift: true,
     scope: "global",

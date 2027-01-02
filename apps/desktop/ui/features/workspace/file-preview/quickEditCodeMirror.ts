@@ -89,7 +89,7 @@ export function buildQuickEditorTheme() {
       height: "100%",
       backgroundColor: "var(--background)",
       color: "var(--foreground)",
-      fontFamily: "var(--font-mono)",
+      fontFamily: "var(--code-font-family)",
       fontSize: "var(--code-font-size)",
       lineHeight: "var(--code-line-height)",
     },
@@ -98,7 +98,7 @@ export function buildQuickEditorTheme() {
       outlineOffset: "-2px",
     },
     ".cm-scroller": {
-      fontFamily: "var(--font-mono)",
+      fontFamily: "var(--code-font-family)",
       lineHeight: "var(--code-line-height)",
       overflow: "auto",
     },

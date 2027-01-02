@@ -339,7 +339,9 @@ export function CheckpointDiffPane({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified");
-  const [wrapLines, setWrapLines] = useState(false);
+  const [wrapLines, setWrapLines] = useState(
+    () => useSettingsStore.getState().settings.codeWordWrap,
+  );
   const requestIdRef = useRef(0);
 
   const filePath = tab.file.path;

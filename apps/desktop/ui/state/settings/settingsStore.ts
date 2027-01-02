@@ -39,6 +39,8 @@ import {
   applyThemePreference,
   applyTypographyPreferences,
   normalizeCodeFontSize,
+  normalizeFontFamilyInput,
+  normalizeTerminalFontSize,
   normalizeUiFontSize,
   watchSystemTheme,
 } from "@/lib/theme";
@@ -73,7 +75,14 @@ export interface SettingsStoreState {
   adjustUiZoom: (deltaPercent: number) => Promise<boolean>;
   resetUiZoom: () => Promise<boolean>;
   setUiFontSize: (uiFontSize: number) => Promise<boolean>;
+  setUiFontFamily: (uiFontFamily: string | null) => Promise<boolean>;
   setCodeFontSize: (codeFontSize: number) => Promise<boolean>;
+  setCodeFontFamily: (codeFontFamily: string | null) => Promise<boolean>;
+  setCodeWordWrap: (codeWordWrap: boolean) => Promise<boolean>;
+  setTerminalFontSize: (terminalFontSize: number) => Promise<boolean>;
+  setTerminalFontFamily: (
+    terminalFontFamily: string | null,
+  ) => Promise<boolean>;
   setOutboundProxy: (
     outboundProxy: OutboundProxySettingsPatch,
   ) => Promise<boolean>;
@@ -294,6 +303,34 @@ function commitCodeFontSize(
   });
 }
 
+// Persists independent terminal font size inside the serialized mutex.
+function commitTerminalFontSize(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  terminalFontSize: number,
+): Promise<boolean> {
+  const clamped = normalizeTerminalFontSize(terminalFontSize);
+  return enqueueSettingsMutation(async () => {
+    if (get().settings.terminalFontSize === clamped) return true;
+    return runSettingsPatch(get, set, { terminalFontSize: clamped });
+  });
+}
+
+// Normalizes and persists one optional custom font-family preference inside the serialized mutex.
+function commitFontFamily(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  key: "uiFontFamily" | "codeFontFamily" | "terminalFontFamily",
+  rawValue: string | null,
+): Promise<boolean> {
+  const normalized = normalizeFontFamilyInput(rawValue);
+  if (!normalized.valid) return Promise.resolve(false);
+  return enqueueSettingsMutation(async () => {
+    if (get().settings[key] === normalized.value) return true;
+    return runSettingsPatch(get, set, { [key]: normalized.value });
+  });
+}
+
 // Resets UI zoom back to 100% inside the queued write chain.
 function resetSettingsUiZoom(
   get: SettingsStoreGet,
@@ -453,6 +490,44 @@ async function openSettingsLogDir(): Promise<void> {
   }
 }
 
+// Builds theme, zoom, font-size, font-family, and default code-wrap mutations for `useSettingsStore`.
+function createAppearanceSettingsActions(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+) {
+  return {
+    setTheme: async (theme: ThemePreference) => {
+      await commitSettingsPatch(get, set, { theme });
+    },
+    cycleTheme: () => cycleSettingsTheme(get, set),
+    setUiZoomPercent: (uiZoomPercent: number) => {
+      const clamped = clamp(
+        Math.round(uiZoomPercent),
+        MIN_UI_ZOOM_PERCENT,
+        MAX_UI_ZOOM_PERCENT,
+      );
+      return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
+    },
+    adjustUiZoom: (deltaPercent: number) =>
+      adjustSettingsUiZoom(get, set, deltaPercent),
+    resetUiZoom: () => resetSettingsUiZoom(get, set),
+    setUiFontSize: (uiFontSize: number) =>
+      commitUiFontSize(get, set, uiFontSize),
+    setUiFontFamily: (uiFontFamily: string | null) =>
+      commitFontFamily(get, set, "uiFontFamily", uiFontFamily),
+    setCodeFontSize: (codeFontSize: number) =>
+      commitCodeFontSize(get, set, codeFontSize),
+    setCodeFontFamily: (codeFontFamily: string | null) =>
+      commitFontFamily(get, set, "codeFontFamily", codeFontFamily),
+    setCodeWordWrap: (codeWordWrap: boolean) =>
+      commitSettingsPatch(get, set, { codeWordWrap }),
+    setTerminalFontSize: (terminalFontSize: number) =>
+      commitTerminalFontSize(get, set, terminalFontSize),
+    setTerminalFontFamily: (terminalFontFamily: string | null) =>
+      commitFontFamily(get, set, "terminalFontFamily", terminalFontFamily),
+  };
+}
+
 // Zustand store managing desktop host settings, optimistic persistence, and Provider instance CRUD.
 export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   hydrated: false,
@@ -465,10 +540,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     set((state) => ({
       settings: { ...state.settings, localMcp },
     })),
-  setTheme: async (theme) => {
-    await commitSettingsPatch(get, set, { theme });
-  },
-  cycleTheme: () => cycleSettingsTheme(get, set),
+  ...createAppearanceSettingsActions(get, set),
   setLanguage: async (language) => {
     await commitSettingsPatch(get, set, { language });
   },
@@ -486,18 +558,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { autoArchiveAfterDays }),
   setCloseToTray: (closeToTray) =>
     commitSettingsPatch(get, set, { closeToTray }),
-  setUiZoomPercent: (uiZoomPercent) => {
-    const clamped = clamp(
-      Math.round(uiZoomPercent),
-      MIN_UI_ZOOM_PERCENT,
-      MAX_UI_ZOOM_PERCENT,
-    );
-    return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
-  },
-  adjustUiZoom: (deltaPercent) => adjustSettingsUiZoom(get, set, deltaPercent),
-  resetUiZoom: () => resetSettingsUiZoom(get, set),
-  setUiFontSize: (uiFontSize) => commitUiFontSize(get, set, uiFontSize),
-  setCodeFontSize: (codeFontSize) => commitCodeFontSize(get, set, codeFontSize),
   setOutboundProxy: (outboundProxy) =>
     commitSettingsPatch(get, set, { outboundProxy }),
   setComposerSendKey: (composerSendKey) =>

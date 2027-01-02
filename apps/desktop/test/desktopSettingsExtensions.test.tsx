@@ -86,7 +86,12 @@ describe("desktop settings extensions", () => {
       closeToTray: true,
       uiZoomPercent: 120,
       uiFontSize: 16,
+      uiFontFamily: "  Inter  ",
       codeFontSize: 15,
+      codeFontFamily: "Fira Code",
+      codeWordWrap: true,
+      terminalFontSize: 17,
+      terminalFontFamily: "MesloLGS NF",
       preferredExternalEditor: ' "code" ',
       outboundProxy: {
         mode: "custom",
@@ -98,7 +103,12 @@ describe("desktop settings extensions", () => {
     expect(updated.closeToTray).toBe(true);
     expect(updated.uiZoomPercent).toBe(120);
     expect(updated.uiFontSize).toBe(16);
+    expect(updated.uiFontFamily).toBe("Inter");
     expect(updated.codeFontSize).toBe(15);
+    expect(updated.codeFontFamily).toBe("Fira Code");
+    expect(updated.codeWordWrap).toBe(true);
+    expect(updated.terminalFontSize).toBe(17);
+    expect(updated.terminalFontFamily).toBe("MesloLGS NF");
     expect(updated.preferredExternalEditor).toBe("code");
     expect(updated.outboundProxy).toEqual({
       mode: "custom",
@@ -166,15 +176,38 @@ describe("desktop settings extensions", () => {
     expect(appearanceHtml).toContain("theme-setting-control");
     expect(appearanceHtml).toContain("text-subtle-foreground");
     const themeIdx = appearanceHtml.indexOf("theme-setting-row");
+    const uiFamilyIdx = appearanceHtml.indexOf("ui-font-family-setting-row");
     const uiFontIdx = appearanceHtml.indexOf("ui-font-size-setting-row");
     const zoomIdx = appearanceHtml.indexOf("ui-zoom-setting-row");
+    const codeCardIdx = appearanceHtml.indexOf("code-display-settings-card");
+    const codeFamilyIdx = appearanceHtml.indexOf(
+      "code-font-family-setting-row",
+    );
     const codeFontIdx = appearanceHtml.indexOf("code-font-size-setting-row");
+    const wrapIdx = appearanceHtml.indexOf("code-word-wrap-setting-row");
     const previewIdx = appearanceHtml.indexOf("code-font-size-preview");
+    const termCardIdx = appearanceHtml.indexOf(
+      "terminal-display-settings-card",
+    );
+    const termFamilyIdx = appearanceHtml.indexOf(
+      "terminal-font-family-setting-row",
+    );
+    const termFontIdx = appearanceHtml.indexOf(
+      "terminal-font-size-setting-row",
+    );
     expect(themeIdx).toBeGreaterThan(-1);
-    expect(uiFontIdx).toBeGreaterThan(themeIdx);
+    expect(uiFamilyIdx).toBeGreaterThan(themeIdx);
+    expect(uiFontIdx).toBeGreaterThan(uiFamilyIdx);
     expect(zoomIdx).toBeGreaterThan(uiFontIdx);
-    expect(codeFontIdx).toBeGreaterThan(zoomIdx);
-    expect(previewIdx).toBeGreaterThan(codeFontIdx);
+    expect(codeCardIdx).toBeGreaterThan(zoomIdx);
+    expect(codeFamilyIdx).toBeGreaterThan(codeCardIdx);
+    expect(codeFontIdx).toBeGreaterThan(codeFamilyIdx);
+    expect(wrapIdx).toBeGreaterThan(codeFontIdx);
+    expect(previewIdx).toBeGreaterThan(wrapIdx);
+    expect(termCardIdx).toBeGreaterThan(previewIdx);
+    expect(termFamilyIdx).toBeGreaterThan(termCardIdx);
+    expect(termFontIdx).toBeGreaterThan(termFamilyIdx);
+    expect(appearanceHtml).not.toContain('data-slot="collapsible"');
 
     const shortcutsHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -190,6 +223,9 @@ describe("desktop settings extensions", () => {
     expect(shortcutsHtml).toContain("composer-send-key-control");
     expect(shortcutsHtml).toContain("shortcuts-reset-all-button");
     expect(shortcutsHtml).toContain("shortcut-record-search-threads");
+    expect(shortcutsHtml).toContain(
+      "shortcut-record-reopen-closed-side-pane-tab",
+    );
     expect(shortcutsHtml).not.toContain("shortcut-record-close-view");
     expect(shortcutsHtml).toContain("lg:grid-cols-2");
     expect(shortcutsHtml).toContain("pamu-kbd");

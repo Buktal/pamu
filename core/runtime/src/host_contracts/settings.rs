@@ -9,6 +9,11 @@ use pamu_provider_api::{
 use serde::{Deserialize, Serialize};
 
 use super::double_option;
+pub use super::typography::{
+    DEFAULT_CODE_FONT_SIZE, DEFAULT_TERMINAL_FONT_SIZE, DEFAULT_UI_FONT_SIZE, MAX_CODE_FONT_SIZE,
+    MAX_FONT_FAMILY_CHARS, MAX_TERMINAL_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE,
+    MIN_TERMINAL_FONT_SIZE, MIN_UI_FONT_SIZE,
+};
 
 /// Current settings schema version supported by this desktop build.
 pub const CURRENT_SETTINGS_VERSION: u32 = 1;
@@ -22,23 +27,10 @@ pub const MIN_UI_ZOOM_PERCENT: u16 = 50;
 /// Maximum allowed WebView UI zoom percentage (250% = 2.5x).
 pub const MAX_UI_ZOOM_PERCENT: u16 = 250;
 
-/// Default UI typography base size in CSS pixels (`--ui-font-size`).
-pub const DEFAULT_UI_FONT_SIZE: u16 = 14;
-
-/// Minimum allowed UI typography base size in CSS pixels.
-pub const MIN_UI_FONT_SIZE: u16 = 10;
-
-/// Maximum allowed UI typography base size in CSS pixels.
-pub const MAX_UI_FONT_SIZE: u16 = 36;
-
-/// Default code/diff typography size in CSS pixels (`--code-font-size`).
-pub const DEFAULT_CODE_FONT_SIZE: u16 = 13;
-
-/// Minimum allowed code/diff typography size in CSS pixels.
-pub const MIN_CODE_FONT_SIZE: u16 = 10;
-
-/// Maximum allowed code/diff typography size in CSS pixels.
-pub const MAX_CODE_FONT_SIZE: u16 = 36;
+/// Returns the default integrated terminal font size used when missing from persisted JSON.
+const fn default_terminal_font_size() -> u16 {
+    DEFAULT_TERMINAL_FONT_SIZE
+}
 
 /// Maximum number of globally disabled user-level skill names persisted in `settings.json`.
 pub const MAX_DISABLED_USER_SKILLS: usize = 256;
@@ -431,7 +423,17 @@ pub struct DesktopSettings {
     pub close_to_tray: bool,
     pub ui_zoom_percent: u16,
     pub ui_font_size: u16,
+    #[serde(default)]
+    pub ui_font_family: Option<String>,
     pub code_font_size: u16,
+    #[serde(default)]
+    pub code_font_family: Option<String>,
+    #[serde(default)]
+    pub code_word_wrap: bool,
+    #[serde(default = "default_terminal_font_size")]
+    pub terminal_font_size: u16,
+    #[serde(default)]
+    pub terminal_font_family: Option<String>,
     pub preferred_external_editor: Option<String>,
     pub outbound_proxy: OutboundProxySettings,
     pub disabled_user_skills: Vec<String>,
@@ -468,7 +470,12 @@ impl Default for DesktopSettings {
             close_to_tray: false,
             ui_zoom_percent: DEFAULT_UI_ZOOM_PERCENT,
             ui_font_size: DEFAULT_UI_FONT_SIZE,
+            ui_font_family: None,
             code_font_size: DEFAULT_CODE_FONT_SIZE,
+            code_font_family: None,
+            code_word_wrap: false,
+            terminal_font_size: DEFAULT_TERMINAL_FONT_SIZE,
+            terminal_font_family: None,
             preferred_external_editor: None,
             outbound_proxy: OutboundProxySettings::default(),
             disabled_user_skills: Vec::new(),
@@ -553,8 +560,21 @@ pub struct DesktopSettingsPatch {
     pub ui_zoom_percent: Option<u16>,
     #[serde(default)]
     pub ui_font_size: Option<u16>,
+    #[serde(default, with = "double_option")]
+    #[specta(optional, type = Option<String>)]
+    pub ui_font_family: Option<Option<String>>,
     #[serde(default)]
     pub code_font_size: Option<u16>,
+    #[serde(default, with = "double_option")]
+    #[specta(optional, type = Option<String>)]
+    pub code_font_family: Option<Option<String>>,
+    #[serde(default)]
+    pub code_word_wrap: Option<bool>,
+    #[serde(default)]
+    pub terminal_font_size: Option<u16>,
+    #[serde(default, with = "double_option")]
+    #[specta(optional, type = Option<String>)]
+    pub terminal_font_family: Option<Option<String>>,
     #[serde(default, with = "double_option")]
     #[specta(optional, type = Option<String>)]
     pub preferred_external_editor: Option<Option<String>>,
