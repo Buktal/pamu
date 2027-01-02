@@ -8,6 +8,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_agent_runtime::{
+    ACTIVE_DEEP_LINK_SCHEME, DEEP_LINK_DEV_SCHEME, DEEP_LINK_RELEASE_SCHEME,
+    redact_deep_link_for_log,
+};
 use pamu_platform::paths::{LocalPathError, is_network_path, resolve_local_canonical_path};
 
 /// CLI flag passed exclusively by OS login autostart entries (`tauri-plugin-autostart`).
@@ -35,14 +39,25 @@ pub enum DesktopLaunchMode {
     BackgroundMcp,
 }
 
+/// Deep-link argument outcome parsed from OS protocol argv before Tauri GUI initialization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeepLinkArg {
+    /// Single protocol argument matching the active build scheme (`pamu://` or `pamu-dev://`).
+    Raw(String),
+    /// Protocol argument rejected due to scheme mismatch or extra injected CLI flags/arguments.
+    RejectedArgv { redacted: String },
+}
+
 /// Top-level launch mode parsed from process arguments before `tauri_plugin_single_instance`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaunchCommand {
     /// Starts the desktop host in foreground, silent login autostart, or headless MCP mode,
-    /// optionally opening a positional local workspace directory (`pamu .` / `pamu <dir>`).
+    /// optionally opening a positional local workspace directory (`pamu .` / `pamu <dir>`)
+    /// or a single validated OS deep-link URL.
     Desktop {
         mode: DesktopLaunchMode,
         workspace_arg: Option<String>,
+        deep_link: Option<DeepLinkArg>,
     },
     /// Runs the windowless `pamu mcp` stdio bridge subcommand without entering Tauri GUI setup.
     McpBridge { args: Vec<String> },
@@ -59,6 +74,10 @@ pub enum SingleInstanceAction {
     ActivateMainWindow,
     /// Focus/create the primary window and open the validated positional workspace directory.
     OpenWorkspace { raw_path: String },
+    /// Focus/create the primary window and process a single active-scheme deep-link URL.
+    OpenDeepLink { raw_url: String },
+    /// Reject a malformed, wrong-scheme, or multi-argument injected deep-link invocation.
+    RejectDeepLink { redacted: String },
 }
 
 /// Typed validation error returned when rejecting an invalid or network CLI workspace argument.
@@ -130,8 +149,46 @@ fn extract_desktop_arg_intent(tail: &[String]) -> DesktopArgIntent {
     }
 }
 
-/// Parses full process argv (including executable name at index 0) prior to Tauri initialization.
-pub fn parse_launch_args<I, S>(args: I) -> LaunchCommand
+/// Returns whether `arg` starts with an RFC 3986 URI scheme (`scheme://...`) or a Pamu scheme
+/// prefix (`pamu:` / `pamu-dev:`), distinguishing protocol links from Windows drive paths (`C:\`).
+pub fn is_uri_scheme_token(arg: &str) -> bool {
+    let lower = arg.to_ascii_lowercase();
+    if lower.starts_with(&format!("{DEEP_LINK_RELEASE_SCHEME}:"))
+        || lower.starts_with(&format!("{DEEP_LINK_DEV_SCHEME}:"))
+    {
+        return true;
+    }
+    let Some((scheme, _)) = arg.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+}
+
+/// Enforces the single-URL protocol argv defense: if any token in `tail` is a URI scheme token,
+/// strictly requires `tail.len() == 1` and an exact ASCII case-insensitive `{expected_scheme}://`
+/// prefix, rejecting any extra injected CLI flags, secondary paths, or cross-build schemes.
+fn classify_protocol_argv(tail: &[String], expected_scheme: &str) -> Option<DeepLinkArg> {
+    let uri_token = tail.iter().find(|arg| is_uri_scheme_token(arg))?;
+    let expected_prefix = format!("{expected_scheme}://");
+    if tail.len() == 1
+        && uri_token.len() >= expected_prefix.len()
+        && uri_token[..expected_prefix.len()].eq_ignore_ascii_case(&expected_prefix)
+    {
+        Some(DeepLinkArg::Raw(uri_token.clone()))
+    } else {
+        Some(DeepLinkArg::RejectedArgv {
+            redacted: redact_deep_link_for_log(uri_token),
+        })
+    }
+}
+
+/// Parses full process argv (including executable name at index 0) using `expected_scheme`.
+pub fn parse_launch_args_for_scheme<I, S>(args: I, expected_scheme: &str) -> LaunchCommand
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
@@ -147,23 +204,44 @@ where
             args: raw.into_iter().skip(1).collect(),
         };
     }
+    if let Some(deep_link) = classify_protocol_argv(&raw, expected_scheme) {
+        return LaunchCommand::Desktop {
+            mode: DesktopLaunchMode::Foreground,
+            workspace_arg: None,
+            deep_link: Some(deep_link),
+        };
+    }
     let intent = extract_desktop_arg_intent(&raw);
     LaunchCommand::Desktop {
         mode: intent.mode,
         workspace_arg: intent.workspace_arg,
+        deep_link: None,
     }
 }
 
-/// Classifies forwarded secondary-instance arguments so `--background` and `--autostart` never steal
-/// focus, while `pamu .` / `pamu <dir>` opens the target workspace in the running host.
-pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
+/// Parses full process argv (including executable name at index 0) prior to Tauri initialization.
+pub fn parse_launch_args<I, S>(args: I) -> LaunchCommand
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    parse_launch_args_for_scheme(args, ACTIVE_DEEP_LINK_SCHEME)
+}
+
+/// Classifies forwarded secondary-instance arguments against `expected_scheme`, blocking argv
+/// injection on deep-link invocations while preserving `--background`, `--autostart`, and `pamu .`.
+pub fn classify_single_instance_args_for_scheme(
+    args: &[String],
+    expected_scheme: &str,
+) -> SingleInstanceAction {
     let Some(first) = args.first() else {
         return SingleInstanceAction::ActivateMainWindow;
     };
     let tail = if matches!(
         first.as_str(),
         AUTOSTART_FLAG | BACKGROUND_FLAG | MCP_SUBCOMMAND | MCP_COMPAT_SHIM_SUBCOMMAND
-    ) {
+    ) || is_uri_scheme_token(first)
+    {
         args
     } else {
         &args[1..]
@@ -174,6 +252,14 @@ pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
     ) {
         return SingleInstanceAction::Ignore;
     }
+    if let Some(deep_link) = classify_protocol_argv(tail, expected_scheme) {
+        return match deep_link {
+            DeepLinkArg::Raw(raw_url) => SingleInstanceAction::OpenDeepLink { raw_url },
+            DeepLinkArg::RejectedArgv { redacted } => {
+                SingleInstanceAction::RejectDeepLink { redacted }
+            }
+        };
+    }
     let intent = extract_desktop_arg_intent(tail);
     match (intent.mode, intent.workspace_arg) {
         (DesktopLaunchMode::BackgroundMcp, _) => SingleInstanceAction::Ignore,
@@ -181,6 +267,11 @@ pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
         (DesktopLaunchMode::Autostart, None) => SingleInstanceAction::Ignore,
         (DesktopLaunchMode::Foreground, None) => SingleInstanceAction::ActivateMainWindow,
     }
+}
+
+/// Classifies forwarded secondary-instance arguments using the active build's deep-link scheme.
+pub fn classify_single_instance_args(args: &[String]) -> SingleInstanceAction {
+    classify_single_instance_args_for_scheme(args, ACTIVE_DEEP_LINK_SCHEME)
 }
 
 /// Returns whether `raw` targets a UNC/SMB network share, Windows device namespace, or Unix

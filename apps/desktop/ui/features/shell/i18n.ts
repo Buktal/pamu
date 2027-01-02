@@ -374,6 +374,22 @@ export const shellLocale = defineLocaleBundle({
       cancel: "取消",
       confirm: "移除工作区",
     },
+    deepLink: {
+      workspaceOpenTitle: "打开外部链接指定的工作区？",
+      workspaceOpenDescription:
+        "外部应用请求在 Pamu 中打开以下本地目录；未注册目录将在你确认后注册。",
+      workspaceOpenConfirm: "打开工作区",
+      newThreadTitle: "在工作区中预填新对话？",
+      newThreadDescription:
+        "确认后仅将以下内容预填到新对话输入框，绝不会自动发送消息。",
+      newThreadConfirm: "预填输入框",
+      promptPreviewTruncated: "预览已截断，完整内容将在确认后填入输入框。",
+      cancel: "取消",
+      threadNotFound: "未找到对应的本地对话。",
+      sideChatNotSupported: "该链接指向侧聊对话，暂不支持直接跳转。",
+      threadOpenFailed: "无法打开链接指定的对话。",
+      workspaceNotFound: "未找到链接指定的已注册工作区。",
+    },
   },
   "en-US": {
     common: {
@@ -758,6 +774,24 @@ export const shellLocale = defineLocaleBundle({
       scheduledTasks: "Scheduled tasks",
       cancel: "Cancel",
       confirm: "Remove workspace",
+    },
+    deepLink: {
+      workspaceOpenTitle: "Open workspace from external link?",
+      workspaceOpenDescription:
+        "An external link requested opening this local folder in Pamu; unregistered folders are registered after you confirm.",
+      workspaceOpenConfirm: "Open workspace",
+      newThreadTitle: "Prefill new chat from external link?",
+      newThreadDescription:
+        "Confirming only prefills the composer input below and never submits a message automatically.",
+      newThreadConfirm: "Prefill composer",
+      promptPreviewTruncated:
+        "Preview truncated; full prompt will be prefilled after confirmation.",
+      cancel: "Cancel",
+      threadNotFound: "The linked local chat could not be found.",
+      sideChatNotSupported:
+        "This link targets a side chat and cannot be opened directly.",
+      threadOpenFailed: "Could not open the linked chat.",
+      workspaceNotFound: "The linked registered workspace could not be found.",
     },
   },
 });

@@ -6,6 +6,7 @@
 pub mod antigravity;
 pub mod browser;
 pub mod data_recovery;
+pub mod deep_link;
 pub mod errors;
 pub mod local_mcp;
 pub mod marketplace;
@@ -27,6 +28,15 @@ pub use browser::{
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
     LocalStorageInfo,
+};
+pub use deep_link::{
+    ACTIVE_DEEP_LINK_SCHEME, DEEP_LINK_DEV_SCHEME, DEEP_LINK_PREVIEW_MAX_CHARS,
+    DEEP_LINK_PREVIEW_MAX_LINES, DEEP_LINK_RECEIVED_EVENT, DEEP_LINK_RELEASE_SCHEME,
+    DeepLinkParseError, DeepLinkRoute, DeepLinkWorkspaceTarget, MAX_DEEP_LINK_PROMPT_BYTES,
+    MAX_DEEP_LINK_RAW_URL_BYTES, MAX_PENDING_DEEP_LINKS, PendingDeepLinkEvent,
+    build_deep_link_prompt_preview, contains_unicode_bidi_char, deep_link_scheme_for_build,
+    format_thread_deep_link, is_deep_link_network_path, is_unicode_bidi_char, parse_deep_link_url,
+    redact_deep_link_for_log, strip_unicode_bidi_chars, validate_deep_link_local_path_pre_stat,
 };
 pub use errors::{CommandFailureCode, CommandFailureEnvelope, MAX_IPC_ERROR_DETAIL_BYTES};
 pub use local_mcp::{

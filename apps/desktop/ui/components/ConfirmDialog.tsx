@@ -71,6 +71,9 @@ export interface ConfirmDialogProps
   initialFocus?: React.ComponentProps<
     typeof AppAlertDialogContent
   >["initialFocus"];
+  onContentKeyDown?: React.ComponentProps<
+    typeof AppAlertDialogContent
+  >["onKeyDown"];
 }
 
 // Selects the default semantic icon matching a confirmation dialog tone.
@@ -204,6 +207,7 @@ export function ConfirmDialog({
   contentTestId,
   contentClassName,
   initialFocus,
+  onContentKeyDown,
   ...bodyProps
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
@@ -231,6 +235,7 @@ export function ConfirmDialog({
         ref={popupRef}
         data-testid={contentTestId}
         initialFocus={resolvedInitialFocus}
+        onKeyDown={onContentKeyDown}
         className={contentClassName}
       >
         <ConfirmDialogBody

@@ -536,7 +536,16 @@ async fn mcp_handshake_lists_five_antigravity_safe_tools_and_unwraps_quoted_keys
     assert!(!is_error, "quoted-key call failed: {raw}");
     assert_eq!(payload["status"], "completed");
     assert_eq!(payload["response"], "fixture-ok");
-    assert!(!raw.contains("pamu://"));
+    let ask_tid = Uuid::parse_str(payload["thread_id"].as_str().unwrap()).unwrap();
+    let ask_link = payload["deep_link"].as_str().expect("pamu_ask deep_link");
+    assert_eq!(ask_link, format!("pamu://thread/{ask_tid}"));
+    assert_eq!(
+        pamu_agent_runtime::parse_deep_link_url(
+            ask_link,
+            pamu_agent_runtime::DEEP_LINK_RELEASE_SCHEME,
+        ),
+        Ok(pamu_agent_runtime::DeepLinkRoute::Thread { thread_id: ask_tid })
+    );
 
     drop(client);
     let _ = server_task.await;
@@ -595,7 +604,18 @@ async fn mcp_list_agents_and_pamu_ask_scratch_isolation_and_auto_archive() {
     assert_eq!(ask_res["permission_mode"], "read_only");
     assert_eq!(ask_res["scratch_isolated"], true);
     assert_eq!(ask_res["archived"], true);
-    assert!(!ask_raw.contains("pamu://"));
+    let scratch_tid = Uuid::parse_str(ask_res["thread_id"].as_str().unwrap()).unwrap();
+    let scratch_link = ask_res["deep_link"].as_str().expect("pamu_ask deep_link");
+    assert_eq!(scratch_link, format!("pamu://thread/{scratch_tid}"));
+    assert_eq!(
+        pamu_agent_runtime::parse_deep_link_url(
+            scratch_link,
+            pamu_agent_runtime::DEEP_LINK_RELEASE_SCHEME,
+        ),
+        Ok(pamu_agent_runtime::DeepLinkRoute::Thread {
+            thread_id: scratch_tid,
+        })
+    );
 
     let observed = adapter.observed.lock().await.clone();
     assert_eq!(observed.len(), 1);
@@ -902,7 +922,7 @@ async fn mcp_delegate_thread_busy_wait_tasks_cursor_clamp_progress_and_task_cont
     assert_eq!(fast_wait["tasks"][0]["changed_since_cursor"], true);
 
     // 5. pamu_task_control(inspect) strictly stays <= 8 KiB, paginates, includes structured IDs,
-    //    and contains ZERO dead pamu:// links.
+    //    and returns a validated pamu://thread/<id> deep_link that parses cleanly.
     let (is_err, inspected, inspect_raw) = call_tool_json(
         &client,
         "pamu_task_control",
@@ -920,12 +940,25 @@ async fn mcp_delegate_thread_busy_wait_tasks_cursor_clamp_progress_and_task_cont
         "inspect receipt exceeded 8 KiB: {} bytes",
         inspect_raw.len()
     );
-    assert!(!inspect_raw.contains("pamu://"));
+    let inspect_tid = Uuid::parse_str(&thread_id).unwrap();
+    let inspect_link = inspected["deep_link"]
+        .as_str()
+        .expect("pamu_task_control inspect must include validated deep_link");
+    assert_eq!(inspect_link, format!("pamu://thread/{inspect_tid}"));
+    assert_eq!(
+        pamu_agent_runtime::parse_deep_link_url(
+            inspect_link,
+            pamu_agent_runtime::DEEP_LINK_RELEASE_SCHEME,
+        ),
+        Ok(pamu_agent_runtime::DeepLinkRoute::Thread {
+            thread_id: inspect_tid,
+        })
+    );
     assert_eq!(inspected["thread_id"], thread_id);
     assert_eq!(inspected["workspace_id"], ws.id.to_string());
     assert_eq!(inspected["truncated"], true);
 
-    // 6. pamu_task_control(cancel) interrupts an active turn cleanly.
+    // 6. pamu_task_control(cancel) interrupts an active turn cleanly and returns its deep_link.
     let (is_err, d2, _) = call_tool_json(
         &client,
         "pamu_delegate",
@@ -939,6 +972,10 @@ async fn mcp_delegate_thread_busy_wait_tasks_cursor_clamp_progress_and_task_cont
     .await;
     assert!(!is_err);
     let thread2 = d2["thread_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        d2["deep_link"].as_str(),
+        Some(format!("pamu://thread/{thread2}").as_str())
+    );
     adapter.wait_observed_count(2).await;
 
     let (is_err, cancel_res, cancel_raw) = call_tool_json(
@@ -952,6 +989,20 @@ async fn mcp_delegate_thread_busy_wait_tasks_cursor_clamp_progress_and_task_cont
     .await;
     assert!(!is_err, "cancel failed: {cancel_raw}");
     assert_eq!(cancel_res["cancelled"], true);
+    let cancel_tid = Uuid::parse_str(&thread2).unwrap();
+    let cancel_link = cancel_res["deep_link"]
+        .as_str()
+        .expect("pamu_task_control cancel must include deep_link");
+    assert_eq!(cancel_link, format!("pamu://thread/{cancel_tid}"));
+    assert_eq!(
+        pamu_agent_runtime::parse_deep_link_url(
+            cancel_link,
+            pamu_agent_runtime::DEEP_LINK_RELEASE_SCHEME,
+        ),
+        Ok(pamu_agent_runtime::DeepLinkRoute::Thread {
+            thread_id: cancel_tid,
+        })
+    );
     let (is_err, after_cancel, _) = call_tool_json(
         &client,
         "pamu_wait_tasks",
@@ -964,6 +1015,10 @@ async fn mcp_delegate_thread_busy_wait_tasks_cursor_clamp_progress_and_task_cont
     .await;
     assert!(!is_err);
     assert_eq!(after_cancel["tasks"][0]["status"], "interrupted");
+    assert_eq!(
+        after_cancel["tasks"][0]["deep_link"].as_str(),
+        Some(format!("pamu://thread/{cancel_tid}").as_str())
+    );
 
     drop(client);
     let _ = server_task.await;

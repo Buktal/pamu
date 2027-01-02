@@ -92,6 +92,12 @@ export interface StartThreadInWorktreeRequest {
   worktreePath: string;
 }
 
+export interface PrefillHomeDraftRequest {
+  seq: number;
+  workspaceId: string;
+  prompt: string;
+}
+
 export interface WorkbenchSyncStoreState {
   pendingTerminalCommand: TerminalCommandLaunchRequest | null;
   pendingTerminalSessionAdoption: TerminalSessionAdoptionRequest | null;
@@ -101,6 +107,7 @@ export interface WorkbenchSyncStoreState {
   pendingChangesFileOpen: WorkspaceChangesOpenRequest | null;
   pendingOpenManageWorktrees: OpenManageWorktreesRequest | null;
   pendingStartInWorktree: StartThreadInWorktreeRequest | null;
+  pendingHomeDraftPrefill: PrefillHomeDraftRequest | null;
   lastCheckpointMutation: CheckpointMutationSignal | null;
   lastExecutionRootRemoved: ExecutionRootRemovedSignal | null;
   hostUpdateMetadata: HostUpdateMetadata;
@@ -147,6 +154,8 @@ export interface WorkbenchSyncStoreState {
   consumePendingStartInWorktree: (
     workspaceId: string | null | undefined,
   ) => string | null;
+  requestPrefillHomeDraft: (workspaceId: string, prompt: string) => void;
+  consumePendingHomeDraftPrefill: (seq: number) => void;
   notifyCheckpointMutation: (params: {
     executionRoot: string;
     affectedPaths: readonly string[];
@@ -173,6 +182,7 @@ const INITIAL_WORKBENCH_SYNC_STATE = {
   pendingChangesFileOpen: null,
   pendingOpenManageWorktrees: null,
   pendingStartInWorktree: null,
+  pendingHomeDraftPrefill: null,
   lastCheckpointMutation: null,
   lastExecutionRootRemoved: null,
   hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,
@@ -186,6 +196,7 @@ const INITIAL_WORKBENCH_SYNC_STATE = {
   | "pendingChangesFileOpen"
   | "pendingOpenManageWorktrees"
   | "pendingStartInWorktree"
+  | "pendingHomeDraftPrefill"
   | "lastCheckpointMutation"
   | "lastExecutionRootRemoved"
   | "hostUpdateMetadata"
@@ -248,6 +259,28 @@ function createWorktreeSyncActions(
       );
       return pending.worktreePath;
     },
+
+    // Buffers a confirmed deep-link draft prefill and navigates atomically to Home without submitting.
+    requestPrefillHomeDraft: (workspaceId: string, prompt: string) => {
+      const trimmedWorkspace = workspaceId.trim();
+      if (!trimmedWorkspace) return;
+      set((state) => ({
+        pendingHomeDraftPrefill: {
+          seq: (state.pendingHomeDraftPrefill?.seq ?? 0) + 1,
+          workspaceId: trimmedWorkspace,
+          prompt,
+        },
+      }));
+      useNavigationStore.getState().startNewThread(trimmedWorkspace);
+    },
+
+    // Clears a queued Home draft prefill request once applied by `useHomeComposerState`.
+    consumePendingHomeDraftPrefill: (seq: number) =>
+      set((state) =>
+        state.pendingHomeDraftPrefill?.seq === seq
+          ? { pendingHomeDraftPrefill: null }
+          : state,
+      ),
   };
 }
 

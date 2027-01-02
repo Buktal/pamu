@@ -1,6 +1,6 @@
 # ADR 0021 · 本地双向 MCP 平台、安全本地管道与双监听器隔离
 
-- **Status**: Accepted
+- **Status**: Revised
 - **Scope**: `core/platform/src/local_ipc/`、`core/platform/src/paths.rs`、`core/runtime/src/storage/`、`core/runtime/src/worktrees/`、`core/runtime/src/host_contracts/`、`apps/desktop/src-tauri/`、`apps/desktop/ui/`
 - **Context**: 外部 AI 编程客户端需通过标准 MCP 安全调用 Pamu 的多 Provider 实例、受管 Worktree、工作区检查点、用量统计与桌面审批台；Pamu 内部异构 Provider 亦需统一总线进行跨模型受管 Worktree 委派与精选工作台操作；同时用户受管远端外部 MCP 需托管 OAuth 2.1 登录且不向外部暴露任何内部网关。
 
@@ -45,11 +45,11 @@
 
 ### 工具面、权限治理与出站 OAuth 升级
 
-- 首批暴露 5 个核心编排工具（`pamu_list_agents`、`pamu_ask` 单轮无状态只读并自动归档、`pamu_delegate` 强制已注册工作区 Fail-Closed + `idempotency_key` + 非 Git 自动收窄至 `ask` + `thread_busy` 保护、`pamu_wait_tasks` 硬钳 `<= 150 s` 与 15 s 进度心跳、`pamu_task_control` 分页裁剪 `<= 8 KiB` 且零未注册 `pamu://` 死链）及握手 `ServerInfo::instructions`；二期面向内部线程增挂 4–6 个精选工作台工具（定时任务、Worktree/检查点与经宿主 Trait 注入的轻量只读网页预览）。
+- 首批暴露 5 个核心编排工具（`pamu_list_agents`、`pamu_ask` 单轮无状态只读并自动归档、`pamu_delegate` 强制已注册工作区 Fail-Closed + `idempotency_key` + 非 Git 自动收窄至 `ask` + `thread_busy` 保护、`pamu_wait_tasks` 硬钳 `<= 150 s` 与 15 s 进度心跳、`pamu_task_control` 分页裁剪 `<= 8 KiB`）及握手 `ServerInfo::instructions`；伴随 OS 级 `pamu://` 安全深链注册落地（见 ADR 0010），本地 MCP 任务响应（`pamu_ask`、`pamu_delegate`、`pamu_wait_tasks`、`pamu_task_control` 与工作区检查点线程查询）面向主线程按需附带已校验的 `deep_link`（`pamu://thread/<id>`）回跳链接且严守 `<= 8 KiB` 回执上限；二期面向内部线程增挂 4–6 个精选工作台工具（定时任务、Worktree/检查点与经宿主 Trait 注入的轻量只读网页预览）。
 - 全链路复用 4 档 `PermissionMode`（外部默认上限 `auto_edit`，锁内二次复核防 TOCTOU）；高危审批与全 Provider Elicitation 统一回流桌面交互停靠区；外部 `ask` 模式旁路工作区命令 `Allow` 规则但无条件遵守 `Deny` 规则；重型历史查询套 `Semaphore(2)` 护航 SQLite 4 连接只读池；内部子线程锁死递归深度 `<= 1` 且禁操作自身及祖先线程。
 - 出站外部 MCP（见 ADR 0015）保持无 OAuth 服务原生直传，仅对用户受管 OAuth 2.1 服务经监听器 A `/mcp/up/<id>` 最后一跳注入令牌（`.mcp.json` 严禁读取凭据库），统一 20 s 共享探活截止时间，并为 Google Antigravity 提供入站洁净 Schema、网关清洗与按需单服务兼容三层防护。
 
 ## Rejected & Trade-offs
 
 - **Rejected**: 外部客户端与内部自调共用单一 HTTP 监听器（混淆安全暴露面且开关外部监听会中断内部线程）；`mcp_parent_thread_id` 采用 `ON DELETE CASCADE`（绕过受管 Worktree 清理并误删已完成代码成果）；自造本地管道私有二进制 RPC 协议（重复造轮子，直接承载 `rmcp` NDJSON 流更简洁）；无条件将全部出站外部 MCP 经本地网关二次代理（破坏 ADR 0015 原生直传与零额外跳数优势）。
-- **Trade-off**: 外部 Stdio 断连重连不静默重放已下发在途写请求而返回 `-32000`，以显式幂等重试换取绝不重复改盘的确定性；多机远程守护进程与 `pamu://` OS 深链留待后续版本。
+- **Trade-off**: 外部 Stdio 断连重连不静默重放已下发在途写请求而返回 `-32000`，以显式幂等重试换取绝不重复改盘的确定性；多机远程守护进程留待后续版本。

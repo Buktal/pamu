@@ -25,11 +25,13 @@ pub use lifecycle::autostart::{
     should_mount_startup_tray,
 };
 pub use lifecycle::cli::{
-    AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DesktopLaunchMode, LaunchCommand,
-    MCP_COMPAT_SHIM_SUBCOMMAND, MCP_SUBCOMMAND, SingleInstanceAction,
-    classify_single_instance_args, is_cli_network_path, parse_launch_args,
+    AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DeepLinkArg, DesktopLaunchMode,
+    LaunchCommand, MCP_COMPAT_SHIM_SUBCOMMAND, MCP_SUBCOMMAND, SingleInstanceAction,
+    classify_single_instance_args, classify_single_instance_args_for_scheme, is_cli_network_path,
+    is_uri_scheme_token, parse_launch_args, parse_launch_args_for_scheme,
     resolve_cli_workspace_path,
 };
+pub use lifecycle::deep_link::should_register_runtime_deep_link_scheme;
 pub use lifecycle::idle_exit::{
     HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot, HeadlessIdleTracker,
     MacOsDockPolicy, desired_macos_dock_policy,
@@ -52,6 +54,7 @@ pub fn run() {
         lifecycle::cli::LaunchCommand::Desktop {
             mode,
             workspace_arg,
+            deep_link,
         } => {
             let resolved_workspace = match workspace_arg {
                 Some(raw_arg) => {
@@ -66,14 +69,18 @@ pub fn run() {
                 }
                 None => None,
             };
-            run_desktop_host(mode, resolved_workspace);
+            run_desktop_host(mode, resolved_workspace, deep_link);
         }
     }
 }
 
 /// Builds and runs the Tauri desktop host with `--autostart`, `--background`, single-instance
-/// forwarding (`pamu .` / `<dir>`), and cold-start workspace launch handoff.
-fn run_desktop_host(mode: DesktopLaunchMode, initial_workspace: Option<std::path::PathBuf>) {
+/// forwarding (`pamu .` / `<dir>` and OS `pamu://` deep links), and cold-start handoff.
+fn run_desktop_host(
+    mode: DesktopLaunchMode,
+    initial_workspace: Option<std::path::PathBuf>,
+    initial_deep_link: Option<lifecycle::cli::DeepLinkArg>,
+) {
     let ipc = ipc::ipc_builder();
     let app = tauri::Builder::default()
         .manage(host::DesktopHost::default())
@@ -98,8 +105,15 @@ fn run_desktop_host(mode: DesktopLaunchMode, initial_workspace: Option<std::path
                         }
                     }
                 }
+                lifecycle::cli::SingleInstanceAction::OpenDeepLink { raw_url } => {
+                    lifecycle::deep_link::receive_deep_link_url(app, &raw_url);
+                }
+                lifecycle::cli::SingleInstanceAction::RejectDeepLink { redacted } => {
+                    lifecycle::deep_link::log_rejected_deep_link_argv(&redacted);
+                }
             }
         }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(lifecycle::autostart::build_autostart_plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -112,7 +126,13 @@ fn run_desktop_host(mode: DesktopLaunchMode, initial_workspace: Option<std::path
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             ipc.mount_events(app)?;
-            lifecycle::startup::initialize(app.handle(), mode, initial_workspace);
+            lifecycle::startup::initialize(
+                app.handle(),
+                mode,
+                initial_workspace,
+                initial_deep_link,
+            );
+            lifecycle::deep_link::install_deep_link_listener(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!());

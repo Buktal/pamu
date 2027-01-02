@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   ANTIGRAVITY_AUTH_EVENT,
   BROWSER_PREVIEW_EVENT,
+  DEEP_LINK_RECEIVED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
@@ -119,6 +120,7 @@ import {
   writeTerminal,
 } from "@/agent/client";
 import {
+  ackPendingDeepLink,
   browserPreviewGoBack,
   browserPreviewGoForward,
   cancelBrowserElementPicker,
@@ -143,6 +145,7 @@ import {
   navigateBrowserPreview,
   openInExternalEditor,
   openLocalDataDir,
+  peekPendingDeepLink,
   pickAttachments,
   pickCaCertificate,
   pickDatabaseSnapshot,
@@ -200,6 +203,8 @@ describe("generated IPC bindings dispatch coverage", () => {
     await installCliPath();
     await uninstallCliPath();
     await takePendingWorkspaceLaunch();
+    await peekPendingDeepLink();
+    await ackPendingDeepLink(1);
     await getLocalMcpState();
     await updateLocalMcpSettings({ enabled: true, httpEnabled: false });
     await rebindLocalMcpHttpPort();
@@ -307,6 +312,8 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_install_cli_path",
         "shell_uninstall_cli_path",
         "shell_take_pending_workspace_launch",
+        "shell_peek_pending_deep_link",
+        "shell_ack_pending_deep_link",
         "shell_get_local_mcp_state",
         "shell_update_local_mcp_settings",
         "shell_rebind_local_mcp_http_port",
@@ -724,7 +731,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 17 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 18 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -736,6 +743,13 @@ describe("generated IPC bindings dispatch coverage", () => {
       {
         name: BROWSER_PREVIEW_EVENT,
         payload: { type: "picker_cancelled", tabId: "browser:1" },
+      },
+      {
+        name: DEEP_LINK_RECEIVED_EVENT,
+        payload: {
+          seq: 1,
+          route: { kind: "thread", threadId: "t-1" },
+        },
       },
       { name: EXIT_PROMPT_EVENT, payload: { activeTurns: [] } },
       { name: EXIT_SETTLING_EVENT, payload: null },

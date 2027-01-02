@@ -634,6 +634,7 @@ mod security_and_ipc_permissions_tests {
         );
         for forbidden_prefix in [
             "autostart:",
+            "deep-link:",
             "shell:",
             "fs:",
             "opener:",
@@ -687,6 +688,31 @@ mod security_and_ipc_permissions_tests {
                 "external URL must be rejected: {rejected:?}"
             );
         }
+    }
+
+    /// Verifies `tauri.conf.json` (release `pamu`) and `tauri.dev.conf.json` (dev `pamu-dev`)
+    /// isolate OS deep-link schemes and debug builds skip runtime OS handler registration.
+    #[test]
+    fn tauri_deep_link_configs_isolate_release_and_dev_schemes() {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let release_conf: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(crate_dir.join("tauri.conf.json")).unwrap())
+                .unwrap();
+        let dev_conf: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(crate_dir.join("tauri.dev.conf.json")).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            release_conf["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!(["pamu"])
+        );
+        assert_eq!(
+            dev_conf["plugins"]["deep-link"]["desktop"]["schemes"],
+            serde_json::json!(["pamu-dev"])
+        );
+        assert!(!crate::should_register_runtime_deep_link_scheme(true));
+        assert!(crate::should_register_runtime_deep_link_scheme(false));
     }
 }
 
@@ -810,7 +836,7 @@ mod desktop_host_container_invariants_tests {
     }
 
     /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
-    /// under `src/commands/`, has exact count 237, uses strictly `shell_*` or `agent_*` prefixes,
+    /// under `src/commands/`, has exact count 239, uses strictly `shell_*` or `agent_*` prefixes,
     /// requires the `MainWindow` extractor, and never reintroduces retired command names.
     #[test]
     fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
@@ -877,8 +903,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            237,
-            "expected exact 237 production #[tauri::command] handlers under src/commands/"
+            239,
+            "expected exact 239 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [
