@@ -384,7 +384,6 @@ function useBrowserNavigationEffect(params: {
     })
       .then(() => {
         clearBrowserTabNavInFlight(tab.tabId, seq);
-        if (getCommittedBrowserNavSeq(tab.tabId) !== seq) return;
       })
       .catch(() => {
         clearBrowserTabNavInFlight(tab.tabId, seq);

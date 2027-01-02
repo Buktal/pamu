@@ -19,11 +19,6 @@ import { useNavigationStore } from "@/state";
 import { OutboundProxyCustomFields } from "./OutboundProxyCustomFields";
 import { useOutboundProxySetting } from "./outboundProxySetting";
 
-export {
-  buildOutboundProxySavePayload,
-  isValidCustomProxyUrl,
-} from "./outboundProxySetting";
-
 // Settings row allowing immediate outbound proxy policy selection and custom proxy configuration.
 export function OutboundProxySettingRow() {
   const { t } = useTranslation();
