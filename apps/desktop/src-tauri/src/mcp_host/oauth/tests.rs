@@ -2658,6 +2658,7 @@ async fn oauth_gateway_expands_custom_header_env_vars_and_redacts_expanded_secre
     assert!(
         ext_resolver
             .collect_active_secret_values()
+            .expect("collect active secrets")
             .contains(&expected_expanded)
     );
     let scrubbed = scrub_text_with_external_mcp_resolver(
@@ -2682,6 +2683,7 @@ async fn oauth_gateway_expands_custom_header_env_vars_and_redacts_expanded_secre
     assert!(
         !ext_resolver
             .collect_active_secret_values()
+            .expect("collect active secrets")
             .contains(&expected_expanded)
     );
 

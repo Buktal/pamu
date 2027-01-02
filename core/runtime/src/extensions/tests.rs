@@ -44,8 +44,8 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        vec![self.bearer_secret.clone(), self.header_secret.clone()]
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(vec![self.bearer_secret.clone(), self.header_secret.clone()])
     }
 }
 
@@ -142,6 +142,40 @@ fn external_mcp_resolver_hydrates_in_memory_and_feeds_global_redaction() {
     assert!(!scrubbed.contains("opaque-mcp-bearer-99112233"));
     assert!(!scrubbed.contains("opaque-mcp-header-44556677"));
     assert_eq!(scrubbed, "upstream rejected [REDACTED] and [REDACTED]");
+}
+
+/// Verifies `scrub_text_with_external_mcp_resolver` fails closed to `[REDACTED]` whenever
+/// active secrets cannot be loaded from the vault, while keeping empty inputs empty.
+#[test]
+fn scrub_text_with_external_mcp_resolver_fails_closed_when_vault_unreadable() {
+    struct FailingSecretResolver;
+    impl ExternalMcpResolver for FailingSecretResolver {
+        fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+            Vec::new()
+        }
+        fn resolve_for_connection(
+            &self,
+            server_id: &str,
+        ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+            Err(ExternalMcpResolveError::InvalidConfig(server_id.into()))
+        }
+        fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+            Err(ExternalMcpResolveError::InvalidConfig(
+                "vault unreadable".into(),
+            ))
+        }
+    }
+
+    assert_eq!(
+        scrub_text_with_external_mcp_resolver("", &FailingSecretResolver),
+        ""
+    );
+    let scrubbed = scrub_text_with_external_mcp_resolver(
+        "stderr leaked opaque-secret-value-123",
+        &FailingSecretResolver,
+    );
+    assert_eq!(scrubbed, "[REDACTED]");
+    assert!(!scrubbed.contains("opaque-secret-value-123"));
 }
 
 /// Verifies `SKILL.md` frontmatter rejects YAML alias bombs (OOM protection) and ignores indented `---`.
@@ -356,8 +390,10 @@ mod legacy_sse_and_cache_tests {
             })
         }
 
-        fn collect_active_secret_values(&self) -> Vec<String> {
-            Vec::new()
+        fn collect_active_secret_values(
+            &self,
+        ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+            Ok(Vec::new())
         }
     }
 

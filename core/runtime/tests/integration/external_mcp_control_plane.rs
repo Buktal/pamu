@@ -138,8 +138,8 @@ impl ExternalMcpResolver for MemoryMcpResolver {
         )))
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        self.secrets.lock().unwrap().clone()
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(self.secrets.lock().unwrap().clone())
     }
 }
 

@@ -776,6 +776,7 @@ describe("In-memory desktop bridge command wrappers", () => {
           reconciledTurns: reconciled,
           uncleanExit: null,
           settingsRecovery: null,
+          vaultError: null,
         }),
         shell_open_log_dir: () => undefined,
         shell_open_provider_docs: () => undefined,
@@ -806,6 +807,7 @@ describe("In-memory desktop bridge command wrappers", () => {
       reconciledTurns: reconciled,
       uncleanExit: null,
       settingsRecovery: null,
+      vaultError: null,
     });
     await dismissUncleanExit();
     await openLocalLogDir();

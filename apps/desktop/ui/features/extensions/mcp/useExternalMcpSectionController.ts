@@ -32,6 +32,7 @@ import {
   appToast,
   EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
   type NoticeErrorKey,
+  useLifecycleStore,
   WORKSPACE_EXTENSIONS_QUERY_PREFIX,
 } from "@/state";
 import type { ExternalMcpBatchCreateResult } from "./ExternalMcpJsonPasteFields";
@@ -344,6 +345,7 @@ export function useExternalMcpSectionController() {
         queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
       }),
     ]);
+    void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
     await scope.refresh();
   };
 

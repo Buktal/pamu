@@ -381,8 +381,10 @@ impl ExternalMcpResolver for StaticExternalMcpResolver {
         })
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        Vec::new()
+    fn collect_active_secret_values(
+        &self,
+    ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+        Ok(Vec::new())
     }
 }
 

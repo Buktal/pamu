@@ -1,8 +1,11 @@
 //! Thin Tauri IPC command handlers for desktop startup readiness, UI failure reporting,
 //! unified safe-exit confirmation/settlement, and startup recovery reporting.
 
+use std::sync::Arc;
+
 use pamu_agent_runtime::{
-    host_contracts::{StartupRecoveryState, UiFailure},
+    diagnostics::{self, stage},
+    host_contracts::{StartupRecoveryState, StartupVaultError, UiFailure},
     model::RuntimeExitSummary,
 };
 use tauri::State;
@@ -78,9 +81,14 @@ pub fn shell_ack_drafts_flushed(_main: MainWindow, host: State<'_, DesktopHost>)
 }
 
 /// Collects startup recovery state (reconciled interrupted turns, optional unclean exit info,
-/// and any tolerant `settings.json` recovery notice).
+/// any tolerant `settings.json` recovery notice, and any active startup credential-vault error).
 pub(crate) fn collect_startup_recovery(host: &DesktopHost) -> StartupRecoveryState {
-    host.services()
+    let vault_error = host.startup.vault_error().map(|err| StartupVaultError {
+        code: err.code,
+        error_id: err.error_id.to_string(),
+    });
+    let mut state = host
+        .services()
         .map(|services| StartupRecoveryState {
             reconciled_turns: services.runtime.reconciled_turns(),
             unclean_exit: services
@@ -88,18 +96,45 @@ pub(crate) fn collect_startup_recovery(host: &DesktopHost) -> StartupRecoverySta
                 .as_ref()
                 .and_then(RunMarker::unclean_exit),
             settings_recovery: services.settings.recovery_notice(),
+            vault_error: None,
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    state.vault_error = vault_error;
+    state
 }
 
-/// Returns startup recovery metadata combining reconciled interrupted turns and any unclean
-/// previous host exit detected from a leftover `RunMarker`.
+/// Refreshes startup recovery state, re-probing the OS keyring on user-initiated retries
+/// whenever a startup `vault_error` is active without triggering a duplicate probe on first load.
+pub(crate) async fn refresh_startup_recovery_for_host(host: &DesktopHost) -> StartupRecoveryState {
+    let is_initial = host.startup.claim_initial_recovery_fetch();
+    if !is_initial
+        && host.startup.vault_error().is_some()
+        && let Some(services) = host.services()
+    {
+        let secrets = Arc::clone(&services.secrets);
+        if let Ok(probe_result) =
+            tokio::task::spawn_blocking(move || startup::probe_secret_vault(&secrets)).await
+        {
+            match probe_result {
+                Ok(()) => host.startup.clear_vault_error(),
+                Err(err) => {
+                    let error_id = diagnostics::failure(stage::STORAGE, err.summary());
+                    host.startup.record_vault_error(&err, error_id);
+                }
+            }
+        }
+    }
+    collect_startup_recovery(host)
+}
+
+/// Returns startup recovery metadata combining reconciled interrupted turns, any unclean previous
+/// host exit, tolerant settings recovery, and active startup credential-vault errors.
 #[tauri::command]
-pub fn shell_startup_recovery(
+pub async fn shell_startup_recovery(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
 ) -> HostResult<StartupRecoveryState> {
-    Ok(collect_startup_recovery(&host))
+    Ok(refresh_startup_recovery_for_host(&host).await)
 }
 
 /// Acknowledges and clears the in-memory unclean exit recovery notice for the current run.

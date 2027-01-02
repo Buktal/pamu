@@ -425,6 +425,7 @@ export const COMMAND_FAILURE_CODES = [
   "invalid_settings",
   "settings_io_error",
   "credential_vault_unreadable",
+  "keyring_unavailable",
   "invalid_external_url",
   "host_open_failed",
   "dialog_failed",

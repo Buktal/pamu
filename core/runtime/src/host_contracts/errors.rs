@@ -211,6 +211,7 @@ define_command_failure_codes!(
     InvalidSettings => "invalid_settings",
     SettingsIoError => "settings_io_error",
     CredentialVaultUnreadable => "credential_vault_unreadable",
+    KeyringUnavailable => "keyring_unavailable",
     InvalidExternalUrl => "invalid_external_url",
     HostOpenFailed => "host_open_failed",
     DialogFailed => "dialog_failed",

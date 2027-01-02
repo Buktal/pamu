@@ -14,7 +14,7 @@ use pamu_agent_runtime::{
 
 use crate::{
     browser_preview::BrowserPreviewManager,
-    commands::{HostCommandError, HostResult},
+    commands::{HostCommandError, HostResult, worktrees::WorktreeProbeCoordinator},
     host_store::{secrets::InstanceSecretStore, settings::SettingsStore},
     lifecycle::{
         auto_archive::AutoArchiveScheduler,
@@ -50,6 +50,7 @@ pub struct OpenedHostServices {
     pub scheduled_tasks: ScheduledTaskService,
     pub thread_subscriptions: ThreadSubscriptions,
     pub terminal_subscriptions: TerminalSubscriptions,
+    pub worktree_probes: WorktreeProbeCoordinator,
     pub codex_auth_watcher: CodexAuthWatcher,
     pub auto_archive: AutoArchiveScheduler,
     pub mcp_host: Arc<LocalMcpHost>,

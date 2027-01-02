@@ -279,6 +279,19 @@ export const shellLocale = defineLocaleBundle({
       exportDiagnostic: "导出诊断包",
       dismiss: "关闭提示",
     },
+    vaultRecovery: {
+      keyringTitle: "系统凭据库当前不可用",
+      keyringDescription:
+        "无法从系统密钥链解密本地保存的凭据，请解锁系统凭据库后重试，或前往「数据与备份」重置已保存凭据。",
+      unreadableTitle: "本地凭据库无法解密",
+      unreadableDescription:
+        "缺少主密钥或 secrets.enc 损坏，请前往「设置 → 数据与备份」清除已保存凭据后重新填写（对话历史不受影响）。",
+      errorCodeLabel: "编号 {{id}}",
+      retry: "重试",
+      retrying: "正在重试…",
+      openDataStorage: "前往数据与备份",
+      dismiss: "关闭提示",
+    },
     deleteThreadDialog: {
       title: "永久删除此对话？",
       description:
@@ -635,6 +648,19 @@ export const shellLocale = defineLocaleBundle({
       message:
         "Pamu didn't close properly last time. Your local chats are safe.",
       exportDiagnostic: "Export diagnostics",
+      dismiss: "Dismiss",
+    },
+    vaultRecovery: {
+      keyringTitle: "System keyring is unavailable",
+      keyringDescription:
+        "Saved credentials could not be unlocked from the OS keyring. Unlock your system keyring and retry, or open Data & Backup to reset saved credentials.",
+      unreadableTitle: "Local credential vault cannot be decrypted",
+      unreadableDescription:
+        "The master key is missing or secrets.enc is corrupted. Open Settings -> Data & Backup to clear saved credentials without losing chat history.",
+      errorCodeLabel: "ID {{id}}",
+      retry: "Retry",
+      retrying: "Retrying…",
+      openDataStorage: "Open Data & Backup",
       dismiss: "Dismiss",
     },
     deleteThreadDialog: {

@@ -13,7 +13,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -99,13 +99,12 @@ impl SecretStoreError {
     /// Maps this secret store failure exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> CommandFailureCode {
         match self {
+            Self::KeyringUnavailable => CommandFailureCode::KeyringUnavailable,
             Self::MissingMasterKey | Self::DecryptionFailed => {
                 CommandFailureCode::CredentialVaultUnreadable
             }
             Self::InvalidRef | Self::ValueTooLarge => CommandFailureCode::InvalidSettings,
-            Self::KeyringUnavailable | Self::PermissionDenied | Self::Io => {
-                CommandFailureCode::IoError
-            }
+            Self::PermissionDenied | Self::Io => CommandFailureCode::IoError,
         }
     }
 
@@ -130,8 +129,20 @@ impl SecretStoreError {
 /// Zeroizing 32-byte vault master key cached in memory.
 type MasterKey = Zeroizing<[u8; 32]>;
 
-/// Decrypted vault payload paired with the active cached master key.
-type LoadedVault = (MasterKey, SecretVaultPayload);
+/// Callback invoked whenever a vault operation succeeds so startup vault banners auto-clear.
+pub type VaultHealthyHook = Arc<dyn Fn() + Send + Sync>;
+
+/// Runs a potentially blocking vault/disk operation safely when invoked from a multi-thread
+/// Tokio runtime worker by transitioning via `tokio::task::block_in_place`; executes directly
+/// on dedicated blocking threads, single-thread test runtimes, or non-Tokio threads.
+pub(crate) fn run_blocking_inline<T>(op: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(op)
+        }
+        _ => op(),
+    }
+}
 
 /// Staged batch of puts, in-vault clones, and deletes applied in one atomic vault transaction.
 #[derive(Default)]
@@ -294,17 +305,28 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
     }
 }
 
-/// Serialized vault state holding the cached in-memory master key (zeroized on drop or reset).
+/// Cached in-memory master key paired with a monotonic invalidation generation bumped on reset.
+/// Prevents a slow cold-start keyring load from resurrecting a key cleared by `reset_vault`.
 #[derive(Default)]
-struct VaultState {
-    cached_key: Option<Zeroizing<[u8; 32]>>,
+struct KeyCache {
+    key: Option<MasterKey>,
+    generation: u64,
 }
 
 /// Envelope-encrypted vault storing sensitive provider and external MCP credentials in `<data_dir>/secrets.enc`.
+///
+/// Lock hierarchy (strictly acyclic):
+/// - `keyring_lock`: serializes cold-start OS keyring calls only; never acquires `vault_io_lock`.
+/// - `vault_io_lock`: allows concurrent file reads (`read`) and exclusive writes/reset (`write`);
+///   never acquires `keyring_lock` or invokes OS keyring calls while held.
+/// - `key_cache`: leaf `RwLock` held strictly for in-memory pointer copies or generation updates.
 pub struct InstanceSecretStore {
     vault_path: PathBuf,
     key_provider: Arc<dyn MasterKeyProvider>,
-    state: Mutex<VaultState>,
+    key_cache: RwLock<KeyCache>,
+    keyring_lock: Mutex<()>,
+    vault_io_lock: RwLock<()>,
+    on_healthy: OnceLock<VaultHealthyHook>,
     pub(super) vault_writes: AtomicU64,
 }
 
@@ -330,12 +352,28 @@ impl InstanceSecretStore {
         Self {
             vault_path: data_dir.join(SECRETS_FILE_NAME),
             key_provider,
-            state: Mutex::new(VaultState::default()),
+            key_cache: RwLock::new(KeyCache::default()),
+            keyring_lock: Mutex::new(()),
+            vault_io_lock: RwLock::new(()),
+            on_healthy: OnceLock::new(),
             vault_writes: AtomicU64::new(0),
         }
     }
 
-    /// Executes a staged batch of puts, clones, and deletes in one lock, one decrypt, and one atomic write.
+    /// Registers a one-time callback invoked whenever a subsequent vault operation succeeds.
+    pub fn attach_on_healthy_hook(&self, hook: VaultHealthyHook) {
+        let _ = self.on_healthy.set(hook);
+    }
+
+    /// Notifies the registered healthy hook, if any, that the credential vault is operational.
+    fn notify_healthy(&self) {
+        if let Some(hook) = self.on_healthy.get() {
+            hook();
+        }
+    }
+
+    /// Executes a staged batch of puts, clones, and deletes in one decrypt and one atomic write,
+    /// isolating cold-start OS keyring resolution outside `vault_io_lock`.
     pub fn apply_batch(
         &self,
         patch: SecretBatchPatch,
@@ -343,15 +381,29 @@ impl InstanceSecretStore {
         if patch.is_empty() {
             return Ok(SecretBatchCommit::default());
         }
-        let mut state = self.state.lock().expect("secret store lock poisoned");
         let writes_new_entries = !patch.puts.is_empty() || !patch.clones.is_empty();
+        let existed_before = {
+            let _io_read = self.vault_io_lock.read().expect("vault io lock poisoned");
+            self.vault_file_exists()?
+        };
+        if !writes_new_entries && !existed_before {
+            self.notify_healthy();
+            return Ok(SecretBatchCommit::default());
+        }
+
+        // Resolve the master key outside `vault_io_lock` so slow OS keyring prompts never freeze
+        // concurrent cache-hit reads or `reset_vault`.
+        let (key, key_gen) = self.resolve_master_key(!existed_before)?;
+
+        let _io_write = self.vault_io_lock.write().expect("vault io lock poisoned");
+        let exists_now = self.vault_file_exists()?;
         if !writes_new_entries {
-            if !self.vault_path.is_file() {
+            if !exists_now {
+                drop(_io_write);
+                self.notify_healthy();
                 return Ok(SecretBatchCommit::default());
             }
-            let (key, mut vault) = self
-                .read_existing_vault_locked(&mut state)?
-                .ok_or(SecretStoreError::Io)?;
+            let mut vault = self.decrypt_vault_with_cache_guard(&key, key_gen)?;
             let mut removed = false;
             for secret_ref in &patch.deletes {
                 if vault.secrets.remove(secret_ref).is_some() {
@@ -361,10 +413,19 @@ impl InstanceSecretStore {
             if removed {
                 self.write_vault(&key, &vault)?;
             }
+            drop(_io_write);
+            self.notify_healthy();
             return Ok(SecretBatchCommit::default());
         }
 
-        let (key, mut vault) = self.load_or_init_for_write_locked(&mut state)?;
+        let mut vault = if exists_now {
+            self.decrypt_vault_with_cache_guard(&key, key_gen)?
+        } else {
+            SecretVaultPayload {
+                v: 1,
+                secrets: BTreeMap::new(),
+            }
+        };
         let mut commit = SecretBatchCommit::default();
         let mut dirty = false;
 
@@ -390,6 +451,8 @@ impl InstanceSecretStore {
         if dirty {
             self.write_vault(&key, &vault)?;
         }
+        drop(_io_write);
+        self.notify_healthy();
         Ok(commit)
     }
 
@@ -411,8 +474,8 @@ impl InstanceSecretStore {
         if refs.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut state = self.state.lock().expect("secret store lock poisoned");
-        let Some((_, vault)) = self.read_existing_vault_locked(&mut state)? else {
+        let Some(vault) = self.read_existing_vault()? else {
+            self.notify_healthy();
             return Ok(HashMap::new());
         };
         let mut out = HashMap::with_capacity(refs.len());
@@ -421,6 +484,7 @@ impl InstanceSecretStore {
                 out.insert(secret_ref.clone(), Zeroizing::new(val.clone()));
             }
         }
+        self.notify_healthy();
         Ok(out)
     }
 
@@ -434,31 +498,38 @@ impl InstanceSecretStore {
         Ok(())
     }
 
-    /// Removes `<data_dir>/secrets.enc` (if present), clears the in-memory cached master key, and
-    /// best-effort clears any stale OS keyring entry so the user can recover without deleting history.
-    /// Returns `true` if `secrets.enc` existed and was removed.
+    /// Removes `<data_dir>/secrets.enc` (if present), clears the in-memory cached master key without
+    /// waiting on `keyring_lock`, and best-effort clears any stale OS keyring entry so recovery
+    /// never blocks behind a slow cold-start keyring read. Returns `true` if `secrets.enc` was removed.
     pub fn reset_vault(&self) -> Result<bool, SecretStoreError> {
-        let mut state = self.state.lock().expect("secret store lock poisoned");
-        state.cached_key = None;
-        let removed = match fs::remove_file(&self.vault_path) {
-            Ok(()) => true,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
-            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-                return Err(SecretStoreError::PermissionDenied);
+        let removed = {
+            let _io_write = self.vault_io_lock.write().expect("vault io lock poisoned");
+            {
+                let mut cache = self.key_cache.write().expect("key cache lock poisoned");
+                cache.key = None;
+                cache.generation = cache.generation.wrapping_add(1);
             }
-            Err(_) => return Err(SecretStoreError::Io),
+            match fs::remove_file(&self.vault_path) {
+                Ok(()) => true,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                    return Err(SecretStoreError::PermissionDenied);
+                }
+                Err(_) => return Err(SecretStoreError::Io),
+            }
         };
         // Best-effort clear of any stale/corrupt keyring entry; an unavailable keyring must not
         // prevent unblocking the local vault reset once `secrets.enc` has been removed.
         let _ = self.key_provider.delete_key();
+        self.notify_healthy();
         Ok(removed)
     }
 
     /// Transiently collects all non-empty stored secret values for diagnostic scrubbing, failing
     /// closed whenever `secrets.enc` exists on disk but cannot be decrypted.
     pub fn try_collect_all_secret_values(&self) -> Result<Vec<String>, SecretStoreError> {
-        let mut state = self.state.lock().expect("secret store lock poisoned");
-        let Some((_, mut vault)) = self.read_existing_vault_locked(&mut state)? else {
+        let Some(mut vault) = self.read_existing_vault()? else {
+            self.notify_healthy();
             return Ok(Vec::new());
         };
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
@@ -466,84 +537,112 @@ impl InstanceSecretStore {
         for value in std::mem::take(&mut vault.secrets).into_values() {
             push_unique_secret(&mut seen, &mut values, Zeroizing::new(value));
         }
+        self.notify_healthy();
         Ok(values)
     }
 
-    /// Loads an existing vault (failing closed if the master key is missing) or creates and caches a new key.
-    fn load_or_init_for_write_locked(
-        &self,
-        state: &mut VaultState,
-    ) -> Result<(Zeroizing<[u8; 32]>, SecretVaultPayload), SecretStoreError> {
-        if self.vault_path.exists() {
-            let key = self.require_existing_master_key_locked(state)?;
-            let vault = self.decrypt_vault_with_cache_guard(state, &key)?;
-            return Ok((key, vault));
+    /// Checks whether `<data_dir>/secrets.enc` exists via `symlink_metadata`, failing closed on
+    /// permission or I/O errors instead of treating unreadable paths as absent.
+    fn vault_file_exists(&self) -> Result<bool, SecretStoreError> {
+        match fs::symlink_metadata(&self.vault_path) {
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                Err(SecretStoreError::PermissionDenied)
+            }
+            Err(_) => Err(SecretStoreError::Io),
         }
-        let key = if let Some(cached) = &state.cached_key {
-            cached.clone()
-        } else {
-            let loaded = match self.key_provider.load_key()? {
-                Some(existing) => Zeroizing::new(existing),
-                None => {
-                    let generated = Key::generate();
-                    let mut raw = Zeroizing::new([0u8; 32]);
-                    raw.copy_from_slice(generated.as_slice());
-                    self.key_provider.store_key(&raw)?;
-                    raw
-                }
-            };
-            state.cached_key = Some(loaded.clone());
-            loaded
-        };
-        Ok((
-            key,
-            SecretVaultPayload {
-                v: 1,
-                secrets: BTreeMap::new(),
-            },
-        ))
+    }
+
+    /// Returns a cloned copy of the cached master key paired with its cache generation, if warm.
+    fn cached_key(&self) -> Option<(MasterKey, u64)> {
+        let cache = self.key_cache.read().expect("key cache lock poisoned");
+        cache
+            .key
+            .as_ref()
+            .map(|key| (key.clone(), cache.generation))
     }
 
     /// Reads and decrypts `secrets.enc` when present on disk, returning `Ok(None)` if absent.
-    fn read_existing_vault_locked(
-        &self,
-        state: &mut VaultState,
-    ) -> Result<Option<LoadedVault>, SecretStoreError> {
-        if !self.vault_path.exists() {
+    /// Runs cold-start keyring loads outside `vault_io_lock` and allows concurrent warm reads.
+    fn read_existing_vault(&self) -> Result<Option<SecretVaultPayload>, SecretStoreError> {
+        if let Some((key, key_gen)) = self.cached_key() {
+            let _io_read = self.vault_io_lock.read().expect("vault io lock poisoned");
+            if !self.vault_file_exists()? {
+                return Ok(None);
+            }
+            return self.decrypt_vault_with_cache_guard(&key, key_gen).map(Some);
+        }
+
+        let existed = {
+            let _io_read = self.vault_io_lock.read().expect("vault io lock poisoned");
+            self.vault_file_exists()?
+        };
+        if !existed {
             return Ok(None);
         }
-        let key = self.require_existing_master_key_locked(state)?;
-        let vault = self.decrypt_vault_with_cache_guard(state, &key)?;
-        Ok(Some((key, vault)))
+
+        let (key, key_gen) = self.resolve_master_key(false)?;
+        let _io_read = self.vault_io_lock.read().expect("vault io lock poisoned");
+        if !self.vault_file_exists()? {
+            return Ok(None);
+        }
+        self.decrypt_vault_with_cache_guard(&key, key_gen).map(Some)
     }
 
-    /// Returns the cached master key or loads it once from `MasterKeyProvider`, failing closed when absent.
-    fn require_existing_master_key_locked(
+    /// Returns the cached master key or loads it once from `MasterKeyProvider` under `keyring_lock`.
+    /// When `init_if_missing` is false, fails closed with `MissingMasterKey` if absent or reset-raced.
+    fn resolve_master_key(
         &self,
-        state: &mut VaultState,
-    ) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
-        if let Some(cached) = &state.cached_key {
-            return Ok(cached.clone());
+        init_if_missing: bool,
+    ) -> Result<(MasterKey, u64), SecretStoreError> {
+        if let Some(entry) = self.cached_key() {
+            return Ok(entry);
         }
-        match self.key_provider.load_key()? {
-            Some(key) => {
-                let zeroized = Zeroizing::new(key);
-                state.cached_key = Some(zeroized.clone());
-                Ok(zeroized)
+        let _keyring_guard = self.keyring_lock.lock().expect("keyring lock poisoned");
+        if let Some(entry) = self.cached_key() {
+            return Ok(entry);
+        }
+        let gen_before = self
+            .key_cache
+            .read()
+            .expect("key cache lock poisoned")
+            .generation;
+        let loaded = match self.key_provider.load_key()? {
+            Some(existing) => Zeroizing::new(existing),
+            None if init_if_missing => {
+                let generated = Key::generate();
+                let mut raw = Zeroizing::new([0u8; 32]);
+                raw.copy_from_slice(generated.as_slice());
+                self.key_provider.store_key(&raw)?;
+                raw
             }
-            None => Err(SecretStoreError::MissingMasterKey),
+            None => return Err(SecretStoreError::MissingMasterKey),
+        };
+        let mut cache = self.key_cache.write().expect("key cache lock poisoned");
+        if cache.generation != gen_before {
+            return if init_if_missing {
+                Ok((loaded, cache.generation))
+            } else {
+                Err(SecretStoreError::MissingMasterKey)
+            };
         }
+        cache.key = Some(loaded.clone());
+        Ok((loaded, cache.generation))
     }
 
     /// Decrypts `secrets.enc`, evicting the cached key on authentication failure so stale keys never stick.
     fn decrypt_vault_with_cache_guard(
         &self,
-        state: &mut VaultState,
         key: &[u8; 32],
+        key_gen: u64,
     ) -> Result<SecretVaultPayload, SecretStoreError> {
         let result = self.decrypt_vault(key);
         if matches!(result, Err(SecretStoreError::DecryptionFailed)) {
-            state.cached_key = None;
+            let mut cache = self.key_cache.write().expect("key cache lock poisoned");
+            if cache.generation == key_gen {
+                cache.key = None;
+            }
         }
         result
     }

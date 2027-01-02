@@ -37,6 +37,8 @@ const zhErrorCodes = {
   settings_io_error: "读写本地设置文件失败，请检查用户数据目录权限。",
   credential_vault_unreadable:
     "无法解密已保存凭据（主密钥缺失或 secrets.enc 已损坏）。请前往「设置 → 数据与备份 → 清除凭据」安全清除后重新填写。",
+  keyring_unavailable:
+    "系统凭据库当前不可用或已锁定，请先解锁系统钥匙串后重试。",
   host_open_failed: "无法打开目标应用、文件夹或外部编辑器。",
   dialog_failed: "无法打开系统文件或目录选择框。",
   subscription_conflict: "当前对话的实时更新连接出现冲突，请刷新后重试。",
@@ -281,6 +283,8 @@ const enErrorCodes = {
     "Could not read or write the local settings file. Check permissions on your data directory.",
   credential_vault_unreadable:
     "Could not decrypt saved credentials (missing master key or corrupted secrets.enc). Open Settings → Data & backup → Clear credentials to reset safely and re-enter them.",
+  keyring_unavailable:
+    "The operating system keyring is locked or unavailable. Unlock your system keyring and try again.",
   host_open_failed:
     "Could not open the target application, folder, or external editor.",
   dialog_failed: "Could not open the system file or folder dialog.",

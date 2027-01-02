@@ -405,7 +405,8 @@ pub trait ExternalMcpResolver: Send + Sync {
     ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError>;
 
     /// Collects active non-empty hydrated secret values so the runtime can scrub logs and stderr.
-    fn collect_active_secret_values(&self) -> Vec<String>;
+    /// Returns an error when the underlying credential vault cannot be read so callers fail closed.
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError>;
 
     /// Returns the passive OAuth 2.1 sign-in status for a user-managed OAuth server, or `None`
     /// for non-OAuth servers and workspace declarations.
@@ -435,7 +436,7 @@ impl ExternalMcpResolver for DefaultExternalMcpResolver {
     }
 
     /// Returns no secret values in standalone mode.
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        Vec::new()
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(Vec::new())
     }
 }

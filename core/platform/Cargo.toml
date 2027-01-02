@@ -25,6 +25,8 @@ runtime-primitives = [
     "dep:dirs",
     "dep:dunce",
     "dep:hex",
+    "dep:http",
+    "dep:hyper-util",
     "dep:junction",
     "dep:libc",
     "dep:percent-encoding",
@@ -48,6 +50,8 @@ arc-swap = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 dunce = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+hyper-util = { workspace = true, features = ["client-proxy-system"], optional = true }
 percent-encoding = { workspace = true, optional = true }
 process-wrap = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }

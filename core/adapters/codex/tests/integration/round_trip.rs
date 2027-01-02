@@ -918,12 +918,12 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
             })
         }
 
-        fn collect_active_secret_values(&self) -> Vec<String> {
-            vec![
+        fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+            Ok(vec![
                 "hijack-home-secret".into(),
                 "secret-alpha".into(),
                 "secret-beta".into(),
-            ]
+            ])
         }
     }
 

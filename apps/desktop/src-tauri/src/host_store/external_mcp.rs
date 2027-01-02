@@ -141,7 +141,8 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
 
     /// Collects all non-empty secret values owned by persisted user external MCP configs for scrubbing,
     /// extracting individual `access_token` / `refresh_token` / `client_secret` tokens from OAuth blobs.
-    fn collect_active_secret_values(&self) -> Vec<String> {
+    /// Propagates vault read errors so log/stderr scrubbers fail closed instead of leaking unredacted text.
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
         let current = self.settings.current();
         let mut oauth_cred_refs = std::collections::HashSet::new();
         for server in current.external_mcp_servers.values() {
@@ -162,13 +163,14 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
             .collect();
         let mut values = Vec::new();
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
-        if let Ok(secret_map) = self.secrets.get_many(&all_refs) {
-            for (secret_ref, value) in secret_map {
-                if oauth_cred_refs.contains(&secret_ref) {
-                    extract_oauth_blob_secret_tokens(&value, &mut seen, &mut values);
-                } else {
-                    push_unique_secret(&mut seen, &mut values, value);
-                }
+        let secret_map =
+            super::secrets::run_blocking_inline(|| self.secrets.get_many(&all_refs))
+                .map_err(|err| ExternalMcpResolveError::InvalidConfig(err.summary().to_string()))?;
+        for (secret_ref, value) in secret_map {
+            if oauth_cred_refs.contains(&secret_ref) {
+                extract_oauth_blob_secret_tokens(&value, &mut seen, &mut values);
+            } else {
+                push_unique_secret(&mut seen, &mut values, value);
             }
         }
         if let Some(hook) = self.extra_secrets_hook.get() {
@@ -176,7 +178,7 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
                 push_unique_secret(&mut seen, &mut values, Zeroizing::new(extra));
             }
         }
-        values
+        Ok(values)
     }
 
     /// Returns passive OAuth 2.1 sign-in status for user-managed OAuth external MCP servers.
@@ -515,8 +517,8 @@ fn hydrate_server_config(
     config: &ExternalMcpServerConfig,
     secrets: &InstanceSecretStore,
 ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
-    let secret_map = secrets
-        .get_many(&config.owned_secret_refs())
+    let owned_refs = config.owned_secret_refs();
+    let secret_map = super::secrets::run_blocking_inline(|| secrets.get_many(&owned_refs))
         .map_err(|err| ExternalMcpResolveError::InvalidConfig(err.summary().to_string()))?;
     let mut hydrator = SecretHydrator::new(&secret_map);
     let transport = match &config.transport {
