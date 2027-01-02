@@ -179,7 +179,10 @@ export {
   type UseProviderCatalogQueryResult,
   useProviderCatalogQuery,
 } from "./useProviderCatalogQuery";
-export { useProviderRuntimeQuota } from "./useProviderRuntimeQuota";
+export {
+  useProviderRuntimeQuota,
+  useProviderRuntimeQuotaMap,
+} from "./useProviderRuntimeQuota";
 export {
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,

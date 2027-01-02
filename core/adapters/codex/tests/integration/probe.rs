@@ -385,3 +385,146 @@ async fn api_key_mode_isolates_probe_and_catalog_from_official_login() {
     );
     unauth_server.join().unwrap();
 }
+
+/// Verifies `CodexAdapter::refresh_quota_windows` queries `account/rateLimits/read` with zero tokens,
+/// ignores non-main sub-limits, isolates API Key mode & `CODEX_HOME`, and handles unsupported/cancelled RPCs.
+#[tokio::test]
+async fn refreshes_codex_quota_windows_via_app_server_and_ignores_non_main_sublimits() {
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+
+    // 1. Standard ChatGPT mode returns main primary/secondary windows and ignores `codex_spark`.
+    let launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(fixture.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CODEX_RATE_LIMITS_MODE".into(), "main-and-sub".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    let windows = CodexAdapter
+        .refresh_quota_windows(launch)
+        .await
+        .expect("main Codex quota windows must be returned");
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].window_id, "primary");
+    assert_eq!(windows[0].label, "5h");
+    assert_eq!(windows[0].used_percent, Some(38.0));
+    assert_eq!(windows[0].reset_at_ms, Some(1_893_456_000_000));
+    assert_eq!(windows[1].window_id, "secondary");
+    assert_eq!(windows[1].label, "7d");
+    assert_eq!(windows[1].used_percent, Some(64.0));
+    assert_eq!(windows[1].reset_at_ms, Some(1_894_060_800_000));
+
+    // 2. Non-main sub-limit-only response returns None.
+    let sub_only_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(fixture.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CODEX_RATE_LIMITS_MODE".into(), "sub-only".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    assert!(
+        CodexAdapter
+            .refresh_quota_windows(sub_only_launch)
+            .await
+            .is_none()
+    );
+
+    // 3. Unsupported RPC method degrades cleanly to None.
+    let unsupported_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(fixture.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CODEX_RATE_LIMITS_MODE".into(), "unsupported".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    assert!(
+        CodexAdapter
+            .refresh_quota_windows(unsupported_launch)
+            .await
+            .is_none()
+    );
+
+    // 4. API Key mode skips official ChatGPT quota probing completely.
+    let api_key_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(fixture.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("OPENAI_API_KEY".into(), "test-key".into()),
+                (
+                    "OPENAI_BASE_URL".into(),
+                    "https://api.example.test/v1".into(),
+                ),
+                ("PAMU_CODEX_RATE_LIMITS_MODE".into(), "main-and-sub".into()),
+            ],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    assert!(
+        CodexAdapter
+            .refresh_quota_windows(api_key_launch)
+            .await
+            .is_none()
+    );
+
+    // 5. Per-instance `CODEX_HOME` isolation reads the target account's rate limits cleanly.
+    let isolated_home = dir.path().join("codex-alt");
+    fs::create_dir_all(&isolated_home).unwrap();
+    fs::write(
+        isolated_home.join("rate-limits.json"),
+        r#"{"rateLimits":{"limitId":"codex","primary":{"usedPercent":91,"windowDurationMins":300,"resetsAt":1893456000}}}"#,
+    )
+    .unwrap();
+    let isolated_windows = CodexAdapter
+        .refresh_quota_windows(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "codex".into(),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(isolated_home.to_string_lossy().into_owned()),
+                shadow_home_path: None,
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        }))
+        .await
+        .expect("isolated home quota windows must load");
+    assert_eq!(isolated_windows.len(), 1);
+    assert_eq!(isolated_windows[0].used_percent, Some(91.0));
+
+    // 6. Cancellation (dropping future mid-flight) honors preemption without hanging.
+    let hang_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            executable_path: Some(fixture),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CODEX_RATE_LIMITS_MODE".into(), "hang".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    let timed = tokio::time::timeout(
+        Duration::from_millis(250),
+        CodexAdapter.refresh_quota_windows(hang_launch),
+    )
+    .await;
+    assert!(timed.is_err(), "hanging RPC must be cleanly cancellable");
+}

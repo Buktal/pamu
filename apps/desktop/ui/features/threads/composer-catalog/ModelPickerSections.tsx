@@ -7,6 +7,7 @@ import type {
   ModelInfo,
   ProviderAccentColor,
   ProviderKind,
+  QuotaWindowSlot,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
@@ -20,7 +21,7 @@ import {
   Search,
   Star,
 } from "lucide-react";
-import type { KeyboardEvent, RefObject } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
@@ -39,6 +40,8 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
+import { HighQuotaSwitchHint, InstanceQuotaSummary } from "./ModelPickerQuota";
+import { findHighUsageQuotaWindow } from "./quotaSwitcherModel";
 
 export { ReasoningEffortSlider } from "./ReasoningEffortSlider";
 
@@ -76,6 +79,7 @@ export interface ProviderInstanceSwitchOption {
   dotClass?: string;
   defaultModelId?: string | null;
   defaultReasoningEffort?: string | null;
+  quotaWindows?: readonly QuotaWindowSlot[];
 }
 
 export interface ProviderInstanceSwitchControl {
@@ -235,15 +239,37 @@ export function ModelPickerHeader({
 export function ModelPickerInstanceList({
   switcher,
   compactSubmenu = false,
+  nowMs,
   onBack,
   onOpenProviderSettings,
 }: {
   switcher: ProviderInstanceSwitchControl;
   compactSubmenu?: boolean;
+  nowMs?: number;
   onBack: () => void;
   onOpenProviderSettings?: () => void;
 }) {
   const { t } = useTranslation();
+  const [liveNowMs, setLiveNowMs] = useState(() => nowMs ?? Date.now());
+  const hasCountdown =
+    nowMs === undefined &&
+    switcher.options.some((opt) =>
+      opt.quotaWindows?.some((slot) => slot.resetAtMs !== null),
+    );
+
+  useEffect(() => {
+    if (!hasCountdown) return;
+    setLiveNowMs(Date.now());
+    const timer = setInterval(() => setLiveNowMs(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, [hasCountdown]);
+
+  const effectiveNowMs = nowMs ?? liveNowMs;
+  const activeOption = switcher.options.find(
+    (opt) => opt.instanceId === switcher.currentInstanceId,
+  );
+  const activeHighUsage = findHighUsageQuotaWindow(activeOption?.quotaWindows);
+
   return (
     <div
       data-testid="model-picker-instance-list"
@@ -275,6 +301,13 @@ export function ModelPickerInstanceList({
           )}
         </div>
       )}
+      {activeHighUsage && (
+        <HighQuotaSwitchHint
+          highUsage={activeHighUsage}
+          canSwitch={switcher.options.length > 1}
+          className={compactSubmenu ? "mt-1" : "mt-1.5"}
+        />
+      )}
       <div
         role="listbox"
         aria-label={t("providerSwitch.switchProviderHeading")}
@@ -298,24 +331,30 @@ export function ModelPickerInstanceList({
               aria-selected={isCurrent}
               data-testid={`provider-switch-option-${option.instanceId}`}
               onClick={() => switcher.onSelectInstance(option)}
-              className="relative flex min-h-8 w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="relative flex min-h-8 w-full flex-col justify-center rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <AgentAvatar
-                color={option.accentColor}
-                providerKind={option.providerKind}
-                motionPaused
-                className="size-4 shrink-0"
-              />
-              <span className="min-w-0 truncate text-base font-normal text-foreground">
-                {option.displayName}
-              </span>
-              {showKindBadge && (
-                <span className="shrink-0 text-xs text-subtle-foreground">
-                  {kindLabel}
+              <div className="flex min-w-0 items-center gap-2">
+                <AgentAvatar
+                  color={option.accentColor}
+                  providerKind={option.providerKind}
+                  motionPaused
+                  className="size-4 shrink-0"
+                />
+                <span className="min-w-0 truncate text-base font-normal text-foreground">
+                  {option.displayName}
                 </span>
-              )}
+                {showKindBadge && (
+                  <span className="shrink-0 text-xs text-subtle-foreground">
+                    {kindLabel}
+                  </span>
+                )}
+              </div>
+              <InstanceQuotaSummary
+                windows={option.quotaWindows}
+                nowMs={effectiveNowMs}
+              />
               {isCurrent && (
-                <Check className="absolute right-2 size-4 shrink-0 text-muted-foreground" />
+                <Check className="absolute top-2 right-2 size-4 shrink-0 text-muted-foreground" />
               )}
             </Pressable>
           );

@@ -177,6 +177,45 @@ if (process.argv.includes("--version")) {
         }
         break;
       }
+      case "account/rateLimits/read": {
+        const codexHome = process.env.CODEX_HOME;
+        const rateLimitsFile = codexHome ? join(codexHome, "rate-limits.json") : null;
+        if (rateLimitsFile && existsSync(rateLimitsFile)) {
+          const parsed = JSON.parse(readFileSync(rateLimitsFile, "utf8"));
+          reply(id, parsed);
+          break;
+        }
+        const mode = process.env.PAMU_CODEX_RATE_LIMITS_MODE ?? "main-and-sub";
+        if (mode === "main-and-sub") {
+          const mainLimit = {
+            limitId: "codex",
+            primary: { usedPercent: 38, windowDurationMins: 300, resetsAt: 1893456000 },
+            secondary: { usedPercent: 64, windowDurationMins: 10080, resetsAt: 1894060800 },
+          };
+          reply(id, {
+            rateLimits: mainLimit,
+            rateLimitsByLimitId: {
+              codex: mainLimit,
+              codex_spark: {
+                limitId: "codex_spark",
+                primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: 1893456999 },
+              },
+            },
+          });
+        } else if (mode === "sub-only") {
+          reply(id, {
+            rateLimits: {
+              limitId: "codex_spark",
+              primary: { usedPercent: 95, windowDurationMins: 300, resetsAt: 1893456999 },
+            },
+          });
+        } else if (mode === "hang") {
+          // Intentionally hold request open to exercise cancellation/timeout cleanup.
+        } else {
+          send({ id, error: { code: -32601, message: "Method not found" } });
+        }
+        break;
+      }
       case "model/list":
         if (!params?.cursor) {
           reply(id, {

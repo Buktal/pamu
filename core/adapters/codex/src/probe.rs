@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::process;
-use pamu_provider_api::{ProviderAuthStatus, ProviderStatus, ResolvedProviderLaunch};
+use pamu_provider_api::{
+    ProviderAuthStatus, ProviderStatus, QuotaWindowSlot, ResolvedProviderLaunch,
+};
 
 use crate::{
     home::{self, ResolvedCodexHome},
@@ -139,6 +141,26 @@ async fn probe_auth_via_app_server(
     .await
     .ok()?;
     Some(parse_account_read_response(&payload))
+}
+
+/// Queries `account/rateLimits/read` over a short-lived `codex app-server` stdio connection
+/// strictly on explicit user refresh (zero tokens, zero background polling).
+pub(crate) async fn refresh_quota_windows(
+    launch: ResolvedProviderLaunch,
+) -> Option<Vec<QuotaWindowSlot>> {
+    if pamu_adapter_support::auth::resolve_codex_api_endpoint(&launch.runtime.environment).is_some()
+    {
+        return None;
+    }
+    let budget = app_server_probe_timeout();
+    let payload = CodexRpcClient::run(&launch, None, None, None, budget, async |peer| {
+        peer.call_within("account/rateLimits/read", json!({}), budget)
+            .await
+    })
+    .await
+    .ok()?;
+    let windows = crate::events::parse_codex_rate_limits(&payload);
+    (!windows.is_empty()).then_some(windows)
 }
 
 /// Runs `codex login status` as a secret-free fallback for older CLIs without `account/read`.

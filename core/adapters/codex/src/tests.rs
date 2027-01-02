@@ -561,6 +561,36 @@ mod subagents_tests {
         assert_eq!(quota_windows[1].window_id, "secondary");
         assert_eq!(quota_windows[1].label, "7d");
         assert_eq!(quota_windows[1].used_percent, Some(81.0));
+
+        // Non-main sub-limit notifications must be ignored so they never clobber main windows.
+        let sub_only = crate::events::parse_codex_rate_limits(&json!({
+            "rateLimits": {
+                "limitId": "codex_bengalfox",
+                "primary": { "usedPercent": 99.0, "windowDurationMins": 300 }
+            }
+        }));
+        assert!(sub_only.is_empty());
+
+        // When top-level `rateLimits` is absent or non-main, read `"codex"` from `rateLimitsByLimitId` only.
+        let by_id = crate::events::parse_codex_rate_limits(&json!({
+            "rateLimits": {
+                "limitId": "codex_spark",
+                "primary": { "usedPercent": 95.0, "windowDurationMins": 300 }
+            },
+            "rateLimitsByLimitId": {
+                "codex_spark": {
+                    "limitId": "codex_spark",
+                    "primary": { "usedPercent": 95.0, "windowDurationMins": 300 }
+                },
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 24.0, "windowDurationMins": 300, "resetsAt": 1_760_000_500 }
+                }
+            }
+        }));
+        assert_eq!(by_id.len(), 1);
+        assert_eq!(by_id[0].window_id, "primary");
+        assert_eq!(by_id[0].used_percent, Some(24.0));
     }
 
     /// Verifies external MCP stdio secrets cannot hijack protected Codex runtime env vars or collide across servers.

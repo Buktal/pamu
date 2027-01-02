@@ -380,3 +380,170 @@ async fn api_key_mode_isolates_probe_and_catalog_from_official_login() {
         "got: {catalog_err}"
     );
 }
+
+/// Verifies `ClaudeAdapter::refresh_quota_windows` prefers the official zero-token CLI `get_usage`
+/// control request and gracefully falls back to `.claude.json` when unsupported or unavailable.
+#[tokio::test]
+async fn refreshes_claude_quota_via_official_get_usage_with_cached_file_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude-cli.js");
+    let adapter = ClaudeAdapter::new(crate::claude_bridge_path());
+
+    let home_dir = dir.path().join("claude-home");
+    fs::create_dir_all(&home_dir).unwrap();
+    fs::write(
+        home_dir.join(".claude.json"),
+        r#"{"rateLimits":{"five_hour":{"utilization":0.82,"resetsAt":1893456000}}}"#,
+    )
+    .unwrap();
+
+    // 1. Official `get_usage` supported: returns live windows from control request (27% 5h, 54% 7d).
+    let live_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(home_dir.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CLAUDE_USAGE_MODE".into(), "rate_limits".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    let live_windows = adapter
+        .refresh_quota_windows(live_launch)
+        .await
+        .expect("live get_usage quota windows must load");
+    assert_eq!(live_windows.len(), 2);
+    assert_eq!(live_windows[0].window_id, "five_hour");
+    assert_eq!(live_windows[0].label, "5h");
+    assert_eq!(live_windows[0].used_percent, Some(27.0));
+    assert_eq!(live_windows[1].window_id, "seven_day");
+    assert_eq!(live_windows[1].label, "7d");
+    assert_eq!(live_windows[1].used_percent, Some(54.0));
+
+    // 2. Official `get_usage` rejected by older CLI: falls back gracefully to `.claude.json` (82% 5h).
+    let fallback_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(home_dir.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CLAUDE_USAGE_MODE".into(), "unsupported".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    let fallback_windows = adapter
+        .refresh_quota_windows(fallback_launch)
+        .await
+        .expect("unsupported get_usage must fall back to .claude.json");
+    assert_eq!(fallback_windows.len(), 1);
+    assert_eq!(fallback_windows[0].window_id, "five_hour");
+    assert_eq!(fallback_windows[0].used_percent, Some(82.0));
+
+    // 3. `rate_limits_available: false` with empty home dir degrades cleanly to None.
+    let empty_home = dir.path().join("claude-empty");
+    fs::create_dir_all(&empty_home).unwrap();
+    let unavailable_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(empty_home.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CLAUDE_USAGE_MODE".into(), "unavailable".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    assert!(
+        adapter
+            .refresh_quota_windows(unavailable_launch)
+            .await
+            .is_none()
+    );
+
+    // 4. API Key mode skips official CLI quota probing completely.
+    let api_key_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(home_dir.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("ANTHROPIC_API_KEY".into(), "test-key".into()),
+                (
+                    "ANTHROPIC_BASE_URL".into(),
+                    "https://api.example.test".into(),
+                ),
+                ("PAMU_CLAUDE_USAGE_MODE".into(), "rate_limits".into()),
+            ],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    assert!(
+        adapter
+            .refresh_quota_windows(api_key_launch)
+            .await
+            .is_none()
+    );
+
+    // 5. Missing/unusable bridge file still falls back gracefully to `.claude.json`.
+    let broken_adapter = ClaudeAdapter::new(dir.path().join("missing-bridge.mjs"));
+    let broken_fallback = broken_adapter
+        .refresh_quota_windows(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "claude".into(),
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(home_dir.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        }))
+        .await
+        .expect("missing bridge must gracefully fall back to .claude.json");
+    assert_eq!(broken_fallback.len(), 1);
+    assert_eq!(broken_fallback[0].used_percent, Some(82.0));
+
+    // 6. Hanging `get_usage` honors caller cancellation cleanly.
+    let hang_launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(home_dir.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![("PAMU_CLAUDE_USAGE_MODE".into(), "hang".into())],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    let timed = tokio::time::timeout(
+        std::time::Duration::from_millis(400),
+        adapter.refresh_quota_windows(hang_launch),
+    )
+    .await;
+    assert!(
+        timed.is_err(),
+        "hanging Claude usage probe must be cleanly cancellable"
+    );
+}
