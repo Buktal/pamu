@@ -42,6 +42,7 @@ import type {
   McpOAuthStatus,
   MenuAction,
   NotificationClickedEvent,
+  PendingDeepLinkEvent,
   ProviderAuthChangedEvent,
   ProviderAuthStatus,
   ProviderCatalogSnapshot,
@@ -232,6 +233,11 @@ export interface ShellTransport {
   takePendingWorkspaceLaunch(): Promise<WorkspaceLaunchRequestedEvent | null>;
   subscribeWorkspaceLaunchRequested(
     onEvent: (event: WorkspaceLaunchRequestedEvent) => void,
+  ): Promise<UnlistenFn>;
+  peekPendingDeepLink(): Promise<PendingDeepLinkEvent | null>;
+  ackPendingDeepLink(seq: number): Promise<PendingDeepLinkEvent | null>;
+  subscribeDeepLinkReceived(
+    onEvent: (event: PendingDeepLinkEvent) => void,
   ): Promise<UnlistenFn>;
   subscribeWindowMaximized(
     onChange: (maximized: boolean) => void,

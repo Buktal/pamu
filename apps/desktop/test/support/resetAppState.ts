@@ -14,7 +14,10 @@ import {
   createInitialUpdateState,
   useUpdaterStore,
 } from "@/features/settings/updater/updaterStore";
-import { bootShellLifecycle } from "@/features/shell/lifecycle";
+import {
+  bootShellLifecycle,
+  useDeepLinkStore,
+} from "@/features/shell/lifecycle";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
 import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
@@ -187,6 +190,7 @@ export function resetAppStateForTests(): void {
   resetStoreState(useWorkbenchSyncStore);
   useTraceToolbarStore.getState().reset();
   useWorkspaceTrustStore.getState().reset();
+  useDeepLinkStore.getState().reset();
   useWorktreeSetupConfirmStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
   useFollowupQueueStore.getState().reset();

@@ -6,7 +6,7 @@ use std::time::Duration;
 use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::{self, stage},
-    host_contracts::{NotificationClickedEvent, UiFailure},
+    host_contracts::{DeepLinkRoute, NotificationClickedEvent, UiFailure},
 };
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_specta::Event;
@@ -16,12 +16,14 @@ use crate::{
     commands::{HostCommandError, HostResult},
     host::{DesktopHost, OpenedHostServices},
     host_store::settings::resolve_is_english,
-    ipc::events::{NotificationClickedPushEvent, WorkspaceLaunchRequestedPushEvent},
+    ipc::events::{
+        DeepLinkReceivedPushEvent, NotificationClickedPushEvent, WorkspaceLaunchRequestedPushEvent,
+    },
     lifecycle::{
         auto_archive,
         autostart::{self, InitialWindowAction},
-        cli::DesktopLaunchMode,
-        crash, exit, idle_exit, keep_awake, local_logs,
+        cli::{DeepLinkArg, DesktopLaunchMode},
+        crash, deep_link, exit, idle_exit, keep_awake, local_logs,
         native_failure::{
             FailureNotice, IssueSeverity, LocalizedText, TITLE_LOGS_UNAVAILABLE,
             TITLE_STARTUP_FAILURE, TITLE_UI_ERROR, format_native_numbered_message,
@@ -53,11 +55,12 @@ pub(crate) const NOTIFICATION_THREAD_ID_KEY: &str = "threadId";
 /// Notification `extra` payload key identifying the optional workspace UUID of the clicked thread.
 pub(crate) const NOTIFICATION_WORKSPACE_ID_KEY: &str = "workspaceId";
 
-/// Initializes diagnostics, launch mode, and any cold-start CLI workspace path, then opens storage.
+/// Initializes diagnostics, launch mode, and any cold-start CLI workspace or deep link, then opens storage.
 pub fn initialize(
     app: &AppHandle,
     mode: DesktopLaunchMode,
     initial_workspace: Option<std::path::PathBuf>,
+    initial_deep_link: Option<DeepLinkArg>,
 ) {
     let run_id = Uuid::new_v4();
     let logs = local_logs::start(app, run_id);
@@ -71,6 +74,18 @@ pub fn initialize(
     if let Some(workspace_path) = initial_workspace {
         host.startup
             .queue_cold_workspace_launch(workspace_path.to_string_lossy().into_owned());
+    }
+    if let Some(arg) = initial_deep_link {
+        match arg {
+            DeepLinkArg::Raw(raw_url) => {
+                if let Some(route) = deep_link::validate_incoming_deep_link_url(&raw_url) {
+                    host.startup.enqueue_deep_link(route);
+                }
+            }
+            DeepLinkArg::RejectedArgv { redacted } => {
+                deep_link::log_rejected_deep_link_argv(&redacted);
+            }
+        }
     }
     idle_exit::sync_macos_dock_policy(app, mode, false);
     host.set_local_logs(logs);
@@ -552,6 +567,22 @@ pub fn open_workspace_from_cli(app: &AppHandle, workspace_path: std::path::PathB
         {
             focus_main_window(&host);
             let _ = WorkspaceLaunchRequestedPushEvent(event).emit_to(&host, MAIN_WINDOW);
+        } else {
+            activate_on_main_thread(&host);
+        }
+    });
+}
+
+/// Enqueues a validated runtime deep link into the monotonic `peek`/`ack` slot, brings or creates
+/// the primary window in foreground, and emits a push wakeup when the WebView is already ready.
+pub fn deliver_deep_link(app: &AppHandle, route: DeepLinkRoute) {
+    let host = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let desktop = host.state::<DesktopHost>();
+        let event = desktop.startup.enqueue_deep_link(route);
+        if desktop.startup.is_ready() && host.get_window(MAIN_WINDOW).is_some() {
+            focus_main_window(&host);
+            let _ = DeepLinkReceivedPushEvent(event).emit_to(&host, MAIN_WINDOW);
         } else {
             activate_on_main_thread(&host);
         }

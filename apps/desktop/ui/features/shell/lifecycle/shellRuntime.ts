@@ -49,6 +49,7 @@ import {
   useThreadActivityStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
+import { subscribeDeepLinks } from "./deepLinkCoordinator";
 import { bootShellLifecycle } from "./shellLifecycleCoordinator";
 import { startThreadActivityCoordinator } from "./threadActivityCoordinator";
 import {
@@ -372,6 +373,7 @@ export function useShellRuntime(params: {
     const stopWorkspaceLaunches = subscribeCliWorkspaceLaunches(
       queryClientRef.current,
     );
+    const stopDeepLinks = subscribeDeepLinks(queryClientRef.current);
     const invalidateThreads = () => {
       void queryClientRef.current.invalidateQueries({
         queryKey: THREADS_QUERY_KEY,
@@ -416,6 +418,7 @@ export function useShellRuntime(params: {
       stopUnreadBadgeSync();
       stopHostWakeClockSync();
       stopWorkspaceLaunches();
+      stopDeepLinks();
       stopActivityCoordinator();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);

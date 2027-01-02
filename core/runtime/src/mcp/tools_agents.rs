@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
+    host_contracts::format_thread_deep_link,
     mcp::{
         config::{
             MCP_DEFAULT_ASK_WAIT_MS, MCP_INSPECT_MAX_BYTES, MCP_POST_TURN_CLEANUP_WAIT,
@@ -371,6 +372,10 @@ fn build_ask_receipt(
     receipt.insert(
         "thread_id".to_string(),
         Value::String(thread_id.to_string()),
+    );
+    receipt.insert(
+        "deep_link".to_string(),
+        Value::String(format_thread_deep_link(thread_id)),
     );
     receipt.insert("turn_id".to_string(), Value::String(turn_id.to_string()));
     receipt.insert(

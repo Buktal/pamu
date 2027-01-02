@@ -217,6 +217,9 @@
 | 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                       | `5 MiB` / `2` / `64 KiB`                      |
 | 启动与退出（`startup/` / `exit.rs`）：首屏 / 显式退出 / 会话结束 / 草稿刷新 / 弹窗 ACK | `20 s` / `15 s` / `4 s` / `500 ms` / `800 ms` |
 | `HEADLESS_IDLE_EXIT_TIMEOUT`（`lifecycle/idle_exit.rs`）                               | `15 min`                                      |
+| `MAX_DEEP_LINK_PROMPT_BYTES` / `MAX_PENDING_DEEP_LINKS`                                | `8 KiB` / `16` 条                             |
+| `DEEP_LINK_PREVIEW_MAX_CHARS` / `DEEP_LINK_PREVIEW_MAX_LINES`                          | `240` 字符 / `4` 行                           |
+| `MAX_DEEP_LINK_RAW_URL_BYTES`（`host_contracts/deep_link.rs`）                         | `32 KiB`                                      |
 | 快照保留上限（`snapshot.rs`）：`MAX_BACKUP_COUNT` / `MAX_BACKUP_TOTAL_BYTES`           | `5` 份 / `2 GiB`                              |
 
 ## 默认远端端点

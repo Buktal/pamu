@@ -9,6 +9,7 @@ import {
   ANTIGRAVITY_AUTH_EVENT,
   BROWSER_PREVIEW_EVENT,
   type CommandFailureEnvelope,
+  DEEP_LINK_RECEIVED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
@@ -86,6 +87,7 @@ export interface TauriBridge {
 const HOST_EVENT_BINDING_KEYS = {
   [ANTIGRAVITY_AUTH_EVENT]: "pamuAntigravityAuthEvent",
   [BROWSER_PREVIEW_EVENT]: "pamuBrowserPreviewEvent",
+  [DEEP_LINK_RECEIVED_EVENT]: "pamuDeepLinkReceived",
   [EXIT_PROMPT_EVENT]: "pamuExitRequested",
   [EXIT_SETTLING_EVENT]: "pamuExitSettling",
   [GIT_CHANGED_EVENT]: "pamuGitChanged",

@@ -1,5 +1,5 @@
 //! Structured MCP tool response builders, 8 KiB UTF-8 safe receipt budgeting, and
-//! scrubbed error mapping ensuring zero dead `pamu://` links or secret leakage.
+//! scrubbed error mapping ensuring bounded receipts and zero secret leakage.
 
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 use serde_json::{Map, Value, json};

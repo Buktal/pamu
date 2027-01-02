@@ -1777,9 +1777,10 @@ mod background_and_cli_lifecycle_tests {
             InitialWindowAction, resolve_initial_window_action, should_mount_startup_tray,
         },
         cli::{
-            AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DesktopLaunchMode,
+            AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DeepLinkArg, DesktopLaunchMode,
             LaunchCommand, MCP_SUBCOMMAND, SingleInstanceAction, classify_single_instance_args,
-            is_cli_network_path, parse_launch_args, resolve_cli_workspace_path,
+            classify_single_instance_args_for_scheme, is_cli_network_path, parse_launch_args,
+            parse_launch_args_for_scheme, resolve_cli_workspace_path,
         },
         idle_exit::{
             HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot,
@@ -1816,80 +1817,66 @@ mod background_and_cli_lifecycle_tests {
     /// strictly separates `Foreground`, `--autostart`, `--background`, positional paths, and post-`--` arguments.
     #[test]
     fn early_cli_dispatch_separates_mcp_subcommand_and_background_flag() {
+        let desktop = |mode, workspace: Option<&str>| LaunchCommand::Desktop {
+            mode,
+            workspace_arg: workspace.map(String::from),
+            deep_link: None,
+        };
         assert_eq!(
             parse_launch_args(["pamu"]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Foreground,
-                workspace_arg: None,
-            }
+            desktop(DesktopLaunchMode::Foreground, None)
         );
         assert_eq!(
             parse_launch_args(["pamu", "."]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Foreground,
-                workspace_arg: Some(".".into()),
-            }
+            desktop(DesktopLaunchMode::Foreground, Some("."))
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", "/tmp/project"]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Foreground,
-                workspace_arg: Some("/tmp/project".into()),
-            }
+            desktop(DesktopLaunchMode::Foreground, Some("/tmp/project"))
         );
         assert_eq!(
             parse_launch_args(["pamu", AUTOSTART_FLAG]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Autostart,
-                workspace_arg: None,
-            }
+            desktop(DesktopLaunchMode::Autostart, None)
         );
         // Explicit positional directory overrides silent `--autostart` mode to foreground.
         assert_eq!(
             parse_launch_args(["pamu", AUTOSTART_FLAG, "."]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Foreground,
-                workspace_arg: Some(".".into()),
-            }
+            desktop(DesktopLaunchMode::Foreground, Some("."))
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", AUTOSTART_FLAG]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Autostart,
-                workspace_arg: None,
-            }
+            desktop(DesktopLaunchMode::Autostart, None)
         );
         assert_eq!(
             parse_launch_args(["pamu", "--", AUTOSTART_FLAG]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Foreground,
-                workspace_arg: Some(AUTOSTART_FLAG.into()),
-            }
+            desktop(DesktopLaunchMode::Foreground, Some(AUTOSTART_FLAG))
         );
         assert_eq!(
             parse_launch_args(["pamu", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::BackgroundMcp,
-                workspace_arg: None,
-            }
+            desktop(DesktopLaunchMode::BackgroundMcp, None)
         );
         assert_eq!(
             parse_launch_args(["pamu", "-psn_0_12345", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::BackgroundMcp,
-                workspace_arg: None,
-            }
+            desktop(DesktopLaunchMode::BackgroundMcp, None)
         );
         assert_eq!(
             parse_launch_args(["pamu", "--", BACKGROUND_FLAG]),
-            LaunchCommand::Desktop {
-                mode: DesktopLaunchMode::Foreground,
-                workspace_arg: Some(BACKGROUND_FLAG.into()),
-            }
+            desktop(DesktopLaunchMode::Foreground, Some(BACKGROUND_FLAG))
         );
         assert_eq!(
             parse_launch_args(["pamu", MCP_SUBCOMMAND]),
             LaunchCommand::McpBridge { args: Vec::new() }
+        );
+        assert_eq!(
+            parse_launch_args([
+                "pamu",
+                MCP_SUBCOMMAND,
+                "--http-proxy",
+                "http://127.0.0.1:41234/mcp"
+            ]),
+            LaunchCommand::McpBridge {
+                args: vec!["--http-proxy".into(), "http://127.0.0.1:41234/mcp".into()],
+            }
         );
         assert_eq!(
             parse_launch_args(["pamu", MCP_SUBCOMMAND, "--stdio", BACKGROUND_FLAG]),
@@ -1897,6 +1884,194 @@ mod background_and_cli_lifecycle_tests {
                 args: vec!["--stdio".into(), BACKGROUND_FLAG.into()],
             }
         );
+    }
+
+    /// Verifies protocol argv parsing enforces single-URL scheme matching and blocks argv injection
+    /// (extra CLI flags, secondary paths, duplicate URLs, or cross-build schemes) while redacting queries.
+    #[test]
+    fn deep_link_argv_parsing_blocks_flag_injection_and_enforces_scheme_isolation() {
+        let tid = Uuid::new_v4();
+        let release_url = format!("pamu://thread/{tid}");
+        let dev_url = format!("pamu-dev://thread/{tid}");
+        let sensitive_url = "pamu://new-thread?workspace=/secret/repo&prompt=top-secret-token#frag";
+
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &release_url], "pamu"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::Raw(release_url.clone())),
+            }
+        );
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &dev_url], "pamu-dev"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::Raw(dev_url.clone())),
+            }
+        );
+
+        // Cross-build scheme mismatch is rejected.
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &dev_url], "pamu"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::RejectedArgv {
+                    redacted: dev_url.clone(),
+                }),
+            }
+        );
+        assert_eq!(
+            parse_launch_args_for_scheme(["pamu", &release_url], "pamu-dev"),
+            LaunchCommand::Desktop {
+                mode: DesktopLaunchMode::Foreground,
+                workspace_arg: None,
+                deep_link: Some(DeepLinkArg::RejectedArgv {
+                    redacted: release_url.clone(),
+                }),
+            }
+        );
+
+        // Extra flags or secondary arguments alongside a deep link are blocked as argv injection,
+        // and redacted diagnostics never retain query strings or fragments.
+        for injected in [
+            vec!["pamu", sensitive_url, "--background"],
+            vec!["pamu", "--autostart", sensitive_url],
+            vec!["pamu", sensitive_url, "/tmp/other"],
+            vec!["pamu", sensitive_url, &release_url],
+            vec!["pamu", "--", sensitive_url],
+        ] {
+            let parsed = parse_launch_args_for_scheme(injected.clone(), "pamu");
+            match parsed {
+                LaunchCommand::Desktop {
+                    mode: DesktopLaunchMode::Foreground,
+                    workspace_arg: None,
+                    deep_link: Some(DeepLinkArg::RejectedArgv { redacted }),
+                } => {
+                    assert_eq!(redacted, "pamu://new-thread");
+                    assert!(!redacted.contains("top-secret-token"));
+                    assert!(!redacted.contains("/secret/repo"));
+                    assert!(!redacted.contains("frag"));
+                }
+                other => panic!("expected RejectedArgv for {injected:?}, got {other:?}"),
+            }
+
+            let forwarded: Vec<String> = injected.into_iter().map(String::from).collect();
+            assert_eq!(
+                classify_single_instance_args_for_scheme(&forwarded, "pamu"),
+                SingleInstanceAction::RejectDeepLink {
+                    redacted: "pamu://new-thread".into(),
+                }
+            );
+        }
+
+        // Single valid deep link forwarded through single-instance opens cleanly.
+        assert_eq!(
+            classify_single_instance_args_for_scheme(&["pamu".into(), release_url.clone()], "pamu"),
+            SingleInstanceAction::OpenDeepLink {
+                raw_url: release_url.clone(),
+            }
+        );
+        assert_eq!(
+            classify_single_instance_args_for_scheme(std::slice::from_ref(&release_url), "pamu"),
+            SingleInstanceAction::OpenDeepLink {
+                raw_url: release_url,
+            }
+        );
+    }
+
+    /// Verifies monotonic `peek`/`ack` deep-link queue survives StrictMode double-peeks, enforces
+    /// `MAX_PENDING_DEEP_LINKS` drop-oldest bounds, and bypasses silent autostart on cold start.
+    #[test]
+    fn startup_deep_link_queue_supports_monotonic_peek_ack_bounds_and_silent_bypass() {
+        use pamu_agent_runtime::{DeepLinkRoute, MAX_PENDING_DEEP_LINKS};
+
+        let startup = Startup::default();
+        startup.configure_launch_mode(DesktopLaunchMode::Autostart);
+        let first_id = Uuid::new_v4();
+        let second_id = Uuid::new_v4();
+
+        let ev1 = startup.enqueue_deep_link(DeepLinkRoute::Thread {
+            thread_id: first_id,
+        });
+        assert_eq!(ev1.seq, 1);
+        assert!(startup.has_pending_activation());
+        assert_eq!(
+            resolve_initial_window_action(
+                false,
+                startup.launch_mode(),
+                true,
+                startup.has_pending_activation(),
+                true,
+                MacOsDockPolicy::Regular,
+            ),
+            InitialWindowAction::CreateMainWindow
+        );
+
+        let ev2 = startup.enqueue_deep_link(DeepLinkRoute::Thread {
+            thread_id: second_id,
+        });
+        assert_eq!(ev2.seq, 2);
+
+        // Repeated peeks never lose head (StrictMode double-effect safe).
+        assert_eq!(startup.peek_pending_deep_link(), Some(ev1.clone()));
+        assert_eq!(startup.peek_pending_deep_link(), Some(ev1.clone()));
+
+        // Monotonic ack(1) advances to ev2; duplicate ack(1) is idempotent and preserves ev2.
+        assert_eq!(startup.ack_pending_deep_link(1), Some(ev2.clone()));
+        assert_eq!(startup.ack_pending_deep_link(1), Some(ev2.clone()));
+        assert_eq!(startup.ack_pending_deep_link(2), None);
+        assert_eq!(startup.peek_pending_deep_link(), None);
+
+        // Overflow past MAX_PENDING_DEEP_LINKS drops oldest entries while preserving monotonic seq.
+        let mut last_seq = 0u64;
+        for idx in 0..(MAX_PENDING_DEEP_LINKS + 5) {
+            let ev = startup.enqueue_deep_link(DeepLinkRoute::WorkspaceOpen {
+                path: format!("/repo/item-{idx}"),
+            });
+            last_seq = ev.seq;
+        }
+        let oldest_retained = startup
+            .peek_pending_deep_link()
+            .expect("queue must retain newest MAX_PENDING_DEEP_LINKS items");
+        assert_eq!(
+            oldest_retained.seq,
+            last_seq - (MAX_PENDING_DEEP_LINKS as u64) + 1
+        );
+        assert_eq!(startup.ack_pending_deep_link(last_seq), None);
+    }
+
+    /// Verifies deep-link diagnostic JSONL formatting strips `?query` and `#fragment` completely.
+    #[test]
+    fn deep_link_diagnostic_log_entry_never_records_query_or_fragment() {
+        let run_id = Uuid::new_v4();
+        let redacted = pamu_agent_runtime::redact_deep_link_for_log(
+            "pamu://new-thread?workspace=C:\\Users\\secret\\repo&prompt=super-secret-prompt#anchor",
+        );
+        let kvs = [("stage", "activation"), ("deep_link", redacted.as_str())];
+        let args = format_args!("已接收安全深链请求");
+        let record = log::Record::builder()
+            .level(log::Level::Info)
+            .target(pamu_agent_runtime::diagnostics::LOG_TARGET)
+            .key_values(&kvs)
+            .args(args)
+            .build();
+        let entry = super::super::local_logs::format_log_record_json(
+            "0.6.0",
+            run_id,
+            1_700_000_000_000,
+            &record,
+            &args,
+        );
+        let serialized = serde_json::to_string(&entry).unwrap();
+        assert_eq!(entry["deep_link"], "pamu://new-thread");
+        assert!(!serialized.contains("super-secret-prompt"));
+        assert!(!serialized.contains("Users"));
+        assert!(!serialized.contains("anchor"));
+        assert!(!serialized.contains('?'));
+        assert!(!serialized.contains('#'));
     }
 
     /// Verifies secondary single-instance invocations ignore `--background`, `--autostart`, and `mcp`

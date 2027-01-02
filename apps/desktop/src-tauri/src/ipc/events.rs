@@ -1,11 +1,12 @@
-//! Typed `tauri-specta` v2 backend push event wrappers matching all 16 `pamu://*` host event names.
+//! Typed `tauri-specta` v2 backend push event wrappers matching all 18 `pamu://*` host event names.
 
 use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
         AntigravityAuthEventPayload, BrowserPreviewEventPayload, HostWakeEvent, MenuAction,
-        NotificationClickedEvent, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
-        ThreadActivityEvent, ThreadsAutoArchivedEvent, WorkspaceLaunchRequestedEvent,
+        NotificationClickedEvent, PendingDeepLinkEvent, ProviderAuthChangedEvent,
+        ScheduledTasksChangedEvent, ThreadActivityEvent, ThreadsAutoArchivedEvent,
+        WorkspaceLaunchRequestedEvent,
     },
     model::RuntimeExitSummary,
     updater::DesktopUpdateState,
@@ -25,6 +26,11 @@ pub struct AntigravityAuthPushEvent(pub AntigravityAuthEventPayload);
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://browser-preview-event")]
 pub struct BrowserPreviewPushEvent(pub BrowserPreviewEventPayload);
+
+/// Typed backend push event for `pamu://deep-link-received`.
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
+#[tauri_specta(event_name = "pamu://deep-link-received")]
+pub struct DeepLinkReceivedPushEvent(pub PendingDeepLinkEvent);
 
 /// Typed backend push event for `pamu://exit-requested`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
@@ -101,11 +107,12 @@ pub struct WorkspaceLaunchRequestedPushEvent(pub WorkspaceLaunchRequestedEvent);
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
 pub struct WorktreeCreationProgressPushEvent(pub WorktreeCreationProgressEvent);
 
-/// Collects all 16 authoritative typed backend push events for both production and mock runtimes.
+/// Collects all 18 authoritative typed backend push events for both production and mock runtimes.
 pub(crate) fn collect_ipc_events() -> Events {
     collect_events![
         AntigravityAuthPushEvent,
         BrowserPreviewPushEvent,
+        DeepLinkReceivedPushEvent,
         ExitPromptEvent,
         ExitSettlingEvent,
         GitChangedPushEvent,

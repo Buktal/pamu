@@ -2,7 +2,9 @@
 //! unified safe-exit confirmation/settlement, and startup recovery reporting.
 
 use pamu_agent_runtime::{
-    host_contracts::{StartupRecoveryState, UiFailure, WorkspaceLaunchRequestedEvent},
+    host_contracts::{
+        PendingDeepLinkEvent, StartupRecoveryState, UiFailure, WorkspaceLaunchRequestedEvent,
+    },
     model::RuntimeExitSummary,
 };
 use tauri::State;
@@ -27,6 +29,25 @@ pub fn shell_take_pending_workspace_launch(
     host: State<'_, DesktopHost>,
 ) -> HostResult<Option<WorkspaceLaunchRequestedEvent>> {
     Ok(host.startup.mark_workspace_launch_ready_and_take())
+}
+
+/// Non-destructively peeks the oldest pending validated OS deep link (React StrictMode-safe).
+#[tauri::command]
+pub fn shell_peek_pending_deep_link(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<Option<PendingDeepLinkEvent>> {
+    Ok(host.startup.peek_pending_deep_link())
+}
+
+/// Monotonically acknowledges pending deep links up to `seq` and returns the next queued item.
+#[tauri::command]
+pub fn shell_ack_pending_deep_link(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    seq: u64,
+) -> HostResult<Option<PendingDeepLinkEvent>> {
+    Ok(host.startup.ack_pending_deep_link(seq))
 }
 
 /// Records a UI failure without retaining exception data from scripts or React.

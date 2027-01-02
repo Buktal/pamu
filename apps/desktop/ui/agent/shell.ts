@@ -7,6 +7,7 @@ import {
   type BrowserMoreMenuItem,
   type BrowserPreviewEventPayload,
   type BrowserViewportBounds,
+  DEEP_LINK_RECEIVED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   HOST_WAKE_EVENT,
@@ -15,6 +16,7 @@ import {
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
   type NotificationClickedEvent,
+  type PendingDeepLinkEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
   THREADS_AUTO_ARCHIVED_EVENT,
@@ -353,6 +355,22 @@ export const subscribeWorkspaceLaunchRequested = bindCommand(
   "subscribeWorkspaceLaunchRequested",
   (onEvent: (event: WorkspaceLaunchRequestedEvent) => void) =>
     listenEvent(WORKSPACE_LAUNCH_REQUESTED_EVENT, onEvent),
+);
+
+export const peekPendingDeepLink = bindCommand("peekPendingDeepLink", () =>
+  unwrapCommand(() => ipcCommands.shellPeekPendingDeepLink()),
+);
+
+export const ackPendingDeepLink = bindCommand(
+  "ackPendingDeepLink",
+  (seq: number) =>
+    unwrapCommand(() => ipcCommands.shellAckPendingDeepLink(seq)),
+);
+
+export const subscribeDeepLinkReceived = bindCommand(
+  "subscribeDeepLinkReceived",
+  (onEvent: (event: PendingDeepLinkEvent) => void) =>
+    listenEvent(DEEP_LINK_RECEIVED_EVENT, onEvent),
 );
 
 export const subscribeWindowMaximized = bindCommand(

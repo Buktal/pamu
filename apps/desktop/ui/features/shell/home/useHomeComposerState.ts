@@ -35,6 +35,7 @@ import {
   homeQuoteScope,
   useNavigationStore,
   useSelectionQuoteStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 import { greetingKeyForHour, useAdaptiveGreeting } from "./useAdaptiveGreeting";
 import { useHomeExecutionPresets } from "./useHomeExecutionPresets";
@@ -243,11 +244,32 @@ function useHomeDraftState(activeWorkspaceId: string | null) {
   const [composerRestoreNonce, setComposerRestoreNonce] = useState(0);
   const [noticeVisible, setNoticeVisible] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const pendingHomeDraftPrefill = useWorkbenchSyncStore(
+    (state) => state.pendingHomeDraftPrefill,
+  );
   const submitGuardRef = useRef<TurnSubmitGuard>(new TurnSubmitGuard());
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
   const clearAttachmentsRef = useRef<() => void>(() => {});
   const currentEntry =
     draftMap.entries[activeDraftScope] ?? EMPTY_HOME_DRAFT_ENTRY;
+
+  // Applies one confirmed deep-link draft prefill strictly into composer state without auto-submitting.
+  useEffect(() => {
+    if (!pendingHomeDraftPrefill) return;
+    useWorkbenchSyncStore
+      .getState()
+      .consumePendingHomeDraftPrefill(pendingHomeDraftPrefill.seq);
+    const targetScope = homeDraftScope(pendingHomeDraftPrefill.workspaceId);
+    setDraftMap((prev) =>
+      patchHomeDraftEntry(prev, targetScope, () => ({
+        draft: pendingHomeDraftPrefill.prompt,
+        richDraft: null,
+        composerError: null,
+      })),
+    );
+    setComposerRestoreNonce((nonce) => nonce + 1);
+    setNoticeVisible(false);
+  }, [pendingHomeDraftPrefill]);
 
   const setDraft = useCallback((draft: string) => {
     setDraftMap((prev) =>

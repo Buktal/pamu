@@ -2,6 +2,7 @@
 //! and RAII local IPC connection accounting shared across desktop host subsystems.
 
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -12,7 +13,10 @@ use std::{
 use pamu_agent_runtime::{
     CommandFailureCode, StorageFailureKind,
     diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
-    host_contracts::{NotificationClickedEvent, WorkspaceLaunchRequestedEvent},
+    host_contracts::{
+        DeepLinkRoute, MAX_PENDING_DEEP_LINKS, NotificationClickedEvent, PendingDeepLinkEvent,
+        WorkspaceLaunchRequestedEvent,
+    },
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -256,6 +260,24 @@ struct WorkspaceLaunchDeliveryState {
     pending: Option<WorkspaceLaunchRequestedEvent>,
 }
 
+/// Bounded monotonic `peek`/`ack` pending queue for validated OS `pamu://` deep links.
+/// Prevents cold-start loss under React StrictMode double-effects and caps memory to
+/// `MAX_PENDING_DEEP_LINKS` (dropping oldest on overflow).
+struct PendingDeepLinkQueue {
+    next_seq: u64,
+    items: VecDeque<PendingDeepLinkEvent>,
+}
+
+impl Default for PendingDeepLinkQueue {
+    /// Initializes an empty monotonic deep-link queue starting sequence numbers at `1`.
+    fn default() -> Self {
+        Self {
+            next_seq: 1,
+            items: VecDeque::new(),
+        }
+    }
+}
+
 /// Shares reversible UI health, two-phase launch state, controlled startup/vault errors,
 /// fullscreen hide intent, and headless activity counters between the host and WebView commands.
 #[derive(Default)]
@@ -275,6 +297,7 @@ pub struct Startup {
     deferred_native_failure: Mutex<Option<DeferredNativeFailure>>,
     pending_notification_click: Mutex<Option<NotificationClickedEvent>>,
     workspace_launch: Mutex<WorkspaceLaunchDeliveryState>,
+    deep_links: Mutex<PendingDeepLinkQueue>,
 }
 
 impl Startup {
@@ -543,6 +566,41 @@ impl Startup {
             .expect("workspace launch lock poisoned");
         guard.listener_ready = true;
         guard.pending.take()
+    }
+
+    /// Enqueues a validated deep link into the bounded monotonic queue (dropping oldest on overflow)
+    /// and promotes foreground activation so cold-start deep links always bypass silent tray/autostart.
+    pub fn enqueue_deep_link(&self, route: DeepLinkRoute) -> PendingDeepLinkEvent {
+        let mut guard = self.deep_links.lock().expect("deep link lock poisoned");
+        let seq = guard.next_seq;
+        guard.next_seq = guard.next_seq.saturating_add(1);
+        while guard.items.len() >= MAX_PENDING_DEEP_LINKS {
+            guard.items.pop_front();
+        }
+        let event = PendingDeepLinkEvent { seq, route };
+        guard.items.push_back(event.clone());
+        drop(guard);
+        self.request_pending_activation();
+        event
+    }
+
+    /// Non-destructively peeks the oldest unacknowledged pending deep link (StrictMode-safe).
+    pub fn peek_pending_deep_link(&self) -> Option<PendingDeepLinkEvent> {
+        self.deep_links
+            .lock()
+            .expect("deep link lock poisoned")
+            .items
+            .front()
+            .cloned()
+    }
+
+    /// Monotonically acknowledges all pending deep links with `item.seq <= seq` and returns the next head.
+    pub fn ack_pending_deep_link(&self, seq: u64) -> Option<PendingDeepLinkEvent> {
+        let mut guard = self.deep_links.lock().expect("deep link lock poisoned");
+        while guard.items.front().is_some_and(|item| item.seq <= seq) {
+            guard.items.pop_front();
+        }
+        guard.items.front().cloned()
     }
 
     /// Returns the raw startup phase value (`WAITING`, `READY`, `FALLBACK`, `FAILED`).

@@ -14,6 +14,12 @@ export const commands = {
 	/** Marks the frontend CLI workspace-launch listener ready and atomically consumes any buffered launch. */
 	shellTakePendingWorkspaceLaunch: (options?: InvokeOptions) =>
 		typedError<WorkspaceLaunchRequestedEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_take_pending_workspace_launch", undefined, options)),
+	/** Non-destructively peeks the oldest pending validated OS deep link (React StrictMode-safe). */
+	shellPeekPendingDeepLink: (options?: InvokeOptions) =>
+		typedError<PendingDeepLinkEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_peek_pending_deep_link", undefined, options)),
+	/** Monotonically acknowledges pending deep links up to `seq` and returns the next queued item. */
+	shellAckPendingDeepLink: (seq: number, options?: InvokeOptions) =>
+		typedError<PendingDeepLinkEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_pending_deep_link", { seq }, options)),
 	/** Records a UI failure without retaining exception data from scripts or React. */
 	shellReportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_report_ui_failure", { kind }, options)),
@@ -816,6 +822,7 @@ export const commands = {
 export const events = {
 	pamuAntigravityAuthEvent: makeEvent<AntigravityAuthPushEvent, AntigravityAuthPushEvent>("pamu://antigravity-auth-event"),
 	pamuBrowserPreviewEvent: makeEvent<BrowserPreviewPushEvent, BrowserPreviewPushEvent>("pamu://browser-preview-event"),
+	pamuDeepLinkReceived: makeEvent<DeepLinkReceivedPushEvent, DeepLinkReceivedPushEvent>("pamu://deep-link-received"),
 	pamuExitRequested: makeEvent<ExitPromptEvent, ExitPromptEvent>("pamu://exit-requested"),
 	pamuExitSettling: makeEvent<ExitSettlingEvent, ExitSettlingEvent>("pamu://exit-settling"),
 	pamuGitChanged: makeEvent<GitChangedPushEvent, GitChangedPushEvent>("pamu://git-changed"),
@@ -1551,6 +1558,15 @@ export type DatabaseRestoreResult = {
 	preRestoreBackup: string | null,
 	quarantinedOriginal: string | null,
 };
+
+/**  Typed backend push event for `pamu://deep-link-received`. */
+export type DeepLinkReceivedPushEvent = PendingDeepLinkEvent;
+
+/**  Strictly allowlisted deep-link route accepted by the Pamu desktop host. */
+export type DeepLinkRoute = { kind: "workspace_open"; path: string } | { kind: "thread"; threadId: string } | { kind: "new_thread"; workspace: DeepLinkWorkspaceTarget; prompt: string };
+
+/**  Validated workspace selector carried by a `new-thread` deep link. */
+export type DeepLinkWorkspaceTarget = { kind: "workspace_id"; workspaceId: string } | { kind: "local_path"; path: string };
 
 /**  Optional flags controlling coupled managed worktree cleanup during single-thread deletion. */
 export type DeleteThreadOptions = {
@@ -2815,6 +2831,12 @@ export type OutboundProxySettingsPatch = {
 	noProxy?: string | null,
 	username?: string | null,
 	password?: string | null,
+};
+
+/**  Monotonically sequenced pending deep-link item handed off via `peek`/`ack` and push wakeup. */
+export type PendingDeepLinkEvent = {
+	seq: number,
+	route: DeepLinkRoute,
 };
 
 /**  Discriminates pending user interaction categories reported before desktop exit. */

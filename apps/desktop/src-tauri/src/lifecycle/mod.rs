@@ -6,6 +6,7 @@ pub mod auto_archive;
 pub mod autostart;
 pub mod cli;
 mod crash;
+pub mod deep_link;
 pub mod exit;
 pub mod idle_exit;
 pub mod keep_awake;
