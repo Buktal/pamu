@@ -4,6 +4,7 @@
  * config preview, copy action, single filled primary safe-write CTA, and optional HTTP access rows.
  */
 import type { LocalMcpClientTarget } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertCircle, Check, Copy, Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -39,6 +40,9 @@ export function LocalMcpServiceCard({
     selectedClient,
     onSelectClient,
     clientPreview,
+    previewLoading,
+    previewError,
+    retryPreview,
     writeError,
     dismissWriteError,
     busy,
@@ -54,6 +58,15 @@ export function LocalMcpServiceCard({
     }));
 
   const snippetText = clientPreview?.snippet ?? "";
+  const clientSetupHighlighted = matchesSettingsRowSearch(settingsSearch, [
+    t("localMcp.clientSetupLabel"),
+    "antigravity",
+    "claude",
+    "codex",
+    "cursor",
+    "client",
+    "客户端",
+  ]);
 
   return (
     <SettingsCard
@@ -83,7 +96,13 @@ export function LocalMcpServiceCard({
         }
       />
 
-      <div className="flex flex-col gap-3 px-4 py-3">
+      <div
+        data-highlighted={clientSetupHighlighted ? "true" : undefined}
+        className={cn(
+          "flex flex-col gap-3 px-4 py-3 transition-colors",
+          clientSetupHighlighted && "bg-selected",
+        )}
+      >
         <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_192px]">
           <div className="min-w-0">
             <div className="text-base font-medium text-foreground">
@@ -105,12 +124,32 @@ export function LocalMcpServiceCard({
           </div>
         </div>
 
-        <pre
-          data-testid="local-mcp-client-snippet"
-          className="overflow-x-auto rounded-lg border border-border bg-surface-recessed px-3.5 py-2.5 font-mono text-sm leading-relaxed text-foreground select-text"
-        >
-          <code>{snippetText}</code>
-        </pre>
+        {previewError ? (
+          <StatusAlert
+            tone="destructive"
+            density="compact"
+            data-testid="local-mcp-preview-error-alert"
+            icon={<AlertCircle />}
+            description={previewError}
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={retryPreview}
+              >
+                {t("localMcp.retryAction")}
+              </Button>
+            }
+          />
+        ) : (
+          <pre
+            data-testid="local-mcp-client-snippet"
+            className="overflow-x-auto rounded-lg border border-border bg-surface-recessed px-3.5 py-2.5 font-mono text-sm leading-relaxed text-foreground select-text"
+          >
+            <code>{snippetText}</code>
+          </pre>
+        )}
 
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -137,7 +176,7 @@ export function LocalMcpServiceCard({
             variant="default"
             size="lg"
             data-testid="local-mcp-write-config-button"
-            disabled={writingConfig}
+            disabled={writingConfig || previewLoading || previewError !== null}
             onClick={() => void onWriteClientConfig()}
           >
             <Download data-icon="inline-start" />

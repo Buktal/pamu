@@ -17,8 +17,6 @@ import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX,
-  LOCAL_MCP_STATE_QUERY_KEY,
   LocalMcpPolicyCard,
   LocalMcpServiceCard,
   LocalMcpSettingsSection,
@@ -28,6 +26,10 @@ import type { LocalMcpSettingsController } from "@/features/settings/local-mcp/u
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
 import i18n from "@/i18n";
+import {
+  LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX,
+  LOCAL_MCP_STATE_QUERY_KEY,
+} from "@/state";
 import { DEFAULT_DESKTOP_SETTINGS } from "@/state/settings/desktopSettingsModel";
 
 function makeState(
@@ -82,6 +84,9 @@ function makeController(
     selectedClient: "antigravity",
     onSelectClient: () => {},
     clientPreview: makePreview(),
+    previewLoading: false,
+    previewError: null,
+    retryPreview: () => {},
     writeError: null,
     dismissWriteError: () => {},
     busy: false,
@@ -334,5 +339,27 @@ describe("Settings -> Agents -> Local MCP Service", () => {
     );
     expect(enHtml).toContain("Enable internal agent collaboration");
     expect(enHtml).toContain('aria-checked="true"');
+  });
+
+  test("surfaces preview errors cleanly and renders port validation errors via FormFieldError", async () => {
+    await i18n.changeLanguage("en-US");
+    const html = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          clientPreview: null,
+          previewError: "Failed to render snippet",
+          portError: "Port must be an integer between 1024 and 65535.",
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(html).toContain('data-testid="local-mcp-preview-error-alert"');
+    expect(html).toContain("Failed to render snippet");
+    expect(html).not.toContain('data-testid="local-mcp-client-snippet"');
+    expect(html).toMatch(
+      /data-testid="local-mcp-write-config-button"[^>]*disabled=""|disabled=""[^>]*data-testid="local-mcp-write-config-button"/,
+    );
+    expect(html).toContain('data-testid="local-mcp-port-error"');
+    expect(html).toContain("Port must be an integer between 1024 and 65535.");
   });
 });

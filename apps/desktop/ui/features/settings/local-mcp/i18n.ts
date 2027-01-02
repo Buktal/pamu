@@ -24,8 +24,6 @@ export const localMcpLocale = defineLocaleBundle({
         codex: "Codex",
         cursor: "Cursor",
       },
-      configPreviewLabel: "配置预览",
-      configPathHint: "目标文件：{{path}}",
       copyConfigAction: "复制配置",
       copiedAction: "已复制",
       writeConfigAction: "写入配置",
@@ -53,8 +51,6 @@ export const localMcpLocale = defineLocaleBundle({
       httpUrlDescription: "显式使用 127.0.0.1，避免本机 IPv6 解析延迟。",
       copyUrlAction: "复制地址",
       httpTokenLabel: "访问令牌",
-      httpTokenDescription:
-        "单个高熵访问令牌，重生成后将立即断开所有已连接的外部 HTTP 客户端。",
       httpTokenNotGenerated: "启用 HTTP 后自动生成",
       copyTokenAction: "复制令牌",
       regenerateTokenAction: "重生成",
@@ -81,7 +77,6 @@ export const localMcpLocale = defineLocaleBundle({
       internalBridgeLabel: "启用内部智能体协同",
       internalBridgeDescription:
         "允许 Pamu 内运行的智能体跨模型委派隔离工作副本任务并调用本地工作台工具。",
-      saveFailedToast: "无法保存本地 MCP 设置，请重试。",
       loadFailedDescription: "无法加载本地 MCP 服务状态，请重试。",
       retryAction: "重试",
     },
@@ -105,8 +100,6 @@ export const localMcpLocale = defineLocaleBundle({
         codex: "Codex",
         cursor: "Cursor",
       },
-      configPreviewLabel: "Config preview",
-      configPathHint: "Target file: {{path}}",
       copyConfigAction: "Copy config",
       copiedAction: "Copied",
       writeConfigAction: "Write config",
@@ -138,8 +131,6 @@ export const localMcpLocale = defineLocaleBundle({
         "Uses explicit 127.0.0.1 to avoid IPv6 loopback resolution delays.",
       copyUrlAction: "Copy URL",
       httpTokenLabel: "Access token",
-      httpTokenDescription:
-        "Single high-entropy Bearer token; regenerating immediately disconnects active external HTTP sessions.",
       httpTokenNotGenerated: "Generated automatically when HTTP is enabled",
       copyTokenAction: "Copy token",
       regenerateTokenAction: "Regenerate",
@@ -168,7 +159,6 @@ export const localMcpLocale = defineLocaleBundle({
       internalBridgeLabel: "Enable internal agent collaboration",
       internalBridgeDescription:
         "Allow agents running inside Pamu to delegate isolated worktree tasks across models and use workbench tools.",
-      saveFailedToast: "Could not save Local MCP settings. Please try again.",
       loadFailedDescription:
         "Could not load Local MCP service state. Please try again.",
       retryAction: "Retry",

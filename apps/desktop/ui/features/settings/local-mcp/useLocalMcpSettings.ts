@@ -25,13 +25,12 @@ import {
 } from "@/agent/shell";
 import { extractErrorMessage } from "@/i18n";
 import { writeClipboardText } from "@/lib/clipboard";
-import { appToast, useSettingsStore } from "@/state";
-
-export const LOCAL_MCP_STATE_QUERY_KEY = ["local-mcp", "state"] as const;
-export const LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX = [
-  "local-mcp",
-  "client-preview",
-] as const;
+import {
+  appToast,
+  LOCAL_MCP_CLIENT_PREVIEW_QUERY_PREFIX,
+  LOCAL_MCP_STATE_QUERY_KEY,
+  useSettingsStore,
+} from "@/state";
 
 export const ORDERED_LOCAL_MCP_CLIENTS: readonly LocalMcpClientTarget[] = [
   "antigravity",
@@ -83,6 +82,9 @@ export interface LocalMcpSettingsController {
   selectedClient: LocalMcpClientTarget;
   onSelectClient: (client: LocalMcpClientTarget) => void;
   clientPreview: LocalMcpClientConfigPreview | null;
+  previewLoading: boolean;
+  previewError: string | null;
+  retryPreview: () => void;
   writeError: string | null;
   dismissWriteError: () => void;
   busy: boolean;
@@ -146,6 +148,12 @@ function useLocalMcpClientConfig(
       setWriteError(null);
     },
     clientPreview: previewQuery.data ?? null,
+    previewLoading: previewQuery.isPending,
+    previewError: previewQuery.isError
+      ? (extractErrorMessage(previewQuery.error) ??
+        t("localMcp.loadFailedDescription"))
+      : null,
+    retryPreview: () => void previewQuery.refetch(),
     writingConfig,
     writeError,
     dismissWriteError: () => setWriteError(null),
@@ -193,9 +201,7 @@ export function useLocalMcpSettings(): LocalMcpSettingsController {
       try {
         const snapshot = await task();
         queryClient.setQueryData(LOCAL_MCP_STATE_QUERY_KEY, snapshot);
-        useSettingsStore.setState((prev) => ({
-          settings: { ...prev.settings, localMcp: snapshot.settings },
-        }));
+        useSettingsStore.getState().syncLocalMcpSettings(snapshot.settings);
       } catch (error) {
         appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
       } finally {
@@ -230,7 +236,7 @@ export function useLocalMcpSettings(): LocalMcpSettingsController {
       appToast.success(t("localMcp.tokenCopiedToast"));
       return true;
     } catch (error) {
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+      appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
       return false;
     }
   }, [t]);

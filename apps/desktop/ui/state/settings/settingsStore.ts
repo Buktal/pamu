@@ -12,6 +12,7 @@ import {
   type DesktopSettingsPatch,
   type HostInfo,
   type LanguagePreference,
+  type LocalMcpSettings,
   MAX_UI_ZOOM_PERCENT,
   MIN_UI_ZOOM_PERCENT,
   type OutboundProxySettingsPatch,
@@ -55,6 +56,7 @@ export interface SettingsStoreState {
   hostInfo: HostInfo;
   bootstrap: () => Promise<void>;
   reloadSettings: () => Promise<void>;
+  syncLocalMcpSettings: (localMcp: LocalMcpSettings) => void;
   setTheme: (theme: ThemePreference) => Promise<void>;
   cycleTheme: () => Promise<void>;
   setLanguage: (language: LanguagePreference) => Promise<void>;
@@ -459,6 +461,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
 
   bootstrap: () => bootstrapHostSettings(get, set),
   reloadSettings: () => reloadHostSettings(set),
+  syncLocalMcpSettings: (localMcp) =>
+    set((state) => ({
+      settings: { ...state.settings, localMcp },
+    })),
   setTheme: async (theme) => {
     await commitSettingsPatch(get, set, { theme });
   },
