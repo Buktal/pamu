@@ -2496,12 +2496,16 @@ export type MergeBackManagedWorktreeResult = {
 /**  Outcome classification returned by `ManagedWorktreeService::merge_back`. */
 export type MergeBackWorktreeStatus = "merged" | "already_merged" | "main_checkout_dirty" | "conflicts" | "fast_forward_not_possible" | "worktree_dirty" | "blocked" | "invalid_target" | "failed";
 
-/**  One model advertised by a provider catalog, including optional vision capability and reasoning effort levels. */
+/**
+ *  One model advertised by a provider catalog, including optional vision, tool-calling,
+ *  and reasoning effort metadata.
+ */
 export type ModelInfo = {
 	id: string,
 	displayName: string,
 	description: string | null,
 	supportsVision: boolean,
+	supportsTools?: boolean | null,
 	effortLevels: string[],
 	defaultEffort: string | null,
 	contextWindow: number | null,

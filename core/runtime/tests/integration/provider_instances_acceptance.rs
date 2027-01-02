@@ -221,6 +221,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                     display_name: format!("{id} model {call}"),
                     description: None,
                     supports_vision: true,
+                    supports_tools: None,
                     effort_levels: vec!["low".into(), "high".into()],
                     default_effort: Some("low".into()),
                     context_window: None,

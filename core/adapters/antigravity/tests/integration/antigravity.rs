@@ -716,3 +716,131 @@ async fn reports_launchable_antigravity_with_unknown_auth_status() {
         other => panic!("expected Available + Unknown auth for Antigravity, got {other:?}"),
     }
 }
+
+/// Verifies Antigravity `GeminiApiKey` mode fetches remote `/v1beta/models`, merges them with
+/// ACP-probed per-model `thought_level` metadata (preserving ACP priority + enriching context window),
+/// appends remote-only Gemini models, filters non-chat entries, and preserves manual custom models.
+#[tokio::test]
+async fn antigravity_gemini_api_key_merges_remote_v1beta_models_with_acp_and_preserves_custom_models()
+ {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                let ok = req.contains("get /v1beta/models ")
+                    && req.contains("x-goog-api-key: aiza-merge-key")
+                    && req.contains("user-agent: pamu/");
+                let (status, body) = if ok {
+                    (
+                        "200 OK",
+                        r#"{
+                            "models": [
+                                {
+                                    "name": "models/gemini-2.5-pro",
+                                    "displayName": "Gemini 2.5 Pro Remote",
+                                    "inputTokenLimit": 1048576,
+                                    "supportedGenerationMethods": ["generateContent"],
+                                    "thinking": true
+                                },
+                                {
+                                    "name": "models/gemini-2.5-pro-exp",
+                                    "displayName": "Gemini 2.5 Pro Exp",
+                                    "inputTokenLimit": 2097152,
+                                    "supportedGenerationMethods": ["generateContent"],
+                                    "thinking": true
+                                },
+                                {
+                                    "name": "models/text-embedding-004",
+                                    "displayName": "Text Embedding 004",
+                                    "supportedGenerationMethods": ["embedContent"]
+                                }
+                            ]
+                        }"#,
+                    )
+                } else {
+                    ("403 Forbidden", "{}")
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let data_dir = dir.path().join("data");
+    let workspace = dir.path().join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let exe = copy_agy_fixture(dir.path(), "agy-gemini-merge.js");
+
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-gemini-merge".into()),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::GeminiApiKey,
+                custom_models: vec![
+                    pamu_provider_api::CustomModelConfig {
+                        id: "gemini-2.5-pro-exp".into(),
+                        display_name: Some("My Custom Pro Exp".into()),
+                        supports_vision: true,
+                        effort_levels: vec!["high".into()],
+                        default_effort: Some("high".into()),
+                    },
+                    pamu_provider_api::CustomModelConfig {
+                        id: "gemini-manual-only".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..AntigravityInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            data_dir: Some(data_dir),
+            api_key: Some("AIza-merge-key".into()),
+            environment: vec![("GOOGLE_GEMINI_BASE_URL".into(), format!("http://{addr}"))],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let catalog = antigravity::adapter()
+        .list_catalog(workspace, settings)
+        .await
+        .unwrap();
+    server.abort();
+
+    let by_id: std::collections::HashMap<_, _> =
+        catalog.models.iter().map(|m| (m.id.as_str(), m)).collect();
+
+    // ACP-probed model keeps exact ACP thought_level options while gaining remote context_window.
+    let pro = by_id["gemini-2.5-pro"];
+    assert_eq!(pro.effort_levels, vec!["low", "medium", "high"]);
+    assert_eq!(pro.default_effort.as_deref(), Some("medium"));
+    assert_eq!(pro.context_window, Some(1_048_576));
+
+    // Remote-only Gemini model is merged and respects manual CustomModelConfig edits.
+    let exp = by_id["gemini-2.5-pro-exp"];
+    assert_eq!(exp.display_name, "My Custom Pro Exp");
+    assert!(exp.supports_vision);
+    assert_eq!(exp.effort_levels, vec!["high"]);
+    assert_eq!(exp.default_effort.as_deref(), Some("high"));
+    assert_eq!(exp.context_window, Some(2_097_152));
+
+    // Non-chat Gemini embedding model is filtered out; manual-only custom model is preserved.
+    assert!(!by_id.contains_key("text-embedding-004"));
+    assert!(by_id.contains_key("gemini-manual-only"));
+}
