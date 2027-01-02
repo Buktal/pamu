@@ -380,10 +380,19 @@ function createLiveXtermHostInstance(
     }
   });
   const disposeTypography = subscribeTerminalTypography((nextTypography) => {
-    term.options.fontSize = nextTypography.fontSize;
-    term.options.lineHeight = Number(
+    const nextLineHeight = Number(
       (nextTypography.lineHeight / nextTypography.fontSize).toFixed(3),
     );
+    if (
+      term.options.fontFamily === nextTypography.fontFamily &&
+      term.options.fontSize === nextTypography.fontSize &&
+      term.options.lineHeight === nextLineHeight
+    ) {
+      return;
+    }
+    term.options.fontFamily = nextTypography.fontFamily;
+    term.options.fontSize = nextTypography.fontSize;
+    term.options.lineHeight = nextLineHeight;
     if (hooks.isAttached()) controller.flushFit();
   });
   const disposeReducedMotion = subscribeReducedMotion((reduced) => {

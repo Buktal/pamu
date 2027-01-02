@@ -100,10 +100,23 @@ describe("terminalTheme semantic token resolution", () => {
     }
   });
 
-  test("resolves typography metrics from App.css tokens with safe fallbacks", () => {
+  test("resolves independent terminal typography metrics from App.css tokens with safe fallbacks", () => {
     const metrics = readTerminalTypography(createTokenSource(lightTokens));
     expect(metrics.fontSize).toBe(13);
     expect(metrics.lineHeight).toBeCloseTo(20 / 13, 2);
+    expect(metrics.fontFamily).toContain("JetBrains Mono Variable");
+
+    const customMetrics = readTerminalTypography(
+      createTokenSource({
+        "--terminal-font-family":
+          '"JetBrainsMono Nerd Font", "JetBrains Mono Variable", monospace',
+        "--terminal-font-size": "16px",
+        "--terminal-line-height": "23px",
+      }),
+    );
+    expect(customMetrics.fontFamily).toContain("JetBrainsMono Nerd Font");
+    expect(customMetrics.fontSize).toBe(16);
+    expect(customMetrics.lineHeight).toBeCloseTo(23 / 16, 2);
 
     const fallback = readTerminalTypography(null);
     expect(fallback.fontSize).toBe(13);

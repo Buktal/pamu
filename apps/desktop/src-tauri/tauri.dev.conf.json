@@ -10,5 +10,12 @@
       "cache": "$LOCALDATA/pamu-webview-dev/cache",
       "log": "$HOME/.pamu/dev/logs"
     }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["pamu-dev"]
+      }
+    }
   }
 }

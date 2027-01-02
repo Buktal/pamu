@@ -2295,6 +2295,7 @@ mod catalog_and_probe_cache {
                         display_name: "Live Model".into(),
                         description: None,
                         supports_vision: true,
+                        supports_tools: None,
                         effort_levels: vec!["high".into()],
                         default_effort: Some("high".into()),
                         context_window: Some(64_000),
@@ -2388,6 +2389,7 @@ mod catalog_and_probe_cache {
                     display_name: "Cached Model".into(),
                     description: None,
                     supports_vision: true,
+                    supports_tools: None,
                     effort_levels: vec!["low".into(), "high".into()],
                     default_effort: Some("high".into()),
                     context_window: Some(128_000),
@@ -2483,7 +2485,10 @@ mod catalog_and_probe_cache {
         let runtime = services.runtime.clone();
 
         // Populate cached probe capabilities before creating any thread or connection.
-        let status = runtime.probe_instance("acp-probe-cap").await.unwrap();
+        let status = runtime
+            .probe_instance("acp-probe-cap", false)
+            .await
+            .unwrap();
         assert!(matches!(status, ProviderStatus::Available { .. }));
 
         let thread_id = runtime
@@ -2621,6 +2626,7 @@ mod catalog_and_probe_cache {
                     display_name: "Disk Cached".into(),
                     description: None,
                     supports_vision: true,
+                    supports_tools: None,
                     effort_levels: vec!["high".into()],
                     default_effort: Some("high".into()),
                     context_window: None,
@@ -2692,6 +2698,7 @@ mod catalog_and_probe_cache {
                 display_name: id.into(),
                 description: None,
                 supports_vision: false,
+                supports_tools: None,
                 effort_levels: Vec::new(),
                 default_effort: None,
                 context_window: None,
@@ -3497,6 +3504,7 @@ mod builder_and_catalog_bounds {
                 display_name: id.into(),
                 description: None,
                 supports_vision: false,
+                supports_tools: None,
                 effort_levels: Vec::new(),
                 default_effort: None,
                 context_window: None,
@@ -3574,7 +3582,7 @@ mod builder_and_catalog_bounds {
         // 1. Custom ProviderInstanceResolver resolves `custom-builder-inst`.
         let status = services
             .runtime
-            .probe_instance("custom-builder-inst")
+            .probe_instance("custom-builder-inst", false)
             .await
             .unwrap();
         assert!(matches!(status, ProviderStatus::Available { .. }));
@@ -3709,6 +3717,7 @@ mod runtime_lifecycle_and_guard_hardening {
                         display_name: "Relocate Model".into(),
                         description: None,
                         supports_vision: false,
+                        supports_tools: None,
                         effort_levels: Vec::new(),
                         default_effort: None,
                         context_window: None,
@@ -5737,6 +5746,7 @@ mod session_continuity_and_reconfig_tests {
                 source_thread_id: created.id,
                 up_to_turn_id: None,
                 target: ForkThreadTarget::CurrentRoot,
+                carry_uncommitted_changes: false,
                 title: None,
                 worktree_branch_name: None,
                 worktree_start_head: None,
@@ -7866,6 +7876,7 @@ mod session_continuity_and_reconfig_tests {
                     display_name: "Sonnet".to_string(),
                     description: None,
                     supports_vision: true,
+                    supports_tools: None,
                     effort_levels: Vec::new(),
                     default_effort: None,
                     context_window: None,

@@ -218,6 +218,21 @@ pub(crate) fn resolve_auto_update_followup(
     }
 }
 
+/// Returns whether a host wake jump should trigger an overdue periodic update check.
+/// Respects `auto_check_enabled` and requires wall-clock elapsed time since the previous check
+/// to meet or exceed `interval_ms` (or that no check has completed yet).
+pub(crate) fn is_periodic_update_check_overdue(
+    auto_check_enabled: bool,
+    last_check_epoch_ms: Option<i64>,
+    now_ms: i64,
+    interval_ms: i64,
+) -> bool {
+    if !auto_check_enabled {
+        return false;
+    }
+    last_check_epoch_ms.is_none_or(|last_ms| now_ms.saturating_sub(last_ms) >= interval_ms)
+}
+
 /// Evaluates a bounded pre-install manifest re-check against the locally verified target version.
 /// Transient network/timeout errors (`Err(_)`) allow offline installation of the Ed25519-verified payload.
 pub(crate) fn evaluate_pre_install_reverify(

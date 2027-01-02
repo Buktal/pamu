@@ -191,6 +191,12 @@ impl From<SettingsPatchError> for HostCommandError {
                 "应用全局出站代理配置失败",
                 detail,
             ),
+            SettingsPatchError::CustomCaApplyFailed(detail) => Self::host_with_detail(
+                CommandFailureCode::InvalidSettings,
+                stage::HOST,
+                "应用自定义根证书配置失败",
+                detail,
+            ),
         }
     }
 }

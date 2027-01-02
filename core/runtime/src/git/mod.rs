@@ -27,12 +27,12 @@ pub use self::remote_delivery::classify_git_push_failure;
 pub use self::service::GitService;
 pub(crate) use self::service::{PushSucceededHook, WorktreeBranchSyncHook};
 pub use self::types::{
-    GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBranchListResult,
-    GitBranchMutationKind, GitBranchMutationResult, GitChangeEntry, GitChangeKind, GitChangedEvent,
-    GitCommitDiffResult, GitCommitFileEntry, GitCommitFilesResult, GitCommitRequest,
-    GitCommitResult, GitCommitSummary, GitDiffResult, GitDiffScope, GitLocalBranch, GitLogPage,
-    GitOperationInProgress, GitPushBranchResult, GitStatusSnapshot, GitStatusSummary,
-    GitUnavailableReason,
+    GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBranchDiffFilesResult,
+    GitBranchDiffUnavailableReason, GitBranchListResult, GitBranchMutationKind,
+    GitBranchMutationResult, GitChangeEntry, GitChangeKind, GitChangedEvent, GitCommitDiffResult,
+    GitCommitFileEntry, GitCommitFilesResult, GitCommitRequest, GitCommitResult, GitCommitSummary,
+    GitDiffResult, GitDiffScope, GitLocalBranch, GitLogPage, GitOperationInProgress,
+    GitPushBranchResult, GitStatusSnapshot, GitStatusSummary, GitUnavailableReason,
 };
 pub use crate::git_delivery::{
     GitPullStrategy, GitPushBounds, GitRemoteFetchRequest, GitRemotePullRequest,

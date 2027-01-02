@@ -21,8 +21,14 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { isImeComposing } from "@/lib/shortcuts";
 import { CustomModelCapabilityControls } from "./CustomModelCapabilityControls";
+import { CustomModelPricingControls } from "./CustomModelPricingControls";
+import {
+  compileCustomModelPricingDraft,
+  createCustomModelPricingDraft,
+} from "./customModelPricing";
 import {
   CUSTOM_MODEL_ERROR_KEYS,
+  type CustomModelValidationError,
   type ProviderModelRowItem,
   resolveCustomModelDefaultEffort,
   validateCustomModelEdit,
@@ -50,18 +56,27 @@ export function CustomModelInlineEditor({
     ...entry,
     effortLevels: [...entry.effortLevels],
   }));
-  const [errorCode, setErrorCode] =
-    useState<ReturnType<typeof validateCustomModelEdit>>(null);
+  const [pricingDraft, setPricingDraft] = useState(() =>
+    createCustomModelPricingDraft(entry.pricing),
+  );
+  const [errorCode, setErrorCode] = useState<CustomModelValidationError | null>(
+    null,
+  );
   const copySources = allRows.filter(
     (row) => row.id.toLowerCase() !== entry.id.toLowerCase(),
   );
 
-  // Validates and persists the edited custom model entry.
+  // Validates and persists the edited custom model entry including orthogonal 3-state pricing.
   const handleCommit = async () => {
     if (saving) return;
     const problem = validateCustomModelEdit(entry.id, draft, allRows);
     if (problem) {
       setErrorCode(problem);
+      return;
+    }
+    const compiledPricing = compileCustomModelPricingDraft(pricingDraft);
+    if (!compiledPricing.ok) {
+      setErrorCode("invalidPricing");
       return;
     }
     setErrorCode(null);
@@ -74,6 +89,7 @@ export function CustomModelInlineEditor({
         draft.effortLevels,
         draft.defaultEffort,
       ),
+      pricing: compiledPricing.value,
     });
   };
 
@@ -158,6 +174,17 @@ export function CustomModelInlineEditor({
         copySources={copySources}
         saving={saving}
         onDraftChange={setDraft}
+      />
+
+      <CustomModelPricingControls
+        modelId={entry.id}
+        draft={pricingDraft}
+        invalid={errorCode === "invalidPricing"}
+        saving={saving}
+        onChange={(updater) => {
+          setPricingDraft(updater);
+          if (errorCode === "invalidPricing") setErrorCode(null);
+        }}
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5">

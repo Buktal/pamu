@@ -11,6 +11,15 @@ export const commands = {
 	/** Acknowledges the first React render and its round trip to the desktop host. */
 	shellMainWindowReady: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_main_window_ready", undefined, options)),
+	/** Marks the frontend CLI workspace-launch listener ready and atomically consumes any buffered launch. */
+	shellTakePendingWorkspaceLaunch: (options?: InvokeOptions) =>
+		typedError<WorkspaceLaunchRequestedEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_take_pending_workspace_launch", undefined, options)),
+	/** Non-destructively peeks the oldest pending validated OS deep link (React StrictMode-safe). */
+	shellPeekPendingDeepLink: (options?: InvokeOptions) =>
+		typedError<PendingDeepLinkEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_peek_pending_deep_link", undefined, options)),
+	/** Monotonically acknowledges pending deep links up to `seq` and returns the next queued item. */
+	shellAckPendingDeepLink: (seq: number, options?: InvokeOptions) =>
+		typedError<PendingDeepLinkEvent | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_ack_pending_deep_link", { seq }, options)),
 	/** Records a UI failure without retaining exception data from scripts or React. */
 	shellReportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_report_ui_failure", { kind }, options)),
@@ -68,6 +77,15 @@ export const commands = {
 	 */
 	shellResetCredentialsVault: (options?: InvokeOptions) =>
 		typedError<CredentialsVaultResetResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_reset_credentials_vault", undefined, options)),
+	/** Inspects current user-level `pamu` CLI `PATH` registration and conflict status. */
+	shellGetCliPathStatus: (options?: InvokeOptions) =>
+		typedError<CliPathStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_cli_path_status", undefined, options)),
+	/** Installs the admin-free user-level `pamu` CLI command on `PATH` and returns updated status. */
+	shellInstallCliPath: (options?: InvokeOptions) =>
+		typedError<CliPathStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_install_cli_path", undefined, options)),
+	/** Uninstalls Pamu's own user-level `pamu` CLI `PATH` registration and returns updated status. */
+	shellUninstallCliPath: (options?: InvokeOptions) =>
+		typedError<CliPathStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_uninstall_cli_path", undefined, options)),
 	/** Returns the current persisted desktop shell settings to the main WebView. */
 	shellGetSettings: (options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_settings", undefined, options)),
@@ -113,6 +131,15 @@ export const commands = {
 	 */
 	shellRequestUnfocusedAttention: (critical: boolean, title: string | null, body: string | null, threadId: string | null, workspaceId: string | null, options?: InvokeOptions) =>
 		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_unfocused_attention", { critical, title, body, threadId, workspaceId }, options)),
+	/**
+	 * Synchronizes the OS unread/attention badge for the primary window without widening WebView permissions.
+	 * Uses Dock count on macOS, best-effort `LauncherEntry` count on Linux, and a 16px red dot overlay on Windows.
+	 */
+	shellSetUnreadBadge: (count: number, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_unread_badge", { count }, options)),
+	/** Updates the native main window title to `<title> — Pamu` or falls back cleanly to `Pamu`. */
+	shellSetWindowTitle: (title: string | null, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_window_title", { title }, options)),
 	/** Navigates or creates the child WebView for `tab_id` and returns the normalized URL. */
 	shellBrowserNavigate: (tabId: string, url: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_navigate", { tabId, url, bounds }, options)),
@@ -155,6 +182,12 @@ export const commands = {
 	/** Opens a native folder dialog so the user can choose or relocate a local workspace directory. */
 	shellPickWorkspaceDirectory: (options?: InvokeOptions) =>
 		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_workspace_directory", undefined, options)),
+	/** Opens a native single-file dialog so the user can pick a local `.zip` skill archive. */
+	shellPickSkillArchive: (options?: InvokeOptions) =>
+		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_skill_archive", undefined, options)),
+	/** Opens a native single-file dialog so the user can pick a custom enterprise `.pem` root CA file. */
+	shellPickCaCertificate: (options?: InvokeOptions) =>
+		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_ca_certificate", undefined, options)),
 	/** Opens a native multi-file dialog so the user can pick one or more local files to stage as turn attachments. */
 	shellPickAttachments: (options?: InvokeOptions) =>
 		typedError<string[], CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_attachments", undefined, options)),
@@ -170,6 +203,12 @@ export const commands = {
 	/** Sets or clears the default active provider instance identifier in desktop settings. */
 	shellSetDefaultProviderInstance: (instanceId: string | null, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_set_default_provider_instance", { instanceId }, options)),
+	/**
+	 * Executes a dry-run zero-token API connection probe against an unsaved draft without mutating
+	 * `settings.json` or `secrets.enc`, returning structured status and TTFB `latencyMs`.
+	 */
+	shellTestProviderConnection: (input: TestProviderConnectionInput, options?: InvokeOptions) =>
+		typedError<TestProviderConnectionResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_test_provider_connection", { input }, options)),
 	/**
 	 * Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS browser,
 	 * and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
@@ -266,6 +305,21 @@ export const commands = {
 	/** Explicitly probes an authorized and enabled external MCP server. */
 	agentProbeExternalMcp: (request: ProbeExternalMcpRequest, options?: InvokeOptions) =>
 		typedError<McpProbeResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_external_mcp", { request }, options)),
+	/** Imports a local skill folder or `.zip` archive into `.agents/skills` and syncs non-native CLIs. */
+	agentImportLocalSkill: (request: ImportLocalSkillRequest, options?: InvokeOptions) =>
+		typedError<ImportLocalSkillResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_import_local_skill", { request }, options)),
+	/** Syncs an existing canonical `.agents/skills/<slug>` entry to all non-native CLIs. */
+	agentSyncSkill: (request: SyncSkillRequest, options?: InvokeOptions) =>
+		typedError<ImportLocalSkillResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_sync_skill", { request }, options)),
+	/** Cleans up managed CLI sync targets and moves a canonical `.agents/skills/<slug>` directory to OS Trash. */
+	agentUninstallSkill: (request: UninstallSkillRequest, options?: InvokeOptions) =>
+		typedError<UninstallSkillResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_uninstall_skill", { request }, options)),
+	/** Searches the public skills directory (`skills.sh` or `PAMU_SKILLS_REGISTRY_URL`). */
+	agentSearchRemoteSkills: (request: SearchRemoteSkillsRequest, options?: InvokeOptions) =>
+		typedError<SearchRemoteSkillsResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_search_remote_skills", { request }, options)),
+	/** Downloads a public GitHub/GitLab repository archive and installs it into canonical `.agents/skills`. */
+	agentInstallRemoteSkill: (request: InstallRemoteSkillRequest, options?: InvokeOptions) =>
+		typedError<ImportLocalSkillResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_install_remote_skill", { request }, options)),
 	/** Returns the current Local MCP Service settings, live HTTP listener status, and masked token. */
 	shellGetLocalMcpState: (options?: InvokeOptions) =>
 		typedError<LocalMcpStateSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_local_mcp_state", undefined, options)),
@@ -347,6 +401,9 @@ export const commands = {
 	/** Returns an aggregated local Git status snapshot (summary, unstaged, staged) for `(workspace_id, worktree_path?)`. */
 	agentGitStatus: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitStatusSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_status", { workspaceId, worktreePath }, options)),
+	/** Returns cumulative committed file changes (`merge-base(base, HEAD)..HEAD`) for `(workspace_id, worktree_path?)`. */
+	agentGitBranchDiffFiles: (workspaceId: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<GitBranchDiffFilesResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_branch_diff_files", { workspaceId, worktreePath }, options)),
 	/** Returns a bounded 8 MiB single-file unified diff for `path` in `scope`. */
 	agentGitDiff: (workspaceId: string, path: string, scope: GitDiffScope, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<GitDiffResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_diff", { workspaceId, path, scope, worktreePath }, options)),
@@ -441,6 +498,13 @@ export const commands = {
 	agentPrGetCheckLog: (request: PullRequestCheckLogRequest, options?: InvokeOptions) =>
 		typedError<PullRequestCheckLogResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_check_log", { request }, options)),
 	/**
+	 * Resolves a GitHub PR or GitLab MR by shorthand or URL, fetches its commit via controlled
+	 * cancellable `git fetch`, checks out into a fresh managed worktree, and optionally creates
+	 * and immediately links a local thread.
+	 */
+	agentPrCheckoutWorktree: (request: CheckoutPullRequestWorktreeRequest, options?: InvokeOptions) =>
+		typedError<CheckoutPullRequestWorktreeResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_checkout_worktree", { request }, options)),
+	/**
 	 * Lists all Pamu-managed worktrees for `workspace_id` in two phases: returns fast metadata immediately
 	 * and streams bounded-parallel dirty/submodule probe updates keyed by `request_seq` over `on_probe`.
 	 * Cancels any superseded in-flight probe stream for the same `workspace_id`.
@@ -534,9 +598,12 @@ export const commands = {
 	/** Lists all built-in provider descriptors exposed by `AgentRuntime`. */
 	agentProviders: (options?: InvokeOptions) =>
 		typedError<ProviderDescription[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_providers", undefined, options)),
-	/** Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side. */
-	agentProbeInstance: (instanceId: string, options?: InvokeOptions) =>
-		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId }, options)),
+	/**
+	 * Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side.
+	 * Triggers zero-token quota window refresh only when `refresh_quota` is explicitly `Some(true)`.
+	 */
+	agentProbeInstance: (instanceId: string, refreshQuota: boolean | null, options?: InvokeOptions) =>
+		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId, refreshQuota }, options)),
 	/**
 	 * Returns the cached or freshly probed model and native slash-command catalog for one configured
 	 * provider instance and workspace, hydrating all settings and secrets strictly server-side.
@@ -787,10 +854,12 @@ export const commands = {
 export const events = {
 	pamuAntigravityAuthEvent: makeEvent<AntigravityAuthPushEvent, AntigravityAuthPushEvent>("pamu://antigravity-auth-event"),
 	pamuBrowserPreviewEvent: makeEvent<BrowserPreviewPushEvent, BrowserPreviewPushEvent>("pamu://browser-preview-event"),
+	pamuDeepLinkReceived: makeEvent<DeepLinkReceivedPushEvent, DeepLinkReceivedPushEvent>("pamu://deep-link-received"),
 	pamuExitPromptDismissed: makeEvent<ExitPromptDismissedEvent, ExitPromptDismissedEvent>("pamu://exit-prompt-dismissed"),
 	pamuExitRequested: makeEvent<ExitPromptEvent, ExitPromptEvent>("pamu://exit-requested"),
 	pamuExitSettling: makeEvent<ExitSettlingEvent, ExitSettlingEvent>("pamu://exit-settling"),
 	pamuGitChanged: makeEvent<GitChangedPushEvent, GitChangedPushEvent>("pamu://git-changed"),
+	pamuHostWake: makeEvent<HostWakePushEvent, HostWakePushEvent>("pamu://host-wake"),
 	pamuMenuAction: makeEvent<MenuActionEvent, MenuActionEvent>("pamu://menu-action"),
 	pamuNotificationClicked: makeEvent<NotificationClickedPushEvent, NotificationClickedPushEvent>("pamu://notification-clicked"),
 	pamuProviderAuthChanged: makeEvent<ProviderAuthChangedPushEvent, ProviderAuthChangedPushEvent>("pamu://provider-auth-changed"),
@@ -800,6 +869,7 @@ export const events = {
 	pamuThreadsAutoArchived: makeEvent<ThreadsAutoArchivedPushEvent, ThreadsAutoArchivedPushEvent>("pamu://threads-auto-archived"),
 	pamuUpdaterState: makeEvent<UpdaterStateEvent, UpdaterStateEvent>("pamu://updater-state"),
 	pamuWorkspaceDirsChanged: makeEvent<WorkspaceDirsChangedPushEvent, WorkspaceDirsChangedPushEvent>("pamu://workspace-dirs-changed"),
+	pamuWorkspaceLaunchRequested: makeEvent<WorkspaceLaunchRequestedPushEvent, WorkspaceLaunchRequestedPushEvent>("pamu://workspace-launch-requested"),
 	pamuWorktreeCreationProgress: makeEvent<WorktreeCreationProgressPushEvent, WorktreeCreationProgressPushEvent>("pamu://worktree-creation-progress"),
 };
 
@@ -1145,6 +1215,39 @@ export type BulkCleanupSkippedItem = {
 	errorMessage: string | null,
 };
 
+/**  Optional thread creation settings bundled into `CheckoutPullRequestWorktreeRequest`. */
+export type CheckoutPullRequestThreadOptions = {
+	provider: ProviderLaunchSpec,
+	instanceId?: string | null,
+	permissionMode?: PermissionMode | null,
+	modelId?: string | null,
+	reasoningEffort?: string | null,
+};
+
+/**
+ *  Request payload for resolving a GitHub PR or GitLab MR by shorthand or URL, fetching its commit
+ *  via controlled cancellable `git fetch`, checking out into a new managed worktree, and optionally
+ *  creating and immediately linking a local thread.
+ */
+export type CheckoutPullRequestWorktreeRequest = {
+	workspaceId: string,
+	reference: string,
+	operationId?: string | null,
+	branchName?: string | null,
+	thread?: CheckoutPullRequestThreadOptions | null,
+};
+
+/**  Outcome returned after checking out a GitHub PR or GitLab MR into a managed worktree. */
+export type CheckoutPullRequestWorktreeResult = {
+	operationId: string,
+	worktree: ManagedWorktreeInfo,
+	bootstrap: WorktreeBootstrapSummary,
+	pullRequest: PullRequestSnapshot,
+	branchRenamedOnCollision: boolean,
+	thread: Thread | null,
+	threadLink: ThreadPullRequestLink | null,
+};
+
 /**  Diff comparison mode supported by `agent_get_checkpoint_diff`. */
 export type CheckpointDiffMode = "turn" | "restore_preview";
 
@@ -1256,6 +1359,23 @@ export type CliGuidanceChannelKind = "official_power_shell" | "official_shell" |
 /**  Structured guidance template identifier rendered into full bilingual copy by frontend `ui/i18n/`. */
 export type CliGuidanceTemplateKind = "claude_install_power_shell" | "claude_install_shell" | "claude_upgrade" | "claude_uninstall" | "codex_install" | "codex_upgrade" | "codex_uninstall" | "antigravity_install_power_shell" | "antigravity_install_shell" | "antigravity_uninstall" | "open_code_install_power_shell" | "open_code_install_shell" | "open_code_upgrade" | "open_code_uninstall" | "pi_install" | "pi_upgrade" | "pi_uninstall" | "registry_npx_install" | "registry_npx_upgrade" | "registry_npx_uninstall" | "registry_uvx_install" | "registry_uvx_upgrade" | "registry_uvx_uninstall" | "registry_binary_website";
 
+/**  Installation ownership state of the admin-free user-level `pamu` CLI command on `PATH`. */
+export type CliPathInstallState = "not_installed" | "installed_managed" | "installed_external";
+
+/**
+ *  Status snapshot for user-level `pamu` CLI `PATH` registration, external shadowing conflicts,
+ *  shell `PATH` reachability, and portable local MCP command readiness.
+ */
+export type CliPathStatus = {
+	state: CliPathInstallState,
+	entryPath: string,
+	targetExecutable: string,
+	onPath: boolean,
+	conflictPath: string | null,
+	portableMcpReady: boolean,
+	shellPathHint: string | null,
+};
+
 /**  Typed persisted configuration for a Codex provider instance. */
 export type CodexInstanceConfig = {
 	binaryPath: string | null,
@@ -1268,7 +1388,7 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "trash_unavailable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "local_mcp_config_write_failed" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "keyring_unavailable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "followup_queue_full" | "followup_not_found" | "invalid_followup_payload" | "steer_not_supported" | "steer_limit_reached" | "invalid_steer_payload" | "text_generation_cancelled" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_setup_unavailable" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_entry_already_exists" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "workspace_file_conflict" | "workspace_write_too_large" | "workspace_entry_unwritable" | "trash_unavailable" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_glab_not_installed" | "pull_request_glab_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_invalid_reference" | "pull_request_not_found" | "pull_request_repository_mismatch" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_git_operation_in_progress" | "fork_dirty_submodules_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "local_mcp_config_write_failed" | "workspace_extension_not_ready" | "skill_not_found" | "skill_package_invalid" | "skill_archive_too_large" | "skill_unpacked_too_large" | "skill_too_many_files" | "skill_depth_exceeded" | "skill_unsafe_path" | "skill_trash_failed" | "skill_registry_unavailable" | "skill_remote_source_invalid" | "skill_remote_target_blocked" | "skill_remote_download_failed" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "keyring_unavailable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
@@ -1360,6 +1480,7 @@ export type CreateProviderInstanceInput = {
 	config: ProviderConfig,
 	hiddenModels?: string[],
 	favoriteModels?: string[],
+	costMultiplierBps?: number | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -1462,7 +1583,20 @@ export type CustomModelConfig = {
 	supportsVision: boolean,
 	effortLevels: string[],
 	defaultEffort: string | null,
+	pricing: CustomModelPricing,
 };
+
+/**
+ *  Orthogonal three-state pricing override configured on a custom model entry.
+ *  Manual rates are stored as exact integer nanodollars per 1M tokens so configs retain `Eq`.
+ */
+export type CustomModelPricing = 
+/**  Follow the remote model pricing catalog (default). */
+{ mode: "catalog" } | 
+/**  Explicitly settle at `$0` (`CostConfidence::Estimated`), overriding reported costs. */
+{ mode: "free" } | 
+/**  Apply explicit per-1M-token rates (scaled by instance multiplier), overriding reported costs. */
+{ mode: "custom"; inputNanodollarsPerMillion: number; outputNanodollarsPerMillion: number; cacheReadNanodollarsPerMillion: number | null; cacheWriteNanodollarsPerMillion: number | null };
 
 /**  Reports whether the user exported a consistent database snapshot through a native save dialog. */
 export type DataExportResult = {
@@ -1483,6 +1617,15 @@ export type DatabaseRestoreResult = {
 	preRestoreBackup: string | null,
 	quarantinedOriginal: string | null,
 };
+
+/**  Typed backend push event for `pamu://deep-link-received`. */
+export type DeepLinkReceivedPushEvent = PendingDeepLinkEvent;
+
+/**  Strictly allowlisted deep-link route accepted by the Pamu desktop host. */
+export type DeepLinkRoute = { kind: "workspace_open"; path: string } | { kind: "thread"; threadId: string } | { kind: "new_thread"; workspace: DeepLinkWorkspaceTarget; prompt: string };
+
+/**  Validated workspace selector carried by a `new-thread` deep link. */
+export type DeepLinkWorkspaceTarget = { kind: "workspace_id"; workspaceId: string } | { kind: "local_path"; path: string };
 
 /**  Optional flags controlling coupled managed worktree cleanup during single-thread deletion. */
 export type DeleteThreadOptions = {
@@ -1520,9 +1663,16 @@ export type DesktopSettings = {
 	previousWorktreesDirectories: string[],
 	externalMcpServers: { [key in string]: ExternalMcpServerConfig },
 	closeToTray: boolean,
+	launchAtLogin: boolean,
+	startMinimizedToTray: boolean,
 	uiZoomPercent: number,
 	uiFontSize: number,
+	uiFontFamily: string | null,
 	codeFontSize: number,
+	codeFontFamily: string | null,
+	codeWordWrap: boolean,
+	terminalFontSize: number,
+	terminalFontFamily: string | null,
 	preferredExternalEditor: string | null,
 	outboundProxy: OutboundProxySettings,
 	disabledUserSkills: string[],
@@ -1550,9 +1700,16 @@ export type DesktopSettingsPatch = {
 	autoArchiveAfterDays?: number | null,
 	worktreesDirectory?: string | null,
 	closeToTray?: boolean | null,
+	launchAtLogin?: boolean | null,
+	startMinimizedToTray?: boolean | null,
 	uiZoomPercent?: number | null,
 	uiFontSize?: number | null,
+	uiFontFamily?: string | null,
 	codeFontSize?: number | null,
+	codeFontFamily?: string | null,
+	codeWordWrap?: boolean | null,
+	terminalFontSize?: number | null,
+	terminalFontFamily?: string | null,
 	preferredExternalEditor?: string | null,
 	outboundProxy?: OutboundProxySettingsPatch | null,
 	disabledUserSkills?: string[] | null,
@@ -1617,6 +1774,13 @@ export type DiagnosticBundleExportResult = {
 	includedEvents: number,
 	omittedEvents: number,
 };
+
+/**  Credential source supplied for a dry-run provider API connection test without persisting secrets. */
+export type DryRunApiCredential = 
+/**  Unsaved plaintext API key entered in the form draft (memory-only, never persisted or logged). */
+{ kind: "inline"; apiKey: string } | 
+/**  Opaque `sec_*` secret handle referencing an already-saved vault slot owned by `instance_id`. */
+{ kind: "stored_secret"; secretRef: string };
 
 /**  Request payload appending a follow-up message to a thread's persistent queue. */
 export type EnqueueThreadFollowupInput = {
@@ -1791,6 +1955,7 @@ export type ForkThreadRequest = {
 	sourceThreadId: string,
 	upToTurnId?: string | null,
 	target?: ForkThreadTarget,
+	carryUncommittedChanges?: boolean,
 	worktreeStartHead?: WorktreeStartHead | null,
 	worktreeBranchName?: string | null,
 	title?: string | null,
@@ -1852,6 +2017,23 @@ export type GetWorkspaceExtensionsRequest = {
 	providerInstanceId?: string | null,
 	forceRefresh?: boolean,
 };
+
+/**  Cumulative committed file changes for `merge-base(base, HEAD)..HEAD` on the current branch. */
+export type GitBranchDiffFilesResult = {
+	available: boolean,
+	reason: GitBranchDiffUnavailableReason | null,
+	currentBranch: string | null,
+	baseRef: string | null,
+	mergeBaseOid: string | null,
+	headOid: string | null,
+	commitCount: number,
+	totalAdditions: number,
+	totalDeletions: number,
+	files: GitChangeEntry[],
+};
+
+/**  Structured reason explaining why a cumulative branch-vs-base diff is unavailable. */
+export type GitBranchDiffUnavailableReason = "git_unavailable" | "not_repository" | "workspace_unavailable" | "no_commits" | "detached_head" | "no_base_ref" | "no_merge_base";
 
 /**  Sorted list of local branches for a workspace alongside current HEAD orientation. */
 export type GitBranchListResult = {
@@ -1967,7 +2149,7 @@ export type GitCommitSummary = {
 };
 
 /**  Discriminates in-flight remote delivery operations tracked by the exit and update barriers. */
-export type GitDeliveryKind = "push" | "fetch" | "pull" | "create_pull_request";
+export type GitDeliveryKind = "push" | "fetch" | "pull" | "create_pull_request" | "checkout_pull_request";
 
 /**  Bounded single-file unified diff payload enforcing the 8 MiB hard cap and optional full-file context pair. */
 export type GitDiffResult = {
@@ -1982,8 +2164,11 @@ export type GitDiffResult = {
 	limitBytes: number,
 };
 
-/**  Selects whether a single-file diff inspects unstaged working-tree edits or staged index changes. */
-export type GitDiffScope = "unstaged" | "staged";
+/**
+ *  Selects whether a single-file diff inspects unstaged working-tree edits, staged index changes,
+ *  or cumulative committed changes on the current branch relative to its merge-base.
+ */
+export type GitDiffScope = "unstaged" | "staged" | "branch_vs_base";
 
 /**  Metadata for one local Git branch returned by `GitService::list_branches`. */
 export type GitLocalBranch = {
@@ -2167,6 +2352,38 @@ export type HostInfo = {
  */
 export type HostPlatform = "windows" | "macos" | "linux";
 
+/**
+ *  Lightweight non-sensitive payload emitted on `pamu://host-wake` after an OS sleep/wake clock jump.
+ *  Drives local relative-time and cached countdown recomputation without network or CLI polling.
+ */
+export type HostWakeEvent = {
+	wallTimeMs: number,
+	sleepDeltaMs: number,
+};
+
+/**  Typed backend push event for `pamu://host-wake`. */
+export type HostWakePushEvent = HostWakeEvent;
+
+/**  Request payload for `agent_import_local_skill`. */
+export type ImportLocalSkillRequest = {
+	sourcePath: string,
+	scope: SkillManageScope,
+	workspaceId?: string | null,
+	worktreePath?: string | null,
+	overwriteConflicts?: boolean,
+};
+
+/**  Result returned by `agent_import_local_skill` and `agent_sync_skill`. */
+export type ImportLocalSkillResult = {
+	status: SkillMutationStatus,
+	skillSlug: string,
+	skillName: string,
+	scope: SkillManageScope,
+	canonicalPath: string,
+	syncedTargets: SkillSyncTargetOutcome[],
+	conflicts: SkillConflictEntry[],
+};
+
 /**  Request payload for `shell_import_native_mcp_server` one-click native MCP import. */
 export type ImportNativeMcpServerRequest = {
 	provider: string,
@@ -2222,6 +2439,18 @@ export type ImportNativeSessionsResult = {
 	importedCount: number,
 	skippedCount: number,
 	failedCount: number,
+};
+
+/**  Request payload for `agent_install_remote_skill`. */
+export type InstallRemoteSkillRequest = {
+	source: string,
+	gitRef?: string | null,
+	subpath?: string | null,
+	skillId?: string | null,
+	scope: SkillManageScope,
+	workspaceId?: string | null,
+	worktreePath?: string | null,
+	overwriteConflicts?: boolean,
 };
 
 export type Interaction = { kind: "approval"; title: string; detail: string; options: InteractionOption[]; command?: string | null; url?: string | null; redactedFieldCount?: number } | { kind: "question"; questions: Question[] };
@@ -2557,12 +2786,16 @@ export type MergeBackManagedWorktreeResult = {
 /**  Outcome classification returned by `ManagedWorktreeService::merge_back`. */
 export type MergeBackWorktreeStatus = "merged" | "already_merged" | "main_checkout_dirty" | "conflicts" | "fast_forward_not_possible" | "worktree_dirty" | "blocked" | "invalid_target" | "failed";
 
-/**  One model advertised by a provider catalog, including optional vision capability and reasoning effort levels. */
+/**
+ *  One model advertised by a provider catalog, including optional vision, tool-calling,
+ *  and reasoning effort metadata.
+ */
 export type ModelInfo = {
 	id: string,
 	displayName: string,
 	description: string | null,
 	supportsVision: boolean,
+	supportsTools?: boolean | null,
 	effortLevels: string[],
 	defaultEffort: string | null,
 	contextWindow: number | null,
@@ -2667,12 +2900,14 @@ export type OutboundProxySettings = {
 	noProxy: string | null,
 	username: string | null,
 	passwordSecretRef: string | null,
+	customCaCertPath: string | null,
 };
 
 /**
  *  Full-replace update payload for outbound proxy non-secret fields (`mode`, `customUrl`,
- *  `noProxy`, `username`) paired with a 3-state `password` patch (`omitted` = keep existing
- *  vault secret, `null` or empty = clear, string = replace in `InstanceSecretStore` (`secrets.enc`)).
+ *  `noProxy`, `username`) paired with 3-state `password` (`omitted` = keep existing vault secret,
+ *  `null` or empty = clear, string = replace in `InstanceSecretStore` (`secrets.enc`)) and
+ *  3-state `customCaCertPath` (`omitted` = keep, `null` = clear, string = update `.pem` CA path).
  */
 export type OutboundProxySettingsPatch = {
 	mode: OutboundProxyMode,
@@ -2680,6 +2915,13 @@ export type OutboundProxySettingsPatch = {
 	noProxy?: string | null,
 	username?: string | null,
 	password?: string | null,
+	customCaCertPath?: string | null,
+};
+
+/**  Monotonically sequenced pending deep-link item handed off via `peek`/`ack` and push wakeup. */
+export type PendingDeepLinkEvent = {
+	seq: number,
+	route: DeepLinkRoute,
 };
 
 /**  Discriminates pending user interaction categories reported before desktop exit. */
@@ -2917,6 +3159,12 @@ export type ProviderConfig = {
 	providerKind: "acp",
 } & AcpInstanceConfig;
 
+/**  Wire authentication protocol used by a dry-run provider API connection probe. */
+export type ProviderConnectionAuthMode = "anthropic_api_key" | "anthropic_bearer" | "openai_bearer" | "gemini_api_key";
+
+/**  Classified connectivity outcome returned by a dry-run zero-token `/models` connection test. */
+export type ProviderConnectionTestStatus = "connected" | "models_endpoint_unsupported" | "unauthorized" | "invalid_base_url" | "missing_api_key" | "timeout" | "unreachable" | "http_error" | "unexpected_response";
+
 /**
  *  Per-instance last successful turn defaults updated only after a turn submits cleanly.
  *  Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
@@ -2996,6 +3244,7 @@ export type ProviderInstanceConfig = {
 	config: ProviderConfig,
 	hiddenModels: string[],
 	favoriteModels: string[],
+	costMultiplierBps: number | null,
 	lastPermissionMode: PermissionMode | null,
 	lastModelId: string | null,
 	lastReasoningEffort: string | null,
@@ -3098,8 +3347,9 @@ export type PullRequestCheck = {
 /**  Visual priority group for sorting and displaying CI checks in the PR review popover. */
 export type PullRequestCheckGroup = "attention" | "running" | "completed";
 
-/**  Request payload for on-demand fetching of a failing GitHub Actions check log excerpt. */
+/**  Request payload for on-demand fetching of a failing CI check log excerpt. */
 export type PullRequestCheckLogRequest = {
+	forgeKind?: PullRequestForgeKind | null,
 	host: string,
 	repositoryKey: string,
 	prNumber: number,
@@ -3186,6 +3436,7 @@ export type PullRequestReviewThread = {
 
 /**  Request payload for on-demand fetching of unresolved pull-request review threads. */
 export type PullRequestReviewThreadsRequest = {
+	forgeKind?: PullRequestForgeKind | null,
 	host: string,
 	repositoryKey: string,
 	prNumber: number,
@@ -3212,6 +3463,7 @@ export type PullRequestReviewerState = "approved" | "changes_requested" | "comme
 
 /**  Complete aggregated pull-request snapshot including reviews, deduplicated checks, and diff counts. */
 export type PullRequestSnapshot = {
+	forgeKind: PullRequestForgeKind,
 	host: string,
 	repositoryKey: string,
 	number: number,
@@ -3250,7 +3502,7 @@ export type PullRequestTargetRemote = {
 };
 
 /**  Structured reason explaining why pull-request delivery or status is currently unavailable. */
-export type PullRequestUnavailableReason = "not_repository" | "no_remote" | "detached_head" | "unsupported_host" | "gh_not_installed" | "gh_unauthenticated" | "gh_permission_denied" | "gh_timeout" | "gh_failed";
+export type PullRequestUnavailableReason = "not_repository" | "no_remote" | "detached_head" | "unsupported_host" | "gh_not_installed" | "gh_unauthenticated" | "glab_not_installed" | "glab_unauthenticated" | "gh_permission_denied" | "gh_timeout" | "gh_failed";
 
 export type Question = {
 	id: string,
@@ -3324,6 +3576,18 @@ export type RegenerateTurnInput = {
 export type RegenerateTurnResult = {
 	turn: Turn,
 	skippedAttachmentCount: number,
+};
+
+/**  One validated skill entry returned from the public skills directory (`skills.sh`). */
+export type RemoteSkillCatalogItem = {
+	id: string,
+	skillId: string,
+	name: string,
+	description: string | null,
+	source: string,
+	subpath: string | null,
+	installs: number | null,
+	url: string | null,
 };
 
 /**  Request payload for removing one managed worktree through the synchronous removal gate. */
@@ -3546,6 +3810,19 @@ export type ScheduledTasksChangedEvent = {
 /**  Typed backend push event for `pamu://scheduled-tasks-changed`. */
 export type ScheduledTasksChangedPushEvent = ScheduledTasksChangedEvent;
 
+/**  Request payload for `agent_search_remote_skills`. */
+export type SearchRemoteSkillsRequest = {
+	query: string,
+	limit?: number | null,
+};
+
+/**  Bounded response returned by `agent_search_remote_skills`. */
+export type SearchRemoteSkillsResult = {
+	query: string,
+	items: RemoteSkillCatalogItem[],
+	truncated: boolean,
+};
+
 /**
  *  Three-state patch payload for sensitive fields (`apiKey`, `serverPassword`, sensitive env vars)
  *  so edits preserve existing stored secrets unless explicitly replaced or cleared.
@@ -3583,7 +3860,17 @@ export type ShortcutBindingOverride = {
 	requiresShift: boolean,
 };
 
-/**  Read-only metadata for one discovered skill (`SKILL.md` or provider-native). */
+/**  Structured ownership or local-edit conflict entry surfaced for explicit user confirmation. */
+export type SkillConflictEntry = {
+	providerId: string | null,
+	displayPath: string,
+	reason: SkillConflictReason,
+};
+
+/**  Reason why a canonical skill directory or CLI sync target refused silent overwrite or removal. */
+export type SkillConflictReason = "unmanaged_existing" | "locally_modified";
+
+/**  Metadata for one discovered skill (`SKILL.md` or provider-native). */
 export type SkillEntry = {
 	id: string,
 	name: string,
@@ -3600,7 +3887,16 @@ export type SkillEntry = {
 	userInvocable: boolean,
 	userInvocationOnly: boolean,
 	recognizedBy: string[],
+	canonicalSlug: string | null,
+	managedByPamu: boolean,
+	syncConflicts: SkillConflictEntry[],
 };
+
+/**  Target scope for canonical `.agents/skills` import, cross-CLI sync, and uninstall mutations. */
+export type SkillManageScope = "user_global" | "workspace";
+
+/**  Outcome status of a managed skill import, sync, or uninstall operation. */
+export type SkillMutationStatus = "applied" | "conflict";
 
 /**  Structured reference to a skill explicitly invoked by the user on a turn. */
 export type SkillReference = {
@@ -3612,6 +3908,16 @@ export type SkillReference = {
 
 /**  Scope origin of a discovered skill entry. */
 export type SkillScope = "user_global" | "workspace" | "provider_native";
+
+/**  Platform transport used to expose a canonical `.agents/skills/<slug>` entry to a CLI provider. */
+export type SkillSyncMethod = "native" | "symlink" | "junction" | "copy";
+
+/**  Per-CLI sync outcome reported after importing or syncing a canonical `.agents/skills` entry. */
+export type SkillSyncTargetOutcome = {
+	providerId: string,
+	method: SkillSyncMethod,
+	displayPath: string | null,
+};
 
 /**  One slash command advertised by a provider or provided locally by the desktop UI. */
 export type SlashCommandInfo = {
@@ -3748,6 +4054,15 @@ export type SubagentTraceEntry = {
 	completed: boolean,
 };
 
+/**  Request payload for `agent_sync_skill`. */
+export type SyncSkillRequest = {
+	scope: SkillManageScope,
+	workspaceId?: string | null,
+	worktreePath?: string | null,
+	skillSlug: string,
+	overwriteConflicts?: boolean,
+};
+
 /**  Structured trigger specification evaluated via `jiff` without string-based cron parsing. */
 export type TaskSchedule = { kind: "once"; runAtMs: number } | { kind: "interval"; everyMs: number; anchorMs: number } | { kind: "fixed_time"; hour: number; minute: number; 
 /**  ISO weekday numbers (`1` = Monday through `7` = Sunday). */
@@ -3800,6 +4115,24 @@ export type TerminalStatus = "starting" | "running" | "exited" | "error";
 
 /**  Tagged live event frame delivered over a terminal attachment stream. */
 export type TerminalStreamEvent = { type: "snapshot"; snapshot: TerminalSnapshot } | { type: "output"; terminalId: string; seq: number; data: string } | { type: "stateChanged"; session: TerminalSessionInfo; seq: number } | { type: "resyncRequired"; terminalId: string; seq: number; droppedBytes: number } | { type: "cleared"; terminalId: string; seq: number } | { type: "closed"; terminalId: string; seq: number };
+
+/**  Request payload for dry-run API endpoint connection testing without mutating settings or secrets. */
+export type TestProviderConnectionInput = {
+	providerKind: ProviderKind,
+	instanceId?: string | null,
+	authMode: ProviderConnectionAuthMode,
+	apiKeyEnv?: string | null,
+	baseUrl?: string | null,
+	credential: DryRunApiCredential,
+};
+
+/**  Secret-free structured outcome of a dry-run provider API connection test. */
+export type TestProviderConnectionResult = {
+	status: ProviderConnectionTestStatus,
+	latencyMs: number | null,
+	httpStatus: number | null,
+	modelCount: number | null,
+};
 
 /**
  *  User-selected theme mode restored before the main window's first paint.
@@ -4206,6 +4539,26 @@ export type UncleanExitInfo = {
 	previousRunId: string,
 };
 
+/**  Request payload for `agent_uninstall_skill`. */
+export type UninstallSkillRequest = {
+	scope: SkillManageScope,
+	workspaceId?: string | null,
+	worktreePath?: string | null,
+	skillSlug: string,
+	force?: boolean,
+};
+
+/**  Result returned by `agent_uninstall_skill`. */
+export type UninstallSkillResult = {
+	status: SkillMutationStatus,
+	skillSlug: string,
+	scope: SkillManageScope,
+	trashedPath: string | null,
+	removedTargets: string[],
+	skippedTargets: string[],
+	conflicts: SkillConflictEntry[],
+};
+
 /**  Payload accepted by desktop IPC to update an existing user-level external MCP server. */
 export type UpdateExternalMcpServerInput = {
 	id: string,
@@ -4224,6 +4577,7 @@ export type UpdateProviderInstanceInput = {
 	config?: ProviderConfig | null,
 	hiddenModels?: string[] | null,
 	favoriteModels?: string[] | null,
+	costMultiplierBps?: number | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -4574,6 +4928,14 @@ export type WorkspaceGrepResponse = {
 	truncated: boolean,
 	filesScanned: number,
 };
+
+/**  Target canonical local workspace directory requested by a terminal `pamu .` / `pamu <dir>` launch. */
+export type WorkspaceLaunchRequestedEvent = {
+	path: string,
+};
+
+/**  Typed backend push event for `pamu://workspace-launch-requested`. */
+export type WorkspaceLaunchRequestedPushEvent = WorkspaceLaunchRequestedEvent;
 
 /**  Per-workspace, per-instance sticky reasoning effort update patch. */
 export type WorkspaceReasoningEffortPatch = {

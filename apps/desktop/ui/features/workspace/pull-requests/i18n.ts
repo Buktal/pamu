@@ -10,8 +10,8 @@ export const pullRequestsLocale = defineLocaleBundle({
     pullRequests: {
       dialogTitle: "拉取请求（Pull Request）",
       dialogDescription:
-        "复用本机 GitHub CLI（gh）登录态检查分支就绪度、复用已有 PR 或创建新的拉取请求。",
-      preparingMessage: "正在检查 GitHub CLI 登录态、远端分支与已有 PR…",
+        "复用本机 GitHub CLI（gh）或 GitLab CLI（glab）登录态检查分支就绪度、复用已有拉取/合并请求或创建新请求。",
+      preparingMessage: "正在检查本机托管 CLI 登录态、远端分支与已有请求…",
       prepareErrorTitle: "无法完成 PR 预检",
       recheckAction: "重新检测",
       closeAction: "关闭",
@@ -70,10 +70,14 @@ export const pullRequestsLocale = defineLocaleBundle({
       createRetryAction: "重试创建",
       createSuccessCreatedTitle: "已创建 PR #{{number}}",
       createSuccessExistingTitle: "已关联并复用已有 PR #{{number}}",
+      createSuccessCreatedMrTitle: "已创建 MR !{{number}}",
+      createSuccessExistingMrTitle: "已关联并复用已有 MR !{{number}}",
       createSuccessDescription:
         "已同步更新当前分支状态并关联至当前对话，可立即查看审查与 CI 检查或在浏览器打开。",
       createSuccessNotice: "已创建拉取请求 #{{number}}",
       openExistingNotice: "已关联已有拉取请求 #{{number}}",
+      createSuccessMrNotice: "已创建合并请求 !{{number}}",
+      openExistingMrNotice: "已关联已有合并请求 !{{number}}",
       openExternalUrlFailed: "无法在系统浏览器中打开外部链接。",
       stateOpen: "开放中",
       stateDraft: "草稿",
@@ -124,7 +128,7 @@ export const pullRequestsLocale = defineLocaleBundle({
       checkLogUnavailableExternal:
         "外部状态检查暂不支持在应用内查看日志，请点击「详情」在浏览器打开或直接发送给智能体排查。",
       checkLogUnavailableExpired:
-        "该次运行的 GitHub Actions 日志已过期，请点击「详情」查看或直接发送给智能体排查。",
+        "该次运行的 CI 日志已过期或已被清理，请点击「详情」查看或直接发送给智能体排查。",
       checkLogUnavailableGeneric:
         "当前无法获取该检查的失败日志，请点击「详情」在浏览器查看。",
       checkLogTruncatedNotice: "仅展示日志末尾节选（共 {{totalLines}} 行）。",
@@ -163,6 +167,7 @@ export const pullRequestsLocale = defineLocaleBundle({
         "该 PR 与目标分支存在合并冲突，需要先在本地解决冲突并推送更新。",
       refreshStatusAria: "刷新 PR 状态与检查",
       statusTriggerAria: "拉取请求 #{{number}}，点击查看审查、检查与关联对话",
+      statusTriggerMrAria: "合并请求 !{{number}}，点击查看审查、检查与关联对话",
       createTriggerShort: "创建 PR",
       pushTriggerShort: "推送",
       pushTriggerTooltip: "打开推送核对弹窗",
@@ -175,11 +180,26 @@ export const pullRequestsLocale = defineLocaleBundle({
       unavailableGhPermissionDeniedTitle: "GitHub 账号权限不足",
       unavailableGhPermissionDeniedDescription:
         "当前登录的 gh 账号缺少操作该仓库 PR 的权限。请检查登录态或刷新 repo 作用域后重试。",
-      unavailableUnsupportedHostTitle: "当前远端平台暂不支持内置 PR 集成",
+      unavailableGlabNotInstalledTitle: "未检测到 GitLab CLI（glab）",
+      unavailableGlabNotInstalledDescription:
+        "Pamu 复用本机 GitLab CLI（glab）执行 MR 创建、讨论与流水线查询，不自管访问令牌。请安装 glab 并登录后点击重新检测。",
+      unavailableGlabUnauthenticatedTitle: "GitLab CLI（glab）尚未登录",
+      unavailableGlabUnauthenticatedDescription:
+        "请先在终端运行下方登录命令完成该 GitLab 实例的身份认证，随后点击重新检测继续。",
+      unavailableGlabPermissionDeniedTitle: "GitLab 账号权限不足",
+      unavailableGlabPermissionDeniedDescription:
+        "当前登录的 glab 账号缺少操作该项目 MR 或流水线的权限。请检查账号权限或令牌作用域后重试。",
+      unavailableGlabTimeoutTitle: "GitLab CLI（glab）请求超时",
+      unavailableGlabTimeoutDescription:
+        "连接 GitLab 实例超时，请检查网络、代理或自建实例地址后重新检测。",
+      unavailableGlabFailedTitle: "GitLab CLI（glab）调用失败",
+      unavailableGlabFailedDescription:
+        "未能完成远端 GitLab MR 查询，请查看下方诊断信息并重试。",
+      unavailableUnsupportedHostTitle: "当前远端平台暂不支持内置 PR/MR 集成",
       unavailableUnsupportedHostDescription:
-        "非 GitHub 远端仍完整支持本地提交与推送代码；如需发起合并请求，可通过下方链接在浏览器中手动创建。",
+        "当前远端仍完整支持本地提交与推送代码；如需发起拉取/合并请求，可通过下方链接在浏览器中手动创建。",
       unavailableUnsupportedHostNoLinkDescription:
-        "非 GitHub 远端仍完整支持本地提交与推送代码；当前远端地址无法生成浏览器对比链接，请前往对应的代码托管平台手动创建合并请求。",
+        "当前远端仍完整支持本地提交与推送代码；当前远端地址无法生成浏览器对比链接，请前往对应的代码托管平台手动创建拉取/合并请求。",
       unavailableNoRemoteTitle: "未配置 Git 远端",
       unavailableNoRemoteDescription:
         "当前仓库尚未添加任何远端地址，无法创建或查询 PR。",
@@ -202,9 +222,9 @@ export const pullRequestsLocale = defineLocaleBundle({
     pullRequests: {
       dialogTitle: "Pull Request",
       dialogDescription:
-        "Uses your local GitHub CLI (gh) authentication to check readiness, reuse an existing open PR, or create a new pull request.",
+        "Uses your local GitHub CLI (gh) or GitLab CLI (glab) authentication to check readiness, reuse an existing request, or create a new pull/merge request.",
       preparingMessage:
-        "Checking GitHub CLI authentication, remote branch, and existing PRs…",
+        "Checking hosting CLI authentication, remote branch, and existing pull/merge requests…",
       prepareErrorTitle: "Unable to prepare pull request",
       recheckAction: "Re-check",
       closeAction: "Close",
@@ -268,10 +288,14 @@ export const pullRequestsLocale = defineLocaleBundle({
       createRetryAction: "Retry create",
       createSuccessCreatedTitle: "Created PR #{{number}}",
       createSuccessExistingTitle: "Linked existing PR #{{number}}",
+      createSuccessCreatedMrTitle: "Created MR !{{number}}",
+      createSuccessExistingMrTitle: "Linked existing MR !{{number}}",
       createSuccessDescription:
-        "Branch PR status has been updated and linked to the current chat. View checks here or open it in your browser.",
+        "Branch PR/MR status has been updated and linked to the current chat. View checks here or open it in your browser.",
       createSuccessNotice: "Created pull request #{{number}}",
       openExistingNotice: "Linked existing pull request #{{number}}",
+      createSuccessMrNotice: "Created merge request !{{number}}",
+      openExistingMrNotice: "Linked existing merge request !{{number}}",
       openExternalUrlFailed:
         "Unable to open the external link in your browser.",
       stateOpen: "Open",
@@ -324,7 +348,7 @@ export const pullRequestsLocale = defineLocaleBundle({
       checkLogUnavailableExternal:
         "In-app failure logs are unavailable for external checks. Use Details to view externally or send check metadata to the agent.",
       checkLogUnavailableExpired:
-        "GitHub Actions logs for this run have expired. Use Details or send check metadata to the agent.",
+        "CI logs for this run have expired or been erased. Use Details or send check metadata to the agent.",
       checkLogUnavailableGeneric:
         "Failure logs could not be loaded for this check. Use Details to inspect externally.",
       checkLogTruncatedNotice:
@@ -366,6 +390,8 @@ export const pullRequestsLocale = defineLocaleBundle({
       refreshStatusAria: "Refresh PR status and checks",
       statusTriggerAria:
         "Pull request #{{number}}, click to inspect reviews, checks, and linked chats",
+      statusTriggerMrAria:
+        "Merge request !{{number}}, click to inspect reviews, checks, and linked chats",
       createTriggerShort: "Create PR",
       pushTriggerShort: "Push",
       pushTriggerTooltip: "Open push review dialog",
@@ -378,12 +404,27 @@ export const pullRequestsLocale = defineLocaleBundle({
       unavailableGhPermissionDeniedTitle: "Insufficient GitHub permissions",
       unavailableGhPermissionDeniedDescription:
         "Your authenticated gh account lacks permission for this repository. Verify account status or refresh repo scope and retry.",
+      unavailableGlabNotInstalledTitle: "GitLab CLI (glab) not detected",
+      unavailableGlabNotInstalledDescription:
+        "Pamu reuses your local GitLab CLI (glab) authentication and stores no tokens. Install glab, sign in, and click Re-check.",
+      unavailableGlabUnauthenticatedTitle: "GitLab CLI (glab) is not logged in",
+      unavailableGlabUnauthenticatedDescription:
+        "Run the command below in your terminal to sign in to this GitLab host with glab, then click Re-check.",
+      unavailableGlabPermissionDeniedTitle: "Insufficient GitLab permissions",
+      unavailableGlabPermissionDeniedDescription:
+        "Your authenticated glab account lacks permission for this project's merge requests or pipelines. Verify your account status and retry.",
+      unavailableGlabTimeoutTitle: "GitLab CLI (glab) timed out",
+      unavailableGlabTimeoutDescription:
+        "The request to GitLab timed out. Check network, proxy, or self-hosted host reachability and re-check.",
+      unavailableGlabFailedTitle: "GitLab CLI (glab) request failed",
+      unavailableGlabFailedDescription:
+        "Could not complete the GitLab merge request query. Review the details below and retry.",
       unavailableUnsupportedHostTitle:
-        "Built-in PR integration is not supported on this host",
+        "Built-in PR/MR integration is not supported on this host",
       unavailableUnsupportedHostDescription:
-        "Local commits and controlled pushes still work normally on non-GitHub remotes. Use the compare link below to open a pull/merge request in your browser.",
+        "Local commits and controlled pushes still work normally on this remote. Use the compare link below to open a pull or merge request in your browser.",
       unavailableUnsupportedHostNoLinkDescription:
-        "Local commits and controlled pushes still work normally on non-GitHub remotes. A browser compare link cannot be generated for this remote URL; open a pull or merge request manually on your hosting platform.",
+        "Local commits and controlled pushes still work normally on this remote. A browser compare link cannot be generated for this remote URL; open a pull or merge request manually on your hosting platform.",
       unavailableNoRemoteTitle: "No Git remote configured",
       unavailableNoRemoteDescription:
         "Add a Git remote to this repository before creating or checking pull requests.",

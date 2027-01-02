@@ -28,6 +28,7 @@ export type NoticeErrorKey =
   | "errors.cancelSubagentFailed"
   | "errors.loadSettingsFailed"
   | "errors.saveSettingsFailed"
+  | "errors.testProviderConnectionFailed"
   | "errors.loadDraftFailed"
   | "errors.saveDraftFailed"
   | "errors.openLogDirFailed"
@@ -36,6 +37,11 @@ export type NoticeErrorKey =
   | "errors.gitWatchFailed"
   | "errors.windowControlFailed"
   | "errors.refreshExtensionsFailed"
+  | "errors.importSkillFailed"
+  | "errors.syncSkillFailed"
+  | "errors.uninstallSkillFailed"
+  | "errors.searchRemoteSkillsFailed"
+  | "errors.installRemoteSkillFailed"
   | "errors.pickExecutableFailed"
   | "errors.pickWorkspaceFailed"
   | "errors.registerWorkspaceFailed"
@@ -52,7 +58,8 @@ export type NoticeErrorKey =
   | "errors.previewDeleteFailed"
   | "errors.deleteThreadFailed"
   | "errors.openDocsFailed"
-  | "errors.openExternalUrlFailed";
+  | "errors.openExternalUrlFailed"
+  | "errors.codes.host_command_failed";
 
 /** Localized static informational keys resolved by `<AppToaster>` without importing `@/i18n` in `ui/state/`. */
 export type NoticeInfoKey =

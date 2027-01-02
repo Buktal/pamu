@@ -28,7 +28,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { Fragment, memo, useCallback, useState } from "react";
+import { Fragment, type MouseEvent, memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -54,7 +54,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ForkAvailability } from "@/features/threads/fork";
+import type {
+  ForkAvailability,
+  ForkThreadOptions,
+} from "@/features/threads/fork";
 import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   SHOW_MORE_THREADS_STEP,
@@ -66,17 +69,25 @@ export interface WorkspaceSidebarGroupProps {
   workspace: Workspace;
   threads: Thread[];
   activeThreadId: string | null;
+  multiSelectedThreadIds?: ReadonlySet<string>;
+  isMultiSelectMode?: boolean;
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
   showAllThreads?: boolean;
   selectionMode?: boolean;
   selectedThreadIds?: ReadonlySet<string>;
+  visibleUnpinnedLimit?: number;
+  onShowMore?: (workspaceId: string) => void;
   locale: string;
   platform?: HostPlatform;
   logFilePath?: string | null;
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
-  onSelectThread: (thread: Thread, workspaceId: string) => void;
+  onSelectThread: (
+    thread: Thread,
+    workspaceId: string,
+    event?: MouseEvent<HTMLButtonElement>,
+  ) => void;
   onToggleBulkSelectThread?: (thread: Thread, shiftKey: boolean) => void;
   onEditThreadTags?: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
@@ -88,7 +99,11 @@ export interface WorkspaceSidebarGroupProps {
   onRelocate: (workspaceId: string) => void;
   onRequestRemove: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
-  onForkThread?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onForkThread?: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   resolveForkAvailability?: (
     thread: Thread,
     workspace: Workspace,
@@ -535,11 +550,15 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   workspace,
   threads,
   activeThreadId,
+  multiSelectedThreadIds,
+  isMultiSelectMode = false,
   isSelectedWorkspace,
   isCollapsed,
   showAllThreads = false,
   selectionMode = false,
   selectedThreadIds,
+  visibleUnpinnedLimit: controlledVisibleLimit,
+  onShowMore,
   locale,
   platform = "windows",
   logFilePath = null,
@@ -567,15 +586,25 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   onRequestDeleteThread,
 }: WorkspaceSidebarGroupProps) {
   const { t } = useTranslation();
-  const [visibleUnpinnedLimit, setVisibleUnpinnedLimit] = useState(
+  const [uncontrolledVisibleLimit, setUncontrolledVisibleLimit] = useState(
     DEFAULT_VISIBLE_UNPINNED_THREADS,
   );
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const visibleUnpinnedLimit =
+    controlledVisibleLimit ?? uncontrolledVisibleLimit;
   const handleSelectRow = useCallback(
-    (thread: Thread) => onSelectThread(thread, workspace.id),
+    (thread: Thread, event?: MouseEvent<HTMLButtonElement>) =>
+      onSelectThread(thread, workspace.id, event),
     [onSelectThread, workspace.id],
   );
+  const handleShowMoreClick = useCallback(() => {
+    if (onShowMore) {
+      onShowMore(workspace.id);
+      return;
+    }
+    setUncontrolledVisibleLimit((prev) => prev + SHOW_MORE_THREADS_STEP);
+  }, [onShowMore, workspace.id]);
 
   const { visible, remainingCount } = sliceVisibleWorkspaceThreads(
     threads,
@@ -681,6 +710,10 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   isSelected={activeThreadId === thread.id}
                   selectionMode={selectionMode}
                   isBulkSelected={Boolean(selectedThreadIds?.has(thread.id))}
+                  isMultiSelected={Boolean(
+                    multiSelectedThreadIds?.has(thread.id),
+                  )}
+                  isMultiSelectMode={isMultiSelectMode}
                   platform={platform}
                   logFilePath={logFilePath}
                   hostActionsAvailable={hostActionsAvailable}
@@ -709,11 +742,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   type="button"
                   variant="ghost"
                   size="xs"
-                  onClick={() =>
-                    setVisibleUnpinnedLimit(
-                      (prev) => prev + SHOW_MORE_THREADS_STEP,
-                    )
-                  }
+                  onClick={handleShowMoreClick}
                   className="ml-8.5 h-auto justify-start p-0 py-1 text-sm font-normal text-subtle-foreground hover:bg-transparent hover:text-foreground"
                 >
                   {t("sidebar.showMoreThreads", { count: remainingCount })}

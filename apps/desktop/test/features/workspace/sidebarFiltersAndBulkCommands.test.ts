@@ -14,10 +14,12 @@ import {
 import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";
 import {
-  archiveWorkspaceThreadsBatch,
-  deleteWorkspaceThreadsBatch,
-  THREADS_QUERY_KEY,
+  bulkArchiveWorkspaceThreads,
+  bulkDeleteWorkspaceThreads,
   updateWorkspaceThreadsTags,
+} from "@/features/workspace/workspaceBulkCommands";
+import {
+  THREADS_QUERY_KEY,
   useWorkspaceCommandStore,
 } from "@/features/workspace/workspaceCommands";
 import {
@@ -239,7 +241,7 @@ describe("sidebar batch workspace commands", () => {
     ]);
   });
 
-  test("archiveWorkspaceThreadsBatch archives idle threads, skips active ones, emits Undo toast, and restores on Undo", async () => {
+  test("bulkArchiveWorkspaceThreads archives idle threads, skips active ones, emits Undo toast, and restores on Undo", async () => {
     startShellLifecycleForTests();
     const queryClient = new QueryClient();
     const t1 = makeThread({ id: "t-1" });
@@ -264,7 +266,7 @@ describe("sidebar batch workspace commands", () => {
 
     const toastCapture = createToastCapture();
     try {
-      const result = await archiveWorkspaceThreadsBatch(["t-1", "t-2"], {
+      const result = await bulkArchiveWorkspaceThreads(["t-1", "t-2"], {
         queryClient,
       });
 
@@ -289,7 +291,7 @@ describe("sidebar batch workspace commands", () => {
     }
   });
 
-  test("deleteWorkspaceThreadsBatch deletes selected active threads and resets active view", async () => {
+  test("bulkDeleteWorkspaceThreads deletes selected active threads and resets active view", async () => {
     startShellLifecycleForTests();
     const queryClient = new QueryClient();
     const t1 = makeThread({ id: "t-1" });
@@ -314,7 +316,7 @@ describe("sidebar batch workspace commands", () => {
       },
     });
 
-    const result = await deleteWorkspaceThreadsBatch(["t-1", "t-2"], {
+    const result = await bulkDeleteWorkspaceThreads(["t-1", "t-2"], {
       queryClient,
     });
 

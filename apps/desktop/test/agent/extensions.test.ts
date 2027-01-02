@@ -6,16 +6,26 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   COMMAND_FAILURE_CODES,
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_SKILLS_REGISTRY_URL,
   EXTERNAL_MCP_PING_TIMEOUT_MS,
   EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
   EXTERNAL_MCP_PROBE_TIMEOUT_MS,
   EXTERNAL_MCP_STDERR_MAX_BYTES,
   MAX_PROJECT_RULE_PREVIEW_BYTES,
+  MAX_SKILL_ARCHIVE_BYTES,
   MAX_SKILL_DESCRIPTION_CHARS,
+  MAX_SKILL_DIRECTORY_DEPTH,
+  MAX_SKILL_FILES,
+  MAX_SKILL_UNPACKED_BYTES,
   MAX_USER_EXTERNAL_MCP_SERVERS,
   MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
   MAX_WORKSPACE_PROJECT_RULES,
   MAX_WORKSPACE_SKILLS,
+  SKILLS_REGISTRY_MAX_RESPONSE_BYTES,
+  SKILLS_REGISTRY_MAX_RESULTS,
+  SKILLS_REGISTRY_SEARCH_TIMEOUT_MS,
+  SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS,
+  SKILLS_REMOTE_MAX_REDIRECTS,
 } from "@pamu/contracts";
 import {
   installFakeTauriBridge,
@@ -32,11 +42,16 @@ import {
   createExternalMcpServer,
   deleteExternalMcpServer,
   getWorkspaceExtensions,
+  importLocalSkill,
+  installRemoteSkill,
   listExternalMcpServers,
   probeExternalMcp,
+  searchRemoteSkills,
   setWorkspaceExtensionOverride,
   signOutExternalMcpOAuth,
   startExternalMcpOAuthLogin,
+  syncSkill,
+  uninstallSkill,
   updateExternalMcpServer,
 } from "@/agent/extensions";
 
@@ -54,6 +69,16 @@ describe("workspace extensions and external MCP transport and contracts", () => 
     expect(MAX_PROJECT_RULE_PREVIEW_BYTES).toBe(100 * 1024);
     expect(MAX_WORKSPACE_SKILLS).toBe(128);
     expect(MAX_SKILL_DESCRIPTION_CHARS).toBe(250);
+    expect(MAX_SKILL_ARCHIVE_BYTES).toBe(32 * 1024 * 1024);
+    expect(MAX_SKILL_UNPACKED_BYTES).toBe(64 * 1024 * 1024);
+    expect(MAX_SKILL_FILES).toBe(500);
+    expect(MAX_SKILL_DIRECTORY_DEPTH).toBe(8);
+    expect(DEFAULT_SKILLS_REGISTRY_URL).toBe("https://skills.sh/api/search");
+    expect(SKILLS_REGISTRY_SEARCH_TIMEOUT_MS).toBe(15_000);
+    expect(SKILLS_REGISTRY_MAX_RESPONSE_BYTES).toBe(2 * 1024 * 1024);
+    expect(SKILLS_REGISTRY_MAX_RESULTS).toBe(50);
+    expect(SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS).toBe(60_000);
+    expect(SKILLS_REMOTE_MAX_REDIRECTS).toBe(3);
     expect(EXTERNAL_MCP_STDERR_MAX_BYTES).toBe(4 * 1024);
     expect(EXTERNAL_MCP_PROBE_TIMEOUT_MS).toBe(20_000);
     expect(EXTERNAL_MCP_PING_TIMEOUT_MS).toBe(5_000);
@@ -67,6 +92,18 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       "external_mcp_probe_failed",
       "external_mcp_probe_timeout",
       "workspace_extension_not_ready",
+      "skill_not_found",
+      "skill_package_invalid",
+      "skill_archive_too_large",
+      "skill_unpacked_too_large",
+      "skill_too_many_files",
+      "skill_depth_exceeded",
+      "skill_unsafe_path",
+      "skill_trash_failed",
+      "skill_registry_unavailable",
+      "skill_remote_source_invalid",
+      "skill_remote_target_blocked",
+      "skill_remote_download_failed",
     ] as const) {
       expect(COMMAND_FAILURE_CODES).toContain(code);
       const decoded = decodeCommandFailure({
@@ -102,6 +139,11 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         agent_get_workspace_extensions: () => ({}),
         agent_set_workspace_extension_override: () => ({}),
         agent_probe_external_mcp: () => ({}),
+        agent_import_local_skill: () => ({}),
+        agent_sync_skill: () => ({}),
+        agent_uninstall_skill: () => ({}),
+        agent_search_remote_skills: () => ({}),
+        agent_install_remote_skill: () => ({}),
       },
     });
 
@@ -143,6 +185,36 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       serverId: "github",
       workspaceId: "ws-1",
     });
+    await importLocalSkill({
+      sourcePath: "/skills/deploy.zip",
+      scope: "workspace",
+      workspaceId: "ws-1",
+      overwriteConflicts: false,
+    });
+    await syncSkill({
+      scope: "workspace",
+      workspaceId: "ws-1",
+      skillSlug: "deploy",
+      overwriteConflicts: false,
+    });
+    await uninstallSkill({
+      scope: "workspace",
+      workspaceId: "ws-1",
+      skillSlug: "deploy",
+      force: false,
+    });
+    await searchRemoteSkills({
+      query: "react",
+      limit: 20,
+    });
+    await installRemoteSkill({
+      source: "acme/demo-skills",
+      gitRef: "main",
+      subpath: "skills/react",
+      scope: "workspace",
+      workspaceId: "ws-1",
+      overwriteConflicts: false,
+    });
 
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "shell_list_external_mcp_servers",
@@ -156,6 +228,11 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       "agent_get_workspace_extensions",
       "agent_set_workspace_extension_override",
       "agent_probe_external_mcp",
+      "agent_import_local_skill",
+      "agent_sync_skill",
+      "agent_uninstall_skill",
+      "agent_search_remote_skills",
+      "agent_install_remote_skill",
     ]);
   });
 
@@ -233,6 +310,58 @@ describe("workspace extensions and external MCP transport and contracts", () => 
           latencyMs: 42,
           diagnostic: null,
         }),
+        importLocalSkill: async (req) => ({
+          status: "applied",
+          skillSlug: "deploy",
+          skillName: "deploy",
+          scope: req.scope,
+          canonicalPath: ".agents/skills/deploy",
+          syncedTargets: [],
+          conflicts: [],
+        }),
+        syncSkill: async (req) => ({
+          status: "applied",
+          skillSlug: req.skillSlug,
+          skillName: req.skillSlug,
+          scope: req.scope,
+          canonicalPath: `.agents/skills/${req.skillSlug}`,
+          syncedTargets: [],
+          conflicts: [],
+        }),
+        uninstallSkill: async (req) => ({
+          status: "applied",
+          skillSlug: req.skillSlug,
+          scope: req.scope,
+          trashedPath: `.agents/skills/${req.skillSlug}`,
+          removedTargets: [],
+          skippedTargets: [],
+          conflicts: [],
+        }),
+        searchRemoteSkills: async (req) => ({
+          query: req.query,
+          items: [
+            {
+              id: "acme/skills/react-audit",
+              skillId: "react-audit",
+              name: "React Audit",
+              description: "Audit React apps",
+              source: "acme/skills",
+              subpath: "skills/react-audit",
+              installs: 1200,
+              url: "https://skills.sh/acme/skills/react-audit",
+            },
+          ],
+          truncated: false,
+        }),
+        installRemoteSkill: async (req) => ({
+          status: "applied",
+          skillSlug: "react-audit",
+          skillName: "React Audit",
+          scope: req.scope,
+          canonicalPath: ".agents/skills/react-audit",
+          syncedTargets: [],
+          conflicts: [],
+        }),
       },
     });
 
@@ -270,5 +399,27 @@ describe("workspace extensions and external MCP transport and contracts", () => 
     expect(override.isEnabled).toBe(false);
     const probe = await probeExternalMcp({ serverId: "github" });
     expect(probe.toolCount).toBe(2);
+    const imported = await importLocalSkill({
+      sourcePath: "/skills/deploy",
+      scope: "user_global",
+    });
+    expect(imported.status).toBe("applied");
+    const synced = await syncSkill({
+      scope: "user_global",
+      skillSlug: "deploy",
+    });
+    expect(synced.skillSlug).toBe("deploy");
+    const uninstalled = await uninstallSkill({
+      scope: "user_global",
+      skillSlug: "deploy",
+    });
+    expect(uninstalled.status).toBe("applied");
+    const searched = await searchRemoteSkills({ query: "react" });
+    expect(searched.items).toHaveLength(1);
+    const remoteInstalled = await installRemoteSkill({
+      source: "acme/skills",
+      scope: "user_global",
+    });
+    expect(remoteInstalled.skillSlug).toBe("react-audit");
   });
 });

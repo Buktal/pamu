@@ -1,12 +1,19 @@
 /**
  * Renders the full-height workspace sidebar on the left edge of the outer shell.
- * Pairs a clean brand header, flat primary actions, quick status/tag filters, workspace/thread tree,
- * multi-select bulk action bar, confirmation modals, and compact footer.
+ * Pairs a clean brand header, flat primary actions, "Pending / Unread" & status/tag filters,
+ * workspace/thread tree (including unmatched fallback threads), floating multi-select
+ * batch/bulk action bars, confirmation & tag dialogs, and compact footer.
  */
 
 import type { HostPlatform, ShortcutBindingOverride } from "@pamu/contracts";
 import { cn } from "cn";
-import { Clock, ListChecks, MessageCirclePlus, Search } from "lucide-react";
+import {
+  Clock,
+  ListChecks,
+  ListFilter,
+  MessageCirclePlus,
+  Search,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -21,16 +28,10 @@ import {
   ShellSidebarFooter,
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
-import { resolveActiveLogFilePath } from "@/features/shell/thread-menu";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
-import {
-  useDialogStore,
-  useLayoutStore,
-  useNavigationStore,
-  useSettingsStore,
-} from "@/state";
+import { SidebarBatchActionBar } from "./SidebarBatchActionBar";
 import { SidebarBulkActionBar } from "./SidebarBulkActionBar";
 import { SidebarDialogs } from "./SidebarDialogs";
 import {
@@ -94,77 +95,115 @@ function SidebarPrimaryActions({
   );
 }
 
-// Renders the workspace section heading with the search trigger and multi-select toggle button.
-function SidebarThreadListHeader({
+// Renders the workspace section heading, search trigger, multi-select toggle, and Pending / Unread toggle.
+export function SidebarThreadListHeader({
   searchDialogOpen,
   searchShortcut,
   isMac,
-  selectionMode,
-  hasThreads,
+  attentionOnly,
+  attentionCount,
+  selectionMode = false,
+  hasThreads = false,
   onOpenSearch,
+  onToggleAttentionOnly,
   onToggleSelectionMode,
 }: {
   searchDialogOpen: boolean;
   searchShortcut: string;
   isMac: boolean;
-  selectionMode: boolean;
-  hasThreads: boolean;
+  attentionOnly: boolean;
+  attentionCount: number;
+  selectionMode?: boolean;
+  hasThreads?: boolean;
   onOpenSearch: () => void;
-  onToggleSelectionMode: () => void;
+  onToggleAttentionOnly: () => void;
+  onToggleSelectionMode?: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex min-w-0 shrink-0 items-center gap-1 pr-1.5 pb-1.5 pl-2.5">
-      <span className="min-w-0 flex-1 truncate px-2.5 text-sm font-medium text-muted-foreground">
-        {t("sidebar.projectsGroup")}
-      </span>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid="sidebar-search-trigger"
-              aria-label={t("sidebar.searchToggle")}
-              aria-expanded={searchDialogOpen}
-              onClick={onOpenSearch}
-              className="shrink-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-            />
-          }
-        >
-          <Search className="size-3.5" />
-        </TooltipTrigger>
-        <AppTooltipContent side="top">
-          <ShortcutTooltipContent
-            label={t("sidebar.searchToggle")}
-            shortcut={searchShortcut}
-            isMac={isMac}
-          />
-        </AppTooltipContent>
-      </Tooltip>
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        data-testid="sidebar-select-mode-toggle"
-        aria-pressed={selectionMode}
-        disabled={!hasThreads && !selectionMode}
-        onClick={onToggleSelectionMode}
-        className={cn(
-          "h-6 shrink-0 gap-1 rounded-md px-2 text-xs",
-          selectionMode
-            ? "bg-primary-surface font-medium text-primary-surface-foreground hover:bg-primary-surface"
-            : "font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
-        )}
-      >
-        <ListChecks className="size-3" />
-        <span>
-          {selectionMode
-            ? t("sidebar.selectModeDone")
-            : t("sidebar.selectMode")}
+    <div className="flex min-w-0 shrink-0 flex-col gap-1 pr-1.5 pb-1.5 pl-2.5">
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="min-w-0 flex-1 truncate px-2.5 text-sm font-medium text-muted-foreground">
+          {t("sidebar.projectsGroup")}
         </span>
-      </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="sidebar-search-trigger"
+                aria-label={t("sidebar.searchToggle")}
+                aria-expanded={searchDialogOpen}
+                onClick={onOpenSearch}
+                className="shrink-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+              />
+            }
+          >
+            <Search className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <ShortcutTooltipContent
+              label={t("sidebar.searchToggle")}
+              shortcut={searchShortcut}
+              isMac={isMac}
+            />
+          </AppTooltipContent>
+        </Tooltip>
+        {onToggleSelectionMode ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            data-testid="sidebar-select-mode-toggle"
+            aria-pressed={selectionMode}
+            disabled={!hasThreads && !selectionMode}
+            onClick={onToggleSelectionMode}
+            className={cn(
+              "h-6 shrink-0 gap-1 rounded-md px-2 text-xs",
+              selectionMode
+                ? "bg-primary-surface font-medium text-primary-surface-foreground hover:bg-primary-surface"
+                : "font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+            )}
+          >
+            <ListChecks className="size-3" />
+            <span>
+              {selectionMode
+                ? t("sidebar.selectModeDone")
+                : t("sidebar.selectMode")}
+            </span>
+          </Button>
+        ) : null}
+      </div>
+
+      <div className="flex min-w-0 items-center px-1">
+        <Button
+          type="button"
+          variant={attentionOnly ? "secondary" : "ghost"}
+          size="sm"
+          data-testid="sidebar-attention-filter"
+          aria-pressed={attentionOnly}
+          onClick={onToggleAttentionOnly}
+          className={cn(
+            "h-7 max-w-full justify-start gap-1.5 rounded-md px-2 text-sm",
+            attentionOnly
+              ? "bg-selected font-medium text-foreground hover:bg-selected hover:text-foreground"
+              : "font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+          )}
+        >
+          <ListFilter className="size-3.5 shrink-0" />
+          <span className="truncate">{t("sidebar.attentionFilter")}</span>
+          {attentionCount > 0 && (
+            <span
+              data-testid="sidebar-attention-filter-count"
+              className="rounded-sm bg-surface px-1.5 text-xs font-medium text-muted-foreground tabular-nums"
+            >
+              {attentionCount}
+            </span>
+          )}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -191,9 +230,40 @@ function SidebarEmptyWorkspaces() {
   );
 }
 
+// Renders the quiet empty state shown when the Pending / Unread filter matches zero chats.
+export function SidebarAttentionEmptyState({
+  onReset,
+}: {
+  onReset: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="sidebar-attention-empty"
+      className="flex flex-col items-start gap-1.5 py-3 pr-4 pl-5"
+    >
+      <span className="text-sm text-subtle-foreground">
+        {t("sidebar.attentionEmptyTitle")}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        data-testid="sidebar-attention-empty-reset"
+        onClick={onReset}
+        className="h-auto p-0 text-sm font-normal text-primary-surface-foreground hover:bg-transparent hover:underline"
+      >
+        {t("sidebar.attentionEmptyReset")}
+      </Button>
+    </div>
+  );
+}
+
 // Renders the scrollable workspace viewport, separating loading, error/retry, empty, filtered-empty, and populated states.
 function SidebarScrollBody({
   hasGroups,
+  hasDisplayedItems,
+  attentionOnly,
   hasActiveFilter,
   hasAnyWorkspaces,
   workspacesLoading,
@@ -203,9 +273,12 @@ function SidebarScrollBody({
   onClearFilters,
   onRetryWorkspaces,
   onRetryThreads,
+  onResetAttentionFilter,
   workspaceList,
 }: {
   hasGroups: boolean;
+  hasDisplayedItems: boolean;
+  attentionOnly: boolean;
   hasActiveFilter: boolean;
   hasAnyWorkspaces: boolean;
   workspacesLoading: boolean;
@@ -215,6 +288,7 @@ function SidebarScrollBody({
   onClearFilters: () => void;
   onRetryWorkspaces: () => void;
   onRetryThreads: () => void;
+  onResetAttentionFilter: () => void;
   workspaceList: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -229,6 +303,8 @@ function SidebarScrollBody({
           />
         ) : workspacesLoading || threadsLoading ? (
           <SidebarLoadingSkeleton />
+        ) : attentionOnly ? (
+          <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
         ) : hasActiveFilter && hasAnyWorkspaces ? (
           <SidebarFilteredEmptyState onClearFilters={onClearFilters} />
         ) : (
@@ -244,7 +320,11 @@ function SidebarScrollBody({
               onRetry={onRetryThreads}
             />
           ) : null}
-          {workspaceList}
+          {attentionOnly && !hasDisplayedItems ? (
+            <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
+          ) : (
+            workspaceList
+          )}
         </>
       )}
     </ScrollFadeViewport>
@@ -281,48 +361,24 @@ export function Sidebar({
 }: {
   showHeaderToggle?: boolean;
 }) {
-  const { t, i18n } = useTranslation();
-  const hostInfo = useSettingsStore((state) => state.hostInfo);
-  const platform = hostInfo.platform;
-  const logFilePath = resolveActiveLogFilePath(hostInfo.logDir);
-  const setActiveView = useNavigationStore((state) => state.setActiveView);
-  const openSchedules = useNavigationStore((state) => state.openSchedules);
-  const selectThread = useNavigationStore((state) => state.selectThread);
-  const startNewThread = useNavigationStore((state) => state.startNewThread);
-  const commandPaletteOpen = useDialogStore(
-    (state) => state.commandPaletteOpen,
-  );
-  const setCommandPaletteOpen = useDialogStore(
-    (state) => state.setCommandPaletteOpen,
-  );
-  const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
-  const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
-  const theme = useSettingsStore((state) => state.settings.theme);
-  const shortcutOverrides = useSettingsStore(
-    (state) => state.settings.shortcutOverrides,
-  );
-  const setTheme = useSettingsStore((state) => state.setTheme);
-  const ctrl = useSidebarController();
-
-  const isMac = platform === "macos";
+  const { t } = useTranslation();
+  const c = useSidebarController();
+  const isMac = c.platform === "macos";
   const { sidebarToggleShortcut, newThreadShortcut, searchShortcut } =
-    formatSidebarShortcuts(platform, shortcutOverrides);
-  const hasActiveThreads = ctrl.threadsQuery.threads.some(
-    (thread) => thread.archivedAt === null,
-  );
+    formatSidebarShortcuts(c.platform, c.shortcutOverrides);
 
   return (
     <aside
       aria-label={t("sidebar.threadListHeading")}
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
-      <ShellSidebarHeader platform={platform}>
+      <ShellSidebarHeader platform={c.platform}>
         {showHeaderToggle ? (
           <BrandSidebarToggleButton
-            sidebarOpen={sidebarOpen}
+            sidebarOpen={c.sidebarOpen}
             shortcutLabel={sidebarToggleShortcut}
             isMac={isMac}
-            onToggle={toggleSidebar}
+            onToggle={c.toggleSidebar}
           />
         ) : (
           <span aria-hidden="true" className="size-7 shrink-0" />
@@ -331,9 +387,15 @@ export function Sidebar({
 
       <SidebarPrimaryActions
         newThreadShortcut={newThreadShortcut}
-        schedulesActive={ctrl.activeView === "schedules"}
-        onStartNewThread={() => startNewThread()}
-        onOpenSchedules={openSchedules}
+        schedulesActive={c.activeView === "schedules"}
+        onStartNewThread={() => {
+          c.clearSelection();
+          c.startNewThread();
+        }}
+        onOpenSchedules={() => {
+          c.clearSelection();
+          c.openSchedules();
+        }}
       />
 
       <div
@@ -343,116 +405,143 @@ export function Sidebar({
 
       <div className="flex min-h-0 flex-1 flex-col pt-3">
         <SidebarThreadListHeader
-          searchDialogOpen={commandPaletteOpen}
+          searchDialogOpen={c.commandPaletteOpen}
           searchShortcut={searchShortcut}
           isMac={isMac}
-          selectionMode={ctrl.selection.selectionMode}
-          hasThreads={hasActiveThreads}
-          onOpenSearch={() => setCommandPaletteOpen(true)}
-          onToggleSelectionMode={ctrl.selection.toggleSelectionMode}
+          attentionOnly={c.attentionOnly}
+          attentionCount={c.attentionCount}
+          selectionMode={c.bulkSelection.selectionMode}
+          hasThreads={c.hasActiveThreads}
+          onOpenSearch={() => c.setCommandPaletteOpen(true)}
+          onToggleAttentionOnly={c.toggleAttentionOnly}
+          onToggleSelectionMode={c.bulkSelection.toggleSelectionMode}
         />
 
         <SidebarFilterStrip
-          statusFilter={ctrl.statusFilter}
-          tagFilter={ctrl.tagFilter}
-          availableTags={ctrl.availableTags}
-          onChangeStatusFilter={ctrl.setStatusFilter}
-          onChangeTagFilter={ctrl.setTagFilter}
+          statusFilter={c.statusFilter}
+          tagFilter={c.tagFilter}
+          availableTags={c.availableTags}
+          onChangeStatusFilter={c.setStatusFilter}
+          onChangeTagFilter={c.setTagFilter}
         />
 
         <SidebarScrollBody
-          hasGroups={
-            ctrl.grouped.groups.length > 0 ||
-            ctrl.grouped.unmatchedThreads.length > 0
+          hasGroups={c.hasGroups}
+          hasDisplayedItems={
+            c.displayedGroups.length > 0 ||
+            c.displayedUnmatchedThreads.length > 0
           }
-          hasActiveFilter={ctrl.hasActiveFilter}
-          hasAnyWorkspaces={
-            ctrl.workspacesQuery.workspaces.length > 0 || hasActiveThreads
-          }
-          workspacesLoading={ctrl.workspacesQuery.isLoading}
-          threadsLoading={ctrl.threadsQuery.isLoading}
-          workspacesError={ctrl.workspacesQuery.isError}
-          threadsError={ctrl.threadsQuery.isError}
-          onClearFilters={ctrl.handleClearFilters}
+          attentionOnly={c.attentionOnly}
+          hasActiveFilter={c.hasActiveFilter}
+          hasAnyWorkspaces={c.hasAnyWorkspaces}
+          workspacesLoading={c.workspacesLoading}
+          threadsLoading={c.threadsLoading}
+          workspacesError={c.workspacesError}
+          threadsError={c.threadsError}
+          onClearFilters={c.handleClearFilters}
           onRetryWorkspaces={() => {
-            void ctrl.workspacesQuery.refetch();
+            void c.refetchWorkspaces();
           }}
           onRetryThreads={() => {
-            void ctrl.threadsQuery.refetch();
+            void c.refetchThreads();
           }}
+          onResetAttentionFilter={c.clearAttentionOnly}
           workspaceList={
             <SidebarWorkspaceList
-              groups={ctrl.grouped.groups}
-              unmatchedThreads={ctrl.grouped.unmatchedThreads}
-              collapsedIds={ctrl.collapsedIds}
-              showAllThreads={ctrl.hasActiveFilter}
-              selectionMode={ctrl.selection.selectionMode}
-              selectedThreadIds={ctrl.selection.selectedThreadIds}
+              groups={c.displayedGroups}
+              unmatchedThreads={c.displayedUnmatchedThreads}
+              collapsedIds={c.collapsedIds}
+              showAllThreads={c.hasActiveFilter}
+              selectionMode={c.bulkSelection.selectionMode}
+              selectedThreadIds={c.bulkSelection.selectedThreadIds}
+              visibleUnpinnedLimits={c.visibleUnpinnedLimits}
+              attentionOnly={c.attentionOnly}
               activeWorkspaceId={
-                ctrl.activeView === "home" ? ctrl.activeWorkspaceId : null
+                c.activeView === "home" ? c.activeWorkspaceId : null
               }
-              activeThreadId={ctrl.effectiveActiveThreadId}
-              availableInstanceIds={ctrl.availableInstanceIds}
-              forkingThreadId={ctrl.forkingThreadId}
-              exportingThreadId={ctrl.exportingThreadId}
-              locale={i18n.language}
-              platform={platform}
-              logFilePath={logFilePath}
-              hostActionsAvailable={ctrl.hostActionsAvailable}
-              onToggleCollapse={ctrl.toggleWorkspaceCollapsed}
-              onSelectThread={selectThread}
-              onToggleBulkSelectThread={ctrl.handleToggleBulkSelectThread}
-              onEditThreadTags={ctrl.handleEditSingleThreadTags}
-              onQuickNewThread={ctrl.handleQuickNewThread}
-              onReorderWorkspaces={ctrl.handleReorderWorkspaces}
-              onRequestRemoveWorkspace={ctrl.handleRequestRemoveWorkspace}
-              onRenameThread={ctrl.handleRenameThread}
-              onForkThread={ctrl.handleForkThread}
-              onTogglePinThread={ctrl.handleTogglePinThread}
-              onArchiveThread={ctrl.handleArchiveThread}
-              onExportThread={ctrl.handleExportThread}
-              onRequestDeleteThread={ctrl.setPendingDeleteThread}
+              activeThreadId={c.effectiveActiveThreadId}
+              multiSelectedThreadIds={c.multiSelectedThreadIds}
+              isMultiSelectMode={c.batchSummary.count > 0}
+              availableInstanceIds={c.availableInstanceIds}
+              forkingThreadId={c.forkingThreadId}
+              exportingThreadId={c.exportingThreadId}
+              locale={c.locale}
+              platform={c.platform}
+              logFilePath={c.logFilePath}
+              hostActionsAvailable={c.hostActionsAvailable}
+              onToggleCollapse={c.toggleWorkspaceCollapsed}
+              onShowMoreThreads={c.handleShowMoreThreads}
+              onSelectThread={c.handleSelectThread}
+              onToggleBulkSelectThread={c.handleToggleBulkSelectThread}
+              onEditThreadTags={c.handleEditSingleThreadTags}
+              onQuickNewThread={c.handleQuickNewThread}
+              onReorderWorkspaces={c.handleReorderWorkspaces}
+              onRequestRemoveWorkspace={c.handleRequestRemoveWorkspace}
+              onRenameThread={c.handleRenameThread}
+              onForkThread={c.handleForkThread}
+              onTogglePinThread={c.handleTogglePinThread}
+              onArchiveThread={c.handleArchiveThread}
+              onExportThread={c.handleExportThread}
+              onRequestDeleteThread={c.setPendingDeleteThread}
             />
           }
         />
       </div>
 
-      {ctrl.selection.selectionMode ? (
+      {c.bulkSelection.selectionMode ? (
         <SidebarBulkActionBar
-          selectedCount={ctrl.selection.selectedCount}
-          visibleCount={ctrl.visibleThreadIds.length}
-          allVisibleSelected={ctrl.selection.allVisibleSelected}
-          busy={ctrl.bulkBusy}
-          onToggleSelectAll={ctrl.selection.toggleSelectAllVisible}
-          onArchive={() => void ctrl.handleBulkArchive()}
-          onEditTags={ctrl.handleBulkEditTags}
-          onDelete={ctrl.handleRequestBulkDelete}
-          onCancel={ctrl.selection.exitSelectionMode}
+          selectedCount={c.bulkSelection.selectedCount}
+          visibleCount={c.visibleThreadIds.length}
+          allVisibleSelected={c.bulkSelection.allVisibleSelected}
+          busy={c.bulkBusy}
+          onToggleSelectAll={c.bulkSelection.toggleSelectAllVisible}
+          onArchive={() => void c.handleBulkArchive()}
+          onEditTags={c.handleBulkEditTags}
+          onDelete={c.handleRequestBulkDelete}
+          onCancel={c.bulkSelection.exitSelectionMode}
         />
-      ) : null}
+      ) : (
+        <SidebarBatchActionBar
+          selectedCount={c.batchSummary.count}
+          archivableCount={c.batchSummary.archivableThreads.length}
+          allPinned={c.batchSummary.allPinned}
+          unreadCount={c.batchSummary.unreadThreadIds.length}
+          busyAction={c.batchBusyAction}
+          isMac={isMac}
+          onArchive={() => {
+            void c.handleBatchArchive();
+          }}
+          onTogglePin={() => {
+            void c.handleBatchTogglePin();
+          }}
+          onMarkRead={c.handleBatchMarkRead}
+          onDelete={c.handleRequestBatchDelete}
+          onClear={c.clearSelection}
+        />
+      )}
 
       <ShellSidebarFooter
-        theme={theme}
-        onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
+        theme={c.theme}
+        onSelectTheme={(nextTheme) => void c.setTheme(nextTheme)}
         settingsActive={false}
-        onOpenSettings={() => setActiveView("settings")}
+        onOpenSettings={() => c.setActiveView("settings")}
         leadingSlot={<SidebarFooterHelpMenu />}
       />
 
       <SidebarDialogs
-        pendingDeleteThread={ctrl.pendingDeleteThread}
-        pendingBatchDelete={ctrl.pendingBatchDelete}
-        pendingRemoveWorkspace={ctrl.pendingRemoveWorkspace}
-        tagDialogThreads={ctrl.tagDialogThreads}
-        suggestedTags={ctrl.availableTags}
-        onConfirmDeleteThread={ctrl.handleConfirmDeleteThread}
-        onConfirmBatchDelete={ctrl.handleConfirmBatchDelete}
-        onConfirmRemoveWorkspace={ctrl.handleConfirmRemoveWorkspace}
-        onSaveThreadTags={ctrl.handleSaveThreadTags}
-        onCloseDeleteThread={() => ctrl.setPendingDeleteThread(null)}
-        onCloseBatchDelete={() => ctrl.setPendingBatchDelete(null)}
-        onCloseRemoveWorkspace={() => ctrl.setPendingRemoveWorkspace(null)}
-        onCloseTagDialog={ctrl.closeTagDialog}
+        pendingDeleteThread={c.pendingDeleteThread}
+        pendingBatchDelete={c.pendingBatchDelete}
+        pendingRemoveWorkspace={c.pendingRemoveWorkspace}
+        tagDialogThreads={c.tagDialogThreads}
+        suggestedTags={c.availableTags}
+        onConfirmDeleteThread={c.handleConfirmDeleteThread}
+        onConfirmBatchDeleteThreads={c.handleConfirmBatchDelete}
+        onConfirmRemoveWorkspace={c.handleConfirmRemoveWorkspace}
+        onSaveThreadTags={c.handleSaveThreadTags}
+        onCloseDeleteThread={() => c.setPendingDeleteThread(null)}
+        onCloseBatchDelete={c.closeBatchDelete}
+        onCloseRemoveWorkspace={c.closeRemoveWorkspace}
+        onCloseTagDialog={c.closeTagDialog}
       />
     </aside>
   );

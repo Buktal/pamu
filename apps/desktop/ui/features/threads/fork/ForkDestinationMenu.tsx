@@ -1,12 +1,13 @@
 /**
  * Fork destination selector used on completed assistant turn hover bars.
- * In Git repositories opens a two-option popover menu (current root vs new managed Worktree);
- * in plain non-Git folders triggers an immediate `current_root` fork in a single click.
+ * In Git repositories opens a popover menu (current root, new managed Worktree, and optional
+ * carry-uncommitted-changes when the current execution root is dirty); in plain non-Git folders
+ * triggers an immediate `current_root` fork in a single click.
  */
 
 import type { ForkThreadTarget } from "@pamu/contracts";
 import { cn } from "cn";
-import { FolderGit2, FolderOpen, GitFork } from "lucide-react";
+import { FileDiff, FolderGit2, FolderOpen, GitFork } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -24,19 +25,94 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ForkAvailability } from "./forkModel";
+import type { ForkThreadOptions } from "./forkThreadCommand";
+
+export interface ForkDestinationMenuItemsProps {
+  hasUncommittedChanges?: boolean;
+  onSelect: (target: ForkThreadTarget, options?: ForkThreadOptions) => void;
+}
+
+// Renders fork destination items for Git repositories, surfacing carry-uncommitted-changes when dirty.
+export function ForkDestinationMenuItems({
+  hasUncommittedChanges = false,
+  onSelect,
+}: ForkDestinationMenuItemsProps) {
+  const { t } = useTranslation();
+
+  return (
+    <DropdownMenuGroup>
+      <AppDropdownMenuItem
+        data-testid="fork-target-current-root"
+        onClick={() => onSelect("current_root")}
+        className="flex items-start gap-2.5 px-2.5 py-2"
+      >
+        <FolderOpen className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
+            {t("thread.forkTargetCurrentRoot")}
+          </span>
+          <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
+            {t("thread.forkTargetCurrentRootHint")}
+          </span>
+        </div>
+      </AppDropdownMenuItem>
+
+      <AppDropdownMenuItem
+        data-testid="fork-target-new-worktree"
+        onClick={() => onSelect("new_worktree")}
+        className="flex items-start gap-2.5 px-2.5 py-2"
+      >
+        <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
+            {t("thread.forkTargetNewWorktree")}
+          </span>
+          <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
+            {t("thread.forkTargetNewWorktreeHint")}
+          </span>
+        </div>
+      </AppDropdownMenuItem>
+
+      {hasUncommittedChanges && (
+        <AppDropdownMenuItem
+          data-testid="fork-target-new-worktree-carry"
+          onClick={() =>
+            onSelect("new_worktree", { carryUncommittedChanges: true })
+          }
+          className="flex items-start gap-2.5 px-2.5 py-2"
+        >
+          <FileDiff className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
+              {t("thread.forkTargetNewWorktreeCarry")}
+            </span>
+            <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
+              {t("thread.forkTargetNewWorktreeCarryHint")}
+            </span>
+          </div>
+        </AppDropdownMenuItem>
+      )}
+    </DropdownMenuGroup>
+  );
+}
 
 export interface ForkDestinationMenuProps {
   turnId: string;
   isGitRepo: boolean;
+  hasUncommittedChanges?: boolean;
   availability: ForkAvailability;
   isForking: boolean;
-  onSelectTarget: (target: ForkThreadTarget) => void;
+  onSelectTarget: (
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => void;
 }
 
-// Renders the turn-tail "Fork from here" trigger with Git two-target popover or single-click plain-folder fork.
+// Renders the turn-tail "Fork from here" trigger with Git target popover or single-click plain-folder fork.
 export function ForkDestinationMenu({
   turnId,
   isGitRepo,
+  hasUncommittedChanges = false,
   availability,
   isForking,
   onSelectTarget,
@@ -130,45 +206,13 @@ export function ForkDestinationMenu({
         data-testid="fork-destination-menu"
         className="w-76 max-w-80"
       >
-        <DropdownMenuGroup>
-          <AppDropdownMenuItem
-            data-testid="fork-target-current-root"
-            onClick={() => {
-              setOpen(false);
-              onSelectTarget("current_root");
-            }}
-            className="flex items-start gap-2.5 px-2.5 py-2"
-          >
-            <FolderOpen className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
-                {t("thread.forkTargetCurrentRoot")}
-              </span>
-              <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
-                {t("thread.forkTargetCurrentRootHint")}
-              </span>
-            </div>
-          </AppDropdownMenuItem>
-
-          <AppDropdownMenuItem
-            data-testid="fork-target-new-worktree"
-            onClick={() => {
-              setOpen(false);
-              onSelectTarget("new_worktree");
-            }}
-            className="flex items-start gap-2.5 px-2.5 py-2"
-          >
-            <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
-                {t("thread.forkTargetNewWorktree")}
-              </span>
-              <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
-                {t("thread.forkTargetNewWorktreeHint")}
-              </span>
-            </div>
-          </AppDropdownMenuItem>
-        </DropdownMenuGroup>
+        <ForkDestinationMenuItems
+          hasUncommittedChanges={hasUncommittedChanges}
+          onSelect={(target, options) => {
+            setOpen(false);
+            onSelectTarget(target, options);
+          }}
+        />
       </AppDropdownMenuContent>
     </DropdownMenu>
   );

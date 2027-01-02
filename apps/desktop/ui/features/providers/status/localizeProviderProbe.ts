@@ -308,6 +308,14 @@ export function localizeProviderAuthDetail(
   if (apiUnauth?.[1]) {
     return t("provider.authDetailApiUnauthorized", { code: apiUnauth[1] });
   }
+  const apiModelsUnavailable = trimmed.match(
+    /^API endpoint returned HTTP (\d+); \/models is unavailable$/,
+  );
+  if (apiModelsUnavailable?.[1]) {
+    return t("provider.testResultModelsUnsupported", {
+      code: apiModelsUnavailable[1],
+    });
+  }
   const apiStatus = trimmed.match(/^API endpoint returned HTTP (\d+)$/);
   if (apiStatus?.[1]) {
     return t("provider.authDetailApiHttpStatus", { code: apiStatus[1] });

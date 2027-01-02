@@ -6,7 +6,7 @@
 import type { HostPlatform, Thread, ThreadExportFormat } from "@pamu/contracts";
 import { cn } from "cn";
 import { ChevronRight, Folder, FolderOpen } from "lucide-react";
-import { memo, useCallback, useState } from "react";
+import { type MouseEvent, memo, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -35,7 +35,11 @@ export interface UnmatchedThreadsSidebarGroupProps {
   hostActionsAvailable: boolean;
   exportingThreadId?: string | null;
   onToggleCollapse: (groupId: string) => void;
-  onSelectThread: (threadId: string, workspaceId: string | null) => void;
+  onSelectThread: (
+    threadId: string,
+    workspaceId: string | null,
+    event?: MouseEvent<HTMLButtonElement>,
+  ) => void;
   onToggleBulkSelectThread?: (thread: Thread, shiftKey: boolean) => void;
   onEditThreadTags?: (thread: Thread) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
@@ -79,7 +83,8 @@ export const UnmatchedThreadsSidebarGroup = memo(
       showAllThreads,
     );
     const handleSelectRow = useCallback(
-      (thread: Thread) => onSelectThread(thread.id, thread.workspaceId),
+      (thread: Thread, event?: MouseEvent<HTMLButtonElement>) =>
+        onSelectThread(thread.id, thread.workspaceId, event),
       [onSelectThread],
     );
 

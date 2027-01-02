@@ -1,8 +1,8 @@
 /**
- * Pure URL/credential helpers and stateful controller hook for the Global Outbound Proxy row.
- * Mirrors Rust proxy URL validation rules defined in `core/platform/src/http.rs`, preserves
- * unsaved user drafts across failed saves / optimistic store rollbacks, and auto-splits pasted
- * proxy URLs containing embedded `user:pass@` credentials into separate clean fields.
+ * Pure URL/credential/CA payload helpers and stateful controller hook for Global Outbound Proxy
+ * and Custom Root CA settings. Mirrors Rust proxy URL validation rules defined in
+ * `core/platform/src/http/`, preserves unsaved user drafts across failed saves / optimistic
+ * rollbacks, and auto-splits pasted proxy URLs carrying embedded `user:pass@` credentials.
  */
 
 import type {
@@ -13,6 +13,7 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsStore } from "@/state";
+import { normalizePathInput } from "@/state/settings/desktopSettingsModel";
 
 const ALLOWED_PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks5h:"];
 
@@ -27,6 +28,15 @@ interface PersistedProxySnapshot {
   customUrl: string;
   noProxy: string;
   username: string;
+}
+
+interface DraftState {
+  mode: OutboundProxyMode;
+  customUrl: string;
+  noProxy: string;
+  username: string;
+  password: string;
+  clearPassword: boolean;
 }
 
 // Safely decodes a percent-encoded credential component without throwing on raw `%` sequences.
@@ -64,7 +74,7 @@ function samePersistedProxy(
 }
 
 // Normalizes a user-entered proxy URL, prepending `http://` when no scheme is supplied.
-function normalizeCustomProxyUrl(raw: string): string {
+export function normalizeCustomProxyUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes("://")) return trimmed;
   return `http://${trimmed}`;
@@ -169,13 +179,19 @@ export function buildOutboundProxySavePayload(params: {
   };
 }
 
-interface DraftState {
-  mode: OutboundProxyMode;
-  customUrl: string;
-  noProxy: string;
-  username: string;
-  password: string;
-  clearPassword: boolean;
+// Builds a proxy patch updating strictly `customCaCertPath` while preserving active proxy mode and fields.
+export function buildCustomCaCertSavePayload(
+  current: OutboundProxySettings,
+  nextRawPath: string | null,
+): OutboundProxySettingsPatch {
+  return {
+    mode: current.mode,
+    customUrl: current.customUrl,
+    noProxy: current.noProxy,
+    username: current.username,
+    customCaCertPath:
+      nextRawPath !== null ? normalizePathInput(nextRawPath) : null,
+  };
 }
 
 // Creates a clean draft state initialized from a persisted outbound proxy snapshot.
@@ -253,6 +269,36 @@ function isProxyDraftDirty(
     draft.password.length > 0 ||
     draft.clearPassword
   );
+}
+
+// Builds input change handlers for the custom outbound proxy draft form.
+function createProxyDraftFieldHandlers(
+  setDraft: React.Dispatch<React.SetStateAction<DraftState>>,
+  setError: (value: string | null) => void,
+  setSavedNotice: (value: boolean) => void,
+) {
+  const updateDraft = (patch: Partial<DraftState>) => {
+    setDraft((prev) => ({ ...prev, ...patch }));
+    setSavedNotice(false);
+  };
+  return {
+    handleCustomUrlChange: (raw: string) => {
+      setDraft((prev) => applyCustomProxyUrlDraftChange(prev, raw));
+      setError(null);
+      setSavedNotice(false);
+    },
+    handleNoProxyChange: (noProxy: string) => updateDraft({ noProxy }),
+    handleUsernameChange: (username: string) => updateDraft({ username }),
+    handlePasswordChange: (password: string) => updateDraft({ password }),
+    handleToggleClearPassword: () => {
+      setDraft((prev) => ({
+        ...prev,
+        clearPassword: !prev.clearPassword,
+        password: "",
+      }));
+      setSavedNotice(false);
+    },
+  };
 }
 
 // Manages local proxy draft state, credential URL auto-parsing, and failure-safe draft preservation.
@@ -344,11 +390,6 @@ export function useOutboundProxySetting() {
     );
   };
 
-  const updateDraft = (patch: Partial<DraftState>) => {
-    setDraft((prev) => ({ ...prev, ...patch }));
-    setSavedNotice(false);
-  };
-
   return {
     ...draft,
     hasSavedPassword: Boolean(proxy.passwordSecretRef),
@@ -358,22 +399,7 @@ export function useOutboundProxySetting() {
     error,
     savedNotice,
     handleModeChange,
-    handleCustomUrlChange: (raw: string) => {
-      setDraft((prev) => applyCustomProxyUrlDraftChange(prev, raw));
-      setError(null);
-      setSavedNotice(false);
-    },
-    handleNoProxyChange: (noProxy: string) => updateDraft({ noProxy }),
-    handleUsernameChange: (username: string) => updateDraft({ username }),
-    handlePasswordChange: (password: string) => updateDraft({ password }),
-    handleToggleClearPassword: () => {
-      setDraft((prev) => ({
-        ...prev,
-        clearPassword: !prev.clearPassword,
-        password: "",
-      }));
-      setSavedNotice(false);
-    },
+    ...createProxyDraftFieldHandlers(setDraft, setError, setSavedNotice),
     handleSaveCustom,
   };
 }

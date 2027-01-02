@@ -1,27 +1,41 @@
 /**
- * Stateful controller hook backing `Sidebar`: owns workspace/thread queries, persisted collapse
- * state, single-shot active-thread auto-expansion, filter pills, multi-select bulk actions,
- * and thread/workspace action callbacks.
+ * Stateful controller hooks for the workspace sidebar: persisted collapse state and
+ * single-shot active-thread auto-expansion, attention-only & status/tag filtering,
+ * unmatched-thread fallback grouping, pagination state, multi-select state machines,
+ * single-thread mutations, tag editing, and floating batch actions.
  */
 
 import type {
   DeleteThreadOptions,
   ForkThreadTarget,
+  HostPlatform,
   Thread,
   ThreadExportFormat,
   Workspace,
-  WorkspaceRemovePreview,
 } from "@pamu/contracts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import type { TFunction } from "i18next";
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
-import { previewWorkspaceRemove } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
-import type { BatchDeleteTarget } from "@/components/thread-dialogs/BatchThreadDeleteDialog";
+import type { BatchDeleteTarget } from "@/components/thread-dialogs";
 import { useProviderInstances } from "@/features/providers/status";
 import { useScheduledTasksSubscription } from "@/features/schedules";
-import { archiveThreadWithUndoToast } from "@/features/shell/thread-menu";
+import {
+  archiveThreadWithUndoToast,
+  resolveActiveLogFilePath,
+} from "@/features/shell/thread-menu";
 import { useThreadExport } from "@/features/threads/export";
-import { executeForkThread } from "@/features/threads/fork";
+import {
+  executeForkThread,
+  type ForkThreadOptions,
+} from "@/features/threads/fork";
 import {
   useThreadsQuery,
   useWorkspacesQuery,
@@ -33,138 +47,493 @@ import {
   removeWorkspaceFromList,
   renameWorkspaceThread,
   reorderWorkspaceList,
+  restoreWorkspaceThreadsBatch,
+  setWorkspaceThreadsPinnedBatch,
   toggleThreadPinned,
-  updateWorkspaceThreadsTags,
 } from "@/features/workspace/workspaceCommands";
 import {
-  collectSidebarTags,
-  groupThreadsByWorkspace,
-  type SidebarStatusFilter,
+  DEFAULT_VISIBLE_UNPINNED_THREADS,
+  SHOW_MORE_THREADS_STEP,
+  type WorkspaceThreadGroup,
 } from "@/features/workspace/workspaceUtils";
+import { isModKeyPressed, useShortcut } from "@/lib/shortcuts";
 import {
   appToast,
-  resolveThreadLiveStatus,
+  useDialogStore,
   useLayoutStore,
   useNavigationStore,
+  useSettingsStore,
   useThreadActivityStore,
 } from "@/state";
-import { findOwningSidebarGroupId } from "./SidebarWorkspaceList";
+import type { SidebarBatchBusyAction } from "./SidebarBatchActionBar";
 import {
-  type UseSidebarSelectionResult,
-  useSidebarSelection,
-} from "./useSidebarSelection";
+  type PendingWorkspaceRemoval,
+  requestRemoveWorkspace,
+} from "./SidebarDialogs";
+import {
+  countAttentionThreads,
+  filterAttentionWorkspaceGroups,
+  isThreadAttentionActive,
+  type ThreadActivitySnapshot,
+} from "./sidebarAttentionFilter";
+import {
+  applySidebarThreadClick,
+  type BatchSelectionSummary,
+  clearSidebarSelection,
+  collectVisibleSidebarThreadIds,
+  deriveBatchSelectionSummary,
+  EMPTY_SIDEBAR_SELECTION,
+  reconcileSidebarSelection,
+  removeSidebarSelectionIds,
+  type SidebarThreadSelectionState,
+} from "./sidebarSelectionModel";
+import {
+  useSidebarBulkWorkflow,
+  useSidebarFilters,
+} from "./useSidebarFiltersAndBulk";
 
-// Removes empty workspaces immediately and stages a confirmation dialog when records would cascade.
-export async function requestRemoveWorkspace(
-  workspace: Workspace,
-  onStageConfirm: (target: {
-    workspace: Workspace;
-    preview: WorkspaceRemovePreview;
-  }) => void,
-): Promise<void> {
-  try {
-    const preview = await previewWorkspaceRemove(workspace.id);
-    if (
-      preview.activeThreadCount === 0 &&
-      preview.archivedThreadCount === 0 &&
-      preview.scheduledTaskCount === 0
-    ) {
-      await removeWorkspaceFromList(workspace.id);
-      return;
-    }
-    onStageConfirm({ workspace, preview });
-  } catch (error) {
-    appToast.errorFromUnknown(error, "errors.removeWorkspaceFailed");
-  }
+export { requestRemoveWorkspace };
+
+// Filters active unmatched threads down to entries currently requiring user attention.
+function filterAttentionUnmatchedThreads(
+  unmatchedThreads: readonly Thread[],
+  activitySnapshot: ThreadActivitySnapshot,
+): Thread[] {
+  return unmatchedThreads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      isThreadAttentionActive(activitySnapshot, thread.id),
+  );
 }
 
-// Owns sidebar status/tag filters and computes filtered workspace groups and visible thread IDs.
-function useSidebarFilters(
-  workspaces: readonly Workspace[],
-  threads: readonly Thread[],
-) {
-  const [statusFilter, setStatusFilter] = useState<SidebarStatusFilter>("all");
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const runningThreadIds = useThreadActivityStore(
-    (state) => state.runningThreadIds,
-  );
-  const pendingApprovalThreadIds = useThreadActivityStore(
-    (state) => state.pendingApprovalThreadIds,
-  );
-  const unreadOutcomeByThreadId = useThreadActivityStore(
-    (state) => state.unreadOutcomeByThreadId,
-  );
+// Manages attention-only filtering, per-workspace pagination limits, and visible ID order.
+function useSidebarListFilter(params: {
+  allGroups: readonly WorkspaceThreadGroup[];
+  unmatchedThreads: Thread[];
+  collapsedIds: Record<string, true>;
+  activitySnapshot: ThreadActivitySnapshot;
+}) {
+  const { allGroups, unmatchedThreads, collapsedIds, activitySnapshot } =
+    params;
+  const [attentionOnly, setAttentionOnly] = useState(false);
+  const [visibleUnpinnedLimits, setVisibleUnpinnedLimits] = useState<
+    Record<string, number>
+  >({});
 
-  const resolveLiveStatus = useCallback(
-    (threadId: string) =>
-      resolveThreadLiveStatus(
-        {
-          runningThreadIds,
-          pendingApprovalThreadIds,
-          unreadOutcomeByThreadId,
-        },
-        threadId,
-      ),
-    [pendingApprovalThreadIds, runningThreadIds, unreadOutcomeByThreadId],
+  const attentionUnmatched = useMemo(
+    () => filterAttentionUnmatchedThreads(unmatchedThreads, activitySnapshot),
+    [activitySnapshot, unmatchedThreads],
   );
-
-  const hasActiveFilter = statusFilter !== "all" || tagFilter !== null;
-  const availableTags = useMemo(() => collectSidebarTags(threads), [threads]);
-  const grouped = useMemo(
+  const attentionCount = useMemo(
     () =>
-      groupThreadsByWorkspace(workspaces, threads, "", {
-        status: statusFilter,
-        tag: tagFilter,
-        resolveLiveStatus,
+      countAttentionThreads(allGroups, activitySnapshot) +
+      attentionUnmatched.length,
+    [activitySnapshot, allGroups, attentionUnmatched.length],
+  );
+  const displayedGroups = useMemo(
+    () =>
+      attentionOnly
+        ? filterAttentionWorkspaceGroups(allGroups, activitySnapshot)
+        : allGroups,
+    [activitySnapshot, allGroups, attentionOnly],
+  );
+  const displayedUnmatchedThreads = attentionOnly
+    ? attentionUnmatched
+    : unmatchedThreads;
+  const orderedVisibleThreadIds = useMemo(
+    () =>
+      collectVisibleSidebarThreadIds({
+        groups: displayedGroups,
+        collapsedIds,
+        visibleUnpinnedLimits,
+        attentionOnly,
       }),
-    [resolveLiveStatus, statusFilter, tagFilter, threads, workspaces],
+    [attentionOnly, collapsedIds, displayedGroups, visibleUnpinnedLimits],
   );
-  const visibleThreadIds = useMemo(
-    () => [
-      ...grouped.groups.flatMap((group) =>
-        group.threads.map((thread) => thread.id),
-      ),
-      ...grouped.unmatchedThreads.map((thread) => thread.id),
-    ],
-    [grouped.groups, grouped.unmatchedThreads],
+
+  const toggleAttentionOnly = useCallback(
+    () => setAttentionOnly((prev) => !prev),
+    [],
   );
-  const handleClearFilters = useCallback(() => {
-    setStatusFilter("all");
-    setTagFilter(null);
+  const clearAttentionOnly = useCallback(() => setAttentionOnly(false), []);
+  const handleShowMoreThreads = useCallback((workspaceId: string) => {
+    setVisibleUnpinnedLimits((prev) => ({
+      ...prev,
+      [workspaceId]:
+        (prev[workspaceId] ?? DEFAULT_VISIBLE_UNPINNED_THREADS) +
+        SHOW_MORE_THREADS_STEP,
+    }));
   }, []);
 
   return {
-    statusFilter,
-    setStatusFilter,
-    tagFilter,
-    setTagFilter,
-    hasActiveFilter,
-    availableTags,
-    grouped,
-    visibleThreadIds,
-    handleClearFilters,
+    attentionOnly,
+    toggleAttentionOnly,
+    clearAttentionOnly,
+    attentionCount,
+    displayedGroups,
+    displayedUnmatchedThreads,
+    orderedVisibleThreadIds,
+    visibleUnpinnedLimits,
+    handleShowMoreThreads,
   };
 }
 
-// Bundles sidebar thread mutation callbacks (rename, fork, pin, archive, export, delete).
-function useSidebarThreadActions() {
-  const { exportingThreadId, runExport } = useThreadExport();
+// Manages multi-selection state, stale-ID convergence, workspace-switch reset, and Escape shortcut.
+function useSidebarMultiSelection(params: {
+  orderedVisibleThreadIds: readonly string[];
+  threadsById: ReadonlyMap<string, Thread>;
+  activitySnapshot: ThreadActivitySnapshot;
+  activeView: string;
+  activeWorkspaceId: string | null;
+  activeThreadId: string | null;
+  platform: HostPlatform;
+  selectThread: (threadId: string, workspaceId: string | null) => void;
+}) {
+  const {
+    orderedVisibleThreadIds,
+    threadsById,
+    activitySnapshot,
+    activeView,
+    activeWorkspaceId,
+    activeThreadId,
+    platform,
+    selectThread,
+  } = params;
+  const [selection, setSelection] = useState<SidebarThreadSelectionState>(
+    EMPTY_SIDEBAR_SELECTION,
+  );
+  const visibleThreadIdSet = useMemo(
+    () => new Set(orderedVisibleThreadIds),
+    [orderedVisibleThreadIds],
+  );
+  const effectiveSelection = useMemo(
+    () => reconcileSidebarSelection(selection, visibleThreadIdSet),
+    [selection, visibleThreadIdSet],
+  );
+
+  // Syncs reconciled state after deleted, archived, collapsed, or filtered threads leave view.
+  useEffect(() => {
+    if (effectiveSelection !== selection) {
+      setSelection(effectiveSelection);
+    }
+  }, [effectiveSelection, selection]);
+
+  // Clears active multi-selection when switching active workspace or leaving Home view.
+  const prevContextRef = useRef({ activeView, activeWorkspaceId });
+  useEffect(() => {
+    const prev = prevContextRef.current;
+    if (
+      prev.activeView !== activeView ||
+      prev.activeWorkspaceId !== activeWorkspaceId
+    ) {
+      prevContextRef.current = { activeView, activeWorkspaceId };
+      setSelection((current) => clearSidebarSelection(current));
+    }
+  }, [activeView, activeWorkspaceId]);
+
+  const clearSelection = useCallback(() => {
+    setSelection((current) => clearSidebarSelection(current));
+  }, []);
+
+  // Registers Escape to clear multi-selection ahead of global view close while yielding to modals.
+  useShortcut(
+    "close-view",
+    () => {
+      if (effectiveSelection.selectedIds.length === 0) return false;
+      clearSelection();
+      return true;
+    },
+    {
+      scope: "thread",
+      priority: 25,
+      allowWhenModalOpen: false,
+      enabled: effectiveSelection.selectedIds.length > 0,
+    },
+  );
+
+  const multiSelectedThreadIds = useMemo(
+    () => new Set(effectiveSelection.selectedIds),
+    [effectiveSelection.selectedIds],
+  );
+  const batchSummary = useMemo(
+    () =>
+      deriveBatchSelectionSummary(
+        effectiveSelection.selectedIds,
+        threadsById,
+        activitySnapshot,
+      ),
+    [activitySnapshot, effectiveSelection.selectedIds, threadsById],
+  );
+
+  const handleSelectThread = useCallback(
+    (
+      threadId: string,
+      workspaceId: string | null,
+      event?: MouseEvent<HTMLButtonElement>,
+    ) => {
+      const modifiers = {
+        shiftKey: Boolean(event?.shiftKey),
+        modKey: event ? isModKeyPressed(event, platform) : false,
+      };
+      if (!modifiers.shiftKey && !modifiers.modKey) {
+        setSelection((current) => clearSidebarSelection(current));
+        selectThread(threadId, workspaceId);
+        return;
+      }
+      const activeId = activeView === "home" ? activeThreadId : null;
+      setSelection((current) => {
+        const reconciled = reconcileSidebarSelection(
+          current,
+          visibleThreadIdSet,
+        );
+        return applySidebarThreadClick(reconciled, {
+          threadId,
+          orderedVisibleIds: orderedVisibleThreadIds,
+          activeThreadId: activeId,
+          modifiers,
+        }).selection;
+      });
+    },
+    [
+      activeThreadId,
+      activeView,
+      orderedVisibleThreadIds,
+      platform,
+      selectThread,
+      visibleThreadIdSet,
+    ],
+  );
+
+  return {
+    multiSelectedThreadIds,
+    batchSummary,
+    setSelection,
+    clearSelection,
+    handleSelectThread,
+  };
+}
+
+// Archives archivable selected threads, prunes archived IDs from selection, and emits an Undo toast.
+async function runBatchArchiveSelection(params: {
+  archivableThreads: readonly Thread[];
+  setSelection: React.Dispatch<
+    React.SetStateAction<SidebarThreadSelectionState>
+  >;
+  t: TFunction;
+}): Promise<void> {
+  const { archivedThreads } = await archiveWorkspaceThreadsBatch(
+    params.archivableThreads,
+  );
+  if (archivedThreads.length === 0) return;
+  const archivedIds = archivedThreads.map((thread) => thread.id);
+  params.setSelection((current) =>
+    removeSidebarSelectionIds(current, new Set(archivedIds)),
+  );
+  appToast.info(
+    params.t("sidebar.batchArchivedToast", { count: archivedThreads.length }),
+    {
+      action: {
+        label: params.t("sidebar.undoArchiveAction"),
+        onClick: () => {
+          void restoreWorkspaceThreadsBatch(archivedIds);
+        },
+      },
+    },
+  );
+}
+
+// Toggles pin state across selected threads needing updates and reconciles remaining selection IDs.
+async function runBatchTogglePinSelection(params: {
+  batchSummary: BatchSelectionSummary;
+  setSelection: React.Dispatch<
+    React.SetStateAction<SidebarThreadSelectionState>
+  >;
+  clearSelection: () => void;
+}): Promise<void> {
+  const { batchSummary, setSelection, clearSelection } = params;
+  const targetIds = batchSummary.selectedThreads
+    .filter((thread) => (thread.pinnedAt !== null) !== batchSummary.nextPinned)
+    .map((thread) => thread.id);
+  if (targetIds.length === 0) {
+    clearSelection();
+    return;
+  }
+  const { succeededIds, failedIds } = await setWorkspaceThreadsPinnedBatch(
+    targetIds,
+    batchSummary.nextPinned,
+  );
+  if (failedIds.length === 0) {
+    clearSelection();
+  } else if (succeededIds.length > 0) {
+    setSelection((current) =>
+      removeSidebarSelectionIds(current, new Set(succeededIds)),
+    );
+  }
+}
+
+// Manages floating bottom batch actions (Archive, Pin/Unpin, Mark read, confirmed Delete).
+function useSidebarBatchActions(params: {
+  batchSummary: BatchSelectionSummary;
+  threadsById: ReadonlyMap<string, Thread>;
+  setSelection: React.Dispatch<
+    React.SetStateAction<SidebarThreadSelectionState>
+  >;
+  clearSelection: () => void;
+}) {
+  const { batchSummary, threadsById, setSelection, clearSelection } = params;
+  const { t } = useTranslation();
+  const [batchBusyAction, setBatchBusyAction] =
+    useState<SidebarBatchBusyAction>(null);
+  const [pendingBatchDelete, setPendingBatchDelete] =
+    useState<BatchDeleteTarget | null>(null);
+
+  const handleBatchArchive = useCallback(async () => {
+    if (
+      batchBusyAction !== null ||
+      batchSummary.archivableThreads.length === 0
+    ) {
+      return;
+    }
+    setBatchBusyAction("archive");
+    try {
+      await runBatchArchiveSelection({
+        archivableThreads: batchSummary.archivableThreads,
+        setSelection,
+        t,
+      });
+    } finally {
+      setBatchBusyAction(null);
+    }
+  }, [batchBusyAction, batchSummary.archivableThreads, setSelection, t]);
+
+  const handleBatchTogglePin = useCallback(async () => {
+    if (batchBusyAction !== null || batchSummary.count === 0) return;
+    setBatchBusyAction("pin");
+    try {
+      await runBatchTogglePinSelection({
+        batchSummary,
+        setSelection,
+        clearSelection,
+      });
+    } finally {
+      setBatchBusyAction(null);
+    }
+  }, [batchBusyAction, batchSummary, clearSelection, setSelection]);
+
+  const handleBatchMarkRead = useCallback(() => {
+    if (batchBusyAction !== null || batchSummary.unreadThreadIds.length === 0) {
+      return;
+    }
+    useThreadActivityStore
+      .getState()
+      .markThreadsViewed(batchSummary.unreadThreadIds);
+    clearSelection();
+  }, [batchBusyAction, batchSummary.unreadThreadIds, clearSelection]);
+
+  const handleRequestBatchDelete = useCallback(() => {
+    if (batchBusyAction !== null || batchSummary.count === 0) return;
+    setPendingBatchDelete({
+      title: t("sidebar.batchDeleteTargetTitle", { count: batchSummary.count }),
+      threadIds: batchSummary.selectedThreads.map((thread) => thread.id),
+    });
+  }, [batchBusyAction, batchSummary, t]);
+
+  const handleConfirmBatchDelete = useCallback(
+    async (threadIds: string[]): Promise<boolean> => {
+      const targets = threadIds
+        .map((id) => threadsById.get(id))
+        .filter((thread): thread is Thread => thread !== undefined);
+      if (targets.length === 0) {
+        clearSelection();
+        return true;
+      }
+      setBatchBusyAction("delete");
+      try {
+        const { deletedIds } = await deleteWorkspaceThreadsBatch(targets);
+        if (deletedIds.length > 0) {
+          setSelection((current) =>
+            removeSidebarSelectionIds(current, new Set(deletedIds)),
+          );
+        }
+        return deletedIds.length > 0;
+      } finally {
+        setBatchBusyAction(null);
+      }
+    },
+    [clearSelection, setSelection, threadsById],
+  );
+
+  return {
+    batchBusyAction,
+    pendingBatchDelete,
+    closeBatchDelete: useCallback(() => setPendingBatchDelete(null), []),
+    handleBatchArchive,
+    handleBatchTogglePin,
+    handleBatchMarkRead,
+    handleRequestBatchDelete,
+    handleConfirmBatchDelete,
+  };
+}
+
+// Manages single-thread and workspace sidebar CRUD mutations and dialog staging.
+function useSidebarThreadMutations(params: {
+  setWorkspaceCollapsed: (workspaceId: string, collapsed: boolean) => void;
+  clearSelection: () => void;
+  startNewThread: (workspaceId?: string | null) => void;
+  runExport: (thread: Thread, format: ThreadExportFormat) => Promise<unknown>;
+}) {
+  const { setWorkspaceCollapsed, clearSelection, startNewThread, runExport } =
+    params;
   const [forkingThreadId, setForkingThreadId] = useState<string | null>(null);
   const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(
     null,
   );
+  const [pendingRemoveWorkspace, setPendingRemoveWorkspace] =
+    useState<PendingWorkspaceRemoval | null>(null);
+
+  const handleRequestRemoveWorkspace = useCallback((workspace: Workspace) => {
+    void requestRemoveWorkspace(workspace, setPendingRemoveWorkspace);
+  }, []);
+
+  const handleConfirmRemoveWorkspace = useCallback(
+    async (workspace: Workspace): Promise<boolean> =>
+      removeWorkspaceFromList(workspace.id),
+    [],
+  );
+
+  const handleQuickNewThread = useCallback(
+    (workspace: Workspace) => {
+      setWorkspaceCollapsed(workspace.id, false);
+      clearSelection();
+      startNewThread(workspace.id);
+    },
+    [clearSelection, setWorkspaceCollapsed, startNewThread],
+  );
+
+  const handleReorderWorkspaces = useCallback((nextIds: string[]) => {
+    void reorderWorkspaceList(nextIds);
+  }, []);
 
   const handleRenameThread = useCallback(
     async (thread: Thread, title: string): Promise<boolean> =>
       (await renameWorkspaceThread(thread.id, title)) !== null,
     [],
   );
+
   const handleForkThread = useCallback(
-    async (thread: Thread, target: ForkThreadTarget): Promise<void> => {
+    async (
+      thread: Thread,
+      target: ForkThreadTarget,
+      options?: ForkThreadOptions,
+    ): Promise<void> => {
       if (forkingThreadId !== null) return;
       setForkingThreadId(thread.id);
       try {
-        await executeForkThread({ sourceThreadId: thread.id, target });
+        await executeForkThread({
+          sourceThreadId: thread.id,
+          target,
+          carryUncommittedChanges: options?.carryUncommittedChanges,
+        });
       } finally {
         setForkingThreadId((current) =>
           current === thread.id ? null : current,
@@ -173,21 +542,28 @@ function useSidebarThreadActions() {
     },
     [forkingThreadId],
   );
+
   const handleTogglePinThread = useCallback(
     async (thread: Thread, pinned: boolean): Promise<void> => {
       await toggleThreadPinned(thread.id, pinned);
     },
     [],
   );
-  const handleArchiveThread = useCallback(async (thread: Thread) => {
-    await archiveThreadWithUndoToast(thread);
-  }, []);
+
+  const handleArchiveThread = useCallback(
+    async (thread: Thread): Promise<void> => {
+      await archiveThreadWithUndoToast(thread);
+    },
+    [],
+  );
+
   const handleExportThread = useCallback(
     (thread: Thread, format: ThreadExportFormat) => {
       void runExport(thread, format);
     },
     [runExport],
   );
+
   const handleConfirmDeleteThread = useCallback(
     async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> =>
       (await deleteWorkspaceThread(thread, { options })) !== null,
@@ -195,10 +571,18 @@ function useSidebarThreadActions() {
   );
 
   return {
-    exportingThreadId,
     forkingThreadId,
     pendingDeleteThread,
     setPendingDeleteThread,
+    pendingRemoveWorkspace,
+    closeRemoveWorkspace: useCallback(
+      () => setPendingRemoveWorkspace(null),
+      [],
+    ),
+    handleRequestRemoveWorkspace,
+    handleConfirmRemoveWorkspace,
+    handleQuickNewThread,
+    handleReorderWorkspaces,
     handleRenameThread,
     handleForkThread,
     handleTogglePinThread,
@@ -208,152 +592,32 @@ function useSidebarThreadActions() {
   };
 }
 
-// Owns bulk archive, bulk/single tag editing, and batch active-thread delete workflows.
-function useSidebarBulkActions(
-  threads: readonly Thread[],
-  selection: UseSidebarSelectionResult,
-  pendingBatchDelete: BatchDeleteTarget | null,
-  setPendingBatchDelete: (target: BatchDeleteTarget | null) => void,
-  tagDialogThreadIds: string[],
-  setTagDialogThreadIds: (ids: string[]) => void,
-) {
-  const { t } = useTranslation();
-  const [bulkBusy, setBulkBusy] = useState(false);
-
-  const tagDialogThreads = useMemo(() => {
-    if (tagDialogThreadIds.length === 0) return [];
-    const targetSet = new Set(tagDialogThreadIds);
-    return threads.filter((thread) => targetSet.has(thread.id));
-  }, [tagDialogThreadIds, threads]);
-
-  const handleToggleBulkSelectThread = useCallback(
-    (thread: Thread, shiftKey: boolean) => {
-      selection.toggleThreadSelection(thread.id, shiftKey);
-    },
-    [selection],
+// Reads sidebar shell stores and live thread-activity fields using snapshot-stable selectors.
+function useSidebarStoreSelectors() {
+  const { i18n } = useTranslation();
+  const hostInfo = useSettingsStore((state) => state.hostInfo);
+  const theme = useSettingsStore((state) => state.settings.theme);
+  const shortcutOverrides = useSettingsStore(
+    (state) => state.settings.shortcutOverrides,
   );
-  const handleEditSingleThreadTags = useCallback(
-    (thread: Thread) => setTagDialogThreadIds([thread.id]),
-    [setTagDialogThreadIds],
-  );
-  const handleBulkEditTags = useCallback(() => {
-    if (selection.selectedCount === 0) return;
-    setTagDialogThreadIds(Array.from(selection.selectedThreadIds));
-  }, [
-    selection.selectedCount,
-    selection.selectedThreadIds,
-    setTagDialogThreadIds,
-  ]);
-  const handleSaveThreadTags = useCallback(
-    async (tagParams: {
-      threadIds: string[];
-      addTags: string[];
-      removeTags: string[];
-    }) => (await updateWorkspaceThreadsTags(tagParams)) !== null,
-    [],
-  );
-  const handleBulkArchive = useCallback(async () => {
-    if (selection.selectedCount === 0 || bulkBusy) return;
-    setBulkBusy(true);
-    try {
-      const result = await archiveWorkspaceThreadsBatch(
-        Array.from(selection.selectedThreadIds),
-      );
-      if (result && result.archivedThreadIds.length > 0) {
-        selection.exitSelectionMode();
-      }
-    } finally {
-      setBulkBusy(false);
-    }
-  }, [bulkBusy, selection]);
-  const handleRequestBulkDelete = useCallback(() => {
-    if (selection.selectedCount === 0) return;
-    const ids = Array.from(selection.selectedThreadIds);
-    setPendingBatchDelete({
-      title: t("sidebar.bulkDeleteTargetTitle", { count: ids.length }),
-      threadIds: ids,
-    });
-  }, [
-    selection.selectedCount,
-    selection.selectedThreadIds,
-    setPendingBatchDelete,
-    t,
-  ]);
-  const handleConfirmBatchDelete = useCallback(
-    async (threadIds: string[]) => {
-      const result = await deleteWorkspaceThreadsBatch(threadIds);
-      if (result !== null) {
-        selection.exitSelectionMode();
-        return true;
-      }
-      return false;
-    },
-    [selection],
-  );
-
-  return {
-    bulkBusy,
-    pendingBatchDelete,
-    setPendingBatchDelete,
-    tagDialogThreads,
-    closeTagDialog: () => setTagDialogThreadIds([]),
-    handleToggleBulkSelectThread,
-    handleEditSingleThreadTags,
-    handleBulkEditTags,
-    handleSaveThreadTags,
-    handleBulkArchive,
-    handleRequestBulkDelete,
-    handleConfirmBatchDelete,
-  };
-}
-
-// Owns workspace removal confirmation, quick-new-thread uncollapse, and workspace reordering.
-function useSidebarWorkspaceActions(
-  startNewThread: (workspaceId?: string | null) => void,
-  setWorkspaceCollapsed: (workspaceId: string, collapsed: boolean) => void,
-) {
-  const [pendingRemoveWorkspace, setPendingRemoveWorkspace] = useState<{
-    workspace: Workspace;
-    preview: WorkspaceRemovePreview;
-  } | null>(null);
-
-  const handleRequestRemoveWorkspace = useCallback((workspace: Workspace) => {
-    void requestRemoveWorkspace(workspace, setPendingRemoveWorkspace);
-  }, []);
-  const handleConfirmRemoveWorkspace = useCallback(
-    async (workspace: Workspace): Promise<boolean> =>
-      removeWorkspaceFromList(workspace.id),
-    [],
-  );
-  const handleQuickNewThread = useCallback(
-    (workspace: Workspace) => {
-      setWorkspaceCollapsed(workspace.id, false);
-      startNewThread(workspace.id);
-    },
-    [setWorkspaceCollapsed, startNewThread],
-  );
-  const handleReorderWorkspaces = useCallback((nextIds: string[]) => {
-    void reorderWorkspaceList(nextIds);
-  }, []);
-
-  return {
-    pendingRemoveWorkspace,
-    setPendingRemoveWorkspace,
-    handleRequestRemoveWorkspace,
-    handleConfirmRemoveWorkspace,
-    handleQuickNewThread,
-    handleReorderWorkspaces,
-  };
-}
-
-// Wires sidebar workspace/thread queries, persisted collapse state, filters, selection, and actions.
-export function useSidebarController() {
+  const setTheme = useSettingsStore((state) => state.setTheme);
   const activeView = useNavigationStore((state) => state.activeView);
   const activeWorkspaceId = useNavigationStore(
     (state) => state.activeWorkspaceId,
   );
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const setActiveView = useNavigationStore((state) => state.setActiveView);
+  const openSchedules = useNavigationStore((state) => state.openSchedules);
+  const selectThread = useNavigationStore((state) => state.selectThread);
   const startNewThread = useNavigationStore((state) => state.startNewThread);
+  const commandPaletteOpen = useDialogStore(
+    (state) => state.commandPaletteOpen,
+  );
+  const setCommandPaletteOpen = useDialogStore(
+    (state) => state.setCommandPaletteOpen,
+  );
+  const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
+  const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const collapsedIds = useLayoutStore((state) => state.collapsedWorkspaceIds);
   const toggleWorkspaceCollapsed = useLayoutStore(
     (state) => state.toggleWorkspaceCollapsed,
@@ -365,85 +629,146 @@ export function useSidebarController() {
     (state) => state.autoExpandWorkspaceForActiveThread,
   );
 
+  // Subscribe to individual stable record fields to satisfy React 19 snapshot stability.
+  const runningThreadIds = useThreadActivityStore(
+    (state) => state.runningThreadIds,
+  );
+  const pendingApprovalThreadIds = useThreadActivityStore(
+    (state) => state.pendingApprovalThreadIds,
+  );
+  const pendingSideChatApprovalByThreadId = useThreadActivityStore(
+    (state) => state.pendingSideChatApprovalByThreadId,
+  );
+  const unreadOutcomeByThreadId = useThreadActivityStore(
+    (state) => state.unreadOutcomeByThreadId,
+  );
+  const activitySnapshot = useMemo<ThreadActivitySnapshot>(
+    () => ({
+      runningThreadIds,
+      pendingApprovalThreadIds,
+      pendingSideChatApprovalByThreadId,
+      unreadOutcomeByThreadId,
+    }),
+    [
+      pendingApprovalThreadIds,
+      pendingSideChatApprovalByThreadId,
+      runningThreadIds,
+      unreadOutcomeByThreadId,
+    ],
+  );
+
+  return {
+    locale: i18n.language,
+    platform: hostInfo.platform,
+    logFilePath: resolveActiveLogFilePath(hostInfo.logDir),
+    theme,
+    shortcutOverrides,
+    setTheme,
+    activeView,
+    activeWorkspaceId,
+    activeThreadId,
+    setActiveView,
+    openSchedules,
+    selectThread,
+    startNewThread,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    sidebarOpen,
+    toggleSidebar,
+    collapsedIds,
+    toggleWorkspaceCollapsed,
+    setWorkspaceCollapsed,
+    autoExpandWorkspaceForActiveThread,
+    activitySnapshot,
+  };
+}
+
+// Composes all sidebar queries, stores, persisted collapse, filtering, selection, and mutation handlers.
+export function useSidebarController() {
+  const stores = useSidebarStoreSelectors();
+  const { exportingThreadId, runExport } = useThreadExport();
   const { instances } = useProviderInstances();
   const availableInstanceIds = useMemo(
     () => new Set(instances.map((entry) => entry.instance.id)),
     [instances],
   );
-  const workspacesQuery = useWorkspacesQuery();
-  const threadsQuery = useThreadsQuery();
+  const {
+    workspaces,
+    isLoading: workspacesLoading,
+    isError: workspacesError,
+    refetch: refetchWorkspaces,
+  } = useWorkspacesQuery();
+  const {
+    threads,
+    isLoading: threadsLoading,
+    isError: threadsError,
+    refetch: refetchThreads,
+  } = useThreadsQuery();
   const hostActionsAvailable = isDesktopHost();
   useScheduledTasksSubscription(hostActionsAvailable);
 
-  const [pendingBatchDelete, setPendingBatchDelete] =
-    useState<BatchDeleteTarget | null>(null);
-  const [tagDialogThreadIds, setTagDialogThreadIds] = useState<string[]>([]);
-
-  const filters = useSidebarFilters(
-    workspacesQuery.workspaces,
-    threadsQuery.threads,
-  );
-  const selection = useSidebarSelection(filters.visibleThreadIds, {
-    escapeDisabled:
-      tagDialogThreadIds.length > 0 || pendingBatchDelete !== null,
+  const filters = useSidebarFilters({
+    workspaces,
+    threads,
+    activitySnapshot: stores.activitySnapshot,
+    activeView: stores.activeView,
+    activeThreadId: stores.activeThreadId,
+    autoExpandWorkspaceForActiveThread:
+      stores.autoExpandWorkspaceForActiveThread,
   });
 
-  const effectiveActiveThreadId = activeView === "home" ? activeThreadId : null;
-  const activeThreadOwnerGroupId = useMemo(
-    () =>
-      findOwningSidebarGroupId(
-        filters.grouped.groups,
-        filters.grouped.unmatchedThreads,
-        effectiveActiveThreadId,
-      ),
-    [
-      effectiveActiveThreadId,
-      filters.grouped.groups,
-      filters.grouped.unmatchedThreads,
-    ],
-  );
-
-  useEffect(() => {
-    if (activeView !== "home") return;
-    autoExpandWorkspaceForActiveThread(
-      activeThreadId,
-      activeThreadOwnerGroupId,
-    );
-  }, [
-    activeThreadId,
-    activeThreadOwnerGroupId,
-    activeView,
-    autoExpandWorkspaceForActiveThread,
-  ]);
-
-  const workspaceActions = useSidebarWorkspaceActions(
-    startNewThread,
-    setWorkspaceCollapsed,
-  );
-  const threadActions = useSidebarThreadActions();
-  const bulkActions = useSidebarBulkActions(
-    threadsQuery.threads,
-    selection,
-    pendingBatchDelete,
-    setPendingBatchDelete,
-    tagDialogThreadIds,
-    setTagDialogThreadIds,
-  );
+  const filter = useSidebarListFilter({
+    allGroups: filters.grouped.groups,
+    unmatchedThreads: filters.grouped.unmatchedThreads,
+    collapsedIds: stores.collapsedIds,
+    activitySnapshot: stores.activitySnapshot,
+  });
+  const selection = useSidebarMultiSelection({
+    orderedVisibleThreadIds: filter.orderedVisibleThreadIds,
+    threadsById: filters.threadsById,
+    activitySnapshot: stores.activitySnapshot,
+    activeView: stores.activeView,
+    activeWorkspaceId: stores.activeWorkspaceId,
+    activeThreadId: stores.activeThreadId,
+    platform: stores.platform,
+    selectThread: stores.selectThread,
+  });
+  const batch = useSidebarBatchActions({
+    batchSummary: selection.batchSummary,
+    threadsById: filters.threadsById,
+    setSelection: selection.setSelection,
+    clearSelection: selection.clearSelection,
+  });
+  const bulk = useSidebarBulkWorkflow({
+    threads,
+    visibleThreadIds: filters.visibleThreadIds,
+    batchPendingDelete: batch.pendingBatchDelete,
+    onConfirmBatchDelete: batch.handleConfirmBatchDelete,
+    onCloseBatchDelete: batch.closeBatchDelete,
+  });
+  const mutations = useSidebarThreadMutations({
+    setWorkspaceCollapsed: stores.setWorkspaceCollapsed,
+    clearSelection: selection.clearSelection,
+    startNewThread: stores.startNewThread,
+    runExport,
+  });
 
   return {
-    activeView,
-    activeWorkspaceId,
-    effectiveActiveThreadId,
-    collapsedIds,
-    toggleWorkspaceCollapsed,
+    ...stores,
+    exportingThreadId,
     availableInstanceIds,
     hostActionsAvailable,
-    workspacesQuery,
-    threadsQuery,
-    ...workspaceActions,
+    workspacesLoading,
+    threadsLoading,
+    workspacesError,
+    threadsError,
+    refetchWorkspaces,
+    refetchThreads,
     ...filters,
-    ...threadActions,
-    ...bulkActions,
-    selection,
+    ...filter,
+    ...selection,
+    ...batch,
+    ...bulk,
+    ...mutations,
   };
 }

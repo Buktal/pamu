@@ -136,12 +136,64 @@ pub struct GitStatusSnapshot {
     pub staged: Vec<GitChangeEntry>,
 }
 
-/// Selects whether a single-file diff inspects unstaged working-tree edits or staged index changes.
+/// Selects whether a single-file diff inspects unstaged working-tree edits, staged index changes,
+/// or cumulative committed changes on the current branch relative to its merge-base.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum GitDiffScope {
     Unstaged,
     Staged,
+    BranchVsBase,
+}
+
+/// Structured reason explaining why a cumulative branch-vs-base diff is unavailable.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum GitBranchDiffUnavailableReason {
+    GitUnavailable,
+    NotRepository,
+    WorkspaceUnavailable,
+    NoCommits,
+    DetachedHead,
+    NoBaseRef,
+    NoMergeBase,
+}
+
+/// Cumulative committed file changes for `merge-base(base, HEAD)..HEAD` on the current branch.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchDiffFilesResult {
+    pub available: bool,
+    pub reason: Option<GitBranchDiffUnavailableReason>,
+    pub current_branch: Option<String>,
+    pub base_ref: Option<String>,
+    pub merge_base_oid: Option<String>,
+    pub head_oid: Option<String>,
+    pub commit_count: u32,
+    pub total_additions: u64,
+    pub total_deletions: u64,
+    pub files: Vec<GitChangeEntry>,
+}
+
+impl GitBranchDiffFilesResult {
+    /// Builds an unavailable branch-diff result populated with the structured unavailability reason.
+    pub(crate) fn unavailable(
+        reason: GitBranchDiffUnavailableReason,
+        current_branch: Option<String>,
+    ) -> Self {
+        Self {
+            available: false,
+            reason: Some(reason),
+            current_branch,
+            base_ref: None,
+            merge_base_oid: None,
+            head_oid: None,
+            commit_count: 0,
+            total_additions: 0,
+            total_deletions: 0,
+            files: Vec::new(),
+        }
+    }
 }
 
 /// Bounded single-file unified diff payload enforcing the 8 MiB hard cap and optional full-file context pair.

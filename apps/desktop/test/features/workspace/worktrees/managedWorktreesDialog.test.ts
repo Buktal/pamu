@@ -22,7 +22,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
+  createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
@@ -1478,6 +1480,195 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
     expect(store.getState().list?.worktrees.map((w) => w.path)).toEqual([
       dirtyOrphanWt.path,
     ]);
+  });
+
+  test("renders PR / MR checkout bar and executes checkout, cancellation, and thread selection in dialog store", async () => {
+    const wt = makeWorktree({
+      bucket: "beef1234",
+      branch: "pamu/mr-45-beef1234",
+    });
+    const cancelledOps: string[] = [];
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([wt]),
+        cancelWorktreeCreation: async (opId) => {
+          cancelledOps.push(opId);
+          return true;
+        },
+        listThreadPullRequests: async () => [],
+        checkoutPullRequestWorktree: async (req) => {
+          if (req.reference === "bad-ref") {
+            throw createCommandFailure("pull_request_invalid_reference");
+          }
+          return {
+            operationId: req.operationId ?? "op-mr-45",
+            pullRequest: {
+              forgeKind: "gitlab",
+              host: "gitlab.com",
+              repositoryKey: "team/sub/repo",
+              number: 45,
+              title: "GitLab MR 45",
+              url: "https://gitlab.com/team/sub/repo/-/merge_requests/45",
+              state: "open",
+              isDraft: false,
+              headBranch: "main",
+              headOwner: "bob",
+              baseBranch: "main",
+              authorLogin: "bob",
+              reviewDecision: "approved",
+              mergeability: "mergeable",
+              mergeStateStatus: "mergeable",
+              reviewers: [],
+              checks: [],
+              checksState: "passing",
+              additions: 5,
+              deletions: 1,
+              changedFiles: 2,
+              updatedAt: "2026-12-04T10:00:00Z",
+              fetchedAt: 100,
+            },
+            worktree: wt,
+            bootstrap: {
+              copiedIncludeFiles: [],
+              skippedIncludeFilesCount: 0,
+              truncatedByFileLimit: false,
+              truncatedByByteLimit: false,
+              setupHook: null,
+              setupDiagnostic: null,
+            },
+            branchRenamedOnCollision: true,
+            thread: {
+              id: "thread-mr-45",
+              workspaceId: req.workspaceId,
+              workspace: "/repo/pamu",
+              worktreePath: wt.path,
+              worktreeBranch: "pamu/mr-45-beef1234",
+              executionRootAvailable: true,
+              provider: {
+                provider: "claude",
+                instanceId: "claude",
+                executablePath: null,
+                serverUrl: null,
+                providerConfig: null,
+              },
+              instanceId: "claude",
+              instanceDisplayName: "Claude Code",
+              instanceAccentColor: null,
+              instanceDeleted: false,
+              title: "MR !45",
+              isTitleLocked: false,
+              nativeSessionId: null,
+              forkedFromThreadId: null,
+              forkedFromTurnId: null,
+              forkedFromTurnOrdinal: null,
+              importSourceProviderId: null,
+              isImportHistoryTruncated: false,
+              importedAt: null,
+              contextUsage: null,
+              isContextUsagePending: false,
+              permissionMode: "read_only",
+              modelId: null,
+              reasoningEffort: null,
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: 100,
+              updatedAt: 100,
+            },
+            threadLink: null,
+          };
+        },
+      },
+    });
+
+    const barMarkup = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "pamu",
+        list: makeListResult([wt]),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        prCheckoutInput: "!45",
+        prCheckingOut: false,
+        prCancelling: false,
+        prCheckoutError: null,
+        onPrCheckoutInputChange: () => {},
+        onSubmitPrCheckout: () => {},
+        onCancelPrCheckout: () => {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(barMarkup).toContain('data-testid="managed-worktrees-pr-bar"');
+    expect(barMarkup).toContain('data-testid="managed-worktrees-pr-input"');
+    expect(barMarkup).toContain('data-testid="managed-worktrees-pr-submit"');
+    expect(barMarkup).not.toContain("maxLength=");
+
+    const store = createManagedWorktreesDialogStore();
+    await store.getState().openDialog("ws-1");
+
+    // Empty reference fails locally with required prompt.
+    store.getState().setPrCheckoutInput("   ");
+    expect(await store.getState().submitPrCheckout()).toBe(false);
+    expect(store.getState().prCheckoutError).toBeTruthy();
+
+    // Non-empty reference delegates parsing to Rust and surfaces `pull_request_invalid_reference` inline.
+    store.getState().setPrCheckoutInput("bad-ref");
+    expect(await store.getState().submitPrCheckout()).toBe(false);
+    expect(store.getState().prCheckoutError).toBeTruthy();
+
+    // Valid reference checks out PR/MR, closes dialog, and selects thread.
+    store.getState().setPrCheckoutInput("!45");
+    expect(await store.getState().submitPrCheckout()).toBe(true);
+    expect(store.getState().open).toBe(false);
+    expect(cancelledOps).toEqual([]);
+  });
+
+  test("resets prCancelling and emits an error toast when cancelWorktreeCreation rejects", async () => {
+    const wt = makeWorktree({ bucket: "canc1234" });
+    let rejectCheckout!: (error: unknown) => void;
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([wt]),
+        checkoutPullRequestWorktree: () =>
+          new Promise((_, reject) => {
+            rejectCheckout = reject;
+          }),
+        cancelWorktreeCreation: async () => {
+          throw new Error("cancel IPC failed");
+        },
+      },
+    });
+
+    const toast = createToastCapture();
+    try {
+      const store = createManagedWorktreesDialogStore();
+      await store.getState().openDialog("ws-1");
+      store.getState().setPrCheckoutInput("#99");
+      const pendingCheckout = store.getState().submitPrCheckout();
+      expect(store.getState().prCheckingOut).toBe(true);
+      expect(store.getState().prCancelling).toBe(false);
+
+      store.getState().cancelPrCheckout();
+      expect(store.getState().prCancelling).toBe(true);
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      // Cancel button must recover (`prCancelling: false`) and surface the rejection via toast.
+      expect(store.getState().prCheckingOut).toBe(true);
+      expect(store.getState().prCancelling).toBe(false);
+      expect(toast.latestError()).toContain("cancel IPC failed");
+
+      rejectCheckout(createCommandFailure("worktree_create_cancelled"));
+      expect(await pendingCheckout).toBe(false);
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("merge-back conflict handoff rejects worktree threads and attaches main repo path for main-root threads", async () => {

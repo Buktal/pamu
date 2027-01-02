@@ -12,19 +12,22 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::mcp::{
-    config::{
-        MCP_INSPECT_MAX_BYTES, MCP_MAX_IDEMPOTENCY_KEY_CHARS, MCP_POST_TURN_CLEANUP_WAIT,
-        MCP_WAIT_MAX_MS,
+use crate::{
+    host_contracts::format_thread_deep_link,
+    mcp::{
+        config::{
+            MCP_INSPECT_MAX_BYTES, MCP_MAX_IDEMPOTENCY_KEY_CHARS, MCP_POST_TURN_CLEANUP_WAIT,
+            MCP_WAIT_MAX_MS,
+        },
+        delegate_dispatch::{
+            check_dispatch_entry_policy, dispatch_delegate, prepare_delegate_plan, trim_non_empty,
+        },
+        payload::{ToolResult, fit_json_object_to_budget, tool_err, tool_ok_json},
+        schema::{object_schema, string_enum_prop},
+        server::McpServerSession,
+        state::{IdempotencyRecord, IdempotencySlot},
+        tools_wait::wait_for_single_turn_with_progress,
     },
-    delegate_dispatch::{
-        check_dispatch_entry_policy, dispatch_delegate, prepare_delegate_plan, trim_non_empty,
-    },
-    payload::{ToolResult, fit_json_object_to_budget, tool_err, tool_ok_json},
-    schema::{object_schema, string_enum_prop},
-    server::McpServerSession,
-    state::{IdempotencyRecord, IdempotencySlot},
-    tools_wait::wait_for_single_turn_with_progress,
 };
 
 pub(crate) use crate::mcp::delegate_dispatch::{
@@ -479,6 +482,10 @@ fn base_delegate_fields(
     obj.insert(
         "thread_id".to_string(),
         Value::String(record.thread_id.to_string()),
+    );
+    obj.insert(
+        "deep_link".to_string(),
+        Value::String(format_thread_deep_link(record.thread_id)),
     );
     obj.insert(
         "turn_id".to_string(),

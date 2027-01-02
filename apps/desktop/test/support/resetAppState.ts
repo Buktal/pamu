@@ -15,7 +15,10 @@ import {
   createInitialUpdateState,
   useUpdaterStore,
 } from "@/features/settings/updater/updaterStore";
-import { bootShellLifecycle } from "@/features/shell/lifecycle";
+import {
+  bootShellLifecycle,
+  useDeepLinkStore,
+} from "@/features/shell/lifecycle";
 import { disposeAllTerminalHosts } from "@/features/terminal/terminalHostRegistry";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
@@ -30,6 +33,7 @@ import { threadSubmitRegistry } from "@/features/threads/submission/turnSubmitGu
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowHeightCache";
 import { clearAllBrowserSessionState } from "@/features/workspace/browser/browserViewportSync";
+import { useWorkspaceChangesPrefsStore } from "@/features/workspace/changes/changesFilter";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
@@ -46,6 +50,7 @@ import {
   INITIAL_HOST_INFO,
   unmountToastHost,
   useDialogStore,
+  useDiffCommentStore,
   useDraftStore,
   useImageComposerTargetStore,
   useLayoutStore,
@@ -182,10 +187,12 @@ export function resetAppStateForTests(): void {
   resetStoreState(useDialogStore);
   resetStoreState(useSetupTerminalStore);
   useDraftStore.getState().reset();
+  useDiffCommentStore.getState().reset();
   useImageComposerTargetStore.getState().reset();
   useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
   useTraceToolbarStore.getState().reset();
+  useDeepLinkStore.getState().reset();
   useWorktreeSetupConfirmStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
   useFollowupQueueStore.getState().reset();
@@ -194,6 +201,7 @@ export function resetAppStateForTests(): void {
   useSessionImportDialogStore.getState().reset();
   checkpointRestoreDialogStore.getState().reset();
   workspaceGitStore.getState().reset();
+  useWorkspaceChangesPrefsStore.getState().reset();
   gitWorkflowStore.getState().reset();
   useManagedWorktreesDialogStore.getState().reset();
 

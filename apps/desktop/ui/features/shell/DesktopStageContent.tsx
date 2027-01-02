@@ -119,6 +119,7 @@ export type DesktopStageSlice = Pick<
 export interface DesktopStageContentProps {
   stage: DesktopStageSlice;
   composerGitSlot: ReactNode;
+  hasUncommittedChanges?: boolean;
   traceSearchInputRef: RefObject<HTMLInputElement | null>;
   onBreadcrumbChange: (value: readonly TitleBarBreadcrumbItem[] | null) => void;
   onRequestDeleteThread: (thread: Thread) => void;
@@ -129,6 +130,7 @@ export interface DesktopStageContentProps {
 export function DesktopStageContent({
   stage,
   composerGitSlot,
+  hasUncommittedChanges,
   traceSearchInputRef,
   onBreadcrumbChange,
   onRequestDeleteThread,
@@ -177,6 +179,7 @@ export function DesktopStageContent({
           onRelocateWorkspace={relocateWorkspaceWithPicker}
           onRestoreThread={restoreWorkspaceThread}
           onRequestDeleteThread={onRequestDeleteThread}
+          hasUncommittedChanges={hasUncommittedChanges}
           composerGitSlot={composerGitSlot}
           threadPullRequestsSlot={
             <ThreadPullRequestsPanel threadId={stage.activeThread.id} />

@@ -56,6 +56,9 @@ function makeSkill(
     shadowsUserGlobal: false,
     shadowedByWorkspace: false,
     disabledInWorkspace: false,
+    canonicalSlug: null,
+    managedByPamu: false,
+    syncConflicts: [],
     ...overrides,
   };
 }

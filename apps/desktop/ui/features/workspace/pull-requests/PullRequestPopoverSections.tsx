@@ -22,6 +22,8 @@ import { GuardedActionButton } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { AgentDispatchAvailability } from "./pullRequestAgentActions";
 import {
+  formatPullRequestRef,
+  resolvePullRequestForgeKind,
   resolvePullRequestStateMeta,
   resolveReviewDecisionMeta,
   resolveReviewerStateMeta,
@@ -78,6 +80,10 @@ export function PullRequestPopoverHeader({
     pullRequest.isDraft,
   );
   const isRoutineOpen = pullRequest.state === "open" && !pullRequest.isDraft;
+  const prRef = formatPullRequestRef(
+    pullRequest.number,
+    resolvePullRequestForgeKind(pullRequest),
+  );
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -85,7 +91,7 @@ export function PullRequestPopoverHeader({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-xs font-medium text-muted-foreground">
-              #{pullRequest.number}
+              {prRef}
             </span>
             {isRoutineOpen ? (
               <span className="text-xs font-medium text-success">

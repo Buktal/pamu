@@ -1110,10 +1110,23 @@ async fn claude_live_session_isolates_config_dir_and_env() {
         )),
         ..ProviderLaunchSpec::default()
     });
-    settings
-        .runtime
-        .environment
-        .push(("PAMU_CLAUDE_CUSTOM_TAG".into(), "work-isolated".into()));
+    settings.runtime.environment.extend([
+        ("PAMU_CLAUDE_CUSTOM_TAG".into(), "work-isolated".into()),
+        ("ANTHROPIC_MODEL".into(), "deepseek-chat".into()),
+        (
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL".into(),
+            "deepseek-chat".into(),
+        ),
+        (
+            "ANTHROPIC_DEFAULT_SONNET_MODEL".into(),
+            "deepseek-chat".into(),
+        ),
+        (
+            "ANTHROPIC_DEFAULT_OPUS_MODEL".into(),
+            "deepseek-reasoner".into(),
+        ),
+        ("CLAUDE_CODE_SUBAGENT_MODEL".into(), "deepseek-chat".into()),
+    ]);
 
     let resolver = Arc::new(pamu_runtime_testing::MapInstanceResolver::single(
         pamu_provider_api::ResolvedProviderInstance {
@@ -1167,6 +1180,23 @@ async fn claude_live_session_isolates_config_dir_and_env() {
     assert!(observed["leakedClaudeCode"].is_null());
     assert!(observed["leakedSessionId"].is_null());
     assert!(observed["leakedElectron"].is_null());
+    assert_eq!(observed["anthropicModel"].as_str(), Some("deepseek-chat"));
+    assert_eq!(
+        observed["anthropicHaikuModel"].as_str(),
+        Some("deepseek-chat")
+    );
+    assert_eq!(
+        observed["anthropicSonnetModel"].as_str(),
+        Some("deepseek-chat")
+    );
+    assert_eq!(
+        observed["anthropicOpusModel"].as_str(),
+        Some("deepseek-reasoner")
+    );
+    assert_eq!(
+        observed["claudeSubagentModel"].as_str(),
+        Some("deepseek-chat")
+    );
 
     runtime.shutdown().await;
 }

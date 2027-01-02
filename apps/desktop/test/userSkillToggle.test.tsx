@@ -31,6 +31,9 @@ const USER_SKILL: SkillEntry = {
   shadowsUserGlobal: false,
   shadowedByWorkspace: false,
   disabledInWorkspace: false,
+  canonicalSlug: null,
+  managedByPamu: false,
+  syncConflicts: [],
 };
 
 const WORKSPACE_SKILL: SkillEntry = {
@@ -49,6 +52,9 @@ const WORKSPACE_SKILL: SkillEntry = {
   shadowsUserGlobal: true,
   shadowedByWorkspace: false,
   disabledInWorkspace: false,
+  canonicalSlug: null,
+  managedByPamu: false,
+  syncConflicts: [],
 };
 
 describe("user skill disable toggle & external editor open", () => {

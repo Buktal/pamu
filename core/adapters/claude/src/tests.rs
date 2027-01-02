@@ -114,6 +114,93 @@ mod env {
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["claude-sonnet-4-6", "claude-custom-1"]);
     }
+
+    /// Verifies `apply_claude_env` passes all 5 Claude API Key tiered model mapping env vars
+    /// verbatim to the spawned process and never injects cleared/omitted variables as empty strings.
+    #[test]
+    fn passes_through_claude_tiered_model_mapping_env_vars_without_empty_leftovers() {
+        use std::{collections::HashMap, ffi::OsStr};
+
+        let full_launch = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                ..ProviderLaunchSpec::default()
+            },
+            runtime: ResolvedRuntimeContext {
+                environment: vec![
+                    ("ANTHROPIC_MODEL".into(), "deepseek-chat".into()),
+                    (
+                        "ANTHROPIC_DEFAULT_HAIKU_MODEL".into(),
+                        "deepseek-chat".into(),
+                    ),
+                    (
+                        "ANTHROPIC_DEFAULT_SONNET_MODEL".into(),
+                        "deepseek-chat".into(),
+                    ),
+                    (
+                        "ANTHROPIC_DEFAULT_OPUS_MODEL".into(),
+                        "deepseek-reasoner".into(),
+                    ),
+                    ("CLAUDE_CODE_SUBAGENT_MODEL".into(), "deepseek-chat".into()),
+                ],
+                ..ResolvedRuntimeContext::default()
+            },
+        };
+
+        let mut full_cmd = process::command(Path::new("node"));
+        apply_claude_env(&mut full_cmd, &full_launch);
+        let full_envs: HashMap<&OsStr, Option<&OsStr>> = full_cmd.as_std().get_envs().collect();
+        assert_eq!(
+            full_envs.get(OsStr::new("ANTHROPIC_MODEL")),
+            Some(&Some(OsStr::new("deepseek-chat")))
+        );
+        assert_eq!(
+            full_envs.get(OsStr::new("ANTHROPIC_DEFAULT_HAIKU_MODEL")),
+            Some(&Some(OsStr::new("deepseek-chat")))
+        );
+        assert_eq!(
+            full_envs.get(OsStr::new("ANTHROPIC_DEFAULT_SONNET_MODEL")),
+            Some(&Some(OsStr::new("deepseek-chat")))
+        );
+        assert_eq!(
+            full_envs.get(OsStr::new("ANTHROPIC_DEFAULT_OPUS_MODEL")),
+            Some(&Some(OsStr::new("deepseek-reasoner")))
+        );
+        assert_eq!(
+            full_envs.get(OsStr::new("CLAUDE_CODE_SUBAGENT_MODEL")),
+            Some(&Some(OsStr::new("deepseek-chat")))
+        );
+
+        let partial_launch = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                ..ProviderLaunchSpec::default()
+            },
+            runtime: ResolvedRuntimeContext {
+                environment: vec![("ANTHROPIC_MODEL".into(), "glm-4.7".into())],
+                ..ResolvedRuntimeContext::default()
+            },
+        };
+        let mut partial_cmd = process::command(Path::new("node"));
+        apply_claude_env(&mut partial_cmd, &partial_launch);
+        let partial_envs: HashMap<&OsStr, Option<&OsStr>> =
+            partial_cmd.as_std().get_envs().collect();
+        assert_eq!(
+            partial_envs.get(OsStr::new("ANTHROPIC_MODEL")),
+            Some(&Some(OsStr::new("glm-4.7")))
+        );
+        for cleared in [
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+        ] {
+            assert!(
+                !partial_envs.contains_key(OsStr::new(cleared)),
+                "cleared mapping {cleared} must not be injected onto the spawned command"
+            );
+        }
+    }
 }
 
 mod bridge_events {
