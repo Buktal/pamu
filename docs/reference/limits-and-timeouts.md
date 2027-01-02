@@ -59,18 +59,19 @@
 
 ### 本地定时任务
 
-| 常量                                                                      | 值                     |
-| ------------------------------------------------------------------------- | ---------------------- |
-| `MAX_SCHEDULED_TASKS` / `MAX_RUNS_PER_SCHEDULED_TASK`                     | `100` / `100`          |
-| `SCHEDULED_TASK_RUN_RETENTION_DAYS`                                       | `90` 天                |
-| `MIN_SCHEDULE_INTERVAL_MS` / `SCHEDULED_TASK_MISFIRE_GRACE_MS`            | `60 s` / `15 min`      |
-| `SCHEDULED_TASK_WAKE_SETTLE_MS`                                           | `15 s`                 |
-| `MAX_SCHEDULED_TASK_TITLE_CHARS` / `MAX_SCHEDULED_TASK_PROMPT_BYTES`      | `120` 字符 / `256 KiB` |
-| `MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES` / `MAX_SCHEDULED_TASK_REFERENCES`  | `512 KiB` / `64` 条    |
-| `MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS`                                   | `2,048` 字符           |
-| `SCHEDULED_TASK_GATE_TIMEOUT_MS` / `SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES` | `60 s` / `8 KiB`       |
-| `MAX_RICH_PROMPT_SCAN_DEPTH`                                              | `32` 层                |
-| `MAX_CACHED_TIMEZONE_CATALOGS`（`scheduleTimezones.ts`）                  | `4` 份                 |
+| 常量                                                                          | 值                     |
+| ----------------------------------------------------------------------------- | ---------------------- |
+| `MAX_SCHEDULED_TASKS` / `MAX_RUNS_PER_SCHEDULED_TASK`                         | `100` / `100`          |
+| `SCHEDULED_TASK_RUN_RETENTION_DAYS`                                           | `90` 天                |
+| `MIN_SCHEDULE_INTERVAL_MS` / `SCHEDULED_TASK_MISFIRE_GRACE_MS`                | `60 s` / `15 min`      |
+| `SCHEDULED_TASK_WAKE_SETTLE_MS`                                               | `15 s`                 |
+| `MAX_SCHEDULED_TASK_TITLE_CHARS` / `MAX_SCHEDULED_TASK_PROMPT_BYTES`          | `120` 字符 / `256 KiB` |
+| `MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES` / `MAX_SCHEDULED_TASK_REFERENCES`      | `512 KiB` / `64` 条    |
+| `MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS`                                       | `2,048` 字符           |
+| `SCHEDULED_TASK_GATE_TIMEOUT_MS` / `SCHEDULED_TASK_WORKTREE_SETUP_TIMEOUT_MS` | `60 s` / `120 s`       |
+| `SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES`                                        | `8 KiB`                |
+| `MAX_RICH_PROMPT_SCAN_DEPTH`                                                  | `32` 层                |
+| `MAX_CACHED_TIMEZONE_CATALOGS`（`scheduleTimezones.ts`）                      | `4` 份                 |
 
 ### 附件与工作区浏览
 
