@@ -21,7 +21,7 @@
 - `DatabaseLocked`：仅给「打开数据目录」「退出」（严禁改名隔离被占用健康库）。
 - `CorruptDatabase`：提供「打开目录」「主库 + `-wal`/`-shm` 改名为损坏隔离件并空库重启（失败反序回退，零删原件）」「退出」。
 - 正常启动若 `RunMarker` 指示非正常退出，随 `shell_startup_recovery` 返 `uncleanExit` 供前端展双语恢复提示与诊断包入口；用户关闭提示时经 `shell_dismiss_unclean_exit` 清除宿主内存态 `unclean_exit`（重载不重复弹出）。宿主同时监听操作系统 `Ctrl+C` 信号并触发统一优雅退出以清理 `running` 标记。
-- Tauri `app.appDirectoriesOverride` 将正式版业务数据、配置与日志统一收口至 `~/.pamu/data`（开发版经 `tauri.dev.conf.json` 隔离至 `~/.pamu/dev`），WebView 缓存与运行态独立存放于 `$LOCALDATA/pamu-webview`（Windows 正式版）/ `$LOCALDATA/pamu-webview-dev`（Windows 开发版），均与默认 NSIS 安装目录 `%LOCALAPPDATA%\Pamu` 隔离；反向域名 `win.buktal.pamu` / `win.buktal.pamu.dev` 作为运行期 Bundle、单实例锁与 OS 凭据库标识。Windows `hooks.nsi` 挂 `$DeleteAppDataCheckboxState`（默认不勾选）+ `$UpdateMode <> 1`，仅清 `%USERPROFILE%\.pamu\data` 自有文件与 `%LOCALAPPDATA%\pamu-webview`（严格保留 `.pamu\worktrees\` 与 `.pamu\dev\`），安装前检安装目录不重叠。删目录禁跟随 symlink/junction；永不触碰用户仓库或外部 CLI 目录。
+- Tauri `app.appDirectoriesOverride` 将正式版业务数据、配置与日志统一收口至 `~/.pamu/data`（开发版经 `tauri.dev.conf.json` 隔离至 `~/.pamu/dev`），WebView 缓存与运行态独立存放于 `$LOCALDATA/pamu-webview`（Windows 正式版）/ `$LOCALDATA/pamu-webview-dev`（Windows 开发版），均与默认 NSIS 安装目录 `%LOCALAPPDATA%\Pamu` 隔离；反向域名 `win.buktal.pamu` / `win.buktal.pamu.dev` 作为运行期 Bundle、单实例锁与 OS 凭据库标识。Windows `hooks.nsi` 在非覆盖升级（`$UpdateMode <> 1`）卸载时无条件清理 Pamu 归属的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 与 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` 自启注册表值（值为 `${PRODUCTNAME}`，与 `tauri-plugin-autostart` 注册名一致，零触碰其他应用项，覆盖升级时保留），并挂 `$DeleteAppDataCheckboxState`（默认不勾选）+ `$UpdateMode <> 1`，仅清 `%USERPROFILE%\.pamu\data` 自有文件与 `%LOCALAPPDATA%\pamu-webview`（严格保留 `.pamu\worktrees\` 与 `.pamu\dev\`），安装前检安装目录不重叠。删目录禁跟随 symlink/junction；永不触碰用户仓库或外部 CLI 目录。
 
 ## Rejected & Trade-offs
 

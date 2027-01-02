@@ -3,6 +3,7 @@
 //! unfinished run marker, and local rotating JSONL diagnostic logs.
 
 pub mod auto_archive;
+pub mod autostart;
 pub mod cli;
 mod crash;
 pub mod exit;

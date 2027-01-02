@@ -18,13 +18,20 @@ use uuid::Uuid;
 
 use crate::{
     host_store::secrets::SecretStoreError,
-    lifecycle::native_failure::{FailureNotice, StartupStorageFailure},
+    lifecycle::{
+        cli::DesktopLaunchMode,
+        native_failure::{FailureNotice, StartupStorageFailure},
+    },
 };
 
 pub(super) const WAITING: u8 = 0;
 pub(in crate::lifecycle) const READY: u8 = 1;
 pub(super) const FALLBACK: u8 = 2;
 pub(super) const FAILED: u8 = 3;
+
+const LAUNCH_MODE_FOREGROUND: u8 = 0;
+const LAUNCH_MODE_AUTOSTART: u8 = 1;
+const LAUNCH_MODE_BACKGROUND_MCP: u8 = 2;
 
 /// Category of a controlled startup or credential-vault error exposed to local callers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,7 +252,7 @@ impl LocalIpcConnectionTracker {
 #[derive(Default)]
 pub struct Startup {
     phase: AtomicU8,
-    background_launch: AtomicBool,
+    launch_mode: AtomicU8,
     foreground_activated: AtomicBool,
     services_installed: AtomicBool,
     main_window_created: AtomicBool,
@@ -261,15 +268,30 @@ pub struct Startup {
 }
 
 impl Startup {
-    /// Records whether this process launched with `--background` before storage assembly begins.
-    pub fn configure_launch_mode(&self, background: bool) {
-        self.background_launch.store(background, Ordering::Release);
+    /// Records the desktop process launch mode (`Foreground`, `Autostart`, or `BackgroundMcp`)
+    /// before asynchronous storage assembly begins.
+    pub fn configure_launch_mode(&self, mode: DesktopLaunchMode) {
+        let encoded = match mode {
+            DesktopLaunchMode::Foreground => LAUNCH_MODE_FOREGROUND,
+            DesktopLaunchMode::Autostart => LAUNCH_MODE_AUTOSTART,
+            DesktopLaunchMode::BackgroundMcp => LAUNCH_MODE_BACKGROUND_MCP,
+        };
+        self.launch_mode.store(encoded, Ordering::Release);
         self.activity.idle_notify.notify_waiters();
     }
 
-    /// Reports whether this process was initially started with `--background`.
-    pub fn is_background_launch(&self) -> bool {
-        self.background_launch.load(Ordering::Acquire)
+    /// Returns the desktop process launch mode configured at startup.
+    pub fn launch_mode(&self) -> DesktopLaunchMode {
+        match self.launch_mode.load(Ordering::Acquire) {
+            LAUNCH_MODE_AUTOSTART => DesktopLaunchMode::Autostart,
+            LAUNCH_MODE_BACKGROUND_MCP => DesktopLaunchMode::BackgroundMcp,
+            _ => DesktopLaunchMode::Foreground,
+        }
+    }
+
+    /// Reports whether this process was initially started via MCP `--background`.
+    pub fn is_background_mcp_launch(&self) -> bool {
+        self.launch_mode() == DesktopLaunchMode::BackgroundMcp
     }
 
     /// Marks asynchronous host service assembly complete (`install_host_services`).
@@ -287,14 +309,14 @@ impl Startup {
         self.pending_activation.store(true, Ordering::Release);
     }
 
+    /// Reports whether a foreground activation request is currently queued.
+    pub fn has_pending_activation(&self) -> bool {
+        self.pending_activation.load(Ordering::Acquire)
+    }
+
     /// Atomically consumes a coalesced foreground activation request.
     pub fn take_pending_activation(&self) -> bool {
         self.pending_activation.swap(false, Ordering::AcqRel)
-    }
-
-    /// Reports whether initial startup should create the primary window right after service install.
-    pub fn should_create_initial_window(&self) -> bool {
-        !self.is_background_launch() || self.pending_activation.load(Ordering::Acquire)
     }
 
     /// Claims one-time creation of the primary desktop window (`ensure_main_window`).
@@ -322,9 +344,9 @@ impl Startup {
         self.activity.idle_notify.notify_waiters();
     }
 
-    /// Reports whether blocking OS modal dialogs must be suppressed (headless `--background` mode).
+    /// Reports whether blocking OS modal dialogs must be suppressed (headless `--background` MCP mode).
     pub fn should_suppress_native_dialogs(&self) -> bool {
-        self.is_background_launch()
+        self.is_background_mcp_launch()
             && !self.has_opened_main_window()
             && !self.foreground_activated.load(Ordering::Acquire)
     }

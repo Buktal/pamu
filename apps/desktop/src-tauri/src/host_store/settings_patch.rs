@@ -343,6 +343,12 @@ pub(crate) fn apply_desktop_settings_patch(
     if let Some(close_to_tray) = patch.close_to_tray {
         settings.close_to_tray = close_to_tray;
     }
+    if let Some(launch_at_login) = patch.launch_at_login {
+        settings.launch_at_login = launch_at_login;
+    }
+    if let Some(start_minimized_to_tray) = patch.start_minimized_to_tray {
+        settings.start_minimized_to_tray = start_minimized_to_tray;
+    }
     if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
         settings.ui_zoom_percent = ui_zoom_percent;
     }

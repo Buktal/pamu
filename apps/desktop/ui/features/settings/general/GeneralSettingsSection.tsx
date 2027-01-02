@@ -19,14 +19,24 @@ import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
 import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 
-// Renders the General settings section (language, default terminal, proxy, tray, worktrees).
+// Renders the General settings section (language, default terminal, proxy, startup & tray, worktrees).
 export function GeneralSettingsSection() {
   const { t } = useTranslation();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const language = useSettingsStore((state) => state.settings.language);
+  const launchAtLogin = useSettingsStore(
+    (state) => state.settings.launchAtLogin,
+  );
+  const startMinimizedToTray = useSettingsStore(
+    (state) => state.settings.startMinimizedToTray,
+  );
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const setLanguage = useSettingsStore((state) => state.setLanguage);
+  const setLaunchAtLogin = useSettingsStore((state) => state.setLaunchAtLogin);
+  const setStartMinimizedToTray = useSettingsStore(
+    (state) => state.setStartMinimizedToTray,
+  );
   const setCloseToTray = useSettingsStore((state) => state.setCloseToTray);
 
   const languageOptions: { value: LanguagePreference; label: string }[] = [
@@ -70,8 +80,57 @@ export function GeneralSettingsSection() {
           <OutboundProxySettingRow />
         </SettingsCard>
 
-        {platform !== "macos" && (
-          <SettingsCard>
+        <SettingsCard>
+          <SettingsRow
+            testId="launch-at-login-setting-row"
+            label={t("settings.general.launchAtLogin.label")}
+            description={t("settings.general.launchAtLogin.description")}
+            controlWidth="auto"
+            highlighted={matchesSettingsRowSearch(settingsSearch, [
+              t("settings.general.launchAtLogin.label"),
+              "autostart",
+              "launch at login",
+              "startup",
+              "开机",
+              "自启",
+            ])}
+            control={
+              <ToggleSwitch
+                checked={launchAtLogin}
+                onCheckedChange={(checked) => void setLaunchAtLogin(checked)}
+                ariaLabel={t("settings.general.launchAtLogin.label")}
+                testId="launch-at-login-toggle"
+              />
+            }
+          />
+
+          <SettingsRow
+            testId="start-minimized-to-tray-setting-row"
+            label={t("settings.general.startMinimizedToTray.label")}
+            description={t("settings.general.startMinimizedToTray.description")}
+            controlWidth="auto"
+            highlighted={matchesSettingsRowSearch(settingsSearch, [
+              t("settings.general.startMinimizedToTray.label"),
+              "autostart",
+              "minimized",
+              "tray",
+              "托盘",
+              "最小化",
+              "静默",
+            ])}
+            control={
+              <ToggleSwitch
+                checked={startMinimizedToTray}
+                onCheckedChange={(checked) =>
+                  void setStartMinimizedToTray(checked)
+                }
+                ariaLabel={t("settings.general.startMinimizedToTray.label")}
+                testId="start-minimized-to-tray-toggle"
+              />
+            }
+          />
+
+          {platform !== "macos" && (
             <SettingsRow
               testId="close-to-tray-setting-row"
               label={t("settings.general.closeToTray.label")}
@@ -91,8 +150,8 @@ export function GeneralSettingsSection() {
                 />
               }
             />
-          </SettingsCard>
-        )}
+          )}
+        </SettingsCard>
 
         <SettingsCard>
           <WorktreesDirectorySettingRow />

@@ -83,6 +83,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   previousWorktreesDirectories: [],
   externalMcpServers: {},
   closeToTray: false,
+  launchAtLogin: false,
+  startMinimizedToTray: false,
   uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
   uiFontSize: DEFAULT_UI_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
@@ -257,42 +259,50 @@ function patchWorkspaceCommandRules(
   return nextMap;
 }
 
+// Applies per-instance sticky execution defaults while clamping persisted `full_access` back to `ask`.
+function patchProviderInstanceDefaults(
+  current: DesktopSettings["providerInstances"],
+  defaultsPatch: DesktopSettingsPatch["providerDefaults"],
+): Record<string, ProviderInstanceConfig> {
+  const providerInstances: Record<string, ProviderInstanceConfig> = {
+    ...current,
+  };
+  if (!defaultsPatch) return providerInstances;
+  const key = defaultsPatch.instanceId.trim();
+  const existing = key ? providerInstances[key] : undefined;
+  if (!existing) return providerInstances;
+  providerInstances[key] = {
+    ...existing,
+    ...(defaultsPatch.lastPermissionMode !== undefined
+      ? {
+          lastPermissionMode:
+            defaultsPatch.lastPermissionMode === "full_access"
+              ? "ask"
+              : defaultsPatch.lastPermissionMode,
+        }
+      : {}),
+    ...(defaultsPatch.lastModelId !== undefined
+      ? { lastModelId: defaultsPatch.lastModelId?.trim() || null }
+      : {}),
+    ...(defaultsPatch.lastReasoningEffort !== undefined
+      ? {
+          lastReasoningEffort:
+            defaultsPatch.lastReasoningEffort?.trim() || null,
+        }
+      : {}),
+  };
+  return providerInstances;
+}
+
 // Applies a DesktopSettingsPatch consistently with apps/desktop/src-tauri/src/commands/shell.rs for optimistic UI updates.
 export function applySettingsPatch(
   current: DesktopSettings,
   patch: DesktopSettingsPatch,
 ): DesktopSettings {
-  const providerInstances: Record<string, ProviderInstanceConfig> = {
-    ...current.providerInstances,
-  };
-  if (patch.providerDefaults) {
-    const key = patch.providerDefaults.instanceId.trim();
-    const existing = key ? providerInstances[key] : undefined;
-    if (existing) {
-      providerInstances[key] = {
-        ...existing,
-        ...(patch.providerDefaults.lastPermissionMode !== undefined
-          ? {
-              lastPermissionMode:
-                patch.providerDefaults.lastPermissionMode === "full_access"
-                  ? "ask"
-                  : patch.providerDefaults.lastPermissionMode,
-            }
-          : {}),
-        ...(patch.providerDefaults.lastModelId !== undefined
-          ? {
-              lastModelId: patch.providerDefaults.lastModelId?.trim() || null,
-            }
-          : {}),
-        ...(patch.providerDefaults.lastReasoningEffort !== undefined
-          ? {
-              lastReasoningEffort:
-                patch.providerDefaults.lastReasoningEffort?.trim() || null,
-            }
-          : {}),
-      };
-    }
-  }
+  const providerInstances = patchProviderInstanceDefaults(
+    current.providerInstances,
+    patch.providerDefaults,
+  );
   const workspaceReasoningEfforts = patchWorkspaceReasoningEfforts(
     current.workspaceReasoningEfforts,
     patch.workspaceReasoningEffort,
@@ -333,6 +343,9 @@ export function applySettingsPatch(
     previousWorktreesDirectories,
     providerInstances,
     closeToTray: patch.closeToTray ?? current.closeToTray,
+    launchAtLogin: patch.launchAtLogin ?? current.launchAtLogin,
+    startMinimizedToTray:
+      patch.startMinimizedToTray ?? current.startMinimizedToTray,
     uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
     uiFontSize: patch.uiFontSize ?? current.uiFontSize,
     codeFontSize: patch.codeFontSize ?? current.codeFontSize,

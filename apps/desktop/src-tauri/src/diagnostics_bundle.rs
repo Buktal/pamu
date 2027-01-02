@@ -176,6 +176,8 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         worktrees_directory: settings.worktrees_directory.clone(),
         previous_worktrees_directories: settings.previous_worktrees_directories.clone(),
         close_to_tray: settings.close_to_tray,
+        launch_at_login: settings.launch_at_login,
+        start_minimized_to_tray: settings.start_minimized_to_tray,
         ui_zoom_percent: settings.ui_zoom_percent,
         ui_font_size: settings.ui_font_size,
         code_font_size: settings.code_font_size,

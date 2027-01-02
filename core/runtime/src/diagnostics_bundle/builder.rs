@@ -448,6 +448,8 @@ fn build_static_payloads(
             .map(|dir| redactor.redact_text(dir, counters))
             .collect(),
         close_to_tray: input.settings.close_to_tray,
+        launch_at_login: input.settings.launch_at_login,
+        start_minimized_to_tray: input.settings.start_minimized_to_tray,
         ui_zoom_percent: input.settings.ui_zoom_percent,
         ui_font_size: input.settings.ui_font_size,
         code_font_size: input.settings.code_font_size,

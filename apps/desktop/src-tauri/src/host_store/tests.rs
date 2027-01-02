@@ -437,6 +437,8 @@ mod settings_tests {
             "previousWorktreesDirectories",
             "externalMcpServers",
             "closeToTray",
+            "launchAtLogin",
+            "startMinimizedToTray",
             "uiZoomPercent",
             "uiFontSize",
             "codeFontSize",
@@ -740,6 +742,8 @@ mod settings_tests {
         let saved = store
             .update(|settings| {
                 settings.close_to_tray = true;
+                settings.launch_at_login = true;
+                settings.start_minimized_to_tray = true;
                 settings.ui_zoom_percent = MAX_UI_ZOOM_PERCENT;
                 settings.preferred_external_editor = Some("code".into());
                 settings.outbound_proxy = OutboundProxySettings {
@@ -755,6 +759,8 @@ mod settings_tests {
             })
             .unwrap();
         assert!(saved.close_to_tray);
+        assert!(saved.launch_at_login);
+        assert!(saved.start_minimized_to_tray);
         assert_eq!(saved.ui_zoom_percent, MAX_UI_ZOOM_PERCENT);
         assert_eq!(saved.preferred_external_editor.as_deref(), Some("code"));
         assert_eq!(saved.outbound_proxy.mode, OutboundProxyMode::Custom);

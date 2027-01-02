@@ -1,5 +1,5 @@
-//! 15-minute idle auto-exit state machine and monitor for headless `--background` hosts,
-//! covering trayless Linux environments and macOS Dock activation policy transitions.
+//! 15-minute idle auto-exit state machine and monitor for headless `--background` MCP hosts,
+//! strictly isolated from `--autostart` silent login residency, plus macOS Dock policy transitions.
 
 use std::{
     future::Future,
@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::host::DesktopHost;
 
-use super::startup::Startup;
+use super::{cli::DesktopLaunchMode, startup::Startup};
 
 /// Continuous idle duration before a headless `--background` host auto-exits via `ExitCoordinator`.
 pub const HEADLESS_IDLE_EXIT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -30,24 +30,26 @@ pub enum MacOsDockPolicy {
 }
 
 /// Selects the macOS Dock activation policy from launch mode and whether the main window ever opened.
+/// Only headless `--background` MCP wakeups hide from the Dock; `--autostart` stays `Regular` so
+/// clicking the Dock icon always activates the main window.
 pub const fn desired_macos_dock_policy(
-    background_launch: bool,
+    launch_mode: DesktopLaunchMode,
     main_window_ever_opened: bool,
 ) -> MacOsDockPolicy {
-    if background_launch && !main_window_ever_opened {
+    if matches!(launch_mode, DesktopLaunchMode::BackgroundMcp) && !main_window_ever_opened {
         MacOsDockPolicy::Accessory
     } else {
         MacOsDockPolicy::Regular
     }
 }
 
-/// Applies the desired macOS Dock activation policy (`Accessory` while headless, `Regular` once opened).
+/// Applies the desired macOS Dock activation policy (`Accessory` while headless MCP, `Regular` otherwise).
 pub(crate) fn sync_macos_dock_policy(
     app: &AppHandle,
-    background_launch: bool,
+    launch_mode: DesktopLaunchMode,
     main_window_ever_opened: bool,
 ) {
-    let policy = desired_macos_dock_policy(background_launch, main_window_ever_opened);
+    let policy = desired_macos_dock_policy(launch_mode, main_window_ever_opened);
     #[cfg(target_os = "macos")]
     {
         let tauri_policy = match policy {
@@ -63,7 +65,7 @@ pub(crate) fn sync_macos_dock_policy(
 /// Point-in-time host activity snapshot evaluated by [`HeadlessIdleTracker`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeadlessIdleSnapshot {
-    pub background_launch: bool,
+    pub launch_mode: DesktopLaunchMode,
     pub main_window_ever_opened: bool,
     pub local_ipc_connections: usize,
     pub has_active_tasks: bool,
@@ -73,7 +75,7 @@ pub struct HeadlessIdleSnapshot {
 /// Outcome produced by [`HeadlessIdleTracker::evaluate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadlessIdleDecision {
-    /// Auto-exit is permanently disabled (foreground launch or main window was opened).
+    /// Auto-exit is permanently disabled (foreground, `--autostart`, or main window was opened).
     Disarmed,
     /// At least one keep-alive condition is active; the idle timer is cleared.
     Active,
@@ -106,13 +108,16 @@ impl HeadlessIdleTracker {
         }
     }
 
-    /// Evaluates `snapshot` at `now`, resetting the timer on any activity and disarming once a window opens.
+    /// Evaluates `snapshot` at `now`, resetting the timer on any activity and disarming unless
+    /// running a windowless `--background` MCP wakeup.
     pub fn evaluate(
         &mut self,
         snapshot: HeadlessIdleSnapshot,
         now: Instant,
     ) -> HeadlessIdleDecision {
-        if !snapshot.background_launch || snapshot.main_window_ever_opened {
+        if snapshot.launch_mode != DesktopLaunchMode::BackgroundMcp
+            || snapshot.main_window_ever_opened
+        {
             self.idle_since = None;
             return HeadlessIdleDecision::Disarmed;
         }
@@ -157,7 +162,7 @@ pub(crate) async fn run_headless_idle_loop<Sample, SampleFut, OnExit>(
 
         let (has_active_tasks, external_http_enabled) = sample_activity().await;
         let snapshot = HeadlessIdleSnapshot {
-            background_launch: startup.is_background_launch(),
+            launch_mode: startup.launch_mode(),
             main_window_ever_opened: startup.has_opened_main_window(),
             local_ipc_connections: startup.local_ipc_connection_count(),
             has_active_tasks,
@@ -215,10 +220,10 @@ async fn sample_host_activity(app: &AppHandle) -> (bool, bool) {
     (has_active_tasks, flag_http || settings_http)
 }
 
-/// Idempotently spawns the tracked 15-minute headless idle auto-exit monitor for `--background` hosts.
+/// Idempotently spawns the tracked 15-minute headless idle auto-exit monitor for `--background` MCP hosts.
 pub(crate) fn spawn_headless_idle_monitor(app: &AppHandle) {
     let host = app.state::<DesktopHost>();
-    if !host.startup.is_background_launch()
+    if !host.startup.is_background_mcp_launch()
         || host.startup.has_opened_main_window()
         || !host.startup.try_claim_idle_monitor()
     {
