@@ -154,6 +154,7 @@ import {
   restoreDatabaseSnapshot,
   startBrowserElementPicker,
   syncBrowserPreviewBounds,
+  testProviderConnection,
   updateDesktopSettings,
   updateLocalMcpSettings,
   updateProviderInstance,
@@ -255,6 +256,14 @@ describe("generated IPC bindings dispatch coverage", () => {
       displayName: "Claude Updated",
     });
     await deleteProviderInstance("claude-custom");
+    await testProviderConnection({
+      providerKind: "claude",
+      instanceId: "claude",
+      authMode: "anthropic_api_key",
+      apiKeyEnv: "ANTHROPIC_API_KEY",
+      baseUrl: "https://api.anthropic.com",
+      credential: { kind: "inline", apiKey: "test-dry-run-key" },
+    });
     await exportDiagnosticBundle();
     await getUpdateState();
     await checkForUpdates();
@@ -300,6 +309,7 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_create_provider_instance",
         "shell_update_provider_instance",
         "shell_delete_provider_instance",
+        "shell_test_provider_connection",
         "shell_export_diagnostic_bundle",
         "shell_get_update_state",
         "shell_check_for_updates",

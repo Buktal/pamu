@@ -183,7 +183,18 @@ export const providersLocale = defineLocaleBundle({
       testConnectionLabel: "连接测试",
       testConnectionAction: "测试连接",
       testingConnection: "正在测试…",
-      testConnectionHint: "保存并验证当前 API 密钥与接口地址是否可用。",
+      testConnectionHint:
+        "验证当前填写的 API 密钥与接口地址，不会改写已保存配置。",
+      testResultConnected: "连接正常",
+      testResultConnectedWithModels: "连接正常（发现 {{count}} 个模型）",
+      testLatencyNormal: "{{ms}} ms · 正常",
+      testLatencySlow: "{{ms}} ms · 响应较慢",
+      testResultModelsUnsupported:
+        "主机可达，但接口未开放模型列表（HTTP {{code}}）",
+      testResultModelsUnsupportedHint:
+        "该接口可能禁用了 /models 端点；可保存后在下方「模型列表」手动添加自定义模型。",
+      testResultUnauthorized:
+        "API 认证失败（HTTP {{code}}），请检查 API 密钥、认证方式或权限。",
       apiValidationMissingKey: "请先填写 API 密钥。",
       apiValidationInvalidBaseUrl:
         "API 地址无效，请填写以 http:// 或 https:// 开头的完整地址。",
@@ -542,7 +553,17 @@ export const providersLocale = defineLocaleBundle({
       testConnectionAction: "Test connection",
       testingConnection: "Testing…",
       testConnectionHint:
-        "Save and verify the current API key and endpoint address.",
+        "Verify the current API key and address without overwriting saved settings.",
+      testResultConnected: "Connected",
+      testResultConnectedWithModels: "Connected ({{count}} models discovered)",
+      testLatencyNormal: "{{ms}} ms · Normal",
+      testLatencySlow: "{{ms}} ms · Slow",
+      testResultModelsUnsupported:
+        "Host reachable, but /models is disabled (HTTP {{code}})",
+      testResultModelsUnsupportedHint:
+        "This relay may disable the /models endpoint; save your settings and add custom models manually in the Models section below.",
+      testResultUnauthorized:
+        "API authentication failed (HTTP {{code}}). Check your API key, auth mode, or permissions.",
       apiValidationMissingKey: "Enter an API key.",
       apiValidationInvalidBaseUrl:
         "Invalid API address. Enter a full URL starting with http:// or https://.",

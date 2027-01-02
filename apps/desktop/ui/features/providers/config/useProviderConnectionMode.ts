@@ -1,12 +1,23 @@
 /**
- * Connection-mode state, API credential pre-flight validation, Test Connection execution,
+ * Connection-mode state, API credential pre-flight validation, dry-run Test Connection execution,
  * and draft-aware model catalog refresh orchestration for `ProviderDetailSection`.
  */
 
-import type { ProviderInstanceConfig } from "@pamu/contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  ProviderInstanceConfig,
+  TestProviderConnectionResult,
+} from "@pamu/contracts";
+import {
+  type MutableRefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { testProviderConnection } from "@/agent/shell";
 import i18n from "@/i18n";
 import { appToast } from "@/state";
+import { buildDryRunConnectionTestInput } from "./providerConnectionTest";
 import { createInstanceFormDraft } from "./providerFieldSchema";
 import {
   type ApiCredentialsValidationError,
@@ -21,7 +32,6 @@ import type { ProviderInstanceFormController } from "./useProviderInstanceForm";
 export interface UseProviderConnectionModeParams {
   instance: ProviderInstanceConfig;
   form: ProviderInstanceFormController;
-  onRecheck: (instanceId: string) => Promise<void>;
   onRefreshCatalog: (savedInstance?: ProviderInstanceConfig) => Promise<void>;
 }
 
@@ -32,8 +42,7 @@ interface ValidationState {
   source: ValidationSource;
 }
 
-// Executes API-key-aware save, connection test, and draft-aware catalog refresh flows.
-function createConnectionModeActions(params: {
+interface ConnectionActionContext {
   instance: ProviderInstanceConfig;
   form: ProviderInstanceFormController;
   supportsApiKeySwitch: boolean;
@@ -43,131 +52,149 @@ function createConnectionModeActions(params: {
   pinnedPresetEnv: PinnedPresetEnv | null;
   effectiveDirty: boolean;
   isTestingConnection: boolean;
+  testSeqRef: MutableRefObject<number>;
   setConnectionMode: (mode: "account" | "api-key") => void;
   setCustomSelected: (custom: boolean) => void;
   setPinnedPresetEnv: (next: PinnedPresetEnv | null) => void;
   setValidationState: (state: ValidationState | null) => void;
+  setTestResult: (result: TestProviderConnectionResult | null) => void;
   setIsTestingConnection: (testing: boolean) => void;
-  onRecheck: (instanceId: string) => Promise<void>;
   onRefreshCatalog: (savedInstance?: ProviderInstanceConfig) => Promise<void>;
-}) {
-  const {
-    instance,
-    form,
-    supportsApiKeySwitch,
-    connectionMode,
-    persistedConnectionMode,
-    customSelected,
-    pinnedPresetEnv,
-    effectiveDirty,
-    isTestingConnection,
-    setConnectionMode,
-    setCustomSelected,
-    setPinnedPresetEnv,
-    setValidationState,
-    setIsTestingConnection,
-    onRecheck,
-    onRefreshCatalog,
-  } = params;
+}
 
+// Executes a dry-run connection test against the unsaved draft without mutating settings or secrets.
+async function runDryRunTestConnection(
+  ctx: ConnectionActionContext,
+): Promise<void> {
+  if (ctx.isTestingConnection || ctx.form.saving) return;
+  const built = buildDryRunConnectionTestInput({
+    instance: ctx.instance,
+    rows: ctx.form.draft.environment,
+    options: {
+      customSelected: ctx.customSelected,
+      pinnedPresetEnv: ctx.pinnedPresetEnv,
+    },
+  });
+  if (!built.ok) {
+    ctx.setValidationState({ error: built.error, source: "test" });
+    ctx.setTestResult(null);
+    return;
+  }
+  ctx.setValidationState(null);
+  ctx.setTestResult(null);
+  const seq = ctx.testSeqRef.current + 1;
+  ctx.testSeqRef.current = seq;
+  ctx.setIsTestingConnection(true);
+  try {
+    const result = await testProviderConnection(built.input);
+    if (ctx.testSeqRef.current === seq) {
+      ctx.setTestResult(result);
+    }
+  } catch (error) {
+    if (ctx.testSeqRef.current === seq) {
+      appToast.errorFromUnknown(error, "errors.testProviderConnectionFailed");
+    }
+  } finally {
+    if (ctx.testSeqRef.current === seq) {
+      ctx.setIsTestingConnection(false);
+    }
+  }
+}
+
+// Builds save, reset, dry-run Test Connection, and catalog refresh handlers for `useProviderConnectionMode`.
+function createConnectionModeActions(ctx: ConnectionActionContext) {
   const validateApiDraft = (
     source: ValidationSource,
   ): ApiCredentialsValidationError | null => {
     const err = validateApiCredentialsDraft(
-      instance.providerKind,
-      form.draft.environment,
-      { customSelected, pinnedPresetEnv },
+      ctx.instance.providerKind,
+      ctx.form.draft.environment,
+      {
+        customSelected: ctx.customSelected,
+        pinnedPresetEnv: ctx.pinnedPresetEnv,
+      },
     );
-    if (err) {
-      setValidationState({ error: err, source });
-      return err;
-    }
-    setValidationState(null);
-    return null;
+    ctx.setValidationState(err ? { error: err, source } : null);
+    return err;
   };
 
   // Validates API credentials when required and clears managed credentials strictly when returning to account mode.
   const handleSave = async (): Promise<ProviderInstanceConfig | null> => {
-    if (supportsApiKeySwitch && connectionMode === "api-key") {
+    if (ctx.supportsApiKeySwitch && ctx.connectionMode === "api-key") {
       if (validateApiDraft("save")) return null;
     }
-    const saved = await form.handleSave(
-      supportsApiKeySwitch && connectionMode === "account"
+    const saved = await ctx.form.handleSave(
+      ctx.supportsApiKeySwitch && ctx.connectionMode === "account"
         ? (current) => ({
             ...current,
             environment: clearManagedApiCredentials(
-              instance.providerKind,
+              ctx.instance.providerKind,
               current.environment,
             ),
           })
         : undefined,
     );
-    if (saved && connectionMode === "account") {
-      setCustomSelected(false);
-      setPinnedPresetEnv(null);
+    if (saved) {
+      ctx.setTestResult(null);
+      if (ctx.connectionMode === "account") {
+        ctx.setCustomSelected(false);
+        ctx.setPinnedPresetEnv(null);
+      }
     }
     return saved;
   };
 
   // Discards unsaved edits and restores connection mode from the persisted instance snapshot.
   const handleResetDraft = () => {
-    form.handleResetDraft();
-    setConnectionMode(persistedConnectionMode);
-    setCustomSelected(false);
-    setPinnedPresetEnv(null);
-    setValidationState(null);
-  };
-
-  // Validates the active API key + Base URL draft, saves if dirty, and runs a real backend connection probe.
-  const handleTestConnection = async () => {
-    if (isTestingConnection || form.saving) return;
-    if (validateApiDraft("test")) return;
-    setIsTestingConnection(true);
-    try {
-      await form.runWithSavedDraft((saved) => onRecheck(saved.id));
-    } finally {
-      setIsTestingConnection(false);
-    }
+    ctx.testSeqRef.current += 1;
+    ctx.form.handleResetDraft();
+    ctx.setConnectionMode(ctx.persistedConnectionMode);
+    ctx.setCustomSelected(false);
+    ctx.setPinnedPresetEnv(null);
+    ctx.setValidationState(null);
+    ctx.setTestResult(null);
+    ctx.setIsTestingConnection(false);
   };
 
   // Saves valid unsaved auth/endpoint changes first and refreshes against the saved canonical query key.
   const handleRefreshCatalog =
     async (): Promise<ApiCredentialsValidationError | null> => {
-      if (supportsApiKeySwitch && connectionMode === "api-key") {
+      if (ctx.supportsApiKeySwitch && ctx.connectionMode === "api-key") {
         const err = validateApiDraft("refresh");
         if (err) return err;
       }
-      if (effectiveDirty) {
-        if (supportsApiKeySwitch && connectionMode === "account") {
-          if (form.validationError !== null) {
-            appToast.error(i18n.t(form.validationError));
+      if (ctx.effectiveDirty) {
+        if (ctx.supportsApiKeySwitch && ctx.connectionMode === "account") {
+          if (ctx.form.validationError !== null) {
+            appToast.error(i18n.t(ctx.form.validationError));
             return null;
           }
           const saved = await handleSave();
           if (!saved) return null;
-          await onRefreshCatalog(saved);
+          await ctx.onRefreshCatalog(saved);
           return null;
         }
-        await form.runWithSavedDraft((saved) => onRefreshCatalog(saved));
+        await ctx.form.runWithSavedDraft((saved) =>
+          ctx.onRefreshCatalog(saved),
+        );
         return null;
       }
-      await onRefreshCatalog();
+      await ctx.onRefreshCatalog();
       return null;
     };
 
   return {
     handleSave,
     handleResetDraft,
-    handleTestConnection,
+    handleTestConnection: () => runDryRunTestConnection(ctx),
     handleRefreshCatalog,
   };
 }
 
-// Manages Official Login vs API Key mode switching, inline API validation, Test Connection, and catalog refresh.
+// Manages Official Login vs API Key mode switching, inline API validation, dry-run Test Connection, and catalog refresh.
 export function useProviderConnectionMode({
   instance,
   form,
-  onRecheck,
   onRefreshCatalog,
 }: UseProviderConnectionModeParams) {
   const supportsApiKeySwitch = Boolean(
@@ -192,7 +219,10 @@ export function useProviderConnectionMode({
     useState<PinnedPresetEnv | null>(null);
   const [validationState, setValidationState] =
     useState<ValidationState | null>(null);
+  const [testResult, setTestResult] =
+    useState<TestProviderConnectionResult | null>(null);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const testSeqRef = useRef(0);
   const prevInstanceIdRef = useRef(instance.id);
   const prevPersistedModeRef = useRef(persistedConnectionMode);
 
@@ -220,7 +250,10 @@ export function useProviderConnectionMode({
     void customSelected;
     void pinnedPresetEnv;
     void form.draft.environment;
+    testSeqRef.current += 1;
     setValidationState(null);
+    setTestResult(null);
+    setIsTestingConnection(false);
   }, [
     instance.id,
     connectionMode,
@@ -243,12 +276,13 @@ export function useProviderConnectionMode({
     pinnedPresetEnv,
     effectiveDirty,
     isTestingConnection,
+    testSeqRef,
     setConnectionMode,
     setCustomSelected,
     setPinnedPresetEnv,
     setValidationState,
+    setTestResult,
     setIsTestingConnection,
-    onRecheck,
     onRefreshCatalog,
   });
 
@@ -266,6 +300,7 @@ export function useProviderConnectionMode({
     apiValidationSource: validationState?.source ?? null,
     apiRefreshError:
       validationState?.source === "refresh" ? validationState.error : null,
+    testResult,
     isTestingConnection,
     ...actions,
   };

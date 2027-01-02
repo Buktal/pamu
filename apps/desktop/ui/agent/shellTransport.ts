@@ -47,6 +47,8 @@ import type {
   RuntimeExitSummary,
   StartupRecoveryState,
   TerminalShellInfo,
+  TestProviderConnectionInput,
+  TestProviderConnectionResult,
   ThreadActivityEvent,
   ThreadsAutoArchivedEvent,
   UiFailure,
@@ -93,6 +95,9 @@ export interface ShellTransport {
   setDefaultProviderInstance(
     instanceId: string | null,
   ): Promise<DesktopSettings>;
+  testProviderConnection(
+    input: TestProviderConnectionInput,
+  ): Promise<TestProviderConnectionResult>;
   listExternalMcpServers(): Promise<ExternalMcpServerConfig[]>;
   createExternalMcpServer(
     input: CreateExternalMcpServerInput,

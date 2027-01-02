@@ -14,9 +14,10 @@ use tokio::{
 
 use super::{
     ApiEndpointError, ApiProtocol, build_gemini_models_url, build_models_candidate_urls,
-    build_models_endpoint_url, probe_api_endpoint_auth, probe_api_endpoint_models,
-    probe_gemini_api_models, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
-    resolve_gemini_api_endpoint, resolve_multi_provider_api_endpoint, validate_api_base_url,
+    build_models_endpoint_url, probe_api_endpoint_auth, probe_api_endpoint_connection,
+    probe_api_endpoint_models, probe_gemini_api_connection, probe_gemini_api_models,
+    resolve_claude_api_endpoint, resolve_codex_api_endpoint, resolve_gemini_api_endpoint,
+    resolve_multi_provider_api_endpoint, validate_api_base_url,
 };
 
 /// Parsed HTTP request received by `spawn_routed_mock_server`.
@@ -1308,4 +1309,234 @@ async fn gemini_pagination_caps_at_10_pages_and_blocks_redirects_and_oversized_b
         ApiEndpointError::HttpStatus(302)
     );
     redir_server.abort();
+}
+
+#[tokio::test]
+async fn dry_run_connection_probe_measures_ttfb_and_distinguishes_404_405_from_401_403() {
+    use pamu_provider_api::ProviderConnectionTestStatus;
+
+    // 1. Connected with controlled header delay -> measures real TTFB latency_ms & model_count.
+    let (ok_url, ok_server) = spawn_routed_mock_server(|req| async move {
+        if req.target == "/v1/models" {
+            tokio::time::sleep(std::time::Duration::from_millis(45)).await;
+            MockHttpResponse::json(
+                "200 OK",
+                r#"{"data":[{"id":"gpt-5"},{"id":"gpt-5-mini"},{"id":"text-embedding-3-large"}]}"#,
+            )
+        } else {
+            MockHttpResponse::json("404 Not Found", "{}")
+        }
+    })
+    .await;
+    let ok_ep = resolve_codex_api_endpoint(&[
+        ("OPENAI_API_KEY".into(), "dry-run-ok-secret".into()),
+        ("OPENAI_BASE_URL".into(), ok_url),
+    ])
+    .unwrap()
+    .unwrap();
+    let ok_res = probe_api_endpoint_connection(&ok_ep, &[]).await;
+    assert_eq!(ok_res.status, ProviderConnectionTestStatus::Connected);
+    assert_eq!(ok_res.http_status, Some(200));
+    assert_eq!(ok_res.model_count, Some(2));
+    assert!(
+        ok_res.latency_ms.is_some_and(|ms| ms >= 30),
+        "expected measured TTFB >= 30ms, got {:?}",
+        ok_res.latency_ms
+    );
+    ok_server.abort();
+
+    // 2. Relay disabling `/models` (404 and 405) -> ModelsEndpointUnsupported with TTFB, distinct from 401/403.
+    for (status_line, expected_code) in [("404 Not Found", 404u16), ("405 Method Not Allowed", 405)]
+    {
+        let (nf_url, nf_server) = spawn_routed_mock_server(move |_| async move {
+            MockHttpResponse::json(status_line, r#"{"error":"models listing disabled"}"#)
+        })
+        .await;
+        let nf_ep = resolve_claude_api_endpoint(&[
+            ("ANTHROPIC_API_KEY".into(), "relay-valid-key".into()),
+            ("ANTHROPIC_BASE_URL".into(), nf_url),
+        ])
+        .unwrap()
+        .unwrap();
+        let nf_res = probe_api_endpoint_connection(&nf_ep, &[]).await;
+        assert_eq!(
+            nf_res.status,
+            ProviderConnectionTestStatus::ModelsEndpointUnsupported
+        );
+        assert_eq!(nf_res.http_status, Some(expected_code));
+        assert!(nf_res.latency_ms.is_some());
+        assert_eq!(nf_res.model_count, None);
+        nf_server.abort();
+    }
+
+    // 3. Auth failure (401 & 403), including after primary compat path 404s -> Unauthorized.
+    let (unauth_url, unauth_server) = spawn_routed_mock_server(|req| async move {
+        if req.target.starts_with("/anthropic/") {
+            MockHttpResponse::json("404 Not Found", "{}")
+        } else {
+            MockHttpResponse::json("403 Forbidden", r#"{"error":"forbidden"}"#)
+        }
+    })
+    .await;
+    let unauth_ep = resolve_claude_api_endpoint(&[
+        ("ANTHROPIC_API_KEY".into(), "bad-key-fixture".into()),
+        (
+            "ANTHROPIC_BASE_URL".into(),
+            format!("{unauth_url}/anthropic"),
+        ),
+    ])
+    .unwrap()
+    .unwrap();
+    let unauth_res = probe_api_endpoint_connection(&unauth_ep, &[]).await;
+    assert_eq!(
+        unauth_res.status,
+        ProviderConnectionTestStatus::Unauthorized
+    );
+    assert_eq!(unauth_res.http_status, Some(403));
+    assert!(unauth_res.latency_ms.is_some());
+    unauth_server.abort();
+}
+
+#[tokio::test]
+async fn dry_run_connection_probe_classifies_http_html_timeout_and_unreachable() {
+    use pamu_provider_api::ProviderConnectionTestStatus;
+
+    // 1. 502 server error -> HttpError; HTML 200 -> UnexpectedResponse.
+    let (err_url, err_server) = spawn_routed_mock_server(|req| async move {
+        if req.target == "/v1/models" {
+            MockHttpResponse::json("502 Bad Gateway", "{}")
+        } else {
+            MockHttpResponse::json("404 Not Found", "{}")
+        }
+    })
+    .await;
+    let err_ep = resolve_codex_api_endpoint(&[
+        ("OPENAI_API_KEY".into(), "test-key".into()),
+        ("OPENAI_BASE_URL".into(), err_url),
+    ])
+    .unwrap()
+    .unwrap();
+    let err_res = probe_api_endpoint_connection(&err_ep, &[]).await;
+    assert_eq!(err_res.status, ProviderConnectionTestStatus::HttpError);
+    assert_eq!(err_res.http_status, Some(502));
+    err_server.abort();
+
+    let (html_url, html_server) = spawn_routed_mock_server(|_| async move {
+        MockHttpResponse {
+            status_line: "200 OK",
+            content_type: "text/html",
+            extra_headers: Vec::new(),
+            body: b"<html>not json</html>".to_vec(),
+        }
+    })
+    .await;
+    let html_ep = resolve_codex_api_endpoint(&[
+        ("OPENAI_API_KEY".into(), "test-key".into()),
+        ("OPENAI_BASE_URL".into(), html_url),
+    ])
+    .unwrap()
+    .unwrap();
+    let html_res = probe_api_endpoint_connection(&html_ep, &[]).await;
+    assert_eq!(
+        html_res.status,
+        ProviderConnectionTestStatus::UnexpectedResponse
+    );
+    assert_eq!(html_res.http_status, Some(200));
+    html_server.abort();
+
+    // 2. Timeout & Unreachable.
+    let (slow_url, slow_server) = spawn_routed_mock_server(|_| async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        MockHttpResponse::json("200 OK", r#"{"data":[]}"#)
+    })
+    .await;
+    let slow_ep = resolve_codex_api_endpoint(&[
+        ("OPENAI_API_KEY".into(), "test-key".into()),
+        ("OPENAI_BASE_URL".into(), slow_url),
+    ])
+    .unwrap()
+    .unwrap();
+    let timeout_res = super::probe::probe_api_endpoint_connection_within(
+        &slow_ep,
+        &[],
+        std::time::Duration::from_millis(50),
+    )
+    .await;
+    assert_eq!(timeout_res.status, ProviderConnectionTestStatus::Timeout);
+    assert_eq!(timeout_res.latency_ms, None);
+    slow_server.abort();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let dead_ep = resolve_codex_api_endpoint(&[
+        ("OPENAI_API_KEY".into(), "test-key".into()),
+        (
+            "OPENAI_BASE_URL".into(),
+            format!("http://127.0.0.1:{closed_port}"),
+        ),
+    ])
+    .unwrap()
+    .unwrap();
+    let dead_res = probe_api_endpoint_connection(&dead_ep, &[]).await;
+    assert_eq!(dead_res.status, ProviderConnectionTestStatus::Unreachable);
+    assert_eq!(dead_res.latency_ms, None);
+}
+
+#[tokio::test]
+async fn dry_run_gemini_connection_probe_distinguishes_200_404_405_and_401() {
+    use pamu_provider_api::ProviderConnectionTestStatus;
+
+    let (ok_url, ok_server) = spawn_routed_mock_server(|req| async move {
+        if req.header("x-goog-api-key") == Some("AIza-good-dry-run") {
+            MockHttpResponse::json(
+                "200 OK",
+                r#"{"models":[{"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]}]}"#,
+            )
+        } else {
+            MockHttpResponse::json("401 Unauthorized", "{}")
+        }
+    })
+    .await;
+    let ok_ep = resolve_gemini_api_endpoint(
+        Some("AIza-good-dry-run"),
+        &[("GOOGLE_GEMINI_BASE_URL".into(), ok_url.clone())],
+    )
+    .unwrap()
+    .unwrap();
+    let ok_res = probe_gemini_api_connection(&ok_ep, &[]).await;
+    assert_eq!(ok_res.status, ProviderConnectionTestStatus::Connected);
+    assert_eq!(ok_res.http_status, Some(200));
+    assert_eq!(ok_res.model_count, Some(1));
+    assert!(ok_res.latency_ms.is_some());
+
+    let bad_ep = resolve_gemini_api_endpoint(
+        Some("AIza-wrong-key"),
+        &[("GOOGLE_GEMINI_BASE_URL".into(), ok_url)],
+    )
+    .unwrap()
+    .unwrap();
+    let bad_res = probe_gemini_api_connection(&bad_ep, &[]).await;
+    assert_eq!(bad_res.status, ProviderConnectionTestStatus::Unauthorized);
+    assert_eq!(bad_res.http_status, Some(401));
+    ok_server.abort();
+
+    let (nf_url, nf_server) = spawn_routed_mock_server(|_| async move {
+        MockHttpResponse::json("405 Method Not Allowed", "{}")
+    })
+    .await;
+    let nf_ep = resolve_gemini_api_endpoint(
+        Some("AIza-good-dry-run"),
+        &[("GOOGLE_GEMINI_BASE_URL".into(), nf_url)],
+    )
+    .unwrap()
+    .unwrap();
+    let nf_res = probe_gemini_api_connection(&nf_ep, &[]).await;
+    assert_eq!(
+        nf_res.status,
+        ProviderConnectionTestStatus::ModelsEndpointUnsupported
+    );
+    assert_eq!(nf_res.http_status, Some(405));
+    assert!(nf_res.latency_ms.is_some());
+    nf_server.abort();
 }

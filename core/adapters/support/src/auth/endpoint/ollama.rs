@@ -91,7 +91,7 @@ pub(super) async fn enrich_loopback_models_with_ollama(
     let Ok(client) = build_probe_http_client(&tags_url, OLLAMA_TAGS_CONNECT_TIMEOUT) else {
         return;
     };
-    let Some(tags) = fetch_ollama_tags(&client, &tags_url, deadline).await else {
+    let Some((tags, _)) = fetch_ollama_tags(&client, &tags_url, deadline).await else {
         return;
     };
 
@@ -130,17 +130,18 @@ pub(super) async fn enrich_loopback_models_with_ollama(
 }
 
 /// Discovers models directly from a loopback Ollama server via `/api/tags` and optional bounded
-/// concurrent `/api/show` probing when standard `/v1/models` paths are unavailable (404/405).
+/// concurrent `/api/show` probing when standard `/v1/models` paths are unavailable (404/405),
+/// returning both discovered models and the `/api/tags` TTFB in milliseconds.
 pub(super) async fn discover_loopback_ollama_models(
     base_url: &Url,
     model_prefix: Option<&str>,
     enrich_show: bool,
     deadline: Instant,
-) -> Option<Vec<ModelInfo>> {
+) -> Option<(Vec<ModelInfo>, u64)> {
     let tags_url = build_ollama_api_url(base_url, "/api/tags")?;
     let show_url = build_ollama_api_url(base_url, "/api/show")?;
     let client = build_probe_http_client(&tags_url, OLLAMA_TAGS_CONNECT_TIMEOUT).ok()?;
-    let tags = fetch_ollama_tags(&client, &tags_url, deadline).await?;
+    let (tags, ttfb_ms) = fetch_ollama_tags(&client, &tags_url, deadline).await?;
 
     let show_map = if enrich_show {
         let targets: Vec<OllamaTagEntry> =
@@ -179,17 +180,19 @@ pub(super) async fn discover_loopback_ollama_models(
         }
         models.push(info);
     }
-    Some(models)
+    Some((models, ttfb_ms))
 }
 
-/// Fetches and parses `GET /api/tags` from a local loopback Ollama server within `deadline`.
+/// Fetches and parses `GET /api/tags` from a local loopback Ollama server within `deadline`,
+/// returning parsed tag entries paired with measured TTFB in milliseconds.
 async fn fetch_ollama_tags(
     client: &Client,
     tags_url: &Url,
     deadline: Instant,
-) -> Option<Vec<OllamaTagEntry>> {
+) -> Option<(Vec<OllamaTagEntry>, u64)> {
     let remaining = remaining_until(deadline).ok()?;
     let req_timeout = remaining.min(OLLAMA_TAGS_CONNECT_TIMEOUT.max(Duration::from_secs(2)));
+    let started = Instant::now();
     let response = tokio::time::timeout(
         req_timeout,
         client
@@ -201,6 +204,7 @@ async fn fetch_ollama_tags(
     .await
     .ok()?
     .ok()?;
+    let ttfb_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     if !response.status().is_success() {
         return None;
     }
@@ -234,7 +238,7 @@ async fn fetch_ollama_tags(
             families,
         });
     }
-    Some(out)
+    Some((out, ttfb_ms))
 }
 
 /// Runs bounded concurrent `POST /api/show` probes (`<= OLLAMA_SHOW_MAX_CONCURRENCY`) within `deadline`.

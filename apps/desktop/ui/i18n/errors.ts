@@ -640,6 +640,8 @@ export const errorsLocale = defineLocaleBundle({
       cancelSubagentFailed: "停止子智能体失败，请重试。",
       loadSettingsFailed: "无法读取设置，当前使用默认配置。",
       saveSettingsFailed: "无法保存设置更改，请检查用户数据目录权限后重试。",
+      testProviderConnectionFailed:
+        "连接测试请求失败，请检查凭据库状态后重试。",
       loadDraftFailed: "无法从本地数据库加载该对话的未发送草稿。",
       saveDraftFailed: "无法将未发送草稿保存到本地数据库。",
       openLogDirFailed: "无法打开本地日志目录。",
@@ -710,6 +712,8 @@ export const errorsLocale = defineLocaleBundle({
       loadSettingsFailed: "Could not read settings; using defaults for now.",
       saveSettingsFailed:
         "Could not save settings; check permissions on your data directory.",
+      testProviderConnectionFailed:
+        "Connection test request failed; check your credential vault and try again.",
       loadDraftFailed:
         "Could not load the saved draft for this chat from the local database.",
       saveDraftFailed: "Could not save your draft to the local database.",

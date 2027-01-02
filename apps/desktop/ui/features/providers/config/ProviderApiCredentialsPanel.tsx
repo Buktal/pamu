@@ -3,7 +3,10 @@
  * encrypted `environment` draft rows so API keys stay exclusively in the Instance Secret Store.
  */
 
-import type { ProviderKind } from "@pamu/contracts";
+import type {
+  ProviderKind,
+  TestProviderConnectionResult,
+} from "@pamu/contracts";
 import { AlertTriangle, PlugZap } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,8 +15,10 @@ import { AppSelect, type AppSelectOption } from "@/components/FormField";
 import { SettingsRow } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge } from "@/components/StatusBadge";
 import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
+import { classifyConnectionLatencyTier } from "./providerConnectionTest";
 import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
   type ApiCredentialsValidationError,
@@ -45,16 +50,144 @@ export interface ProviderApiCredentialsPanelProps {
   canTestConnection?: boolean;
   isTestingConnection?: boolean;
   validationError?: ApiCredentialsValidationError | null;
+  testResult?: TestProviderConnectionResult | null;
   onTestConnection?: () => void;
   onChange: (nextRows: EnvVarDraftRow[]) => void;
 }
 
-// Renders the inline Test Connection row with localized draft validation feedback.
+// Renders structured dry-run probe status with TTFB latency tier badge and actionable guidance.
+function ApiConnectionTestResultView({
+  result,
+  resultId,
+}: {
+  result: TestProviderConnectionResult;
+  resultId: string;
+}) {
+  const { t } = useTranslation();
+  const latencyTier = classifyConnectionLatencyTier(result.latencyMs);
+  const showLatencyBadge =
+    latencyTier !== null &&
+    result.latencyMs !== null &&
+    (result.status === "connected" ||
+      result.status === "models_endpoint_unsupported");
+
+  const latencyBadge = showLatencyBadge ? (
+    <StatusBadge
+      tone={latencyTier === "slow" ? "warning" : "success"}
+      data-testid="provider-api-test-latency"
+      data-latency-tier={latencyTier}
+      className="font-mono tabular-nums"
+    >
+      {latencyTier === "slow"
+        ? t("provider.testLatencySlow", { ms: result.latencyMs })
+        : t("provider.testLatencyNormal", { ms: result.latencyMs })}
+    </StatusBadge>
+  ) : null;
+
+  if (result.status === "connected") {
+    const label =
+      result.modelCount !== null && result.modelCount > 0
+        ? t("provider.testResultConnectedWithModels", {
+            count: result.modelCount,
+          })
+        : t("provider.testResultConnected");
+    return (
+      <div
+        id={resultId}
+        role="status"
+        data-testid="provider-api-test-result"
+        data-status={result.status}
+        className="flex flex-wrap items-center gap-2 text-sm text-foreground"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-success"
+          />
+          <span>{label}</span>
+        </span>
+        {latencyBadge}
+      </div>
+    );
+  }
+
+  if (result.status === "models_endpoint_unsupported") {
+    return (
+      <div
+        id={resultId}
+        role="status"
+        data-testid="provider-api-test-result"
+        data-status={result.status}
+        className="flex flex-col gap-1"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-sm text-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full bg-info"
+            />
+            <span>
+              {t("provider.testResultModelsUnsupported", {
+                code: result.httpStatus ?? 404,
+              })}
+            </span>
+          </span>
+          {latencyBadge}
+        </div>
+        <p className="text-sm text-subtle-foreground">
+          {t("provider.testResultModelsUnsupportedHint")}
+        </p>
+      </div>
+    );
+  }
+
+  const errorMessage = (() => {
+    switch (result.status) {
+      case "unauthorized":
+        return t("provider.testResultUnauthorized", {
+          code: result.httpStatus ?? 401,
+        });
+      case "invalid_base_url":
+        return t("provider.authDetailApiInvalidBaseUrl");
+      case "missing_api_key":
+        return t("provider.apiValidationMissingKey");
+      case "timeout":
+        return t("provider.authDetailApiTimeout");
+      case "unreachable":
+        return t("provider.authDetailApiConnectFailed");
+      case "http_error":
+        return t("provider.authDetailApiHttpStatus", {
+          code: result.httpStatus ?? 500,
+        });
+      case "unexpected_response":
+        return t("provider.authDetailApiUnexpectedResponse");
+    }
+  })();
+
+  return (
+    <span
+      id={resultId}
+      role="alert"
+      data-testid="provider-api-test-result"
+      data-status={result.status}
+      className="inline-flex items-center gap-1.5 text-sm text-destructive-surface-foreground"
+    >
+      <span
+        aria-hidden="true"
+        className="size-1.5 shrink-0 rounded-full bg-destructive"
+      />
+      <span>{errorMessage}</span>
+    </span>
+  );
+}
+
+// Renders the inline Test Connection row with localized draft validation and dry-run probe feedback.
 function ApiConnectionTestRow({
   disabled,
   canTestConnection,
   isTestingConnection,
   validationError,
+  testResult,
   validationErrorId,
   onTestConnection,
 }: {
@@ -62,11 +195,14 @@ function ApiConnectionTestRow({
   canTestConnection: boolean;
   isTestingConnection: boolean;
   validationError: ApiCredentialsValidationError | null;
+  testResult: TestProviderConnectionResult | null;
   validationErrorId: string;
   onTestConnection: () => void;
 }) {
   const { t } = useTranslation();
   const validationMessage = formatApiCredentialErrorMessage(validationError, t);
+  const describedBy =
+    validationMessage || testResult ? validationErrorId : undefined;
 
   return (
     <SettingsRow
@@ -82,6 +218,11 @@ function ApiConnectionTestRow({
           >
             {validationMessage}
           </span>
+        ) : testResult ? (
+          <ApiConnectionTestResultView
+            result={testResult}
+            resultId={validationErrorId}
+          />
         ) : (
           t("provider.testConnectionHint")
         )
@@ -91,7 +232,7 @@ function ApiConnectionTestRow({
           type="button"
           variant="outline"
           size="sm"
-          aria-describedby={validationMessage ? validationErrorId : undefined}
+          aria-describedby={describedBy}
           data-testid="provider-test-connection-button"
           disabled={disabled || !canTestConnection || isTestingConnection}
           onClick={onTestConnection}
@@ -122,6 +263,7 @@ export function ProviderApiCredentialsPanel({
   canTestConnection = true,
   isTestingConnection = false,
   validationError = null,
+  testResult = null,
   onTestConnection,
   onChange,
 }: ProviderApiCredentialsPanelProps) {
@@ -361,6 +503,7 @@ export function ProviderApiCredentialsPanel({
           canTestConnection={canTestConnection}
           isTestingConnection={isTestingConnection}
           validationError={validationError}
+          testResult={testResult}
           validationErrorId={validationErrorId}
           onTestConnection={onTestConnection}
         />

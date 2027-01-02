@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 228 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 229 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 228 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 229 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -74,6 +74,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::providers::instances::shell_update_provider_instance,
             commands::providers::instances::shell_delete_provider_instance,
             commands::providers::instances::shell_set_default_provider_instance,
+            commands::providers::instances::shell_test_provider_connection,
             commands::providers::antigravity_auth::shell_antigravity_start_login,
             commands::providers::antigravity_auth::shell_antigravity_cancel_login,
             commands::providers::antigravity_auth::shell_antigravity_logout,

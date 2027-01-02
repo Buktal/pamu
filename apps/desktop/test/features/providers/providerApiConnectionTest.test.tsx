@@ -5,7 +5,11 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { ProviderInstanceConfig } from "@pamu/contracts";
+import {
+  PROVIDER_CONNECTION_SLOW_LATENCY_MS,
+  type ProviderInstanceConfig,
+  type TestProviderConnectionInput,
+} from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -13,7 +17,13 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { testProviderConnection } from "@/agent/shell";
 import { ProviderApiCredentialsPanel } from "@/features/providers/config/ProviderApiCredentialsPanel";
+import {
+  buildDryRunConnectionTestInput,
+  classifyConnectionLatencyTier,
+  resolveConnectionAuthMode,
+} from "@/features/providers/config/providerConnectionTest";
 import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSchema";
 import {
   isValidApiBaseUrl,
@@ -387,6 +397,308 @@ describe("Bilingual API endpoint error localization and UI rendering", () => {
       expect(res.fetchedAt).toBe(2);
     } finally {
       resetTestTransports();
+    }
+  });
+});
+
+describe("Dry-run Test Connection payload builder, TTFB tiers, and result rendering", () => {
+  test("classifies TTFB latency around the single-source 6,000 ms threshold", () => {
+    expect(PROVIDER_CONNECTION_SLOW_LATENCY_MS).toBe(6_000);
+    expect(classifyConnectionLatencyTier(null)).toBeNull();
+    expect(classifyConnectionLatencyTier(0)).toBe("normal");
+    expect(
+      classifyConnectionLatencyTier(PROVIDER_CONNECTION_SLOW_LATENCY_MS),
+    ).toBe("normal");
+    expect(
+      classifyConnectionLatencyTier(PROVIDER_CONNECTION_SLOW_LATENCY_MS + 1),
+    ).toBe("slow");
+  });
+
+  test("maps API key env vars to wire auth modes and builds dry-run payloads for inline and stored sec_* drafts", () => {
+    expect(resolveConnectionAuthMode("ANTHROPIC_API_KEY")).toBe(
+      "anthropic_api_key",
+    );
+    expect(resolveConnectionAuthMode("ANTHROPIC_AUTH_TOKEN")).toBe(
+      "anthropic_bearer",
+    );
+    expect(resolveConnectionAuthMode("OPENAI_API_KEY")).toBe("openai_bearer");
+    expect(resolveConnectionAuthMode("OPENROUTER_API_KEY")).toBe(
+      "openai_bearer",
+    );
+    expect(resolveConnectionAuthMode("GEMINI_API_KEY")).toBe("gemini_api_key");
+
+    const savedClaude = makeClaudeInstance([
+      {
+        name: "ANTHROPIC_API_KEY",
+        sensitive: true,
+        value: null,
+        secretRef: "sec_claude_stored_ref",
+      },
+      {
+        name: "ANTHROPIC_BASE_URL",
+        sensitive: false,
+        value: "https://saved.example.com",
+        secretRef: null,
+      },
+    ]);
+
+    // 1. Modified Base URL + kept stored secret -> uses StoredSecret ref without plaintext.
+    const storedDraft = buildDryRunConnectionTestInput({
+      instance: savedClaude,
+      rows: [
+        makeRow({
+          rowId: "r1",
+          name: "ANTHROPIC_API_KEY",
+          sensitive: true,
+          hasStoredSecret: true,
+          secretMode: "keep",
+        }),
+        makeRow({
+          rowId: "r2",
+          name: "ANTHROPIC_BASE_URL",
+          sensitive: false,
+          value: "https://unsaved-proxy.example.com/anthropic",
+        }),
+      ],
+    });
+    expect(storedDraft).toEqual({
+      ok: true,
+      input: {
+        providerKind: "claude",
+        instanceId: "claude-default",
+        authMode: "anthropic_api_key",
+        apiKeyEnv: "ANTHROPIC_API_KEY",
+        baseUrl: "https://unsaved-proxy.example.com/anthropic",
+        credential: {
+          kind: "stored_secret",
+          secretRef: "sec_claude_stored_ref",
+        },
+      },
+    });
+
+    // 2. Unsaved inline replacement API key + cleared Base URL (official default).
+    const inlineDraft = buildDryRunConnectionTestInput({
+      instance: savedClaude,
+      rows: [
+        makeRow({
+          rowId: "r1",
+          name: "ANTHROPIC_API_KEY",
+          sensitive: true,
+          hasStoredSecret: true,
+          secretMode: "set",
+          value: "  sk-unsaved-inline-key  ",
+        }),
+      ],
+    });
+    expect(inlineDraft).toEqual({
+      ok: true,
+      input: {
+        providerKind: "claude",
+        instanceId: "claude-default",
+        authMode: "anthropic_api_key",
+        apiKeyEnv: "ANTHROPIC_API_KEY",
+        baseUrl: null,
+        credential: {
+          kind: "inline",
+          apiKey: "sk-unsaved-inline-key",
+        },
+      },
+    });
+
+    // 3. Invalid draft fails pre-flight without touching transport.
+    expect(
+      buildDryRunConnectionTestInput({ instance: savedClaude, rows: [] }),
+    ).toEqual({ ok: false, error: "missing_api_key" });
+  });
+
+  test("dispatches dry-run testProviderConnection without invoking updateProviderInstance or probeProviderInstance", async () => {
+    const receivedInputs: TestProviderConnectionInput[] = [];
+    // Fail-loud transport harness throws if updateProviderInstance or probeProviderInstance is called.
+    installTestTransports({
+      shell: {
+        testProviderConnection: async (input) => {
+          receivedInputs.push(input);
+          return {
+            status: "connected",
+            latencyMs: 240,
+            httpStatus: 200,
+            modelCount: 12,
+          };
+        },
+      },
+    });
+    try {
+      const built = buildDryRunConnectionTestInput({
+        instance: makeClaudeInstance(),
+        rows: [
+          makeRow({
+            rowId: "r1",
+            name: "ANTHROPIC_API_KEY",
+            sensitive: true,
+            secretMode: "set",
+            value: "sk-dry-run-only-never-persisted",
+          }),
+          makeRow({
+            rowId: "r2",
+            name: "ANTHROPIC_BASE_URL",
+            sensitive: false,
+            value: "https://relay.example.com",
+          }),
+        ],
+      });
+      if (!built.ok) throw new Error("expected valid dry-run payload");
+      const res = await testProviderConnection(built.input);
+      expect(res).toEqual({
+        status: "connected",
+        latencyMs: 240,
+        httpStatus: 200,
+        modelCount: 12,
+      });
+      expect(receivedInputs).toHaveLength(1);
+      expect(receivedInputs[0]?.baseUrl).toBe("https://relay.example.com");
+      expect(receivedInputs[0]?.credential).toEqual({
+        kind: "inline",
+        apiKey: "sk-dry-run-only-never-persisted",
+      });
+    } finally {
+      resetTestTransports();
+    }
+  });
+
+  test("renders normal/slow TTFB badges, 404/405 reachable guidance, and 401/unreachable alerts bilingually without leaking keys", async () => {
+    const prevLang = i18n.language;
+    const secretDraftRows = [
+      makeRow({
+        rowId: "r1",
+        name: "ANTHROPIC_API_KEY",
+        sensitive: true,
+        secretMode: "set",
+        value: "sk-never-render-in-result-banner",
+      }),
+    ];
+    try {
+      await i18n.changeLanguage("zh-CN");
+      const connectedNormalHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ProviderApiCredentialsPanel
+            providerKind="claude"
+            rows={secretDraftRows}
+            disabled={false}
+            testResult={{
+              status: "connected",
+              latencyMs: 185,
+              httpStatus: 200,
+              modelCount: 6,
+            }}
+            onTestConnection={() => {}}
+            onChange={() => {}}
+          />
+        </I18nextProvider>,
+      );
+      expect(connectedNormalHtml).toContain(
+        'data-testid="provider-api-test-result"',
+      );
+      expect(connectedNormalHtml).toContain('data-status="connected"');
+      expect(connectedNormalHtml).toContain('data-latency-tier="normal"');
+      expect(connectedNormalHtml).toContain("185 ms · 正常");
+      expect(connectedNormalHtml).toContain("发现 6 个模型");
+
+      const connectedSlowHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ProviderApiCredentialsPanel
+            providerKind="claude"
+            rows={secretDraftRows}
+            disabled={false}
+            testResult={{
+              status: "connected",
+              latencyMs: 6420,
+              httpStatus: 200,
+              modelCount: 3,
+            }}
+            onTestConnection={() => {}}
+            onChange={() => {}}
+          />
+        </I18nextProvider>,
+      );
+      expect(connectedSlowHtml).toContain('data-latency-tier="slow"');
+      expect(connectedSlowHtml).toContain("6420 ms · 响应较慢");
+
+      const modelsUnsupportedHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ProviderApiCredentialsPanel
+            providerKind="claude"
+            rows={secretDraftRows}
+            disabled={false}
+            testResult={{
+              status: "models_endpoint_unsupported",
+              latencyMs: 310,
+              httpStatus: 405,
+              modelCount: null,
+            }}
+            onTestConnection={() => {}}
+            onChange={() => {}}
+          />
+        </I18nextProvider>,
+      );
+      expect(modelsUnsupportedHtml).toContain(
+        'data-status="models_endpoint_unsupported"',
+      );
+      expect(modelsUnsupportedHtml).toContain('role="status"');
+      expect(modelsUnsupportedHtml).toContain("主机可达");
+      expect(modelsUnsupportedHtml).toContain("HTTP 405");
+      expect(modelsUnsupportedHtml).toContain("手动添加自定义模型");
+      expect(modelsUnsupportedHtml).toContain("310 ms · 正常");
+
+      await i18n.changeLanguage("en-US");
+      const unauthorizedHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ProviderApiCredentialsPanel
+            providerKind="claude"
+            rows={[]}
+            disabled={false}
+            testResult={{
+              status: "unauthorized",
+              latencyMs: 120,
+              httpStatus: 401,
+              modelCount: null,
+            }}
+            onTestConnection={() => {}}
+            onChange={() => {}}
+          />
+        </I18nextProvider>,
+      );
+      expect(unauthorizedHtml).toContain('data-status="unauthorized"');
+      expect(unauthorizedHtml).toContain('role="alert"');
+      expect(unauthorizedHtml).toContain("HTTP 401");
+      expect(unauthorizedHtml).not.toContain(
+        'data-testid="provider-api-test-latency"',
+      );
+      expect(unauthorizedHtml).not.toContain(
+        "sk-never-render-in-result-banner",
+      );
+
+      const unreachableHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ProviderApiCredentialsPanel
+            providerKind="claude"
+            rows={[]}
+            disabled={false}
+            testResult={{
+              status: "unreachable",
+              latencyMs: null,
+              httpStatus: null,
+              modelCount: null,
+            }}
+            onTestConnection={() => {}}
+            onChange={() => {}}
+          />
+        </I18nextProvider>,
+      );
+      expect(unreachableHtml).toContain('data-status="unreachable"');
+      expect(unreachableHtml).toContain('role="alert"');
+      expect(unreachableHtml).toContain("Could not connect");
+    } finally {
+      await i18n.changeLanguage(prevLang);
     }
   });
 });

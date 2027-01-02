@@ -8,6 +8,7 @@ import type {
   CliCommandGuidance,
   ProviderInstanceConfig,
   ProviderRuntimeStatusItem,
+  TestProviderConnectionResult,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import type { TFunction } from "i18next";
@@ -70,6 +71,7 @@ export interface ProviderStatusConnectionCardProps {
     canTest: boolean;
     isTesting: boolean;
     validationError: ApiCredentialsValidationError | null;
+    testResult: TestProviderConnectionResult | null;
     onTest: () => void;
   };
   form: {
@@ -263,6 +265,7 @@ export function ProviderStatusConnectionCard({
               canTestConnection={apiConnectionTest?.canTest}
               isTestingConnection={apiConnectionTest?.isTesting}
               validationError={apiConnectionTest?.validationError}
+              testResult={apiConnectionTest?.testResult}
               onTestConnection={apiConnectionTest?.onTest}
               onChange={(nextEnv) =>
                 form.onDraftChange((prev) => ({

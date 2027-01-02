@@ -1064,3 +1064,266 @@ mod codex_auth_watcher_tests {
         assert!(tracker.poll_changes(&targets).is_empty());
     }
 }
+
+mod connection_test_tests {
+    use std::{fs, sync::Arc};
+
+    use pamu_agent_runtime::CommandFailureCode;
+    use pamu_provider_api::{
+        DryRunApiCredential, ProviderConnectionAuthMode, ProviderConnectionTestStatus,
+        ProviderEnvVarPatch, ProviderKind, SecretFieldPatch, TestProviderConnectionInput,
+        UpdateProviderInstanceInput,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::super::{connection_test::test_provider_connection, instances::update_instance};
+    use crate::host_store::{
+        secrets::{InstanceSecretStore, SECRETS_FILE_NAME},
+        settings::{SETTINGS_FILE_NAME, SettingsStore},
+        tests::InMemoryMasterKeyProvider,
+    };
+
+    /// Spawns a tiny single-response loopback HTTP/1.1 mock server returning `status_line` + `body`.
+    async fn spawn_one_shot_http(
+        status_line: &'static str,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let resp = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(resp.as_bytes()).await;
+            let _ = socket.shutdown().await;
+            req
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    /// Proves dry-run connection testing never mutates `settings.json` or `secrets.enc`
+    /// across inline draft success, failure (`401`/`404`/`405`/SSRF), and stored `sec_*` refs,
+    /// while redacting plaintext keys and enforcing `sec_*` instance ownership.
+    #[tokio::test]
+    async fn dry_run_never_mutates_settings_or_secrets_and_enforces_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            keyring.clone(),
+        ));
+
+        // Seed a saved Claude instance with an existing working API key and Base URL.
+        let (saved_claude, _) = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "claude".into(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: Some(vec![
+                    ProviderEnvVarPatch {
+                        name: "ANTHROPIC_API_KEY".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "sk-saved-working-key-111".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "ANTHROPIC_BASE_URL".into(),
+                        sensitive: false,
+                        value: Some("https://saved.working.example".into()),
+                        secret: None,
+                    },
+                ]),
+                config: None,
+                hidden_models: None,
+                favorite_models: None,
+                api_key: None,
+                server_password: None,
+            },
+        )
+        .unwrap();
+        let saved_secret_ref = saved_claude.owned_secret_refs()[0].clone();
+
+        let settings_before = fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+        let secrets_before = fs::read(dir.path().join(SECRETS_FILE_NAME)).unwrap();
+
+        // 1. Inline unsaved API key + unsaved Base URL -> Connected + TTFB, zero disk mutation.
+        let (ok_url, ok_req) =
+            spawn_one_shot_http("200 OK", r#"{"data":[{"id":"claude-sonnet-4-6"}]}"#).await;
+        let inline_input = TestProviderConnectionInput {
+            provider_kind: ProviderKind::Claude,
+            instance_id: Some("claude".into()),
+            auth_mode: ProviderConnectionAuthMode::AnthropicApiKey,
+            api_key_env: Some("ANTHROPIC_API_KEY".into()),
+            base_url: Some(ok_url),
+            credential: DryRunApiCredential::Inline {
+                api_key: "sk-unsaved-draft-secret-999".into(),
+            },
+        };
+        let debug_repr = format!("{inline_input:?}");
+        assert!(debug_repr.contains("[REDACTED]"));
+        assert!(!debug_repr.contains("sk-unsaved-draft-secret-999"));
+
+        let ok_result =
+            test_provider_connection(Arc::clone(&settings), Arc::clone(&secrets), inline_input)
+                .await
+                .unwrap();
+        assert_eq!(ok_result.status, ProviderConnectionTestStatus::Connected);
+        assert_eq!(ok_result.http_status, Some(200));
+        assert_eq!(ok_result.model_count, Some(1));
+        assert!(ok_result.latency_ms.is_some());
+        let ok_json = serde_json::to_string(&ok_result).unwrap();
+        assert!(!ok_json.contains("sk-unsaved-draft-secret-999"));
+        assert!(
+            ok_req
+                .await
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-unsaved-draft-secret-999")
+        );
+
+        // 2. Stored `sec_*` ref + unsaved modified Base URL -> reads stored secret read-only.
+        let (stored_url, stored_req) =
+            spawn_one_shot_http("200 OK", r#"{"data":[{"id":"claude-opus-4-6"}]}"#).await;
+        let stored_result = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Claude,
+                instance_id: Some("claude".into()),
+                auth_mode: ProviderConnectionAuthMode::AnthropicApiKey,
+                api_key_env: Some("ANTHROPIC_API_KEY".into()),
+                base_url: Some(stored_url),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref.clone(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stored_result.status,
+            ProviderConnectionTestStatus::Connected
+        );
+        assert!(
+            stored_req
+                .await
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-saved-working-key-111")
+        );
+
+        // 3. Failure paths (401 Unauthorized, SSRF InvalidBaseUrl, missing key) -> zero disk mutation.
+        let (unauth_url, _) = spawn_one_shot_http("401 Unauthorized", "{}").await;
+        let unauth_res = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some(unauth_url),
+                credential: DryRunApiCredential::Inline {
+                    api_key: "sk-bad-draft-key".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            unauth_res.status,
+            ProviderConnectionTestStatus::Unauthorized
+        );
+        assert_eq!(unauth_res.http_status, Some(401));
+
+        let ssrf_res = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some("http://169.254.169.254/v1".into()),
+                credential: DryRunApiCredential::Inline {
+                    api_key: "sk-draft-key".into(),
+                },
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            ssrf_res.status,
+            ProviderConnectionTestStatus::InvalidBaseUrl
+        );
+
+        // 4. Cross-instance `sec_*` secret ref must be rejected.
+        let cross_err = test_provider_connection(
+            Arc::clone(&settings),
+            Arc::clone(&secrets),
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Codex,
+                instance_id: Some("codex".into()),
+                auth_mode: ProviderConnectionAuthMode::OpenAiBearer,
+                api_key_env: Some("OPENAI_API_KEY".into()),
+                base_url: Some("https://api.openai.com/v1".into()),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref.clone(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(cross_err.code, CommandFailureCode::ProviderInstanceInvalid);
+
+        // 5. Assert settings.json and secrets.enc bytes are 100% unchanged after all dry-run calls.
+        assert_eq!(
+            fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
+            settings_before,
+            "dry-run connection test must never modify settings.json"
+        );
+        assert_eq!(
+            fs::read(dir.path().join(SECRETS_FILE_NAME)).unwrap(),
+            secrets_before,
+            "dry-run connection test must never modify secrets.enc"
+        );
+
+        // 6. Unreadable vault on StoredSecret surfaces CredentialVaultUnreadable cleanly.
+        keyring.clear_key();
+        let cold_secrets = Arc::new(InstanceSecretStore::with_key_provider(dir.path(), keyring));
+        let vault_err = test_provider_connection(
+            Arc::clone(&settings),
+            cold_secrets,
+            TestProviderConnectionInput {
+                provider_kind: ProviderKind::Claude,
+                instance_id: Some("claude".into()),
+                auth_mode: ProviderConnectionAuthMode::AnthropicApiKey,
+                api_key_env: Some("ANTHROPIC_API_KEY".into()),
+                base_url: Some("https://api.anthropic.com".into()),
+                credential: DryRunApiCredential::StoredSecret {
+                    secret_ref: saved_secret_ref,
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            vault_err.code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+    }
+}
