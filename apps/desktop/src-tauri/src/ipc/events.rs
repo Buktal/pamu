@@ -5,7 +5,7 @@ use pamu_agent_runtime::{
     host_contracts::{
         AntigravityAuthEventPayload, BrowserPreviewEventPayload, HostWakeEvent, MenuAction,
         NotificationClickedEvent, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
-        ThreadActivityEvent, ThreadsAutoArchivedEvent,
+        ThreadActivityEvent, ThreadsAutoArchivedEvent, WorkspaceLaunchRequestedEvent,
     },
     model::RuntimeExitSummary,
     updater::DesktopUpdateState,
@@ -91,6 +91,11 @@ pub struct UpdaterStateEvent(pub DesktopUpdateState);
 #[tauri_specta(event_name = "pamu://workspace-dirs-changed")]
 pub struct WorkspaceDirsChangedPushEvent(pub WorkspaceDirectoriesChangedEvent);
 
+/// Typed backend push event for `pamu://workspace-launch-requested`.
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
+#[tauri_specta(event_name = "pamu://workspace-launch-requested")]
+pub struct WorkspaceLaunchRequestedPushEvent(pub WorkspaceLaunchRequestedEvent);
+
 /// Typed backend push event for `pamu://worktree-creation-progress`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
@@ -114,6 +119,7 @@ pub(crate) fn collect_ipc_events() -> Events {
         ThreadsAutoArchivedPushEvent,
         UpdaterStateEvent,
         WorkspaceDirsChangedPushEvent,
+        WorkspaceLaunchRequestedPushEvent,
         WorktreeCreationProgressPushEvent,
     ]
 }

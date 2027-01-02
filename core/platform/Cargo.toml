@@ -33,6 +33,7 @@ runtime-primitives = [
     "dep:same-file",
     "dep:semver",
     "dep:serde",
+    "dep:serde_json",
     "dep:sha2",
     "dep:tempfile",
     "dep:thiserror",
@@ -53,6 +54,7 @@ process-wrap = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
@@ -71,6 +73,7 @@ windows-sys = { workspace = true, features = [
     "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
     "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

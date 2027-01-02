@@ -77,6 +77,36 @@ pub struct NotificationClickedEvent {
     pub workspace_id: Option<Uuid>,
 }
 
+/// Target canonical local workspace directory requested by a terminal `pamu .` / `pamu <dir>` launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLaunchRequestedEvent {
+    pub path: String,
+}
+
+/// Installation ownership state of the admin-free user-level `pamu` CLI command on `PATH`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CliPathInstallState {
+    NotInstalled,
+    InstalledManaged,
+    InstalledExternal,
+}
+
+/// Status snapshot for user-level `pamu` CLI `PATH` registration, external shadowing conflicts,
+/// shell `PATH` reachability, and portable local MCP command readiness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CliPathStatus {
+    pub state: CliPathInstallState,
+    pub entry_path: String,
+    pub target_executable: String,
+    pub on_path: bool,
+    pub conflict_path: Option<String>,
+    pub portable_mcp_ready: bool,
+    pub shell_path_hint: Option<String>,
+}
+
 /// Non-sensitive notification emitted when background auto-archive moves idle threads into the archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

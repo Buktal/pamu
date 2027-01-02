@@ -57,10 +57,11 @@ pub use settings::{
     WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
-    HostInfo, HostPlatform, HostWakeEvent, MenuAction, NotificationClickedEvent,
-    OpenInExternalEditorRequest, ProviderAuthChangedEvent, ScheduledTasksChangedEvent,
-    SettingsRecoveryKind, SettingsRecoveryNotice, StartupRecoveryState, ThreadActivityEvent,
-    ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
+    CliPathInstallState, CliPathStatus, HostInfo, HostPlatform, HostWakeEvent, MenuAction,
+    NotificationClickedEvent, OpenInExternalEditorRequest, ProviderAuthChangedEvent,
+    ScheduledTasksChangedEvent, SettingsRecoveryKind, SettingsRecoveryNotice, StartupRecoveryState,
+    ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure,
+    UncleanExitInfo, WorkspaceLaunchRequestedEvent,
 };
 pub use typography::{
     DEFAULT_CODE_FONT_SIZE, DEFAULT_CODE_FONT_STACK, DEFAULT_TERMINAL_FONT_SIZE,
@@ -114,6 +115,9 @@ pub const THREADS_AUTO_ARCHIVED_EVENT: &str = "pamu://threads-auto-archived";
 
 /// Tauri event channel emitted when watched expanded workspace directories change on disk.
 pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";
+
+/// Tauri event channel delivering validated terminal `pamu .` / `<dir>` workspace launches.
+pub const WORKSPACE_LAUNCH_REQUESTED_EVENT: &str = "pamu://workspace-launch-requested";
 
 /// Tauri event channel carrying managed worktree creation progress and terminal outcomes.
 pub const WORKTREE_CREATION_PROGRESS_EVENT: &str = "pamu://worktree-creation-progress";

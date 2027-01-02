@@ -22,6 +22,7 @@ import {
   THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
+  WORKSPACE_LAUNCH_REQUESTED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
 } from "@pamu/contracts";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
@@ -128,6 +129,7 @@ import {
   downloadUpdate,
   exportDatabaseSnapshot,
   exportDiagnosticBundle,
+  getCliPathStatus,
   getDesktopSettings,
   getHostInfo,
   getLocalMcpState,
@@ -136,6 +138,7 @@ import {
   getTerminalShellInfo,
   getUpdateState,
   getWorktreesDirectoryInfo,
+  installCliPath,
   installUpdateAndRestart,
   navigateBrowserPreview,
   openInExternalEditor,
@@ -158,7 +161,9 @@ import {
   setWindowTitle,
   startBrowserElementPicker,
   syncBrowserPreviewBounds,
+  takePendingWorkspaceLaunch,
   testProviderConnection,
+  uninstallCliPath,
   updateDesktopSettings,
   updateLocalMcpSettings,
   updateProviderInstance,
@@ -190,6 +195,10 @@ describe("generated IPC bindings dispatch coverage", () => {
     await updateDesktopSettings({ theme: "dark" });
     await getTerminalShellInfo();
     await getWorktreesDirectoryInfo();
+    await getCliPathStatus();
+    await installCliPath();
+    await uninstallCliPath();
+    await takePendingWorkspaceLaunch();
     await getLocalMcpState();
     await updateLocalMcpSettings({ enabled: true, httpEnabled: false });
     await rebindLocalMcpHttpPort();
@@ -292,6 +301,10 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_update_settings",
         "shell_get_terminal_shell_info",
         "shell_get_worktrees_directory_info",
+        "shell_get_cli_path_status",
+        "shell_install_cli_path",
+        "shell_uninstall_cli_path",
+        "shell_take_pending_workspace_launch",
         "shell_get_local_mcp_state",
         "shell_update_local_mcp_settings",
         "shell_rebind_local_mcp_http_port",
@@ -708,7 +721,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 16 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 17 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -771,6 +784,12 @@ describe("generated IPC bindings dispatch coverage", () => {
           worktreePath: null,
           executionRootKey: "main",
           relativeDirs: ["src"],
+        },
+      },
+      {
+        name: WORKSPACE_LAUNCH_REQUESTED_EVENT,
+        payload: {
+          path: "/repo/pamu",
         },
       },
       {

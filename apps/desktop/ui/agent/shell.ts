@@ -21,6 +21,8 @@ import {
   type ThreadActivityEvent,
   type ThreadsAutoArchivedEvent,
   UPDATER_STATE_EVENT,
+  WORKSPACE_LAUNCH_REQUESTED_EVENT,
+  type WorkspaceLaunchRequestedEvent,
 } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
@@ -62,6 +64,18 @@ export const pickTerminalShell = bindCommand("pickTerminalShell", () =>
 export const getWorktreesDirectoryInfo = bindCommand(
   "getWorktreesDirectoryInfo",
   () => unwrapCommand(() => ipcCommands.shellGetWorktreesDirectoryInfo()),
+);
+
+export const getCliPathStatus = bindCommand("getCliPathStatus", () =>
+  unwrapCommand(() => ipcCommands.shellGetCliPathStatus()),
+);
+
+export const installCliPath = bindCommand("installCliPath", () =>
+  unwrapCommand(() => ipcCommands.shellInstallCliPath()),
+);
+
+export const uninstallCliPath = bindCommand("uninstallCliPath", () =>
+  unwrapCommand(() => ipcCommands.shellUninstallCliPath()),
 );
 
 // Local MCP Service
@@ -328,6 +342,17 @@ export const subscribeNotificationClicked = bindCommand(
   "subscribeNotificationClicked",
   (onClick: (event: NotificationClickedEvent) => void) =>
     listenEvent(NOTIFICATION_CLICKED_EVENT, onClick),
+);
+
+export const takePendingWorkspaceLaunch = bindCommand(
+  "takePendingWorkspaceLaunch",
+  () => unwrapCommand(() => ipcCommands.shellTakePendingWorkspaceLaunch()),
+);
+
+export const subscribeWorkspaceLaunchRequested = bindCommand(
+  "subscribeWorkspaceLaunchRequested",
+  (onEvent: (event: WorkspaceLaunchRequestedEvent) => void) =>
+    listenEvent(WORKSPACE_LAUNCH_REQUESTED_EVENT, onEvent),
 );
 
 export const subscribeWindowMaximized = bindCommand(

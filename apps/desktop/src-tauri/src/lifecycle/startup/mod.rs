@@ -12,7 +12,8 @@ pub(crate) use self::orchestration::{
     handle_main_window_ready, handle_report_ui_failure,
 };
 pub use self::orchestration::{
-    activate, ensure_main_window, initialize, on_event, show_host_initialization_failure,
+    activate, ensure_main_window, initialize, on_event, open_workspace_from_cli,
+    show_host_initialization_failure,
 };
 pub use self::state::{
     HostStartupError, HostStartupErrorKind, LocalIpcConnectionGuard, LocalIpcConnectionTracker,

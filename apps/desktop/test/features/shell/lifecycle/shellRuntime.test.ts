@@ -11,6 +11,8 @@ import type {
   StreamMessage,
   Thread,
   ThreadsAutoArchivedEvent,
+  Workspace,
+  WorkspaceLaunchRequestedEvent,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -30,6 +32,7 @@ import { threadProjectionStore } from "@/agent/projection";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   registerGlobalShellShortcuts,
+  subscribeCliWorkspaceLaunches,
   subscribeHostMenuActions,
   subscribeProviderAuthInvalidation,
   subscribeSettingsLanguageSync,
@@ -1231,6 +1234,93 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
       await threadProjectionStore.getState().evictThread("t-active-1");
       await threadProjectionStore.getState().evictThread("t-auto-1");
       useDraftStore.getState().reset();
+    }
+  });
+});
+
+describe("subscribeCliWorkspaceLaunches", () => {
+  test("consumes buffered cold-start workspace launch and handles warm-start live events until disposed", async () => {
+    const launchChannel = createEventChannel<WorkspaceLaunchRequestedEvent>();
+    const registeredPaths: string[] = [];
+    let pendingLaunch: WorkspaceLaunchRequestedEvent | null = {
+      path: "/repos/cold-workspace",
+    };
+
+    installTestTransports({
+      agent: {
+        registerWorkspace: async (path: string): Promise<Workspace> => {
+          registeredPaths.push(path);
+          return {
+            id: path.includes("warm") ? "ws-warm" : "ws-cold",
+            name: path.split("/").pop() ?? "repo",
+            path,
+            available: true,
+            isGitRepo: true,
+            gitBranch: "main",
+            lastOpenedAt: Date.now(),
+            defaultInstanceId: null,
+            defaultModelId: null,
+            defaultPermissionMode: null,
+            autoRunWorktreeSetup: false,
+          };
+        },
+      },
+      shell: {
+        subscribeWorkspaceLaunchRequested: launchChannel.subscribe,
+        takePendingWorkspaceLaunch: async () => {
+          const next = pendingLaunch;
+          pendingLaunch = null;
+          return next;
+        },
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = spyOn(queryClient, "invalidateQueries");
+    useNavigationStore.setState({
+      activeView: "settings",
+      activeWorkspaceId: null,
+      activeThreadId: "old-thread",
+    });
+
+    const dispose = subscribeCliWorkspaceLaunches(queryClient);
+    try {
+      // Allow cold-start listener attachment + takePendingWorkspaceLaunch + registerWorkspace to settle.
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      expect(registeredPaths).toEqual(["/repos/cold-workspace"]);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-cold");
+      expect(useNavigationStore.getState().activeThreadId).toBeNull();
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: WORKSPACES_QUERY_KEY,
+      });
+
+      // Warm-start event while in Settings jumps straight to Home with the new workspace selected.
+      useNavigationStore.setState({ activeView: "settings" });
+      launchChannel.emit({ path: "/repos/warm-workspace" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      expect(registeredPaths).toEqual([
+        "/repos/cold-workspace",
+        "/repos/warm-workspace",
+      ]);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-warm");
+
+      // After disposal, subsequent launch events are ignored cleanly.
+      dispose();
+      launchChannel.emit({ path: "/repos/after-dispose" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      expect(registeredPaths).toEqual([
+        "/repos/cold-workspace",
+        "/repos/warm-workspace",
+      ]);
+    } finally {
+      dispose();
+      invalidateSpy.mockRestore();
     }
   });
 });

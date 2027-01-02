@@ -308,6 +308,44 @@ mod nsis_hooks_tests {
         assert!(!hooks.contains("\\.claude"));
         assert!(!hooks.contains("\\.codex"));
     }
+
+    /// Verifies Windows NSIS full uninstall (`$UpdateMode <> 1`) cleans ONLY Pamu's own recorded
+    /// user `PATH` entry matching `$INSTDIR`, preserving `REG_SZ`/`REG_EXPAND_SZ`, unrelated entries,
+    /// zero `.cmd` wrappers, and broadcasting `WM_SETTINGCHANGE`.
+    #[test]
+    fn windows_nsis_hooks_clean_owned_user_path_on_full_uninstall() {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let hooks = fs::read_to_string(crate_dir.join("windows/hooks.nsi")).unwrap();
+        let post_uninstall = hooks
+            .split("!macro NSIS_HOOK_POSTUNINSTALL")
+            .nth(1)
+            .expect("NSIS_HOOK_POSTUNINSTALL body");
+
+        let path_cleanup_pos = post_uninstall
+            .find("!insertmacro PAMU_CLEAN_OWNED_USER_PATH")
+            .expect("NSIS_HOOK_POSTUNINSTALL must invoke PAMU_CLEAN_OWNED_USER_PATH");
+        let update_guard_pos = post_uninstall
+            .find("${If} $UpdateMode <> 1")
+            .expect("NSIS_HOOK_POSTUNINSTALL must guard with $UpdateMode <> 1");
+        let data_cleanup_pos = post_uninstall
+            .find("$PamuShouldCleanData = 1")
+            .expect("NSIS_HOOK_POSTUNINSTALL must guard app data cleanup");
+        assert!(
+            update_guard_pos < path_cleanup_pos && path_cleanup_pos < data_cleanup_pos,
+            "owned user PATH cleanup must run on every non-upgrade full uninstall, not only when DeleteAppData is checked"
+        );
+
+        assert!(hooks.contains("!macro PAMU_CLEAN_OWNED_USER_PATH"));
+        assert!(hooks.contains(pamu_platform::cli_path::WINDOWS_CLI_PATH_OWNER_VALUE));
+        assert!(hooks.contains("DoNotExpandEnvironmentNames"));
+        assert!(hooks.contains("GetValueKind('Path')"));
+        assert!(hooks.contains("SendMessageTimeoutW"));
+        assert!(hooks.contains(r#"w "Environment""#));
+        assert!(!hooks.contains("pamu.cmd"));
+        assert!(!hooks.contains("pamu.bat"));
+        assert!(!hooks.contains(r#"DeleteRegKey HKCU "Environment""#));
+        assert!(!hooks.contains(r#"DeleteRegValue HKCU "Environment" "Path""#));
+    }
 }
 
 mod app_directories_tests {
@@ -768,7 +806,7 @@ mod desktop_host_container_invariants_tests {
     }
 
     /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
-    /// under `src/commands/`, has exact count 232, uses strictly `shell_*` or `agent_*` prefixes,
+    /// under `src/commands/`, has exact count 236, uses strictly `shell_*` or `agent_*` prefixes,
     /// requires the `MainWindow` extractor, and never reintroduces retired command names.
     #[test]
     fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
@@ -835,8 +873,8 @@ mod desktop_host_container_invariants_tests {
 
         assert_eq!(
             command_names.len(),
-            232,
-            "expected exact 232 production #[tauri::command] handlers under src/commands/"
+            236,
+            "expected exact 236 production #[tauri::command] handlers under src/commands/"
         );
 
         for retired in [

@@ -15,6 +15,7 @@ import {
 } from "@/components/SettingsLayout";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { useNavigationStore, useSettingsStore } from "@/state";
+import { CliPathSettingRow } from "./CliPathSettingRow";
 import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
 import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
@@ -74,6 +75,7 @@ export function GeneralSettingsSection() {
 
         <SettingsCard>
           <TerminalShellSettingRow />
+          <CliPathSettingRow />
         </SettingsCard>
 
         <SettingsCard>

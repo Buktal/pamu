@@ -25,8 +25,10 @@ pub use lifecycle::autostart::{
     should_mount_startup_tray,
 };
 pub use lifecycle::cli::{
-    AUTOSTART_FLAG, BACKGROUND_FLAG, DesktopLaunchMode, LaunchCommand, MCP_COMPAT_SHIM_SUBCOMMAND,
-    MCP_SUBCOMMAND, SingleInstanceAction, classify_single_instance_args, parse_launch_args,
+    AUTOSTART_FLAG, BACKGROUND_FLAG, CliWorkspacePathError, DesktopLaunchMode, LaunchCommand,
+    MCP_COMPAT_SHIM_SUBCOMMAND, MCP_SUBCOMMAND, SingleInstanceAction,
+    classify_single_instance_args, is_cli_network_path, parse_launch_args,
+    resolve_cli_workspace_path,
 };
 pub use lifecycle::idle_exit::{
     HEADLESS_IDLE_EXIT_TIMEOUT, HeadlessIdleDecision, HeadlessIdleSnapshot, HeadlessIdleTracker,
@@ -47,20 +49,55 @@ pub fn run() {
             let code = lifecycle::cli::run_mcp_compat_shim_subcommand(&args);
             std::process::exit(code);
         }
-        lifecycle::cli::LaunchCommand::Desktop { mode } => run_desktop_host(mode),
+        lifecycle::cli::LaunchCommand::Desktop {
+            mode,
+            workspace_arg,
+        } => {
+            let resolved_workspace = match workspace_arg {
+                Some(raw_arg) => {
+                    let cwd = std::env::current_dir().ok();
+                    match lifecycle::cli::resolve_cli_workspace_path(&raw_arg, cwd.as_deref()) {
+                        Ok(canonical) => Some(canonical),
+                        Err(err) => {
+                            eprintln!("pamu: {err}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                None => None,
+            };
+            run_desktop_host(mode, resolved_workspace);
+        }
     }
 }
 
-/// Builds and runs the Tauri desktop host with `--autostart`, `--background`, and single-instance filtering.
-fn run_desktop_host(mode: DesktopLaunchMode) {
+/// Builds and runs the Tauri desktop host with `--autostart`, `--background`, single-instance
+/// forwarding (`pamu .` / `<dir>`), and cold-start workspace launch handoff.
+fn run_desktop_host(mode: DesktopLaunchMode, initial_workspace: Option<std::path::PathBuf>) {
     let ipc = ipc::ipc_builder();
     let app = tauri::Builder::default()
         .manage(host::DesktopHost::default())
-        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if lifecycle::cli::classify_single_instance_args(&args)
-                == lifecycle::cli::SingleInstanceAction::ActivateMainWindow
-            {
-                lifecycle::startup::activate(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            match lifecycle::cli::classify_single_instance_args(&args) {
+                lifecycle::cli::SingleInstanceAction::Ignore => {}
+                lifecycle::cli::SingleInstanceAction::ActivateMainWindow => {
+                    lifecycle::startup::activate(app);
+                }
+                lifecycle::cli::SingleInstanceAction::OpenWorkspace { raw_path } => {
+                    let cwd_path = (!cwd.is_empty()).then(|| std::path::PathBuf::from(&cwd));
+                    match lifecycle::cli::resolve_cli_workspace_path(&raw_path, cwd_path.as_deref())
+                    {
+                        Ok(canonical) => {
+                            lifecycle::startup::open_workspace_from_cli(app, canonical);
+                        }
+                        Err(_) => {
+                            pamu_agent_runtime::diagnostics::failure(
+                                pamu_agent_runtime::diagnostics::stage::ACTIVATION,
+                                "已拒绝来自命令行的无效或网络共享工作区路径",
+                            );
+                        }
+                    }
+                }
             }
         }))
         .plugin(lifecycle::autostart::build_autostart_plugin())
@@ -75,7 +112,7 @@ fn run_desktop_host(mode: DesktopLaunchMode) {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             ipc.mount_events(app)?;
-            lifecycle::startup::initialize(app.handle(), mode);
+            lifecycle::startup::initialize(app.handle(), mode, initial_workspace);
             Ok(())
         })
         .build(tauri::generate_context!());
