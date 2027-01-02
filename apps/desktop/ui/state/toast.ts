@@ -46,6 +46,7 @@ export type NoticeErrorKey =
   | "errors.forkThreadFailed"
   | "errors.renameThreadFailed"
   | "errors.pinThreadFailed"
+  | "errors.updateThreadTagsFailed"
   | "errors.archiveThreadFailed"
   | "errors.restoreThreadFailed"
   | "errors.previewDeleteFailed"

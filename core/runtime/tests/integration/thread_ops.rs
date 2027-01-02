@@ -1179,3 +1179,100 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
     assert_eq!(alpha_ids.len(), 3);
     runtime.shutdown().await;
 }
+
+/// Verifies custom thread tags persist across `set_thread_tags`, `batch_update_thread_tags`,
+/// and `threads()` listing, and are case-insensitively deduplicated per thread.
+#[tokio::test]
+async fn thread_tags_single_and_batch_update_persist_and_deduplicate() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("tags-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("claude"));
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("tags.sqlite3"), [adapter])
+        .build()
+        .unwrap();
+
+    let t1 = new_thread(&runtime, &ws, "claude").await;
+    let t2 = new_thread(&runtime, &ws, "claude").await;
+    let missing = Uuid::new_v4();
+
+    let updated = runtime
+        .set_thread_tags(t1, vec!["#Bugfix".into(), "bugfix".into(), "review".into()])
+        .await
+        .unwrap();
+    assert_eq!(updated.tags, vec!["Bugfix".to_string(), "review".to_string()]);
+
+    let batch = runtime
+        .batch_update_thread_tags(
+            vec![t1, t2, missing],
+            vec!["release".into(), "BUGFIX".into()],
+            vec!["review".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch.skipped_thread_ids, vec![missing]);
+    assert_eq!(batch.updated_threads.len(), 2);
+
+    let listed = runtime.threads().await.unwrap();
+    let listed_t1 = listed.iter().find(|t| t.id == t1).unwrap();
+    let listed_t2 = listed.iter().find(|t| t.id == t2).unwrap();
+    assert_eq!(listed_t1.tags, vec!["Bugfix".to_string(), "release".to_string()]);
+    assert_eq!(listed_t2.tags, vec!["release".to_string(), "BUGFIX".to_string()]);
+    runtime.shutdown().await;
+}
+
+/// Verifies `batch_archive_threads` archives idle threads while skipping running ones,
+/// and `delete_threads` permanently deletes active threads in one transaction.
+#[tokio::test]
+async fn batch_archive_skips_running_and_delete_threads_removes_active_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("bulk-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("claude"));
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("bulk.sqlite3"), [adapter])
+        .build()
+        .unwrap();
+
+    let idle_a = new_thread(&runtime, &ws, "claude").await;
+    let idle_b = new_thread(&runtime, &ws, "claude").await;
+    let running = new_thread(&runtime, &ws, "claude").await;
+    let missing = Uuid::new_v4();
+
+    // Start an in-flight turn on `running` so batch archive must skip it.
+    let mut sub = runtime.subscribe(running).await.unwrap();
+    let active_turn_id = Uuid::new_v4();
+    runtime
+        .send(running, active_turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    common::next_change(&mut sub, Duration::from_secs(5), |change| {
+        matches!(change, ThreadChange::InteractionOpened { .. })
+    })
+    .await;
+
+    let archive_res = runtime
+        .batch_archive_threads(vec![idle_a, running, missing])
+        .await
+        .unwrap();
+    assert_eq!(archive_res.archived_thread_ids, vec![idle_a]);
+    assert!(archive_res.skipped_thread_ids.contains(&running));
+    assert!(archive_res.skipped_thread_ids.contains(&missing));
+
+    // Batch delete removes both active (`idle_b`, `running`) and archived (`idle_a`) threads.
+    let preview = runtime
+        .preview_batch_thread_delete(vec![idle_a, idle_b, running, missing])
+        .await
+        .unwrap();
+    assert_eq!(preview.thread_count, 3);
+    assert_eq!(preview.active_turn_count, 1);
+
+    let delete_res = runtime
+        .delete_threads(vec![idle_a, idle_b, running, missing])
+        .await
+        .unwrap();
+    assert_eq!(delete_res.deleted_thread_ids.len(), 3);
+    assert_eq!(delete_res.skipped_thread_ids, vec![missing]);
+    assert!(runtime.threads().await.unwrap().is_empty());
+
+    runtime.shutdown().await;
+}

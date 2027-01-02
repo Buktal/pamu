@@ -30,6 +30,7 @@ import {
   Plus,
   ScrollText,
   Settings2,
+  Tag,
   Trash2,
   Waypoints,
 } from "lucide-react";
@@ -144,6 +145,7 @@ export interface ThreadActionMenuProps {
   workspaceAvailable?: boolean;
   onTogglePin?: (thread: Thread, pinned: boolean) => Promise<void>;
   onBeginRename?: () => void;
+  onManageTags?: (thread: Thread) => void;
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onArchive?: (thread: Thread) => Promise<void>;
   onRestore?: (thread: Thread) => Promise<void>;
@@ -380,6 +382,16 @@ function ThreadLifecycleMenuGroup({
         >
           <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.renameThread")}</span>
+        </Item>
+      )}
+      {props.onManageTags && (
+        <Item
+          data-testid="thread-menu-tags"
+          onClick={() => props.onManageTags?.(thread)}
+          className={ITEM_CLASS}
+        >
+          <Tag className="size-3.5 shrink-0 text-muted-foreground" />
+          <span>{t("sidebar.editTags")}</span>
         </Item>
       )}
       <ThreadForkMenuItem

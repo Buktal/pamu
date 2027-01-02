@@ -6,9 +6,10 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
-        ArchivedThreadsPage, ArchivedThreadsQuery, BatchDeleteThreadsResult,
-        BatchThreadDeletePreview, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
-        ThreadDraftRecord, UpsertThreadDraftInput,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchArchiveThreadsResult,
+        BatchDeleteThreadsResult, BatchThreadDeletePreview, BatchUpdateThreadTagsResult,
+        CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview, ThreadDraftRecord,
+        UpsertThreadDraftInput,
     },
     worktrees::{CreateThreadResult, DeleteThreadOptions},
 };
@@ -150,6 +151,37 @@ pub async fn agent_set_thread_pinned(
         .map_err(HostCommandError::from)
 }
 
+/// Replaces all custom tags on a thread after trimming, validating, and case-insensitive deduplication.
+#[tauri::command]
+pub async fn agent_set_thread_tags(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_id: Uuid,
+    tags: Vec<String>,
+) -> HostResult<Thread> {
+    host.require_services()?
+        .runtime
+        .set_thread_tags(thread_id, tags)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Applies additive and subtractive custom tag mutations across a batch of threads.
+#[tauri::command]
+pub async fn agent_batch_update_thread_tags(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+    add_tags: Vec<String>,
+    remove_tags: Vec<String>,
+) -> HostResult<BatchUpdateThreadTagsResult> {
+    host.require_services()?
+        .runtime
+        .batch_update_thread_tags(thread_ids, add_tags, remove_tags)
+        .await
+        .map_err(HostCommandError::from)
+}
+
 /// Archives an idle thread, automatically unpinning it and tearing down any idle provider session.
 #[tauri::command]
 pub async fn agent_archive_thread(
@@ -160,6 +192,20 @@ pub async fn agent_archive_thread(
     host.require_services()?
         .runtime
         .archive_thread(thread_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Archives a batch of idle threads, skipping running/blocking or missing threads.
+#[tauri::command]
+pub async fn agent_batch_archive_threads(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+) -> HostResult<BatchArchiveThreadsResult> {
+    host.require_services()?
+        .runtime
+        .batch_archive_threads(thread_ids)
         .await
         .map_err(HostCommandError::from)
 }
@@ -230,6 +276,20 @@ pub async fn agent_delete_archived_threads(
     host.require_services()?
         .runtime
         .delete_archived_threads(thread_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Permanently deletes a batch of active or archived threads and runs bounded incremental vacuum.
+#[tauri::command]
+pub async fn agent_delete_threads(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+) -> HostResult<BatchDeleteThreadsResult> {
+    host.require_services()?
+        .runtime
+        .delete_threads(thread_ids)
         .await
         .map_err(HostCommandError::from)
 }

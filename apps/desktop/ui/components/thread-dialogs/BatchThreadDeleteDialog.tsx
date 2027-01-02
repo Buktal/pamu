@@ -16,6 +16,7 @@ import { appToast } from "@/state";
 export interface BatchDeleteTarget {
   title: string;
   threadIds: string[];
+  mode?: "archived" | "active";
 }
 
 interface BatchThreadDeleteDialogProps {
@@ -108,6 +109,7 @@ export function BatchThreadDeleteDialog({
   };
 
   const sessionCount = preview?.threadCount ?? target?.threadIds.length ?? 0;
+  const isActiveMode = target?.mode === "active";
 
   return (
     <ConfirmDialog
@@ -117,8 +119,16 @@ export function BatchThreadDeleteDialog({
       tone="destructive"
       icon={<Trash2 />}
       contentClassName="max-w-md"
-      title={t("batchDeleteDialog.title")}
-      description={t("batchDeleteDialog.description")}
+      title={
+        isActiveMode
+          ? t("batchDeleteDialog.activeTitle")
+          : t("batchDeleteDialog.title")
+      }
+      description={
+        isActiveMode
+          ? t("batchDeleteDialog.activeDescription")
+          : t("batchDeleteDialog.description")
+      }
       footer={
         <>
           <Button
@@ -181,15 +191,31 @@ export function BatchThreadDeleteDialog({
                 </Button>
               </div>
             ) : preview ? (
-              <span className="text-sm text-muted-foreground">
-                {t("batchDeleteDialog.archivedChatsCount", {
-                  count: sessionCount,
-                })}{" "}
-                ·{" "}
-                {t("batchDeleteDialog.summaryTurnsCount", {
-                  count: preview.totalLocalTurnCount,
-                })}
-              </span>
+              <div className="flex flex-col gap-1">
+                <span className="text-sm text-muted-foreground">
+                  {isActiveMode
+                    ? t("batchDeleteDialog.selectedChatsCount", {
+                        count: sessionCount,
+                      })
+                    : t("batchDeleteDialog.archivedChatsCount", {
+                        count: sessionCount,
+                      })}{" "}
+                  ·{" "}
+                  {t("batchDeleteDialog.summaryTurnsCount", {
+                    count: preview.totalLocalTurnCount,
+                  })}
+                </span>
+                {preview.activeTurnCount > 0 && (
+                  <span
+                    data-testid="batch-delete-active-turns-warning"
+                    className="text-xs font-medium text-warning"
+                  >
+                    {t("batchDeleteDialog.activeTurnsWarning", {
+                      count: preview.activeTurnCount,
+                    })}
+                  </span>
+                )}
+              </div>
             ) : null}
           </div>
         </div>

@@ -21,7 +21,6 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import type {
-  DeleteThreadOptions,
   ForkThreadTarget,
   HostPlatform,
   ShortcutBindingOverride,
@@ -30,17 +29,10 @@ import type {
   Workspace,
   WorkspaceRemovePreview,
 } from "@pamu/contracts";
-import { Clock, MessageCirclePlus, Search } from "lucide-react";
-import {
-  lazy,
-  type ReactNode,
-  Suspense,
-  useCallback,
-  useMemo,
-  useState,
-} from "react";
+import { CheckSquare, Clock, MessageCirclePlus, Search } from "lucide-react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { previewThreadDelete, previewWorkspaceRemove } from "@/agent/client";
+import { previewWorkspaceRemove } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
@@ -56,28 +48,18 @@ import {
 } from "@/components/shell-chrome";
 import { useProviderInstances } from "@/features/providers/status";
 import { useScheduledTasksSubscription } from "@/features/schedules";
-import {
-  archiveThreadWithUndoToast,
-  resolveActiveLogFilePath,
-} from "@/features/shell/thread-menu";
+import { resolveActiveLogFilePath } from "@/features/shell/thread-menu";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { useThreadExport } from "@/features/threads/export";
-import {
-  evaluateSidebarThreadForkAvailability,
-  executeForkThread,
-} from "@/features/threads/fork";
+import { evaluateSidebarThreadForkAvailability } from "@/features/threads/fork";
 import {
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
 import {
-  deleteWorkspaceThread,
   relocateWorkspaceWithPicker,
   removeWorkspaceFromList,
-  renameWorkspaceThread,
-  reorderWorkspaceList,
-  toggleThreadPinned,
 } from "@/features/workspace/workspaceCommands";
 import {
   groupThreadsByWorkspace,
@@ -92,10 +74,15 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
+import { SidebarBulkActionBar } from "./SidebarBulkActionBar";
+import { SidebarDialogs } from "./SidebarDialogs";
+import { SidebarFilterBar } from "./SidebarFilterBar";
 import {
   SidebarLoadingSkeleton,
   SidebarQueryErrorAlert,
 } from "./SidebarQueryStates";
+import { useSidebarBulkControls } from "./useSidebarBulkControls";
+import { useSidebarItemCallbacks } from "./useSidebarItemCallbacks";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
 // Module-level sensor configs keep DndContext sensor options referentially stable across renders.
@@ -109,17 +96,6 @@ const WORKSPACE_KEYBOARD_SENSOR_OPTIONS = {
   coordinateGetter: sortableKeyboardCoordinates,
 };
 const WORKSPACE_DRAG_MODIFIERS = [restrictToVerticalAxis];
-
-const ThreadDeleteDialog = lazy(() =>
-  import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
-    default: m.ThreadDeleteDialog,
-  })),
-);
-const WorkspaceRemoveDialog = lazy(() =>
-  import("@/features/workspace/WorkspaceRemoveDialog").then((m) => ({
-    default: m.WorkspaceRemoveDialog,
-  })),
-);
 
 // Renders the primary New Thread and Scheduled tasks action rows at the top of the sidebar.
 function SidebarPrimaryActions({
@@ -171,17 +147,21 @@ function SidebarPrimaryActions({
   );
 }
 
-// Renders the workspace section heading with the command palette search trigger and shortcut keycap tooltip.
+// Renders the workspace section heading with Search and Select mode toggle actions.
 function SidebarThreadListHeader({
   searchDialogOpen,
   searchShortcut,
   isMac,
+  selectionMode,
   onOpenSearch,
+  onToggleSelectionMode,
 }: {
   searchDialogOpen: boolean;
   searchShortcut: string;
   isMac: boolean;
+  selectionMode: boolean;
   onOpenSearch: () => void;
+  onToggleSelectionMode: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -212,6 +192,35 @@ function SidebarThreadListHeader({
             shortcut={searchShortcut}
             isMac={isMac}
           />
+        </AppTooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="sidebar-select-toggle"
+              aria-label={t("sidebar.selectToggle")}
+              aria-pressed={selectionMode}
+              onClick={onToggleSelectionMode}
+              className={
+                selectionMode
+                  ? "shrink-0 bg-selected text-foreground hover:bg-selected"
+                  : "shrink-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+              }
+            />
+          }
+        >
+          <CheckSquare className="size-3.5" />
+        </TooltipTrigger>
+        <AppTooltipContent side="top">
+          <span className="text-sm">
+            {selectionMode
+              ? t("sidebar.exitSelectMode")
+              : t("sidebar.selectToggle")}
+          </span>
         </AppTooltipContent>
       </Tooltip>
     </div>
@@ -265,6 +274,8 @@ function SidebarWorkspaceList({
   collapsedIds,
   activeWorkspaceId,
   activeThreadId,
+  selectionMode,
+  selectedThreadIds,
   availableInstanceIds,
   forkingThreadId,
   exportingThreadId,
@@ -274,6 +285,8 @@ function SidebarWorkspaceList({
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
+  onToggleThreadSelection,
+  onManageThreadTags,
   onQuickNewThread,
   onReorderWorkspaces,
   onRequestRemoveWorkspace,
@@ -288,6 +301,8 @@ function SidebarWorkspaceList({
   collapsedIds: Record<string, boolean>;
   activeWorkspaceId: string | null;
   activeThreadId: string | null;
+  selectionMode: boolean;
+  selectedThreadIds: ReadonlySet<string>;
   availableInstanceIds: ReadonlySet<string>;
   forkingThreadId: string | null;
   exportingThreadId: string | null;
@@ -297,6 +312,8 @@ function SidebarWorkspaceList({
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string) => void;
+  onToggleThreadSelection: (thread: Thread, shiftKey: boolean) => void;
+  onManageThreadTags: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onReorderWorkspaces: (workspaceIds: string[]) => void;
   onRequestRemoveWorkspace: (workspace: Workspace) => void;
@@ -377,6 +394,8 @@ function SidebarWorkspaceList({
               activeThreadId={
                 activeThreadWorkspaceId === workspace.id ? activeThreadId : null
               }
+              selectionMode={selectionMode}
+              selectedThreadIds={selectedThreadIds}
               isSelectedWorkspace={
                 activeWorkspaceId === workspace.id && activeThreadId === null
               }
@@ -391,6 +410,8 @@ function SidebarWorkspaceList({
               onMoveDown={handleMoveDown}
               onToggleCollapse={onToggleCollapse}
               onSelectThread={handleSelectThread}
+              onToggleThreadSelection={onToggleThreadSelection}
+              onManageThreadTags={onManageThreadTags}
               onQuickNewThread={onQuickNewThread}
               onManageWorktrees={openManagedWorktreesDialog}
               onRelocate={relocateWorkspaceFromSidebar}
@@ -412,22 +433,57 @@ function SidebarWorkspaceList({
   );
 }
 
+// Renders the empty state when active sidebar status or tag filters match no threads.
+function SidebarFilterEmptyState({
+  onClearFilters,
+}: {
+  onClearFilters: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="sidebar-filter-empty"
+      className="flex flex-col items-start gap-2 px-4 py-5 text-sm text-muted-foreground"
+    >
+      <p className="font-medium text-foreground">
+        {t("sidebar.noFilteredThreadsTitle")}
+      </p>
+      <p className="text-xs text-subtle-foreground">
+        {t("sidebar.noFilteredThreadsDescription")}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        data-testid="sidebar-clear-filters"
+        onClick={onClearFilters}
+      >
+        {t("sidebar.clearFiltersAction")}
+      </Button>
+    </div>
+  );
+}
+
 // Renders the scrollable workspace viewport, separating loading, error/retry, empty, and populated states.
 function SidebarScrollBody({
   hasGroups,
+  isFilteredEmpty,
   workspacesLoading,
   threadsLoading,
   workspacesError,
   threadsError,
+  onClearFilters,
   onRetryWorkspaces,
   onRetryThreads,
   workspaceList,
 }: {
   hasGroups: boolean;
+  isFilteredEmpty: boolean;
   workspacesLoading: boolean;
   threadsLoading: boolean;
   workspacesError: boolean;
   threadsError: boolean;
+  onClearFilters: () => void;
   onRetryWorkspaces: () => void;
   onRetryThreads: () => void;
   workspaceList: ReactNode;
@@ -447,6 +503,8 @@ function SidebarScrollBody({
         ) : (
           <SidebarEmptyWorkspaces />
         )
+      ) : isFilteredEmpty ? (
+        <SidebarFilterEmptyState onClearFilters={onClearFilters} />
       ) : (
         <>
           {threadsError ? (
@@ -461,50 +519,6 @@ function SidebarScrollBody({
         </>
       )}
     </ScrollFadeViewport>
-  );
-}
-
-// Renders the lazy-loaded delete and workspace-removal confirmation modals for the sidebar.
-function SidebarDialogs({
-  pendingDeleteThread,
-  pendingRemoveWorkspace,
-  onConfirmDeleteThread,
-  onConfirmRemoveWorkspace,
-  onCloseDeleteThread,
-  onCloseRemoveWorkspace,
-}: {
-  pendingDeleteThread: Thread | null;
-  pendingRemoveWorkspace: {
-    workspace: Workspace;
-    preview: WorkspaceRemovePreview;
-  } | null;
-  onConfirmDeleteThread: (
-    thread: Thread,
-    options?: DeleteThreadOptions,
-  ) => Promise<boolean>;
-  onConfirmRemoveWorkspace: (workspace: Workspace) => Promise<boolean>;
-  onCloseDeleteThread: () => void;
-  onCloseRemoveWorkspace: () => void;
-}) {
-  return (
-    <Suspense fallback={null}>
-      {pendingDeleteThread !== null && (
-        <ThreadDeleteDialog
-          thread={pendingDeleteThread}
-          onInspectImpact={previewThreadDelete}
-          onConfirmDelete={onConfirmDeleteThread}
-          onClose={onCloseDeleteThread}
-        />
-      )}
-      {pendingRemoveWorkspace !== null && (
-        <WorkspaceRemoveDialog
-          workspace={pendingRemoveWorkspace.workspace}
-          preview={pendingRemoveWorkspace.preview}
-          onConfirm={onConfirmRemoveWorkspace}
-          onClose={onCloseRemoveWorkspace}
-        />
-      )}
-    </Suspense>
   );
 }
 
@@ -611,7 +625,6 @@ export function Sidebar({
   useScheduledTasksSubscription(hostActionsAvailable);
 
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
-  const [forkingThreadId, setForkingThreadId] = useState<string | null>(null);
   const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(
     null,
   );
@@ -628,104 +641,37 @@ export function Sidebar({
     () => groupThreadsByWorkspace(workspaces, threads, ""),
     [threads, workspaces],
   );
-
-  // Removes empty workspaces immediately and opens a single confirmation dialog when data would cascade.
-  const handleRequestRemoveWorkspace = useCallback((workspace: Workspace) => {
+  const bulk = useSidebarBulkControls({
+    groups: grouped.groups,
+    threads,
+    collapsedIds,
+    hasBlockingModalOpen:
+      commandPaletteOpen ||
+      pendingDeleteThread !== null ||
+      pendingRemoveWorkspace !== null,
+  });
+  const onRequestRemoveWorkspace = useCallback((workspace: Workspace) => {
     void requestRemoveWorkspace(workspace, setPendingRemoveWorkspace);
   }, []);
-
-  // Executes confirmed cascading removal for the staged workspace.
-  const handleConfirmRemoveWorkspace = useCallback(
-    async (workspace: Workspace): Promise<boolean> => {
-      return removeWorkspaceFromList(workspace.id);
-    },
-    [],
-  );
-
-  // Toggles expanded/collapsed state for a single workspace folder group.
-  const toggleWorkspaceCollapsed = useCallback((workspaceId: string) => {
-    setCollapsedIds((prev) => ({
-      ...prev,
-      [workspaceId]: !prev[workspaceId],
-    }));
-  }, []);
-
-  // Opens the Home composer draft pre-bound to the selected workspace and expands its group if collapsed.
-  const handleQuickNewThread = useCallback(
-    (workspace: Workspace) => {
-      setCollapsedIds((prev) =>
-        prev[workspace.id] ? { ...prev, [workspace.id]: false } : prev,
-      );
-      startNewThread(workspace.id);
-    },
-    [startNewThread],
-  );
-
-  // Persists reordered workspace IDs after drag-and-drop or keyboard move actions.
-  const handleReorderWorkspaces = useCallback((nextIds: string[]) => {
-    void reorderWorkspaceList(nextIds);
-  }, []);
-
-  // Persists a manually edited sidebar thread title.
-  const handleRenameThread = useCallback(
-    async (thread: Thread, title: string): Promise<boolean> => {
-      const updated = await renameWorkspaceThread(thread.id, title);
-      return updated !== null;
-    },
-    [],
-  );
-
-  // Forks a sidebar thread at its latest state into the current root or a new managed worktree.
-  const handleForkThread = useCallback(
-    async (thread: Thread, target: ForkThreadTarget): Promise<void> => {
-      if (forkingThreadId !== null) return;
-      setForkingThreadId(thread.id);
-      try {
-        await executeForkThread({
-          sourceThreadId: thread.id,
-          target,
-        });
-      } finally {
-        setForkingThreadId((current) =>
-          current === thread.id ? null : current,
-        );
-      }
-    },
-    [forkingThreadId],
-  );
-
-  // Toggles pin state for a thread row.
-  const handleTogglePinThread = useCallback(
-    async (thread: Thread, pinned: boolean): Promise<void> => {
-      await toggleThreadPinned(thread.id, pinned);
-    },
-    [],
-  );
-
-  // Archives an idle thread from the sidebar row hover action or context menu with an Undo toast.
-  const handleArchiveThread = useCallback(
-    async (thread: Thread): Promise<void> => {
-      await archiveThreadWithUndoToast(thread);
-    },
-    [],
-  );
-
-  // Exports a sidebar thread directly from its right-click context menu.
-  const handleExportThread = useCallback(
-    (thread: Thread, format: ThreadExportFormat) => {
-      void runExport(thread, format);
-    },
-    [runExport],
-  );
-
-  // Executes confirmed deletion for the thread currently staged in the confirmation modal.
-  const handleConfirmDeleteThread = useCallback(
-    async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
-      const result = await deleteWorkspaceThread(thread, { options });
-      return result !== null;
-    },
-    [],
-  );
+  const {
+    forkingThreadId,
+    handleRequestRemoveWorkspace,
+    handleConfirmRemoveWorkspace,
+    toggleWorkspaceCollapsed,
+    handleQuickNewThread,
+    handleReorderWorkspaces,
+    handleRenameThread,
+    handleForkThread,
+    handleTogglePinThread,
+    handleArchiveThread,
+    handleExportThread,
+    handleConfirmDeleteThread,
+  } = useSidebarItemCallbacks({
+    startNewThread,
+    runExport,
+    setCollapsedIds,
+    onRequestRemoveWorkspace,
+  });
 
   return (
     <aside
@@ -762,15 +708,31 @@ export function Sidebar({
           searchDialogOpen={commandPaletteOpen}
           searchShortcut={searchShortcut}
           isMac={isMac}
+          selectionMode={bulk.selectionMode}
           onOpenSearch={() => setCommandPaletteOpen(true)}
+          onToggleSelectionMode={bulk.toggleSelectionMode}
         />
+
+        {grouped.groups.length > 0 && (
+          <SidebarFilterBar
+            statusFilter={bulk.statusFilter}
+            availableTags={bulk.availableTags}
+            selectedTagKeys={bulk.selectedTagKeys}
+            onChangeStatusFilter={bulk.setStatusFilter}
+            onToggleTagFilter={bulk.toggleTagFilter}
+          />
+        )}
 
         <SidebarScrollBody
           hasGroups={grouped.groups.length > 0}
+          isFilteredEmpty={
+            bulk.hasActiveFilter && bulk.filteredGroups.length === 0
+          }
           workspacesLoading={workspacesLoading}
           threadsLoading={threadsLoading}
           workspacesError={workspacesError}
           threadsError={threadsError}
+          onClearFilters={bulk.clearFilters}
           onRetryWorkspaces={() => {
             void refetchWorkspaces();
           }}
@@ -779,12 +741,14 @@ export function Sidebar({
           }}
           workspaceList={
             <SidebarWorkspaceList
-              groups={grouped.groups}
+              groups={bulk.filteredGroups}
               collapsedIds={collapsedIds}
               activeWorkspaceId={
                 activeView === "home" ? activeWorkspaceId : null
               }
               activeThreadId={activeView === "home" ? activeThreadId : null}
+              selectionMode={bulk.selectionMode}
+              selectedThreadIds={bulk.selectedThreadIds}
               availableInstanceIds={availableInstanceIds}
               forkingThreadId={forkingThreadId}
               exportingThreadId={exportingThreadId}
@@ -794,6 +758,8 @@ export function Sidebar({
               hostActionsAvailable={hostActionsAvailable}
               onToggleCollapse={toggleWorkspaceCollapsed}
               onSelectThread={selectThread}
+              onToggleThreadSelection={bulk.toggleThreadSelection}
+              onManageThreadTags={bulk.openSingleTagDialog}
               onQuickNewThread={handleQuickNewThread}
               onReorderWorkspaces={handleReorderWorkspaces}
               onRequestRemoveWorkspace={handleRequestRemoveWorkspace}
@@ -806,6 +772,20 @@ export function Sidebar({
             />
           }
         />
+
+        {bulk.selectionMode && (
+          <SidebarBulkActionBar
+            selectedCount={bulk.selectedThreadIds.size}
+            visibleCount={bulk.orderedVisibleIds.length}
+            allVisibleSelected={bulk.allVisibleSelected}
+            busy={bulk.bulkBusy}
+            onToggleSelectAll={bulk.toggleSelectAllVisible}
+            onArchiveSelected={() => void bulk.handleBulkArchiveSelected()}
+            onTagSelected={bulk.openBulkTagDialog}
+            onDeleteSelected={bulk.openBulkDeleteDialog}
+            onCancel={bulk.exitSelectionMode}
+          />
+        )}
       </div>
 
       <ShellSidebarFooter
@@ -818,11 +798,19 @@ export function Sidebar({
 
       <SidebarDialogs
         pendingDeleteThread={pendingDeleteThread}
+        pendingBatchDelete={bulk.pendingBatchDelete}
         pendingRemoveWorkspace={pendingRemoveWorkspace}
+        tagDialogTarget={bulk.tagDialogTarget}
+        suggestedTags={bulk.suggestedTagLabels}
         onConfirmDeleteThread={handleConfirmDeleteThread}
+        onConfirmBatchDelete={bulk.handleConfirmBatchDelete}
         onConfirmRemoveWorkspace={handleConfirmRemoveWorkspace}
+        onSaveSingleTags={bulk.handleSaveSingleTags}
+        onSaveBulkTags={bulk.handleSaveBulkTags}
         onCloseDeleteThread={() => setPendingDeleteThread(null)}
+        onCloseBatchDelete={() => bulk.setPendingBatchDelete(null)}
         onCloseRemoveWorkspace={() => setPendingRemoveWorkspace(null)}
+        onCloseTagDialog={() => bulk.setTagDialogTarget(null)}
       />
     </aside>
   );

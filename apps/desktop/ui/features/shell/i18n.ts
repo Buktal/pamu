@@ -3,6 +3,10 @@
  * Owned alongside `features/shell` and assembled by `i18n/index.ts`.
  */
 import { defineLocaleBundle } from "@/i18n/bundle";
+import {
+  sidebarBulkMessagesEnUs,
+  sidebarBulkMessagesZhCn,
+} from "./sidebar/sidebarBulkI18n";
 
 export const shellLocale = defineLocaleBundle({
   "zh-CN": {
@@ -82,6 +86,7 @@ export const shellLocale = defineLocaleBundle({
       newThreadFallbackTitle: "新对话 · {{provider}}",
       threadMoreActions: "更多对话操作",
       renameThread: "重命名",
+      editTags: "编辑标签",
       forkThread: "分叉对话",
       forkThreadCreating: "正在分叉…",
       pinThread: "置顶",
@@ -118,6 +123,10 @@ export const shellLocale = defineLocaleBundle({
       notifyJumpAction: "查看对话",
       showMoreThreads: "显示更多（剩余 {{count}} 条）",
       renameInputLabel: "重命名对话",
+      selectToggle: "多选对话",
+      exitSelectMode: "退出多选",
+      selectThreadAria: "选择对话「{{title}}」",
+      ...sidebarBulkMessagesZhCn,
       renameEmptyError: "对话标题不能为空",
       renameTooLongError: "对话标题不能超过 {{max}} 个字符",
       localLabel: "本地工作台",
@@ -331,10 +340,19 @@ export const shellLocale = defineLocaleBundle({
       title: "永久删除所选归档对话？",
       description:
         "将从 Pamu 永久删除所选归档对话，不影响外部对话历史。此操作不可撤销。",
+      activeTitle: "永久删除所选对话？",
+      activeDescription:
+        "将从 Pamu 永久删除所选对话，不影响外部对话历史。此操作不可撤销。",
       archivedChatsCount_one: "共 {{count}} 个归档对话",
       archivedChatsCount_other: "共 {{count}} 个归档对话",
+      selectedChatsCount_one: "共 {{count}} 个对话",
+      selectedChatsCount_other: "共 {{count}} 个对话",
       summaryTurnsCount_one: "{{count}} 条回复",
       summaryTurnsCount_other: "{{count}} 条回复",
+      activeTurnsWarning_one:
+        "其中包含 {{count}} 条正在执行的回复，删除将立即中止。",
+      activeTurnsWarning_other:
+        "其中包含 {{count}} 条正在执行的回复，删除将立即中止。",
       confirm: "永久删除（{{count}}）",
     },
     workspaceRemove: {
@@ -424,6 +442,7 @@ export const shellLocale = defineLocaleBundle({
       newThreadFallbackTitle: "New chat · {{provider}}",
       threadMoreActions: "More chat actions",
       renameThread: "Rename",
+      editTags: "Edit tags",
       forkThread: "Fork chat",
       forkThreadCreating: "Forking…",
       pinThread: "Pin",
@@ -461,6 +480,10 @@ export const shellLocale = defineLocaleBundle({
       notifyJumpAction: "Open chat",
       showMoreThreads: "Show more ({{count}} remaining)",
       renameInputLabel: "Rename chat",
+      selectToggle: "Select chats",
+      exitSelectMode: "Exit selection",
+      selectThreadAria: "Select chat {{title}}",
+      ...sidebarBulkMessagesEnUs,
       renameEmptyError: "Title cannot be empty",
       renameTooLongError: "Title cannot exceed {{max}} characters",
       localLabel: "Local workbench",
@@ -687,10 +710,19 @@ export const shellLocale = defineLocaleBundle({
       title: "Permanently delete archived chats?",
       description:
         "Permanently deletes the selected archived chats from Pamu without affecting external chat history. This cannot be undone.",
+      activeTitle: "Permanently delete selected chats?",
+      activeDescription:
+        "Permanently deletes the selected chats from Pamu without affecting external chat history. This cannot be undone.",
       archivedChatsCount_one: "{{count}} archived chat",
       archivedChatsCount_other: "{{count}} archived chats",
+      selectedChatsCount_one: "{{count}} chat",
+      selectedChatsCount_other: "{{count}} chats",
       summaryTurnsCount_one: "{{count}} reply",
       summaryTurnsCount_other: "{{count}} replies",
+      activeTurnsWarning_one:
+        "Includes {{count}} active reply that will be stopped immediately.",
+      activeTurnsWarning_other:
+        "Includes {{count}} active replies that will be stopped immediately.",
       confirm: "Delete permanently ({{count}})",
     },
     workspaceRemove: {

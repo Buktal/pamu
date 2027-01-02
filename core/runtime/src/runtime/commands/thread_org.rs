@@ -11,7 +11,8 @@ use crate::{
     RuntimeError,
     host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS,
     model::{
-        ArchivedThreadsPage, ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchArchiveThreadsResult,
+        BatchUpdateThreadTagsResult, Thread, ThreadChange, ThreadDraftRecord,
         UpsertThreadDraftInput,
     },
     runtime::{AgentRuntime, work_status::ThreadSlotGuard},
@@ -648,6 +649,105 @@ impl AgentRuntime {
                 Ok(thread)
             })
             .await
+    }
+
+    /// Replaces custom tags on a single thread with trimmed, deduplicated tags (<= 32 chars each).
+    pub async fn set_thread_tags(
+        &self,
+        thread_id: Uuid,
+        tags: Vec<String>,
+    ) -> Result<Thread, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+        }
+        let now_ms = now_epoch_millis();
+        let mut updated = self
+            .inner
+            .store
+            .write(move |store| store.set_thread_tags(thread_id, &tags, now_ms))
+            .await?;
+        self.annotate_thread_instance_status(&mut updated).await;
+        Ok(updated)
+    }
+
+    /// Applies `add_tags` and `remove_tags` across multiple threads in one SQLite transaction.
+    pub async fn batch_update_thread_tags(
+        &self,
+        thread_ids: Vec<Uuid>,
+        add_tags: Vec<String>,
+        remove_tags: Vec<String>,
+    ) -> Result<BatchUpdateThreadTagsResult, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let now_ms = now_epoch_millis();
+        let (updated_ids, skipped_ids) = self
+            .inner
+            .store
+            .write(move |store| {
+                store.batch_update_thread_tags(&thread_ids, &add_tags, &remove_tags, now_ms)
+            })
+            .await?;
+        let mut updated_threads = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut threads = Vec::with_capacity(updated_ids.len());
+                for id in updated_ids {
+                    if let Ok(thread) = store.thread(id) {
+                        threads.push(thread);
+                    }
+                }
+                Ok(threads)
+            })
+            .await?;
+        for thread in &mut updated_threads {
+            self.annotate_thread_instance_status(thread).await;
+        }
+        Ok(BatchUpdateThreadTagsResult {
+            updated_threads,
+            skipped_thread_ids: skipped_ids,
+        })
+    }
+
+    /// Archives a batch of active idle threads, skipping running/blocking, already archived, or missing IDs.
+    pub async fn batch_archive_threads(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchArchiveThreadsResult, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let unique_ids: Vec<Uuid> = thread_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let mut archived_thread_ids = Vec::new();
+        let mut skipped_thread_ids = Vec::new();
+
+        for thread_id in unique_ids {
+            match self.archive_thread(thread_id).await {
+                Ok(_) => archived_thread_ids.push(thread_id),
+                Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ActiveTurnCannotArchive
+                    | crate::error::RuntimeCoreError::ThreadNotFound,
+                )) => skipped_thread_ids.push(thread_id),
+                Err(err) => {
+                    if archived_thread_ids.is_empty() {
+                        return Err(err);
+                    }
+                    skipped_thread_ids.push(thread_id);
+                }
+            }
+        }
+        Ok(BatchArchiveThreadsResult {
+            archived_thread_ids,
+            skipped_thread_ids,
+        })
     }
 
     /// Caches `updated` metadata and broadcasts `metadata_update_change`, returning the new `seq`

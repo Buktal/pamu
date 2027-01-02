@@ -214,20 +214,21 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         reasoning_effort: None,
         pinned_at: None,
         archived_at: None,
+        tags: Vec::new(),
         created_at: 1000,
         updated_at: 1000,
     }
 }
 
-/// Verifies fresh 1.0 databases initialize all 18 baseline tables (`STRICT` / `WITHOUT ROWID`),
-/// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 1`.
+/// Verifies fresh databases initialize all 19 baseline tables (`STRICT` / `WITHOUT ROWID`),
+/// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 2`.
 #[test]
 fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
     let (store, reconciled) = Store::open(&path).unwrap();
     assert!(reconciled.is_empty());
-    assert_eq!(CURRENT_SCHEMA_VERSION, 1);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 2);
     assert_eq!(
         read_schema_version(&store.connection).unwrap(),
         CURRENT_SCHEMA_VERSION
@@ -301,6 +302,7 @@ fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
         "thread_search_docs",
         "thread_search_fts",
         "thread_session_cursors",
+        "thread_tags",
         "threads",
         "turn_checkpoints",
         "turn_items",
@@ -3620,6 +3622,7 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
             reasoning_effort: None,
             pinned_at: None,
             archived_at: None,
+            tags: Vec::new(),
             created_at: idx as i64,
             updated_at: idx as i64,
         };
@@ -5703,4 +5706,64 @@ fn threads_mcp_columns_round_trip_and_parent_delete_sets_null_without_cascade() 
             .unwrap();
     }
     assert!(super::schema::verify_required_tables(&legacy_conn).is_err());
+}
+
+/// Verifies opening a legacy `user_version = 1` SQLite database (with all 18 v1 tables and
+/// existing threads, without `thread_tags`) safely migrates to `user_version = 2` without data loss.
+#[test]
+fn open_migrates_v1_database_to_v2_with_thread_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-v1.sqlite3");
+
+    // Seed a database with the current schema, then downgrade it to simulate a real v1 DB.
+    let thread_id = {
+        let (mut store, _) = Store::open(&path).unwrap();
+        let mut thread = sample_thread(dir.path().to_path_buf(), "codex");
+        thread.title = Some("Pre-migration thread".into());
+        store
+            .insert_thread_with_workspace(None, &mut thread, 1000)
+            .unwrap();
+        store
+            .connection
+            .execute_batch("DROP TABLE thread_tags; PRAGMA user_version = 1;")
+            .unwrap();
+        thread.id
+    };
+
+    // Reopen through Store::open — must upgrade cleanly to v2 and preserve existing threads.
+    let (mut upgraded, reconciled) = Store::open(&path).unwrap();
+    assert!(reconciled.is_empty());
+    assert_eq!(read_schema_version(&upgraded.connection).unwrap(), 2);
+
+    let preserved = upgraded.thread(thread_id).unwrap();
+    assert_eq!(preserved.title.as_deref(), Some("Pre-migration thread"));
+    assert!(preserved.tags.is_empty());
+
+    // Newly migrated DB must support tag persistence and cascade deletion.
+    let tagged = upgraded
+        .set_thread_tags(
+            thread_id,
+            &[
+                " #BugFix ".into(),
+                "bugfix".into(),
+                "release".into(),
+                "   ".into(),
+                "a".repeat(33),
+            ],
+            2000,
+        )
+        .unwrap();
+    assert_eq!(tagged.tags, vec!["BugFix".to_string(), "release".to_string()]);
+
+    let listed = upgraded.list_threads().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].tags, vec!["BugFix".to_string(), "release".to_string()]);
+
+    // Deleting the thread must cascade its `thread_tags` rows.
+    upgraded.delete_thread(thread_id).unwrap();
+    let remaining_tag_rows: i64 = upgraded
+        .connection
+        .query_row("SELECT COUNT(*) FROM thread_tags", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(remaining_tag_rows, 0);
 }
