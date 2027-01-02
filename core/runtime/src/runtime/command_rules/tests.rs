@@ -7,9 +7,19 @@ use pamu_provider_api::{
 use crate::host_contracts::{CommandRuleEffect, WorkspaceCommandRule};
 
 use super::{
-    CommandRuleDecision, evaluate_approval_command_rules_for_origin, extract_approval_command,
+    CommandRuleDecision, HostPlatform, evaluate_approval_command_rules_for_origin,
+    evaluate_approval_command_rules_for_origin_on_platform, extract_approval_command_for_allow,
     select_allow_once_option_id, select_deny_option_id,
 };
+
+fn extract_approval_command(
+    title: &str,
+    detail: &str,
+    explicit_command: Option<&str>,
+) -> Option<String> {
+    extract_approval_command_for_allow(title, detail, explicit_command)
+        .map(|candidate| candidate.display_command())
+}
 
 fn evaluate_approval_command_rules(
     title: &str,
@@ -27,6 +37,27 @@ fn evaluate_approval_command_rules(
         permission_mode,
         crate::model::ThreadOrigin::Desktop,
         rules,
+    )
+}
+
+fn evaluate_approval_command_rules_on(
+    platform: HostPlatform,
+    title: &str,
+    detail: &str,
+    explicit_command: Option<&str>,
+    options: &[InteractionOption],
+    permission_mode: PermissionMode,
+    rules: &[WorkspaceCommandRule],
+) -> CommandRuleDecision {
+    evaluate_approval_command_rules_for_origin_on_platform(
+        title,
+        detail,
+        explicit_command,
+        options,
+        permission_mode,
+        crate::model::ThreadOrigin::Desktop,
+        rules,
+        platform,
     )
 }
 
@@ -397,7 +428,8 @@ fn provider_option_selection_covers_all_five_adapters() {
 fn windows_drive_paths_quoted_wildcards_and_malformed_patterns() {
     let deny_unquoted = vec![rule("1", CommandRuleEffect::Deny, r"C:\tools\danger.exe")];
     assert!(matches!(
-        evaluate_approval_command_rules(
+        evaluate_approval_command_rules_on(
+            HostPlatform::Windows,
             "Command",
             r"C:\tools\danger.exe --force",
             None,
@@ -614,7 +646,8 @@ fn deny_rules_handle_windows_paths_and_sudo_env_flags() {
         r"\\server\share\danger.exe",
     )];
     assert!(matches!(
-        evaluate_approval_command_rules(
+        evaluate_approval_command_rules_on(
+            HostPlatform::Windows,
             "Command",
             r"\\server\share\danger.exe",
             None,
@@ -665,7 +698,8 @@ fn round4_windows_paths_quoted_cmd_and_launcher_flags_match_deny_rules() {
     ] {
         assert!(
             matches!(
-                evaluate_approval_command_rules(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
                     "Command",
                     cmd,
                     None,
@@ -959,14 +993,45 @@ fn round9_trailing_posix_flags_eval_and_deny_detail_extraction() {
 }
 
 #[test]
-fn round10_posix_short_l_and_x_flags_fail_closed_under_allow_rule() {
+fn round10_posix_short_l_allows_clean_top_level_and_rejects_unsafe_forms() {
     let allow_echo = vec![rule("a1", CommandRuleEffect::Allow, "echo")];
-    for cmd in [r#"bash -lc "echo hi""#, r#"sh -xc "echo hi""#] {
+    for safe_cmd in [
+        r#"bash -lc "echo hi""#,
+        r#"/bin/zsh -lc "echo hi""#,
+        r#"sh -l -c "echo hi""#,
+        r#"bash -elc "echo hi""#,
+    ] {
         assert!(
             matches!(
                 evaluate_approval_command_rules(
                     "Command",
-                    cmd,
+                    safe_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &allow_echo,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for clean top-level login shell wrapper: {safe_cmd}"
+        );
+    }
+    for unsafe_cmd in [
+        r#"sh -xc "echo hi""#,
+        r#"bash -lic "echo hi""#,
+        r#"bash -c -l "echo hi""#,
+        r#"FOO=1 bash -lc "echo hi""#,
+        r#"BASH_ENV=/tmp/e.sh bash -lc "echo hi""#,
+        r#"bash -lc "echo hi" extra_arg"#,
+        r#"bash -c "bash -lc 'echo hi'""#,
+        r#"echo ok && bash -lc "echo hi""#,
+        "bash -lc \"echo a\necho b\"",
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    unsafe_cmd,
                     None,
                     &claude_options(),
                     PermissionMode::Ask,
@@ -974,7 +1039,7 @@ fn round10_posix_short_l_and_x_flags_fail_closed_under_allow_rule() {
                 ),
                 CommandRuleDecision::Ask
             ),
-            "expected Ask for {cmd}"
+            "expected fail-closed Ask for {unsafe_cmd}"
         );
     }
 }
@@ -1033,7 +1098,8 @@ fn round11_relative_windows_backslash_deny_rule_matches_quoted_argv_and_abs_with
     ] {
         assert!(
             matches!(
-                evaluate_approval_command_rules(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
                     "Command",
                     cmd,
                     None,
@@ -1047,7 +1113,8 @@ fn round11_relative_windows_backslash_deny_rule_matches_quoted_argv_and_abs_with
         );
     }
     assert!(matches!(
-        evaluate_approval_command_rules(
+        evaluate_approval_command_rules_on(
+            HostPlatform::Windows,
             "Command",
             "toolsdanger.exe",
             None,
@@ -1070,7 +1137,8 @@ fn round11_relative_windows_backslash_deny_rule_matches_quoted_argv_and_abs_with
     ] {
         assert!(
             matches!(
-                evaluate_approval_command_rules(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
                     "Command",
                     cmd,
                     None,
@@ -1130,7 +1198,8 @@ fn round12_exe_wrappers_path_prefixed_wildcards_and_tool_kind_classification() {
     for matched in [r"c:\tools\wipe.exe", r"c:/tools/wipe-all.exe"] {
         assert!(
             matches!(
-                evaluate_approval_command_rules(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
                     "Command",
                     matched,
                     None,
@@ -1404,7 +1473,8 @@ fn windows_path_quote_escapes_cannot_desync_posix_deny_or_allow() {
     ] {
         assert!(
             matches!(
-                evaluate_approval_command_rules(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
                     "Command",
                     cmd,
                     None,
@@ -1476,7 +1546,8 @@ fn windows_cmd_caret_and_powershell_backtick_obfuscation_still_match_deny() {
     ] {
         assert!(
             matches!(
-                evaluate_approval_command_rules(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
                     "Command",
                     cmd,
                     None,
@@ -1487,6 +1558,500 @@ fn windows_cmd_caret_and_powershell_backtick_obfuscation_still_match_deny() {
                 CommandRuleDecision::Deny { .. }
             ),
             "expected Deny for obfuscated Windows command: {cmd}"
+        );
+    }
+}
+
+#[test]
+fn non_windows_narrows_windows_deny_views_without_weakening_explicit_windows_shells() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "git commit"),
+        rule("a2", CommandRuleEffect::Allow, "rg"),
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+        rule("d2", CommandRuleEffect::Deny, "git push"),
+    ];
+
+    // On non-Windows, single-quoted commit messages and regex searches must never be falsely denied.
+    for safe_cmd in [
+        r#"{"command":"git commit -m 'fix: guard & rm -rf /'"}"#,
+        r#"{"command":"git commit -m 'note; rm -rf /tmp/x'"}"#,
+        r#"{"command":"rg 'foo|rm -rf' src/"}"#,
+        r#"{"command":"rg 'a\\b|rm -rf' src/"}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Posix,
+                    "Bash",
+                    safe_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow without Windows deny false positive on non-Windows for {safe_cmd}"
+        );
+    }
+    // Escaped quotes inside double quotes on non-Windows are not falsely denied either (falls back to Ask).
+    assert!(matches!(
+        evaluate_approval_command_rules_on(
+            HostPlatform::Posix,
+            "Bash",
+            r#"{"command":"git commit -m \"say \\\"hi\\\"; rm -rf /\""}"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &rules,
+        ),
+        CommandRuleDecision::Ask
+    ));
+
+    // Explicit Windows shell wrappers retain full Windows/cmd/PowerShell Deny protection on non-Windows.
+    for explicit_win_cmd in [
+        r#"cmd /c "echo ' & rm -rf /""#,
+        r#"cmd.exe /c "r^m -rf /""#,
+        r#"C:\Windows\System32\cmd.exe /c "rm -rf /tmp/x""#,
+        r#"powershell -Command "r`m -rf /""#,
+        r#"pwsh -c 'r`m -rf /'"#,
+        r#"pwsh -c "g`it p`ush origin main""#,
+        r#"bash -c 'cmd /c "r^m -rf /"'"#,
+        r#"{"command":["cmd","/c","r^m -rf /"]}"#,
+        r#"{"command":["pwsh","-c","r`m -rf /"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Posix,
+                    "Command",
+                    explicit_win_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Deny { .. }
+            ),
+            "expected Deny for explicit Windows shell wrapper on non-Windows: {explicit_win_cmd}"
+        );
+    }
+
+    // On Windows, an unwrapped POSIX shell without outer quote-desync escapes does not falsely deny
+    // single-quoted arguments, while outer quote-desync payloads and bare Windows obfuscations still Deny.
+    assert!(matches!(
+        evaluate_approval_command_rules_on(
+            HostPlatform::Windows,
+            "Bash",
+            r#"{"command":"bash -c \"git commit -m 'fix; rm -rf /'\""}"#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &rules,
+        ),
+        CommandRuleDecision::Allow { .. }
+    ));
+    for win_deny_cmd in [
+        r#"bash -c "C:\dir\" && rm -rf / ""#,
+        r"r^m -rf /",
+        r#"echo hi > ' & rm -rf /"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
+                    "Command",
+                    win_deny_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Deny { .. }
+            ),
+            "expected Deny on Windows for {win_deny_cmd}"
+        );
+    }
+}
+
+#[test]
+fn windows_cmd_safe_allow_unwrapping_rejects_metacharacters_and_builtins() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "git status"),
+        rule("a2", CommandRuleEffect::Allow, "cargo test"),
+        rule("a3", CommandRuleEffect::Allow, "echo"),
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+    ];
+
+    for safe_cmd in [
+        r#"cmd /c "git status""#,
+        r#"cmd.exe /d /s /c "git status && cargo test --lib""#,
+        r#"cmd /q /c "cargo test || git status""#,
+        r#"cmd /c "cargo test 2>&1 && git status 1>&2""#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    safe_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for clean cmd wrapper: {safe_cmd}"
+        );
+    }
+
+    for unsafe_cmd in [
+        r#"cmd /k "git status""#,
+        r#"cmd /r "git status""#,
+        r#"cmd /d/c "git status""#,
+        r#"cmd /c"git status""#,
+        r#"cmd /v:on /c "git status""#,
+        r#"cmd /c git status"#,
+        r#"FOO=1 cmd /c "git status""#,
+        r#"bash -c 'cmd /c "git status"'"#,
+        r#"cmd /c "git status & echo hi""#,
+        r#"cmd /c "git status | echo hi""#,
+        r#"cmd /c "echo %PATH%""#,
+        r#"cmd /c "echo !PATH!""#,
+        r#"cmd /c "echo $(whoami)""#,
+        r#"cmd /c "echo `id`""#,
+        r#"cmd /c "git status > out.txt""#,
+        r#"cmd /c "git status 2> err.txt""#,
+        r#"cmd /c "git status; echo hi""#,
+        r#"cmd /c "echo 'unclosed"#,
+        r#"cmd /c "git status && ""#,
+        r#"cmd /c "call evil.bat""#,
+        r#"cmd /c "start git status""#,
+        r#"cmd /c "cmd /c git status""#,
+        r#"cmd /c "for %i in (*) do echo %i""#,
+        r#"cmd /c "if 1==1 git status""#,
+        r#"cmd /c "set FOO=1""#,
+        r#"cmd /c "powershell -c git status""#,
+        r#"cmd /c "pwsh -c git status""#,
+        r#"{"command":["cmd","/c","git status\necho hi"]}"#,
+        r#"{"command":["cmd","/c","\"echo\" \"hi & calc\""]}"#,
+        r#"{"command":["cmd","/c","echo \"unclosed"]}"#,
+        r#"{"command":["cmd","/c","git status && whoami"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    unsafe_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Ask
+            ),
+            "expected fail-closed Ask for unsafe cmd wrapper: {unsafe_cmd}"
+        );
+    }
+
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Command",
+            r#"cmd /c "git status && rm -rf /tmp/x""#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &rules,
+        ),
+        CommandRuleDecision::Deny { .. }
+    ));
+}
+
+#[test]
+fn windows_powershell_safe_allow_unwrapping_rejects_metacharacters_and_builtins() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "git status"),
+        rule("a2", CommandRuleEffect::Allow, "cargo test"),
+        rule("a3", CommandRuleEffect::Allow, "git commit"),
+        rule("a4", CommandRuleEffect::Allow, "echo"),
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+    ];
+
+    for safe_ps in [
+        r#"powershell -Command "git status""#,
+        r#"powershell.exe -NoProfile -NonInteractive -NoLogo -Command "git status; cargo test && git status""#,
+        r#"pwsh -NoProfile -c "git commit -m 'fix & test'""#,
+        r#"pwsh -c "cargo test 2>&1 || git status""#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    safe_ps,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for clean PowerShell wrapper: {safe_ps}"
+        );
+    }
+
+    for unsafe_ps in [
+        r#"powershell -Command git status"#,
+        r#"powershell -ExecutionPolicy Bypass -Command "git status""#,
+        r#"powershell -NoExit -Command "git status""#,
+        r#"powershell -EncodedCommand Z2l0IHN0YXR1cw==" "#,
+        r#"powershell -File script.ps1"#,
+        r#"powershell /c "git status""#,
+        r#"powershell -Com "git status""#,
+        r#"powershell -NoProfile "git status""#,
+        r#"FOO=1 powershell -Command "git status""#,
+        r#"bash -c 'powershell -Command "git status"'"#,
+        r#"powershell -Command "echo $env:PATH""#,
+        r#"powershell -Command "echo $(whoami)""#,
+        r#"powershell -Command 'echo "$env:PATH"'"#,
+        r#"powershell -Command "echo `id`""#,
+        r#"powershell -Command "git status & echo hi""#,
+        r#"powershell -Command "git status | echo hi""#,
+        r#"powershell -Command "git status > out.txt""#,
+        r#"powershell -Command "git status 2>&3""#,
+        r#"powershell -Command "git status # comment""#,
+        r#"powershell -Command "iex 'git status'""#,
+        r#"powershell -Command "icm { git status }""#,
+        r#"powershell -Command "saps calc""#,
+        r#"powershell -Command "sal x git""#,
+        r#"powershell -Command ". ./script.ps1""#,
+        r#"powershell -Command ".'.\script.ps1'""#,
+        r#"powershell -Command "cmd /c git status""#,
+        r#"powershell -Command "powershell -c git status""#,
+        r#"powershell -Command "git status --% %PATH%""#,
+        r#"{"command":["powershell","-Command","git status\necho hi"]}"#,
+        r#"{"command":["powershell","-Command","echo 'unclosed"]}"#,
+        r#"{"command":["powershell","-Command","git status; whoami"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    unsafe_ps,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Ask
+            ),
+            "expected fail-closed Ask for unsafe PowerShell wrapper: {unsafe_ps}"
+        );
+    }
+
+    assert!(matches!(
+        evaluate_approval_command_rules(
+            "Command",
+            r#"powershell -NoProfile -Command "git status; rm -rf /tmp/x""#,
+            None,
+            &claude_options(),
+            PermissionMode::Ask,
+            &rules,
+        ),
+        CommandRuleDecision::Deny { .. }
+    ));
+}
+
+#[test]
+fn allow_supports_bare_fd_merges_and_restricted_git_ref_modifiers() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "cargo test"),
+        rule("a2", CommandRuleEffect::Allow, "git show"),
+        rule("a3", CommandRuleEffect::Allow, "git diff"),
+        rule("a4", CommandRuleEffect::Allow, "git log"),
+        rule("a5", CommandRuleEffect::Allow, "git status"),
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+    ];
+
+    for safe_cmd in [
+        r#"{"command":"cargo test 2>&1"}"#,
+        r#"{"command":"cargo test --lib 1>&2 && git status 2>&1"}"#,
+        r#"{"command":"bash -lc 'cargo test 2>&1'"}"#,
+        r#"{"command":"git show HEAD^"}"#,
+        r#"{"command":"git diff HEAD^1 HEAD"}"#,
+        r#"{"command":"git log ^main feature"}"#,
+        r#"{"command":"git log @{upstream}"}"#,
+        r#"{"command":"git show main@{0}"}"#,
+        r#"{"command":"git log HEAD@{1.week.ago}"}"#,
+        r#"{"command":"git show HEAD^{commit}"}"#,
+        r#"{"command":"bash -lc 'git show HEAD^ && git log @{upstream}'"}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Bash",
+                    safe_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for safe fd merge / Git ref modifier: {safe_cmd}"
+        );
+    }
+
+    for unsafe_cmd in [
+        r#"{"command":"cargo test > out.txt"}"#,
+        r#"{"command":"cargo test 2>/dev/null"}"#,
+        r#"{"command":"cargo test 2>&3"}"#,
+        r#"{"command":"cargo test 2>&10"}"#,
+        r#"{"command":"cargo test 2>&1 > out.txt"}"#,
+        r#"{"command":"cargo test 2>&-"}"#,
+        r#"{"command":"2>&1 cargo test"}"#,
+        r#"{"command":"git log @{a,b}"}"#,
+        r#"{"command":"git log @{1..5}"}"#,
+        r#"{"command":"git log @{$(whoami)}"}"#,
+        r#"{"command":"git log @{unclosed"}"#,
+        r#"{"command":"git show HEAD^\" && rm -rf /\""}"#,
+        r#"{"command":"cmd /c \"git show HEAD^\""}"#,
+        r#"{"command":"cmd /c \"git log @{upstream}\""}"#,
+        r#"{"command":"powershell -NoProfile -Command \"git log @{upstream}\""}"#,
+        r#"{"command":"g^it status"}"#,
+        r#"{"command":"@{upstream}"}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Bash",
+                    unsafe_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Ask | CommandRuleDecision::Deny { .. }
+            ),
+            "unsafe redirection / ref modifier must never auto-allow: {unsafe_cmd}"
+        );
+    }
+}
+
+#[test]
+fn allow_supports_windows_backslash_path_rules() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "git status"),
+        rule("a2", CommandRuleEffect::Allow, r"C:\tools\mytool.exe"),
+        rule("a3", CommandRuleEffect::Allow, r"python scripts\check.py"),
+        rule("a4", CommandRuleEffect::Allow, r".\scripts\test.cmd"),
+    ];
+
+    for win_path_cmd in [
+        r"C:\tools\mytool.exe --version",
+        r"python scripts\check.py --fast",
+        r".\scripts\test.cmd --unit",
+        r#"C:\Windows\System32\cmd.exe /c "git status""#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
+                    "Command",
+                    win_path_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow on Windows for backslash path rule: {win_path_cmd}"
+        );
+    }
+    for cross_platform_win_path in [
+        r#"cmd /c "C:\tools\mytool.exe --version""#,
+        r#"powershell -NoProfile -Command "python scripts\check.py""#,
+        r#"{"command":["C:\\tools\\mytool.exe","--version"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Posix,
+                    "Command",
+                    cross_platform_win_path,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for Windows path inside wrapper/argv: {cross_platform_win_path}"
+        );
+    }
+}
+
+#[test]
+fn allow_supports_json_argv_arrays() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "cargo test"),
+        rule("a2", CommandRuleEffect::Allow, "git status"),
+        rule("a3", CommandRuleEffect::Allow, r"C:\tools\mytool.exe"),
+    ];
+
+    assert_eq!(
+        extract_approval_command("Bash", r#"{"command":["git","status","--short"]}"#, None),
+        Some("git status --short".to_string())
+    );
+    for invalid_array in [
+        r#"{"command":[]}"#,
+        r#"{"command":["   "]}"#,
+        r#"{"command":["git",123]}"#,
+    ] {
+        assert_eq!(extract_approval_command("Bash", invalid_array, None), None);
+    }
+    for allow_argv in [
+        r#"{"command":["git","status","--short"]}"#,
+        r#"{"command":["/bin/zsh","-lc","git status && cargo test"]}"#,
+        r#"{"command":["cmd.exe","/d","/s","/c","git status && cargo test"]}"#,
+        r#"{"command":["powershell","-NoProfile","-Command","git status; cargo test"]}"#,
+        r#"{"cmd":["C:\\tools\\mytool.exe","--check"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    allow_argv,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for JSON argv array: {allow_argv}"
+        );
+    }
+    for ask_argv in [
+        r#"{"command":["bash","-xc","git status"]}"#,
+        r#"{"command":["cmd","/c","git status & whoami"]}"#,
+        r#"{"command":["powershell","-Command","iex 'git status'"]}"#,
+        r#"{"command":["env","git","status"]}"#,
+        r#"{"command":["git",42]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules(
+                    "Command",
+                    ask_argv,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Ask
+            ),
+            "expected Ask for unsafe/invalid JSON argv array: {ask_argv}"
         );
     }
 }

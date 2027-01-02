@@ -2944,4 +2944,74 @@ mod git_v1_1_tests {
             .unwrap();
         assert!(merged.ok && merged.did_change);
     }
+
+    /// Verifies `GitCli` exit-code mapping and `wait_managed_child` preserve real non-zero exit
+    /// codes when a failing `git` command overflows stdout and exits before kill reclamation, while
+    /// mapping `Overflowed`, `TimedOut`, and `Cancelled` to `None`.
+    #[tokio::test]
+    async fn git_cli_preserves_nonzero_exit_code_on_truncated_stdout() {
+        use std::time::Duration;
+        use tempfile::TempDir;
+
+        use super::super::cli::{
+            ManagedWaitOutcome, read_bounded_stdout_async, resolve_git_exit_code,
+            wait_managed_child,
+        };
+
+        assert_eq!(
+            resolve_git_exit_code(&ManagedWaitOutcome::Exited(Some(0))),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_git_exit_code(&ManagedWaitOutcome::Exited(Some(128))),
+            Some(128)
+        );
+        assert_eq!(resolve_git_exit_code(&ManagedWaitOutcome::Overflowed), None);
+        assert_eq!(resolve_git_exit_code(&ManagedWaitOutcome::TimedOut), None);
+        assert_eq!(resolve_git_exit_code(&ManagedWaitOutcome::Cancelled), None);
+
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        fs::write(repo.join("big.txt"), "payload_line_0123456789\n".repeat(80)).unwrap();
+        run_git(&repo, &["add", "big.txt"]);
+
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let git_bin = cli.resolve_binary().expect("git binary");
+        let mut cmd = pamu_platform::process::command(&git_bin);
+        cmd.current_dir(&repo)
+            .args(["diff", "--cached", "--exit-code", "--no-color"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = pamu_platform::process::ManagedChild::spawn(cmd).unwrap();
+        let stdout_pipe = child.take_stdout().unwrap();
+        let stderr_pipe = child.take_stderr().unwrap();
+        let overflow_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+        let notify_task = std::sync::Arc::clone(&overflow_notify);
+
+        // Wait for the failing `git diff --cached --exit-code` (writing ~2 KiB into the OS pipe
+        // buffer and exiting with status 1) before draining stdout past the 512 B cap — matching
+        // the production sequence where `child.wait()` completes with `Exited(Some(1))` and
+        // `stdout_task` subsequently reports `truncated = true`.
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_managed_child(&mut child, None, &overflow_notify, None),
+        )
+        .await
+        .expect("wait_managed_child completes promptly")
+        .unwrap();
+        let (prefix, truncated, _) =
+            read_bounded_stdout_async(stdout_pipe, 512, Some(256), notify_task)
+                .await
+                .unwrap();
+        let _ = pamu_platform::process::read_bounded_utf8_lossy(Some(stderr_pipe), 4096).await;
+        assert!(truncated, "stdout exceeded max_stdout_bytes");
+        assert_eq!(prefix.len(), 256);
+        assert_eq!(
+            resolve_git_exit_code(&outcome),
+            Some(1),
+            "exited failing git command must preserve exit code 1 despite truncated stdout"
+        );
+    }
 }
