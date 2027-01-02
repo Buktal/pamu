@@ -535,12 +535,12 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
                 return Some(PathBuf::from(&path_norm[root_norm.len() + 1..]));
             }
         }
-        None
     }
-    #[cfg(windows)]
-    {
-        let root_raw = clean_root.to_string_lossy();
-        let path_raw = clean_path.to_string_lossy();
+    let root_raw = clean_root.to_string_lossy();
+    let path_raw = clean_path.to_string_lossy();
+    let is_windows_style =
+        cfg!(windows) || (root_raw.starts_with(r"\\") && path_raw.starts_with(r"\\"));
+    if is_windows_style {
         let root_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&root_raw)
             .replace('/', "\\");
         let path_str = pamu_platform::paths::strip_windows_extended_prefix_for_compare(&path_raw)
@@ -552,14 +552,11 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
             return Some(PathBuf::new());
         }
         if rest.starts_with('\\') {
-            return Some(PathBuf::from(&path_str[root_str.len() + 1..]));
+            let rel = &path_str[root_str.len() + 1..];
+            return Some(PathBuf::from(rel.replace('\\', "/")));
         }
-        None
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        None
-    }
+    None
 }
 
 /// Converts a `notify` error into a `RuntimeError::Storage`.

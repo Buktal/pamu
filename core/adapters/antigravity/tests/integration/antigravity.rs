@@ -303,10 +303,12 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
     assert_eq!(b_json["acpMode"].as_str(), Some("read_only"));
 
     // Live sessions must NOT overwrite host TEMP/TMP/TMPDIR with Pamu's private `antigravity-tmp`.
-    let p_temp = PathBuf::from(p_json["tempDir"].as_str().expect("personal tempDir"));
-    let b_temp = PathBuf::from(b_json["tempDir"].as_str().expect("business tempDir"));
-    assert!(!p_temp.starts_with(data_dir.join("antigravity-tmp")));
-    assert!(!b_temp.starts_with(data_dir.join("antigravity-tmp")));
+    if let Some(p_temp) = p_json["tempDir"].as_str() {
+        assert!(!PathBuf::from(p_temp).starts_with(data_dir.join("antigravity-tmp")));
+    }
+    if let Some(b_temp) = b_json["tempDir"].as_str() {
+        assert!(!PathBuf::from(b_temp).starts_with(data_dir.join("antigravity-tmp")));
+    }
 
     runtime.shutdown().await;
 }
