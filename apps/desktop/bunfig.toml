@@ -1,5 +1,6 @@
 [test]
 preload = [
   "./test/support/viteWorkerModules.ts",
+  "./test/support/verifySnapshotStability.ts",
   "./test/support/verifyIpcCoverage.ts",
 ]
