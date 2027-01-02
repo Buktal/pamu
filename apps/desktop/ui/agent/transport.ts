@@ -86,6 +86,7 @@ import type {
   PullRequestReviewThreadsResult,
   RebuildThreadWorktreeResult,
   RegenerateTurnInput,
+  RegenerateTurnResult,
   RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
   RestoreCheckpointRequest,
@@ -122,7 +123,6 @@ import type {
   ThreadSnapshot,
   ThreadTraceSnapshot,
   ThreadUsageSummary,
-  Turn,
   TurnInput,
   TurnItemDetail,
   UpdateScheduledTaskInput,
@@ -363,7 +363,7 @@ export interface AgentTransport {
   regenerateTurn(params: {
     threadId: string;
     input: RegenerateTurnInput;
-  }): Promise<Turn>;
+  }): Promise<RegenerateTurnResult>;
   cancelSubagent(params: {
     threadId: string;
     nativeSubagentId: string;

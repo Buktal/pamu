@@ -490,6 +490,7 @@ export function ThreadComposerArea({
       draftAllowsSteer,
   );
   const compactionState = compaction?.state ?? "idle";
+  const compactionRunning = compactionState === "running";
   const { compactionReminder, dismissCompactionReminder } =
     useComposerBannerDismissals({
       thread,
@@ -635,7 +636,8 @@ export function ThreadComposerArea({
             onSubmit={
               editingQueuedFollowup && followupQueue
                 ? followupQueue.onSaveEdit
-                : activity.activeTurnRunning && followupQueue
+                : (activity.activeTurnRunning || compactionRunning) &&
+                    followupQueue
                   ? followupQueue.onEnqueue
                   : execution.onSend
             }
@@ -670,6 +672,7 @@ export function ThreadComposerArea({
                 exitSettling={execution.exitSettling}
                 followupQueue={followupQueue}
                 canSteerActiveTurn={canSteerActiveTurn}
+                compactionRunning={compactionRunning}
                 hasQueueableContent={hasQueueableContent}
                 onInterrupt={execution.onInterrupt}
                 onSend={execution.onSend}

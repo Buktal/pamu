@@ -22,8 +22,14 @@ import { resetAppStateForTests } from "#test/support/resetAppState";
 import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";
 import {
+  BatchThreadDeleteDialogBody,
+  isBatchThreadDeleteConfirmDisabled,
+} from "@/components/thread-dialogs/BatchThreadDeleteDialog";
+import {
   buildDeleteThreadOptions,
   deriveExclusiveWorktreeDeleteState,
+  isThreadDeleteConfirmDisabled,
+  resolveThreadDeleteConfirmOptions,
   ThreadDeleteDialogBody,
 } from "@/components/thread-dialogs/ThreadDeleteDialog";
 import { deleteWorkspaceThread } from "@/features/workspace";
@@ -340,6 +346,87 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     expect(withTerminalsHtml).not.toContain(
       'data-testid="delete-thread-worktree-blockers"',
     );
+  });
+
+  test("ThreadDeleteDialog and BatchThreadDeleteDialog allow record-only deletion with clear notice when preview fails", async () => {
+    const thread = makeWorktreeThread();
+
+    // Confirm button stays enabled when preview failed (only blocked while loading or deleting).
+    expect(
+      isThreadDeleteConfirmDisabled({
+        deleting: false,
+        loadingPreview: false,
+      }),
+    ).toBe(false);
+    expect(
+      isThreadDeleteConfirmDisabled({
+        deleting: false,
+        loadingPreview: true,
+      }),
+    ).toBe(true);
+    expect(
+      resolveThreadDeleteConfirmOptions({
+        previewError: "Git worktree metadata corrupted",
+        exclusiveWorktree: makeExclusiveWorktree(),
+        removeWorktreeChecked: true,
+      }),
+    ).toEqual({ removeWorktree: false, forceRemoveWorktree: false });
+
+    const singleFallbackHtml = await renderInLocale(
+      "en-US",
+      createElement(ThreadDeleteDialogBody, {
+        thread,
+        preview: null,
+        loadingPreview: false,
+        previewError: "Git status timed out",
+        deleting: false,
+        removeWorktreeChecked: false,
+        onRemoveWorktreeChange: () => {},
+        onRetryPreview: () => {},
+      }),
+    );
+    expect(singleFallbackHtml).toContain("Git status timed out");
+    expect(singleFallbackHtml).toContain(
+      'data-testid="delete-thread-preview-fallback-note"',
+    );
+    expect(singleFallbackHtml).toContain(
+      "unknown folders on disk will not be removed automatically",
+    );
+    expect(singleFallbackHtml).not.toContain(
+      'data-testid="delete-thread-worktree-section"',
+    );
+
+    expect(
+      isBatchThreadDeleteConfirmDisabled({
+        deleting: false,
+        loadingPreview: false,
+        sessionCount: 3,
+      }),
+    ).toBe(false);
+    expect(
+      isBatchThreadDeleteConfirmDisabled({
+        deleting: false,
+        loadingPreview: false,
+        sessionCount: 0,
+      }),
+    ).toBe(true);
+
+    const batchFallbackHtml = await renderInLocale(
+      "zh-CN",
+      createElement(BatchThreadDeleteDialogBody, {
+        target: { title: "Workspace A", threadIds: ["t-1", "t-2"] },
+        preview: null,
+        loadingPreview: false,
+        previewError: "读取失败",
+        sessionCount: 2,
+        onRetryPreview: () => {},
+      }),
+    );
+    expect(batchFallbackHtml).toContain("读取失败");
+    expect(batchFallbackHtml).toContain(
+      'data-testid="batch-delete-preview-fallback-note"',
+    );
+    expect(batchFallbackHtml).toContain("不会自动删除未知的磁盘目录");
   });
 
   test("deleteWorkspaceThread forwards DeleteThreadOptions and closes previews for the removed worktree root", async () => {

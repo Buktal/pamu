@@ -201,7 +201,10 @@ describe("Regenerate last reply & Native mid-turn steer", () => {
   test("submitRegenerateTurn invokes agent_regenerate_turn with current composer execution settings", async () => {
     const fake = installFakeTauriBridge({
       handlers: {
-        agent_regenerate_turn: () => makeTurn({ id: "t-new" }),
+        agent_regenerate_turn: () => ({
+          turn: makeTurn({ id: "t-new" }),
+          skippedAttachmentCount: 0,
+        }),
       },
     });
     const guard = new TurnSubmitGuard();
@@ -287,6 +290,32 @@ describe("Regenerate last reply & Native mid-turn steer", () => {
     );
     expect(fallbackHtml).toContain('data-testid="send-now-followup-button"');
     expect(fallbackHtml).not.toContain('data-testid="steer-turn-button"');
+
+    // During dedicated compaction (no active standard turn), submit control switches to queue follow-up.
+    const idleActivity: ThreadActivityState = {
+      ...activity,
+      phase: "idle",
+      activeTurnRunning: false,
+      activeTurnInterruptible: false,
+      canInterrupt: false,
+      canAcceptTurnSubmission: true,
+      sendDisabled: false,
+    };
+    const compactingHtml = renderWrapped(
+      <ComposerSubmitControls
+        activity={idleActivity}
+        isSubmitting={false}
+        exitSettling={false}
+        followupQueue={queue}
+        canSteerActiveTurn={false}
+        compactionRunning={true}
+        hasQueueableContent={true}
+        onInterrupt={() => {}}
+        onSend={() => {}}
+      />,
+    );
+    expect(compactingHtml).toContain('data-testid="queue-followup-button"');
+    expect(compactingHtml).not.toContain('data-testid="steer-turn-button"');
   });
 
   test("renders inline UserSteerRow chronologically across pending, accepted, and rejected statuses", () => {
