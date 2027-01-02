@@ -2641,11 +2641,12 @@ export type OutboundProxySettings = {
 };
 
 /**
- *  Partial update patch for outbound proxy settings accepting an optional plaintext password
- *  written exclusively into `InstanceSecretStore` (`secrets.enc`).
+ *  Full-replace update payload for outbound proxy non-secret fields (`mode`, `customUrl`,
+ *  `noProxy`, `username`) paired with a 3-state `password` patch (`omitted` = keep existing
+ *  vault secret, `null` or empty = clear, string = replace in `InstanceSecretStore` (`secrets.enc`)).
  */
 export type OutboundProxySettingsPatch = {
-	mode?: OutboundProxyMode,
+	mode: OutboundProxyMode,
 	customUrl?: string | null,
 	noProxy?: string | null,
 	username?: string | null,

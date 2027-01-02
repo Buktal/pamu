@@ -1092,6 +1092,88 @@ mod shared_deep_modules {
         assert_eq!(questions[0].options[0].label, "opt-a");
     }
 
+    #[test]
+    fn elicitation_unwraps_nullable_scalar_and_array_unions_and_omits_empty_values() {
+        use std::collections::BTreeMap;
+
+        use pamu_provider_api::{Interaction, InteractionReply, QuestionAnswer};
+        use serde_json::json;
+
+        let schema = json!({
+            "type": "object",
+            "required": ["tag", "retries", "enabled", "ratio", "modes"],
+            "properties": {
+                "tag": { "type": ["string", "null"], "title": "Tag" },
+                "retries": { "type": ["null", "integer"], "minimum": 0, "maximum": 5 },
+                "enabled": { "type": ["boolean", "null"] },
+                "ratio": { "type": ["number", "null"] },
+                "modes": {
+                    "type": ["array", "null"],
+                    "items": { "enum": ["fast", "safe"] }
+                }
+            }
+        });
+        let (Interaction::Question { questions }, spec) =
+            crate::elicitation::parse_json_schema_elicitation_form("Optional fields", &schema)
+                .expect("nullable scalar/array schema should parse")
+        else {
+            panic!("expected question interaction");
+        };
+        assert_eq!(questions.len(), 5);
+        assert!(questions.iter().all(|q| !q.required));
+        assert!(spec.fields.iter().all(|(_, _, req)| !*req));
+
+        let mut answers = BTreeMap::new();
+        answers.insert(
+            "tag".to_string(),
+            QuestionAnswer::Text {
+                text: "   ".to_string(),
+            },
+        );
+        answers.insert(
+            "retries".to_string(),
+            QuestionAnswer::Text {
+                text: "2".to_string(),
+            },
+        );
+        answers.insert(
+            "modes".to_string(),
+            QuestionAnswer::Choices {
+                option_ids: Vec::new(),
+            },
+        );
+        let content = crate::elicitation::build_json_elicitation_content(
+            &spec,
+            InteractionReply::Answer { answers },
+        )
+        .expect("nullable answers should serialize");
+        assert_eq!(content.len(), 1);
+        assert_eq!(content.get("retries"), Some(&json!(2)));
+        assert!(!content.contains_key("tag"));
+        assert!(!content.contains_key("enabled"));
+        assert!(!content.contains_key("ratio"));
+        assert!(!content.contains_key("modes"));
+
+        for bad_type in [
+            json!([]),
+            json!(["null"]),
+            json!(["string"]),
+            json!(["string", "integer"]),
+            json!(["string", "integer", "null"]),
+            json!(["object", "null"]),
+            json!(["string", 123]),
+        ] {
+            let bad = json!({
+                "type": "object",
+                "properties": { "field": { "type": bad_type } }
+            });
+            assert!(
+                crate::elicitation::parse_json_schema_elicitation_form("Bad", &bad).is_none(),
+                "expected invalid type array {bad_type} to be rejected"
+            );
+        }
+    }
+
     /// Verifies `filter_by_workspace` short-circuits on `None` and matches symlinked and
     /// Windows-formatted workspace paths identically to `workspace_matches`.
     #[tokio::test]

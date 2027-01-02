@@ -551,12 +551,12 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       ...emptyDraft,
       name: "fs",
       command: "npx",
-      args: ["-y", "  ", "@modelcontextprotocol/server-filesystem", "."],
+      args: ["-y", "  ", "", "@modelcontextprotocol/server-filesystem", "."],
     });
     expect(validStdio.transport).toEqual({
       type: "stdio",
       command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      args: ["-y", "  ", "", "@modelcontextprotocol/server-filesystem", "."],
       env: [],
     });
   });
@@ -1293,7 +1293,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(html).toContain('data-testid="external-mcp-unsupported-notice"');
   });
 
-  test("validates env URL templates, drops headers for auth=none, and renders override/disabled/droppedCwd states", () => {
+  test("validates env URL templates, preserves custom headers for auth=none, and renders override/disabled/droppedCwd states", () => {
     // `${env:VAR}` template URLs pass validation while invalid schemes/whitespace fail.
     expect(
       validateExternalMcpDraft({
@@ -1320,7 +1320,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       }),
     ).toBe("validationUrlRequired");
 
-    // Switching authKind to "none" always submits `headers: []`.
+    // `authKind: "none"` preserves custom non-Authorization headers.
     const noneInput = buildCreateExternalMcpInput({
       ...createEmptyExternalMcpDraft(),
       name: "no-auth",
@@ -1329,10 +1329,10 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       authKind: "none",
       headerRows: [
         {
-          rowId: "h-stale",
-          name: "X-Stale",
+          rowId: "h-custom",
+          name: "X-Custom",
           sensitive: false,
-          value: "old",
+          value: "acme",
           hasStoredSecret: false,
           secretAction: "set",
         },
@@ -1340,7 +1340,14 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     });
     expect(noneInput.transport.type).toBe("streamable_http");
     if (noneInput.transport.type === "streamable_http") {
-      expect(noneInput.transport.headers).toEqual([]);
+      expect(noneInput.transport.headers).toEqual([
+        {
+          name: "X-Custom",
+          sensitive: false,
+          value: "acme",
+          secret: { action: "clear" },
+        },
+      ]);
     }
 
     // Override badge for user_pamu + native disabled badge for provider_native.

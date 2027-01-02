@@ -1699,4 +1699,55 @@ SET "TARGET=%NPX_CLI_JS%"
         #[cfg(not(windows))]
         assert_eq!(build, None);
     }
+
+    /// Verifies `resolve_current_executable_path` prefers an existing absolute `APPIMAGE` file on
+    /// Linux, falls back cleanly on missing/relative/directory values, and ignores `APPIMAGE` off Linux.
+    #[test]
+    fn resolve_current_executable_path_prefers_valid_linux_appimage() {
+        use std::{
+            ffi::OsStr,
+            path::{Path, PathBuf},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let appimage = dir.path().join("Pamu.AppImage");
+        std::fs::write(&appimage, b"appimage-binary").unwrap();
+        let fallback = dir.path().join("ephemeral-mount-pamu");
+
+        // Valid Linux AppImage file wins over ephemeral mount path.
+        let resolved = crate::paths::resolve_current_executable_path(
+            "linux",
+            Some(appimage.as_os_str()),
+            || Ok(fallback.clone()),
+        )
+        .unwrap();
+        assert_eq!(resolved, appimage);
+
+        // Non-Linux platforms ignore `APPIMAGE` even when pointing at an existing file.
+        for os in ["windows", "macos"] {
+            let non_linux = crate::paths::resolve_current_executable_path(
+                os,
+                Some(appimage.as_os_str()),
+                || Ok(fallback.clone()),
+            )
+            .unwrap();
+            assert_eq!(non_linux, dunce::simplified(&fallback));
+        }
+
+        // Empty, relative, missing, and directory `APPIMAGE` values fall back to `current_exe`.
+        let missing = dir.path().join("deleted.AppImage");
+        for invalid in [
+            None,
+            Some(OsStr::new("")),
+            Some(OsStr::new("relative/Pamu.AppImage")),
+            Some(missing.as_os_str()),
+            Some(dir.path().as_os_str()),
+        ] {
+            let res = crate::paths::resolve_current_executable_path("linux", invalid, || {
+                Ok(PathBuf::from(Path::new(&fallback)))
+            })
+            .unwrap();
+            assert_eq!(res, dunce::simplified(&fallback));
+        }
+    }
 }

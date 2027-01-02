@@ -395,9 +395,9 @@ impl ExtensionsCoordinator {
 pub(crate) fn wrap_with_antigravity_compat_shim(
     server: ResolvedExternalMcpServer,
 ) -> ResolvedExternalMcpServer {
-    let shim_exe = std::env::current_exe()
+    let shim_exe = pamu_platform::paths::current_executable_path()
         .ok()
-        .map(|exe| dunce::simplified(&exe).to_string_lossy().into_owned())
+        .map(|exe| exe.to_string_lossy().into_owned())
         .unwrap_or_else(|| "pamu".to_string());
     let transport = match server.transport {
         HydratedExternalMcpTransport::Stdio { command, args, env } => {

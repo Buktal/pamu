@@ -580,9 +580,9 @@ fn build_pamu_stdio_bridge_entry(
     let command = bridge_override
         .map(|path| dunce::simplified(path).to_string_lossy().into_owned())
         .or_else(|| {
-            std::env::current_exe()
+            pamu_platform::paths::current_executable_path()
                 .ok()
-                .map(|exe| dunce::simplified(&exe).to_string_lossy().into_owned())
+                .map(|exe| exe.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "pamu".to_string());
     let mut env_vars = Vec::new();

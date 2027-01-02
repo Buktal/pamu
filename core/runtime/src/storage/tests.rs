@@ -5742,6 +5742,152 @@ fn list_archived_thread_ids_filters_unassigned_and_enforces_batch_cap() {
     assert_eq!(capped.len(), MAX_ARCHIVED_BATCH_IDS);
 }
 
+/// Verifies archive queries and batch ID resolution normalize Windows path case, separators,
+/// and trailing slashes on `unassigned_execution_root` and include path-matched orphan threads
+/// (`workspace_id IS NULL`) when filtering by a registered workspace.
+#[test]
+fn list_archived_threads_and_ids_normalize_windows_roots_and_include_path_matched_orphans() {
+    use crate::model::ArchivedThreadsQuery;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("archive-norm.sqlite3")).unwrap();
+    let ws_id = Uuid::new_v4();
+    let t_bound = Uuid::new_v4();
+    let t_orphan_ws_slash = Uuid::new_v4();
+    let t_orphan_ws_upper = Uuid::new_v4();
+    let t_unassigned_win = Uuid::new_v4();
+    let t_unassigned_slash = Uuid::new_v4();
+    let t_unassigned_mixed = Uuid::new_v4();
+    let t_unassigned_other = Uuid::new_v4();
+    {
+        let tx = store.connection.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1000, 1000, 1000)",
+            params![ws_id, r"C:\Repos\Alpha", "c:/repos/alpha", "Custom Alpha Name"],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, 'codex', 'codex', ?4, 'read_only', ?5, ?5, ?5)",
+            )
+            .unwrap();
+        insert
+            .execute(params![
+                t_bound,
+                Some(ws_id),
+                r"C:\Repos\Alpha",
+                "Bound Alpha",
+                9000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_orphan_ws_slash,
+                Option::<Uuid>::None,
+                "c:/repos/alpha/",
+                "Orphan Alpha Slash",
+                8000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_orphan_ws_upper,
+                Option::<Uuid>::None,
+                r"C:\REPOS\ALPHA\",
+                "Orphan Alpha Upper",
+                7000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_win,
+                Option::<Uuid>::None,
+                r"C:\Repos\LegacyApp",
+                "Legacy Win",
+                6000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_slash,
+                Option::<Uuid>::None,
+                "c:/repos/legacyapp/",
+                "Legacy Slash",
+                5000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_mixed,
+                Option::<Uuid>::None,
+                r"C:/Repos/LegacyApp\",
+                "Legacy Mixed",
+                4000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_other,
+                Option::<Uuid>::None,
+                r"C:\Repos\OtherApp",
+                "Other Orphan",
+                3000_i64
+            ])
+            .unwrap();
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    // Registered workspace filter hits bound + all Windows-variant orphan threads for that path.
+    let ws_query = ArchivedThreadsQuery {
+        workspace_id: Some(ws_id),
+        ..Default::default()
+    };
+    let ws_page = store.list_archived_threads(&ws_query).unwrap();
+    let ws_page_ids: Vec<Uuid> = ws_page.items.iter().map(|t| t.id).collect();
+    assert_eq!(ws_page.total_count, 3);
+    assert_eq!(
+        ws_page_ids,
+        vec![t_bound, t_orphan_ws_slash, t_orphan_ws_upper]
+    );
+    assert_eq!(
+        store.list_archived_thread_ids(&ws_query).unwrap(),
+        vec![t_bound, t_orphan_ws_slash, t_orphan_ws_upper]
+    );
+
+    // Workspace-scoped keyword search on the registered workspace name also hits its orphan threads.
+    let ws_name_query = ArchivedThreadsQuery {
+        workspace_id: Some(ws_id),
+        query: Some("Custom Alpha Name".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_archived_thread_ids(&ws_name_query).unwrap(),
+        vec![t_bound, t_orphan_ws_slash, t_orphan_ws_upper]
+    );
+
+    // Unassigned root filter matches Windows case, slash, and trailing-separator variants together.
+    let unassigned_query = ArchivedThreadsQuery {
+        unassigned_execution_root: Some(r"c:\REPOS\legacyapp\".into()),
+        ..Default::default()
+    };
+    let unassigned_page = store.list_archived_threads(&unassigned_query).unwrap();
+    let unassigned_page_ids: Vec<Uuid> = unassigned_page.items.iter().map(|t| t.id).collect();
+    assert_eq!(unassigned_page.total_count, 3);
+    assert_eq!(
+        unassigned_page_ids,
+        vec![t_unassigned_win, t_unassigned_slash, t_unassigned_mixed]
+    );
+    assert_eq!(
+        store.list_archived_thread_ids(&unassigned_query).unwrap(),
+        vec![t_unassigned_win, t_unassigned_slash, t_unassigned_mixed]
+    );
+}
+
 /// Verifies `threads` baseline v1 exposes `origin`, `mcp_caller_label`, and `mcp_parent_thread_id`
 /// with `ON DELETE SET NULL` (strictly NOT `CASCADE`), enforces column `CHECK` constraints, and
 /// rejects candidate snapshots missing any of the 3 new columns.

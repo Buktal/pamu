@@ -68,7 +68,7 @@ pub fn resolve_default_bridge_endpoint_for(app_identifier: &str) -> io::Result<L
 
 /// Launches the current `pamu` executable silently with `--background` and loopback `NO_PROXY`.
 pub fn spawn_background_desktop_host() -> io::Result<()> {
-    let exe = std::env::current_exe()?;
+    let exe = pamu_platform::paths::current_executable_path()?;
     let mut cmd = pamu_platform::process::std_command(exe);
     cmd.arg(BACKGROUND_FLAG)
         .stdin(Stdio::null())
