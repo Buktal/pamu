@@ -13,7 +13,11 @@ import { invalidateWorkspaceMarkdownImages } from "@/components/markdown";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
-import { buildFileSidePaneTabId, useLayoutStore } from "@/state";
+import {
+  buildFileSidePaneTabId,
+  useLayoutStore,
+  useSettingsStore,
+} from "@/state";
 import {
   type PreviewViewMode,
   sanitizePreviewErrorMessage,
@@ -276,7 +280,7 @@ class FilePreviewActions {
             {
               relativePath: target.relativePath,
               viewMode: forceSourceView ? "source" : "rendered",
-              wrapLines: false,
+              wrapLines: useSettingsStore.getState().settings.codeWordWrap,
               lastUsed: ++this.clock,
               ...(requestedRange
                 ? { targetLine: { ...requestedRange, nonce: ++this.clock } }

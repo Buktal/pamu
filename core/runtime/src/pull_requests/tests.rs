@@ -51,6 +51,23 @@ fn parses_remote_urls_across_forges_and_rejects_local_paths() {
     assert_eq!(ssh_scheme.repository_key, "team/sub/service");
     assert_eq!(ssh_scheme.forge_kind, PullRequestForgeKind::GitLab);
 
+    let ported_gitlab =
+        parse_remote_repository("https://gitlab.example.com:8443/team/sub/service.git").unwrap();
+    assert_eq!(ported_gitlab.host, "gitlab.example.com:8443");
+    assert_eq!(ported_gitlab.repository_key, "team/sub/service");
+    assert_eq!(ported_gitlab.forge_kind, PullRequestForgeKind::GitLab);
+
+    let default_port_gitlab =
+        parse_remote_repository("https://gitlab.com:443/team/sub/service.git").unwrap();
+    assert_eq!(default_port_gitlab.host, "gitlab.com");
+    assert_eq!(default_port_gitlab.forge_kind, PullRequestForgeKind::GitLab);
+
+    let ported_custom =
+        parse_remote_repository("https://code.corp.internal:8443/org/sub/app.git").unwrap();
+    assert_eq!(ported_custom.host, "code.corp.internal:8443");
+    assert_eq!(ported_custom.repository_key, "org/sub/app");
+    assert_eq!(ported_custom.forge_kind, PullRequestForgeKind::Unknown);
+
     let gitea = parse_remote_repository("https://codeberg.org/alice/demo").unwrap();
     assert_eq!(gitea.forge_kind, PullRequestForgeKind::Gitea);
 
@@ -536,6 +553,7 @@ mod service_and_cache_tests {
         draft: bool,
     ) -> PullRequestSnapshot {
         PullRequestSnapshot {
+            forge_kind: PullRequestForgeKind::GitHub,
             host: "github.com".into(),
             repository_key: "Buktal/pamu".into(),
             number,
@@ -1567,7 +1585,7 @@ mod service_and_cache_tests {
     /// inline host fallbacks without unindented headers, and legacy `gh < 2.40` output.
     #[test]
     fn parses_gh_auth_status_text_multi_account_inline_host_and_legacy() {
-        use super::super::github_cli::parse_gh_auth_status_text;
+        use super::super::github::cli::parse_gh_auth_status_text;
         let multi = "\
 github.com
   ✓ Logged in to github.com account inactive-user (keyring)
@@ -1608,7 +1626,7 @@ github.com
     /// `head_owner` collision filtering, and upstream cache invalidation on fork push.
     #[tokio::test]
     async fn cross_repo_fork_dual_remote_compare_head_collision_and_invalidation() {
-        use super::super::github_provider::{format_gh_head_arg, select_best_branch_pr};
+        use super::super::github::provider::{format_gh_head_arg, select_best_branch_pr};
 
         let (root, work) = setup_github_repo("https://github.com/fork-owner/pamu.git");
         run_git(
@@ -1889,7 +1907,7 @@ github.com
     /// outdated flag, author metadata, and truncation state.
     #[test]
     fn parse_gh_review_threads_json_maps_unresolved_threads_and_comments() {
-        use super::super::github_feedback::parse_gh_review_threads_json;
+        use super::super::github::feedback::parse_gh_review_threads_json;
 
         let raw = r#"{
             "data": {
@@ -1994,7 +2012,7 @@ github.com
     /// Verifies GitHub Actions run/job extraction and non-Actions URL rejection.
     #[test]
     fn parse_github_actions_target_extracts_run_and_job_ids_and_rejects_external_checks() {
-        use super::super::github_feedback::{GitHubActionsTarget, parse_github_actions_target};
+        use super::super::github::feedback::{GitHubActionsTarget, parse_github_actions_target};
 
         assert_eq!(
             parse_github_actions_target(
@@ -2063,7 +2081,7 @@ github.com
     /// Verifies CI log tail truncation respects both line and byte bounds on UTF-8 boundaries.
     #[test]
     fn truncate_log_tail_enforces_line_and_byte_caps_safely() {
-        use super::super::github_feedback::truncate_log_tail;
+        use super::super::checks::truncate_log_tail;
 
         let raw = (1..=10)
             .map(|i| format!("line-{i}: 失败详情"))
@@ -2085,8 +2103,8 @@ github.com
     /// Verifies `GitHubCliProvider::get_check_log` degrades cleanly for non-Actions checks without spawning `gh`.
     #[tokio::test]
     async fn github_provider_degrades_non_actions_check_log_without_spawning_gh() {
-        use super::super::github_cli::GhBinaryPolicy;
-        use super::super::github_provider::GitHubCliProvider;
+        use super::super::github::cli::GhBinaryPolicy;
+        use super::super::github::provider::GitHubCliProvider;
         use super::super::provider::PullRequestProvider;
         use super::super::types::{
             PullRequestCheckLogRequest, PullRequestCheckLogUnavailableReason,
@@ -2095,6 +2113,7 @@ github.com
         let provider = GitHubCliProvider::new(GhBinaryPolicy::Disabled);
         let result = provider
             .get_check_log(PullRequestCheckLogRequest {
+                forge_kind: None,
                 host: "github.com".into(),
                 repository_key: "Buktal/pamu".into(),
                 pr_number: 42,
@@ -2115,8 +2134,8 @@ github.com
     /// Verifies GitHub host and repository slug validators reject flag injection, traversal, and malformed input.
     #[test]
     fn validates_github_host_and_repository_slugs() {
-        use super::super::github_feedback::{
-            split_repository_owner_and_name, validate_github_host,
+        use super::super::github::feedback::{
+            resolve_gh_cli_hostname, split_repository_owner_and_name, validate_github_host,
         };
 
         assert_eq!(validate_github_host("GitHub.COM").unwrap(), "github.com");
@@ -2124,20 +2143,14 @@ github.com
             validate_github_host("ghe.corp.example:8443").unwrap(),
             "ghe.corp.example:8443"
         );
+        assert_eq!(resolve_gh_cli_hostname("github.com:443").unwrap(), None);
         assert_eq!(
-            super::super::github_feedback::resolve_gh_cli_hostname("github.com:443").unwrap(),
-            None
-        );
-        assert_eq!(
-            super::super::github_feedback::resolve_gh_cli_hostname("ghe.corp.example:443")
+            resolve_gh_cli_hostname("ghe.corp.example:443")
                 .unwrap()
                 .as_deref(),
             Some("ghe.corp.example")
         );
-        assert!(
-            super::super::github_feedback::resolve_gh_cli_hostname("ghe.corp.example:8443")
-                .is_err()
-        );
+        assert!(resolve_gh_cli_hostname("ghe.corp.example:8443").is_err());
         for bad_host in [
             "-bad.example.com",
             "github.com/evil",
@@ -2176,7 +2189,7 @@ github.com
     /// Verifies `GhCliRunner::run_tail` retains the trailing bytes when stdout exceeds the 4 MiB cap.
     #[tokio::test]
     async fn gh_cli_runner_run_tail_keeps_trailing_bytes() {
-        use super::super::github_cli::{GhBinaryPolicy, GhCliRunner};
+        use super::super::github::cli::{GhBinaryPolicy, GhCliRunner};
 
         let Some(node) = pamu_platform::process::find_executable_in_path("node") else {
             return;
@@ -2192,8 +2205,8 @@ github.com
     /// Verifies `list_review_threads` passes `query=`, paginates past resolved-only pages, and flags comment truncation.
     #[tokio::test]
     async fn github_provider_list_review_threads_passes_query_prefix_and_paginates() {
-        use super::super::github_cli::{GhBinaryPolicy, GhCliRunner};
-        use super::super::github_provider::GitHubCliProvider;
+        use super::super::github::cli::{GhBinaryPolicy, GhCliRunner};
+        use super::super::github::provider::GitHubCliProvider;
         use super::super::provider::PullRequestProvider;
 
         let temp = tempfile::tempdir().unwrap();
@@ -2321,8 +2334,8 @@ exit /b 0\r\n",
     /// Verifies `list_review_threads` stops cleanly with `truncated = true` on repeated `endCursor`.
     #[tokio::test]
     async fn github_provider_list_review_threads_breaks_on_repeated_cursor() {
-        use super::super::github_cli::{GhBinaryPolicy, GhCliRunner};
-        use super::super::github_provider::GitHubCliProvider;
+        use super::super::github::cli::{GhBinaryPolicy, GhCliRunner};
+        use super::super::github::provider::GitHubCliProvider;
         use super::super::provider::PullRequestProvider;
 
         let temp = tempfile::tempdir().unwrap();
@@ -2403,7 +2416,7 @@ exit /b 0\r\n",
     /// Verifies `build_check_log_excerpt_result` omits `total_lines` when stream-truncated.
     #[test]
     fn build_check_log_excerpt_result_omits_total_lines_when_stream_truncated() {
-        use super::super::github_feedback::{GitHubActionsTarget, build_check_log_excerpt_result};
+        use super::super::github::feedback::{GitHubActionsTarget, build_check_log_excerpt_result};
 
         let target = GitHubActionsTarget {
             run_id: 1,
@@ -2416,7 +2429,7 @@ exit /b 0\r\n",
 
     #[test]
     fn round12_parse_gh_review_threads_page_rejects_errors_even_with_non_null_data() {
-        use super::super::github_feedback::parse_gh_review_threads_page_json;
+        use super::super::github::feedback::parse_gh_review_threads_page_json;
 
         let err = parse_gh_review_threads_page_json(
             r#"{
@@ -2433,13 +2446,1034 @@ exit /b 0\r\n",
         );
     }
 
+    /// Verifies multi-forge routing across GitHub, GitLab, ported/unported self-hosted custom domains,
+    /// cache-hit `forge_kind` preservation, explicit vs cached feedback routing, and Bitbucket downgrade.
+    #[tokio::test]
+    async fn multi_forge_router_disambiguates_custom_domains_across_status_create_and_feedback() {
+        use super::super::{
+            PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestProviderRegistry,
+            PullRequestReviewThreadsRequest, PullRequestReviewThreadsResult,
+        };
+
+        struct TaggedProvider {
+            forge: PullRequestForgeKind,
+            claimed_hosts: Vec<String>,
+            installed: bool,
+            authenticated: bool,
+            review_calls: AtomicUsize,
+            log_calls: AtomicUsize,
+            create_calls: AtomicUsize,
+            fail_create_mr_exists: StdMutex<bool>,
+            open_mr: StdMutex<Option<PullRequestSnapshot>>,
+        }
+
+        impl PullRequestProvider for TaggedProvider {
+            fn probe_auth<'a>(
+                &'a self,
+                host: &'a str,
+            ) -> PullRequestProviderFuture<'a, Result<ProviderAuthProbe, RuntimeError>>
+            {
+                let claimed = self
+                    .claimed_hosts
+                    .iter()
+                    .any(|h| h.eq_ignore_ascii_case(host));
+                let probe = ProviderAuthProbe {
+                    installed: self.installed,
+                    version: self.installed.then(|| "1.53.0".into()),
+                    authenticated: self.authenticated && claimed,
+                    account: (self.authenticated && claimed).then(|| "dev".into()),
+                    claimed_hosts: if self.installed {
+                        self.claimed_hosts.clone()
+                    } else {
+                        Vec::new()
+                    },
+                };
+                Box::pin(async move { Ok(probe) })
+            }
+
+            fn find_open_pull_request<'a>(
+                &'a self,
+                _branch: PullRequestBranchRef<'a>,
+            ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>>
+            {
+                let mr = self.open_mr.lock().unwrap().clone();
+                Box::pin(async move { Ok(mr) })
+            }
+
+            fn find_branch_pull_request<'a>(
+                &'a self,
+                branch: PullRequestBranchRef<'a>,
+            ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>>
+            {
+                let mut snap = sample_snapshot(42, branch.head_branch, "main", false);
+                snap.forge_kind = self.forge;
+                snap.host = branch.host.to_string();
+                snap.repository_key = branch.repository_key.to_string();
+                snap.url = if self.forge == PullRequestForgeKind::GitLab {
+                    format!(
+                        "https://{}/{}/-/merge_requests/42",
+                        branch.host, branch.repository_key
+                    )
+                } else {
+                    format!("https://{}/{}/pull/42", branch.host, branch.repository_key)
+                };
+                Box::pin(async move { Ok(Some(snap)) })
+            }
+
+            fn view_pull_request<'a>(
+                &'a self,
+                host: &'a str,
+                repository_key: &'a str,
+                pr_number: u64,
+            ) -> PullRequestProviderFuture<'a, Result<PullRequestSnapshot, RuntimeError>>
+            {
+                let mut snap = sample_snapshot(pr_number, "feat/custom", "main", false);
+                snap.forge_kind = self.forge;
+                snap.host = host.to_string();
+                snap.repository_key = repository_key.to_string();
+                Box::pin(async move { Ok(snap) })
+            }
+
+            fn create_pull_request<'a>(
+                &'a self,
+                params: CreateProviderPullRequestParams,
+            ) -> PullRequestProviderFuture<'a, Result<PullRequestSnapshot, RuntimeError>>
+            {
+                self.create_calls.fetch_add(1, Ordering::SeqCst);
+                let should_conflict = *self.fail_create_mr_exists.lock().unwrap();
+                Box::pin(async move {
+                    if should_conflict {
+                        let mut existing =
+                            sample_snapshot(99, &params.head_branch, &params.base_branch, false);
+                        existing.forge_kind = self.forge;
+                        existing.host = params.host;
+                        existing.repository_key = params.repository_key;
+                        *self.open_mr.lock().unwrap() = Some(existing);
+                        return Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                            "Another open merge request already exists for this source branch: !99"
+                                .into(),
+                        )));
+                    }
+                    let mut snap =
+                        sample_snapshot(42, &params.head_branch, &params.base_branch, params.draft);
+                    snap.forge_kind = self.forge;
+                    snap.host = params.host;
+                    snap.repository_key = params.repository_key;
+                    Ok(snap)
+                })
+            }
+
+            fn list_review_threads<'a>(
+                &'a self,
+                _host: &'a str,
+                _repository_key: &'a str,
+                _pr_number: u64,
+            ) -> PullRequestProviderFuture<'a, Result<PullRequestReviewThreadsResult, RuntimeError>>
+            {
+                self.review_calls.fetch_add(1, Ordering::SeqCst);
+                let count = if self.forge == PullRequestForgeKind::GitLab {
+                    2
+                } else {
+                    1
+                };
+                Box::pin(async move {
+                    Ok(PullRequestReviewThreadsResult {
+                        threads: Vec::new(),
+                        total_unresolved_count: count,
+                        truncated: false,
+                        fetched_at: 10,
+                    })
+                })
+            }
+
+            fn get_check_log<'a>(
+                &'a self,
+                _request: PullRequestCheckLogRequest,
+            ) -> PullRequestProviderFuture<'a, Result<PullRequestCheckLogResult, RuntimeError>>
+            {
+                self.log_calls.fetch_add(1, Ordering::SeqCst);
+                let tag = if self.forge == PullRequestForgeKind::GitLab {
+                    "gitlab-trace"
+                } else {
+                    "github-log"
+                };
+                Box::pin(async move {
+                    Ok(PullRequestCheckLogResult {
+                        available: true,
+                        unavailable_reason: None,
+                        message: None,
+                        run_id: None,
+                        job_id: Some(77),
+                        excerpt: Some(tag.into()),
+                        truncated: false,
+                        total_lines: Some(1),
+                        fetched_at: 10,
+                    })
+                })
+            }
+        }
+
+        let gh_provider = Arc::new(TaggedProvider {
+            forge: PullRequestForgeKind::GitHubEnterprise,
+            claimed_hosts: vec!["github.com".into(), "ghe.corp.internal".into()],
+            installed: true,
+            authenticated: true,
+            review_calls: AtomicUsize::new(0),
+            log_calls: AtomicUsize::new(0),
+            create_calls: AtomicUsize::new(0),
+            fail_create_mr_exists: StdMutex::new(false),
+            open_mr: StdMutex::new(None),
+        });
+        let gl_provider = Arc::new(TaggedProvider {
+            forge: PullRequestForgeKind::GitLab,
+            claimed_hosts: vec![
+                "gitlab.com".into(),
+                "code.corp.internal".into(),
+                "code.corp.internal:8443".into(),
+            ],
+            installed: true,
+            authenticated: true,
+            review_calls: AtomicUsize::new(0),
+            log_calls: AtomicUsize::new(0),
+            create_calls: AtomicUsize::new(0),
+            fail_create_mr_exists: StdMutex::new(true),
+            open_mr: StdMutex::new(None),
+        });
+
+        let registry = PullRequestProviderRegistry::new()
+            .with_github(gh_provider.clone())
+            .with_gitlab(gl_provider.clone());
+
+        let (root, gl_work) =
+            setup_github_repo("https://code.corp.internal:8443/team/sub/service.git");
+        run_git(&gl_work, &["checkout", "-b", "feat/self-hosted-gl"]);
+        run_git(
+            &gl_work,
+            &[
+                "update-ref",
+                "refs/remotes/origin/feat/self-hosted-gl",
+                "HEAD",
+            ],
+        );
+
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
+            [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
+        )
+        .pull_request_registry(registry.clone())
+        .build_services()
+        .unwrap();
+        let ws = services
+            .runtime
+            .register_workspace(gl_work.clone())
+            .await
+            .unwrap();
+
+        let clock_ms = Arc::new(AtomicI64::new(9_000_000));
+        let clock_reader = Arc::clone(&clock_ms);
+        let pr_service = PullRequestService::with_registry_and_cache(
+            services.runtime.clone(),
+            services.git.clone(),
+            registry,
+            PR_CACHE_MAX_ENTRIES,
+            PR_CACHE_TTL_MS as i64,
+            Arc::new(move || clock_reader.load(Ordering::SeqCst)),
+        );
+
+        // 1. Custom ported GitLab domain resolves to GitLab (skipping gh) and preserves forge_kind on cache hit.
+        let cold = pr_service
+            .get_branch_pull_request(BranchPullRequestStatusRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert!(cold.available);
+        assert_eq!(cold.forge_kind, PullRequestForgeKind::GitLab);
+        assert_eq!(
+            cold.pull_request.as_ref().map(|pr| pr.forge_kind),
+            Some(PullRequestForgeKind::GitLab)
+        );
+        assert!(cold.compare_url.as_deref().is_some_and(|u| {
+            u.contains("code.corp.internal:8443/team/sub/service/-/merge_requests/new")
+        }));
+
+        clock_ms.fetch_add(10_000, Ordering::SeqCst);
+        let warm = pr_service
+            .get_branch_pull_request(BranchPullRequestStatusRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert!(warm.from_cache);
+        assert_eq!(
+            warm.forge_kind,
+            PullRequestForgeKind::GitLab,
+            "warm cache hit on custom self-hosted GitLab domain must keep GitLab forge_kind"
+        );
+
+        // 2. Feedback routes via cached host->forge mapping even when explicit forge_kind is omitted.
+        let cached_threads = pr_service
+            .list_pull_request_review_threads(PullRequestReviewThreadsRequest {
+                forge_kind: None,
+                host: "code.corp.internal:8443".into(),
+                repository_key: "team/sub/service".into(),
+                pr_number: 42,
+            })
+            .await
+            .unwrap();
+        assert_eq!(cached_threads.total_unresolved_count, 2);
+        assert_eq!(gl_provider.review_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(gh_provider.review_calls.load(Ordering::SeqCst), 0);
+
+        // 3. Explicit forge_kind unambiguously routes custom GHE vs self-hosted GitLab check logs.
+        let gl_log = pr_service
+            .get_pull_request_check_log(PullRequestCheckLogRequest {
+                forge_kind: Some(PullRequestForgeKind::GitLab),
+                host: "code.corp.internal".into(),
+                repository_key: "team/sub/service".into(),
+                pr_number: 42,
+                check_name: "test".into(),
+                workflow_name: None,
+                details_url: Some("https://code.corp.internal/team/sub/service/-/jobs/77".into()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(gl_log.excerpt.as_deref(), Some("gitlab-trace"));
+
+        let ghe_log = pr_service
+            .get_pull_request_check_log(PullRequestCheckLogRequest {
+                forge_kind: Some(PullRequestForgeKind::GitHubEnterprise),
+                host: "ghe.corp.internal".into(),
+                repository_key: "org/repo".into(),
+                pr_number: 42,
+                check_name: "ci".into(),
+                workflow_name: None,
+                details_url: Some("https://ghe.corp.internal/org/repo/actions/runs/1/job/2".into()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(ghe_log.excerpt.as_deref(), Some("github-log"));
+        assert_eq!(gl_provider.log_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(gh_provider.log_calls.load(Ordering::SeqCst), 1);
+
+        // 4. GitLab duplicate MR 409 conflict maps to `OpenedExisting` without retrying create.
+        let raced = pr_service
+            .create_pull_request(CreatePullRequestRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                target_remote: None,
+                base_branch: "main".into(),
+                title: "feat: race mr".into(),
+                body: String::new(),
+                draft: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(raced.outcome, CreatePullRequestOutcome::OpenedExisting);
+        assert_eq!(raced.pull_request.number, 99);
+        assert_eq!(gl_provider.create_calls.load(Ordering::SeqCst), 1);
+
+        // 5. Unsupported forge (Bitbucket) still honestly returns `UnsupportedHost` + compare URL.
+        let (_bb_root, bb_work) = setup_github_repo("https://bitbucket.org/org/repo.git");
+        run_git(&bb_work, &["checkout", "-b", "feat/bb"]);
+        let bb_ws = services.runtime.register_workspace(bb_work).await.unwrap();
+        let bb_status = pr_service
+            .get_branch_pull_request(BranchPullRequestStatusRequest {
+                workspace_id: bb_ws.id,
+                worktree_path: None,
+                thread_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert!(!bb_status.available);
+        assert_eq!(
+            bb_status.unavailable_reason,
+            Some(PullRequestUnavailableReason::UnsupportedHost)
+        );
+        assert_eq!(bb_status.forge_kind, PullRequestForgeKind::Bitbucket);
+        assert!(
+            bb_status
+                .compare_url
+                .as_deref()
+                .is_some_and(|u| u.contains("bitbucket.org/org/repo/pull-requests/new"))
+        );
+    }
+
+    /// Verifies GitLab host/port validation, nested subgroup path encoding, `glab auth status`
+    /// text parsing (multi-host, ported host, 401 failure), and failure classification with redaction.
+    #[test]
+    fn gitlab_cli_host_path_auth_and_error_helpers_enforce_invariants() {
+        use super::super::gitlab::{
+            classify_glab_cli_failure, encode_gitlab_project_path, parse_glab_auth_status_text,
+            parse_glab_version_output, validate_gitlab_host, validate_gitlab_repository_key,
+        };
+
+        assert_eq!(
+            parse_glab_version_output("glab version 1.53.0 (2025-02-11)\n").as_deref(),
+            Some("1.53.0")
+        );
+
+        let default_host = validate_gitlab_host("GitLab.COM:443").unwrap();
+        assert_eq!(default_host.normalized, "gitlab.com");
+        assert_eq!(default_host.hostname, "gitlab.com");
+        assert_eq!(default_host.port, None);
+        assert!(!default_host.uses_env_host());
+
+        let ported_host = validate_gitlab_host("GitLab.Corp.Internal:8443").unwrap();
+        assert_eq!(ported_host.normalized, "gitlab.corp.internal:8443");
+        assert_eq!(ported_host.hostname, "gitlab.corp.internal");
+        assert_eq!(ported_host.port, Some(8443));
+        assert!(ported_host.uses_env_host());
+        assert_eq!(ported_host.env_host(), Some("gitlab.corp.internal:8443"));
+
+        for bad_host in [
+            "",
+            "-evil.example.com",
+            "gitlab.com/path",
+            "gitlab.com:0",
+            "gitlab.com:70000",
+            "gitlab..com",
+        ] {
+            assert!(
+                validate_gitlab_host(bad_host).is_err(),
+                "expected rejection for {bad_host:?}"
+            );
+        }
+
+        assert_eq!(
+            validate_gitlab_repository_key("org/div/team/service").unwrap(),
+            "org/div/team/service"
+        );
+        assert_eq!(
+            encode_gitlab_project_path("org/div/team/service").unwrap(),
+            "org%2Fdiv%2Fteam%2Fservice"
+        );
+        for bad_repo in ["single", "../escape", "org/-bad", "org/sub/.."] {
+            assert!(
+                validate_gitlab_repository_key(bad_repo).is_err(),
+                "expected rejection for {bad_repo:?}"
+            );
+        }
+
+        let auth_text = "\
+gitlab.com
+  ✓ Logged in to gitlab.com as alice (/home/alice/.config/glab-cli/config.yml)
+  ✓ API calls for gitlab.com are made over https protocol
+gitlab.corp.internal:8443
+  ✓ Logged in to https://gitlab.corp.internal:8443 as corp-dev (GITLAB_TOKEN)
+broken.example.com
+  x broken.example.com: API call failed: 401 Unauthorized
+";
+        let auth = parse_glab_auth_status_text(auth_text);
+        assert_eq!(
+            auth.active_account_for_host("gitlab.com")
+                .map(|a| a.login.as_str()),
+            Some("alice")
+        );
+        assert_eq!(
+            auth.active_account_for_host("gitlab.corp.internal:8443")
+                .map(|a| a.login.as_str()),
+            Some("corp-dev")
+        );
+        assert!(auth.active_account_for_host("broken.example.com").is_none());
+        assert_eq!(
+            auth.authenticated_hosts(),
+            vec![
+                "gitlab.com".to_string(),
+                "gitlab.corp.internal:8443".to_string()
+            ]
+        );
+
+        assert!(matches!(
+            classify_glab_cli_failure("401 Unauthorized: run glab auth login"),
+            PullRequestError::GlabUnauthenticated
+        ));
+        assert!(matches!(
+            classify_glab_cli_failure("403 Forbidden: you are not allowed to merge"),
+            PullRequestError::PermissionDenied
+        ));
+        let leaked = classify_glab_cli_failure(
+            "POST https://oauth2:glpat-secret999@gitlab.corp.internal:8443/api/v4 failed",
+        );
+        match leaked {
+            PullRequestError::CommandFailed(msg) => {
+                assert!(!msg.contains("glpat-secret999"));
+                assert!(msg.contains("[REDACTED]@gitlab.corp.internal:8443"));
+            }
+            other => panic!("expected CommandFailed, got {other:?}"),
+        }
+    }
+
+    /// Verifies GitLab unresolved discussion parsing filters resolved/system notes and parses job URLs safely.
+    #[test]
+    fn gitlab_feedback_parses_unresolved_discussions_and_validates_job_urls() {
+        use super::super::gitlab::feedback::{
+            GitLabJobTarget, parse_gitlab_discussions_page_json, parse_gitlab_job_target,
+        };
+
+        let discussions_json = r#"[
+            {
+                "id": "disc-unresolved-1",
+                "notes": [
+                    {
+                        "id": 1001,
+                        "body": "Please add bounds check here.",
+                        "author": { "username": "alice", "name": "Alice" },
+                        "created_at": "2026-12-03T10:00:00Z",
+                        "system": false,
+                        "resolvable": true,
+                        "resolved": false,
+                        "position": {
+                            "new_path": "core/runtime/src/lib.rs",
+                            "old_path": "core/runtime/src/lib.rs",
+                            "new_line": 55,
+                            "old_line": 52
+                        }
+                    },
+                    {
+                        "id": 1002,
+                        "body": "assigned to @bob",
+                        "author": { "username": "alice" },
+                        "system": true,
+                        "resolvable": false,
+                        "resolved": false
+                    }
+                ]
+            },
+            {
+                "id": "disc-resolved-2",
+                "notes": [
+                    {
+                        "id": 1003,
+                        "body": "Already fixed",
+                        "author": { "username": "bob" },
+                        "system": false,
+                        "resolvable": true,
+                        "resolved": true
+                    }
+                ]
+            },
+            {
+                "id": "disc-nonresolvable-3",
+                "notes": [
+                    {
+                        "id": 1004,
+                        "body": "General comment",
+                        "author": { "username": "carol" },
+                        "system": false,
+                        "resolvable": false,
+                        "resolved": false
+                    }
+                ]
+            }
+        ]"#;
+        let parsed = parse_gitlab_discussions_page_json(
+            "gitlab.corp.internal:8443",
+            "team/sub/service",
+            17,
+            discussions_json,
+        )
+        .unwrap();
+        assert_eq!(parsed.raw_count, 3);
+        assert_eq!(parsed.threads.len(), 1);
+        assert_eq!(parsed.threads[0].id, "disc-unresolved-1");
+        assert_eq!(parsed.threads[0].path, "core/runtime/src/lib.rs");
+        assert_eq!(parsed.threads[0].line, Some(55));
+        assert_eq!(parsed.threads[0].original_line, Some(52));
+        assert_eq!(parsed.threads[0].comments.len(), 1);
+        assert_eq!(
+            parsed.threads[0].comments[0].url.as_deref(),
+            Some(
+                "https://gitlab.corp.internal:8443/team/sub/service/-/merge_requests/17#note_1001"
+            )
+        );
+
+        assert_eq!(
+            parse_gitlab_job_target(
+                "gitlab.corp.internal:8443",
+                "https://gitlab.corp.internal:8443/team/sub/service/-/jobs/98765"
+            ),
+            Some(GitLabJobTarget {
+                project_path: "team/sub/service".into(),
+                job_id: 98_765,
+            })
+        );
+        // Multi-project downstream pipeline job on the same host is accepted.
+        assert_eq!(
+            parse_gitlab_job_target(
+                "gitlab.corp.internal:8443",
+                "https://gitlab.corp.internal:8443/team/downstream-lib/-/jobs/54321"
+            ),
+            Some(GitLabJobTarget {
+                project_path: "team/downstream-lib".into(),
+                job_id: 54_321,
+            })
+        );
+        // Mismatched port or host or external check URL is rejected.
+        assert!(
+            parse_gitlab_job_target(
+                "gitlab.corp.internal:8443",
+                "https://gitlab.corp.internal/team/sub/service/-/jobs/98765"
+            )
+            .is_none()
+        );
+        assert!(
+            parse_gitlab_job_target(
+                "gitlab.com",
+                "https://evil.example.com/team/sub/service/-/jobs/98765"
+            )
+            .is_none()
+        );
+    }
+
+    /// Verifies `GlabCliRunner` enforces `Disabled` policy -> `GlabNotInstalled` and timeout reclamation.
+    #[tokio::test]
+    async fn glab_cli_runner_enforces_disabled_policy_and_timeout() {
+        use super::super::gitlab::{GlabBinaryPolicy, GlabCliRunner};
+
+        let disabled = GlabCliRunner::new(GlabBinaryPolicy::Disabled);
+        let err = disabled
+            .run_for_host(None, &["--version"])
+            .await
+            .expect_err("disabled glab must return GlabNotInstalled");
+        assert_eq!(err.code(), CommandFailureCode::PullRequestGlabNotInstalled);
+
+        let (shell, sleep_args): (std::path::PathBuf, Vec<&str>) = if cfg!(windows) {
+            (
+                std::path::PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+                vec!["/C", "ping -n 6 127.0.0.1 >NUL"],
+            )
+        } else {
+            (std::path::PathBuf::from("/bin/sh"), vec!["-c", "sleep 5"])
+        };
+        let fast_timeout = GlabCliRunner::with_bounds(
+            GlabBinaryPolicy::Custom(shell),
+            2,
+            Duration::from_millis(150),
+        );
+        let timeout_err = fast_timeout
+            .run_for_host(None, &sleep_args)
+            .await
+            .expect_err("slow glab child must time out and be reclaimed");
+        assert_eq!(timeout_err.code(), CommandFailureCode::PullRequestTimeout);
+    }
+
+    /// Verifies PR/MR reference parsing across shorthands, GitHub/GHE/GitLab URLs, nested subgroups,
+    /// ported hosts, and malformed/credential-bearing inputs.
+    #[test]
+    fn parses_pr_and_mr_references_across_shorthands_urls_and_rejects_malformed_inputs() {
+        use super::super::reference::{
+            ParsedPullRequestRef, PullRequestRefForgeHint, parse_pull_request_reference,
+        };
+
+        assert_eq!(
+            parse_pull_request_reference("#123").unwrap(),
+            ParsedPullRequestRef::Number {
+                number: 123,
+                forge_hint: PullRequestRefForgeHint::GitHub,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference("!45").unwrap(),
+            ParsedPullRequestRef::Number {
+                number: 45,
+                forge_hint: PullRequestRefForgeHint::GitLab,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference(" 77 ").unwrap(),
+            ParsedPullRequestRef::Number {
+                number: 77,
+                forge_hint: PullRequestRefForgeHint::Auto,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference("https://github.com/org/repo/pull/88/files#diff-1")
+                .unwrap(),
+            ParsedPullRequestRef::Url {
+                host: "github.com".into(),
+                repository_key: "org/repo".into(),
+                number: 88,
+                forge_hint: PullRequestRefForgeHint::GitHub,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference(
+                "https://gitlab.corp.internal:8443/team/sub1/sub2/repo/-/merge_requests/45/diffs"
+            )
+            .unwrap(),
+            ParsedPullRequestRef::Url {
+                host: "gitlab.corp.internal:8443".into(),
+                repository_key: "team/sub1/sub2/repo".into(),
+                number: 45,
+                forge_hint: PullRequestRefForgeHint::GitLab,
+            }
+        );
+        assert_eq!(
+            parse_pull_request_reference(
+                "https://gitlab.example.com/team/sub/repo/merge_requests/19"
+            )
+            .unwrap(),
+            ParsedPullRequestRef::Url {
+                host: "gitlab.example.com".into(),
+                repository_key: "team/sub/repo".into(),
+                number: 19,
+                forge_hint: PullRequestRefForgeHint::GitLab,
+            }
+        );
+
+        for invalid in [
+            "",
+            "   ",
+            "#0",
+            "!0",
+            "0",
+            "#abc",
+            "https://github.com/org/repo/issues/12",
+            "https://user:pass@github.com/org/repo/pull/12",
+            "ftp://github.com/org/repo/pull/12",
+            "https://github.com/org/../repo/pull/12",
+            "https://gitlab.com/onlyone/-/merge_requests/12",
+        ] {
+            let err = parse_pull_request_reference(invalid)
+                .expect_err(&format!("expected invalid reference for {invalid:?}"));
+            assert!(matches!(err, PullRequestError::InvalidReference));
+        }
+    }
+
+    /// Verifies `CheckedOutPullRequestRef` Git branch config serialization round-trips safely and
+    /// GitHub/GitLab 404 stderr outputs map to `PullRequestError::NotFound`.
+    #[test]
+    fn round_trips_checked_out_pr_ref_and_classifies_404_not_found() {
+        use super::super::github::classify_gh_cli_failure;
+        use super::super::gitlab::classify_glab_cli_failure;
+        use crate::git_delivery::CheckedOutPullRequestRef;
+
+        let encoded = CheckedOutPullRequestRef {
+            forge_kind: PullRequestForgeKind::GitLab,
+            host: "gitlab.corp.internal:8443".into(),
+            repository_key: "team/sub/service".into(),
+            pr_number: 45,
+        }
+        .format_git_config_value();
+        assert_eq!(
+            encoded,
+            "gitlab|gitlab.corp.internal:8443|team/sub/service|45"
+        );
+        let decoded = CheckedOutPullRequestRef::parse_git_config_value(&encoded).unwrap();
+        assert_eq!(decoded.forge_kind, PullRequestForgeKind::GitLab);
+        assert_eq!(decoded.host, "gitlab.corp.internal:8443");
+        assert_eq!(decoded.repository_key, "team/sub/service");
+        assert_eq!(decoded.pr_number, 45);
+        assert!(CheckedOutPullRequestRef::parse_git_config_value("invalid|value").is_none());
+
+        assert!(matches!(
+            classify_gh_cli_failure(
+                "GraphQL: Could not resolve to a PullRequest with the number of 999."
+            ),
+            PullRequestError::NotFound
+        ));
+        assert!(matches!(
+            classify_glab_cli_failure("glab: 404 Not Found - Merge Request not found"),
+            PullRequestError::NotFound
+        ));
+    }
+
+    /// Verifies GitLab cross-repo fork and unknown-project MRs refuse `refs/heads/<head_branch>`
+    /// checkout fallback while confirmed same-project MRs (`source_project_id == target_project_id`)
+    /// allow fallback, and verifies shared host `:port` splitting handles IPv4, domains, and IPv6.
+    #[test]
+    fn gitlab_checkout_fallback_blocks_cross_repo_forks_and_unknown_projects() {
+        use super::super::checkout::can_fallback_to_head_branch;
+        use super::super::gitlab::mr_parse::{build_gitlab_snapshot, parse_gitlab_mr_detail_json};
+        use crate::git_delivery::split_host_port;
+
+        let same_project_mr = parse_gitlab_mr_detail_json(
+            r#"{
+                "iid": 12,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/12",
+                "title": "Same project MR",
+                "state": "opened",
+                "source_branch": "feat/same-repo",
+                "target_branch": "main",
+                "source_project_id": 100,
+                "target_project_id": 100,
+                "updated_at": "2026-12-04T10:00:00Z"
+            }"#,
+        )
+        .unwrap();
+        assert!(same_project_mr.is_same_project());
+        let same_snap = build_gitlab_snapshot(
+            "gitlab.example.com",
+            "team/sub/service",
+            &same_project_mr,
+            None,
+            Vec::new(),
+            1_000,
+        );
+        assert_eq!(same_snap.head_owner.as_deref(), Some("team"));
+        assert!(can_fallback_to_head_branch(
+            PullRequestForgeKind::GitLab,
+            "team/sub/service",
+            &same_snap,
+        ));
+
+        // Cross-repo fork MR (source_project_id != target_project_id, even under same group).
+        let fork_mr = parse_gitlab_mr_detail_json(
+            r#"{
+                "iid": 13,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/13",
+                "title": "Cross-repo fork MR",
+                "state": "opened",
+                "source_branch": "main",
+                "target_branch": "main",
+                "source_project_id": 200,
+                "target_project_id": 100,
+                "updated_at": "2026-12-04T10:00:00Z"
+            }"#,
+        )
+        .unwrap();
+        assert!(!fork_mr.is_same_project());
+        let fork_snap = build_gitlab_snapshot(
+            "gitlab.example.com",
+            "team/sub/service",
+            &fork_mr,
+            None,
+            Vec::new(),
+            1_000,
+        );
+        assert_eq!(fork_snap.head_owner, None);
+        assert!(!can_fallback_to_head_branch(
+            PullRequestForgeKind::GitLab,
+            "team/sub/service",
+            &fork_snap,
+        ));
+
+        // Unknown project IDs must fail closed on GitLab fallback.
+        let unknown_mr = parse_gitlab_mr_detail_json(
+            r#"{
+                "iid": 14,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/14",
+                "title": "Missing target_project_id MR",
+                "state": "opened",
+                "source_branch": "feat/unknown",
+                "target_branch": "main",
+                "source_project_id": 100,
+                "updated_at": "2026-12-04T10:00:00Z"
+            }"#,
+        )
+        .unwrap();
+        assert!(!unknown_mr.is_same_project());
+        let unknown_snap = build_gitlab_snapshot(
+            "gitlab.example.com",
+            "team/sub/service",
+            &unknown_mr,
+            None,
+            Vec::new(),
+            1_000,
+        );
+        assert!(!can_fallback_to_head_branch(
+            PullRequestForgeKind::GitLab,
+            "team/sub/service",
+            &unknown_snap,
+        ));
+
+        // Shared host `:port` splitter handles standard hosts, ports, IPv6, and malformed brackets.
+        assert_eq!(
+            split_host_port("gitlab.local:8443"),
+            ("gitlab.local", Some("8443"))
+        );
+        assert_eq!(split_host_port("github.com"), ("github.com", None));
+        assert_eq!(split_host_port("[::1]:8443"), ("::1", Some("8443")));
+        assert_eq!(split_host_port("[::1]"), ("::1", None));
+        assert_eq!(split_host_port("[::1"), ("", None));
+    }
+
+    /// Verifies GitLab pipeline expansion propagates server/auth errors on `/jobs` and `/bridges`,
+    /// allows 404 fallback on legacy `/bridges`, and emits the originating bridge job when a child
+    /// pipeline's `/jobs` returns 404 or an empty job list so failing children never vanish.
+    #[tokio::test]
+    async fn gitlab_pipeline_expansion_propagates_errors_and_preserves_empty_or_404_child_bridges()
+    {
+        use super::super::gitlab::{
+            cli::{GlabBinaryPolicy, GlabCliRunner, validate_gitlab_host},
+            mr_parse::GitLabPipelineRefJson,
+            pipelines::fetch_gitlab_pipeline_checks,
+        };
+        use crate::pull_requests::PullRequestCheckStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script_js = dir.path().join("fake_glab_pipelines.cjs");
+        let js_body = r#"
+const args = process.argv.slice(2);
+const endpoint = args[args.length - 1] || "";
+const match = endpoint.match(/^projects\/([^/]+)\/pipelines\/(\d+)\/(jobs|bridges)/);
+if (!match) {
+  process.stderr.write("unexpected endpoint: " + endpoint + "\n");
+  process.exit(1);
+}
+const pipeId = Number(match[2]);
+const kind = match[3];
+if (pipeId === 100 && kind === "jobs") {
+  process.stdout.write(JSON.stringify([
+    { id: 1, name: "root-build", stage: "build", status: "success", allow_failure: false }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 100 && kind === "bridges") {
+  process.stdout.write(JSON.stringify([
+    { id: 10, name: "child-404", stage: "deploy", status: "failed", allow_failure: false, downstream_pipeline: { id: 201, project_id: 99 } },
+    { id: 11, name: "child-empty", stage: "deploy", status: "failed", allow_failure: false, downstream_pipeline: { id: 202, project_id: 99 } }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 201 && kind === "jobs") {
+  process.stderr.write("glab: 404 Not Found\n");
+  process.exit(1);
+}
+if (pipeId === 202 && kind === "jobs") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (pipeId === 202 && kind === "bridges") {
+  process.stderr.write("glab: 404 Not Found\n");
+  process.exit(1);
+}
+if (pipeId === 300 && kind === "jobs") {
+  process.stdout.write(JSON.stringify([
+    { id: 3, name: "legacy-job", stage: "test", status: "success", allow_failure: false }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 300 && kind === "bridges") {
+  process.stderr.write("glab: 404 Not Found\n");
+  process.exit(1);
+}
+if (pipeId === 400 && kind === "jobs") {
+  process.stderr.write("HTTP 500 Internal Server Error\n");
+  process.exit(1);
+}
+if (pipeId === 500 && kind === "jobs") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (pipeId === 500 && kind === "bridges") {
+  process.stderr.write("HTTP 502 Bad Gateway\n");
+  process.exit(1);
+}
+if (pipeId === 600 && kind === "jobs") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+if (pipeId === 600 && kind === "bridges") {
+  process.stdout.write(JSON.stringify([
+    { id: 60, name: "child-500", stage: "deploy", status: "failed", allow_failure: false, downstream_pipeline: { id: 601, project_id: 99 } }
+  ]));
+  process.exit(0);
+}
+if (pipeId === 601 && kind === "jobs") {
+  process.stderr.write("HTTP 500 Internal Server Error\n");
+  process.exit(1);
+}
+process.stderr.write("unhandled pipeline " + pipeId + " " + kind + "\n");
+process.exit(1);
+"#;
+        fs::write(&script_js, js_body).unwrap();
+
+        let js_runtime = pamu_platform::process::find_executable_in_path("node")
+            .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+            .expect("node or bun must be installed in PATH");
+
+        #[cfg(windows)]
+        let stub_bin = {
+            let bin = dir.path().join("glab.cmd");
+            fs::write(
+                &bin,
+                format!(
+                    "@echo off\r\n\"{}\" \"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+                    js_runtime.display(),
+                    script_js.display()
+                ),
+            )
+            .unwrap();
+            bin
+        };
+        #[cfg(not(windows))]
+        let stub_bin = {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = dir.path().join("glab");
+            fs::write(
+                &bin,
+                format!(
+                    "#!/bin/sh\nexec '{}' '{}' \"$@\"\n",
+                    js_runtime.display(),
+                    script_js.display()
+                ),
+            )
+            .unwrap();
+            let mut perms = fs::metadata(&bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&bin, perms).unwrap();
+            bin
+        };
+
+        let runner = Arc::new(GlabCliRunner::new(GlabBinaryPolicy::Custom(stub_bin)));
+        let host = validate_gitlab_host("gitlab.com").unwrap();
+        let make_ref = |id: u64| GitLabPipelineRefJson {
+            id,
+            project_id: Some(42),
+            status: Some("failed".into()),
+            web_url: None,
+        };
+
+        // 1. Child bridge pipelines returning 404 or empty jobs emit their originating failed bridges.
+        let checks = fetch_gitlab_pipeline_checks(&runner, &host, "org%2Frepo", &make_ref(100))
+            .await
+            .unwrap();
+        let names_and_statuses: Vec<(&str, PullRequestCheckStatus)> =
+            checks.iter().map(|c| (c.name.as_str(), c.status)).collect();
+        assert!(names_and_statuses.contains(&("root-build", PullRequestCheckStatus::Success)));
+        assert!(names_and_statuses.contains(&("child-404", PullRequestCheckStatus::Failure)));
+        assert!(names_and_statuses.contains(&("child-empty", PullRequestCheckStatus::Failure)));
+
+        // 2. Legacy GitLab returning 404 on `/bridges` still succeeds with root jobs.
+        let legacy = fetch_gitlab_pipeline_checks(&runner, &host, "org%2Frepo", &make_ref(300))
+            .await
+            .unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].name, "legacy-job");
+
+        // 3. Server errors on root `/jobs`, root `/bridges`, or child `/jobs` propagate instead of swallowing.
+        for failing_pipeline in [400, 500, 600] {
+            let err = fetch_gitlab_pipeline_checks(
+                &runner,
+                &host,
+                "org%2Frepo",
+                &make_ref(failing_pipeline),
+            )
+            .await
+            .expect_err("5xx pipeline API error must propagate fail-fast");
+            assert!(matches!(
+                err,
+                RuntimeError::PullRequest(PullRequestError::CommandFailed(_))
+            ));
+        }
+    }
+
     /// Verifies same-repo PR lookups always populate `head_owner` and `is_cross_repository = false`,
     /// rejecting external fork PRs that share the same branch name and isolating cache entries by owner/fork.
     #[tokio::test]
     async fn same_repo_pr_lookup_rejects_external_fork_pr_with_same_branch_name() {
         use super::super::{
-            cache::PullRequestCache, github_pr_parse::parse_gh_pr_list_json,
-            github_provider::select_best_branch_pr,
+            cache::PullRequestCache, github::provider::select_best_branch_pr, parse_gh_pr_list_json,
         };
 
         // 1. Parse `gh pr list` JSON carrying `isCrossRepository` and `headRepositoryOwner`.

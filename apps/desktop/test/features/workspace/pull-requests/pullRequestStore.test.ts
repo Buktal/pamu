@@ -51,6 +51,7 @@ function makePr(
   overrides: Partial<PullRequestSnapshot> = {},
 ): PullRequestSnapshot {
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number: 114,
@@ -1752,6 +1753,92 @@ describe("createPullRequestStore", () => {
     }
     await Promise.all(pending);
     expect(peak).toBeLessThanOrEqual(3);
+  });
+
+  test("forwards forgeKind on GitLab review-thread and check-log requests and preserves forgeKind after MR creation", async () => {
+    const capturedReviewReqs: Array<{ forgeKind?: string | null }> = [];
+    const capturedLogReqs: Array<{ forgeKind?: string | null }> = [];
+    const gitlabMr = makePr({
+      forgeKind: "gitlab",
+      host: "git.corp.example:8443",
+      repositoryKey: "team/platform/api",
+      number: 19,
+      url: "https://git.corp.example:8443/team/platform/api/-/merge_requests/19",
+    });
+
+    installPrTransport({
+      preparePullRequest: async () =>
+        makePrepare({
+          forgeKind: "gitlab",
+          host: "git.corp.example:8443",
+          repositoryKey: "team/platform/api",
+        }),
+      createPullRequest: async () => ({
+        outcome: "created",
+        pullRequest: gitlabMr,
+      }),
+      listPullRequestReviewThreads: async (req) => {
+        capturedReviewReqs.push({ forgeKind: req.forgeKind });
+        return {
+          threads: [],
+          totalUnresolvedCount: 0,
+          truncated: false,
+          fetchedAt: 1_700_000_000_000,
+        };
+      },
+      getPullRequestCheckLog: async (req) => {
+        capturedLogReqs.push({ forgeKind: req.forgeKind });
+        return {
+          available: true,
+          unavailableReason: null,
+          message: null,
+          excerpt: "gitlab job log",
+          truncated: false,
+          totalLines: 1,
+          runId: null,
+          jobId: 802,
+          fetchedAt: 1_700_000_000_000,
+        };
+      },
+    });
+
+    const store = createPullRequestStore();
+    const rootKey = buildExecutionRootKey("ws-gitlab", null);
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-gitlab",
+      worktreePath: null,
+      rootKey,
+      branchName: "feat/pr-panel",
+      threadId: "t-gitlab",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    await store.getState().openCreatePullRequestDialog();
+    expect(await store.getState().submitCreatePullRequest()).toBe(true);
+    const slice = getExecutionRootPullRequestSlice(
+      store.getState().byRoot,
+      rootKey,
+    );
+    expect(slice.status?.forgeKind).toBe("gitlab");
+    expect(slice.status?.pullRequest?.forgeKind).toBe("gitlab");
+
+    await store.getState().loadReviewThreads(gitlabMr);
+    await store.getState().loadCheckLog(gitlabMr, {
+      name: "integration-job",
+      workflowName: "downstream-test",
+      status: "failure",
+      group: "attention",
+      description: null,
+      detailsUrl: "https://git.corp.example:8443/team/platform/api/-/jobs/802",
+      isRequired: true,
+      startedAt: null,
+      completedAt: null,
+    });
+
+    expect(capturedReviewReqs).toEqual([{ forgeKind: "gitlab" }]);
+    expect(capturedLogReqs).toEqual([{ forgeKind: "gitlab" }]);
   });
 
   test("allows one-click pushAndCreatePullRequest when branch is already pushed with aheadCount > 0", async () => {

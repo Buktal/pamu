@@ -270,6 +270,7 @@ function GitPullRequestDialogFooter({
           prepareResult.unavailableReason,
           prepareResult.host,
           prepareResult.compareUrl,
+          prepareResult.forgeKind,
         )
       : null;
     return (

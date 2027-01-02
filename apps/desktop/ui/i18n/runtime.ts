@@ -13,6 +13,7 @@ import { documentPreviewLocale } from "@/components/document-preview/i18n";
 import { markdownLocale } from "@/components/markdown/i18n";
 import { extensionsLocale } from "@/features/extensions/i18n";
 import { externalMcpLocale } from "@/features/extensions/mcp/i18n";
+import { remoteSkillsLocale } from "@/features/extensions/skills/i18n";
 import { providersLocale } from "@/features/providers/i18n";
 import { marketplaceLocale } from "@/features/providers/marketplace/i18n";
 import { sessionImportLocale } from "@/features/providers/session-import/i18n";
@@ -62,6 +63,7 @@ export const DOMAIN_LOCALE_BUNDLES = {
   composer: composerLocale,
   extensions: extensionsLocale,
   externalMcp: externalMcpLocale,
+  remoteSkills: remoteSkillsLocale,
   worktreeManage: worktreeManageLocale,
   checkpoints: checkpointsLocale,
   sessionImport: sessionImportLocale,
@@ -93,6 +95,7 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.composer["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.extensions["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.externalMcp["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.remoteSkills["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeManage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.checkpoints["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.sessionImport["zh-CN"],
@@ -124,6 +127,7 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.composer["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.extensions["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.externalMcp["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.remoteSkills["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeManage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.checkpoints["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.sessionImport["en-US"],

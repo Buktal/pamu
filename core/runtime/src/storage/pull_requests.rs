@@ -165,7 +165,7 @@ impl Store {
     }
 }
 
-/// Updates an existing `thread_pull_requests` row, preserving `created` provenance on refresh.
+/// Updates an existing `thread_pull_requests` row, preserving explicit `created`/`linked` provenance on discovery refresh.
 fn update_existing_thread_pull_request(
     tx: &rusqlite::Transaction<'_>,
     record: &ThreadPullRequestLink,
@@ -176,6 +176,10 @@ fn update_existing_thread_pull_request(
 ) -> Result<PullRequestLinkSource, RuntimeError> {
     let kept_source = if prev_source == PullRequestLinkSource::Created.as_str() {
         PullRequestLinkSource::Created
+    } else if prev_source == PullRequestLinkSource::Linked.as_str()
+        && record.source == PullRequestLinkSource::Discovered
+    {
+        PullRequestLinkSource::Linked
     } else {
         record.source
     };

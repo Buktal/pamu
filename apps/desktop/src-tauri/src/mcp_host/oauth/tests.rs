@@ -2151,6 +2151,7 @@ async fn oauth_dns_resolver_validates_all_ips_and_exempts_custom_and_system_prox
         mode: OutboundProxyMode::Custom,
         custom_url: Some("http://Proxy.Corp:3128".to_string()),
         no_proxy: Some("direct.example.com".to_string()),
+        custom_ca_cert_path: None,
     };
     let custom_exempt = resolve_effective_proxy_hosts_for_url(
         &reqwest::Url::parse("https://auth.example.com/token").unwrap(),
@@ -2171,6 +2172,7 @@ async fn oauth_dns_resolver_validates_all_ips_and_exempts_custom_and_system_prox
                 mode: OutboundProxyMode::Direct,
                 custom_url: Some("http://proxy.corp:3128".to_string()),
                 no_proxy: None,
+                custom_ca_cert_path: None,
             },
         )
         .is_empty()

@@ -50,7 +50,7 @@ export interface ThreadStreamSlot {
   lastTouchedAt: number;
 }
 
-/** Mutable session coordinator owning bounded stream slots, retired generations, and metadata observers. */
+/** Mutable session coordinator owning bounded stream slots, retired generations, and lifecycle observers. */
 export interface ProjectionStoreSession {
   slots: Map<string, ThreadStreamSlot>;
   retiredGenerations: LRUCache<string, number>;
@@ -59,6 +59,8 @@ export interface ProjectionStoreSession {
   nextLeaseSeq: number;
   nextTouchSeq: number;
   metadataListeners: Set<(threadId: string) => void>;
+  checkpointPrunedListeners: Set<(threadId: string, turnId: string) => void>;
+  threadDeletedListeners: Set<(threadId: string) => void>;
   onSlotMembershipChange?: (threadId: string, active: boolean) => void;
 }
 
@@ -76,6 +78,8 @@ export function createProjectionSession(
     nextLeaseSeq: 0,
     nextTouchSeq: 0,
     metadataListeners: new Set(),
+    checkpointPrunedListeners: new Set(),
+    threadDeletedListeners: new Set(),
     onSlotMembershipChange,
   };
 }

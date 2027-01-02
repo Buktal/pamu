@@ -7,9 +7,10 @@ use uuid::Uuid;
 use pamu_agent_runtime::{
     ExecutionRoot,
     git::{
-        GitBranchListResult, GitBranchMutationResult, GitCommitDiffResult, GitCommitFilesResult,
-        GitCommitRequest, GitCommitResult, GitDiffResult, GitDiffScope, GitLogPage,
-        GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult, GitStatusSnapshot,
+        GitBranchDiffFilesResult, GitBranchListResult, GitBranchMutationResult,
+        GitCommitDiffResult, GitCommitFilesResult, GitCommitRequest, GitCommitResult,
+        GitDiffResult, GitDiffScope, GitLogPage, GitRemoteFetchRequest, GitRemotePullRequest,
+        GitRemoteSyncResult, GitStatusSnapshot,
     },
     pull_requests::{
         GitPushBranchRequest, GitPushBranchResult, GitPushPreview, GitPushPreviewRequest,
@@ -30,6 +31,21 @@ pub async fn agent_git_status(
     host.require_services()?
         .git
         .status(ExecutionRoot::new(workspace_id, worktree_path))
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Returns cumulative committed file changes (`merge-base(base, HEAD)..HEAD`) for `(workspace_id, worktree_path?)`.
+#[tauri::command]
+pub async fn agent_git_branch_diff_files(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<GitBranchDiffFilesResult> {
+    host.require_services()?
+        .git
+        .branch_diff_files(ExecutionRoot::new(workspace_id, worktree_path))
         .await
         .map_err(HostCommandError::from)
 }

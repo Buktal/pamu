@@ -23,6 +23,7 @@ import { startThreadActivityCoordinator } from "@/features/shell/lifecycle";
 import i18n from "@/i18n";
 import {
   appToastManager,
+  countUnreadAttentionThreads,
   mountToastHost,
   resolveThreadLiveStatus,
   THREADS_QUERY_KEY,
@@ -730,8 +731,70 @@ describe("startThreadActivityCoordinator", () => {
       useThreadActivityStore.getState().pendingSideChatApprovalByThreadId[
         "side-approval-1"
       ],
-    ).toBe(true);
+    ).toBe("parent-1");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-1"),
+    ).toBe("pending-approval");
+    expect(
+      resolveThreadLiveStatus(
+        useThreadActivityStore.getState(),
+        "side-approval-1",
+      ),
+    ).toBe("pending-approval");
+    expect(countUnreadAttentionThreads(useThreadActivityStore.getState())).toBe(
+      1,
+    );
     expect(attentionCount).toBe(1);
+
+    // Projection snapshot hydration for a side chat maps child -> parent cleanly as well.
+    const sideProjSnapshot: ThreadSnapshot = {
+      ...makeSnapshot("side-proj-1", "running", "ws-1"),
+      thread: {
+        ...makeThread("side-proj-1", "ws-1", "Side Proj"),
+        sideChatParentThreadId: "parent-2",
+      },
+      requests: [
+        {
+          id: "req-side-1",
+          turnId: "turn-side-proj-1",
+          kind: "approval",
+          title: "Approve tool",
+          detail: "echo hi",
+          options: [],
+        },
+      ],
+    };
+    threadProjectionStore.setState({
+      projections: {
+        "side-proj-1": {
+          threadId: "side-proj-1",
+          snapshot: sideProjSnapshot,
+          status: "live",
+          error: null,
+          gapRecoveries: 0,
+          itemDetails: {},
+          itemDetailOrder: [],
+          hasNewerHistory: false,
+          newerCursor: null,
+          loadingOlder: false,
+          loadingNewer: false,
+          historyError: null,
+          anchoredTurnId: null,
+          anchorNonce: 0,
+        },
+      },
+    });
+    expect(
+      useThreadActivityStore.getState().pendingSideChatApprovalByThreadId[
+        "side-proj-1"
+      ],
+    ).toBe("parent-2");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-2"),
+    ).toBe("pending-approval");
+    expect(countUnreadAttentionThreads(useThreadActivityStore.getState())).toBe(
+      2,
+    );
 
     activityChannel.emit(
       makeActivityEvent("side-approval-1", {
@@ -746,6 +809,12 @@ describe("startThreadActivityCoordinator", () => {
         "side-approval-1"
       ],
     ).toBeUndefined();
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "parent-1"),
+    ).toBe("idle");
+    expect(countUnreadAttentionThreads(useThreadActivityStore.getState())).toBe(
+      1,
+    );
   });
 
   test("discovers newly created background running threads immediately and avoids redundant refreshes once cached", async () => {

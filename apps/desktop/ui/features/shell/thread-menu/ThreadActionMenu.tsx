@@ -17,6 +17,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  FileDiff,
   FileText,
   FolderGit2,
   FolderOpen,
@@ -63,7 +64,10 @@ import {
   DropdownMenuSub,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ForkAvailability } from "@/features/threads/fork";
+import type {
+  ForkAvailability,
+  ForkThreadOptions,
+} from "@/features/threads/fork";
 import {
   isThreadArchiveBlocked,
   resolveRevealInFileManagerKey,
@@ -137,6 +141,7 @@ export interface ThreadActionMenuProps {
   liveStatus: Parameters<typeof isThreadArchiveBlocked>[0];
   platform: HostPlatform;
   isGitRepo?: boolean;
+  canCarryUncommittedChanges?: boolean;
   forkAvailability?: ForkAvailability;
   isForking?: boolean;
   isExporting?: boolean;
@@ -146,7 +151,11 @@ export interface ThreadActionMenuProps {
   onTogglePin?: (thread: Thread, pinned: boolean) => Promise<void>;
   onBeginRename?: () => void;
   onManageTags?: (thread: Thread) => void;
-  onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onFork?: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   onArchive?: (thread: Thread) => Promise<void>;
   onRestore?: (thread: Thread) => Promise<void>;
   onRevealDirectory: () => void;
@@ -241,6 +250,7 @@ function ThreadForkMenuItem({
   primitives,
   thread,
   isGitRepo,
+  canCarryUncommittedChanges,
   forkAvailability,
   isForking,
   onFork,
@@ -248,9 +258,14 @@ function ThreadForkMenuItem({
   primitives: ThreadMenuPrimitives;
   thread: Thread;
   isGitRepo: boolean;
+  canCarryUncommittedChanges: boolean;
   forkAvailability?: ForkAvailability;
   isForking: boolean;
-  onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onFork?: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
 }) {
   const { t } = useTranslation();
   const forkAllowed = forkAvailability?.allowed ?? true;
@@ -284,6 +299,20 @@ function ThreadForkMenuItem({
             <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
             <span>{t("thread.forkTargetNewWorktree")}</span>
           </Item>
+          {canCarryUncommittedChanges && (
+            <Item
+              data-testid="sidebar-fork-new-worktree-carry"
+              onClick={() =>
+                void onFork(thread, "new_worktree", {
+                  carryUncommittedChanges: true,
+                })
+              }
+              className={ITEM_CLASS}
+            >
+              <FileDiff className="size-3.5 shrink-0 text-muted-foreground" />
+              <span>{t("thread.forkTargetNewWorktreeCarry")}</span>
+            </Item>
+          )}
         </SubContent>
       </Sub>
     );
@@ -330,6 +359,7 @@ function ThreadLifecycleMenuGroup({
     thread,
     liveStatus,
     isGitRepo = false,
+    canCarryUncommittedChanges = false,
     forkAvailability,
     isForking = false,
   } = props;
@@ -398,6 +428,7 @@ function ThreadLifecycleMenuGroup({
         primitives={primitives}
         thread={thread}
         isGitRepo={isGitRepo}
+        canCarryUncommittedChanges={canCarryUncommittedChanges}
         forkAvailability={forkAvailability}
         isForking={isForking}
         onFork={props.onFork}
@@ -443,6 +474,7 @@ export function ThreadActionMenuItems({
     : Boolean(
         props.onTogglePin ||
           props.onBeginRename ||
+          props.onManageTags ||
           props.onFork ||
           props.onArchive,
       );

@@ -56,16 +56,22 @@ impl AgentRuntime {
         })
     }
 
-    /// Resolves `instance_id` via the runtime instance resolver and probes its availability, auth, and capabilities.
-    pub async fn probe_instance(&self, instance_id: &str) -> Result<ProviderStatus, RuntimeError> {
+    /// Resolves `instance_id` via the runtime instance resolver and probes its availability, auth,
+    /// and capabilities, optionally running zero-token quota window refresh when `refresh_quota` is true.
+    pub async fn probe_instance(
+        &self,
+        instance_id: &str,
+        refresh_quota: bool,
+    ) -> Result<ProviderStatus, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        self.probe_resolved(resolved.runtime_launch).await
+        self.probe_resolved(resolved.runtime_launch, refresh_quota)
+            .await
     }
 
     /// Preserves the probe result and attaches a diagnostic identifier to an unavailable provider.
     pub async fn probe(&self, spec: ProviderLaunchSpec) -> Result<ProviderStatus, RuntimeError> {
         let effective = self.hydrate_launch_if_resolved(spec)?;
-        self.probe_resolved(effective).await
+        self.probe_resolved(effective, false).await
     }
 
     /// Executes an adapter-native authentication flow (e.g. ACP `authenticate(methodId)`) for
@@ -101,10 +107,12 @@ impl AgentRuntime {
     }
 
     /// Probes an adapter using an already-hydrated `ResolvedProviderLaunch`, respecting foreground
-    /// startup preemption and scrubbing any active secret values from errors.
+    /// startup preemption, scrubbing any active secret values from errors, and triggering on-demand
+    /// quota refresh only when `refresh_quota` is true.
     async fn probe_resolved(
         &self,
         launch: ResolvedProviderLaunch,
+        refresh_quota: bool,
     ) -> Result<ProviderStatus, RuntimeError> {
         let instance_key = launch.effective_instance_id().to_string();
         let fingerprint = effective_config_fingerprint(&launch);
@@ -120,7 +128,7 @@ impl AgentRuntime {
         };
 
         let secret_values = launch.runtime.secret_values.clone();
-        let launch_for_quota = launch.clone();
+        let launch_for_quota = refresh_quota.then(|| launch.clone());
         let provider = self.provider(&launch.spec.provider)?;
         let probe_fut = provider.probe(launch);
         let mut was_preempted = false;
@@ -138,7 +146,9 @@ impl AgentRuntime {
         if was_preempted {
             return Ok(status);
         }
-        if matches!(status, ProviderStatus::Available { .. }) {
+        if matches!(status, ProviderStatus::Available { .. })
+            && let Some(launch_for_quota) = launch_for_quota
+        {
             let quota_fut = provider.refresh_quota_windows(launch_for_quota);
             let refreshed = tokio::select! {
                 biased;

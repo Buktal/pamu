@@ -280,9 +280,10 @@ function isSideChatTabActivelyViewed(threadId: string): boolean {
   );
 }
 
-// Reconciles a side-chat approval edge without polluting primary unread lists or sidebar badges.
+// Reconciles a side-chat approval edge by mapping child -> parent attention without polluting primary unread outcomes.
 function handleSideChatApprovalState(params: {
   threadId: string;
+  parentThreadId: string;
   hasPending: boolean;
   isIdle: boolean;
   hintWorkspaceId: string | null;
@@ -298,6 +299,7 @@ function handleSideChatApprovalState(params: {
   const { notify } = activity.syncSideChatApproval(
     params.threadId,
     params.hasPending,
+    params.parentThreadId,
   );
   const tabVisible = isSideChatTabActivelyViewed(params.threadId);
   if (notify === "approval" && (!params.focused || !tabVisible)) {
@@ -349,14 +351,14 @@ function syncProjectionSnapshotTransitions(
     const prevEntry = prev.projections[threadId];
     // Skip unchanged cached snapshots (e.g. `{ status: "connecting" }` carrying a stale snapshot).
     if (!entry.snapshot || entry.snapshot === prevEntry?.snapshot) continue;
-    if (
-      resolveSideChatParentThreadId(
-        threadId,
-        entry.snapshot.thread.sideChatParentThreadId,
-      ) !== null
-    ) {
+    const parentThreadId = resolveSideChatParentThreadId(
+      threadId,
+      entry.snapshot.thread.sideChatParentThreadId,
+    );
+    if (parentThreadId !== null) {
       handleSideChatApprovalState({
         threadId,
+        parentThreadId,
         hasPending: entry.snapshot.requests.length > 0,
         isIdle: false,
         hintWorkspaceId: entry.snapshot.thread.workspaceId ?? null,
@@ -401,14 +403,14 @@ function handleThreadActivityEvent(params: {
     onBackgroundThreadDiscovered,
     onBackgroundThreadSettled,
   } = params;
-  if (
-    resolveSideChatParentThreadId(
-      event.threadId,
-      event.sideChatParentThreadId,
-    ) !== null
-  ) {
+  const parentThreadId = resolveSideChatParentThreadId(
+    event.threadId,
+    event.sideChatParentThreadId,
+  );
+  if (parentThreadId !== null) {
     handleSideChatApprovalState({
       threadId: event.threadId,
+      parentThreadId,
       hasPending: event.hasPendingInteraction,
       isIdle: event.status === "idle",
       hintWorkspaceId: event.workspaceId ?? null,

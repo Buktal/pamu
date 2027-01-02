@@ -1251,6 +1251,108 @@ fn parses_merge_tree_conflict_files_from_nul_output() {
     );
 }
 
+/// Verifies PR/MR branch collision resolution preserves clean head names, allocates
+/// `pamu/pr-<num>-<hex>` / `pamu/mr-<num>-<hex>` on exact, case-insensitive, or ref-namespace
+/// collisions, and flattens to `pamu-{pr|mr}-<num>-<hex>` when `refs/heads/pamu` exists.
+#[test]
+fn resolves_pr_checkout_branch_with_collision_safety_and_pamu_ref_flattening() {
+    use super::pr_checkout::resolve_pr_branch_name_against_existing;
+    use crate::git_delivery::PullRequestForgeKind;
+
+    let existing = vec!["main".to_string(), "feat/base".to_string()];
+
+    // Clean PR head branch is preserved verbatim.
+    let (clean, renamed) = resolve_pr_branch_name_against_existing(
+        &existing,
+        PullRequestForgeKind::GitHub,
+        42,
+        Some("feat/new-pr"),
+        vec!["deadbeef".to_string()],
+    )
+    .unwrap();
+    assert_eq!(clean, "feat/new-pr");
+    assert!(!renamed);
+
+    // Fork PR whose head branch is `main` collides -> allocates `pamu/pr-42-<hex>`.
+    let (gh_collided, renamed) = resolve_pr_branch_name_against_existing(
+        &existing,
+        PullRequestForgeKind::GitHub,
+        42,
+        Some("main"),
+        vec!["deadbeef".to_string()],
+    )
+    .unwrap();
+    assert_eq!(gh_collided, "pamu/pr-42-deadbeef");
+    assert!(renamed);
+
+    // Case-insensitive collision on GitLab MR allocates `pamu/mr-45-<hex>`.
+    let (gl_collided, renamed) = resolve_pr_branch_name_against_existing(
+        &existing,
+        PullRequestForgeKind::GitLab,
+        45,
+        Some("MAIN"),
+        vec!["cafebabe".to_string()],
+    )
+    .unwrap();
+    assert_eq!(gl_collided, "pamu/mr-45-cafebabe");
+    assert!(renamed);
+
+    // Ref-namespace parent/child collision (`feat` vs existing `feat/base`) triggers safe rename.
+    let (ns_collided, renamed) = resolve_pr_branch_name_against_existing(
+        &existing,
+        PullRequestForgeKind::GitHub,
+        99,
+        Some("feat"),
+        vec!["11223344".to_string()],
+    )
+    .unwrap();
+    assert_eq!(ns_collided, "pamu/pr-99-11223344");
+    assert!(renamed);
+
+    // Existing `refs/heads/pamu` branch flattens fallback separator to `-`.
+    let with_pamu = vec!["main".to_string(), "pamu".to_string()];
+    let (flattened, renamed) = resolve_pr_branch_name_against_existing(
+        &with_pamu,
+        PullRequestForgeKind::GitLab,
+        45,
+        Some("main"),
+        vec!["aabbccdd".to_string()],
+    )
+    .unwrap();
+    assert_eq!(flattened, "pamu-mr-45-aabbccdd");
+    assert!(renamed);
+}
+
+/// Verifies `copy_index_preserving_mtime` returns `Ok(false)` only when the source index is
+/// absent, copies regular files cleanly, and propagates real filesystem errors fail-fast instead
+/// of silently falling back to `HEAD`.
+#[test]
+fn copy_index_preserving_mtime_fails_fast_on_io_errors_and_only_falls_back_when_missing() {
+    use super::fork_carry::copy_index_preserving_mtime;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let missing_src = tmp.path().join("missing-index");
+    let dst = tmp.path().join("temp-index");
+    assert!(!copy_index_preserving_mtime(&missing_src, &dst).unwrap());
+    assert!(!dst.exists());
+
+    let real_src = tmp.path().join("source-index");
+    fs::write(&real_src, b"DIRC\x00\x00\x00\x02").unwrap();
+    assert!(copy_index_preserving_mtime(&real_src, &dst).unwrap());
+    assert_eq!(fs::read(&dst).unwrap(), b"DIRC\x00\x00\x00\x02");
+
+    // Non-regular source path (directory) must fail fast instead of returning Ok(false).
+    let dir_src = tmp.path().join("dir-index");
+    fs::create_dir(&dir_src).unwrap();
+    let dir_err = copy_index_preserving_mtime(&dir_src, &dst).unwrap_err();
+    assert!(matches!(dir_err, RuntimeError::Git(_)));
+
+    // Unwritable/missing destination parent must propagate the copy error fail-fast.
+    let bad_dst = tmp.path().join("nonexistent-dir").join("temp-index");
+    let copy_err = copy_index_preserving_mtime(&real_src, &bad_dst).unwrap_err();
+    assert!(matches!(copy_err, RuntimeError::Git(_)));
+}
+
 /// Verifies `parse_git_version` and `classify_merge_tree_preflight_failure` return an explicit
 /// Git >= 2.38 requirement error when local Git predates 2.38 or rejects `--write-tree`.
 #[test]

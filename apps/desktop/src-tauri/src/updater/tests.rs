@@ -439,6 +439,7 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
     let auto_enabled = Arc::new(AtomicBool::new(true));
     let checks = Arc::new(AtomicUsize::new(0));
     let check_notify = Arc::new(tokio::sync::Notify::new());
+    let (wake_tx, wake_rx) = tokio::sync::broadcast::channel(8);
 
     let loop_task = tokio::spawn({
         let shutdown = shutdown.clone();
@@ -450,8 +451,10 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
             Duration::from_millis(20),
             Duration::from_millis(25),
             shutdown,
+            wake_rx,
             move || startup_enabled.load(Ordering::SeqCst),
             move || periodic_enabled.load(Ordering::SeqCst),
+            |_| false,
             move || {
                 let checks = Arc::clone(&checks);
                 let check_notify = Arc::clone(&check_notify);
@@ -490,9 +493,134 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
 
     // Cancellation exits the loop promptly without hanging.
     shutdown.cancel();
+    drop(wake_tx);
     tokio::time::timeout(Duration::from_secs(2), loop_task)
         .await
         .expect("cancelled periodic loop must exit promptly")
+        .unwrap();
+}
+
+// Verifies the pure overdue predicate across auto-check toggle, elapsed threshold, and unchecked state.
+#[test]
+fn periodic_update_check_overdue_predicate_enforces_toggle_and_six_hour_threshold() {
+    let interval_ms = AUTO_UPDATE_CHECK_INTERVAL_MS as i64;
+    let base_ms = 1_750_000_000_000_i64;
+    assert!(!is_periodic_update_check_overdue(
+        false,
+        Some(base_ms),
+        base_ms + interval_ms + 1_000,
+        interval_ms,
+    ));
+    assert!(!is_periodic_update_check_overdue(
+        true,
+        Some(base_ms),
+        base_ms + interval_ms - 1,
+        interval_ms,
+    ));
+    assert!(is_periodic_update_check_overdue(
+        true,
+        Some(base_ms),
+        base_ms + interval_ms,
+        interval_ms,
+    ));
+    assert!(is_periodic_update_check_overdue(
+        true,
+        None,
+        base_ms,
+        interval_ms,
+    ));
+}
+
+// Verifies host wake checks only run when the 6-hour interval is overdue and auto-check is enabled.
+#[tokio::test]
+async fn wake_signal_triggers_overdue_update_check_only_when_stale_and_enabled() {
+    use std::sync::atomic::AtomicI64;
+
+    use pamu_agent_runtime::HostWakeEvent;
+
+    use crate::lifecycle::wake_monitor::WakeSignal;
+
+    let interval_ms = AUTO_UPDATE_CHECK_INTERVAL_MS as i64;
+    let base_ms = 1_750_000_000_000_i64;
+    let shutdown = CancellationToken::new();
+    let auto_enabled = Arc::new(AtomicBool::new(true));
+    let last_check_ms = Arc::new(AtomicI64::new(base_ms));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let check_notify = Arc::new(tokio::sync::Notify::new());
+    let (wake_tx, wake_rx) = tokio::sync::broadcast::channel(8);
+
+    let loop_task = tokio::spawn({
+        let (shutdown, wake_enabled, wake_last) = (
+            shutdown.clone(),
+            Arc::clone(&auto_enabled),
+            Arc::clone(&last_check_ms),
+        );
+        let (checks, check_notify) = (Arc::clone(&checks), Arc::clone(&check_notify));
+        run_periodic_check_loop(
+            Duration::from_millis(5),
+            Duration::from_secs(3600),
+            shutdown,
+            wake_rx,
+            || false,
+            || false,
+            move |wall_time_ms| {
+                is_periodic_update_check_overdue(
+                    wake_enabled.load(Ordering::SeqCst),
+                    Some(wake_last.load(Ordering::SeqCst)),
+                    wall_time_ms,
+                    interval_ms,
+                )
+            },
+            move || {
+                let (checks, check_notify) = (Arc::clone(&checks), Arc::clone(&check_notify));
+                async move {
+                    checks.fetch_add(1, Ordering::SeqCst);
+                    check_notify.notify_one();
+                }
+            },
+        )
+    });
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let send_wake = |seq: u64, wall_time_ms: i64, sleep_delta_ms: i64| {
+        let _ = wake_tx.send(WakeSignal {
+            seq,
+            event: HostWakeEvent {
+                wall_time_ms,
+                sleep_delta_ms,
+            },
+        });
+    };
+
+    // Short sleep (< 6h) and auto-check-disabled stale sleep must NOT trigger checks.
+    send_wake(1, base_ms + interval_ms - 60_000, 3_600_000);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(checks.load(Ordering::SeqCst), 0);
+
+    auto_enabled.store(false, Ordering::SeqCst);
+    send_wake(2, base_ms + interval_ms + 60_000, interval_ms + 60_000);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(checks.load(Ordering::SeqCst), 0);
+
+    // Stale sleep (>= 6h) with auto-check enabled triggers once; subsequent short wake does not.
+    auto_enabled.store(true, Ordering::SeqCst);
+    let stale_wake_ms = base_ms + interval_ms + 120_000;
+    send_wake(3, stale_wake_ms, interval_ms + 120_000);
+    tokio::time::timeout(Duration::from_secs(2), check_notify.notified())
+        .await
+        .expect("overdue wake must trigger an update check");
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+    last_check_ms.store(stale_wake_ms, Ordering::SeqCst);
+
+    send_wake(4, stale_wake_ms + 60_000, 60_000);
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
+
+    shutdown.cancel();
+    drop(wake_tx);
+    tokio::time::timeout(Duration::from_secs(2), loop_task)
+        .await
+        .expect("cancelled wake loop must exit promptly")
         .unwrap();
 }
 
@@ -524,6 +652,7 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("   ".into()),
                 no_proxy: None,
+                custom_ca_cert_path: None,
             },
             None,
         )
@@ -535,6 +664,7 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("://not-a-valid-proxy".into()),
                 no_proxy: None,
+                custom_ca_cert_path: None,
             },
             None,
         )
@@ -546,6 +676,7 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
                 mode: OutboundProxyMode::Custom,
                 custom_url: Some("http://127.0.0.1:8888".into()),
                 no_proxy: Some("localhost,127.0.0.1".into()),
+                custom_ca_cert_path: None,
             },
             None,
         )
@@ -718,6 +849,38 @@ fn gates_auto_download_behind_opt_in_and_in_app_support() {
             AutoUpdateFollowup::None
         );
     }
+}
+
+// Verifies updater client configuration merges custom `.pem` root certificates via `apply_custom_root_certs`.
+#[test]
+fn updater_client_builder_merges_custom_root_certs_preserving_system_roots() {
+    const TEST_CA_PEM: &[u8] = b"\
+-----BEGIN CERTIFICATE-----\n\
+MIIC5jCCAc6gAwIBAgIJAMMRD8R0j8YNMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNVBAMTHFBhbXUg\n\
+VGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwIBcNMjAwMTAxMDAwMDAwWhgPMjA5OTAxMDEwMDAwMDBa\n\
+MCcxJTAjBgNVBAMTHFBhbXUgVGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEB\n\
+AQUAA4IBDwAwggEKAoIBAQDQn19xkHr04Z0j/6X9GgWsGBbdce+VIaoRRRdWzyHd7tEmCzaMSEwR\n\
+aoD8iCHZCs9DkjgQJl43zOtFMFripl6o4RBgPmqpDKQPoar70B9fWxQ6Fkc7y3vcupotPd/iHoaL\n\
+7YQbRkm7RJDgxD5zLg4biY4fUxz5bsWWQXbsXIKtpc3pIW/el+4wyw1XUqIlxMd3Ljec3u4TdCBn\n\
+sadJksdzzTIb9uVU5FVrZFi8eIbfOGp2jPQ5+oIdsoP+uXIg7o0EtSCyDAKwVxwRjdS/MF/x+HVF\n\
+DYvFAH1LKUsbIni8j/GukF/P2dk7ymkLAfWt0520f4aFRV6pPgK6hshiqfIJAgMBAAGjEzARMA8G\n\
+A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBABuktZbOigQ7GjFYQaJD6+QIR1wmqV3A\n\
+dhoY90Al+NcZmpLTA0Vv1ivQYUOMmOkH78oGWqDUMJW7lzOguQ6+Xka5zVvc69JgLpXON1bOLoZ/\n\
+EpWL5rCDaRO0KIyYLMNJXiV4qKEj4360YO2AWMrlbzwZB1/ZiwWquxEJ3b4vmHIMBoxkWq/3DfM2\n\
+sgSUl8gHzCj3qSfJ4a6soapFJhfgifNa1JO6FAjHj7ur7Q5b6ndGJyy5J5nPklfAnMbZf4QNdC/7\n\
+277GJmgwzC/HX2qTp/ObiHrEUc3WvLckc1hj+qHWAoP/IFb6qeKd+2VXOZ9Kdf/6pE1CIFa1apOt\n\
+w7iyKU0=\n\
+-----END CERTIFICATE-----\n";
+
+    let loaded = pamu_platform::http::parse_custom_ca_pem_bytes(TEST_CA_PEM)
+        .expect("test enterprise CA PEM must parse");
+    let client = pamu_platform::http::apply_custom_root_certs(
+        reqwest::Client::builder().no_proxy(),
+        &loaded.certs,
+    )
+    .build()
+    .expect("updater client builder must accept merged custom root CA");
+    drop(client);
 }
 
 // Verifies background checks skip Dev builds and preserve Status::Downloaded on periodic ticks.

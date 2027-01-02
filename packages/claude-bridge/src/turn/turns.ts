@@ -149,7 +149,7 @@ function nonNegFloat(value: unknown): number {
 }
 
 // Normalizes epoch seconds/milliseconds or ISO strings into epoch milliseconds.
-function normalizeEpochMs(value: unknown): number | undefined {
+export function normalizeEpochMs(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     if (value >= 1_000_000_000_000) return Math.round(value);
     if (value >= 1_000_000_000) return Math.round(value * 1_000);
@@ -186,7 +186,7 @@ export function extractClaudeRateLimitTiming(message: unknown): {
 }
 
 // Formats a Claude SDK `rateLimitType` identifier into a concise quota window label.
-function formatClaudeQuotaLabel(windowId: string): string {
+export function formatClaudeQuotaLabel(windowId: string): string {
   switch (windowId) {
     case "five_hour":
       return "5h";

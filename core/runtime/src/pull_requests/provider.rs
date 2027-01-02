@@ -1,11 +1,12 @@
-//! Hosting-platform abstraction (`PullRequestProvider`) and re-exported Git remote URL helpers.
+//! Hosting-platform abstraction (`PullRequestProvider`), multi-forge provider registry,
+//! and re-exported Git remote URL helpers.
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::RuntimeError;
 pub use crate::git_delivery::{
-    ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, build_compare_url_for_head,
-    infer_forge_kind, parse_remote_repository,
+    ParsedRemoteRepository, PullRequestBranchRef, PullRequestForgeKind, build_compare_url,
+    build_compare_url_for_head, infer_forge_kind, parse_remote_repository,
 };
 
 use super::types::{
@@ -33,6 +34,7 @@ pub struct CreateProviderPullRequestParams {
     pub repository_key: String,
     pub head_branch: String,
     pub head_owner: Option<String>,
+    pub head_repository_key: Option<String>,
     pub is_cross_repository: bool,
     pub base_branch: String,
     pub title: String,
@@ -40,8 +42,90 @@ pub struct CreateProviderPullRequestParams {
     pub draft: bool,
 }
 
+/// Multi-forge registry routing GitHub / GitHub Enterprise and GitLab operations to their
+/// respective `PullRequestProvider` implementations without storing tokens.
+#[derive(Clone, Default)]
+pub struct PullRequestProviderRegistry {
+    github: Option<Arc<dyn PullRequestProvider>>,
+    gitlab: Option<Arc<dyn PullRequestProvider>>,
+}
+
+impl PullRequestProviderRegistry {
+    /// Creates an empty provider registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates the default production registry pairing `GitHubCliProvider` (`gh`) and `GitLabCliProvider` (`glab`).
+    pub fn default_cli() -> Self {
+        Self::new()
+            .with_github(Arc::new(super::github::GitHubCliProvider::default()))
+            .with_gitlab(Arc::new(super::gitlab::GitLabCliProvider::default()))
+    }
+
+    /// Creates a registry containing only a GitHub / GitHub Enterprise provider.
+    pub fn single_github(provider: Arc<dyn PullRequestProvider>) -> Self {
+        Self::new().with_github(provider)
+    }
+
+    /// Creates a registry containing only a GitLab provider.
+    pub fn single_gitlab(provider: Arc<dyn PullRequestProvider>) -> Self {
+        Self::new().with_gitlab(provider)
+    }
+
+    /// Registers or replaces the GitHub / GitHub Enterprise provider.
+    pub fn with_github(mut self, provider: Arc<dyn PullRequestProvider>) -> Self {
+        self.github = Some(provider);
+        self
+    }
+
+    /// Registers or replaces the GitLab provider.
+    pub fn with_gitlab(mut self, provider: Arc<dyn PullRequestProvider>) -> Self {
+        self.gitlab = Some(provider);
+        self
+    }
+
+    /// Returns the registered GitHub / GitHub Enterprise provider, if present.
+    pub fn github(&self) -> Option<&Arc<dyn PullRequestProvider>> {
+        self.github.as_ref()
+    }
+
+    /// Returns the registered GitLab provider, if present.
+    pub fn gitlab(&self) -> Option<&Arc<dyn PullRequestProvider>> {
+        self.gitlab.as_ref()
+    }
+
+    /// Returns the registered provider handling `forge_kind`, if any.
+    pub fn provider_for_forge(
+        &self,
+        forge_kind: PullRequestForgeKind,
+    ) -> Option<Arc<dyn PullRequestProvider>> {
+        match forge_kind {
+            PullRequestForgeKind::GitHub | PullRequestForgeKind::GitHubEnterprise => {
+                self.github.clone()
+            }
+            PullRequestForgeKind::GitLab => self.gitlab.clone(),
+            PullRequestForgeKind::Gitea
+            | PullRequestForgeKind::Bitbucket
+            | PullRequestForgeKind::Unknown => None,
+        }
+    }
+
+    /// Returns whether this registry can serve `forge_kind` (including custom `Unknown` hosts when any provider exists).
+    pub fn supports_or_can_probe(&self, forge_kind: PullRequestForgeKind) -> bool {
+        match forge_kind {
+            PullRequestForgeKind::GitHub | PullRequestForgeKind::GitHubEnterprise => {
+                self.github.is_some()
+            }
+            PullRequestForgeKind::GitLab => self.gitlab.is_some(),
+            PullRequestForgeKind::Unknown => self.github.is_some() || self.gitlab.is_some(),
+            PullRequestForgeKind::Gitea | PullRequestForgeKind::Bitbucket => false,
+        }
+    }
+}
+
 /// Object-safe port abstracting pull-request discovery, inspection, and creation across hosting platforms.
-/// Implemented by `GitHubCliProvider`; future providers (`glab`, Forgejo) implement this trait directly.
+/// Implemented by `GitHubCliProvider` (`gh`) and `GitLabCliProvider` (`glab`).
 pub trait PullRequestProvider: Send + Sync {
     /// Probes local CLI availability and authentication status for `host`.
     fn probe_auth<'a>(

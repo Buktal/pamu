@@ -221,6 +221,71 @@ interface UseTimelineViewportParams {
   onLoadOlderHistory?: () => void;
 }
 
+// Subscribes to typography/wrap preferences to invalidate row height cache and reconcile frozen rows.
+function useTimelineTypographySync(params: {
+  controller: TimelineViewportController;
+  frozenHistoryRef: RefObject<HTMLDivElement | null>;
+  virtualizer: ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>;
+  frozenRowKeys: readonly string[];
+  virtualWindowKey: string;
+  containerWidth: number;
+}) {
+  const {
+    controller,
+    frozenHistoryRef,
+    virtualizer,
+    frozenRowKeys,
+    virtualWindowKey,
+    containerWidth,
+  } = params;
+  const uiFontSize = useSettingsStore((state) => state.settings.uiFontSize);
+  const uiFontFamily = useSettingsStore((state) => state.settings.uiFontFamily);
+  const codeFontSize = useSettingsStore((state) => state.settings.codeFontSize);
+  const codeFontFamily = useSettingsStore(
+    (state) => state.settings.codeFontFamily,
+  );
+  const codeWordWrap = useSettingsStore((state) => state.settings.codeWordWrap);
+
+  useLayoutEffect(() => {
+    const typographyKey = `${uiFontSize}:${codeFontSize}:${uiFontFamily ?? ""}:${codeFontFamily ?? ""}:${codeWordWrap ? 1 : 0}`;
+    if (timelineRowHeightCache.syncTypographyKey(typographyKey)) {
+      controller.handleTypographyResize();
+    }
+  }, [
+    codeFontFamily,
+    codeFontSize,
+    codeWordWrap,
+    controller,
+    uiFontFamily,
+    uiFontSize,
+  ]);
+
+  useLayoutEffect(() => {
+    void frozenRowKeys;
+    void virtualWindowKey;
+    void uiFontSize;
+    void uiFontFamily;
+    void codeFontSize;
+    void codeFontFamily;
+    void codeWordWrap;
+    void containerWidth;
+    const container = frozenHistoryRef.current;
+    if (!container) return;
+    reconcileMountedFrozenRows(container, virtualizer, timelineRowHeightCache);
+  }, [
+    codeFontFamily,
+    codeFontSize,
+    codeWordWrap,
+    containerWidth,
+    frozenHistoryRef,
+    frozenRowKeys,
+    uiFontFamily,
+    uiFontSize,
+    virtualWindowKey,
+    virtualizer,
+  ]);
+}
+
 // Synchronizes virtualizer layout, anchored turns, and DOM ResizeObservers with `TimelineViewportController`.
 function useTimelineControllerSync(params: {
   threadId: string;
@@ -267,8 +332,6 @@ function useTimelineControllerSync(params: {
     onLoadOlderHistory,
   } = params;
   const totalSize = virtualizer.getTotalSize();
-  const uiFontSize = useSettingsStore((state) => state.settings.uiFontSize);
-  const codeFontSize = useSettingsStore((state) => state.settings.codeFontSize);
   const frozenRowKeys = useStableFrozenRowKeys(frozenRows);
   const lastRow = rows[rows.length - 1];
   const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.status ?? ""}`;
@@ -305,34 +368,14 @@ function useTimelineControllerSync(params: {
     virtualizerRef,
   ]);
 
-  // Invalidate cached row heights on UI or code font changes, including changes made while unmounted in Settings.
-  useLayoutEffect(() => {
-    if (
-      timelineRowHeightCache.syncTypographyKey(`${uiFontSize}:${codeFontSize}`)
-    ) {
-      controller.handleTypographyResize();
-    }
-  }, [codeFontSize, controller, uiFontSize]);
-
-  // Reconcile mounted frozen rows only when layout-affecting inputs change, keeping streaming frames reflow-free.
-  useLayoutEffect(() => {
-    void frozenRowKeys;
-    void virtualWindowKey;
-    void uiFontSize;
-    void codeFontSize;
-    void containerWidth;
-    const container = frozenHistoryRef.current;
-    if (!container) return;
-    reconcileMountedFrozenRows(container, virtualizer, timelineRowHeightCache);
-  }, [
-    codeFontSize,
-    containerWidth,
+  useTimelineTypographySync({
+    controller,
     frozenHistoryRef,
-    frozenRowKeys,
-    uiFontSize,
-    virtualWindowKey,
     virtualizer,
-  ]);
+    frozenRowKeys,
+    virtualWindowKey,
+    containerWidth,
+  });
 
   useEffect(() => {
     controller.syncAnchoredTurn({

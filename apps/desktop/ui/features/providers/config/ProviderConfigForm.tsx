@@ -4,12 +4,20 @@
  * variables).
  */
 
+import { cn } from "cn";
 import { FolderSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppSelect } from "@/components/FormField";
+import {
+  AppSelect,
+  FormField,
+  FormFieldDescription,
+  FormFieldError,
+  FormFieldLabel,
+} from "@/components/FormField";
 import { SettingsCard, SettingsRow } from "@/components/SettingsLayout";
+import { Input } from "@/components/ui/input";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { ProviderConfigFields } from "./ProviderConfigFields";
 import { ProviderEnvVarsEditor } from "./ProviderEnvVarsEditor";
@@ -34,6 +42,58 @@ export interface ProviderConfigFormProps {
   onBrowseDirectory: () => Promise<string | null>;
 }
 
+// Renders the optional per-instance fixed-point billing multiplier input (`0.01`–`100.0`).
+function CostMultiplierField({
+  value,
+  invalid,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  invalid: boolean;
+  disabled: boolean;
+  onChange: (next: string) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <FormField data-invalid={invalid || undefined}>
+      <FormFieldLabel htmlFor="provider-cost-multiplier">
+        {t("provider.costMultiplierLabel")}
+      </FormFieldLabel>
+      <div className="flex items-center gap-1.5">
+        <Input
+          id="provider-cost-multiplier"
+          data-testid="provider-cost-multiplier-input"
+          type="text"
+          inputMode="decimal"
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={t("provider.costMultiplierPlaceholder")}
+          className={cn(
+            "h-8 w-36 border-input-border bg-input font-mono text-sm tabular-nums text-foreground placeholder:text-subtle-foreground",
+            invalid && "border-destructive",
+          )}
+        />
+        <span aria-hidden="true" className="text-sm text-muted-foreground">
+          ×
+        </span>
+      </div>
+      {invalid ? (
+        <FormFieldError data-testid="provider-cost-multiplier-error">
+          {t("provider.invalidCostMultiplier")}
+        </FormFieldError>
+      ) : (
+        <FormFieldDescription>
+          {t("provider.costMultiplierHint")}
+        </FormFieldDescription>
+      )}
+    </FormField>
+  );
+}
+
 // Renders runtime options flat inside Card 3.
 export function ProviderConfigForm({
   active,
@@ -56,8 +116,13 @@ export function ProviderConfigForm({
     acpSource,
   });
   const managedKeys = getManagedApiCredentialEnvKeys(providerKind);
+  const [ownedCustomRowIds, setOwnedCustomRowIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const customEnvRows = draft.environment.filter(
-    (row) => !managedKeys.has(row.name.trim()),
+    (row) =>
+      ownedCustomRowIds.has(row.rowId) ||
+      !managedKeys.has(row.name.trim().toUpperCase()),
   );
 
   const hasRemoteOpenCode =
@@ -74,6 +139,7 @@ export function ProviderConfigForm({
   useEffect(() => {
     if (!dirty) {
       setOpencodeMode(hasRemoteOpenCode ? "remote" : "local");
+      setOwnedCustomRowIds((prev) => (prev.size === 0 ? prev : new Set()));
     }
   }, [dirty, hasRemoteOpenCode]);
 
@@ -180,20 +246,35 @@ export function ProviderConfigForm({
             onDraftChange={onDraftChange}
             onBrowseDirectory={onBrowseDirectory}
           />
+          <CostMultiplierField
+            value={draft.costMultiplier}
+            invalid={validationError === "provider.invalidCostMultiplier"}
+            disabled={saving}
+            onChange={(next) =>
+              onDraftChange((prev) => ({ ...prev, costMultiplier: next }))
+            }
+          />
           <ProviderEnvVarsEditor
             rows={customEnvRows}
             disabled={saving}
-            onChange={(nextCustomRows) =>
-              onDraftChange((prev) => ({
-                ...prev,
-                environment: [
-                  ...prev.environment.filter((row) =>
-                    managedKeys.has(row.name.trim()),
-                  ),
-                  ...nextCustomRows,
-                ],
-              }))
-            }
+            onChange={(nextCustomRows) => {
+              const nextCustomIds = new Set(
+                nextCustomRows.map((row) => row.rowId),
+              );
+              setOwnedCustomRowIds(nextCustomIds);
+              onDraftChange((prev) => {
+                const managedRows = prev.environment.filter(
+                  (row) =>
+                    !ownedCustomRowIds.has(row.rowId) &&
+                    !nextCustomIds.has(row.rowId) &&
+                    managedKeys.has(row.name.trim().toUpperCase()),
+                );
+                return {
+                  ...prev,
+                  environment: [...managedRows, ...nextCustomRows],
+                };
+              });
+            }}
           />
         </div>
       </SettingsCard>

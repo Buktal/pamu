@@ -1,6 +1,6 @@
 //! Implementation of `pamu_task_control`: paginated task/item inspection strictly bounded to
-//! `<= 8 KiB` with structured thread/workspace/worktree identifiers (and ZERO dead `pamu://` links),
-//! plus safe active-turn cancellation under `Semaphore(2)` history-read governance.
+//! `<= 8 KiB` with structured thread/workspace/worktree identifiers and validated `pamu://thread/<id>`
+//! return links, plus safe active-turn cancellation under `Semaphore(2)` history-read governance.
 
 use rmcp::{
     ErrorData as McpError,
@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::{
+    host_contracts::format_thread_deep_link,
     mcp::{
         config::{
             MCP_DEFAULT_INSPECT_PAGE_LIMIT, MCP_INSPECT_MAX_BYTES, MCP_MAX_INSPECT_PAGE_LIMIT,
@@ -38,7 +39,7 @@ const MAX_INSPECT_TOOL_SUMMARIES_PER_TURN: usize = 16;
 pub(crate) fn task_control_tool() -> Tool {
     Tool::new(
         "pamu_task_control",
-        "Inspect paginated details (strictly <= 8 KiB per page with structured IDs) or cancel an active turn on a Pamu thread.",
+        "Inspect paginated details (strictly <= 8 KiB per page with structured IDs and validated pamu://thread/<id> deep_link) or cancel an active turn on a Pamu thread.",
         object_schema(
             json!({
                 "action": string_enum_prop(
@@ -247,10 +248,15 @@ async fn handle_cancel(
             Err(err) => return runtime_err_response(&err),
         },
     };
+    let deep_link = thread
+        .side_chat_parent_thread_id
+        .is_none()
+        .then(|| format_thread_deep_link(thread_id));
     session.core.bump_thread_cursor(thread_id);
     tool_ok_json(json!({
         "action": "cancel",
         "thread_id": thread_id.to_string(),
+        "deep_link": deep_link,
         "turn_id": cancelled_turn.map(|id| id.to_string()),
         "cancelled": cancelled_turn.is_some(),
         "workspace_id": thread.workspace_id.map(|id| id.to_string()),
@@ -363,7 +369,7 @@ fn update_inspect_pagination(
     );
 }
 
-/// Builds a `<= 8 KiB` paginated turn/item inspection response with structured IDs and zero `pamu://` links.
+/// Builds a `<= 8 KiB` paginated turn/item inspection response with structured IDs and deep link.
 fn build_turns_inspect_page(
     session: &McpServerSession,
     snapshot: &ThreadSnapshot,
@@ -479,12 +485,9 @@ fn build_item_detail_page(
     tool_ok_json(Value::Object(obj))
 }
 
-/// Populates common structured metadata fields for `pamu_task_control(action = "inspect")`.
-fn build_inspect_header(
-    session: &McpServerSession,
-    snapshot: &ThreadSnapshot,
-) -> Map<String, Value> {
-    let pending: Vec<Value> = snapshot
+/// Serializes pending interaction summaries attached to an inspect header.
+fn serialize_pending_interactions(snapshot: &ThreadSnapshot) -> Vec<Value> {
+    snapshot
         .requests
         .iter()
         .map(|req| {
@@ -507,7 +510,20 @@ fn build_inspect_header(
                 "title": truncate_utf8_bytes(title, 128).0,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Populates common structured metadata fields for `pamu_task_control(action = "inspect")`.
+fn build_inspect_header(
+    session: &McpServerSession,
+    snapshot: &ThreadSnapshot,
+) -> Map<String, Value> {
+    let pending = serialize_pending_interactions(snapshot);
+    let deep_link = if snapshot.thread.side_chat_parent_thread_id.is_none() {
+        Value::String(format_thread_deep_link(snapshot.thread.id))
+    } else {
+        Value::Null
+    };
 
     let mut obj = Map::new();
     obj.insert("action".to_string(), Value::String("inspect".to_string()));
@@ -515,6 +531,7 @@ fn build_inspect_header(
         "thread_id".to_string(),
         Value::String(snapshot.thread.id.to_string()),
     );
+    obj.insert("deep_link".to_string(), deep_link);
     obj.insert(
         "workspace_id".to_string(),
         snapshot

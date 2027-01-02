@@ -713,3 +713,32 @@ fn steer_capability_and_default_text_generation_contract() {
     .expect("deserialize SteerRejected");
     assert!(matches!(rejected, ProviderEvent::SteerRejected { .. }));
 }
+
+/// Verifies `strip_model_version_suffix` handles non-ASCII model IDs safely without panicking on UTF-8 boundaries.
+#[test]
+fn strip_model_version_suffix_handles_non_ascii_and_versioned_models() {
+    use crate::strip_model_version_suffix;
+
+    assert_eq!(strip_model_version_suffix("我的模型-pro-v2"), None);
+    assert_eq!(strip_model_version_suffix("a中文1234567"), None);
+    assert_eq!(
+        strip_model_version_suffix("我的模型-20250101"),
+        Some("我的模型")
+    );
+    assert_eq!(
+        strip_model_version_suffix("我的模型@20250101"),
+        Some("我的模型")
+    );
+    assert_eq!(
+        strip_model_version_suffix("claude-sonnet-4-20250514"),
+        Some("claude-sonnet-4")
+    );
+    assert_eq!(
+        strip_model_version_suffix("我的模型:thinking"),
+        Some("我的模型")
+    );
+    assert_eq!(
+        strip_model_version_suffix("我的模型-latest"),
+        Some("我的模型")
+    );
+}

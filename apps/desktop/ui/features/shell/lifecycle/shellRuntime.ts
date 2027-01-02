@@ -14,6 +14,8 @@ import {
   subscribeMenuActions,
   subscribeProviderAuthChanged,
   subscribeThreadsAutoArchived,
+  subscribeWorkspaceLaunchRequested,
+  takePendingWorkspaceLaunch,
 } from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
@@ -21,15 +23,20 @@ import {
   type TerminalExecutionRootRef,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { THREADS_QUERY_KEY } from "@/features/workspace/workspaceCommands";
+import {
+  openWorkspaceFromCli,
+  THREADS_QUERY_KEY,
+} from "@/features/workspace/workspaceCommands";
 import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
-import { applyLanguagePreference } from "@/i18n";
+import i18n, { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
+  appToast,
   isBlockingModalOpen,
+  MAX_OPEN_FILE_TABS,
   PROVIDER_CATALOG_QUERY_PREFIX,
   providerProbeQueryKey,
   subscribeSettingsThemeSync,
@@ -42,8 +49,13 @@ import {
   useThreadActivityStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
+import { subscribeDeepLinks } from "./deepLinkCoordinator";
 import { bootShellLifecycle } from "./shellLifecycleCoordinator";
 import { startThreadActivityCoordinator } from "./threadActivityCoordinator";
+import {
+  subscribeHostWakeClockSync,
+  subscribeUnreadBadgeSync,
+} from "./windowAttentionSync";
 
 export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;
@@ -153,6 +165,17 @@ export function registerGlobalShellShortcuts(
     }),
     registry.register("toggle-side-pane", () => {
       useLayoutStore.getState().toggleSidePane();
+    }),
+    registry.register("reopen-closed-side-pane-tab", () => {
+      if (useNavigationStore.getState().activeView !== "home") return false;
+      const outcome = useLayoutStore.getState().reopenLastClosedSidePaneTab();
+      if (outcome === "missing") return false;
+      if (outcome === "limit_reached") {
+        appToast.error(
+          i18n.t("files.dirtyTabLimitReached", { max: MAX_OPEN_FILE_TABS }),
+        );
+      }
+      return undefined;
     }),
     registry.register("toggle-terminal", () => {
       if (!params.canShowTerminal()) return false;
@@ -279,6 +302,31 @@ export function subscribeThreadsAutoArchivedInvalidation(
   );
 }
 
+// Subscribes to host-validated CLI workspace launches (`pamu .` / `<dir>`) and consumes any buffered cold-start target.
+export function subscribeCliWorkspaceLaunches(
+  queryClient: ReturnType<typeof useQueryClient>,
+): () => void {
+  return attachAsyncSubscription(async (isActive) => {
+    const unlisten = await subscribeWorkspaceLaunchRequested((event) => {
+      if (!isActive()) return;
+      void openWorkspaceFromCli(event.path, { queryClient });
+    });
+    if (isActive()) {
+      // Host `.take()` consumes the cold-start target atomically, so finish routing even across StrictMode unmount.
+      void takePendingWorkspaceLaunch()
+        .then((pending) => {
+          if (pending) {
+            void openWorkspaceFromCli(pending.path, { queryClient });
+          }
+        })
+        .catch((error: unknown) => {
+          appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
+        });
+    }
+    return unlisten;
+  });
+}
+
 // Invalidates active sidebar thread queries without re-querying archived threads on turn metadata changes.
 export function subscribeThreadMetadataInvalidation(
   queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
@@ -323,6 +371,12 @@ export function useShellRuntime(params: {
     const stopAutoArchived = subscribeThreadsAutoArchivedInvalidation(
       queryClientRef.current,
     );
+    const stopUnreadBadgeSync = subscribeUnreadBadgeSync();
+    const stopHostWakeClockSync = subscribeHostWakeClockSync();
+    const stopWorkspaceLaunches = subscribeCliWorkspaceLaunches(
+      queryClientRef.current,
+    );
+    const stopDeepLinks = subscribeDeepLinks(queryClientRef.current);
     const invalidateThreads = () => {
       void queryClientRef.current.invalidateQueries({
         queryKey: THREADS_QUERY_KEY,
@@ -364,6 +418,10 @@ export function useShellRuntime(params: {
       stopMenu();
       stopProviderAuth();
       stopAutoArchived();
+      stopUnreadBadgeSync();
+      stopHostWakeClockSync();
+      stopWorkspaceLaunches();
+      stopDeepLinks();
       stopActivityCoordinator();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);

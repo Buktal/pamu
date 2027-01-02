@@ -138,7 +138,7 @@ export interface CodeViewReviewAnnotation {
   onDismiss?: () => void;
 }
 
-/** Discriminated metadata payload rendered beneath a diff line (saved comment or inline editor). */
+/** Discriminated metadata payload rendered beneath a diff or plain file line (saved comment or inline editor). */
 export type CodeViewDiffAnnotation =
   | {
       kind: "comment";
@@ -152,6 +152,14 @@ export type CodeViewDiffAnnotation =
       initialBody: string;
       editingCommentId: string | null;
     };
+
+/** Unified metadata payload rendered beneath a plain file line (assistant review card or user inline comment). */
+export type CodeViewFileAnnotation =
+  | {
+      kind: "review";
+      review: CodeViewReviewAnnotation;
+    }
+  | CodeViewDiffAnnotation;
 
 // Returns subtle semantic styling for inline review severity badges (P0..P3).
 export function codeCommentPriorityBadgeClass(

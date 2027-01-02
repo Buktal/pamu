@@ -63,6 +63,7 @@ function makeInstance(
     builtinDefault: id === "claude",
     favoriteModels: [],
     hiddenModels: [],
+    costMultiplierBps: null,
     lastPermissionMode: null,
     lastModelId: null,
     lastReasoningEffort: null,

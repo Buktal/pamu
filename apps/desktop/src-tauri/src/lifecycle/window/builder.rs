@@ -3,6 +3,12 @@
 
 use std::{sync::Arc, time::Duration};
 
+use pamu_agent_runtime::host_contracts::{
+    DEFAULT_CODE_FONT_STACK, DEFAULT_UI_FONT_STACK, MAX_CODE_FONT_SIZE, MAX_TERMINAL_FONT_SIZE,
+    MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, MIN_UI_FONT_SIZE,
+    format_css_font_stack,
+};
+use serde::Serialize;
 use tauri::{
     AppHandle, Manager, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, window::Color,
 };
@@ -36,11 +42,7 @@ pub(in crate::lifecycle) fn build_main_window(
 ) -> Option<WebviewWindow> {
     let mut builder = WebviewWindowBuilder::from_config(app, config)
         .ok()?
-        .initialization_script(first_frame_appearance_script(
-            initial.theme,
-            initial.ui_font_size,
-            initial.code_font_size,
-        ))
+        .initialization_script(first_frame_appearance_script(initial))
         .on_navigation(|url| is_allowed_webview_navigation(url, cfg!(debug_assertions)))
         .on_page_load(|window, payload| {
             let finished = matches!(payload.event(), tauri::webview::PageLoadEvent::Finished);
@@ -170,20 +172,73 @@ pub fn window_background_color(preference: ThemePreference) -> Option<Color> {
     }
 }
 
-/// Builds a pre-paint initialization script applying `.dark` and persisted typography CSS variables.
-pub fn first_frame_appearance_script(
-    preference: ThemePreference,
-    ui_font_size: u16,
-    code_font_size: u16,
-) -> String {
-    let mode = match preference {
+/// JSON payload injected into the WebView pre-paint appearance script via `serde_json::to_string`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FirstFrameAppearancePayload {
+    mode: &'static str,
+    ui_font_size: String,
+    code_font_size: String,
+    code_line_height: String,
+    terminal_font_size: String,
+    terminal_line_height: String,
+    ui_font_family: Option<String>,
+    code_font_family: Option<String>,
+    terminal_font_family: Option<String>,
+}
+
+/// Encodes a serializable payload as an inline JavaScript JSON literal escaping script/line terminators.
+fn encode_js_json_literal<T: Serialize>(value: &T) -> String {
+    serde_json::to_string(value)
+        .expect("serialize first-frame appearance payload")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// Builds a pre-paint initialization script applying `.dark` and validated typography CSS variables
+/// using strict font-family allowlist filtering and JSON escaping to prevent script/CSS injection.
+pub fn first_frame_appearance_script(settings: &DesktopSettings) -> String {
+    let mode = match settings.theme {
         ThemePreference::System => "system",
         ThemePreference::Light => "light",
         ThemePreference::Dark => "dark",
     };
-    let code_lh = code_font_size.saturating_add(7);
+    let ui_px = settings
+        .ui_font_size
+        .clamp(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE);
+    let code_px = settings
+        .code_font_size
+        .clamp(MIN_CODE_FONT_SIZE, MAX_CODE_FONT_SIZE);
+    let terminal_px = settings
+        .terminal_font_size
+        .clamp(MIN_TERMINAL_FONT_SIZE, MAX_TERMINAL_FONT_SIZE);
+    let code_lh = code_px.saturating_add(7);
+    let terminal_lh = terminal_px.saturating_add(7);
+    let payload = FirstFrameAppearancePayload {
+        mode,
+        ui_font_size: format!("{ui_px}px"),
+        code_font_size: format!("{code_px}px"),
+        code_line_height: format!("{code_lh}px"),
+        terminal_font_size: format!("{terminal_px}px"),
+        terminal_line_height: format!("{terminal_lh}px"),
+        ui_font_family: settings
+            .ui_font_family
+            .as_deref()
+            .and_then(|name| format_css_font_stack(name, DEFAULT_UI_FONT_STACK)),
+        code_font_family: settings
+            .code_font_family
+            .as_deref()
+            .and_then(|name| format_css_font_stack(name, DEFAULT_CODE_FONT_STACK)),
+        terminal_font_family: settings
+            .terminal_font_family
+            .as_deref()
+            .and_then(|name| format_css_font_stack(name, DEFAULT_CODE_FONT_STACK)),
+    };
+    let encoded = encode_js_json_literal(&payload);
     format!(
-        "(function(){{var m='{mode}';function a(){{var r=document.documentElement;if(!r)return false;var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.setProperty('--ui-font-size','{ui_font_size}px');r.style.setProperty('--code-font-size','{code_font_size}px');r.style.setProperty('--code-line-height','{code_lh}px');r.style.setProperty('--terminal-font-size','{code_font_size}px');r.style.setProperty('--terminal-line-height','{code_lh}px');return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
+        "(function(){{var c={encoded};function a(){{var r=document.documentElement;if(!r)return false;var d=c.mode==='dark'||(c.mode==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.setProperty('--ui-font-size',c.uiFontSize);r.style.setProperty('--code-font-size',c.codeFontSize);r.style.setProperty('--code-line-height',c.codeLineHeight);r.style.setProperty('--terminal-font-size',c.terminalFontSize);r.style.setProperty('--terminal-line-height',c.terminalLineHeight);if(c.uiFontFamily)r.style.setProperty('--ui-font-family',c.uiFontFamily);if(c.codeFontFamily)r.style.setProperty('--code-font-family',c.codeFontFamily);if(c.terminalFontFamily)r.style.setProperty('--terminal-font-family',c.terminalFontFamily);return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
     )
 }
 

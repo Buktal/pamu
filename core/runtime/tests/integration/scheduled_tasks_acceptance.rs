@@ -60,6 +60,7 @@ impl TestInstanceResolver {
                 config: ProviderConfig::Claude(ClaudeInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,
@@ -887,6 +888,91 @@ async fn pre_turn_gate_command_skips_exit_barrier_and_reaps_on_shutdown() {
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+#[tokio::test]
+async fn scheduled_task_new_worktree_headless_setup_injects_pamu_context_env_vars() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_dir = dir.path().join("repo");
+    let managed_root = dir.path().join("worktrees");
+    fs::create_dir_all(&managed_root).unwrap();
+    crate::common::clone_template_git_repo(&ws_dir);
+
+    let setup_script = if cfg!(windows) {
+        "(echo ROOT=%PAMU_ROOT_PATH%&echo WT=%PAMU_WORKTREE_PATH%&echo BRANCH=%PAMU_BRANCH%&echo BUCKET=%PAMU_WORKTREE_BUCKET%) > headless-setup-env.txt"
+    } else {
+        "printf 'ROOT=%s\\nWT=%s\\nBRANCH=%s\\nBUCKET=%s\\n' \"$PAMU_ROOT_PATH\" \"$PAMU_WORKTREE_PATH\" \"$PAMU_BRANCH\" \"$PAMU_WORKTREE_BUCKET\" > headless-setup-env.txt"
+    };
+    fs::create_dir_all(ws_dir.join(".pamu")).unwrap();
+    fs::write(
+        ws_dir.join(".pamu").join("worktree-setup.json"),
+        serde_json::json!({ "setupCommand": setup_script }).to_string(),
+    )
+    .unwrap();
+    crate::common::run_git(&ws_dir, &["add", ".pamu/worktree-setup.json"]);
+    crate::common::run_git(&ws_dir, &["commit", "-m", "add setup env hook"]);
+
+    let (adapter, _received) = ScheduleMockAdapter::new();
+    let resolver = TestInstanceResolver::new(dir.path().to_path_buf());
+    let services = RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(resolver)
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([managed_root])))
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(ws_dir.clone())
+        .await
+        .unwrap();
+    services
+        .runtime
+        .set_workspace_auto_run_worktree_setup(ws.id, true)
+        .await
+        .unwrap();
+
+    let mut input = base_input(ws.id, "Headless setup env");
+    input.destination_mode = ScheduledTaskDestinationMode::ContinueThread;
+    input.worktree_config = ScheduledTaskWorktreeConfig::NewWorktree {
+        start_ref: None,
+        branch_name: Some("sched/setup-env".into()),
+    };
+    let task = services.scheduled_tasks.create(input).await.unwrap();
+
+    let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
+    let run = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(run.status, ScheduledTaskRunStatus::Succeeded);
+
+    let thread_id = run.thread_id.expect("thread created");
+    let snap = services.runtime.snapshot(thread_id).await.unwrap();
+    let wt_dir = snap
+        .thread
+        .worktree_path
+        .expect("dirty ephemeral worktree must stay attached");
+    let listed = services.worktrees.list(ws.id).await.unwrap();
+    let wt_info = listed
+        .worktrees
+        .iter()
+        .find(|entry| entry.branch.as_deref() == Some("sched/setup-env"))
+        .expect("managed worktree info for sched/setup-env");
+
+    let canonical_root = dunce::canonicalize(&ws_dir).unwrap();
+    let canonical_wt = dunce::canonicalize(&wt_dir).unwrap();
+    let recorded = fs::read_to_string(wt_dir.join("headless-setup-env.txt")).unwrap();
+    let lines: Vec<&str> = recorded.lines().map(str::trim).collect();
+    assert_eq!(
+        lines,
+        vec![
+            format!("ROOT={}", canonical_root.to_string_lossy()),
+            format!("WT={}", canonical_wt.to_string_lossy()),
+            "BRANCH=sched/setup-env".to_string(),
+            format!("BUCKET={}", wt_info.bucket),
+        ]
+    );
+
+    services.runtime.shutdown().await;
 }
 
 #[tokio::test]

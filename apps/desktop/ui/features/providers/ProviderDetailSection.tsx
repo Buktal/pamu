@@ -169,7 +169,6 @@ export function ProviderDetailSection({
   const connection = useProviderConnectionMode({
     instance,
     form,
-    onRecheck,
     onRefreshCatalog: modelCatalog.refresh,
   });
 
@@ -277,12 +276,13 @@ export function ProviderDetailSection({
               onModeChange: connection.setConnectionMode,
             }}
             apiConnectionTest={{
-              canTest: instance.enabled && readiness.cliAvailable,
-              isTesting: connection.isTestingConnection || active.isProbing,
+              canTest: true,
+              isTesting: connection.isTestingConnection,
               validationError:
                 connection.apiValidationSource === "test"
                   ? connection.apiValidationError
                   : null,
+              testResult: connection.testResult,
               onTest: () => void connection.handleTestConnection(),
             }}
             form={{

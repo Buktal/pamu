@@ -205,7 +205,7 @@ pub(crate) fn prepend_node_dir_to_path(
         .runtime
         .env_value_non_empty("PATH")
         .map(std::ffi::OsString::from)
-        .or_else(|| std::env::var_os("PATH"))
+        .or_else(pamu_platform::login_shell_env::effective_path_env)
         .unwrap_or_default();
     let mut dirs = vec![node_dir.to_path_buf()];
     dirs.extend(std::env::split_paths(&base_path).filter(|dir| dir != node_dir));

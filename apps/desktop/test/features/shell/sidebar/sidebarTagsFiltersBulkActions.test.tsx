@@ -12,22 +12,22 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { SidebarBulkActionBar } from "@/features/shell/sidebar/SidebarBulkActionBar";
-import { SidebarFilterBar } from "@/features/shell/sidebar/SidebarFilterBar";
-import { SidebarThreadRow } from "@/features/shell/sidebar/SidebarThreadRow";
+import { SidebarBulkActionBar } from "@/features/shell/sidebar/bulk/SidebarBulkActionBar";
+import { SidebarFilterBar } from "@/features/shell/sidebar/bulk/SidebarFilterBar";
 import {
   collectSidebarTags,
   computeMultiSelectUpdate,
   deduplicateThreadTags,
   filterSidebarWorkspaceGroups,
   normalizeThreadTagInput,
-} from "@/features/shell/sidebar/sidebarFilterUtils";
+} from "@/features/shell/sidebar/bulk/sidebarFilterUtils";
+import { SidebarThreadRow } from "@/features/shell/sidebar/SidebarThreadRow";
 import {
   batchArchiveWorkspaceThreads,
+  batchDeleteWorkspaceThreads,
   batchUpdateWorkspaceThreadTags,
-  deleteWorkspaceThreadsBatch,
   updateWorkspaceThreadTags,
-} from "@/features/workspace/workspaceCommands";
+} from "@/features/workspace/workspaceThreadBatchCommands";
 import i18n from "@/i18n";
 import type { ThreadLiveStatus } from "@/state";
 
@@ -368,7 +368,7 @@ describe("Workspace bulk tag, archive, and delete commands", () => {
     expect(archived?.archivedThreadIds).toEqual(["t1"]);
     expect(archived?.skippedThreadIds).toEqual(["t-running"]);
 
-    const deleted = await deleteWorkspaceThreadsBatch(["t1", "t2"]);
+    const deleted = await batchDeleteWorkspaceThreads(["t1", "t2"]);
     expect(deleted?.deletedThreadIds).toEqual(["t1", "t2"]);
 
     expect(calls).toEqual([

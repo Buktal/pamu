@@ -32,8 +32,13 @@ export const listProviders = bindCommand("listProviders", () =>
 
 export const probeProviderInstance = bindCommand(
   "probeProviderInstance",
-  (instanceId) =>
-    unwrapCommand(() => ipcCommands.agentProbeInstance(instanceId)),
+  (instanceId, options) =>
+    unwrapCommand(() =>
+      ipcCommands.agentProbeInstance(
+        instanceId,
+        options?.refreshQuota ?? false,
+      ),
+    ),
 );
 
 export const listProviderCatalog = bindCommand(

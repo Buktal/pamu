@@ -161,9 +161,12 @@ export function AssistantTurnFooterActions({
         <ForkDestinationMenu
           turnId={turn.id}
           isGitRepo={forkContext.isGitRepo}
+          hasUncommittedChanges={forkContext.hasUncommittedChanges}
           availability={turnForkAvailability}
           isForking={isForkingThisTurn}
-          onSelectTarget={(target) => forkContext.onForkAtTurn(turn.id, target)}
+          onSelectTarget={(target, options) =>
+            forkContext.onForkAtTurn(turn.id, target, options)
+          }
         />
       )}
       {timestampLabel && (

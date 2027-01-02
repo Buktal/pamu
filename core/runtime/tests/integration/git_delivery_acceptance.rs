@@ -51,21 +51,25 @@ use std::{
 use common::wait_turn_terminal;
 use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot, GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES,
-    GIT_PUSH_PREVIEW_MAX_COMMITS, GitError, GitHubCliProvider, GitPushBounds, PR_CACHE_MAX_ENTRIES,
-    PR_CACHE_TTL_MS, PullRequestError, PullRequestProvider, PullRequestService, RuntimeError,
-    RuntimeServicesOptions, StaticManagedWorktreeRoots,
+    GIT_PUSH_PREVIEW_MAX_COMMITS, GITLAB_MAX_CHILD_PIPELINES, GITLAB_PIPELINE_FETCH_CONCURRENCY,
+    GitError, GitHubCliProvider, GitLabCliProvider, GitPushBounds, PR_CACHE_MAX_ENTRIES,
+    PR_CACHE_TTL_MS, PullRequestError, PullRequestProvider, PullRequestProviderRegistry,
+    PullRequestService, RuntimeError, RuntimeServicesOptions, StaticManagedWorktreeRoots,
     git::{GitCommitRequest, GitDiffScope, classify_git_push_failure},
     model::CreateThread,
     pull_requests::{
-        BranchPullRequestStatusRequest, CreateProviderPullRequestParams, CreatePullRequestOutcome,
-        CreatePullRequestRequest, GhBinaryPolicy, GhCliRunner, GitDeliveryKind,
-        GitPushBranchRequest, GitPushFailureKind, GitPushPreviewRequest,
+        BranchPullRequestStatusRequest, CheckoutPullRequestThreadOptions,
+        CheckoutPullRequestWorktreeRequest, CreateProviderPullRequestParams,
+        CreatePullRequestOutcome, CreatePullRequestRequest, GhBinaryPolicy, GhCliRunner,
+        GitDeliveryKind, GitPushBranchRequest, GitPushFailureKind, GitPushPreviewRequest,
+        GlabBinaryPolicy, GlabCliRunner, PR_CHECK_LOG_MAX_BYTES, PR_CHECK_LOG_MAX_LINES,
         PR_FAILURE_BACKOFF_BASE_MS, PreparePullRequestRequest, ProviderAuthProbe,
-        PullRequestBranchRef, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckStatus,
-        PullRequestChecksState, PullRequestForgeKind, PullRequestLinkSource,
-        PullRequestLinkedThreadsRequest, PullRequestMergeability, PullRequestProviderFuture,
-        PullRequestReviewDecision, PullRequestReviewerState, PullRequestSnapshot, PullRequestState,
-        PullRequestUnavailableReason,
+        PullRequestBranchRef, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckLogRequest,
+        PullRequestCheckLogUnavailableReason, PullRequestCheckStatus, PullRequestChecksState,
+        PullRequestForgeKind, PullRequestLinkSource, PullRequestLinkedThreadsRequest,
+        PullRequestMergeability, PullRequestProviderFuture, PullRequestReviewDecision,
+        PullRequestReviewThreadsRequest, PullRequestReviewerState, PullRequestSnapshot,
+        PullRequestState, PullRequestUnavailableReason,
     },
     worktrees::ThreadWorktreeStrategy,
 };
@@ -662,6 +666,7 @@ fn make_snapshot(
     state: PullRequestState,
 ) -> PullRequestSnapshot {
     PullRequestSnapshot {
+        forge_kind: PullRequestForgeKind::GitHub,
         host: "github.com".into(),
         repository_key: "Buktal/pamu".into(),
         number,
@@ -2386,4 +2391,1435 @@ exit 0\n",
         run_git(Path::new(&wt_b), &["rev-parse", "HEAD"])
     );
     assert_ne!(alpha_remote_sha, beta_remote_sha);
+}
+
+/// Writes a cross-platform stateful fake `glab` CLI executable backed by Node.js or Bun.
+/// Records every invocation's argv and `GITLAB_HOST` env var, tracks peak concurrent child
+/// pipeline fetches via lock files, and simulates auth fallbacks, nested subgroup API routes,
+/// cross-fork MR creation, 25 child bridge pipelines, unresolved discussions, and large job traces.
+fn write_stateful_glab_stub(state_dir: &Path) -> PathBuf {
+    fs::create_dir_all(state_dir.join("active")).unwrap();
+    let script_js = state_dir.join("fake-glab.mjs");
+    let js_body = r#"import fs from "node:fs";
+import path from "node:path";
+
+const stateDir = process.env.PAMU_FAKE_GLAB_STATE_DIR;
+const args = process.argv.slice(2);
+const gitlabHost = process.env.GITLAB_HOST ?? null;
+
+fs.appendFileSync(
+  path.join(stateDir, "invocations.jsonl"),
+  JSON.stringify({ args, gitlabHost }) + "\n",
+);
+
+const readState = (name, fallback = null) => {
+  const p = path.join(stateDir, name);
+  return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : fallback;
+};
+const writeState = (name, value) => {
+  fs.writeFileSync(path.join(stateDir, name), JSON.stringify(value));
+};
+
+if (args[0] === "--version") {
+  process.stdout.write("glab version 1.53.0 (2026-12-01)\n");
+  process.exit(0);
+}
+
+if (args[0] === "auth" && args[1] === "status") {
+  const mode = readState("auth_mode.json", { mode: "all_fallback" });
+  const hasAll = args.includes("--all");
+  const hostIdx = args.indexOf("--hostname");
+  const hostnameArg = hostIdx >= 0 ? args[hostIdx + 1] : null;
+
+  if (gitlabHost) {
+    if (hostnameArg) {
+      process.stderr.write("ERROR: --hostname must not be combined with ported GITLAB_HOST\n");
+      process.exit(1);
+    }
+    if (gitlabHost === "code.corp.internal:8443") {
+      process.stdout.write(
+        "code.corp.internal:8443\n  ✓ Logged in to code.corp.internal:8443 as ported-dev (GITLAB_TOKEN)\n",
+      );
+      process.exit(0);
+    }
+    process.stderr.write("x not logged in\n");
+    process.exit(1);
+  }
+
+  if (mode.mode === "all_fallback") {
+    if (!hasAll && !hostnameArg) {
+      // Simulate modern glab only reporting default gitlab.com on bare `glab auth status`.
+      process.stdout.write("gitlab.com\n  ✓ Logged in to gitlab.com as gl-user (config)\n");
+      process.exit(0);
+    }
+    if (hasAll) {
+      process.stdout.write(
+        "gitlab.com\n  ✓ Logged in to gitlab.com as gl-user (config)\n" +
+          "selfhosted.corp.internal\n  ✓ Logged in to selfhosted.corp.internal as corp-gl (config)\n",
+      );
+      process.exit(0);
+    }
+  } else if (mode.mode === "hostname_fallback") {
+    if (!hasAll && !hostnameArg) {
+      process.stderr.write("x no default host configured\n");
+      process.exit(1);
+    }
+    if (hasAll) {
+      process.stderr.write("unknown flag: --all\n");
+      process.exit(1);
+    }
+    if (hostnameArg === "selfhosted.corp.internal") {
+      process.stderr.write(
+        "selfhosted.corp.internal\n  ✓ Logged in to selfhosted.corp.internal as corp-host-user (config)\n",
+      );
+      process.exit(0);
+    }
+  }
+  process.stderr.write("x not logged in\n");
+  process.exit(1);
+}
+
+if (args[0] === "api") {
+  const hostIdx = args.indexOf("--hostname");
+  const hostnameArg = hostIdx >= 0 ? args[hostIdx + 1] : null;
+  if (gitlabHost && hostnameArg) {
+    process.stderr.write("ERROR: ported host must use GITLAB_HOST, not --hostname\n");
+    process.exit(1);
+  }
+  const methodIdx = args.indexOf("--method");
+  const method = methodIdx >= 0 ? args[methodIdx + 1].toUpperCase() : "GET";
+  const inputIdx = args.indexOf("--input");
+  const inputPath = inputIdx >= 0 ? args[inputIdx + 1] : null;
+  const endpoint = args[args.length - 1];
+
+  // Track concurrency for pipeline child fetches.
+  const pipeMatch = endpoint.match(/^projects\/([^/]+)\/pipelines\/(\d+)\/(jobs|bridges)/);
+  if (pipeMatch) {
+    const [, proj, pipeId, kind] = pipeMatch;
+    const activeDir = path.join(stateDir, "active");
+    const lockFile = path.join(activeDir, `${pipeId}-${kind}-${process.pid}-${Date.now()}.lock`);
+    fs.writeFileSync(lockFile, "1");
+    const currentActive = fs.readdirSync(activeDir).filter((f) => f.endsWith(".lock")).length;
+    fs.appendFileSync(path.join(stateDir, "pipeline_concurrency.log"), `${currentActive}\n`);
+    fs.appendFileSync(path.join(stateDir, "pipeline_fetches.log"), `${proj}:${pipeId}:${kind}\n`);
+
+    // Brief busy-free delay via Atomics.wait so concurrent JoinSet tasks overlap measurably.
+    const sab = new SharedArrayBuffer(4);
+    Atomics.wait(new Int32Array(sab), 0, 0, 25);
+    try { fs.unlinkSync(lockFile); } catch {}
+
+    const idNum = Number(pipeId);
+    if (kind === "jobs") {
+      if (idNum === 100) {
+        process.stdout.write(JSON.stringify([
+          {
+            id: 5001,
+            name: "root-lint",
+            stage: "lint",
+            status: "success",
+            allow_failure: false,
+            web_url: `https://${gitlabHost ?? hostnameArg ?? "gitlab.com"}/team/sub/deep/service/-/jobs/5001`,
+            finished_at: "2026-12-03T10:01:00Z",
+          },
+          {
+            id: 5002,
+            name: "root-test",
+            stage: "test",
+            status: "failed",
+            allow_failure: false,
+            web_url: `https://${gitlabHost ?? hostnameArg ?? "gitlab.com"}/team/sub/deep/service/-/jobs/5002`,
+            finished_at: "2026-12-03T10:02:00Z",
+          },
+        ]));
+      } else {
+        const childIdx = idNum - 1000;
+        process.stdout.write(JSON.stringify([
+          {
+            id: 8000 + childIdx,
+            name: "child-test",
+            stage: "verify",
+            status: childIdx === 1 ? "failed" : "success",
+            allow_failure: false,
+            web_url: `https://${gitlabHost ?? hostnameArg ?? "gitlab.com"}/team/downstream/-/jobs/${8000 + childIdx}`,
+            finished_at: "2026-12-03T10:03:00Z",
+          },
+        ]));
+      }
+      process.exit(0);
+    }
+
+    if (kind === "bridges") {
+      if (idNum === 100) {
+        // Emit 25 child bridge pipelines + 1 self-cycle back to 100 to verify cap <= 20 & cycle safety.
+        const bridges = [];
+        for (let i = 1; i <= 25; i++) {
+          bridges.push({
+            id: 7000 + i,
+            name: `bridge-${i}`,
+            stage: "triggers",
+            status: i === 1 ? "failed" : "success",
+            allow_failure: false,
+            downstream_pipeline: { id: 1000 + i, project_id: 901 },
+          });
+        }
+        bridges.push({
+          id: 7999,
+          name: "cycle-bridge",
+          stage: "triggers",
+          status: "success",
+          allow_failure: false,
+          downstream_pipeline: { id: 100, project_id: 900 },
+        });
+        process.stdout.write(JSON.stringify(bridges));
+      } else {
+        process.stdout.write("[]");
+      }
+      process.exit(0);
+    }
+  }
+
+  // Project ID lookup for cross-fork MRs.
+  if (method === "GET" && endpoint === "projects/team%2Fsub%2Fdeep%2Fservice") {
+    process.stdout.write(JSON.stringify({ id: 900 }));
+    process.exit(0);
+  }
+  if (method === "GET" && endpoint === "projects/fork-user%2Fforks%2Fservice") {
+    process.stdout.write(JSON.stringify({ id: 950 }));
+    process.exit(0);
+  }
+
+  // POST create MR (must never be retried blindly).
+  if (method === "POST" && endpoint.endsWith("/merge_requests")) {
+    const body = inputPath ? JSON.parse(fs.readFileSync(inputPath, "utf8")) : {};
+    fs.appendFileSync(
+      path.join(stateDir, "create_posts.jsonl"),
+      JSON.stringify({ endpoint, body, gitlabHost, hostnameArg }) + "\n",
+    );
+    const failCreate = readState("create_fail.json", null);
+    if (failCreate) {
+      process.stderr.write(failCreate.stderr + "\n");
+      process.exit(1);
+    }
+    const createdMr = {
+      iid: 19,
+      web_url: `https://${gitlabHost ?? hostnameArg ?? "gitlab.com"}/team/sub/deep/service/-/merge_requests/19`,
+      title: body.title,
+      state: "opened",
+      draft: body.title.startsWith("Draft:"),
+      source_branch: body.source_branch,
+      target_branch: body.target_branch,
+      source_project_id: body.target_project_id ? 950 : 900,
+      author: { username: "ported-dev", name: "Ported Dev" },
+      reviewers: [{ username: "bob", name: "Bob" }],
+      has_conflicts: false,
+      detailed_merge_status: "mergeable",
+      changes_count: "7",
+      updated_at: "2026-12-03T10:05:00Z",
+      head_pipeline: { id: 100, project_id: 900, status: "failed" },
+    };
+    writeState("mr_19.json", createdMr);
+    writeState("mr_list.json", [createdMr]);
+    process.stdout.write(JSON.stringify(createdMr));
+    process.exit(0);
+  }
+
+  // List MRs for branch.
+  if (method === "GET" && endpoint.startsWith("projects/team%2Fsub%2Fdeep%2Fservice/merge_requests?")) {
+    const list = readState("mr_list.json", []);
+    process.stdout.write(JSON.stringify(list));
+    process.exit(0);
+  }
+
+  // MR detail.
+  if (method === "GET" && endpoint === "projects/team%2Fsub%2Fdeep%2Fservice/merge_requests/19") {
+    const mr = readState("mr_19.json", null);
+    if (!mr) {
+      process.stderr.write("404 Not Found\n");
+      process.exit(1);
+    }
+    process.stdout.write(JSON.stringify(mr));
+    process.exit(0);
+  }
+
+  // Approvals.
+  if (method === "GET" && endpoint === "projects/team%2Fsub%2Fdeep%2Fservice/merge_requests/19/approvals") {
+    process.stdout.write(JSON.stringify({
+      approved: true,
+      approvals_required: 1,
+      approvals_left: 0,
+      approved_by: [{ user: { username: "alice", name: "Alice" } }],
+    }));
+    process.exit(0);
+  }
+
+  // Unresolved discussions.
+  if (method === "GET" && endpoint.startsWith("projects/team%2Fsub%2Fdeep%2Fservice/merge_requests/19/discussions")) {
+    process.stdout.write(JSON.stringify([
+      {
+        id: "gl-disc-open",
+        notes: [
+          {
+            id: 4001,
+            body: "Fix panic in subgroup parser",
+            author: { username: "alice", name: "Alice" },
+            created_at: "2026-12-03T10:04:00Z",
+            system: false,
+            resolvable: true,
+            resolved: false,
+            position: {
+              new_path: "src/parser.rs",
+              old_path: "src/parser.rs",
+              new_line: 42,
+              old_line: 40,
+            },
+          },
+          {
+            id: 4002,
+            body: "marked this merge request as ready",
+            author: { username: "alice" },
+            system: true,
+            resolvable: false,
+            resolved: false,
+          },
+        ],
+      },
+      {
+        id: "gl-disc-resolved",
+        notes: [
+          {
+            id: 4003,
+            body: "Resolved comment",
+            author: { username: "bob" },
+            system: false,
+            resolvable: true,
+            resolved: true,
+          },
+        ],
+      },
+    ]));
+    process.exit(0);
+  }
+
+  // Failing job trace (> 200 lines & > 16 KiB to verify strict tail cropping).
+  if (
+    method === "GET" &&
+    (endpoint === "projects/team%2Fsub%2Fdeep%2Fservice/jobs/5002/trace" ||
+      endpoint === "projects/team%2Fdownstream/jobs/8001/trace")
+  ) {
+    const lines = [];
+    for (let i = 1; i <= 350; i++) {
+      lines.push(`trace-line-${String(i).padStart(3, "0")}: ${"x".repeat(70)}`);
+    }
+    lines.push("FINAL_FAILURE_MARKER: assertion failed at src/parser.rs:42");
+    process.stdout.write(lines.join("\n") + "\n");
+    process.exit(0);
+  }
+
+  process.stderr.write(`unexpected glab api ${method} ${endpoint}\n`);
+  process.exit(1);
+}
+
+process.stderr.write(`unexpected glab args: ${args.join(" ")}\n`);
+process.exit(1);
+"#;
+    fs::write(&script_js, js_body).unwrap();
+
+    let js_runtime = pamu_platform::process::find_executable_in_path("node")
+        .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+        .expect("node or bun must be installed in PATH for fake glab CLI integration test");
+
+    #[cfg(windows)]
+    {
+        let bin = state_dir.join("glab.cmd");
+        let script = format!(
+            "@echo off\r\n\
+set \"PAMU_FAKE_GLAB_STATE_DIR={}\"\r\n\
+\"{}\" \"{}\" %*\r\n\
+exit /b %ERRORLEVEL%\r\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        fs::write(&bin, script).unwrap();
+        bin
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = state_dir.join("glab");
+        let script = format!(
+            "#!/bin/sh\n\
+export PAMU_FAKE_GLAB_STATE_DIR='{}'\n\
+exec '{}' '{}' \"$@\"\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        fs::write(&bin, script).unwrap();
+        let mut perms = fs::metadata(&bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&bin, perms).unwrap();
+        bin
+    }
+}
+
+/// 10. Multi-forge routing and native GitLab (`glab`) end-to-end acceptance suite:
+///     - Auth probe fallbacks: `glab auth status` -> `--all` fallback & `--hostname` fallback;
+///     - Ported self-hosted domain (`code.corp.internal:8443`) routed exclusively via `GITLAB_HOST`
+///       (never `--hostname`) across probe, MR list/view/create, pipelines, discussions, and logs;
+///     - Deep nested subgroup URL encoding (`projects/team%2Fsub%2Fdeep%2Fservice/merge_requests`);
+///     - Non-retried write op on 500 failure + duplicate open MR dedupe (`OpenedExisting`) + cross-fork MR;
+///     - Bounded child bridge pipeline expansion (`25` bridges -> `<= 20` children expanded, peak
+///       concurrency `<= 4`, self-cycle ignored);
+///     - Unresolved discussions extraction (filtering system notes & resolved threads);
+///     - Failing job trace tail cropping (`<= 16 KiB` / `<= 200` lines) + external check degradation;
+///     - Unsupported forge (Bitbucket) continues returning `UnsupportedHost` with compare URL.
+#[tokio::test]
+async fn multi_forge_gitlab_cli_acceptance_covers_auth_port_subgroups_bridges_and_feedback() {
+    let dir = tempfile::tempdir().unwrap();
+    let glab_state = dir.path().join("glab-stub");
+    let glab_bin = write_stateful_glab_stub(&glab_state);
+    let gitlab_provider = Arc::new(GitLabCliProvider::from_runner(Arc::new(
+        GlabCliRunner::new(GlabBinaryPolicy::Custom(glab_bin)),
+    )));
+    let gh_stub = StubGhCli::install(dir.path());
+    let registry = PullRequestProviderRegistry::new()
+        .with_github(gh_stub.provider())
+        .with_gitlab(gitlab_provider.clone());
+
+    // 10a. Auth probe fallback tests: `--all` fallback and `--hostname` fallback on self-hosted host.
+    fs::write(
+        glab_state.join("auth_mode.json"),
+        r#"{"mode":"all_fallback"}"#,
+    )
+    .unwrap();
+    let all_probe = gitlab_provider
+        .probe_auth("selfhosted.corp.internal")
+        .await
+        .unwrap();
+    assert!(all_probe.installed);
+    assert!(all_probe.authenticated);
+    assert_eq!(all_probe.version.as_deref(), Some("1.53.0"));
+    assert_eq!(all_probe.account.as_deref(), Some("corp-gl"));
+    assert!(
+        all_probe
+            .claimed_hosts
+            .contains(&"selfhosted.corp.internal".to_string())
+    );
+
+    fs::write(
+        glab_state.join("auth_mode.json"),
+        r#"{"mode":"hostname_fallback"}"#,
+    )
+    .unwrap();
+    let host_probe = gitlab_provider
+        .probe_auth("selfhosted.corp.internal")
+        .await
+        .unwrap();
+    assert!(host_probe.installed);
+    assert!(host_probe.authenticated);
+    assert_eq!(host_probe.account.as_deref(), Some("corp-host-user"));
+
+    // 10b. Ported self-hosted custom GitLab domain with deep nested subgroups + cross-fork remote.
+    let gl_root = dir.path().join("gitlab-ported");
+    fs::create_dir_all(&gl_root).unwrap();
+    let (_bare, work) = init_repo_with_bare_remote(
+        &gl_root,
+        Some("https://code.corp.internal:8443/team/sub/deep/service.git"),
+    );
+    run_git(&work, &["checkout", "-b", "feat/gitlab-nested"]);
+    fs::write(work.join("feature.rs"), "pub fn ready() -> bool { true }\n").unwrap();
+    run_git(&work, &["add", "feature.rs"]);
+    run_git(&work, &["commit", "-m", "feat: add gitlab parser"]);
+
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        Vec::<Arc<dyn ProviderAdapter>>::new(),
+    )
+    .pull_request_registry(registry)
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(work.clone())
+        .await
+        .unwrap();
+
+    // Push branch to real local bare remote first.
+    let push_res = services
+        .git
+        .push_git_branch(GitPushBranchRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            operation_id: None,
+            expected_branch: "feat/gitlab-nested".into(),
+            remote_name: None,
+            set_upstream: true,
+            confirm_default_branch: false,
+        })
+        .await
+        .unwrap();
+    assert!(push_res.ok);
+
+    // Prepare MR on ported custom host -> disambiguates as GitLab via `GITLAB_HOST` (zero `--hostname`).
+    let prepared = services
+        .pull_requests
+        .prepare_pull_request(PreparePullRequestRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            thread_id: None,
+            target_remote: None,
+        })
+        .await
+        .unwrap();
+    assert!(prepared.ready, "expected ready, got: {prepared:?}");
+    assert_eq!(prepared.forge_kind, PullRequestForgeKind::GitLab);
+    assert_eq!(prepared.host.as_deref(), Some("code.corp.internal:8443"));
+    assert_eq!(
+        prepared.repository_key.as_deref(),
+        Some("team/sub/deep/service")
+    );
+    assert_eq!(prepared.gh_account.as_deref(), Some("ported-dev"));
+
+    // 10c. Non-idempotent write op must NEVER blindly retry on 500 error.
+    fs::write(
+        glab_state.join("create_fail.json"),
+        r#"{"stderr":"HTTP 500 Internal Server Error"}"#,
+    )
+    .unwrap();
+    let create_err = services
+        .pull_requests
+        .create_pull_request(CreatePullRequestRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            thread_id: None,
+            target_remote: None,
+            base_branch: "main".into(),
+            title: "feat: nested subgroup MR".into(),
+            body: "Detailed MR body".into(),
+            draft: true,
+        })
+        .await
+        .expect_err("500 error must surface immediately without retrying");
+    assert_eq!(
+        create_err.code(),
+        CommandFailureCode::PullRequestCommandFailed
+    );
+    let post_lines_after_err = fs::read_to_string(glab_state.join("create_posts.jsonl"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(
+        post_lines_after_err, 1,
+        "non-idempotent MR POST must execute strictly once on failure"
+    );
+
+    // Clear simulated 500 failure -> create Draft MR succeeds and hydrates approvals + 20-capped child bridges.
+    fs::remove_file(glab_state.join("create_fail.json")).unwrap();
+    let created = services
+        .pull_requests
+        .create_pull_request(CreatePullRequestRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            thread_id: None,
+            target_remote: None,
+            base_branch: "main".into(),
+            title: "feat: nested subgroup MR".into(),
+            body: "Detailed MR body".into(),
+            draft: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.outcome, CreatePullRequestOutcome::Created);
+    let mr = &created.pull_request;
+    assert_eq!(mr.forge_kind, PullRequestForgeKind::GitLab);
+    assert_eq!(mr.number, 19);
+    assert!(mr.is_draft);
+    assert_eq!(mr.state, PullRequestState::Draft);
+    assert_eq!(mr.title, "Draft: feat: nested subgroup MR");
+    assert_eq!(mr.review_decision, PullRequestReviewDecision::Approved);
+    assert_eq!(mr.checks_state, PullRequestChecksState::Failing);
+
+    // Verify bounded child bridge expansion: 25 bridges -> strictly <= 20 child pipelines fetched & concurrency <= 4.
+    let fetched_child_pipelines: std::collections::HashSet<String> =
+        fs::read_to_string(glab_state.join("pipeline_fetches.log"))
+            .unwrap()
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split(':');
+                let proj = parts.next()?;
+                let pipe_id = parts.next()?;
+                (pipe_id != "100").then(|| format!("{proj}:{pipe_id}"))
+            })
+            .collect();
+    assert_eq!(
+        fetched_child_pipelines.len(),
+        GITLAB_MAX_CHILD_PIPELINES,
+        "expected exactly {GITLAB_MAX_CHILD_PIPELINES} child pipelines expanded from 25 bridges"
+    );
+    let peak_pipeline_conc = fs::read_to_string(glab_state.join("pipeline_concurrency.log"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.trim().parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
+    assert!(
+        (1..=GITLAB_PIPELINE_FETCH_CONCURRENCY).contains(&peak_pipeline_conc),
+        "expected pipeline concurrency in 1..={GITLAB_PIPELINE_FETCH_CONCURRENCY}, got {peak_pipeline_conc}"
+    );
+
+    // 10d. Re-running `create_pull_request` dedupes the existing open MR (`OpenedExisting`, zero extra POST).
+    let deduped = services
+        .pull_requests
+        .create_pull_request(CreatePullRequestRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            thread_id: None,
+            target_remote: None,
+            base_branch: "main".into(),
+            title: "duplicate attempt".into(),
+            body: String::new(),
+            draft: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(deduped.outcome, CreatePullRequestOutcome::OpenedExisting);
+    assert_eq!(deduped.pull_request.number, 19);
+    assert_eq!(
+        fs::read_to_string(glab_state.join("create_posts.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+
+    // 10e. Unresolved discussions extraction (routes custom ported domain via host->forge cache without explicit forge_kind).
+    let discussions = services
+        .pull_requests
+        .list_pull_request_review_threads(PullRequestReviewThreadsRequest {
+            forge_kind: None,
+            host: "code.corp.internal:8443".into(),
+            repository_key: "team/sub/deep/service".into(),
+            pr_number: 19,
+        })
+        .await
+        .unwrap();
+    assert_eq!(discussions.threads.len(), 1);
+    assert_eq!(discussions.threads[0].id, "gl-disc-open");
+    assert_eq!(discussions.threads[0].path, "src/parser.rs");
+    assert_eq!(discussions.threads[0].line, Some(42));
+    assert_eq!(discussions.threads[0].comments.len(), 1);
+
+    // 10f. Failing job trace tail log cropped strictly to <= 16 KiB and <= 200 lines (including downstream child job URL!).
+    let job_log = services
+        .pull_requests
+        .get_pull_request_check_log(PullRequestCheckLogRequest {
+            forge_kind: Some(PullRequestForgeKind::GitLab),
+            host: "code.corp.internal:8443".into(),
+            repository_key: "team/sub/deep/service".into(),
+            pr_number: 19,
+            check_name: "child-test".into(),
+            workflow_name: Some("bridge-1 / verify".into()),
+            details_url: Some("https://code.corp.internal:8443/team/downstream/-/jobs/8001".into()),
+        })
+        .await
+        .unwrap();
+    assert!(job_log.available);
+    assert!(job_log.truncated);
+    assert_eq!(job_log.job_id, Some(8001));
+    let excerpt = job_log.excerpt.as_deref().unwrap();
+    assert!(excerpt.len() <= PR_CHECK_LOG_MAX_BYTES);
+    assert!(excerpt.lines().count() <= PR_CHECK_LOG_MAX_LINES);
+    assert!(excerpt.contains("FINAL_FAILURE_MARKER: assertion failed at src/parser.rs:42"));
+
+    // External check degrades cleanly without failing.
+    let external_log = services
+        .pull_requests
+        .get_pull_request_check_log(PullRequestCheckLogRequest {
+            forge_kind: Some(PullRequestForgeKind::GitLab),
+            host: "code.corp.internal:8443".into(),
+            repository_key: "team/sub/deep/service".into(),
+            pr_number: 19,
+            check_name: "external/sonar".into(),
+            workflow_name: None,
+            details_url: Some("https://sonar.example.com/project/123".into()),
+        })
+        .await
+        .unwrap();
+    assert!(!external_log.available);
+    assert_eq!(
+        external_log.unavailable_reason,
+        Some(PullRequestCheckLogUnavailableReason::NonGithubActions)
+    );
+
+    // 10g. Cross-fork MR creation sends `target_project_id` on source fork's URL-encoded endpoint.
+    let fork_created = gitlab_provider
+        .create_pull_request(CreateProviderPullRequestParams {
+            host: "code.corp.internal:8443".into(),
+            repository_key: "team/sub/deep/service".into(),
+            head_branch: "feat/cross-fork".into(),
+            head_owner: Some("fork-user".into()),
+            head_repository_key: Some("fork-user/forks/service".into()),
+            is_cross_repository: true,
+            base_branch: "main".into(),
+            title: "feat: cross-fork mr".into(),
+            body: "fork body".into(),
+            draft: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fork_created.number, 19);
+    let last_post: serde_json::Value = serde_json::from_str(
+        fs::read_to_string(glab_state.join("create_posts.jsonl"))
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        last_post["endpoint"],
+        "projects/fork-user%2Fforks%2Fservice/merge_requests"
+    );
+    assert_eq!(last_post["body"]["target_project_id"], 900);
+    assert_eq!(last_post["gitlabHost"], "code.corp.internal:8443");
+    assert!(last_post["hostnameArg"].is_null());
+
+    // 10h. Verify EVERY ported-host invocation passed `GITLAB_HOST=code.corp.internal:8443` and NEVER `--hostname`.
+    let invocations = fs::read_to_string(glab_state.join("invocations.jsonl")).unwrap();
+    for line in invocations.lines() {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        if entry["gitlabHost"] == "code.corp.internal:8443" {
+            let argv = entry["args"].as_array().unwrap();
+            assert!(
+                !argv.iter().any(|a| a == "--hostname"),
+                "ported host invocation must never pass --hostname: {entry}"
+            );
+        }
+    }
+
+    // 10i. Bitbucket remains an honest `UnsupportedHost` downgrade with browser compare URL.
+    let bb_root = dir.path().join("bitbucket");
+    fs::create_dir_all(&bb_root).unwrap();
+    let (_bb_bare, bb_work) =
+        init_repo_with_bare_remote(&bb_root, Some("https://bitbucket.org/team/service.git"));
+    run_git(&bb_work, &["checkout", "-b", "feat/bb-branch"]);
+    let bb_ws = services.runtime.register_workspace(bb_work).await.unwrap();
+    let bb_status = services
+        .pull_requests
+        .get_branch_pull_request(BranchPullRequestStatusRequest {
+            workspace_id: bb_ws.id,
+            worktree_path: None,
+            thread_id: None,
+            force_refresh: false,
+        })
+        .await
+        .unwrap();
+    assert!(!bb_status.available);
+    assert_eq!(
+        bb_status.unavailable_reason,
+        Some(PullRequestUnavailableReason::UnsupportedHost)
+    );
+    assert_eq!(bb_status.forge_kind, PullRequestForgeKind::Bitbucket);
+    assert!(
+        bb_status
+            .compare_url
+            .as_deref()
+            .is_some_and(|u| u.contains("bitbucket.org/team/service/pull-requests/new"))
+    );
+}
+
+/// Writes a cross-platform `core.sshCommand` wrapper routing `git fetch` to a local bare repo
+/// with optional file-triggered auth failure (`ssh_fail_auth`) and delay (`ssh_delay_marker`).
+fn configure_local_ssh_fetch_transport(work_repo: &Path, bare_repo: &Path, state_dir: &Path) {
+    let ssh_script = state_dir.join("fake-ssh.sh");
+    let body = format!(
+        "#!/bin/sh\n\
+if [ -f \"{state}/ssh_fail_auth\" ]; then\n\
+  echo \"Permission denied (publickey).\" >&2\n\
+  exit 128\n\
+fi\n\
+if [ -f \"{state}/ssh_delay_marker\" ]; then\n\
+  touch \"{state}/ssh_started\"\n\
+  sleep 15\n\
+fi\n\
+exec git-upload-pack \"{bare}\"\n",
+        state = posix_path(state_dir),
+        bare = posix_path(bare_repo),
+    );
+    write_git_hook(&ssh_script, &body);
+    let ssh_cmd = format!("sh \"{}\"", posix_path(&ssh_script));
+    run_git(work_repo, &["config", "core.sshCommand", &ssh_cmd]);
+}
+
+/// Writes a cross-platform fake `gh` CLI stub backed by Node.js/Bun for PR checkout acceptance tests.
+fn write_pr_checkout_gh_stub(state_dir: &Path) -> PathBuf {
+    fs::create_dir_all(state_dir).unwrap();
+    let script_js = state_dir.join("fake-gh-checkout.mjs");
+    let js_body = r#"import fs from "node:fs";
+import path from "node:path";
+
+const stateDir = process.env.PAMU_FAKE_GH_CHECKOUT_STATE;
+const args = process.argv.slice(2);
+
+if (args[0] === "--version") {
+  process.stdout.write("gh version 2.65.0 (2026-12-01)\n");
+  process.exit(0);
+}
+
+if (args[0] === "auth" && args[1] === "status") {
+  process.stdout.write(JSON.stringify({
+    hosts: {
+      "github.com": [{ state: "success", active: true, login: "octocat" }]
+    }
+  }));
+  process.exit(0);
+}
+
+if (args[0] === "pr" && args[1] === "view") {
+  const num = Number(args[2]);
+  if (num === 404) {
+    process.stderr.write("GraphQL: Could not resolve to a PullRequest with the number of 404.\n");
+    process.exit(1);
+  }
+  const prs = JSON.parse(fs.readFileSync(path.join(stateDir, "prs.json"), "utf8"));
+  const found = prs[String(num)];
+  if (!found) {
+    process.stderr.write(`GraphQL: Could not resolve to a PullRequest with the number of ${num}.\n`);
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify(found));
+  process.exit(0);
+}
+
+if (args[0] === "pr" && args[1] === "list") {
+  process.stdout.write("[]");
+  process.exit(0);
+}
+
+process.stderr.write(`unexpected gh args: ${args.join(" ")}\n`);
+process.exit(1);
+"#;
+    fs::write(&script_js, js_body).unwrap();
+    let js_runtime = pamu_platform::process::find_executable_in_path("node")
+        .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+        .expect("node or bun must be installed in PATH");
+
+    #[cfg(windows)]
+    {
+        let bin = state_dir.join("gh.cmd");
+        let script = format!(
+            "@echo off\r\nset \"PAMU_FAKE_GH_CHECKOUT_STATE={}\"\r\n\"{}\" \"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        fs::write(&bin, script).unwrap();
+        bin
+    }
+    #[cfg(not(windows))]
+    {
+        let bin = state_dir.join("gh");
+        let script = format!(
+            "#!/bin/sh\nexport PAMU_FAKE_GH_CHECKOUT_STATE=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        write_git_hook(&bin, &script);
+        bin
+    }
+}
+
+/// Writes a cross-platform fake `glab` CLI stub backed by Node.js/Bun for MR checkout acceptance tests.
+fn write_pr_checkout_glab_stub(state_dir: &Path) -> PathBuf {
+    fs::create_dir_all(state_dir).unwrap();
+    let script_js = state_dir.join("fake-glab-checkout.mjs");
+    let js_body = r#"import fs from "node:fs";
+import path from "node:path";
+
+const stateDir = process.env.PAMU_FAKE_GLAB_CHECKOUT_STATE;
+const args = process.argv.slice(2);
+
+if (args[0] === "--version") {
+  process.stdout.write("glab version 1.53.0 (2026-12-01)\n");
+  process.exit(0);
+}
+
+if (args[0] === "auth" && args[1] === "status") {
+  process.stdout.write("gitlab.example.com\n  ✓ Logged in to gitlab.example.com as dev (config)\n");
+  process.exit(0);
+}
+
+if (args[0] === "api") {
+  const endpoint = args[args.length - 1];
+  const mrMatch = endpoint.match(/^projects\/team%2Fsub%2Fservice\/merge_requests\/(\d+)$/);
+  if (mrMatch) {
+    const iid = mrMatch[1];
+    const mrs = JSON.parse(fs.readFileSync(path.join(stateDir, "mrs.json"), "utf8"));
+    const found = mrs[iid];
+    if (!found) {
+      process.stderr.write("404 Not Found\n");
+      process.exit(1);
+    }
+    process.stdout.write(JSON.stringify(found));
+    process.exit(0);
+  }
+  if (endpoint.endsWith("/approvals")) {
+    process.stdout.write(JSON.stringify({ approved: true, approved_by: [{ user: { username: "reviewer" } }] }));
+    process.exit(0);
+  }
+  const endpointPath = endpoint.split("?")[0];
+  if (endpointPath.includes("/pipelines/") && endpointPath.endsWith("/jobs")) {
+    process.stdout.write(JSON.stringify([
+      { id: 101, name: "unit-tests", stage: "test", status: "success", allow_failure: false, web_url: "https://gitlab.example.com/team/sub/service/-/jobs/101" }
+    ]));
+    process.exit(0);
+  }
+  if (endpointPath.includes("/pipelines/") && endpointPath.endsWith("/bridges")) {
+    process.stdout.write("[]");
+    process.exit(0);
+  }
+  if (endpoint.startsWith("projects/team%2Fsub%2Fservice/merge_requests?")) {
+    process.stdout.write("[]");
+    process.exit(0);
+  }
+}
+
+process.stderr.write(`unexpected glab args: ${args.join(" ")}\n`);
+process.exit(1);
+"#;
+    fs::write(&script_js, js_body).unwrap();
+    let js_runtime = pamu_platform::process::find_executable_in_path("node")
+        .or_else(|| pamu_platform::process::find_executable_in_path("bun"))
+        .expect("node or bun must be installed in PATH");
+
+    #[cfg(windows)]
+    {
+        let bin = state_dir.join("glab.cmd");
+        let script = format!(
+            "@echo off\r\nset \"PAMU_FAKE_GLAB_CHECKOUT_STATE={}\"\r\n\"{}\" \"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        fs::write(&bin, script).unwrap();
+        bin
+    }
+    #[cfg(not(windows))]
+    {
+        let bin = state_dir.join("glab");
+        let script = format!(
+            "#!/bin/sh\nexport PAMU_FAKE_GLAB_CHECKOUT_STATE=\"{}\"\nexec \"{}\" \"{}\" \"$@\"\n",
+            state_dir.display(),
+            js_runtime.display(),
+            script_js.display()
+        );
+        write_git_hook(&bin, &script);
+        bin
+    }
+}
+
+/// Counts existing `refs/pamu/pr-fetch/*` refs in `repo` (must be 0 after completion/failure/cancel).
+fn count_pr_fetch_temp_refs(repo: &Path) -> usize {
+    let out = run_git(
+        repo,
+        &["for-each-ref", "--format=%(refname)", "refs/pamu/pr-fetch"],
+    );
+    out.lines().filter(|line| !line.trim().is_empty()).count()
+}
+
+/// End-to-end black-box acceptance test for Ticket #282 PR / MR checkout into managed worktrees:
+/// covers GitHub `#123`, full GitHub URL fork collision (`main` -> `pamu/pr-77-<hex>`) with live
+/// branch status resolution, GitLab `!45` + nested subgroup MR URL, `.worktreeinclude` & setup
+/// discovery, auto thread<->PR/MR linking (`source = Linked`), error/auth atomic rollback, and
+/// mid-fetch cooperative cancellation + `RuntimeExitSummary.active_git_deliveries` barrier.
+#[tokio::test]
+async fn pr_and_mr_worktree_checkout_acceptance_covers_github_gitlab_collisions_rollback_and_cancellation()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let wt_root = dir.path().join("managed-worktrees");
+    fs::create_dir_all(&wt_root).unwrap();
+
+    // 1. Set up GitHub local + bare repo with `refs/pull/123/head` and `refs/pull/77/head`.
+    let gh_dir = dir.path().join("gh-repo");
+    let gh_state = dir.path().join("gh-state");
+    fs::create_dir_all(&gh_dir).unwrap();
+    fs::create_dir_all(&gh_state).unwrap();
+    let (gh_bare, gh_work) =
+        init_repo_with_bare_remote(&gh_dir, Some("git@github.com:org/repo.git"));
+    configure_local_ssh_fetch_transport(&gh_work, &gh_bare, &gh_state);
+    fs::write(gh_work.join(".worktreeinclude"), ".env.local\n").unwrap();
+    fs::write(gh_work.join(".env.local"), "SECRET_DEV=1\n").unwrap();
+    fs::create_dir_all(gh_work.join(".pamu")).unwrap();
+    fs::write(
+        gh_work.join(".pamu/worktree-setup.json"),
+        r#"{"setupCommand":"echo ready"}"#,
+    )
+    .unwrap();
+    run_git(&gh_work, &["add", ".pamu/worktree-setup.json"]);
+    run_git(&gh_work, &["commit", "-m", "chore: add worktree setup"]);
+
+    let main_sha = run_git(&gh_work, &["rev-parse", "main"]);
+    // Create PR #123 commit and push into bare repo's `refs/pull/123/head` (without keeping local branch).
+    run_git(&gh_work, &["checkout", "-b", "tmp-pr-123"]);
+    fs::write(gh_work.join("pr123.txt"), "from pr 123\n").unwrap();
+    run_git(&gh_work, &["add", "pr123.txt"]);
+    run_git(&gh_work, &["commit", "-m", "feat: pr 123"]);
+    let pr123_sha = run_git(&gh_work, &["rev-parse", "HEAD"]);
+    run_git(
+        &gh_work,
+        &["push", &posix_path(&gh_bare), "HEAD:refs/pull/123/head"],
+    );
+    // Create fork PR #77 commit (headBranch == `main`!) and push to `refs/pull/77/head`.
+    run_git(&gh_work, &["checkout", "main"]);
+    run_git(&gh_work, &["checkout", "-b", "tmp-pr-77"]);
+    fs::write(gh_work.join("fork77.txt"), "from fork pr 77\n").unwrap();
+    run_git(&gh_work, &["add", "fork77.txt"]);
+    run_git(&gh_work, &["commit", "-m", "feat: fork pr 77"]);
+    let pr77_sha = run_git(&gh_work, &["rev-parse", "HEAD"]);
+    run_git(
+        &gh_work,
+        &["push", &posix_path(&gh_bare), "HEAD:refs/pull/77/head"],
+    );
+    run_git(&gh_work, &["checkout", "main"]);
+    run_git(&gh_work, &["branch", "-D", "tmp-pr-123"]);
+    run_git(&gh_work, &["branch", "-D", "tmp-pr-77"]);
+
+    fs::write(
+        gh_state.join("prs.json"),
+        serde_json::json!({
+            "123": {
+                "number": 123,
+                "title": "Add PR checkout",
+                "url": "https://github.com/org/repo/pull/123",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "feat/pr-123",
+                "baseRefName": "main",
+                "author": { "login": "octocat" },
+                "reviewDecision": "APPROVED",
+                "mergeable": "MERGEABLE",
+                "latestReviews": [],
+                "reviewRequests": [],
+                "statusCheckRollup": [
+                    { "__typename": "CheckRun", "name": "ci/test", "status": "COMPLETED", "conclusion": "SUCCESS", "detailsUrl": "https://github.com/org/repo/actions/runs/1/job/2" }
+                ],
+                "updatedAt": "2026-12-04T10:00:00Z"
+            },
+            "77": {
+                "number": 77,
+                "title": "Fork PR on main branch",
+                "url": "https://github.com/org/repo/pull/77",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "main",
+                "baseRefName": "main",
+                "author": { "login": "contributor" },
+                "reviewDecision": "CHANGES_REQUESTED",
+                "mergeable": "MERGEABLE",
+                "latestReviews": [],
+                "reviewRequests": [],
+                "statusCheckRollup": [
+                    { "__typename": "CheckRun", "name": "ci/lint", "status": "COMPLETED", "conclusion": "FAILURE", "detailsUrl": "https://github.com/org/repo/actions/runs/3/job/4" }
+                ],
+                "updatedAt": "2026-12-04T10:05:00Z"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 2. Set up GitLab local + bare repo with nested subgroups and `refs/merge-requests/45/head`.
+    let gl_dir = dir.path().join("gl-repo");
+    let gl_state = dir.path().join("gl-state");
+    fs::create_dir_all(&gl_dir).unwrap();
+    fs::create_dir_all(&gl_state).unwrap();
+    let (gl_bare, gl_work) =
+        init_repo_with_bare_remote(&gl_dir, Some("git@gitlab.example.com:team/sub/service.git"));
+    configure_local_ssh_fetch_transport(&gl_work, &gl_bare, &gl_state);
+    run_git(&gl_work, &["checkout", "-b", "tmp-mr-45"]);
+    fs::write(gl_work.join("mr45.txt"), "from gitlab mr 45\n").unwrap();
+    run_git(&gl_work, &["add", "mr45.txt"]);
+    run_git(&gl_work, &["commit", "-m", "feat: mr 45"]);
+    let mr45_sha = run_git(&gl_work, &["rev-parse", "HEAD"]);
+    run_git(
+        &gl_work,
+        &[
+            "push",
+            &posix_path(&gl_bare),
+            "HEAD:refs/merge-requests/45/head",
+        ],
+    );
+    run_git(&gl_work, &["checkout", "main"]);
+    run_git(&gl_work, &["branch", "-D", "tmp-mr-45"]);
+
+    fs::write(
+        gl_state.join("mrs.json"),
+        serde_json::json!({
+            "45": {
+                "iid": 45,
+                "web_url": "https://gitlab.example.com/team/sub/service/-/merge_requests/45",
+                "title": "GitLab nested MR 45",
+                "state": "opened",
+                "draft": false,
+                "source_branch": "feat/gitlab-45",
+                "target_branch": "main",
+                "author": { "username": "dev" },
+                "reviewers": [],
+                "has_conflicts": false,
+                "detailed_merge_status": "mergeable",
+                "updated_at": "2026-12-04T10:10:00Z",
+                "head_pipeline": { "id": 500, "project_id": 1, "status": "success" }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // 3. Boot RuntimeServices with real fake `gh` + `glab` providers and managed worktree root.
+    let gh_bin = write_pr_checkout_gh_stub(&gh_state);
+    let glab_bin = write_pr_checkout_glab_stub(&gl_state);
+    let gh_provider = Arc::new(GitHubCliProvider::new(GhBinaryPolicy::Custom(gh_bin)));
+    let gl_provider = Arc::new(GitLabCliProvider::new(GlabBinaryPolicy::Custom(glab_bin)));
+    let pr_registry = PullRequestProviderRegistry::new()
+        .with_github(gh_provider)
+        .with_gitlab(gl_provider);
+
+    let services = Arc::new(
+        pamu_agent_runtime::RuntimeBuilder::new(
+            dir.path().join("runtime.sqlite3"),
+            [WritingAgentAdapter::new("noop.txt", "ok") as Arc<dyn ProviderAdapter>],
+        )
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root.clone()])))
+        .pull_request_registry(pr_registry)
+        .build_services()
+        .unwrap(),
+    );
+    let gh_ws = services
+        .runtime
+        .register_workspace(gh_work.clone())
+        .await
+        .unwrap();
+    let gl_ws = services
+        .runtime
+        .register_workspace(gl_work.clone())
+        .await
+        .unwrap();
+
+    let thread_opts = || CheckoutPullRequestThreadOptions {
+        provider: ProviderLaunchSpec {
+            provider: "delivery-agent-fixture".into(),
+            instance_id: Some("delivery-agent-fixture".into()),
+            executable_path: None,
+            server_url: None,
+            provider_config: None,
+        },
+        instance_id: Some("delivery-agent-fixture".into()),
+        permission_mode: Some(PermissionMode::ReadOnly),
+        model_id: None,
+        reasoning_effort: None,
+    };
+
+    // 4. GitHub `#123` checkout: verifies fetch, branch preservation, `.worktreeinclude`, setup discovery,
+    // auto thread link (`source = Linked`), live PR status, and zero leftover temp fetch refs.
+    let gh_123 = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "#123".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: Some(thread_opts()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(gh_123.pull_request.number, 123);
+    assert_eq!(gh_123.worktree.branch.as_deref(), Some("feat/pr-123"));
+    assert!(!gh_123.branch_renamed_on_collision);
+    assert_eq!(
+        run_git(Path::new(&gh_123.worktree.path), &["rev-parse", "HEAD"]),
+        pr123_sha
+    );
+    assert_eq!(
+        fs::read_to_string(Path::new(&gh_123.worktree.path).join(".env.local")).unwrap(),
+        "SECRET_DEV=1\n"
+    );
+    assert_eq!(
+        gh_123
+            .bootstrap
+            .setup_hook
+            .as_ref()
+            .map(|h| h.command.as_str()),
+        Some("echo ready")
+    );
+    let thread_123 = gh_123.thread.as_ref().expect("auto-created thread");
+    let link_123 = gh_123.thread_link.as_ref().expect("auto-created link");
+    assert_eq!(link_123.source, PullRequestLinkSource::Linked);
+    assert_eq!(link_123.pr_number, 123);
+    let linked_threads_123 = services
+        .pull_requests
+        .list_pull_request_linked_threads(PullRequestLinkedThreadsRequest {
+            workspace_id: Some(gh_ws.id),
+            host: "github.com".into(),
+            repository_key: "org/repo".into(),
+            pr_number: 123,
+        })
+        .await
+        .unwrap();
+    assert_eq!(linked_threads_123.len(), 1);
+    assert_eq!(linked_threads_123[0].thread_id, thread_123.id);
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
+
+    // 5. Fork PR #77 via full GitHub URL whose head branch is `main` (collides with local `main`):
+    // allocates `pamu/pr-77-<hex>`, keeps local `main` intact, and live PR status resolves PR #77!
+    let gh_77 = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "https://github.com/org/repo/pull/77/files".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: Some(thread_opts()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(gh_77.branch_renamed_on_collision);
+    let gh_77_branch = gh_77.worktree.branch.as_deref().unwrap_or("");
+    assert!(
+        gh_77_branch.starts_with("pamu/pr-77-"),
+        "expected collision-free pamu/pr-77-<hex>, got {gh_77_branch}"
+    );
+    assert_eq!(
+        run_git(Path::new(&gh_77.worktree.path), &["rev-parse", "HEAD"]),
+        pr77_sha
+    );
+    assert_eq!(
+        run_git(&gh_work, &["rev-parse", "main"]),
+        main_sha,
+        "local main must never be clobbered by fork PR checkout"
+    );
+    let live_77 = services
+        .pull_requests
+        .get_branch_pull_request(BranchPullRequestStatusRequest {
+            workspace_id: gh_ws.id,
+            worktree_path: Some(gh_77.worktree.path.clone()),
+            thread_id: gh_77.thread.as_ref().map(|t| t.id),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    assert!(live_77.available);
+    let live_77_pr = live_77
+        .pull_request
+        .expect("renamed fork branch must still resolve PR #77 via branch.<name>.pamu-pr-ref");
+    assert_eq!(live_77_pr.number, 77);
+    assert_eq!(live_77_pr.checks_state, PullRequestChecksState::Failing);
+    assert_eq!(
+        live_77_pr.review_decision,
+        PullRequestReviewDecision::ChangesRequested
+    );
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
+
+    // 6. GitLab `!45` + full nested-subgroup MR URL checkout (`refs/merge-requests/45/head`).
+    let gl_45 = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gl_ws.id,
+                reference: "!45".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: Some(thread_opts()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(gl_45.pull_request.forge_kind, PullRequestForgeKind::GitLab);
+    assert_eq!(gl_45.worktree.branch.as_deref(), Some("feat/gitlab-45"));
+    assert!(!gl_45.branch_renamed_on_collision);
+    assert_eq!(
+        run_git(Path::new(&gl_45.worktree.path), &["rev-parse", "HEAD"]),
+        mr45_sha
+    );
+    assert_eq!(
+        gl_45.thread_link.as_ref().unwrap().source,
+        PullRequestLinkSource::Linked
+    );
+
+    // Second checkout of the same MR via full nested-subgroup URL collides on `feat/gitlab-45`
+    // and allocates `pamu/mr-45-<hex>`.
+    let gl_45_url = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gl_ws.id,
+                reference: "https://gitlab.example.com/team/sub/service/-/merge_requests/45".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(gl_45_url.branch_renamed_on_collision);
+    assert!(
+        gl_45_url
+            .worktree
+            .branch
+            .as_deref()
+            .is_some_and(|b| b.starts_with("pamu/mr-45-"))
+    );
+    assert_eq!(count_pr_fetch_temp_refs(&gl_work), 0);
+
+    // 7. Error & rollback matrix: invalid ref, repo mismatch, 404, and git fetch auth failure
+    // leave zero extra directories in managed worktree root and zero temp fetch refs.
+    let wt_entries_before = fs::read_dir(&wt_root).unwrap().count();
+    let invalid_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "not-a-valid-pr".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        invalid_err.code(),
+        CommandFailureCode::PullRequestInvalidReference
+    );
+
+    let mismatch_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "https://github.com/other-org/other-repo/pull/123".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        mismatch_err.code(),
+        CommandFailureCode::PullRequestRepositoryMismatch
+    );
+
+    let not_found_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "#404".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        not_found_err.code(),
+        CommandFailureCode::PullRequestNotFound
+    );
+
+    fs::write(gh_state.join("ssh_fail_auth"), "1").unwrap();
+    let auth_err = services
+        .pull_requests
+        .checkout_pull_request_worktree(
+            &services.worktrees,
+            CheckoutPullRequestWorktreeRequest {
+                workspace_id: gh_ws.id,
+                reference: "#123".into(),
+                operation_id: None,
+                branch_name: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    fs::remove_file(gh_state.join("ssh_fail_auth")).unwrap();
+    assert_eq!(auth_err.code(), CommandFailureCode::GitPushAuthFailed);
+    assert_eq!(fs::read_dir(&wt_root).unwrap().count(), wt_entries_before);
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
+
+    // 8. Mid-fetch cooperative cancellation + `RuntimeExitSummary.active_git_deliveries` barrier.
+    fs::write(gh_state.join("ssh_delay_marker"), "1").unwrap();
+    let cancel_op_id = Uuid::new_v4();
+    let services_clone = Arc::clone(&services);
+    let cancel_task = tokio::spawn(async move {
+        services_clone
+            .pull_requests
+            .checkout_pull_request_worktree(
+                &services_clone.worktrees,
+                CheckoutPullRequestWorktreeRequest {
+                    workspace_id: gh_ws.id,
+                    reference: "#123".into(),
+                    operation_id: Some(cancel_op_id),
+                    branch_name: None,
+                    thread: None,
+                },
+            )
+            .await
+    });
+
+    let started_marker = gh_state.join("ssh_started");
+    let wait_deadline = Instant::now() + Duration::from_secs(10);
+    while !started_marker.exists() && Instant::now() < wait_deadline {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        started_marker.exists(),
+        "fake ssh fetch process must start before cancellation"
+    );
+
+    let exit_summary = services.runtime.exit_summary().await;
+    let cancel_op_str = cancel_op_id.to_string();
+    assert!(
+        exit_summary.active_git_deliveries.iter().any(|item| {
+            item.operation_id == cancel_op_str && item.kind == GitDeliveryKind::CheckoutPullRequest
+        }),
+        "in-flight PR checkout fetch must appear in RuntimeExitSummary.active_git_deliveries"
+    );
+    assert!(
+        exit_summary
+            .active_worktree_creations
+            .iter()
+            .any(|item| item.operation_id == cancel_op_id),
+        "in-flight PR checkout must appear in active_worktree_creations"
+    );
+
+    assert!(services.worktrees.cancel_creation(cancel_op_id));
+    let cancel_result = tokio::time::timeout(Duration::from_secs(10), cancel_task)
+        .await
+        .expect("cancelled checkout must finish promptly")
+        .unwrap()
+        .expect_err("cancelled checkout must return WorktreeCreateCancelled");
+    fs::remove_file(gh_state.join("ssh_delay_marker")).unwrap();
+    assert_eq!(
+        cancel_result.code(),
+        CommandFailureCode::WorktreeCreateCancelled
+    );
+    let after_cancel_summary = services.runtime.exit_summary().await;
+    assert!(after_cancel_summary.active_git_deliveries.is_empty());
+    assert!(after_cancel_summary.active_worktree_creations.is_empty());
+    assert_eq!(fs::read_dir(&wt_root).unwrap().count(), wt_entries_before);
+    assert_eq!(count_pr_fetch_temp_refs(&gh_work), 0);
 }

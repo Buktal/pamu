@@ -1,9 +1,9 @@
 //! Backend runner for `.pamu/worktree-setup.json` executing multiline setup scripts as the root
-//! process of a dedicated `TerminalManager` PTY session backed by a `0600` ephemeral temp script file.
-//! Authoritative completion and exit codes come directly from the OS child process rather than
-//! terminal line injection or output sentinels.
+//! process of a dedicated `TerminalManager` PTY session backed by a `0600` ephemeral temp script file,
+//! plus the single shared helper assembling `PAMU_*` context environment variables for both
+//! interactive Setup PTY sessions and scheduled-task headless setup execution.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
@@ -12,7 +12,10 @@ use crate::{
     error::WorktreeError,
     git::cli::run_git_blocking,
     terminal::{CreateTerminalInput, PtyLaunchCommand, resolve_terminal_shell},
-    workspace::{extract_managed_worktree_parts, verify_linked_git_worktree},
+    workspace::{
+        GitHeadState, extract_managed_worktree_parts, read_git_head_state,
+        verify_linked_git_worktree,
+    },
 };
 
 use super::{
@@ -20,6 +23,51 @@ use super::{
     service::ManagedWorktreeService,
     types::{StartWorktreeSetupRequest, WorktreeSetupStartResult, WorktreeSetupWaitResult},
 };
+
+/// Environment variable exposing the owning workspace root path to worktree setup scripts.
+pub const PAMU_ROOT_PATH_ENV: &str = "PAMU_ROOT_PATH";
+/// Environment variable exposing the managed worktree root path to worktree setup scripts.
+pub const PAMU_WORKTREE_PATH_ENV: &str = "PAMU_WORKTREE_PATH";
+/// Environment variable exposing the managed worktree branch name (empty if detached HEAD).
+pub const PAMU_BRANCH_ENV: &str = "PAMU_BRANCH";
+/// Environment variable exposing the managed worktree `<8-hex>` bucket directory identifier.
+pub const PAMU_WORKTREE_BUCKET_ENV: &str = "PAMU_WORKTREE_BUCKET";
+
+/// Inputs describing one managed worktree setup context for `build_worktree_setup_env`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorktreeSetupEnvInput<'a> {
+    pub root_path: &'a Path,
+    pub worktree_path: &'a Path,
+    pub branch: Option<&'a str>,
+    pub bucket: &'a str,
+}
+
+/// Assembles the four standard `PAMU_*` context environment variables injected into both
+/// interactive Setup PTY sessions and scheduled-task headless worktree setup runs.
+pub fn build_worktree_setup_env(input: WorktreeSetupEnvInput<'_>) -> Vec<(String, String)> {
+    let root_path =
+        dunce::canonicalize(input.root_path).unwrap_or_else(|_| input.root_path.to_path_buf());
+    let worktree_path = dunce::canonicalize(input.worktree_path)
+        .unwrap_or_else(|_| input.worktree_path.to_path_buf());
+    vec![
+        (
+            PAMU_ROOT_PATH_ENV.to_string(),
+            root_path.to_string_lossy().into_owned(),
+        ),
+        (
+            PAMU_WORKTREE_PATH_ENV.to_string(),
+            worktree_path.to_string_lossy().into_owned(),
+        ),
+        (
+            PAMU_BRANCH_ENV.to_string(),
+            input.branch.unwrap_or_default().to_string(),
+        ),
+        (
+            PAMU_WORKTREE_BUCKET_ENV.to_string(),
+            input.bucket.to_string(),
+        ),
+    ]
+}
 
 /// Writes `script` to an ephemeral `0600` temp file tailored for `effective_shell`, closes the
 /// write handle before spawning (required on Windows), and returns its `PtyLaunchCommand`.
@@ -54,9 +102,10 @@ impl ManagedWorktreeService {
             run_git_blocking("worktree setup script prepare failed", move || {
                 let candidate = pamu_platform::paths::canonicalize_normalized(&candidate_raw)
                     .unwrap_or(candidate_raw);
-                if extract_managed_worktree_parts(&candidate, &managed_roots).is_none() {
+                let Some((bucket, _)) = extract_managed_worktree_parts(&candidate, &managed_roots)
+                else {
                     return Err(RuntimeError::Worktree(WorktreeError::NotManaged));
-                }
+                };
                 let verified = verify_linked_git_worktree(&workspace_path, &candidate)
                     .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
                 let (hook, diagnostic) =
@@ -69,7 +118,17 @@ impl ManagedWorktreeService {
                         detail,
                     )));
                 };
-                let launch = write_temp_setup_script(&shell_for_script, &hook.command)?;
+                let branch = match read_git_head_state(&verified.git_dir) {
+                    GitHeadState::Branch(name) => Some(name),
+                    _ => None,
+                };
+                let mut launch = write_temp_setup_script(&shell_for_script, &hook.command)?;
+                launch.extra_env = build_worktree_setup_env(WorktreeSetupEnvInput {
+                    root_path: &workspace_path,
+                    worktree_path: &verified.worktree_toplevel,
+                    branch: branch.as_deref(),
+                    bucket: &bucket,
+                });
                 Ok((verified.worktree_toplevel, hook.command, launch))
             })
             .await?;

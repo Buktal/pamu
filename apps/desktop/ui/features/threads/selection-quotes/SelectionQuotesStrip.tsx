@@ -83,7 +83,7 @@ export function formatSelectionQuoteChipPreview(
     "sourceKind" | "text" | "pptxElement" | "webElement" | "diffComment"
   >,
 ): string {
-  if (quote.sourceKind === "diff" && quote.diffComment) {
+  if (quote.diffComment) {
     return quote.diffComment.comment.replace(/\s+/g, " ").trim();
   }
   if (quote.sourceKind === "web" && quote.webElement) {
@@ -104,8 +104,12 @@ export function formatQuoteOriginLabel(
   webElement?: WebElementQuoteMeta,
   diffComment?: DiffCommentQuoteMeta,
 ): string {
-  if (sourceKind === "diff" && diffComment) {
-    const basename = path ? extractPathBasename(path) : "Diff";
+  if (diffComment) {
+    const basename = path
+      ? extractPathBasename(path)
+      : sourceKind === "file"
+        ? t("selectionBar.quoteFromFileFallback")
+        : "Diff";
     const rangeLabel = formatDiffLineRangeLabel(
       diffComment.side,
       diffComment.startLine,

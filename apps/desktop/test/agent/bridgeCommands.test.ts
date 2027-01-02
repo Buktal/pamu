@@ -792,6 +792,9 @@ describe("In-memory desktop bridge command wrappers", () => {
     expect(await listProviders()).toEqual(providers);
     expect(await probeProviderInstance("antigravity")).toEqual(status);
     expect(
+      await probeProviderInstance("antigravity", { refreshQuota: true }),
+    ).toEqual(status);
+    expect(
       (await setDefaultProviderInstance("codex")).defaultProviderInstanceId,
     ).toBe("codex");
     await setDefaultProviderInstance(null);
@@ -829,7 +832,14 @@ describe("In-memory desktop bridge command wrappers", () => {
 
     expect(fake.invokes).toEqual([
       { command: "agent_providers", args: undefined },
-      { command: "agent_probe_instance", args: { instanceId: "antigravity" } },
+      {
+        command: "agent_probe_instance",
+        args: { instanceId: "antigravity", refreshQuota: false },
+      },
+      {
+        command: "agent_probe_instance",
+        args: { instanceId: "antigravity", refreshQuota: true },
+      },
       {
         command: "shell_set_default_provider_instance",
         args: { instanceId: "codex" },

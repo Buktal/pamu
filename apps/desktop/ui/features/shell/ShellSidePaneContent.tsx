@@ -113,11 +113,18 @@ export function SidePaneCanvasContent({
   onOpenCodeComment,
 }: SidePaneCanvasContentProps) {
   const { workspaces } = useWorkspacesQuery();
-  const { submittingDiffReview, handleSubmitDiffReview } =
-    useDiffReviewSubmission({
-      activeExecutionRoot,
-      activeThread,
-    });
+  const {
+    submittingDiffReview,
+    canSendDiffReviewNow,
+    handleSubmitDiffReview,
+    handleAddDiffReviewToDraft,
+    handleQuoteLineSelection,
+    handleAddSingleCommentToDraft,
+    handleSendSingleCommentNow,
+  } = useDiffReviewSubmission({
+    activeExecutionRoot,
+    activeThread,
+  });
   const openWorkspaceFileTab = (relativePath: string) => {
     if (!activeExecutionRoot) return;
     openWorkspaceFileTabInSidePane(activeExecutionRoot, relativePath);
@@ -151,7 +158,22 @@ export function SidePaneCanvasContent({
                   <WorkspaceChangesPane
                     executionRoot={activeExecutionRoot}
                     submittingDiffReview={submittingDiffReview}
-                    onSubmitDiffReview={() => handleSubmitDiffReview()}
+                    canSendDiffReviewNow={canSendDiffReviewNow}
+                    onSubmitDiffReview={(scopeKey) =>
+                      handleSubmitDiffReview(scopeKey)
+                    }
+                    onAddDiffReviewToDraft={(scopeKey) =>
+                      handleAddDiffReviewToDraft(scopeKey)
+                    }
+                    onQuoteLineSelection={(quote) =>
+                      handleQuoteLineSelection(quote)
+                    }
+                    onAddSingleCommentToDraft={(comment) =>
+                      handleAddSingleCommentToDraft(comment)
+                    }
+                    onSendSingleCommentNow={(comment) =>
+                      handleSendSingleCommentNow(comment)
+                    }
                   />
                 </Suspense>
               }
@@ -173,6 +195,23 @@ export function SidePaneCanvasContent({
                       key={tab.tabId}
                       executionRoot={tabRoot}
                       relativePath={tab.relativePath}
+                      submittingDiffReview={submittingDiffReview}
+                      canSendDiffReviewNow={canSendDiffReviewNow}
+                      onSubmitDiffReview={() =>
+                        handleSubmitDiffReview(tabRoot.rootKey, tabRoot)
+                      }
+                      onAddDiffReviewToDraft={() =>
+                        handleAddDiffReviewToDraft(tabRoot.rootKey, tabRoot)
+                      }
+                      onQuoteLineSelection={(quote) =>
+                        handleQuoteLineSelection(quote, tabRoot)
+                      }
+                      onAddSingleCommentToDraft={(comment) =>
+                        handleAddSingleCommentToDraft(comment, tabRoot)
+                      }
+                      onSendSingleCommentNow={(comment) =>
+                        handleSendSingleCommentNow(comment, tabRoot)
+                      }
                       onNotice={appToast.info}
                       onError={appToast.error}
                     />
@@ -186,7 +225,22 @@ export function SidePaneCanvasContent({
                     tab={tab}
                     executionRoot={activeExecutionRoot}
                     submittingDiffReview={submittingDiffReview}
-                    onSubmitDiffReview={handleSubmitDiffReview}
+                    canSendDiffReviewNow={canSendDiffReviewNow}
+                    onSubmitDiffReview={(scopeKey) =>
+                      handleSubmitDiffReview(scopeKey)
+                    }
+                    onAddDiffReviewToDraft={(scopeKey) =>
+                      handleAddDiffReviewToDraft(scopeKey)
+                    }
+                    onQuoteLineSelection={(quote) =>
+                      handleQuoteLineSelection(quote)
+                    }
+                    onAddSingleCommentToDraft={(comment) =>
+                      handleAddSingleCommentToDraft(comment)
+                    }
+                    onSendSingleCommentNow={(comment) =>
+                      handleSendSingleCommentNow(comment)
+                    }
                     onOpenSource={openWorkspaceFileTab}
                   />
                 </Suspense>

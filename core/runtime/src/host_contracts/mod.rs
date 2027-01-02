@@ -6,11 +6,13 @@
 pub mod antigravity;
 pub mod browser;
 pub mod data_recovery;
+pub mod deep_link;
 pub mod errors;
 pub mod local_mcp;
 pub mod marketplace;
 pub mod settings;
 pub mod shell;
+pub mod typography;
 pub mod updater;
 
 #[cfg(test)]
@@ -26,6 +28,16 @@ pub use browser::{
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
     LocalStorageInfo,
+};
+pub use deep_link::{
+    ACTIVE_DEEP_LINK_SCHEME, DEEP_LINK_DEV_SCHEME, DEEP_LINK_PREVIEW_MAX_CHARS,
+    DEEP_LINK_PREVIEW_MAX_LINES, DEEP_LINK_RECEIVED_EVENT, DEEP_LINK_RELEASE_SCHEME,
+    DeepLinkParseError, DeepLinkRoute, DeepLinkWorkspaceTarget, MAX_DEEP_LINK_PROMPT_BYTES,
+    MAX_DEEP_LINK_RAW_URL_BYTES, MAX_PENDING_DEEP_LINKS, PendingDeepLinkEvent,
+    build_deep_link_prompt_preview, contains_unicode_bidi_char, deep_link_scheme_for_build,
+    format_thread_deep_link, is_deep_link_network_path, is_pre_stat_network_path,
+    is_unicode_bidi_char, parse_deep_link_url, redact_deep_link_for_log, strip_unicode_bidi_chars,
+    validate_deep_link_local_path_pre_stat,
 };
 pub use errors::{CommandFailureCode, CommandFailureEnvelope, MAX_IPC_ERROR_DETAIL_BYTES};
 pub use local_mcp::{
@@ -44,24 +56,32 @@ pub use marketplace::{
 pub use settings::{
     AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
     AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, CommandRuleEffect, ComposerSendKey,
-    DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
-    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LOCAL_MCP_MAX_HTTP_PORT,
-    LOCAL_MCP_MIN_HTTP_PORT, LanguagePreference, LocalMcpHttpBindMode, LocalMcpSettings,
-    MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS, MAX_COMMAND_RULES_PER_WORKSPACE,
-    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_LOCAL_MCP_HTTP_SESSIONS,
-    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
-    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE,
-    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode,
-    OutboundProxySettings, OutboundProxySettingsPatch, ProviderDefaultsPatch,
-    ShortcutBindingOverride, ThemePreference, WindowState, WorkspaceCommandRule,
-    WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
+    DEFAULT_AUTO_ARCHIVE_AFTER_DAYS, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
+    DesktopSettingsPatch, LOCAL_MCP_MAX_HTTP_PORT, LOCAL_MCP_MIN_HTTP_PORT,
+    LOGIN_SHELL_ENV_TIMEOUT_MS, LanguagePreference, LocalMcpHttpBindMode, LocalMcpSettings,
+    MAX_COMMAND_RULE_PATTERN_CHARS, MAX_COMMAND_RULES_PER_WORKSPACE, MAX_CUSTOM_CA_CERT_BYTES,
+    MAX_CUSTOM_CA_CERT_PATH_CHARS, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
+    MAX_LOCAL_MCP_HTTP_SESSIONS, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_UI_ZOOM_PERCENT,
+    ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, OutboundProxySettingsPatch,
+    ProviderDefaultsPatch, ShortcutBindingOverride, ThemePreference, WindowState,
+    WorkspaceCommandRule, WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch,
+    WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
-    ExitPromptDismissedPayload, ExitPromptPayload, HostInfo, HostPlatform, MenuAction,
-    NotificationClickedEvent, OpenInExternalEditorRequest, ProviderAuthChangedEvent,
-    ScheduledTasksChangedEvent, SettingsRecoveryKind, SettingsRecoveryNotice, StartupRecoveryState,
-    StartupVaultError, ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent,
-    UiFailure, UncleanExitInfo,
+    CliPathInstallState, CliPathStatus, ExitPromptDismissedPayload, ExitPromptPayload, HostInfo,
+    HostPlatform, HostWakeEvent, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
+    ProviderAuthChangedEvent, ScheduledTasksChangedEvent, SettingsRecoveryKind,
+    SettingsRecoveryNotice, StartupRecoveryState, StartupVaultError, ThreadActivityEvent,
+    ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
+    WorkspaceLaunchRequestedEvent,
+};
+pub use typography::{
+    DEFAULT_CODE_FONT_SIZE, DEFAULT_CODE_FONT_STACK, DEFAULT_TERMINAL_FONT_SIZE,
+    DEFAULT_UI_FONT_SIZE, DEFAULT_UI_FONT_STACK, MAX_CODE_FONT_SIZE, MAX_FONT_FAMILY_CHARS,
+    MAX_TERMINAL_FONT_SIZE, MAX_UI_FONT_SIZE, MIN_CODE_FONT_SIZE, MIN_TERMINAL_FONT_SIZE,
+    MIN_UI_FONT_SIZE, format_css_font_stack, is_valid_font_family,
+    normalize_and_validate_font_family,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
@@ -84,6 +104,9 @@ pub const EXIT_SETTLING_EVENT: &str = "pamu://exit-settling";
 
 /// Tauri event channel emitted when watched Git metadata directories detect a debounced change.
 pub const GIT_CHANGED_EVENT: &str = "pamu://git-changed";
+
+/// Tauri event channel emitted when the desktop host detects an OS sleep/wake wall-clock jump.
+pub const HOST_WAKE_EVENT: &str = "pamu://host-wake";
 
 /// Tauri event channel forwarding OS notification clicks targeting a specific thread.
 pub const NOTIFICATION_CLICKED_EVENT: &str = "pamu://notification-clicked";
@@ -108,6 +131,9 @@ pub const THREADS_AUTO_ARCHIVED_EVENT: &str = "pamu://threads-auto-archived";
 
 /// Tauri event channel emitted when watched expanded workspace directories change on disk.
 pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";
+
+/// Tauri event channel delivering validated terminal `pamu .` / `<dir>` workspace launches.
+pub const WORKSPACE_LAUNCH_REQUESTED_EVENT: &str = "pamu://workspace-launch-requested";
 
 /// Tauri event channel carrying managed worktree creation progress and terminal outcomes.
 pub const WORKTREE_CREATION_PROGRESS_EVENT: &str = "pamu://worktree-creation-progress";
