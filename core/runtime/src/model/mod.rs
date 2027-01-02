@@ -10,8 +10,9 @@ mod trace;
 
 pub use archive::{
     ArchivedThreadSort, ArchivedThreadsPage, ArchivedThreadsQuery, ArchivedWorkspaceCount,
-    BatchDeleteThreadsResult, BatchThreadDeletePreview, DEFAULT_ARCHIVED_THREADS_PAGE_SIZE,
-    MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
+    BatchArchiveThreadsResult, BatchDeleteThreadsResult, BatchThreadDeletePreview,
+    BatchUpdateThreadTagsResult, DEFAULT_ARCHIVED_THREADS_PAGE_SIZE, MAX_ARCHIVED_BATCH_IDS,
+    MAX_ARCHIVED_THREADS_PAGE_SIZE,
 };
 pub use exit::{
     ActiveTurnSummary, ExitBlockerSource, PendingInteractionKind, PendingInteractionSummary,
@@ -269,6 +270,9 @@ pub struct Thread {
     pub reasoning_effort: Option<String>,
     pub pinned_at: Option<i64>,
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub tags: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

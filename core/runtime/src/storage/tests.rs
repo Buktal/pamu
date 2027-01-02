@@ -214,20 +214,21 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         reasoning_effort: None,
         pinned_at: None,
         archived_at: None,
+        tags: Vec::new(),
         created_at: 1000,
         updated_at: 1000,
     }
 }
 
-/// Verifies fresh 1.0 databases initialize all 18 baseline tables (`STRICT` / `WITHOUT ROWID`),
-/// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 1`.
+/// Verifies fresh databases initialize all 19 baseline tables (`STRICT` / `WITHOUT ROWID`),
+/// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 2`.
 #[test]
 fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
     let (store, reconciled) = Store::open(&path).unwrap();
     assert!(reconciled.is_empty());
-    assert_eq!(CURRENT_SCHEMA_VERSION, 1);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 2);
     assert_eq!(
         read_schema_version(&store.connection).unwrap(),
         CURRENT_SCHEMA_VERSION
@@ -301,6 +302,7 @@ fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
         "thread_search_docs",
         "thread_search_fts",
         "thread_session_cursors",
+        "thread_tags",
         "threads",
         "turn_checkpoints",
         "turn_items",
@@ -324,6 +326,103 @@ fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
         )
         .expect_err("STRICT table must reject text inside INTEGER column");
     assert!(matches!(strict_err, rusqlite::Error::SqliteFailure(_, _)));
+}
+
+/// Verifies opening an existing `user_version = 1` SQLite database upgrades cleanly to
+/// `user_version = 2` with `thread_tags` while preserving all existing workspaces and threads.
+#[test]
+fn migrates_v1_database_to_v2_preserving_data_and_adding_thread_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-v1.sqlite3");
+    let thread_id = {
+        let (mut store, _) = Store::open(&path).unwrap();
+        let mut thread = sample_thread(PathBuf::from("/tmp/v1-ws"), "codex");
+        thread.title = Some("Persisted v1 thread".into());
+        let id = thread.id;
+        store
+            .insert_thread_with_workspace(None, &mut thread, 1000)
+            .unwrap();
+        // Downgrade the database on disk to simulate an existing v1 database without `thread_tags`.
+        store
+            .connection
+            .execute_batch("DROP TABLE thread_tags; PRAGMA user_version = 1;")
+            .unwrap();
+        id
+    };
+
+    let (mut upgraded, _) = Store::open(&path).unwrap();
+    assert_eq!(
+        read_schema_version(&upgraded.connection).unwrap(),
+        CURRENT_SCHEMA_VERSION
+    );
+    let loaded = upgraded.thread(thread_id).unwrap();
+    assert_eq!(loaded.title.as_deref(), Some("Persisted v1 thread"));
+    assert!(loaded.tags.is_empty());
+
+    let (updated_ids, skipped_ids) = upgraded
+        .update_thread_tags_batch(&[thread_id], &["bugfix".into()], &[], 2000)
+        .unwrap();
+    assert_eq!(updated_ids, vec![thread_id]);
+    assert!(skipped_ids.is_empty());
+    assert_eq!(upgraded.thread(thread_id).unwrap().tags, vec!["bugfix"]);
+}
+
+/// Verifies thread tags trim whitespace, deduplicate case-insensitively, enforce the 32-char limit,
+/// persist across reloads, and cascade-delete when the owning thread is deleted.
+#[test]
+fn thread_tags_deduplicate_case_insensitively_and_cascade_on_thread_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tags.sqlite3");
+    let (mut store, _) = Store::open(&path).unwrap();
+    let mut thread = sample_thread(PathBuf::from("/tmp/tags-ws"), "codex");
+    let thread_id = thread.id;
+    store
+        .insert_thread_with_workspace(None, &mut thread, 1000)
+        .unwrap();
+
+    let overlong = "a".repeat(33);
+    let (updated, skipped) = store
+        .update_thread_tags_batch(
+            &[thread_id, Uuid::new_v4()],
+            &[
+                "  #Bugfix  ".into(),
+                "bugfix".into(),
+                "release".into(),
+                "   ".into(),
+                overlong,
+            ],
+            &[],
+            2000,
+        )
+        .unwrap();
+    assert_eq!(updated, vec![thread_id]);
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(
+        store.thread(thread_id).unwrap().tags,
+        vec!["Bugfix", "release"]
+    );
+    assert_eq!(
+        store.list_threads().unwrap()[0].tags,
+        vec!["Bugfix", "release"]
+    );
+
+    // Case-insensitive removal works regardless of input casing.
+    store
+        .update_thread_tags_batch(&[thread_id], &[], &["BUGFIX".into()], 2100)
+        .unwrap();
+    assert_eq!(store.thread(thread_id).unwrap().tags, vec!["release"]);
+
+    // Deleting the thread cascades its `thread_tags` rows.
+    store.delete_threads_batch(&[thread_id]).unwrap();
+    let remaining_tags: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_tags WHERE thread_id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_tags, 0);
 }
 
 /// Verifies `PRAGMA table_info` / SQLite `STRICT` + `WITHOUT ROWID` definitions and `thread_drafts`
@@ -3620,6 +3719,7 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
             reasoning_effort: None,
             pinned_at: None,
             archived_at: None,
+            tags: Vec::new(),
             created_at: idx as i64,
             updated_at: idx as i64,
         };

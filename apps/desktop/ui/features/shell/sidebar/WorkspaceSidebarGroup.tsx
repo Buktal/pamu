@@ -68,12 +68,17 @@ export interface WorkspaceSidebarGroupProps {
   activeThreadId: string | null;
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
+  showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   locale: string;
   platform?: HostPlatform;
   logFilePath?: string | null;
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
   onSelectThread: (thread: Thread, workspaceId: string) => void;
+  onToggleBulkSelectThread?: (thread: Thread, shiftKey: boolean) => void;
+  onEditThreadTags?: (thread: Thread) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onManageWorktrees?: (workspaceId: string) => void;
   canMoveUp?: boolean;
@@ -532,12 +537,17 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   activeThreadId,
   isSelectedWorkspace,
   isCollapsed,
+  showAllThreads = false,
+  selectionMode = false,
+  selectedThreadIds,
   locale,
   platform = "windows",
   logFilePath = null,
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
+  onToggleBulkSelectThread,
+  onEditThreadTags,
   onQuickNewThread,
   onManageWorktrees,
   canMoveUp = false,
@@ -570,7 +580,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   const { visible, remainingCount } = sliceVisibleWorkspaceThreads(
     threads,
     visibleUnpinnedLimit,
-    false,
+    showAllThreads,
   );
   const flags: WorkspaceActionFlags = {
     showManageWorktrees:
@@ -669,6 +679,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   thread={thread}
                   workspace={workspace}
                   isSelected={activeThreadId === thread.id}
+                  selectionMode={selectionMode}
+                  isBulkSelected={Boolean(selectedThreadIds?.has(thread.id))}
                   platform={platform}
                   logFilePath={logFilePath}
                   hostActionsAvailable={hostActionsAvailable}
@@ -681,6 +693,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   isExporting={exportingThreadId === thread.id}
                   locale={locale}
                   onSelect={handleSelectRow}
+                  onToggleBulkSelect={onToggleBulkSelectThread}
+                  onEditTags={onEditThreadTags}
                   onRename={onRenameThread}
                   onFork={onForkThread}
                   onTogglePin={onTogglePinThread}

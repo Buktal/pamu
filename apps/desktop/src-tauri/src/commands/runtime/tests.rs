@@ -49,6 +49,7 @@ fn stream_message_serializes_snapshot_and_event_variants() {
                 reasoning_effort: None,
                 pinned_at: None,
                 archived_at: None,
+                tags: Vec::new(),
                 created_at: 1,
                 updated_at: 1,
             },

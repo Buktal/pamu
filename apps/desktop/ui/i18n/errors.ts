@@ -603,6 +603,7 @@ export const errorsLocale = defineLocaleBundle({
       forkThreadFailed: "分叉对话失败，请检查工作区与智能体状态后重试。",
       renameThreadFailed: "重命名对话失败，请重试。",
       pinThreadFailed: "更新对话置顶状态失败，请重试。",
+      updateThreadTagsFailed: "更新对话标签失败，请重试。",
       archiveThreadFailed: "归档对话失败，请先停止正在执行的回复后重试。",
       restoreThreadFailed: "恢复对话失败，请重试。",
       previewDeleteFailed: "无法获取删除影响信息，请重试。",
@@ -673,6 +674,7 @@ export const errorsLocale = defineLocaleBundle({
         "Could not fork this chat. Check workspace and agent status and try again.",
       renameThreadFailed: "Could not rename this chat. Please try again.",
       pinThreadFailed: "Could not update pin state. Please try again.",
+      updateThreadTagsFailed: "Could not update chat tags. Please try again.",
       archiveThreadFailed:
         "Could not archive this chat. Stop any active reply and try again.",
       restoreThreadFailed: "Could not restore this chat. Please try again.",

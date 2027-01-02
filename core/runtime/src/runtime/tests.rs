@@ -168,6 +168,7 @@ mod resolver {
             reasoning_effort: None,
             pinned_at: None,
             archived_at: None,
+            tags: Vec::new(),
             created_at: 0,
             updated_at: 0,
         }

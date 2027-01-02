@@ -2,7 +2,10 @@
 //! execution settings updates, manual rename with title lock, pin/unpin, archive/restore,
 //! and archived thread queries. All SQLite I/O executes strictly outside `Mutex<State>`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use pamu_provider_api::PermissionMode;
 use uuid::Uuid;
@@ -11,7 +14,8 @@ use crate::{
     RuntimeError,
     host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS,
     model::{
-        ArchivedThreadsPage, ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchArchiveThreadsResult,
+        BatchUpdateThreadTagsResult, Thread, ThreadChange, ThreadDraftRecord,
         UpsertThreadDraftInput,
     },
     runtime::{AgentRuntime, work_status::ThreadSlotGuard},
@@ -376,6 +380,114 @@ impl AgentRuntime {
         self.publish_thread_metadata(thread_id, &updated).await;
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
+    }
+
+    /// Adds and/or removes custom tags across one or more threads in a single SQLite transaction.
+    pub async fn batch_update_thread_tags(
+        &self,
+        thread_ids: Vec<Uuid>,
+        add_tags: Vec<String>,
+        remove_tags: Vec<String>,
+    ) -> Result<BatchUpdateThreadTagsResult, RuntimeError> {
+        let mut seen = HashSet::new();
+        let unique_ids: Vec<Uuid> = thread_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let (mutable_ids, mut skipped_ids) = {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+            let mut mutable = Vec::new();
+            let mut skipped = Vec::new();
+            for id in unique_ids {
+                if state.deleting_threads.contains(&id) {
+                    skipped.push(id);
+                } else {
+                    mutable.push(id);
+                }
+            }
+            (mutable, skipped)
+        };
+        let now_ms = now_epoch_millis();
+        let (mut updated_threads, db_skipped) = self
+            .inner
+            .store
+            .write(move |store| {
+                let (updated_ids, missing_ids) = store.update_thread_tags_batch(
+                    &mutable_ids,
+                    &add_tags,
+                    &remove_tags,
+                    now_ms,
+                )?;
+                let mut threads = Vec::with_capacity(updated_ids.len());
+                for id in updated_ids {
+                    if let Ok(thread) = store.thread(id) {
+                        threads.push(thread);
+                    }
+                }
+                Ok((threads, missing_ids))
+            })
+            .await?;
+        skipped_ids.extend(db_skipped);
+        self.annotate_threads_instance_status(&mut updated_threads)
+            .await;
+        Ok(BatchUpdateThreadTagsResult {
+            updated_threads,
+            skipped_thread_ids: skipped_ids,
+        })
+    }
+
+    /// Archives a batch of idle threads while skipping running, pending-approval, already-archived,
+    /// or missing threads.
+    pub async fn archive_threads_batch(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchArchiveThreadsResult, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let mut seen = HashSet::new();
+        let unique_ids: Vec<Uuid> = thread_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let active_flags = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut rows = Vec::with_capacity(unique_ids.len());
+                for id in unique_ids {
+                    let is_active = store
+                        .thread(id)
+                        .ok()
+                        .is_some_and(|thread| thread.archived_at.is_none());
+                    rows.push((id, is_active));
+                }
+                Ok(rows)
+            })
+            .await?;
+
+        let mut archived_thread_ids = Vec::new();
+        let mut skipped_thread_ids = Vec::new();
+        for (thread_id, is_active) in active_flags {
+            if !is_active {
+                skipped_thread_ids.push(thread_id);
+                continue;
+            }
+            match self.archive_thread(thread_id).await {
+                Ok(_) => archived_thread_ids.push(thread_id),
+                Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ActiveTurnCannotArchive
+                    | crate::error::RuntimeCoreError::ThreadNotFound,
+                )) => skipped_thread_ids.push(thread_id),
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(BatchArchiveThreadsResult {
+            archived_thread_ids,
+            skipped_thread_ids,
+        })
     }
 
     /// Attempts to auto-archive one inactive candidate thread without interrupting active or deleting work.
