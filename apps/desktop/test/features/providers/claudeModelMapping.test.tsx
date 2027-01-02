@@ -72,6 +72,7 @@ function makeClaudeInstance(
     lastReasoningEffort: null,
     hiddenModels: [],
     favoriteModels: [],
+    costMultiplierBps: null,
   };
 }
 
