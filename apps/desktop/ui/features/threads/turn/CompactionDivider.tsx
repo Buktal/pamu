@@ -255,7 +255,7 @@ export function CompactionDivider({
       {item.status === "failed" && item.error && (
         <p
           data-testid="compaction-error-detail"
-          className="max-w-4xl text-center text-xs whitespace-pre-wrap break-words text-destructive-surface-foreground"
+          className="max-w-4xl text-center text-xs whitespace-pre-wrap wrap-break-word text-destructive-surface-foreground"
         >
           {item.error}
         </p>

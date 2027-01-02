@@ -443,7 +443,7 @@ export const MarkdownContent = memo(function MarkdownContent({
       fallbackRender={() => (
         <div
           className={cn(
-            "text-base whitespace-pre-wrap break-words text-foreground",
+            "text-base whitespace-pre-wrap wrap-break-word text-foreground",
             className,
           )}
         >
@@ -456,7 +456,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           ref={containerRef}
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full wrap-break-word text-base leading-[1.75] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >

@@ -254,7 +254,7 @@ export function ExternalMcpFormDialogBody({
             role="status"
             aria-live="polite"
             data-testid="mcp-form-validation-error"
-            className="whitespace-pre-wrap break-words"
+            className="whitespace-pre-wrap wrap-break-word"
           >
             {controller.validationError}
           </FormFieldError>

@@ -728,7 +728,7 @@ export function ComposerEditor({
                   </div>
                 }
                 className={cn(
-                  "max-h-40 w-full overflow-y-auto bg-transparent text-base text-foreground break-words focus:outline-none",
+                  "max-h-40 w-full overflow-y-auto bg-transparent text-base text-foreground wrap-break-word focus:outline-none",
                   minHeightClass,
                   disabled && "cursor-not-allowed opacity-60",
                 )}

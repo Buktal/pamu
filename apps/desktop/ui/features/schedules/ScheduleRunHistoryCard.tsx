@@ -186,12 +186,12 @@ function ScheduleRunHistoryRow({
               <AppPopoverContent
                 align="start"
                 side="bottom"
-                className="max-h-72 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto break-words p-3 text-xs text-popover-foreground shadow-md"
+                className="max-h-72 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto wrap-break-word p-3 text-xs text-popover-foreground shadow-md"
               >
                 {summary && (
                   <div
                     data-testid="schedules-run-detail-summary"
-                    className="whitespace-pre-wrap break-words"
+                    className="whitespace-pre-wrap wrap-break-word"
                   >
                     {summary}
                   </div>
@@ -205,7 +205,7 @@ function ScheduleRunHistoryRow({
                     </span>
                     <pre
                       data-testid="schedules-run-gate-output"
-                      className="max-h-44 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground"
+                      className="max-h-44 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-2 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground"
                     >
                       {gateOutput}
                     </pre>

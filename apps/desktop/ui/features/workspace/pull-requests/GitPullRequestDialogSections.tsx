@@ -158,7 +158,7 @@ export function GitPullRequestUnavailableSection({
             {prepare.message && (
               <span
                 className={cn(
-                  "break-words font-mono text-xs",
+                  "wrap-break-word font-mono text-xs",
                   guidance.tone === "neutral"
                     ? "text-muted-foreground"
                     : "text-current",

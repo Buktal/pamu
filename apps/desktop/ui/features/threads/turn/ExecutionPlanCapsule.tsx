@@ -157,7 +157,7 @@ export function ExecutionPlanCapsule({ plan }: ExecutionPlanCapsuleProps) {
                   )}
                   <span
                     className={cn(
-                      "min-w-0 flex-1 leading-snug break-words",
+                      "min-w-0 flex-1 leading-snug wrap-break-word",
                       step.status === "completed"
                         ? "text-subtle-foreground line-through"
                         : "text-foreground",

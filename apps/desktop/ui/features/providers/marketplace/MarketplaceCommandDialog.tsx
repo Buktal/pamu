@@ -287,7 +287,7 @@ export function MarketplaceCommandDialogBody({
               </div>
               <pre
                 data-testid="marketplace-command-code"
-                className="overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground"
+                className="overflow-x-auto whitespace-pre-wrap wrap-anywhere font-mono text-xs text-foreground"
               >
                 {guidance.command}
               </pre>

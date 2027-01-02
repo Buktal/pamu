@@ -180,7 +180,7 @@ export function ProviderStatusLine({
           >
             {problem.summary}
             {problem.detail && (
-              <span className="block break-words [overflow-wrap:anywhere] text-subtle-foreground">
+              <span className="block wrap-anywhere text-subtle-foreground">
                 {problem.detail}
               </span>
             )}
@@ -188,7 +188,7 @@ export function ProviderStatusLine({
         );
       })}
       {showReason && (
-        <p className="whitespace-pre-line break-words text-sm text-destructive-surface-foreground">
+        <p className="whitespace-pre-line wrap-break-word text-sm text-destructive-surface-foreground">
           {localizeUnavailableReason(readiness.errorReason, t)}
         </p>
       )}

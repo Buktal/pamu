@@ -186,7 +186,7 @@ function WorktreeCreationOutputSection({
       </Pressable>
       <Collapsible open={expanded}>
         <SmoothCollapsibleContent>
-          <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-foreground">
+          <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere text-foreground">
             {output}
           </pre>
         </SmoothCollapsibleContent>
@@ -305,7 +305,7 @@ export function WorktreeCreationStage({
       >
         {creation.promptText.trim().length > 0 && (
           <div className="flex justify-end">
-            <div className="max-w-xl rounded-xl rounded-tr-xs bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap break-words text-message-user-foreground">
+            <div className="max-w-xl rounded-xl rounded-tr-xs bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap wrap-break-word text-message-user-foreground">
               {creation.promptText}
             </div>
           </div>

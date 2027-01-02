@@ -43,11 +43,11 @@ function UserSteerPayload({
     <>
       <SentSelectionQuotesList quotes={parsed.quotes} />
       {parsed.visiblePrompt ? (
-        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground">
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap wrap-break-word text-base leading-[1.7] text-foreground">
           {parsed.visiblePrompt}
         </p>
       ) : parsed.quotes.length === 0 ? (
-        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-subtle-foreground">
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap wrap-break-word text-base leading-[1.7] text-subtle-foreground">
           {t("trace.emptyPayload")}
         </p>
       ) : null}
@@ -131,11 +131,11 @@ function UserTurnPayload({
     <>
       <SentSelectionQuotesList quotes={parsedPrompt.quotes} />
       {parsedPrompt.visiblePrompt ? (
-        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground">
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap wrap-break-word text-base leading-[1.7] text-foreground">
           {parsedPrompt.visiblePrompt}
         </p>
       ) : parsedPrompt.quotes.length === 0 ? (
-        <p className="m-0 w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-subtle-foreground">
+        <p className="m-0 w-full min-w-0 whitespace-pre-wrap wrap-break-word text-base leading-[1.7] text-subtle-foreground">
           {t("trace.emptyPayload")}
         </p>
       ) : null}
@@ -349,7 +349,7 @@ function SubagentSummaryPayload({
       )}
       {item.promptPreview && (
         <PayloadSection title={t("trace.sectionPrompt")} first={!item.error}>
-          <p className="m-0 whitespace-pre-wrap break-words text-sm leading-[1.6] text-muted-foreground">
+          <p className="m-0 whitespace-pre-wrap wrap-break-word text-sm leading-[1.6] text-muted-foreground">
             {item.promptPreview}
           </p>
         </PayloadSection>
@@ -549,7 +549,7 @@ export function TraceInspectorPayload({
           )}
           <div
             data-testid="trace-reasoning-content"
-            className="w-full min-w-0 whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground"
+            className="w-full min-w-0 whitespace-pre-wrap wrap-break-word text-base leading-[1.7] text-foreground"
           >
             {resolved.text || t("trace.emptyPayload")}
           </div>

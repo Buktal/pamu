@@ -125,7 +125,7 @@ function DeepLinkConfirmationDetails({
         ) : null}
         <div
           data-testid="deep-link-workspace-path"
-          className="max-h-28 overflow-auto font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
+          className="max-h-28 overflow-auto font-mono text-sm wrap-anywhere text-foreground select-all"
         >
           {item.path}
         </div>
@@ -143,7 +143,7 @@ function DeepLinkConfirmationDetails({
         ) : null}
         <div
           data-testid="deep-link-workspace-path"
-          className="max-h-20 overflow-auto font-mono text-sm break-words [overflow-wrap:anywhere] text-muted-foreground select-all"
+          className="max-h-20 overflow-auto font-mono text-sm wrap-anywhere text-muted-foreground select-all"
         >
           {item.workspacePath}
         </div>
@@ -152,7 +152,7 @@ function DeepLinkConfirmationDetails({
         <div className="border-t border-border-subtle pt-2">
           <div
             data-testid="deep-link-prompt-preview"
-            className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-foreground"
+            className="text-sm whitespace-pre-wrap wrap-anywhere text-foreground"
           >
             {item.promptPreview}
           </div>

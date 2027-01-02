@@ -149,7 +149,7 @@ function RemovalBlockersAlert({
                 })}
               </span>
               {blocker.labels.length > 0 && (
-                <span className="mt-0.5 block break-words [overflow-wrap:anywhere] font-mono text-muted-foreground">
+                <span className="mt-0.5 block wrap-anywhere font-mono text-muted-foreground">
                   {blocker.labels.join(", ")}
                 </span>
               )}

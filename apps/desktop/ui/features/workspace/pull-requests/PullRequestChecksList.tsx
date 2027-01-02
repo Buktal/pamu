@@ -221,7 +221,7 @@ function PullRequestCheckLogPreview({
         <>
           <pre
             data-testid={`pr-check-log-excerpt-${check.name}`}
-            className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-foreground"
+            className="m-0 max-h-40 overflow-auto whitespace-pre-wrap wrap-break-word font-mono text-xs text-foreground"
           >
             {result.excerpt}
           </pre>

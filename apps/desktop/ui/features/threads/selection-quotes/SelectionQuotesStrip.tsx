@@ -226,7 +226,7 @@ export function SelectionQuoteHoverCardBody({
         {originLabel}
       </div>
       {showText ? (
-        <p className="line-clamp-8 whitespace-pre-wrap break-words text-foreground">
+        <p className="line-clamp-8 whitespace-pre-wrap wrap-break-word text-foreground">
           {quote.text}
         </p>
       ) : null}
@@ -238,7 +238,7 @@ export function SelectionQuoteHoverCardBody({
           <div className="mb-0.5 font-medium text-muted-foreground">
             {t("selectionBar.pptxNoteLabel")}
           </div>
-          <p className="whitespace-pre-wrap break-words text-foreground">
+          <p className="whitespace-pre-wrap wrap-break-word text-foreground">
             {quote.pptxElement.comment}
           </p>
         </div>

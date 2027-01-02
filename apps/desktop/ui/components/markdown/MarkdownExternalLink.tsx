@@ -89,7 +89,7 @@ export function MarkdownExternalLink({
               openExternalTarget(classified.url, defaultTarget);
             }}
             className={cn(
-              "break-words font-medium text-info-surface-foreground no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "wrap-break-word font-medium text-info-surface-foreground no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               className,
             )}
           />

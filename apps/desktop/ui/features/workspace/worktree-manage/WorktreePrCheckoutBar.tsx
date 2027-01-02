@@ -118,7 +118,7 @@ export function WorktreePrCheckoutBar({
           density="compact"
           data-testid="managed-worktrees-pr-error"
           description={
-            <span className="min-w-0 whitespace-pre-wrap break-words">
+            <span className="min-w-0 whitespace-pre-wrap wrap-break-word">
               {errorMessage}
             </span>
           }

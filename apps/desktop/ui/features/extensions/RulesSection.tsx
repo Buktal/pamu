@@ -167,7 +167,7 @@ function RuleDetailDialog({
                   </div>
                   <pre
                     data-testid="rule-detail-preview"
-                    className="m-0 max-h-72 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-foreground"
+                    className="m-0 max-h-72 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground"
                   >
                     {rule.preview}
                   </pre>

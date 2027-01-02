@@ -50,7 +50,7 @@ export function UserSteerRow({
     >
       <div
         className={cn(
-          "flex max-w-full flex-col gap-1.5 rounded-xl rounded-tr-xs border bg-message-user px-3.5 py-2 text-base whitespace-pre-wrap break-words text-foreground @[624px]/conversation:max-w-lg",
+          "flex max-w-full flex-col gap-1.5 rounded-xl rounded-tr-xs border bg-message-user px-3.5 py-2 text-base whitespace-pre-wrap wrap-break-word text-foreground @[624px]/conversation:max-w-lg",
           isRejected ? "border-destructive/30 opacity-85" : "border-border",
         )}
       >
@@ -118,7 +118,7 @@ export function UserSteerRow({
         ) : (
           <CornerUpRight className="mt-0.5 size-3 shrink-0" />
         )}
-        <span className="min-w-0 break-words">{statusLabel}</span>
+        <span className="min-w-0 wrap-break-word">{statusLabel}</span>
       </div>
     </div>
   );

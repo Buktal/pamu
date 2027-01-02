@@ -219,10 +219,10 @@ describe("GitPullRequestDialogBody", () => {
     expect(permHtml).toContain("gh auth refresh -s repo");
     expect(permHtml).toContain('data-testid="pr-recheck-action"');
     expect(permHtml).toContain(
-      'class="break-words font-mono text-xs text-current"',
+      'class="wrap-break-word font-mono text-xs text-current"',
     );
     expect(permHtml).not.toContain(
-      'class="break-words font-mono text-xs text-muted-foreground"',
+      'class="wrap-break-word font-mono text-xs text-muted-foreground"',
     );
 
     const unsupportedHtml = await renderDialog(
@@ -268,7 +268,7 @@ describe("GitPullRequestDialogBody", () => {
       i18n.t("pullRequests.unavailableUnsupportedHostNoLinkDescription"),
     );
     expect(unsupportedNoLinkZhHtml).toContain(
-      'class="break-words font-mono text-xs text-muted-foreground"',
+      'class="wrap-break-word font-mono text-xs text-muted-foreground"',
     );
     expect(unsupportedNoLinkZhHtml).not.toContain(
       i18n.t("pullRequests.unavailableUnsupportedHostDescription"),

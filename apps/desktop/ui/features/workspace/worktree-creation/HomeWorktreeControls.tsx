@@ -275,7 +275,7 @@ export function HomeWorktreePickerPanel({
               density="compact"
               data-testid="worktree-options-load-error"
               description={
-                <span className="min-w-0 whitespace-pre-wrap break-words">
+                <span className="min-w-0 whitespace-pre-wrap wrap-break-word">
                   {loadError}
                 </span>
               }

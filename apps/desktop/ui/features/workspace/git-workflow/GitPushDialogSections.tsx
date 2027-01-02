@@ -145,7 +145,7 @@ export function GitPushVerificationCard({
           </span>
           <span
             data-testid="git-push-remote-url"
-            className="min-w-0 break-words [overflow-wrap:anywhere] text-right font-mono text-xs text-muted-foreground"
+            className="min-w-0 wrap-anywhere text-right font-mono text-xs text-muted-foreground"
           >
             {preview.remoteUrl}
           </span>
@@ -423,7 +423,7 @@ export function GitPushFailureSection({
               </span>
             </Button>
           </div>
-          <pre className="m-0 max-h-36 min-h-16 w-full overflow-y-auto rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
+          <pre className="m-0 max-h-36 min-h-16 w-full overflow-y-auto rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground">
             {details}
           </pre>
         </div>

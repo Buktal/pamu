@@ -288,7 +288,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
               onMouseLeave={(event) =>
                 schedulePointerClose(event.relatedTarget)
               }
-              className="max-w-[calc(100vw-1rem)] whitespace-normal break-words text-center tabular-nums sm:max-w-md"
+              className="max-w-[calc(100vw-1rem)] whitespace-normal wrap-break-word text-center tabular-nums sm:max-w-md"
             >
               {activeCell?.label}
             </AppTooltipContent>

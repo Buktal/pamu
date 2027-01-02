@@ -89,7 +89,7 @@ function SubagentPromptCard({ prompt }: { prompt: string }) {
             : undefined
         }
         className={cn(
-          "whitespace-pre-wrap break-words transition-[max-height] duration-200 ease-out motion-reduce:transition-none",
+          "whitespace-pre-wrap wrap-break-word transition-[max-height] duration-200 ease-out motion-reduce:transition-none",
           collapsed && "overflow-hidden pamu-user-bubble-collapsed-mask",
         )}
       >
@@ -208,7 +208,7 @@ function SubagentTraceEntryCard({
         </Pressable>
         {entry.text && (
           <SmoothCollapsibleContent>
-            <div className="ml-2 border-l border-border py-0.5 pl-3.5 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground">
+            <div className="ml-2 border-l border-border py-0.5 pl-3.5 text-base leading-relaxed whitespace-pre-wrap wrap-break-word text-subtle-foreground">
               {entry.text}
             </div>
           </SmoothCollapsibleContent>
@@ -297,17 +297,17 @@ function SubagentTraceEntryCard({
           <SmoothCollapsibleContent>
             <div className="ml-2 flex flex-col gap-1.5 border-l border-border pl-4">
               {entry.inputPreview && (
-                <pre className="pamu-code-body m-0 max-h-36 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-foreground">
+                <pre className="pamu-code-body m-0 max-h-36 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono whitespace-pre-wrap wrap-break-word text-foreground">
                   {entry.inputPreview}
                 </pre>
               )}
               {entry.output && (
-                <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-muted-foreground">
+                <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono whitespace-pre-wrap wrap-break-word text-muted-foreground">
                   {entry.output}
                 </pre>
               )}
               {entry.error && (
-                <div className="rounded-lg bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words text-destructive-surface-foreground">
+                <div className="rounded-lg bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap wrap-break-word text-destructive-surface-foreground">
                   {entry.error}
                 </div>
               )}
@@ -331,7 +331,7 @@ function SubagentTraceEntryCard({
         className="flex items-start gap-2 py-0.5 text-base text-muted-foreground"
       >
         <ListTodo className="mt-1 size-4 shrink-0 text-subtle-foreground" />
-        <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+        <div className="min-w-0 flex-1 whitespace-pre-wrap wrap-break-word">
           {entry.text ?? entry.title ?? t("thread.planUpdateRowLabel")}
         </div>
       </div>
@@ -512,7 +512,7 @@ export function SubagentDetailPaneContent({
                 description={t("subagents.detailSummaryOnlyNotice")}
               />
               {item.summary && (
-                <div className="rounded-xl bg-surface-recessed px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words text-muted-foreground">
+                <div className="rounded-xl bg-surface-recessed px-3.5 py-2.5 text-sm whitespace-pre-wrap wrap-break-word text-muted-foreground">
                   {item.summary}
                 </div>
               )}

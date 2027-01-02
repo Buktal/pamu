@@ -226,7 +226,7 @@ export const UserMessageRow = memo(function UserMessageRow({
       <div
         data-testid="user-message-bubble"
         data-collapsed={isCollapsed ? "true" : "false"}
-        className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-border bg-message-user px-4 py-3 text-base whitespace-pre-wrap break-words text-foreground @[624px]/conversation:max-w-xl"
+        className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-border bg-message-user px-4 py-3 text-base whitespace-pre-wrap wrap-break-word text-foreground @[624px]/conversation:max-w-xl"
       >
         <div className="relative min-w-0 flex-1">
           <div

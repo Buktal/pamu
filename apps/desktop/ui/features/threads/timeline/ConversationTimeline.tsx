@@ -311,7 +311,7 @@ export function ConversationTimeline({
 
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-background to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-linear-to-t from-background to-transparent"
       />
 
       {!pinnedToBottom && rows.length > 0 && (

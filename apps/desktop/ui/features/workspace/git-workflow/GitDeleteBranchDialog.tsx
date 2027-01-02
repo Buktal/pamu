@@ -77,7 +77,7 @@ function GitDeleteBranchError({ error }: { error: string | null }) {
       data-testid="git-delete-branch-error"
       icon={<AlertCircle />}
       description={
-        <span className="whitespace-pre-wrap break-words">{error}</span>
+        <span className="whitespace-pre-wrap wrap-break-word">{error}</span>
       }
       className="rounded-xl py-2.5"
     />
