@@ -6,7 +6,9 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     error::RuntimeCoreError,
-    model::{RegenerateTurnInput, SteerTurnInput, SteerTurnResult, ThreadChange, Turn},
+    model::{
+        RegenerateTurnInput, RegenerateTurnResult, SteerTurnInput, SteerTurnResult, ThreadChange,
+    },
     runtime::{
         AgentRuntime,
         commands::{
@@ -240,17 +242,18 @@ impl AgentRuntime {
         })
     }
 
-    /// Re-stages claimed attachments from a source turn into fresh staged files for regeneration.
+    /// Re-stages claimed attachments from a source turn into fresh staged files for regeneration,
+    /// returning staged IDs, attachment metadata, and the count of missing attachments skipped.
     async fn stage_attachments_for_regenerate(
         &self,
         thread_id: Uuid,
         source_attachments: Vec<TurnAttachmentMeta>,
-    ) -> Result<(Vec<String>, Vec<TurnAttachmentMeta>), RuntimeError> {
+    ) -> Result<(Vec<String>, Vec<TurnAttachmentMeta>, u32), RuntimeError> {
         if source_attachments.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), 0));
         }
         let mgr = self.inner.attachments.clone();
-        let (staged, _skipped) = tokio::task::spawn_blocking(move || {
+        let (staged, skipped) = tokio::task::spawn_blocking(move || {
             mgr.stage_claimed_attachments(thread_id, &source_attachments)
         })
         .await
@@ -273,16 +276,17 @@ impl AgentRuntime {
                 claimed_path: None,
             })
             .collect();
-        Ok((ids, metas))
+        Ok((ids, metas, skipped))
     }
 
-    /// Regenerates the latest settled (`Completed` or `Interrupted`) standard turn in `thread_id`,
-    /// preserving its prompt, references, skills, and re-cloned attachments under the caller's settings.
+    /// Replays or regenerates the latest settled (`Completed`, `Interrupted`, or `Failed`) standard
+    /// turn in `thread_id`, preserving its prompt, references, skills, and re-cloned attachments
+    /// under the caller's execution settings while reporting any skipped missing attachments.
     pub async fn regenerate_turn(
         &self,
         thread_id: Uuid,
         input: RegenerateTurnInput,
-    ) -> Result<Turn, RuntimeError> {
+    ) -> Result<RegenerateTurnResult, RuntimeError> {
         self.flush_committing_turns(thread_id).await?;
         let (record, latest_standard) = self
             .inner
@@ -301,7 +305,7 @@ impl AgentRuntime {
         if latest_standard.id != input.source_turn_id
             || !matches!(
                 latest_standard.status,
-                TurnStatus::Completed | TurnStatus::Interrupted
+                TurnStatus::Completed | TurnStatus::Interrupted | TurnStatus::Failed
             )
         {
             return Err(RuntimeError::Core(RuntimeCoreError::TurnNotFound));
@@ -315,7 +319,7 @@ impl AgentRuntime {
         }
         ensure_no_active_restore(&self.inner, &record)?;
 
-        let (staged_ids, attachment_metas) = self
+        let (staged_ids, attachment_metas, skipped_attachment_count) = self
             .stage_attachments_for_regenerate(thread_id, latest_standard.attachments.clone())
             .await?;
         let new_turn_id = Uuid::new_v4();
@@ -342,10 +346,14 @@ impl AgentRuntime {
             return Err(err);
         }
         let snapshot = self.snapshot(thread_id).await?;
-        snapshot
+        let turn = snapshot
             .turns
             .into_iter()
             .find(|turn| turn.id == new_turn_id)
-            .ok_or(RuntimeError::Core(RuntimeCoreError::TurnNotFound))
+            .ok_or(RuntimeError::Core(RuntimeCoreError::TurnNotFound))?;
+        Ok(RegenerateTurnResult {
+            turn,
+            skipped_attachment_count,
+        })
     }
 }

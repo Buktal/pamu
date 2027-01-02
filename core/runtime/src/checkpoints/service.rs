@@ -368,12 +368,13 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
         turn_id: Uuid,
         _workspace_id: Option<Uuid>,
         execution_root: PathBuf,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> CheckpointHookFuture<'_, ()> {
         let weak = self.weak.clone();
         Box::pin(async move {
             if let Some(inner) = weak.upgrade() {
                 CheckpointService { inner }
-                    .handle_capture_before(thread_id, turn_id, execution_root)
+                    .handle_capture_before(thread_id, turn_id, execution_root, cancel)
                     .await;
             }
         })

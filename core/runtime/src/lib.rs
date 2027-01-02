@@ -94,10 +94,9 @@ pub use redaction::{REDACTED_MARKER, redact_absolute_paths, redact_secrets};
 pub use runtime::{
     AgentRuntime, CatalogCachePolicy, CompactionPolicy, DefaultProviderInstanceResolver,
     ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy, MAX_CATALOG_PROVIDER_BUCKETS,
-    MAX_POST_COMPACTION_TURNS_PER_THREAD, NoopWorkspaceCommandRulesProvider,
-    RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder, RuntimeOptions, RuntimeServices,
-    RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ThreadProvenance, ThreadSubscription,
-    WorkspaceCommandRulesProvider, rewind_thread_with_services,
+    NoopWorkspaceCommandRulesProvider, RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder, RuntimeOptions,
+    RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ThreadProvenance,
+    ThreadSubscription, WorkspaceCommandRulesProvider, rewind_thread_with_services,
 };
 pub use scheduled_tasks::{
     MAX_RICH_PROMPT_SCAN_DEPTH, MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS,

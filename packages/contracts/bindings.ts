@@ -653,9 +653,9 @@ export const commands = {
 	/** Injects mid-turn user guidance into a running steer-capable turn on `thread_id`. */
 	agentSteerTurn: (threadId: string, input: SteerTurnInput, options?: InvokeOptions) =>
 		typedError<SteerTurnResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_steer_turn", { threadId, input }, options)),
-	/** Regenerates the latest settled standard turn on `thread_id` with current execution settings. */
+	/** Regenerates or retries the latest settled standard turn on `thread_id` with current execution settings. */
 	agentRegenerateTurn: (threadId: string, input: RegenerateTurnInput, options?: InvokeOptions) =>
-		typedError<Turn, CommandFailureEnvelope>(__TAURI_INVOKE("agent_regenerate_turn", { threadId, input }, options)),
+		typedError<RegenerateTurnResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_regenerate_turn", { threadId, input }, options)),
 	/** Cancels one active native subagent on `thread_id` without interrupting the parent turn. */
 	agentCancelSubagent: (threadId: string, nativeSubagentId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_cancel_subagent", { threadId, nativeSubagentId }, options)),
@@ -3279,12 +3279,21 @@ export type ReconciledTurn = {
 	hasNativeSession: boolean,
 };
 
-/**  Request to regenerate the latest settled standard turn in a thread using current execution settings. */
+/**  Request to regenerate or retry the latest settled standard turn in a thread using current execution settings. */
 export type RegenerateTurnInput = {
 	sourceTurnId: string,
 	permissionMode?: PermissionMode | null,
 	modelId?: string | null,
 	reasoningEffort?: string | null,
+};
+
+/**
+ *  Outcome returned after replaying or regenerating a settled standard turn, including how many
+ *  original claimed attachments could not be cloned from disk.
+ */
+export type RegenerateTurnResult = {
+	turn: Turn,
+	skippedAttachmentCount: number,
 };
 
 /**  Request payload for removing one managed worktree through the synchronous removal gate. */

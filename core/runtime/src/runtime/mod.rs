@@ -38,7 +38,7 @@ pub use self::commands::ThreadProvenance;
 pub(crate) use self::commands::{
     PrepareScheduledThreadRequest, PreparedScheduledThread, ScheduledThreadPrepMode,
 };
-pub use self::compaction::{CompactionPolicy, MAX_POST_COMPACTION_TURNS_PER_THREAD};
+pub use self::compaction::CompactionPolicy;
 pub use self::connection::INTERRUPT_DEADLINE;
 pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook, PostTurnAfterGuard};
 pub use self::resolver::DefaultProviderInstanceResolver;
