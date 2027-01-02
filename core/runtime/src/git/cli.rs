@@ -47,26 +47,27 @@ pub(crate) const STRIPPED_GIT_ENV_VARS: &[&str] = &[
 ];
 
 /// Non-interactive deterministic environment variables applied to every child `git` invocation.
+/// Forces English diagnostics via `LANGUAGE=C` and `LC_MESSAGES=C` without overriding `LC_CTYPE`
+/// or `LANG`, preserving the user's UTF-8 locale for Git hooks (pre-commit, commit-msg, husky).
 pub(crate) const HARDENED_GIT_ENV_OVERRIDES: &[(&str, &str)] = &[
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_PAGER", "cat"),
     ("PAGER", "cat"),
     ("TERM", "dumb"),
     ("LANGUAGE", "C"),
-    ("LC_ALL", "C"),
-    ("LANG", "C"),
+    ("LC_MESSAGES", "C"),
     ("GIT_TERMINAL_PROMPT", "0"),
 ];
 
-/// Deterministic locale and pager environment variables for user-initiated remote Git operations
-/// (`git push`) that MUST preserve the user's native SSH agent and credential helper configuration.
+/// Deterministic English message locale and pager overrides for user-initiated remote Git operations
+/// (`git push`, `fetch`, `pull`) that preserve the user's UTF-8 `LC_CTYPE`/`LANG`, native SSH agent,
+/// and credential helper configuration.
 pub(crate) const INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES: &[(&str, &str)] = &[
     ("GIT_OPTIONAL_LOCKS", "0"),
     ("GIT_PAGER", "cat"),
     ("PAGER", "cat"),
     ("LANGUAGE", "C"),
-    ("LC_ALL", "C"),
-    ("LANG", "C"),
+    ("LC_MESSAGES", "C"),
 ];
 
 /// Default maximum stdout bytes buffered for non-diff metadata/status commands (16 MiB).
@@ -84,22 +85,51 @@ pub(super) const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// Default debounce duration for Git metadata filesystem notifications.
 pub(crate) const GIT_WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// Removes `LC_ALL` so `LC_MESSAGES=C` takes precedence over inherited `LC_ALL`, forwarding a
+/// non-C/POSIX `LC_ALL` into `LC_CTYPE` when neither `LC_CTYPE` nor `LANG` is already set.
+pub(super) fn neutralize_lc_all_preserving_ctype<F>(command: &mut Command, get_env: F)
+where
+    F: Fn(&str) -> Option<String>,
+{
+    command.env_remove("LC_ALL");
+    let has_ctype_or_lang = ["LC_CTYPE", "LANG"].iter().any(|key| {
+        get_env(key)
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|val| !val.is_empty())
+    });
+    if !has_ctype_or_lang
+        && let Some(parent_lc_all) =
+            get_env("LC_ALL")
+                .map(|val| val.trim().to_string())
+                .filter(|val| {
+                    !val.is_empty()
+                        && !val.eq_ignore_ascii_case("c")
+                        && !val.eq_ignore_ascii_case("posix")
+                })
+    {
+        command.env("LC_CTYPE", parent_lc_all);
+    }
+}
+
 /// Applies Pamu's stripped Git environment variables and non-interactive overrides to an async `Command`.
 pub(crate) fn apply_hardened_git_env_async(command: &mut Command) {
     for var in STRIPPED_GIT_ENV_VARS {
         command.env_remove(var);
     }
+    neutralize_lc_all_preserving_ctype(command, |key| std::env::var(key).ok());
     for &(key, value) in HARDENED_GIT_ENV_OVERRIDES {
         command.env(key, value);
     }
 }
 
-/// Applies stripped repo-selector env vars and English locale overrides to an async remote `git` `Command`
-/// while intentionally preserving user-native SSH and Git credential helper environment variables.
+/// Applies stripped repo-selector env vars and English message locale overrides to an async remote `git` `Command`
+/// while intentionally preserving user-native UTF-8 `LC_CTYPE`/`LANG`, SSH, and credential helper variables.
 pub(crate) fn apply_interactive_remote_git_env_async(command: &mut Command) {
     for var in STRIPPED_GIT_ENV_VARS {
         command.env_remove(var);
     }
+    neutralize_lc_all_preserving_ctype(command, |key| std::env::var(key).ok());
     for &(key, value) in INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES {
         command.env(key, value);
     }

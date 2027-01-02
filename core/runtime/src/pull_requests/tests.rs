@@ -73,7 +73,7 @@ fn builds_compare_urls_for_github_gitlab_gitea_and_bitbucket() {
     let gh = parse_remote_repository("git@github.com:Buktal/pamu.git").unwrap();
     assert_eq!(
         build_compare_url(&gh, Some("main"), "feat/git delivery").as_deref(),
-        Some("https://github.com/Buktal/pamu/compare/main...feat%2Fgit%20delivery?expand=1")
+        Some("https://github.com/Buktal/pamu/compare/main...feat/git%20delivery?expand=1")
     );
 
     let gl = parse_remote_repository("https://gitlab.com/org/sub/app.git").unwrap();
@@ -87,7 +87,7 @@ fn builds_compare_urls_for_github_gitlab_gitea_and_bitbucket() {
     let gitea = parse_remote_repository("https://codeberg.org/alice/demo.git").unwrap();
     assert_eq!(
         build_compare_url(&gitea, Some("main"), "fix/bug").as_deref(),
-        Some("https://codeberg.org/alice/demo/compare/main...fix%2Fbug")
+        Some("https://codeberg.org/alice/demo/compare/main...fix/bug")
     );
 
     let bb = parse_remote_repository("https://bitbucket.org/org/repo.git").unwrap();
@@ -549,6 +549,7 @@ mod service_and_cache_tests {
             is_draft: draft,
             head_branch: head_branch.into(),
             head_owner: None,
+            is_cross_repository: Some(false),
             base_branch: base_branch.into(),
             author_login: Some("buktal".into()),
             review_decision: PullRequestReviewDecision::Approved,
@@ -574,6 +575,7 @@ mod service_and_cache_tests {
         probe_auth_calls: AtomicUsize,
         find_branch_calls: AtomicUsize,
         create_calls: AtomicUsize,
+        last_branch_query: StdMutex<Option<(Option<String>, bool)>>,
         block_create: StdMutex<Option<(Arc<Notify>, Arc<Notify>)>>,
     }
 
@@ -594,6 +596,7 @@ mod service_and_cache_tests {
                 probe_auth_calls: AtomicUsize::new(0),
                 find_branch_calls: AtomicUsize::new(0),
                 create_calls: AtomicUsize::new(0),
+                last_branch_query: StdMutex::new(None),
                 block_create: StdMutex::new(None),
             }
         }
@@ -613,9 +616,13 @@ mod service_and_cache_tests {
         /// Returns the configured open PR snapshot, if any.
         fn find_open_pull_request<'a>(
             &'a self,
-            _branch: PullRequestBranchRef<'a>,
+            branch: PullRequestBranchRef<'a>,
         ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>>
         {
+            *self.last_branch_query.lock().unwrap() = Some((
+                branch.head_owner.map(str::to_string),
+                branch.is_cross_repository,
+            ));
             let open = self.open_pr.lock().unwrap().clone();
             Box::pin(async move { Ok(open) })
         }
@@ -623,10 +630,14 @@ mod service_and_cache_tests {
         /// Tracks call counts and returns the configured branch PR lookup outcome.
         fn find_branch_pull_request<'a>(
             &'a self,
-            _branch: PullRequestBranchRef<'a>,
+            branch: PullRequestBranchRef<'a>,
         ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>>
         {
             self.find_branch_calls.fetch_add(1, Ordering::SeqCst);
+            *self.last_branch_query.lock().unwrap() = Some((
+                branch.head_owner.map(str::to_string),
+                branch.is_cross_repository,
+            ));
             let outcome = self.branch_pr_result.lock().unwrap().clone();
             Box::pin(async move {
                 match outcome {
@@ -1600,9 +1611,12 @@ github.com
 
         let mut other = sample_snapshot(10, "feat/x", "main", false);
         other.head_owner = Some("someone-else".into());
+        other.is_cross_repository = Some(true);
         let mut ours = sample_snapshot(11, "feat/x", "main", false);
         ours.head_owner = Some("Fork-Owner".into());
-        let picked = select_best_branch_pr(vec![other, ours], "feat/x", Some("fork-owner"), true);
+        ours.is_cross_repository = Some(true);
+        let picked =
+            select_best_branch_pr(vec![other, ours], "feat/x", Some("fork-owner"), true, true);
         assert_eq!(picked.map(|pr| pr.number), Some(11));
 
         // Verify fork push invalidates target `upstream` cache entry too.
@@ -2338,5 +2352,170 @@ exit /b 0\r\n",
                 .contains("Could not resolve to a Repository"),
             "unexpected error message: {err}"
         );
+    }
+
+    /// Verifies same-repo PR lookups always populate `head_owner` and `is_cross_repository = false`,
+    /// rejecting external fork PRs that share the same branch name and isolating cache entries by owner/fork.
+    #[tokio::test]
+    async fn same_repo_pr_lookup_rejects_external_fork_pr_with_same_branch_name() {
+        use super::super::{
+            cache::PullRequestCache, github_pr_parse::parse_gh_pr_list_json,
+            github_provider::select_best_branch_pr,
+        };
+
+        // 1. Parse `gh pr list` JSON carrying `isCrossRepository` and `headRepositoryOwner`.
+        let raw_list = r#"[
+            {
+                "number": 401,
+                "url": "https://github.com/Buktal/pamu/pull/401",
+                "title": "External fork fix",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "fix/login",
+                "headRepositoryOwner": { "login": "external-contributor" },
+                "isCrossRepository": true,
+                "baseRefName": "main",
+                "updatedAt": "2026-12-03T12:00:00Z"
+            },
+            {
+                "number": 402,
+                "url": "https://github.com/Buktal/pamu/pull/402",
+                "title": "Upstream same-repo fix",
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefName": "fix/login",
+                "headRepositoryOwner": { "login": "Buktal" },
+                "isCrossRepository": false,
+                "baseRefName": "main",
+                "updatedAt": "2026-12-03T11:00:00Z"
+            }
+        ]"#;
+        let parsed = parse_gh_pr_list_json("github.com", "Buktal/pamu", raw_list, 1_000).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].is_cross_repository, Some(true));
+        assert_eq!(parsed[1].is_cross_repository, Some(false));
+
+        // Same-repo selection must pick #402 even though fork PR #401 has a newer updatedAt.
+        let same_repo =
+            select_best_branch_pr(parsed.clone(), "fix/login", Some("Buktal"), false, false);
+        assert_eq!(same_repo.map(|pr| pr.number), Some(402));
+
+        // If only an external fork PR exists, same-repo lookup must return None instead of hijacking.
+        let fork_only = vec![parsed[0].clone()];
+        assert!(
+            select_best_branch_pr(fork_only.clone(), "fix/login", Some("Buktal"), false, false)
+                .is_none()
+        );
+        // Even if `headRepositoryOwner` was omitted by an older payload, `isCrossRepository: true` still rejects it.
+        let mut fork_missing_owner = parsed[0].clone();
+        fork_missing_owner.head_owner = None;
+        assert!(
+            select_best_branch_pr(
+                vec![fork_missing_owner],
+                "fix/login",
+                Some("Buktal"),
+                false,
+                false,
+            )
+            .is_none()
+        );
+        // Meanwhile an explicit cross-repo fork lookup for `external-contributor` still matches #401.
+        let fork_match = select_best_branch_pr(
+            fork_only,
+            "fix/login",
+            Some("external-contributor"),
+            true,
+            false,
+        );
+        assert_eq!(fork_match.map(|pr| pr.number), Some(401));
+
+        // 2. Service level: same-repo workspace passes `head_owner = Some("Buktal")` and `is_cross_repository = false`
+        //    and does not emit `owner:` prefix in same-repo compare URLs.
+        let (root, work) = setup_github_repo("https://github.com/Buktal/pamu.git");
+        run_git(&work, &["checkout", "-b", "fix/login"]);
+        fs::write(work.join("login.txt"), "ok\n").unwrap();
+        run_git(&work, &["add", "login.txt"]);
+        run_git(&work, &["commit", "-m", "fix login"]);
+
+        let provider = Arc::new(FakePullRequestProvider::default());
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
+            [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
+        )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(provider.clone())
+        .build_services()
+        .unwrap();
+        let ws = services
+            .runtime
+            .register_workspace(work.clone())
+            .await
+            .unwrap();
+        let pr_service = PullRequestService::new(
+            services.runtime.clone(),
+            services.git.clone(),
+            provider.clone(),
+        );
+
+        let status = pr_service
+            .get_branch_pull_request(BranchPullRequestStatusRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                force_refresh: true,
+            })
+            .await
+            .unwrap();
+        assert!(status.available);
+        assert_eq!(
+            *provider.last_branch_query.lock().unwrap(),
+            Some((Some("Buktal".to_string()), false))
+        );
+
+        let prepared = pr_service
+            .prepare_pull_request(PreparePullRequestRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                target_remote: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(prepared.head_owner.as_deref(), Some("Buktal"));
+        assert!(!prepared.is_cross_repo_fork);
+        assert_eq!(
+            prepared.compare_url.as_deref(),
+            Some("https://github.com/Buktal/pamu/compare/main...fix/login?expand=1")
+        );
+
+        // 3. Cache keys isolate same-repo vs cross-repo fork entries for the same branch and invalidate together.
+        let mut cache = PullRequestCache::default();
+        let same_key = PullRequestCacheKey::for_branch(
+            "github.com",
+            "Buktal/pamu",
+            Some("Buktal"),
+            false,
+            "fix/login",
+        );
+        let fork_key = PullRequestCacheKey::for_branch(
+            "github.com",
+            "Buktal/pamu",
+            Some("external-contributor"),
+            true,
+            "fix/login",
+        );
+        cache.record_success(same_key.clone(), Some(parsed[1].clone()), 1_000);
+        cache.record_success(fork_key.clone(), Some(parsed[0].clone()), 1_000);
+        match cache.lookup(&same_key, 1_100) {
+            PullRequestCacheLookup::Hit(Some(pr)) => assert_eq!(pr.number, 402),
+            other => panic!("expected fresh same-repo PR #402, got {other:?}"),
+        }
+        match cache.lookup(&fork_key, 1_100) {
+            PullRequestCacheLookup::Hit(Some(pr)) => assert_eq!(pr.number, 401),
+            other => panic!("expected fresh fork PR #401, got {other:?}"),
+        }
+        cache.invalidate("github.com", "Buktal/pamu", "fix/login");
+        assert_eq!(cache.lookup(&same_key, 1_100), PullRequestCacheLookup::Miss);
+        assert_eq!(cache.lookup(&fork_key, 1_100), PullRequestCacheLookup::Miss);
     }
 }

@@ -57,11 +57,13 @@ export function isOpenPullRequest(
   return Boolean(pr && (pr.state === "open" || pr.state === "draft"));
 }
 
-// Returns whether `upstreamBranch` tracks `currentBranch`'s own remote branch rather than an unrelated base alias (e.g. `origin/main`).
+// Returns whether `upstreamBranch` tracks `currentBranch`'s own (or renamed non-default) remote
+// branch rather than an unrelated shared base alias (such as `origin/main` or the default branch).
 export function hasMatchingBranchUpstream(
   currentBranch: string | null | undefined,
   upstreamBranch: string | null | undefined,
   remotes?: readonly string[],
+  defaultBranch?: string | null,
 ): boolean {
   const current = currentBranch?.trim() ?? "";
   const upstream = upstreamBranch?.trim() ?? "";
@@ -78,22 +80,36 @@ export function hasMatchingBranchUpstream(
         matchedRemote = remote;
       }
     }
-    if (matchedRemote !== null) {
-      remoteBranch = upstream.slice(matchedRemote.length + 1);
-    }
+    if (matchedRemote === null) return false;
+    remoteBranch = upstream.slice(matchedRemote.length + 1);
   }
 
   if (remoteBranch === null) {
+    if (upstream === current) return false;
     const slashIndex = upstream.indexOf("/");
     if (slashIndex <= 0) return false;
     remoteBranch = upstream.slice(slashIndex + 1);
   }
   if (!remoteBranch) return false;
 
-  return (
+  if (
     remoteBranch === current ||
     (current.endsWith(`/${remoteBranch}`) && upstream.endsWith(`/${current}`))
-  );
+  ) {
+    return true;
+  }
+
+  const normalizedDefault = defaultBranch?.trim() || null;
+  if (normalizedDefault && remoteBranch === normalizedDefault) {
+    return false;
+  }
+  if (
+    !normalizedDefault &&
+    (remoteBranch === "main" || remoteBranch === "master")
+  ) {
+    return false;
+  }
+  return true;
 }
 
 // Determines whether the composer-dock Git changes/delivery pill should be visible.

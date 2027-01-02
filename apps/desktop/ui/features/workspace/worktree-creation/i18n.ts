@@ -67,6 +67,10 @@ export const worktreeFlowLocale = defineLocaleBundle({
       setupDiagnosticControlChars:
         "已忽略 .pamu/worktree-setup.json（命令包含非法控制字符）。",
       creationStartingSessionTitle: "工作副本已就绪，正在启动对话…",
+      creationReadyInBackgroundNotice:
+        "新工作副本对话已在后台创建就绪，可在左侧列表查看。",
+      creationReadyInBackgroundBranchNotice:
+        "分支 {{branch}} 的新工作副本对话已在后台就绪，可在左侧列表查看。",
       creationFailedTitle: "创建工作副本失败",
       creationCancelledTitle: "已取消创建工作副本",
       creationStartRefMeta: "起点：{{ref}}",
@@ -169,6 +173,10 @@ export const worktreeFlowLocale = defineLocaleBundle({
       setupDiagnosticControlChars:
         "Ignored .pamu/worktree-setup.json (command contains invalid control characters).",
       creationStartingSessionTitle: "Worktree ready — starting chat…",
+      creationReadyInBackgroundNotice:
+        "New worktree chat is ready in the sidebar.",
+      creationReadyInBackgroundBranchNotice:
+        "New worktree chat for {{branch}} is ready in the sidebar.",
       creationFailedTitle: "Failed to create worktree copy",
       creationCancelledTitle: "Worktree copy creation cancelled",
       creationStartRefMeta: "Start ref: {{ref}}",

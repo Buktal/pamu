@@ -30,6 +30,15 @@ pub(super) struct ResolvedPrRemotes {
     pub head_owner: Option<String>,
 }
 
+impl ResolvedPrRemotes {
+    /// Returns `head_owner` only for cross-repository forks when constructing browser compare URLs.
+    pub(super) fn compare_head_owner(&self) -> Option<&str> {
+        self.is_cross_repo_fork
+            .then_some(self.head_owner.as_deref())
+            .flatten()
+    }
+}
+
 /// Resolves target remote selection, cross-repo fork coordinates, and candidate target remotes.
 pub(super) fn resolve_pr_remotes(
     ctx: &LocalPrGitContext,
@@ -85,7 +94,7 @@ pub(super) fn resolve_pr_remotes(
             .as_ref()
             .and_then(|push| push.owner().map(str::to_string))
     } else {
-        None
+        target_repo.owner().map(str::to_string)
     };
 
     let available_target_remotes = ctx
@@ -167,7 +176,7 @@ pub(super) fn extract_branch_and_remote(
     let compare_url = build_compare_url_for_head(
         &remotes.target_repo,
         base_branch,
-        remotes.head_owner.as_deref(),
+        remotes.compare_head_owner(),
         lookup_head,
     );
     Ok((branch, remotes, compare_url))
