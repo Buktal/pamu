@@ -3014,4 +3014,64 @@ mod git_v1_1_tests {
             "exited failing git command must preserve exit code 1 despite truncated stdout"
         );
     }
+
+    /// Verifies `create_branch`, `switch_branch`, and `delete_branch` use `read_common_dir -> branch -> git_dir`
+    /// without acquiring exclusive `write_common_dir`, preventing repository-wide write starvation.
+    #[tokio::test]
+    async fn branch_mutations_do_not_require_exclusive_common_dir_write_lock() {
+        use std::time::Duration;
+
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        run_git(&repo, &["config", "user.name", "Pamu Test"]);
+        run_git(&repo, &["config", "user.email", "test@pamu.local"]);
+        fs::write(repo.join("a.txt"), "base\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "init"]);
+
+        let (services, reg_ws_id) = open_services_with_workspace(temp.path(), &repo).await;
+        let target = ExecutionRoot::new(reg_ws_id, None);
+        let (common_dir_key, _) = services.git.resolve_git_lock_keys(&repo).await;
+
+        // Hold a shared `read_common_dir` guard; if any branch mutation took `write_common_dir` it would block/timeout.
+        let _common_read = services
+            .git
+            .inner
+            .locks
+            .read_common_dir(&common_dir_key)
+            .await;
+
+        let created = tokio::time::timeout(
+            Duration::from_secs(5),
+            services
+                .git
+                .create_branch(target.clone(), "feat/no-write-lock".into(), None),
+        )
+        .await
+        .expect("create_branch must not block on read_common_dir")
+        .unwrap();
+        assert!(created.ok && created.did_change);
+
+        let switched = tokio::time::timeout(
+            Duration::from_secs(5),
+            services.git.switch_branch(target.clone(), "main".into()),
+        )
+        .await
+        .expect("switch_branch must not block on read_common_dir")
+        .unwrap();
+        assert!(switched.ok && switched.did_change);
+
+        let deleted = tokio::time::timeout(
+            Duration::from_secs(5),
+            services
+                .git
+                .delete_branch(target, "feat/no-write-lock".into(), false),
+        )
+        .await
+        .expect("delete_branch must not block on read_common_dir")
+        .unwrap();
+        assert!(deleted.ok && deleted.did_change);
+    }
 }

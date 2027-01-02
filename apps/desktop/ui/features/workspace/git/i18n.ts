@@ -349,6 +349,8 @@ export const gitLocale = defineLocaleBundle({
       conflictAgentDisabledNoThread:
         "请先打开或创建一个对话，再发送冲突给智能体。",
       conflictAgentDisabledWrongWorkspace: "请先切换到当前工作区的对话。",
+      conflictAgentDisabledWorktreeThread:
+        "当前对话运行在工作副本（Worktree）中，请先切换到主工作区的对话。",
       conflictAgentDisabledBusy:
         "当前对话正在执行或等待确认，请待其空闲后再发送。",
       conflictAgentDisabledReadOnly: "当前对话为只读状态，无法接收新消息。",
@@ -727,6 +729,8 @@ export const gitLocale = defineLocaleBundle({
         "Open or select an active chat before sending conflicts to the agent.",
       conflictAgentDisabledWrongWorkspace:
         "Switch to a chat in this workspace first.",
+      conflictAgentDisabledWorktreeThread:
+        "Switch to a chat in the main workspace folder (not a worktree copy) first.",
       conflictAgentDisabledBusy:
         "The active chat is busy or awaiting approval. Wait until it is idle.",
       conflictAgentDisabledReadOnly:

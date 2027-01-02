@@ -20,19 +20,40 @@ use std::{
 };
 
 use super::{
+    branch_merge_proof::{
+        BranchMergeProofCheck, BranchMergeProofOutcome, delete_proven_merged_branch,
+        prove_branch_merged_for_deletion,
+    },
     creation::{allocate_bucket_dir, append_capped_utf8_tail},
     git_ops::{
         PorcelainWorktree, parse_porcelain_v1_z_dirty, parse_worktree_list_porcelain_z,
         resolve_branch_name_against_existing, sanitize_repo_dir_name,
     },
-    removal::{
-        remove_entry_no_follow, remove_worktree_directory_git_last,
-        remove_worktree_directory_git_last_with,
+    removal::fs_cleanup::{
+        StagedWorktreeDeletion, WORKTREE_TRASH_DIR_PREFIX, remove_entry_no_follow,
+        remove_trash_dir_and_empty_bucket, remove_worktree_directory_git_last,
+        remove_worktree_directory_git_last_with, stage_worktree_for_deletion,
+        stage_worktree_for_deletion_with, sweep_stale_worktree_trash_dirs_blocking,
     },
     removal_gate::WorktreeRemovalGate,
     types::WorktreeDirtySummary,
 };
 use crate::{RuntimeError, error::WorktreeError};
+
+/// Test convenience chaining the split read-only merge proof and OID-reverified deletion helpers.
+fn try_delete_merged_branch(
+    cli: &crate::git::cli::GitCli,
+    checkout_root: &std::path::Path,
+    git_common_dir: &std::path::Path,
+    branch: &str,
+) -> BranchMergeProofOutcome {
+    match prove_branch_merged_for_deletion(cli, checkout_root, git_common_dir, branch) {
+        BranchMergeProofCheck::ProvenMerged { branch, head_oid } => {
+            delete_proven_merged_branch(cli, checkout_root, git_common_dir, &branch, &head_oid)
+        }
+        BranchMergeProofCheck::Retained(reason) => BranchMergeProofOutcome::Retained(reason),
+    }
+}
 
 /// Verifies `sanitize_repo_dir_name` blocks Windows reserved device names and NTFS characters.
 #[test]
@@ -421,13 +442,8 @@ fn try_delete_merged_branch_requires_merge_into_base_not_upstream_only() {
 
     assert!(
         matches!(
-            super::branch_merge_proof::try_delete_merged_branch(
-                &cli,
-                &repo,
-                &git_common_dir,
-                "main"
-            ),
-            super::branch_merge_proof::BranchMergeProofOutcome::Retained(
+            try_delete_merged_branch(&cli, &repo, &git_common_dir, "main"),
+            BranchMergeProofOutcome::Retained(
                 super::types::WorktreeBranchRetentionReason::CheckedOutElsewhere
             )
         ),
@@ -435,13 +451,8 @@ fn try_delete_merged_branch_requires_merge_into_base_not_upstream_only() {
     );
     assert!(
         matches!(
-            super::branch_merge_proof::try_delete_merged_branch(
-                &cli,
-                &repo,
-                &git_common_dir,
-                "feat/unmerged"
-            ),
-            super::branch_merge_proof::BranchMergeProofOutcome::Retained(
+            try_delete_merged_branch(&cli, &repo, &git_common_dir, "feat/unmerged"),
+            BranchMergeProofOutcome::Retained(
                 super::types::WorktreeBranchRetentionReason::UnmergedCommits
             )
         ),
@@ -449,13 +460,8 @@ fn try_delete_merged_branch_requires_merge_into_base_not_upstream_only() {
     );
     assert!(
         matches!(
-            super::branch_merge_proof::try_delete_merged_branch(
-                &cli,
-                &repo,
-                &git_common_dir,
-                "feat/merged"
-            ),
-            super::branch_merge_proof::BranchMergeProofOutcome::Deleted(ref name) if name == "feat/merged"
+            try_delete_merged_branch(&cli, &repo, &git_common_dir, "feat/merged"),
+            BranchMergeProofOutcome::Deleted(ref name) if name == "feat/merged"
         ),
         "must delete branch whose tip is an ancestor of base ref"
     );
@@ -734,10 +740,7 @@ fn collect_loose_object_files(git_dir: &std::path::Path) -> std::collections::BT
 fn branch_merge_proof_handles_cherry_squash_isolation_and_checked_out_elsewhere() {
     use std::process::Command;
 
-    use super::{
-        branch_merge_proof::{BranchMergeProofOutcome, try_delete_merged_branch},
-        types::WorktreeBranchRetentionReason,
-    };
+    use super::types::WorktreeBranchRetentionReason;
 
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
@@ -1239,11 +1242,525 @@ fn round7_detect_initialized_submodules_ignores_gitmodules_includes() {
 /// before the empty terminator while skipping the leading tree OID and trailing messages.
 #[test]
 fn parses_merge_tree_conflict_files_from_nul_output() {
-    use super::merge_back::parse_merge_tree_conflict_files;
+    use super::merge_back::preflight::parse_merge_tree_conflict_files;
 
     let raw = b"0123456789abcdef0123456789abcdef01234567\0src/app.rs\0README.md\0src/app.rs\0\0CONFLICT (content): Merge conflict in src/app.rs\0";
     assert_eq!(
         parse_merge_tree_conflict_files(raw),
         vec!["src/app.rs".to_string(), "README.md".to_string()]
     );
+}
+
+/// Verifies `parse_git_version` and `classify_merge_tree_preflight_failure` return an explicit
+/// Git >= 2.38 requirement error when local Git predates 2.38 or rejects `--write-tree`.
+#[test]
+fn merge_tree_preflight_failure_reports_clear_git_2_38_version_error() {
+    use super::merge_back::preflight::{classify_merge_tree_preflight_failure, parse_git_version};
+
+    assert_eq!(parse_git_version("git version 2.37.3"), Some((2, 37)));
+    assert_eq!(
+        parse_git_version("git version 2.38.0.windows.1"),
+        Some((2, 38))
+    );
+    assert_eq!(
+        parse_git_version("git version 2.39.5 (Apple Git-154)"),
+        Some((2, 39))
+    );
+
+    let old_ver_msg = classify_merge_tree_preflight_failure(
+        Some(129),
+        "error: unknown option `write-tree'\nusage: git merge-tree <base-tree> <branch1> <branch2>",
+        Some((2, 37)),
+    );
+    assert!(old_ver_msg.contains("2.37"));
+    assert!(old_ver_msg.contains("2.38"));
+    assert!(old_ver_msg.contains("merge-tree --write-tree"));
+
+    let flag_only_msg = classify_merge_tree_preflight_failure(
+        Some(129),
+        "usage: git merge-tree <base-tree> <branch1> <branch2>",
+        None,
+    );
+    assert!(flag_only_msg.contains("2.38"));
+
+    let unrelated = classify_merge_tree_preflight_failure(
+        Some(128),
+        "fatal: bad revision 'missing-ref'",
+        Some((2, 45)),
+    );
+    assert_eq!(unrelated, "fatal: bad revision 'missing-ref'");
+}
+
+/// Verifies lock-free same-volume trash staging, Windows rename-failure fallback to junction-safe
+/// `.git`-last direct removal, background trash deletion, and startup stale-trash sweeping.
+#[test]
+fn staged_worktree_trash_rename_fallback_and_startup_sweep_preserve_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let managed_root = dir.path().join("managed");
+    let external = dir.path().join("external-target");
+    fs::create_dir_all(&external).unwrap();
+    fs::write(external.join("keep.txt"), "safe").unwrap();
+
+    // 1. Happy path: atomic same-volume rename into `<bucket>/.pamu-trash-<uuid>`, then cleanup removes trash + bucket.
+    let bucket_a = managed_root.join("aaaa1111");
+    let wt_a = bucket_a.join("repo");
+    fs::create_dir_all(wt_a.join("src")).unwrap();
+    fs::write(wt_a.join(".git"), "gitdir: /repo/.git/worktrees/a\n").unwrap();
+    fs::write(wt_a.join("src").join("lib.rs"), "pub fn a() {}\n").unwrap();
+    let staged_a = stage_worktree_for_deletion(&wt_a).unwrap();
+    let StagedWorktreeDeletion::Trashed(trash_a) = staged_a else {
+        panic!("expected Trashed staging on happy path");
+    };
+    assert!(!wt_a.exists());
+    assert!(trash_a.is_dir());
+    assert!(
+        trash_a
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(WORKTREE_TRASH_DIR_PREFIX))
+    );
+    assert!(remove_trash_dir_and_empty_bucket(&trash_a));
+    assert!(!trash_a.exists());
+    assert!(!bucket_a.exists());
+
+    // 2. Rename failure fallback (e.g. persistent Windows sharing lock): falls back to `.git`-last removal without following link.
+    let bucket_b = managed_root.join("bbbb2222");
+    let wt_b = bucket_b.join("repo");
+    fs::create_dir_all(&wt_b).unwrap();
+    fs::write(wt_b.join(".git"), "gitdir: /repo/.git/worktrees/b\n").unwrap();
+    let link_b = wt_b.join("deps");
+    #[cfg(windows)]
+    pamu_platform::process::create_windows_junction(&link_b, &external).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&external, &link_b).unwrap();
+
+    let staged_b = stage_worktree_for_deletion_with(&wt_b, |_, _| {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "simulated windows directory handle lock",
+        ))
+    })
+    .unwrap();
+    assert_eq!(staged_b, StagedWorktreeDeletion::RemovedDirectly);
+    assert!(!wt_b.exists());
+    assert_eq!(
+        fs::read_to_string(external.join("keep.txt")).unwrap(),
+        "safe"
+    );
+
+    // 3. Startup sweep deletes leftover `.pamu-trash-*` dirs and now-empty buckets while preserving active worktrees & link targets.
+    let stale_bucket = managed_root.join("cccc3333");
+    let stale_trash = stale_bucket.join(format!("{WORKTREE_TRASH_DIR_PREFIX}leftover1"));
+    fs::create_dir_all(&stale_trash).unwrap();
+    let trash_link = stale_trash.join("linked_ext");
+    #[cfg(windows)]
+    pamu_platform::process::create_windows_junction(&trash_link, &external).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&external, &trash_link).unwrap();
+
+    let active_bucket = managed_root.join("dddd4444");
+    let active_wt = active_bucket.join("repo");
+    let sibling_trash = active_bucket.join(format!("{WORKTREE_TRASH_DIR_PREFIX}leftover2"));
+    fs::create_dir_all(&active_wt).unwrap();
+    fs::create_dir_all(&sibling_trash).unwrap();
+    fs::write(active_wt.join("alive.txt"), "ok").unwrap();
+
+    let swept = sweep_stale_worktree_trash_dirs_blocking(&[managed_root.clone(), managed_root]);
+    assert_eq!(swept, 2);
+    assert!(!stale_trash.exists());
+    assert!(!stale_bucket.exists(), "empty stale bucket must be removed");
+    assert!(!sibling_trash.exists());
+    assert!(active_wt.join("alive.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(external.join("keep.txt")).unwrap(),
+        "safe"
+    );
+}
+
+/// Regression test for the CRITICAL `merge_back` lock-release invariant:
+/// verifies `merge_back` drops `main_git_dir`, `branch`, and `read_common_dir` strictly BEFORE
+/// acquiring `worktree_admin` for post-merge worktree cleanup, preventing lock-order inversion deadlocks.
+#[tokio::test]
+async fn merge_back_drops_main_git_dir_and_common_dir_before_acquiring_worktree_admin() {
+    use std::process::Command;
+
+    use crate::{
+        RuntimeBuilder,
+        workspace::{StaticManagedWorktreeRoots, normalize_identity_key},
+        worktrees::{
+            CreateManagedWorktreeRequest, MergeBackManagedWorktreeRequest, MergeBackWorktreeStatus,
+            WorktreeMergeStrategy,
+        },
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt_root = tmp.path().join("managed");
+    fs::create_dir_all(&repo).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "user.name", "Pamu Test"]);
+    run_git(&repo, &["config", "user.email", "test@pamu.local"]);
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "init"]);
+    let initial_head = run_git(&repo, &["rev-parse", "HEAD"]);
+
+    let services = RuntimeBuilder::new(tmp.path().join("agent.sqlite3"), [])
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+        .build_services()
+        .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+    let created = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/lock-release".into()),
+        })
+        .await
+        .unwrap();
+    fs::write(
+        std::path::Path::new(&created.worktree.path).join("x.txt"),
+        "ok\n",
+    )
+    .unwrap();
+    run_git(std::path::Path::new(&created.worktree.path), &["add", "."]);
+    run_git(
+        std::path::Path::new(&created.worktree.path),
+        &["commit", "-m", "feat commit"],
+    );
+
+    let canonical_git = dunce::canonicalize(repo.join(".git")).unwrap();
+    let common_key = normalize_identity_key(&canonical_git.to_string_lossy().replace('\\', "/"));
+    let git_dir_key = normalize_identity_key(&canonical_git.to_string_lossy());
+
+    // Hold `worktree_admin` so post-merge cleanup parks waiting on `worktree_admin` right after
+    // completing the main-checkout merge.
+    let admin_guard = services
+        .git
+        .inner
+        .locks
+        .lock_worktree_admin(&common_key)
+        .await;
+
+    let worktrees_for_task = services.worktrees.clone();
+    let wt_path = created.worktree.path.clone();
+    let merge_task = tokio::spawn(async move {
+        worktrees_for_task
+            .merge_back(MergeBackManagedWorktreeRequest {
+                workspace_id: ws.id,
+                worktree_path: wt_path,
+                target_branch: Some("main".into()),
+                strategy: WorktreeMergeStrategy::FastForward,
+                remove_after_merge: true,
+            })
+            .await
+    });
+
+    // Wait until Phase 1 (local merge) completes and advances main HEAD while `admin_guard` is held.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while run_git(&repo, &["rev-parse", "HEAD"]) == initial_head {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "merge_back Phase 1 must complete without waiting for worktree_admin"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // Wait briefly so Phase 2 reaches `lock_worktree_admin`, then verify acquiring `write_common_dir`
+    // AND `lock_git_dir(main)` while holding `worktree_admin` DOES NOT DEADLOCK!
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let write_common = tokio::time::timeout(
+        Duration::from_secs(3),
+        services.git.inner.locks.write_common_dir(&common_key),
+    )
+    .await
+    .expect("merge_back must drop read_common_dir before waiting on worktree_admin");
+    let main_dir = tokio::time::timeout(
+        Duration::from_secs(3),
+        services.git.inner.locks.lock_git_dir(&git_dir_key),
+    )
+    .await
+    .expect("merge_back must drop main_git_dir before waiting on worktree_admin");
+    drop(main_dir);
+    drop(write_common);
+    drop(admin_guard);
+
+    let outcome = tokio::time::timeout(Duration::from_secs(10), merge_task)
+        .await
+        .expect("merge_back must finish cleanup after worktree_admin release")
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.status, MergeBackWorktreeStatus::Merged);
+    assert!(outcome.removed_worktree);
+    assert_eq!(outcome.deleted_branch.as_deref(), Some("feat/lock-release"));
+    assert!(!std::path::Path::new(&created.worktree.path).exists());
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `remove`, `prune`, `merge_back`, and `rebuild_thread_worktree_cancellable` never
+/// require exclusive `write_common_dir` and obey deadlock-free concurrent stress across operations.
+#[tokio::test]
+async fn worktree_operations_run_deadlock_free_without_write_common_dir_starvation() {
+    use std::process::Command;
+
+    use pamu_provider_api::{
+        ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
+        ProviderError, ProviderFuture, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
+        SessionContext,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    use crate::{
+        RuntimeBuilder,
+        workspace::{ExecutionRoot, StaticManagedWorktreeRoots, normalize_identity_key},
+        worktrees::{
+            CreateManagedWorktreeRequest, RemoveManagedWorktreeRequest, RemoveManagedWorktreeStatus,
+        },
+    };
+
+    /// Minimal provider adapter stub allowing thread creation for rebuild cancellation testing.
+    struct StubRebuildAdapter;
+    impl ProviderAdapter for StubRebuildAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "test",
+                name: "Test",
+                supports_server_url: false,
+                capabilities: ProviderCapabilities::default(),
+            }
+        }
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::available("1.0", None, ProviderAuthStatus::Unknown { detail: None })
+            })
+        }
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async { Err(ProviderError::Protocol("stub".into())) })
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt_root = tmp.path().join("managed");
+    fs::create_dir_all(&repo).unwrap();
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "user.name", "Pamu Test"]);
+    run_git(&repo, &["config", "user.email", "test@pamu.local"]);
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "init"]);
+
+    let services = RuntimeBuilder::new(
+        tmp.path().join("agent.sqlite3"),
+        [Arc::new(StubRebuildAdapter) as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+
+    // Create two worktrees first.
+    let wt1 = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/stress-1".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    let wt2 = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/stress-2".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+
+    // 1. Holding `read_common_dir` MUST NOT block `remove`, `prune`, `create_branch`, or `delete_branch`.
+    let canonical_git = dunce::canonicalize(repo.join(".git")).unwrap();
+    let common_key = normalize_identity_key(&canonical_git.to_string_lossy().replace('\\', "/"));
+    let common_read = services.git.inner.locks.read_common_dir(&common_key).await;
+
+    let removed1 = tokio::time::timeout(
+        Duration::from_secs(10),
+        services.worktrees.remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt1.path.clone(),
+            force: false,
+            delete_merged_branch: true,
+        }),
+    )
+    .await
+    .expect("remove must not block on read_common_dir")
+    .unwrap();
+    assert_eq!(removed1.status, RemoveManagedWorktreeStatus::Removed);
+
+    let pruned = tokio::time::timeout(Duration::from_secs(5), services.worktrees.prune(ws.id))
+        .await
+        .expect("prune must not block on read_common_dir")
+        .unwrap();
+    assert_eq!(pruned.workspace_id, ws.id);
+    drop(common_read);
+
+    // 2. Concurrent stress: parallel branch mutations + worktree create/remove/prune + status.
+    let mut tasks = Vec::new();
+    for idx in 0..4usize {
+        let svc = services.clone();
+        let ws_id = ws.id;
+        tasks.push(tokio::spawn(async move {
+            let created = svc
+                .worktrees
+                .create(CreateManagedWorktreeRequest {
+                    workspace_id: ws_id,
+                    operation_id: None,
+                    start_ref: None,
+                    branch_name: Some(format!("feat/concurrent-{idx}")),
+                })
+                .await
+                .unwrap();
+            let rm = svc
+                .worktrees
+                .remove(RemoveManagedWorktreeRequest {
+                    workspace_id: ws_id,
+                    worktree_path: created.worktree.path,
+                    force: false,
+                    delete_merged_branch: true,
+                })
+                .await
+                .unwrap();
+            assert_eq!(rm.status, RemoveManagedWorktreeStatus::Removed);
+        }));
+    }
+    let svc_branch = services.clone();
+    let wt2_path = wt2.path.clone();
+    tasks.push(tokio::spawn(async move {
+        let root = ExecutionRoot::new(ws.id, Some(wt2_path));
+        for idx in 0..3usize {
+            let name = format!("feat/br-stress-{idx}");
+            let cr = svc_branch
+                .git
+                .create_branch(root.clone(), name.clone(), None)
+                .await
+                .unwrap();
+            assert!(cr.ok);
+            let sw = svc_branch
+                .git
+                .switch_branch(root.clone(), "feat/stress-2".into())
+                .await
+                .unwrap();
+            assert!(sw.ok);
+            let del = svc_branch
+                .git
+                .delete_branch(root.clone(), name, false)
+                .await
+                .unwrap();
+            assert!(del.ok);
+        }
+    }));
+    let svc_prune = services.clone();
+    tasks.push(tokio::spawn(async move {
+        for _ in 0..4 {
+            let _ = svc_prune.worktrees.prune(ws.id).await.unwrap();
+        }
+    }));
+
+    tokio::time::timeout(Duration::from_secs(30), async {
+        for task in tasks {
+            task.await.unwrap();
+        }
+    })
+    .await
+    .expect("concurrent worktree + branch stress must complete without deadlock");
+
+    // 3. Pre-cancelled `rebuild_thread_worktree_cancellable` aborts cleanly and preserves branch.
+    let cancel_token = CancellationToken::new();
+    cancel_token.cancel();
+    let thread = services
+        .runtime
+        .create_thread(crate::model::CreateThread {
+            workspace: repo.clone(),
+            worktree_path: Some(PathBuf::from(&wt2.path)),
+            worktree_branch: Some("feat/stress-2".into()),
+            worktree_strategy: None,
+            provider: pamu_provider_api::ProviderLaunchSpec::new("test"),
+            instance_id: None,
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap();
+    let rm2 = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt2.path.clone(),
+            force: false,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rm2.status, RemoveManagedWorktreeStatus::Removed);
+
+    let cancel_err = services
+        .worktrees
+        .rebuild_thread_worktree_cancellable(thread.id, Some(&cancel_token))
+        .await
+        .expect_err("cancelled rebuild must return CreateCancelled");
+    assert!(matches!(
+        cancel_err,
+        RuntimeError::Worktree(WorktreeError::CreateCancelled)
+    ));
+    let branch_still_present = Command::new("git")
+        .current_dir(&repo)
+        .args(["branch", "--list", "feat/stress-2"])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&branch_still_present.stdout)
+            .trim()
+            .is_empty(),
+        "cancelled rebuild must preserve user's local branch"
+    );
+
+    services.runtime.shutdown().await;
 }
