@@ -106,7 +106,7 @@ export function AnsiOutputBox({
           data-testid="ansi-output-viewport"
           className={cn(maxHeightClassName, "min-w-0 max-w-full")}
         >
-          <pre className="pamu-terminal-body m-0 font-mono whitespace-pre-wrap break-words text-muted-foreground">
+          <pre className="pamu-terminal-body m-0 font-mono whitespace-pre-wrap wrap-break-word text-muted-foreground">
             {renderedSpans ?? text}
           </pre>
         </ScrollFadeViewport>
@@ -139,7 +139,7 @@ export function AnsiOutputBox({
         onScroll={handleScroll}
         data-testid="ansi-output-viewport"
         className={cn(
-          "pamu-terminal-body m-0 overflow-y-auto px-3 py-2 font-mono whitespace-pre-wrap break-words text-terminal-foreground",
+          "pamu-terminal-body m-0 overflow-y-auto px-3 py-2 font-mono whitespace-pre-wrap wrap-break-word text-terminal-foreground",
           maxHeightClassName,
         )}
       >

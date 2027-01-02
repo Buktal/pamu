@@ -184,7 +184,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
         />
 
         {details && (
-          <pre className="m-0 max-h-32 overflow-y-auto rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
+          <pre className="m-0 max-h-32 overflow-y-auto rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-break-word text-foreground">
             {details}
           </pre>
         )}
@@ -454,7 +454,7 @@ function GitCommitFormInputs({
           data-testid="git-commit-error"
           icon={<AlertCircle />}
           description={
-            <span className="whitespace-pre-wrap break-words">
+            <span className="whitespace-pre-wrap wrap-break-word">
               {localizedError}
             </span>
           }

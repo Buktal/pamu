@@ -141,7 +141,7 @@ export function HandoffDividerBody({
             </div>
           )}
           {!loading && !error && (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap wrap-break-word font-mono text-xs text-muted-foreground">
               {record?.carriedText?.trim()
                 ? record.carriedText
                 : t("providerSwitch.dividerEmptyText")}

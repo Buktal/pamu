@@ -235,7 +235,7 @@ export function ReasoningRow({
             data-conversation-selectable={
               effectiveText.length > 0 ? "reasoning" : undefined
             }
-            className="max-h-60 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground"
+            className="max-h-60 text-base leading-relaxed whitespace-pre-wrap wrap-break-word text-subtle-foreground"
           >
             {effectiveText || t("thread.toolEmptyDetail")}
           </ScrollFadeViewport>
@@ -319,7 +319,7 @@ function PlanUpdateWorkRow({
               )}
               <span
                 className={cn(
-                  "min-w-0 break-words",
+                  "min-w-0 wrap-break-word",
                   step.status === "completed"
                     ? "text-subtle-foreground line-through"
                     : step.status === "in_progress"

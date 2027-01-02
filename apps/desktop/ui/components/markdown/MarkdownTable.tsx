@@ -501,7 +501,7 @@ export function MarkdownTableHeaderCell({
   return (
     <th
       className={cn(
-        "min-w-16 max-w-md border-b border-border bg-surface/40 px-3 py-2 text-left text-base font-medium whitespace-normal break-words text-muted-foreground [&>code:first-child]:ml-0 [&>[data-markdown-inline-file-link]:first-child]:ml-0",
+        "min-w-16 max-w-md border-b border-border bg-surface/40 px-3 py-2 text-left text-base font-medium whitespace-normal wrap-break-word text-muted-foreground [&>code:first-child]:ml-0 [&>[data-markdown-inline-file-link]:first-child]:ml-0",
         className,
       )}
       {...props}
@@ -518,7 +518,7 @@ export function MarkdownTableDataCell({
   return (
     <td
       className={cn(
-        "min-w-16 max-w-md border-b border-border px-3 py-2 align-top text-base whitespace-normal break-words text-foreground [&>code:first-child]:ml-0 [&>[data-markdown-inline-file-link]:first-child]:ml-0",
+        "min-w-16 max-w-md border-b border-border px-3 py-2 align-top text-base whitespace-normal wrap-break-word text-foreground [&>code:first-child]:ml-0 [&>[data-markdown-inline-file-link]:first-child]:ml-0",
         className,
       )}
       {...props}

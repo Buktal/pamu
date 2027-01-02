@@ -121,7 +121,7 @@ export function ExtensionsDiagnosticsAlert({
                   )}
                 </div>
                 {trimmedMessage.length > 0 && trimmedMessage !== codeLabel && (
-                  <p className="m-0 break-words text-xs text-muted-foreground">
+                  <p className="m-0 wrap-break-word text-xs text-muted-foreground">
                     {trimmedMessage}
                   </p>
                 )}

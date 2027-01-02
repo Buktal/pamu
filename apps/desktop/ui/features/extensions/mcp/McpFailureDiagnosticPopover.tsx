@@ -105,7 +105,7 @@ export function McpFailureDiagnosticBody({
         </div>
       </div>
 
-      <p className="rounded-md bg-surface-recessed px-2.5 py-1.5 font-mono text-xs break-words text-foreground">
+      <p className="rounded-md bg-surface-recessed px-2.5 py-1.5 font-mono text-xs wrap-break-word text-foreground">
         {cleanedSummary}
       </p>
 
@@ -155,7 +155,7 @@ export function McpFailureDiagnosticBody({
           </span>
           <pre
             data-testid="mcp-diagnostic-stderr"
-            className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg bg-surface-recessed p-2.5 font-mono text-xs text-foreground"
+            className="max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-surface-recessed p-2.5 font-mono text-xs text-foreground"
           >
             {diagnostic.stderrTail}
           </pre>

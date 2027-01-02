@@ -160,7 +160,7 @@ function PreviewFallbackCard({
         icon={
           <WorkspaceFileIcon name={fileName} kind="file" className="size-5" />
         }
-        title={<span className="break-words">{fileName}</span>}
+        title={<span className="wrap-break-word">{fileName}</span>}
         description={description}
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">

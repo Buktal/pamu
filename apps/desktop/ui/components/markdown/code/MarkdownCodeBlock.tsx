@@ -261,7 +261,7 @@ export function MarkdownCodeBlock({
         className={cn(
           "pamu-code-body m-0 px-3.5 py-3 font-mono text-foreground",
           wrapped
-            ? "overflow-x-hidden whitespace-pre-wrap break-words"
+            ? "overflow-x-hidden whitespace-pre-wrap wrap-break-word"
             : "overflow-x-auto whitespace-pre",
         )}
       >

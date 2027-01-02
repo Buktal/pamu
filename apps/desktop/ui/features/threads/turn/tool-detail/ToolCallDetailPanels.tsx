@@ -122,7 +122,7 @@ export function CommandExecutionPanel({
               </span>
               <pre
                 data-conversation-selectable="tool"
-                className="pamu-code-body m-0 min-w-0 flex-1 whitespace-pre-wrap break-words text-foreground"
+                className="pamu-code-body m-0 min-w-0 flex-1 whitespace-pre-wrap wrap-break-word text-foreground"
               >
                 {commandText}
               </pre>
@@ -172,7 +172,7 @@ export function CommandExecutionPanel({
       ) : effectiveError ? (
         <pre
           data-conversation-selectable="tool"
-          className="pamu-code-body m-0 max-h-[5lh] overflow-y-auto font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
+          className="pamu-code-body m-0 max-h-[5lh] overflow-y-auto font-mono whitespace-pre-wrap wrap-break-word text-destructive-surface-foreground"
         >
           {effectiveError}
         </pre>
@@ -305,7 +305,7 @@ export function ToolCallDetailPanel({
               {nonCommandSummary.keyValues.map((kv) => (
                 <div key={kv.key} className="contents">
                   <dt className="font-mono text-subtle-foreground">{kv.key}</dt>
-                  <dd className="m-0 min-w-0 font-mono break-words text-foreground">
+                  <dd className="m-0 min-w-0 font-mono wrap-break-word text-foreground">
                     {kv.value}
                   </dd>
                 </div>
@@ -354,7 +354,7 @@ export function ToolCallDetailPanel({
           </div>
           <pre
             data-conversation-selectable="tool"
-            className="pamu-code-body m-0 max-h-48 overflow-auto font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
+            className="pamu-code-body m-0 max-h-48 overflow-auto font-mono whitespace-pre-wrap wrap-break-word text-destructive-surface-foreground"
           >
             {effectiveError}
           </pre>
@@ -389,7 +389,7 @@ function StructuredDetailBlock({
       </span>
       <pre
         data-conversation-selectable="tool"
-        className="pamu-code-body m-0 max-h-56 overflow-auto font-mono whitespace-pre-wrap break-words text-foreground"
+        className="pamu-code-body m-0 max-h-56 overflow-auto font-mono whitespace-pre-wrap wrap-break-word text-foreground"
       >
         {content}
       </pre>

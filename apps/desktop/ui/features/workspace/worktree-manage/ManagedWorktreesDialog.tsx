@@ -127,7 +127,7 @@ function ManagedWorktreesDialogHeader({
           </Button>
         </div>
       </div>
-      <AppDialogDescription className="break-words">
+      <AppDialogDescription className="wrap-break-word">
         {t("worktreeManage.dialogDescription", {
           workspace: workspaceName,
         })}

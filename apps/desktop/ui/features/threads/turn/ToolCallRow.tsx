@@ -344,7 +344,7 @@ export function ToolCallRow({
               </TooltipTrigger>
               <AppTooltipContent
                 side="top"
-                className="max-w-sm whitespace-pre-wrap break-words"
+                className="max-w-sm whitespace-pre-wrap wrap-break-word"
               >
                 {errorPreview.slice(0, 320)}
               </AppTooltipContent>

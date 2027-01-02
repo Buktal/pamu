@@ -1,0 +1,13 @@
+id: design-no-legacy-tailwind-v3-utilities
+language: tsx
+severity: error
+message: "Deprecated Tailwind v3 wrapping or gradient utility is forbidden in hand-written UI; use Tailwind v4 equivalents (wrap-break-word, wrap-anywhere, bg-linear-to-*)."
+files:
+  - "apps/desktop/ui/**/*.{ts,tsx}"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+rule:
+  all:
+    - kind: string_fragment
+    - matches: in-class-context
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]@_-]+:)*!?(?:break-words|\\[overflow-wrap:anywhere\\]|bg-gradient-to-[a-z0-9-]+)!?(?:\\s|$)"

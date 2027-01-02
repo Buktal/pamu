@@ -100,7 +100,7 @@ function PullRequestReviewThreadCard({
             <span className="font-medium text-muted-foreground">
               {comment.authorName?.trim() || `@${comment.authorLogin}`}
             </span>
-            <p className="m-0 whitespace-pre-wrap break-words text-xs text-foreground">
+            <p className="m-0 whitespace-pre-wrap wrap-break-word text-xs text-foreground">
               {comment.body}
             </p>
           </div>

@@ -168,7 +168,7 @@ function AppToastList() {
                       {t("errors.title")}
                     </Toast.Title>
                   )}
-                  <Toast.Description className="text-sm whitespace-pre-wrap break-words">
+                  <Toast.Description className="text-sm whitespace-pre-wrap wrap-break-word">
                     {resolvedDescription}
                   </Toast.Description>
                   {errorDetail && (

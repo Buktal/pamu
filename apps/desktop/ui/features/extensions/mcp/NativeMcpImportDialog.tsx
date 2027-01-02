@@ -266,7 +266,7 @@ function ExtractedConfigPreviewCard({
               <dt className="shrink-0 text-muted-foreground">
                 {t("extensions.mcp.form.commandLabel")}:
               </dt>
-              <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
+              <dd className="min-w-0 wrap-anywhere font-mono text-xs text-foreground">
                 {commandSummary}
               </dd>
             </div>
@@ -284,7 +284,7 @@ function ExtractedConfigPreviewCard({
             <dt className="shrink-0 text-muted-foreground">
               {t("extensions.mcp.form.urlLabel")}:
             </dt>
-            <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
+            <dd className="min-w-0 wrap-anywhere font-mono text-xs text-foreground">
               {preview.url ?? ""}
             </dd>
           </div>

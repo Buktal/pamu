@@ -155,7 +155,7 @@ function RawCodeFallback({
       <pre
         className={cn(
           "m-0 font-mono",
-          wrapLines ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+          wrapLines ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre",
         )}
       >
         {text}

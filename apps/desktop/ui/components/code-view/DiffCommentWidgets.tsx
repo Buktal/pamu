@@ -226,7 +226,7 @@ export function DiffLineCommentCard({
         </div>
       </div>
 
-      <p className="m-0 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
+      <p className="m-0 whitespace-pre-wrap wrap-break-word text-sm leading-relaxed text-foreground">
         {comment.body}
       </p>
     </div>

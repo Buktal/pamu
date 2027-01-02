@@ -82,7 +82,7 @@ export function MarkdownLink({ href, children, className }: MarkdownLinkProps) {
         data-markdown-heading-link=""
         onClick={(event) => scrollToMarkdownHeading(event, trimmed)}
         className={cn(
-          "break-words font-medium text-primary-surface-foreground no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "wrap-break-word font-medium text-primary-surface-foreground no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
       >
@@ -129,7 +129,7 @@ export function MarkdownLink({ href, children, className }: MarkdownLinkProps) {
   return (
     <span
       data-markdown-blocked-link=""
-      className={cn("break-words text-muted-foreground", className)}
+      className={cn("wrap-break-word text-muted-foreground", className)}
     >
       {children}
     </span>

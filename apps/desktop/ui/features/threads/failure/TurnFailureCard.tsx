@@ -452,7 +452,7 @@ export function TurnFailureCard({
           </div>
           <p
             className={cn(
-              "m-0 text-sm leading-relaxed whitespace-pre-wrap break-words text-muted-foreground",
+              "m-0 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-muted-foreground",
               hasRawDetail && "line-clamp-3",
             )}
           >

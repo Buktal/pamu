@@ -133,7 +133,7 @@ export function TurnFailureDetailModal({
             <FailureCategoryIcon category={detail.category} />
             <AppDialogTitle>{categoryName}</AppDialogTitle>
           </div>
-          <AppDialogDescription className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words">
+          <AppDialogDescription className="max-h-28 overflow-y-auto whitespace-pre-wrap wrap-break-word">
             {summaryText}
           </AppDialogDescription>
         </AppDialogHeader>
@@ -218,7 +218,7 @@ export function TurnFailureDetailModal({
                   </span>
                 )}
               </div>
-              <pre className="pamu-code-body m-0 max-h-80 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono whitespace-pre-wrap break-words text-foreground">
+              <pre className="pamu-code-body m-0 max-h-80 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono whitespace-pre-wrap wrap-break-word text-foreground">
                 {formattedDetailText}
               </pre>
             </section>

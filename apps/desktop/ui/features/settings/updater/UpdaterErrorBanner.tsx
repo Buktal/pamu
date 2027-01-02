@@ -80,7 +80,7 @@ export function UpdaterErrorBanner({
         ) : undefined
       }
     >
-      <span className="break-words text-sm">
+      <span className="wrap-break-word text-sm">
         {resolveUpdaterBannerMessage(state, t)}
       </span>
       {state.errorId && (

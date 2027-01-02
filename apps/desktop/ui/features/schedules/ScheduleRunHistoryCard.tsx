@@ -189,7 +189,7 @@ export function ScheduleRunHistoryCard({
                           <AppPopoverContent
                             align="start"
                             side="bottom"
-                            className="max-h-60 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto break-words p-3 text-xs text-popover-foreground shadow-md"
+                            className="max-h-60 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto wrap-break-word p-3 text-xs text-popover-foreground shadow-md"
                           >
                             {detail}
                           </AppPopoverContent>

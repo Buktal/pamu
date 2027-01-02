@@ -212,7 +212,7 @@ function ApprovalCardPayload({
         </p>
       )}
       {summary.targetSummary && (
-        <code className="pamu-code-body block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-foreground">
+        <code className="pamu-code-body block overflow-x-auto whitespace-pre-wrap wrap-anywhere font-mono text-foreground">
           {summary.targetSummary}
         </code>
       )}
@@ -270,7 +270,7 @@ function ApprovalCardPayload({
             </span>
           </CollapsibleTrigger>
           <SmoothCollapsibleContent>
-            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] border-t border-border-subtle pt-2 font-mono text-xs text-muted-foreground">
+            <pre className="max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere border-t border-border-subtle pt-2 font-mono text-xs text-muted-foreground">
               {summary.rawDetail}
             </pre>
           </SmoothCollapsibleContent>
@@ -308,7 +308,7 @@ function ApprovalRuleActionBar({
           <span className="shrink-0 pt-0.5">
             {t("thread.approvalWorkspaceRuleScope")}
           </span>
-          <code className="max-h-16 min-w-0 overflow-y-auto rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs whitespace-pre-wrap break-all [overflow-wrap:anywhere] text-foreground">
+          <code className="max-h-16 min-w-0 overflow-y-auto rounded bg-surface-recessed px-1.5 py-0.5 font-mono text-xs whitespace-pre-wrap break-all wrap-anywhere text-foreground">
             {commandRulePattern}
           </code>
         </div>

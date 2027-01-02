@@ -1,0 +1,33 @@
+id: design-no-legacy-tailwind-v3-utilities
+valid:
+  - |
+    const View = () => <p className="whitespace-pre-wrap wrap-break-word" />;
+  - |
+    const View = () => <code className="break-all wrap-anywhere" />;
+  - |
+    const View = () => <div className="bg-linear-to-t from-background to-transparent" />;
+  - |
+    const View = () => <span className={cn("min-w-0 wrap-break-word", "wrap-anywhere")} />;
+  - |
+    const badge = cva("wrap-break-word bg-linear-to-r");
+  - |
+    const doc = "Replace break-words, [overflow-wrap:anywhere], and bg-gradient-to-t with Tailwind v4 utilities";
+invalid:
+  - |
+    const View = () => <p className="whitespace-pre-wrap break-words" />;
+  - |
+    const View = () => <code className="break-all [overflow-wrap:anywhere]" />;
+  - |
+    const View = () => <div className="bg-gradient-to-t from-background to-transparent" />;
+  - |
+    const View = () => <div className="hover:bg-gradient-to-br from-background to-transparent" />;
+  - |
+    const View = () => <span className="sm:break-words!" />;
+  - |
+    const View = () => <span className="dark:![overflow-wrap:anywhere]" />;
+  - |
+    const View = () => <span className={cn("min-w-0 break-words")} />;
+  - |
+    const badge = cva("min-w-0 [overflow-wrap:anywhere]");
+  - |
+    const View = ({ extra }: { extra: string }) => <div contentClassName={`break-words ${extra}`} />;

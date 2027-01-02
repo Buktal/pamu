@@ -32,7 +32,7 @@ export function ExtensionDetailField({
       <div className="text-sm font-medium text-foreground">{label}</div>
       <div
         className={cn(
-          "mt-1 break-words text-sm text-subtle-foreground",
+          "mt-1 wrap-break-word text-sm text-subtle-foreground",
           mono && "break-all font-mono",
         )}
       >

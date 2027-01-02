@@ -375,7 +375,7 @@ function SwitchAssistCommitStep({
               data-testid="git-switch-assist-error"
               icon={<AlertCircle />}
               description={
-                <span className="whitespace-pre-wrap break-words">
+                <span className="whitespace-pre-wrap wrap-break-word">
                   {localizedError}
                 </span>
               }
@@ -477,7 +477,7 @@ function SwitchAssistRetryStep({
             data-testid="git-switch-assist-error"
             icon={<AlertCircle />}
             description={
-              <span className="whitespace-pre-wrap break-words">
+              <span className="whitespace-pre-wrap wrap-break-word">
                 {localizedError}
               </span>
             }

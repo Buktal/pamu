@@ -198,7 +198,7 @@ export function MarkdownMermaidBlock({
                 <div className="font-medium">
                   {t("markdown.mermaidRenderFailed")}
                 </div>
-                <pre className="m-0 max-h-20 overflow-auto font-mono whitespace-pre-wrap break-words opacity-85">
+                <pre className="m-0 max-h-20 overflow-auto font-mono whitespace-pre-wrap wrap-break-word opacity-85">
                   {renderError}
                 </pre>
               </div>

@@ -103,7 +103,7 @@ export function PayloadSection({
 // Renders a flat full-width monospace code block using Pamu's synced `--code-font-size` rules.
 export function CodePayloadBlock({ text }: { text: string }) {
   return (
-    <pre className="pamu-code-body m-0 max-h-[28rem] w-full min-w-0 overflow-auto rounded-lg border border-border-subtle bg-surface-recessed px-3.5 py-2.5 font-mono whitespace-pre-wrap break-words text-foreground">
+    <pre className="pamu-code-body m-0 max-h-[28rem] w-full min-w-0 overflow-auto rounded-lg border border-border-subtle bg-surface-recessed px-3.5 py-2.5 font-mono whitespace-pre-wrap wrap-break-word text-foreground">
       {text}
     </pre>
   );
@@ -275,7 +275,7 @@ export function SubagentTraceList({
             />
             <span
               className={cn(
-                "min-w-0 flex-1 break-words font-mono text-xs",
+                "min-w-0 flex-1 wrap-break-word font-mono text-xs",
                 failed
                   ? "text-destructive-surface-foreground"
                   : "text-muted-foreground",
