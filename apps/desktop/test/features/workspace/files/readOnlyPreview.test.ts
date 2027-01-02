@@ -277,3 +277,52 @@ test("serializes native root switches and ignores a retired binding's late relea
   expect(channel.listenerCount()).toBe(0);
   expect(watched[watched.length - 1]).toBeNull();
 });
+
+test("renders non-UTF-8 read-only banner and disabled edit control in both languages", async () => {
+  const gbkPreview: WorkspaceFilePreview = {
+    kind: "text",
+    relativePath: "legacy/gbk.md",
+    content: "# 中文日志记录\n",
+    byteLength: 15,
+    lineCount: 1,
+    truncated: false,
+    limitBytes: 8_388_608,
+    extension: "md",
+    contentSha256: null,
+    modifiedUnixMs: 1_700_000_000_000,
+    editable: false,
+    encoding: "GBK",
+  };
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async () => gbkPreview,
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store
+    .getState()
+    .openFileTab({ ...root, relativePath: "legacy/gbk.md" });
+  const previewStore = create(() => store.getState());
+  for (const language of ["zh-CN", "en-US"]) {
+    await i18n.changeLanguage(language);
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(WorkspaceFilePreviewPane, {
+          executionRoot: root,
+          previewStore,
+        }),
+      ),
+    );
+    expect(html).toContain('data-testid="file-preview-non-utf8-banner"');
+    expect(html).toContain("GBK");
+    expect(html).toContain("UTF-8");
+    expect(html).toContain(
+      i18n.t("files.editDisabledNonUtf8", { encoding: "GBK" }),
+    );
+    expect(html).toContain("中文日志记录");
+    expect(html).toContain('data-testid="file-preview-edit"');
+    expect(html).toContain("disabled");
+  }
+});

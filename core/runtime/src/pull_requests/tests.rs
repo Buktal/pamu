@@ -847,6 +847,73 @@ mod service_and_cache_tests {
         );
     }
 
+    /// Verifies `GhUnauthenticated` and `GhNotInstalled` use a fixed 5–10s short TTL instead of
+    /// entering the 60s -> 15m exponential failure backoff schedule.
+    #[test]
+    fn pr_cache_uses_fixed_short_ttl_for_gh_unauthenticated_and_not_installed() {
+        let mut cache = PullRequestCache::default();
+        let t0 = 2_000_000_i64;
+        let auth_key = PullRequestCacheKey::new("github.com", "buktal/pamu", "branch-unauth");
+        let missing_key = PullRequestCacheKey::new("github.com", "buktal/pamu", "branch-missing");
+
+        for attempt in 0..5_i64 {
+            let now = t0 + attempt * 10_000;
+            let ttl = cache.record_failure(
+                auth_key.clone(),
+                PullRequestUnavailableReason::GhUnauthenticated,
+                "not logged in".into(),
+                now,
+            );
+            assert!(
+                (5_000..=10_000).contains(&ttl),
+                "GhUnauthenticated must stay in fixed 5-10s TTL, got {ttl}ms on attempt {attempt}"
+            );
+            assert!(matches!(
+                cache.lookup(&auth_key, now + ttl - 1),
+                PullRequestCacheLookup::Backoff {
+                    reason: PullRequestUnavailableReason::GhUnauthenticated,
+                    retry_after_ms: 1,
+                    ..
+                }
+            ));
+            assert_eq!(
+                cache.lookup(&auth_key, now + ttl),
+                PullRequestCacheLookup::Miss
+            );
+
+            let missing_ttl = cache.record_failure(
+                missing_key.clone(),
+                PullRequestUnavailableReason::GhNotInstalled,
+                "gh not installed".into(),
+                now,
+            );
+            assert!(
+                (5_000..=10_000).contains(&missing_ttl),
+                "GhNotInstalled must stay in fixed 5-10s TTL, got {missing_ttl}ms"
+            );
+            assert_eq!(
+                cache.lookup(&missing_key, now + missing_ttl),
+                PullRequestCacheLookup::Miss
+            );
+        }
+
+        // A real transient failure after repeated GhUnauthenticated starts fresh at base 60s backoff.
+        let transient_ttl = cache.record_failure(
+            auth_key.clone(),
+            PullRequestUnavailableReason::GhTimeout,
+            "timed out".into(),
+            t0 + 100_000,
+        );
+        assert_eq!(transient_ttl, PR_FAILURE_BACKOFF_BASE_MS);
+        let transient_ttl_2 = cache.record_failure(
+            auth_key,
+            PullRequestUnavailableReason::GhTimeout,
+            "timed out again".into(),
+            t0 + 160_000,
+        );
+        assert_eq!(transient_ttl_2, PR_FAILURE_BACKOFF_BASE_MS * 2);
+    }
+
     /// Verifies `prepare_pull_request` (`pamu-merge-base` inheritance, `head == base`, unpushed branch,
     /// `GhNotInstalled`/`GhUnauthenticated`, non-GitHub fallback compare URL), `create_pull_request`
     /// (`opened_existing`, `head == base` rejection, concurrent duplicate race, draft creation + exit barrier),

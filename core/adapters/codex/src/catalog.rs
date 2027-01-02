@@ -14,49 +14,52 @@ use crate::{
     rpc_client::{CodexRpcClient, CodexRpcError},
 };
 
-/// Bounded total time budget for one standalone `codex app-server` `model/list` probe.
-const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+/// Default total time budget (12 s) for one standalone `codex app-server` `model/list` probe.
+pub(crate) const DEFAULT_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Maximum number of `model/list` pagination pages fetched per catalog refresh.
 const MAX_MODEL_LIST_PAGES: usize = 10;
+
+/// Returns the bounded Codex `model/list` catalog probe timeout (default 12 s, max 180 s).
+pub(crate) fn codex_catalog_timeout() -> Duration {
+    pamu_platform::process::bounded_timeout_from_env(
+        "PAMU_CODEX_CATALOG_TIMEOUT_SECS",
+        DEFAULT_CATALOG_PROBE_TIMEOUT,
+        Duration::from_secs(pamu_platform::process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
 
 /// Queries Codex's native `model/list` RPC via a short-lived `codex app-server` subprocess.
 async fn run_native_catalog_probe(
     workspace: &std::path::Path,
     launch: &ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    let result = CodexRpcClient::run(
-        launch,
-        None,
-        None,
-        Some(workspace),
-        CATALOG_PROBE_TIMEOUT,
-        async |peer| {
-            let mut models = Vec::new();
-            let mut cursor: Option<String> = None;
-            for _ in 0..MAX_MODEL_LIST_PAGES {
-                let params = match cursor.as_deref() {
-                    Some(token) => json!({ "cursor": token }),
-                    None => json!({}),
-                };
-                let page = peer
-                    .call_within("model/list", params, CATALOG_PROBE_TIMEOUT)
-                    .await
-                    .map_err(ProviderError::Protocol)?;
-                let (page_models, next_cursor) = parse_model_list_page(&page);
-                models.extend(page_models);
-                match next_cursor {
-                    Some(next) if !next.is_empty() => cursor = Some(next),
-                    _ => break,
-                }
+    let timeout = codex_catalog_timeout();
+    let result = CodexRpcClient::run(launch, None, None, Some(workspace), timeout, async |peer| {
+        let mut models = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_MODEL_LIST_PAGES {
+            let params = match cursor.as_deref() {
+                Some(token) => json!({ "cursor": token }),
+                None => json!({}),
+            };
+            let page = peer
+                .call_within("model/list", params, timeout)
+                .await
+                .map_err(ProviderError::Protocol)?;
+            let (page_models, next_cursor) = parse_model_list_page(&page);
+            models.extend(page_models);
+            match next_cursor {
+                Some(next) if !next.is_empty() => cursor = Some(next),
+                _ => break,
             }
-            Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
-                models,
-                // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
-                slash_commands: Vec::new(),
-            })
-        },
-    )
+        }
+        Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
+            models,
+            // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
+            slash_commands: Vec::new(),
+        })
+    })
     .await;
 
     match result {

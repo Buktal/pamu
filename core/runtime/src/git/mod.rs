@@ -6,7 +6,7 @@ mod branch;
 pub(crate) mod cli;
 mod cli_process;
 mod commit;
-mod diff;
+pub(crate) mod diff;
 mod history;
 pub mod locks;
 pub(crate) mod remote;

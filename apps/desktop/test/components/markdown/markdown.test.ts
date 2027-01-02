@@ -480,6 +480,68 @@ describe("MarkdownContent end-to-end rendering and security", () => {
     expect(html).toContain("<del>legacy</del>");
     expect(html).not.toContain("<del>10ms");
   });
+
+  test("renders exact safe HTML whitelist (<details>, <summary>, <br>, <kbd>) while escaping non-whitelisted tags as visible text", () => {
+    const safeSample = [
+      "<details open>",
+      "<summary>Release notes</summary>",
+      "",
+      "Press <kbd>Ctrl</kbd>+<kbd>K</kbd> to search.<br>Next line with <foo>kept</foo> and <T> generic.",
+      "",
+      "| Key | Action |",
+      "| --- | --- |",
+      "| <kbd>Esc</kbd> | Line 1<br/>Line 2 |",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Compact block</summary>",
+      "Plain line<br>second line with <script>alert(1)</script> and <div>kept</div>",
+      "</details>",
+    ].join("\n");
+
+    const safeHtml = renderMarkdown(safeSample, false);
+    expect(safeHtml).toContain("<details");
+    expect(safeHtml).toContain("open");
+    expect(safeHtml).toContain("<summary");
+    expect(safeHtml).toContain("Release notes</summary>");
+    expect(safeHtml).toContain("<kbd");
+    expect(safeHtml).toContain("pamu-kbd");
+    expect(safeHtml).toContain(">Ctrl</kbd>");
+    expect(safeHtml).toContain(">Esc</kbd>");
+    expect(safeHtml).toContain("<br/>");
+    // Non-whitelisted tags inside or outside <details> must remain visible escaped text, never silently stripped.
+    expect(safeHtml).toContain("&lt;foo&gt;kept&lt;/foo&gt;");
+    expect(safeHtml).toContain("&lt;T&gt;");
+    expect(safeHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(safeHtml).toContain("&lt;div&gt;kept&lt;/div&gt;");
+    expect(safeHtml).not.toContain("<foo");
+    expect(safeHtml).not.toContain("<script");
+    expect(safeHtml).not.toContain("<div>kept</div>");
+
+    // Whitelisted tags with disallowed attributes or invalid nesting must be escaped as visible text, not stripped or executed.
+    const hostileSample = [
+      '<details onclick="alert(1)"><summary>Bad</summary>body</details>',
+      "",
+      '<kbd onclick="alert(1)">X</kbd> and <br onload="alert(1)"> and <summary>Orphan</summary> and </details>',
+      "",
+      '<details style="position:fixed"><summary>Styled</summary>hi</details>',
+    ].join("\n");
+    const hostileHtml = renderMarkdown(hostileSample, false);
+    expect(hostileHtml).not.toContain('onclick="');
+    expect(hostileHtml).not.toContain('onload="');
+    expect(hostileHtml).not.toContain("<details");
+    expect(hostileHtml).not.toContain("<summary");
+    expect(hostileHtml).not.toContain("<kbd");
+    expect(hostileHtml).not.toContain("<br");
+    expect(hostileHtml).toContain(
+      "&lt;details onclick=&quot;alert(1)&quot;&gt;",
+    );
+    expect(hostileHtml).toContain("&lt;kbd onclick=&quot;alert(1)&quot;&gt;");
+    expect(hostileHtml).toContain("&lt;br onload=&quot;alert(1)&quot;&gt;");
+    expect(hostileHtml).toContain("&lt;summary&gt;Orphan&lt;/summary&gt;");
+    expect(hostileHtml).toContain("&lt;/details&gt;");
+  });
 });
 
 // Builds DomMatchCandidate entries for a list of rendered text blocks to test source-to-DOM alignment.

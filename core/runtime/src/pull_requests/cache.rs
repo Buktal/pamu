@@ -15,6 +15,10 @@ pub const PR_FAILURE_BACKOFF_BASE_MS: i64 = 60_000;
 /// Maximum failure retry backoff ceiling (15 minutes) to prevent sustained API throttling pressure.
 pub const PR_FAILURE_BACKOFF_MAX_MS: i64 = 15 * 60_000;
 
+/// Fixed short cache TTL (10 seconds) for local platform CLI unauthenticated/missing failures so
+/// installing or signing into `gh` recovers promptly without entering exponential backoff.
+pub const PR_CLI_UNAVAILABLE_TTL_MS: i64 = 10_000;
+
 /// Canonical lookup key identifying one branch's pull-request status cache entry,
 /// scoped by `(host, repository_key, head_owner, is_cross_repository, branch)` so external
 /// fork PRs never collide with same-repository branch lookups.
@@ -167,7 +171,8 @@ impl PullRequestCache {
         );
     }
 
-    /// Records a failed lookup for `key`, advancing exponential backoff (`60s -> 15m`), and returns the backoff ms.
+    /// Records a failed lookup for `key`, applying a fixed short TTL for local CLI auth/install
+    /// failures (`GhUnauthenticated`/`GhNotInstalled`) and exponential backoff (`60s -> 15m`) otherwise.
     pub fn record_failure(
         &mut self,
         key: PullRequestCacheKey,
@@ -175,14 +180,22 @@ impl PullRequestCache {
         message: String,
         now_ms: i64,
     ) -> i64 {
-        let consecutive_failures = match self.entries.peek(&key) {
-            Some(CacheEntry::Failure {
-                consecutive_failures,
-                ..
-            }) => consecutive_failures.saturating_add(1),
-            _ => 1,
+        let (consecutive_failures, backoff_ms) = if matches!(
+            reason,
+            PullRequestUnavailableReason::GhUnauthenticated
+                | PullRequestUnavailableReason::GhNotInstalled
+        ) {
+            (0, PR_CLI_UNAVAILABLE_TTL_MS)
+        } else {
+            let failures = match self.entries.peek(&key) {
+                Some(CacheEntry::Failure {
+                    consecutive_failures,
+                    ..
+                }) => consecutive_failures.saturating_add(1),
+                _ => 1,
+            };
+            (failures, compute_pr_failure_backoff_ms(failures))
         };
-        let backoff_ms = compute_pr_failure_backoff_ms(consecutive_failures);
         self.entries.put(
             key,
             CacheEntry::Failure {

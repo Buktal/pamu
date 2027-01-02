@@ -263,6 +263,47 @@ fn capture_recovers_from_uncommitted_nested_repository() {
     );
 }
 
+/// Verifies exceeding `CHECKPOINT_NESTED_REPO_MAX_CANDIDATES` reports untracked nested Git
+/// repositories accurately instead of blaming ordinary untracked directories.
+#[test]
+fn nested_repo_recovery_error_accurately_names_nested_git_repositories() {
+    use super::types::CHECKPOINT_NESTED_REPO_MAX_CANDIDATES;
+    use crate::{RuntimeError, error::GitError};
+
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+    for idx in 0..=CHECKPOINT_NESTED_REPO_MAX_CANDIDATES {
+        let nested = dir.path().join(format!("nested_repo_{idx}"));
+        fs::create_dir_all(nested.join(".git/objects")).unwrap();
+        fs::create_dir_all(nested.join(".git/refs")).unwrap();
+        fs::write(nested.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(nested.join("inside.txt"), "nested\n").unwrap();
+    }
+
+    let ref_name = before_ref_name(Uuid::new_v4(), Uuid::new_v4());
+    let err = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(dir.path().to_path_buf(), ref_name),
+    )
+    .expect_err("exceeding 64 untracked nested Git repos must fail fast");
+
+    match err {
+        RuntimeError::Git(GitError::CommandFailed(msg)) => {
+            assert!(
+                msg.contains("nested Git repositories"),
+                "error message must name nested Git repositories, got: {msg}"
+            );
+            assert!(
+                !msg.contains("untracked directories"),
+                "error message must not blame generic untracked directories, got: {msg}"
+            );
+        }
+        other => panic!("expected GitError::CommandFailed, got {other:?}"),
+    }
+}
+
 /// Verifies capture falls back to `git read-tree HEAD` when `.git/index` is absent, and direct
 /// `before -> after` diff reports exact tree changes even when `HEAD` moves mid-turn.
 #[test]
@@ -2955,11 +2996,11 @@ mod service_tests {
             .unwrap();
     }
 
-    /// Verifies `TimeoutBackoffTracker` escalates `60s -> 120s -> 300s`, skips in cooldown,
-    /// triggers a singleflight async recovery probe after expiry, and clears on success/cleanup.
+    /// Verifies `TimeoutBackoffTracker` escalates `60s -> 120s -> 300s`, skips during cooldown,
+    /// enforces singleflight post-cooldown recovery claims, and clears on reset.
     #[tokio::test]
-    async fn cooldown_backoff_escalates_skips_in_cooldown_and_recovers_via_singleflight_probe() {
-        use super::super::backoff::{TimeoutBackoffTracker, spawn_due_recovery_probe};
+    async fn cooldown_backoff_escalates_skips_in_cooldown_and_tracks_singleflight_recovery() {
+        use super::super::backoff::TimeoutBackoffTracker;
 
         let tracker = TimeoutBackoffTracker::new();
         let key = "/repo/backoff-test";
@@ -2971,40 +3012,48 @@ mod service_tests {
         assert!(!tracker.is_cooling_down(key, 61_000));
 
         let epoch = tracker
-            .claim_due_probe(key, 61_000)
-            .expect("due probe must claim");
+            .claim_due_recovery(key, 61_000)
+            .expect("due recovery must claim");
         assert!(
-            tracker.claim_due_probe(key, 61_000).is_none(),
-            "singleflight probe must reject concurrent claimant"
+            tracker.claim_due_recovery(key, 61_000).is_none(),
+            "singleflight recovery must reject concurrent claimant"
         );
-        tracker.finish_probe_failure(key, epoch, 61_000);
+        tracker.finish_recovery_failure(key, epoch, 61_000);
         assert!(tracker.is_cooling_down(key, 180_999));
         assert!(!tracker.is_cooling_down(key, 181_000));
 
         let epoch2 = tracker
-            .claim_due_probe(key, 181_000)
-            .expect("second probe must claim");
-        tracker.finish_probe_failure(key, epoch2, 181_000);
+            .claim_due_recovery(key, 181_000)
+            .expect("second recovery must claim");
+        tracker.finish_recovery_failure(key, epoch2, 181_000);
         assert!(tracker.is_cooling_down(key, 480_999));
         tracker.reset(key);
         assert!(!tracker.is_in_backoff(key));
+    }
 
+    /// Verifies cooldown expiry executes a real capture directly on the current turn (resetting
+    /// backoff on success without wasting a skipped turn, or escalating to the next tier on timeout).
+    #[tokio::test]
+    async fn cooldown_expiry_captures_directly_on_current_turn_and_escalates_on_timeout() {
+        // Part A: Cooldown expired on healthy repo -> current turn directly captures & resets backoff.
         let repo_dir = tempfile::tempdir().unwrap();
         init_repo(repo_dir.path());
         let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
         let services = open_test_services(
-            &db_dir.path().join("agent.sqlite3"),
-            ScriptedCheckpointProvider::new(),
+            &db_dir.path().join("recover.sqlite3"),
+            Arc::clone(&provider),
             CheckpointPolicy::default(),
         );
         let thread_id =
             create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
         let exec_str = repo_dir.path().to_string_lossy().into_owned();
         let root_key = crate::workspace::normalize_identity_key(&exec_str);
         services.checkpoints.record_timeout_increment(&root_key);
         services.checkpoints.record_timeout_increment(&root_key);
         assert!(services.checkpoints.is_in_timeout_backoff(&root_key));
-
         services
             .checkpoints
             .inner
@@ -3015,20 +3064,118 @@ mod service_tests {
             .get_mut(&root_key)
             .unwrap()
             .backoff_until_ms = 0;
-        spawn_due_recovery_probe(
-            &services.checkpoints,
-            exec_str,
-            root_key.clone(),
-            thread_id,
-            Duration::from_secs(5),
+
+        let turn_recover = Uuid::new_v4();
+        provider.on_turn(turn_recover, |ws| {
+            fs::write(ws.join("recovered.txt"), "captured right after cooldown\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_recover, "recover turn".into())
+            .await
+            .unwrap();
+        let cp = wait_for_checkpoint_event(&mut sub.events, turn_recover).await;
+        assert_eq!(
+            cp.status,
+            CheckpointStatus::Ready,
+            "first turn after cooldown expiry must capture directly instead of skipping"
         );
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while services.checkpoints.is_in_timeout_backoff(&root_key) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("async recovery probe must clear timeout backoff on healthy repo");
+        assert!(
+            cp.files.iter().any(|file| file.path == "recovered.txt"),
+            "captured checkpoint must include files modified during the post-cooldown turn"
+        );
+        assert!(
+            !services.checkpoints.is_in_timeout_backoff(&root_key),
+            "successful post-cooldown capture must reset timeout backoff"
+        );
+
+        // Part B: Cooldown expired when capture still times out -> current turn attempts capture
+        // and escalates directly to tier 2 (120s cooldown) so the following turn skips in backoff.
+        let slow_db_dir = tempfile::tempdir().unwrap();
+        let slow_provider = ScriptedCheckpointProvider::new();
+        let slow_services = open_test_services(
+            &slow_db_dir.path().join("escalate.sqlite3"),
+            Arc::clone(&slow_provider),
+            CheckpointPolicy {
+                baseline_timeout: Duration::ZERO,
+                ..CheckpointPolicy::default()
+            },
+        );
+        let slow_thread =
+            create_test_thread(&slow_services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut slow_sub = slow_services.runtime.subscribe(slow_thread).await.unwrap();
+
+        for idx in 1..=2 {
+            let tid = Uuid::new_v4();
+            slow_services
+                .runtime
+                .send(slow_thread, tid, format!("timeout {idx}"))
+                .await
+                .unwrap();
+            let summary = wait_for_checkpoint_event(&mut slow_sub.events, tid).await;
+            wait_for_turn_terminal(&mut slow_sub.events, tid).await;
+            assert_eq!(
+                summary.error_code.as_deref(),
+                Some("checkpoint_baseline_timeout")
+            );
+        }
+
+        // Expire tier-1 (60s) cooldown.
+        slow_services
+            .checkpoints
+            .inner
+            .timeout_backoff
+            .entries
+            .lock()
+            .unwrap()
+            .get_mut(&root_key)
+            .unwrap()
+            .backoff_until_ms = 0;
+
+        let before_attempt_ms = now_epoch_millis();
+        let turn_retry = Uuid::new_v4();
+        slow_services
+            .runtime
+            .send(slow_thread, turn_retry, "retry after cooldown".into())
+            .await
+            .unwrap();
+        let retry_cp = wait_for_checkpoint_event(&mut slow_sub.events, turn_retry).await;
+        wait_for_turn_terminal(&mut slow_sub.events, turn_retry).await;
+        assert_eq!(retry_cp.status, CheckpointStatus::SkippedTimeout);
+        assert_eq!(
+            retry_cp.error_code.as_deref(),
+            Some("checkpoint_baseline_timeout"),
+            "expired cooldown must run a real capture attempt, not return backoff skip"
+        );
+        let entry = *slow_services
+            .checkpoints
+            .inner
+            .timeout_backoff
+            .entries
+            .lock()
+            .unwrap()
+            .peek(&root_key)
+            .expect("backoff entry must remain after timed-out retry");
+        assert_eq!(entry.count, 3, "timed-out retry must advance to tier 2");
+        assert!(!entry.probing);
+        assert!(
+            entry.backoff_until_ms >= before_attempt_ms + 110_000,
+            "tier 2 must schedule 120s cooldown, got delta {} ms",
+            entry.backoff_until_ms - before_attempt_ms
+        );
+
+        let turn_backed_off = Uuid::new_v4();
+        slow_services
+            .runtime
+            .send(slow_thread, turn_backed_off, "skip in tier 2".into())
+            .await
+            .unwrap();
+        let backed_off_cp = wait_for_checkpoint_event(&mut slow_sub.events, turn_backed_off).await;
+        wait_for_turn_terminal(&mut slow_sub.events, turn_backed_off).await;
+        assert_eq!(
+            backed_off_cp.error_code.as_deref(),
+            Some("checkpoint_baseline_timeout_backoff")
+        );
     }
 
     /// Verifies `concurrent_sibling_turn` is recorded when a second thread runs on the same root.
@@ -3328,10 +3475,12 @@ mod service_tests {
         );
     }
 
-    /// Verifies releasing or cancelling a due recovery probe clears `probing = false` and never
-    /// blocks per-thread `wait_for_in_flight_after`.
+    /// Verifies releasing or dropping an unsettled `DirectRecoveryGuard` clears `probing = false`
+    /// so subsequent turns never wedge, while leaving `in_flight_after` unblocked.
     #[tokio::test]
-    async fn recovery_probe_release_prevents_wedging_and_decouples_in_flight_after() {
+    async fn direct_recovery_guard_drop_prevents_wedging_and_decouples_in_flight_after() {
+        use super::super::backoff::DirectRecoveryGuard;
+
         let db_dir = tempfile::tempdir().unwrap();
         let provider = ScriptedCheckpointProvider::new();
         let services = open_test_services(
@@ -3345,38 +3494,36 @@ mod service_tests {
             tracker.record_timeout(root_key, 0);
         }
         let epoch = tracker
-            .claim_due_probe(root_key, 120_000)
-            .expect("due probe must claim");
-        assert!(tracker.claim_due_probe(root_key, 120_000).is_none());
+            .claim_due_recovery(root_key, 120_000)
+            .expect("due recovery must claim");
+        assert!(tracker.claim_due_recovery(root_key, 120_000).is_none());
 
-        let cancel = tokio_util::sync::CancellationToken::new();
-        tracker.register_probe_cancel(root_key, epoch, cancel.clone());
+        let guard = DirectRecoveryGuard::new(
+            Arc::clone(&services.checkpoints.inner),
+            root_key.to_string(),
+            epoch,
+        );
         let tid = Uuid::new_v4();
         tokio::time::timeout(
             Duration::from_millis(200),
             services.checkpoints.wait_for_in_flight_after(tid),
         )
         .await
-        .expect("root-wide probe must not block per-thread in_flight_after");
+        .expect("root-wide recovery claim must not block per-thread in_flight_after");
 
-        // A stale epoch drop must NOT evict a newer probe's cancel token.
-        let newer_cancel = tokio_util::sync::CancellationToken::new();
-        tracker.register_probe_cancel(root_key, epoch + 1, newer_cancel.clone());
-        assert!(
-            cancel.is_cancelled(),
-            "registering newer epoch cancels prior probe token"
-        );
-        tracker.remove_probe_cancel(root_key, epoch);
-        tracker.cancel_all_probes();
-        assert!(
-            newer_cancel.is_cancelled(),
-            "cancel_all_probes must cancel active probe not evicted by stale epoch"
-        );
+        // Dropping an unsettled guard (e.g. cancelled before capture) must release `probing = false`.
+        drop(guard);
+        let reclaimed_epoch = tracker
+            .claim_due_recovery(root_key, 120_000)
+            .expect("dropped guard must allow subsequent due recovery to claim");
 
-        tracker.release_probe(root_key, epoch);
+        // A stale epoch release must NOT clear a newer recovery epoch.
+        tracker.release_recovery(root_key, reclaimed_epoch + 1);
+        assert!(tracker.claim_due_recovery(root_key, 120_000).is_none());
+        tracker.release_recovery(root_key, reclaimed_epoch);
         assert!(
-            tracker.claim_due_probe(root_key, 120_000).is_some(),
-            "released probe must allow subsequent due probes to run"
+            tracker.claim_due_recovery(root_key, 120_000).is_some(),
+            "released recovery must allow subsequent due recovery to run"
         );
         tracker.clear_for_root_key(root_key);
     }
@@ -3444,26 +3591,6 @@ mod service_tests {
             .and_then(|t| t.checkpoint.as_ref())
             .expect("turn 1 checkpoint");
         assert_eq!(cp1.status, CheckpointStatus::Restored);
-    }
-
-    /// Verifies `cancel_all_and_wait_probes` closes the tracker, cancels active probes, and drains them.
-    #[tokio::test]
-    async fn timeout_backoff_cancel_all_and_wait_probes_drains_and_closes() {
-        let tracker = crate::checkpoints::backoff::TimeoutBackoffTracker::new();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let cancel_task = cancel.clone();
-        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let finished_task = Arc::clone(&finished);
-        tracker.register_probe_cancel("/repo", 1, cancel);
-        tracker.probe_tasks.spawn(async move {
-            cancel_task.cancelled().await;
-            finished_task.store(true, std::sync::atomic::Ordering::SeqCst);
-        });
-        tracker
-            .cancel_all_and_wait_probes(std::time::Duration::from_secs(2))
-            .await;
-        assert!(tracker.probe_tasks.is_closed());
-        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// Regression test verifying cumulative preview classifies all modified files across many turns accurately.

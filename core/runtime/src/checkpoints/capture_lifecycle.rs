@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    backoff::spawn_due_recovery_probe,
+    backoff::DirectRecoveryGuard,
     diff_ops::{ComputedTurnChanges, compute_turn_changes_cancellable, delete_checkpoint_refs},
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
@@ -70,16 +70,24 @@ impl StatusCheckpointInput {
     }
 }
 
+/// Decision returned when checking timeout-backoff state before a `before` snapshot capture.
+enum BeforeBackoffDecision {
+    Proceed,
+    ProceedDirectRecovery(DirectRecoveryGuard),
+    Skip,
+}
+
 impl CheckpointService {
-    /// Persists a `SkippedTimeout` checkpoint and returns `true` when `root_key` is in timeout backoff.
-    async fn skip_before_if_in_timeout_backoff(
+    /// Evaluates timeout-backoff eligibility before a `before` capture: skips during cooldown or when
+    /// another recovery attempt is active, and claims a direct post-cooldown capture once expired.
+    async fn check_before_timeout_backoff(
         &self,
         thread_id: Uuid,
         turn_id: Uuid,
         exec_str: &str,
         root_key: &str,
         now_ms: i64,
-    ) -> bool {
+    ) -> BeforeBackoffDecision {
         if self.inner.timeout_backoff.is_cooling_down(root_key, now_ms) {
             self.persist_status_checkpoint(StatusCheckpointInput {
                 thread_id,
@@ -94,32 +102,36 @@ impl CheckpointService {
                 now_ms,
             })
             .await;
-            return true;
+            return BeforeBackoffDecision::Skip;
         }
-        if self.is_in_timeout_backoff(root_key) {
-            spawn_due_recovery_probe(
-                self,
-                exec_str.to_string(),
+        if !self.is_in_timeout_backoff(root_key) {
+            return BeforeBackoffDecision::Proceed;
+        }
+        if let Some(epoch) = self
+            .inner
+            .timeout_backoff
+            .claim_due_recovery(root_key, now_ms)
+        {
+            return BeforeBackoffDecision::ProceedDirectRecovery(DirectRecoveryGuard::new(
+                Arc::clone(&self.inner),
                 root_key.to_string(),
-                thread_id,
-                self.inner.policy.baseline_timeout,
-            );
-            self.persist_status_checkpoint(StatusCheckpointInput {
-                thread_id,
-                turn_id,
-                execution_root: exec_str.to_string(),
-                status: CheckpointStatus::SkippedTimeout,
-                error_code: Some("checkpoint_baseline_timeout_backoff".into()),
-                error_message: Some(
-                    "Consecutive baseline captures timed out for this execution root; checkpoint recovery probe running."
-                        .into(),
-                ),
-                now_ms,
-            })
-            .await;
-            return true;
+                epoch,
+            ));
         }
-        false
+        self.persist_status_checkpoint(StatusCheckpointInput {
+            thread_id,
+            turn_id,
+            execution_root: exec_str.to_string(),
+            status: CheckpointStatus::SkippedTimeout,
+            error_code: Some("checkpoint_baseline_timeout_backoff".into()),
+            error_message: Some(
+                "Consecutive baseline captures timed out for this execution root; checkpoint recovery capture in progress."
+                    .into(),
+            ),
+            now_ms,
+        })
+        .await;
+        BeforeBackoffDecision::Skip
     }
 
     /// Captures the pre-turn `before` baseline snapshot under the configured 5-second budget.
@@ -141,12 +153,14 @@ impl CheckpointService {
         let exec_str = execution_root.to_string_lossy().into_owned();
         let root_key = normalize_identity_key(&exec_str);
         let now_ms = now_epoch_millis();
-        if self
-            .skip_before_if_in_timeout_backoff(thread_id, turn_id, &exec_str, &root_key, now_ms)
+        let recovery_guard = match self
+            .check_before_timeout_backoff(thread_id, turn_id, &exec_str, &root_key, now_ms)
             .await
         {
-            return;
-        }
+            BeforeBackoffDecision::Proceed => None,
+            BeforeBackoffDecision::ProceedDirectRecovery(guard) => Some(guard),
+            BeforeBackoffDecision::Skip => return,
+        };
 
         let concurrent_sibling_turn = self
             .inner
@@ -188,6 +202,7 @@ impl CheckpointService {
                 now_ms,
             },
             capture_result,
+            recovery_guard,
         )
         .await;
     }
@@ -255,10 +270,14 @@ impl CheckpointService {
         &self,
         ctx: BeforeCaptureContext,
         capture_result: Result<CaptureOutcome, RuntimeError>,
+        mut recovery_guard: Option<DirectRecoveryGuard>,
     ) {
         match capture_result {
             Ok(CaptureOutcome::NonGit) => {
                 self.record_timeout_reset(&ctx.root_key);
+                if let Some(guard) = recovery_guard.as_mut() {
+                    guard.mark_settled();
+                }
                 self.persist_status_checkpoint(StatusCheckpointInput {
                     thread_id: ctx.thread_id,
                     turn_id: ctx.turn_id,
@@ -272,10 +291,22 @@ impl CheckpointService {
             }
             Ok(CaptureOutcome::Captured(snap)) => {
                 self.record_timeout_reset(&ctx.root_key);
+                if let Some(guard) = recovery_guard.as_mut() {
+                    guard.mark_settled();
+                }
                 self.persist_captured_before(ctx, snap).await;
             }
             Err(err) if is_timeout_error(&err) => {
-                self.record_timeout_increment(&ctx.root_key);
+                if let Some(guard) = recovery_guard.as_mut() {
+                    self.inner.timeout_backoff.finish_recovery_failure(
+                        &ctx.root_key,
+                        guard.epoch(),
+                        now_epoch_millis(),
+                    );
+                    guard.mark_settled();
+                } else {
+                    self.record_timeout_increment(&ctx.root_key);
+                }
                 self.persist_status_checkpoint(StatusCheckpointInput {
                     thread_id: ctx.thread_id,
                     turn_id: ctx.turn_id,
@@ -408,23 +439,10 @@ impl CheckpointService {
         else {
             return Vec::new();
         };
-        let root_key = normalize_identity_key(&existing.execution_root);
-
-        if existing.status == CheckpointStatus::SkippedTimeout {
-            if !cancel.is_cancelled() && self.is_in_timeout_backoff(&root_key) {
-                spawn_due_recovery_probe(
-                    self,
-                    existing.execution_root,
-                    root_key,
-                    thread_id,
-                    self.inner.policy.baseline_timeout,
-                );
-            }
-            return Vec::new();
-        }
         if existing.status != CheckpointStatus::Capturing {
             return Vec::new();
         }
+        let root_key = normalize_identity_key(&existing.execution_root);
         let Some(before_commit) = existing.before_commit.clone() else {
             return Vec::new();
         };

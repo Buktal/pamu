@@ -10,10 +10,12 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createEventChannel,
   installTestTransports,
 } from "#test/support/transportHarness";
+import { resolveToastDescription } from "@/components/AppToaster";
 import { MarkdownExternalLink } from "@/components/markdown/MarkdownExternalLink";
 import {
   SelectionQuotesStrip,
@@ -243,6 +245,99 @@ describe("browser tab store slice", () => {
       useLayoutStore.getState().browserTabs.find((tab) => tab.tabId === htmlTab)
         ?.sourceFile,
     ).toBeNull();
+  });
+
+  test("records non-blank LRU-evicted browser tab into recentClosedTabs with a toast and skips blank tabs", async () => {
+    const capture = createToastCapture();
+    try {
+      const store = useLayoutStore.getState();
+      const t1 = store.openBrowserTab({
+        url: "http://localhost:5173/docs",
+        title: "Docs",
+      });
+      const t2 = store.openBrowserTab({
+        url: "http://localhost:5173/dashboard",
+        title: "Dashboard",
+      });
+      store.openBrowserTab({ url: "http://localhost:5173/api", title: "API" });
+      store.openBrowserTab({
+        url: "http://localhost:5173/logs",
+        title: "Logs",
+      });
+      // Focus t1 so t2 ("Dashboard") becomes the LRU eviction victim on the 5th tab.
+      store.setActiveSidePaneTabId(t1);
+      expect(capture.toasts).toHaveLength(0);
+
+      store.openBrowserTab({
+        url: "http://localhost:5173/fifth",
+        title: "Fifth",
+      });
+
+      const recent = useLayoutStore.getState().recentClosedTabs;
+      expect(recent).toHaveLength(1);
+      expect(recent[0]).toMatchObject({
+        tabId: t2,
+        kind: "browser",
+        title: "Dashboard",
+        payload: {
+          kind: "browser",
+          url: "http://localhost:5173/dashboard",
+          title: "Dashboard",
+        },
+      });
+      expect(capture.toasts).toHaveLength(1);
+      const evictedToast = capture.toasts[0];
+      expect(evictedToast?.data?.tone).toBe("info");
+      expect(evictedToast?.data?.infoKey).toBe(
+        "browserPreview.tabEvictedNotice",
+      );
+      await i18n.changeLanguage("en-US");
+      const renderedEn = resolveToastDescription(
+        evictedToast?.description,
+        {
+          tone: "info",
+          infoKey: "browserPreview.tabEvictedNotice",
+          infoParams: evictedToast?.data?.infoParams,
+        },
+        (key, options) => (options ? i18n.t(key, options) : i18n.t(key)),
+      );
+      expect(String(renderedEn)).toContain("Dashboard");
+
+      // Reopening from recentClosedTabs restores the evicted browser tab cleanly.
+      const reopened = useLayoutStore
+        .getState()
+        .reopenClosedSidePaneTab(recent[0].closedId);
+      expect(reopened).toBe("reopened");
+      expect(
+        useLayoutStore
+          .getState()
+          .browserTabs.some(
+            (tab) => tab.url === "http://localhost:5173/dashboard",
+          ),
+      ).toBe(true);
+
+      // Evicting a blank `about:blank` tab must NOT pollute recentClosedTabs.
+      capture.dispose();
+      resetAppStateForTests();
+      const blankCapture = createToastCapture();
+      try {
+        const blankStore = useLayoutStore.getState();
+        blankStore.openBrowserTab({ url: "about:blank" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/a" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/b" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/c" });
+        blankStore.openBrowserTab({ url: "http://localhost:5173/d" });
+        expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(0);
+        expect(blankCapture.toasts).toHaveLength(1);
+        expect(blankCapture.toasts[0]?.data?.infoKey).toBe(
+          "browserPreview.tabLimitEvictedNotice",
+        );
+      } finally {
+        blankCapture.dispose();
+      }
+    } finally {
+      capture.dispose();
+    }
   });
 });
 

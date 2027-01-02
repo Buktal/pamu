@@ -111,7 +111,8 @@ export function areWorkspaceFilePreviewsEqual(
         left.limitBytes === right.limitBytes &&
         left.extension === right.extension &&
         left.contentSha256 === right.contentSha256 &&
-        left.editable === right.editable
+        left.editable === right.editable &&
+        (left.encoding ?? null) === (right.encoding ?? null)
       );
     case "image":
       return (
@@ -238,21 +239,29 @@ export function reconcileExternalPreviewForEditingTab<
     latest.contentSha256 !== null &&
     latest.contentSha256 === capturedBaseSha;
   if (unchanged) {
-    if (
+    const extensionChanged =
       tab.status.kind === "ready" &&
       tab.status.preview?.kind === "text" &&
-      tab.status.preview.extension !== latest.extension
-    ) {
-      return {
-        ...tab,
-        status: {
-          kind: "ready",
-          preview: latest,
-          payloadBytes: previewPayloadBytes(latest),
-        },
-      };
+      tab.status.preview.extension !== latest.extension;
+    const conflictCleared = Boolean(tab.edit?.conflict);
+    if (!extensionChanged && !conflictCleared) {
+      return null;
     }
-    return null;
+    return {
+      ...tab,
+      ...(extensionChanged
+        ? {
+            status: {
+              kind: "ready",
+              preview: latest,
+              payloadBytes: previewPayloadBytes(latest),
+            },
+          }
+        : {}),
+      ...(conflictCleared && tab.edit
+        ? { edit: { ...tab.edit, conflict: false } }
+        : {}),
+    };
   }
   if (isTabDirty(tab)) {
     return tab.edit ? { ...tab, edit: { ...tab.edit, conflict: true } } : null;
@@ -301,6 +310,7 @@ export function applySavedPreviewToTab<
 }
 
 export type PreviewEditDisabledReasonKey =
+  | "files.editDisabledNonUtf8"
   | "files.editDisabledTruncated"
   | "files.editDisabledReadOnly"
   | "files.editDisabledBinary"
@@ -322,6 +332,7 @@ export function resolvePreviewEditDisabledReason(
   ) {
     return "files.editDisabledDocument";
   }
+  if (classified.encoding) return "files.editDisabledNonUtf8";
   if (classified.truncated) return "files.editDisabledTruncated";
   if (!classified.editable) return "files.editDisabledReadOnly";
   return null;

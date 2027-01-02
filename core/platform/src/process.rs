@@ -432,18 +432,24 @@ pub fn create_windows_junction(link: &Path, target: &Path) -> Result<(), String>
 /// Upper bound in seconds for any env-overridable background probe or handshake timeout.
 pub const MAX_PROBE_TIMEOUT_SECS: u64 = 180;
 
-/// Resolves a background probe/handshake timeout from `var_name` (positive integer seconds),
-/// clamped to `1s..=max` and falling back to `default` when unset or invalid.
-pub fn bounded_timeout_from_env(var_name: &str, default: Duration, max: Duration) -> Duration {
+/// Parses an optional timeout string (positive integer seconds) clamped to `1s..=max`,
+/// falling back to `default` (also clamped) when absent or invalid.
+pub fn parse_bounded_timeout_secs(raw: Option<&str>, default: Duration, max: Duration) -> Duration {
     let max_secs = max.as_secs().max(1);
-    let parsed = env::var(var_name)
-        .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
+    let parsed = raw
+        .and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|&secs| secs > 0);
     match parsed {
         Some(secs) => Duration::from_secs(secs.clamp(1, max_secs)),
         None => default.clamp(Duration::from_secs(1), Duration::from_secs(max_secs)),
     }
+}
+
+/// Resolves a background probe/handshake timeout from `var_name` (positive integer seconds),
+/// clamped to `1s..=max` and falling back to `default` when unset or invalid.
+pub fn bounded_timeout_from_env(var_name: &str, default: Duration, max: Duration) -> Duration {
+    let raw = env::var(var_name).ok();
+    parse_bounded_timeout_secs(raw.as_deref(), default, max)
 }
 
 /// Runs `--version` against a CLI command with an env-overridable 15-second default probe timeout.

@@ -1675,7 +1675,7 @@ mod platform_primitives_tests {
             shared_same_origin_redirect_http_client,
         },
         paths::is_symlink_or_name_surrogate,
-        process::bounded_timeout_from_env,
+        process::{MAX_PROBE_TIMEOUT_SECS, bounded_timeout_from_env, parse_bounded_timeout_secs},
     };
 
     /// Verifies Windows `.cmd` SET variable expansion resolves chained targets like `npx.cmd`.
@@ -1866,7 +1866,7 @@ SET "TARGET=%NPX_CLI_JS%"
         assert_eq!(std::fs::read_to_string(&link).unwrap(), "v3");
     }
 
-    /// Verifies `bounded_timeout_from_env` clamps bounds and falls back cleanly.
+    /// Verifies `bounded_timeout_from_env` and `parse_bounded_timeout_secs` clamp bounds and fall back cleanly.
     #[test]
     fn bounded_timeout_from_env_clamps_bounds() {
         let key = "PAMU_TEST_BOUNDED_TIMEOUT_SECS_XYZ";
@@ -1878,6 +1878,32 @@ SET "TARGET=%NPX_CLI_JS%"
         assert_eq!(
             bounded_timeout_from_env(key, Duration::from_secs(90), Duration::from_secs(60)),
             Duration::from_secs(60)
+        );
+
+        let default = Duration::from_secs(12);
+        let max = Duration::from_secs(MAX_PROBE_TIMEOUT_SECS);
+        assert_eq!(parse_bounded_timeout_secs(None, default, max), default);
+        assert_eq!(parse_bounded_timeout_secs(Some(""), default, max), default);
+        assert_eq!(parse_bounded_timeout_secs(Some("0"), default, max), default);
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("-5"), default, max),
+            default
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("abc"), default, max),
+            default
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some(" 45 "), default, max),
+            Duration::from_secs(45)
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("1"), default, max),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            parse_bounded_timeout_secs(Some("999"), default, max),
+            Duration::from_secs(MAX_PROBE_TIMEOUT_SECS)
         );
     }
 
