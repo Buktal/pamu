@@ -2214,6 +2214,197 @@ async fn oauth_dns_resolver_validates_all_ips_and_exempts_custom_and_system_prox
     }
 }
 
+/// Verifies `OAuthAddressDnsResolver` fails closed on empty answers and IPv4-mapped IPv6 loopback/
+/// link-local addresses for remote base URLs, while permitting loopback for loopback base URLs.
+#[tokio::test]
+async fn oauth_dns_resolver_blocks_empty_ipv4_mapped_v6_and_allows_loopback_base_url() {
+    use reqwest::dns::Resolve;
+    use rmcp::transport::auth::OAuthAddressPolicy;
+
+    use super::http_client::OAuthAddressDnsResolver;
+
+    let dns = Arc::new(StaticTestDns(HashMap::from([
+        ("empty.example".to_string(), Vec::new()),
+        (
+            "mapped-loopback.example".to_string(),
+            vec!["::ffff:127.0.0.1".parse().unwrap()],
+        ),
+        (
+            "mapped-imds.example".to_string(),
+            vec!["::ffff:169.254.169.254".parse().unwrap()],
+        ),
+        (
+            "loopback-v4.example".to_string(),
+            vec!["127.0.0.1".parse().unwrap()],
+        ),
+        (
+            "loopback-v6.example".to_string(),
+            vec!["::1".parse().unwrap()],
+        ),
+        (
+            "private.example".to_string(),
+            vec!["10.0.0.1".parse().unwrap()],
+        ),
+        (
+            "imds.example".to_string(),
+            vec!["169.254.169.254".parse().unwrap()],
+        ),
+    ])));
+
+    let remote_policy =
+        OAuthAddressPolicy::new(&reqwest::Url::parse("https://remote-mcp.example/mcp").unwrap());
+    let remote_resolver =
+        OAuthAddressDnsResolver::with_lookup(remote_policy, Vec::new(), dns.clone());
+    for blocked in [
+        "empty.example",
+        "mapped-loopback.example",
+        "mapped-imds.example",
+        "loopback-v4.example",
+        "loopback-v6.example",
+    ] {
+        assert!(
+            remote_resolver
+                .resolve(blocked.parse().unwrap())
+                .await
+                .is_err(),
+            "remote base_url must reject {blocked}"
+        );
+    }
+
+    let loopback_policy =
+        OAuthAddressPolicy::new(&reqwest::Url::parse("http://127.0.0.1:8080/mcp").unwrap());
+    let loopback_resolver = OAuthAddressDnsResolver::with_lookup(loopback_policy, Vec::new(), dns);
+    for allowed in ["loopback-v4.example", "loopback-v6.example"] {
+        assert!(
+            loopback_resolver
+                .resolve(allowed.parse().unwrap())
+                .await
+                .is_ok(),
+            "loopback base_url must allow {allowed}"
+        );
+    }
+    for still_blocked in ["empty.example", "private.example", "imds.example"] {
+        assert!(
+            loopback_resolver
+                .resolve(still_blocked.parse().unwrap())
+                .await
+                .is_err(),
+            "loopback base_url must still reject {still_blocked}"
+        );
+    }
+}
+
+/// Verifies a remote `base_url` blocks hostnames resolving to loopback (`localhost` and
+/// `ip6-localhost` on `[::1]`) before TCP connect so local listeners observe zero hits.
+#[tokio::test]
+async fn remote_oauth_base_url_blocks_loopback_hostname_before_tcp_connect() {
+    use rmcp::transport::auth::AuthorizationManager;
+
+    use super::http_client::SharedPoolOAuthHttpClient;
+
+    async fn spawn_counting_listener(
+        bind: &str,
+    ) -> Option<(u16, Arc<AtomicUsize>, CancellationToken)> {
+        let listener = TcpListener::bind(bind).await.ok()?;
+        let port = listener.local_addr().ok()?.port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let cancel = CancellationToken::new();
+        let accept_hits = Arc::clone(&hits);
+        let accept_ct = cancel.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = accept_ct.cancelled() => break,
+                    res = listener.accept() => match res {
+                        Ok((mut stream, _)) => {
+                            accept_hits.fetch_add(1, Ordering::AcqRel);
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                                .await;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+        });
+        Some((port, hits, cancel))
+    }
+
+    let base_url = reqwest::Url::parse("http://remote-mcp.example/mcp").unwrap();
+    let http_client = Arc::new(SharedPoolOAuthHttpClient::for_base_url(&base_url));
+    let manager = AuthorizationManager::new_with_oauth_http_client(base_url, http_client)
+        .await
+        .expect("build AuthorizationManager");
+
+    let (v4_port, v4_hits, v4_cancel) = spawn_counting_listener("127.0.0.1:0")
+        .await
+        .expect("bind IPv4 loopback listener");
+    let v4_challenge = format!(
+        "Bearer resource_metadata=\"http://localhost:{v4_port}/.well-known/oauth-protected-resource\""
+    );
+    let _ = manager
+        .resolve_metadata_from_challenge(Some(&v4_challenge))
+        .await;
+    assert_eq!(
+        v4_hits.load(Ordering::Acquire),
+        0,
+        "remote base_url must block localhost before TCP connect"
+    );
+    v4_cancel.cancel();
+
+    let ip6_localhost_resolves = tokio::net::lookup_host(("ip6-localhost", 0))
+        .await
+        .is_ok_and(|mut addrs| addrs.any(|addr| addr.ip().is_loopback()));
+    if ip6_localhost_resolves
+        && let Some((v6_port, v6_hits, v6_cancel)) = spawn_counting_listener("[::1]:0").await
+    {
+        let v6_challenge = format!(
+            "Bearer resource_metadata=\"http://ip6-localhost:{v6_port}/.well-known/oauth-protected-resource\""
+        );
+        let _ = manager
+            .resolve_metadata_from_challenge(Some(&v6_challenge))
+            .await;
+        assert_eq!(
+            v6_hits.load(Ordering::Acquire),
+            0,
+            "remote base_url must block ip6-localhost before TCP connect"
+        );
+        v6_cancel.cancel();
+    }
+}
+
+/// Verifies a loopback `base_url` continues to allow loopback OAuth metadata discovery through
+/// `SharedPoolOAuthHttpClient`.
+#[tokio::test]
+async fn loopback_oauth_base_url_allows_loopback_metadata_discovery() {
+    use rmcp::transport::auth::AuthorizationManager;
+
+    use super::http_client::SharedPoolOAuthHttpClient;
+
+    let (state, cancel) = spawn_mock_oauth_idp_and_mcp().await;
+    let base_url = reqwest::Url::parse(&format!("{}/mcp", state.base_url)).unwrap();
+    let http_client = Arc::new(SharedPoolOAuthHttpClient::for_base_url(&base_url));
+    let mut manager = AuthorizationManager::new_with_oauth_http_client(base_url, http_client)
+        .await
+        .expect("build loopback AuthorizationManager");
+    manager.set_allow_missing_issuer(true);
+
+    let challenge = format!(
+        "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource\"",
+        state.base_url
+    );
+    let resolution = manager
+        .resolve_metadata_from_challenge(Some(&challenge))
+        .await
+        .expect("loopback base_url must allow loopback metadata discovery");
+    assert_eq!(
+        resolution.metadata.token_endpoint,
+        format!("{}/token", state.base_url)
+    );
+    cancel.cancel();
+}
+
 /// Spawns a secondary loopback server recording inbound headers for cross-origin redirect checks.
 async fn spawn_redirect_origin_b(
     ct: CancellationToken,
