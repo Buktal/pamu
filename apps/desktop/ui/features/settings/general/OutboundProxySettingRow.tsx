@@ -22,8 +22,6 @@ import { useOutboundProxySetting } from "./outboundProxySetting";
 export {
   buildOutboundProxySavePayload,
   isValidCustomProxyUrl,
-  normalizeCustomProxyUrl,
-  parseProxyUrlWithCredentials,
 } from "./outboundProxySetting";
 
 // Settings row allowing immediate outbound proxy policy selection and custom proxy configuration.
