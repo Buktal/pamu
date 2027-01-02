@@ -14,11 +14,13 @@ use pamu_agent_runtime::{
         MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, OutboundProxyMode, OutboundProxySettings,
         OutboundProxySettingsPatch, ProviderDefaultsPatch, WorkspaceCommandRule,
         WorkspaceCommandRuleAction, WorkspaceCommandRulesPatch, WorkspaceReasoningEffortPatch,
+        normalize_and_validate_font_family,
     },
     normalize_terminal_shell_input, resolve_canonical_repo_root_key, strip_outer_quotes,
 };
 use pamu_platform::http::{
-    OutboundProxyConfig, OutboundProxyCredentials, configure_outbound_proxy_with_credentials,
+    OutboundProxyConfig, OutboundProxyCredentials, ProxyConfigError,
+    configure_outbound_proxy_with_credentials_and_cache_dir,
     current_outbound_proxy_with_credentials,
 };
 use pamu_provider_api::PermissionMode;
@@ -46,6 +48,7 @@ pub(crate) enum SettingsPatchError {
     SecretStore(SecretStoreError),
     ProviderInstanceNotFound(String),
     ProxyApplyFailed(String),
+    CustomCaApplyFailed(String),
 }
 
 impl From<SettingsError> for SettingsPatchError {
@@ -57,6 +60,15 @@ impl From<SettingsError> for SettingsPatchError {
 impl From<SecretStoreError> for SettingsPatchError {
     fn from(error: SecretStoreError) -> Self {
         Self::SecretStore(error)
+    }
+}
+
+impl From<ProxyConfigError> for SettingsPatchError {
+    fn from(error: ProxyConfigError) -> Self {
+        match error {
+            ProxyConfigError::Proxy(detail) => Self::ProxyApplyFailed(detail),
+            ProxyConfigError::CustomCa(detail) => Self::CustomCaApplyFailed(detail),
+        }
     }
 }
 
@@ -90,18 +102,17 @@ struct PreparedProxyPatch {
     credentials: Option<OutboundProxyCredentials>,
 }
 
-/// Applies and persists `patch` using the production global outbound proxy builder and secret vault.
+/// Applies and persists `patch` using the production global outbound proxy builder, host cache
+/// directory for merged CA bundles, and secret vault.
 pub(crate) fn commit_desktop_settings_patch(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     patch: DesktopSettingsPatch,
 ) -> Result<SettingsPatchCommit, SettingsPatchError> {
-    commit_desktop_settings_patch_with_proxy(
-        settings,
-        secrets,
-        patch,
-        configure_outbound_proxy_with_credentials,
-    )
+    let cache_dir = settings.data_directory().join("cache");
+    commit_desktop_settings_patch_with_proxy(settings, secrets, patch, move |config, creds| {
+        configure_outbound_proxy_with_credentials_and_cache_dir(config, creds, Some(&cache_dir))
+    })
 }
 
 /// Prepares `OutboundProxySettings` + `SecretBatchPatch` for an incoming proxy patch.
@@ -141,15 +152,19 @@ fn prepare_proxy_patch(
             }
         }
     };
+    let next_custom_ca_cert_path = match patch.custom_ca_cert_path {
+        None => current.custom_ca_cert_path.clone(),
+        Some(updated) => updated,
+    };
     let next_settings = OutboundProxySettings {
         mode: patch.mode,
         custom_url: patch.custom_url,
         no_proxy: patch.no_proxy,
         username: patch.username,
         password_secret_ref: next_secret_ref,
+        custom_ca_cert_path: next_custom_ca_cert_path,
     }
-    .normalize_and_validate()
-    .map_err(SettingsPatchError::ProxyApplyFailed)?;
+    .normalize_and_validate()?;
     let username = next_settings.username.clone().unwrap_or_default();
     let credentials = if next_settings.mode != OutboundProxyMode::Custom
         || (username.is_empty() && next_password.is_empty())
@@ -181,7 +196,7 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
     mut apply_proxy: impl FnMut(
         OutboundProxyConfig,
         Option<OutboundProxyCredentials>,
-    ) -> Result<(), String>,
+    ) -> Result<(), ProxyConfigError>,
 ) -> Result<SettingsPatchCommit, SettingsPatchError> {
     let catalog_invalidation = resolve_catalog_invalidation(&patch);
     let proxy_patch = patch.outbound_proxy.take();
@@ -231,11 +246,7 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
                 if let Some(prepared) = prepared_proxy {
                     current.outbound_proxy = prepared.settings;
                     validate_settings(current)?;
-                    if let Err(reason) =
-                        apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
-                    {
-                        return Err(SettingsPatchError::ProxyApplyFailed(reason));
-                    }
+                    apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)?;
                     proxy_applied = true;
                 } else {
                     validate_settings(current)?;
@@ -286,6 +297,44 @@ fn resolve_catalog_invalidation(patch: &DesktopSettingsPatch) -> Option<Option<S
     }
 }
 
+/// Applies appearance, typography, and global default code word-wrap fields from `patch`.
+fn apply_appearance_settings_patch(
+    settings: &mut DesktopSettings,
+    patch: &DesktopSettingsPatch,
+) -> Result<(), SettingsPatchError> {
+    if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
+        settings.ui_zoom_percent = ui_zoom_percent;
+    }
+    if let Some(ui_font_size) = patch.ui_font_size {
+        settings.ui_font_size = ui_font_size;
+    }
+    if let Some(ui_font_family_update) = &patch.ui_font_family {
+        settings.ui_font_family =
+            normalize_and_validate_font_family(ui_font_family_update.as_deref())
+                .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    if let Some(code_font_size) = patch.code_font_size {
+        settings.code_font_size = code_font_size;
+    }
+    if let Some(code_font_family_update) = &patch.code_font_family {
+        settings.code_font_family =
+            normalize_and_validate_font_family(code_font_family_update.as_deref())
+                .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    if let Some(code_word_wrap) = patch.code_word_wrap {
+        settings.code_word_wrap = code_word_wrap;
+    }
+    if let Some(terminal_font_size) = patch.terminal_font_size {
+        settings.terminal_font_size = terminal_font_size;
+    }
+    if let Some(terminal_font_family_update) = &patch.terminal_font_family {
+        settings.terminal_font_family =
+            normalize_and_validate_font_family(terminal_font_family_update.as_deref())
+                .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    Ok(())
+}
+
 /// Applies a validated `DesktopSettingsPatch`, reusing an optional off-lock canonical repo root key.
 pub(crate) fn apply_desktop_settings_patch(
     settings: &mut DesktopSettings,
@@ -293,6 +342,7 @@ pub(crate) fn apply_desktop_settings_patch(
     default_worktrees_base: Option<&std::path::Path>,
     precomputed_rule_scope: Option<&(String, String)>,
 ) -> Result<(), SettingsPatchError> {
+    apply_appearance_settings_patch(settings, &patch)?;
     if let Some(theme) = patch.theme {
         settings.theme = theme;
     }
@@ -343,14 +393,11 @@ pub(crate) fn apply_desktop_settings_patch(
     if let Some(close_to_tray) = patch.close_to_tray {
         settings.close_to_tray = close_to_tray;
     }
-    if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
-        settings.ui_zoom_percent = ui_zoom_percent;
+    if let Some(launch_at_login) = patch.launch_at_login {
+        settings.launch_at_login = launch_at_login;
     }
-    if let Some(ui_font_size) = patch.ui_font_size {
-        settings.ui_font_size = ui_font_size;
-    }
-    if let Some(code_font_size) = patch.code_font_size {
-        settings.code_font_size = code_font_size;
+    if let Some(start_minimized_to_tray) = patch.start_minimized_to_tray {
+        settings.start_minimized_to_tray = start_minimized_to_tray;
     }
     if let Some(editor_update) = patch.preferred_external_editor {
         settings.preferred_external_editor = editor_update

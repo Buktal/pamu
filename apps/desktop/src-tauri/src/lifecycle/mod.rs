@@ -3,8 +3,10 @@
 //! unfinished run marker, and local rotating JSONL diagnostic logs.
 
 pub mod auto_archive;
+pub mod autostart;
 pub mod cli;
 mod crash;
+pub mod deep_link;
 pub mod exit;
 pub mod idle_exit;
 pub mod keep_awake;
@@ -15,6 +17,7 @@ pub mod scheduled_tasks;
 pub mod startup;
 pub mod subscriptions;
 pub mod tray;
+pub mod wake_monitor;
 pub mod window;
 
 #[cfg(test)]

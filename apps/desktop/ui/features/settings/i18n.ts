@@ -74,6 +74,24 @@ export const settingsLocale = defineLocaleBundle({
           errorControlChars: "路径不能包含空字符或换行。",
           errorSaveFailed: "保存失败，已恢复为上次配置。",
         },
+        cliPath: {
+          label: "终端命令（pamu）",
+          description:
+            "免管理员注册到用户 PATH，便于终端运行 pamu . 打开目录并让本地 MCP 使用可移植命令。",
+          installAction: "安装到 PATH",
+          uninstallAction: "从 PATH 移除",
+          externalLabel: "已在 PATH 中",
+          installedNotice: "已注册到用户 PATH，新开终端后生效。",
+          uninstalledNotice: "已从用户 PATH 移除 Pamu 命令。",
+          conflictTitle: "检测到外部同名 pamu 命令",
+          conflictDescription:
+            "系统 PATH 中存在更优先的 {{path}}，终端调用与本地 MCP 可移植命令可能被其遮蔽（MCP 将自动回退为完整路径）。",
+          shellHintTitle: "当前 Shell PATH 尚未包含安装目录",
+          shellHintDescription:
+            "命令软链已创建，请将以下语句加入你的 Shell 配置文件并重开终端：",
+          copyHintAction: "复制命令",
+          copiedAction: "已复制",
+        },
         worktreesDirectory: {
           label: "工作副本目录",
           description:
@@ -110,6 +128,26 @@ export const settingsLocale = defineLocaleBundle({
           savedNotice: "已保存并生效。",
           errorInvalidUrl:
             "请输入有效的代理地址（如 127.0.0.1:7890、http://、https:// 或 socks5://），勿在地址中嵌入账号密码。",
+          caCertLabel: "自定义根证书（可选）",
+          caCertDescription:
+            "为企业代理附加 .pem 根证书，同时保留系统信任根证书。",
+          caCertPlaceholder: "/path/to/enterprise-root-ca.pem",
+          caCertBrowseAction: "选择文件",
+          caCertClearAction: "清除",
+          caCertSavedNotice: "自定义根证书已保存并生效。",
+          caCertClearedNotice: "已清除自定义根证书。",
+          errorCaCertApplyFailed:
+            "自定义根证书校验失败，请确认文件存在、不超过 2 MB 且为合法 PEM 格式。",
+        },
+        launchAtLogin: {
+          label: "开机自动启动",
+          description:
+            "登录系统时自动启动 Pamu，便于定时任务与本地 MCP 服务常驻。",
+        },
+        startMinimizedToTray: {
+          label: "启动时最小化到托盘",
+          description:
+            "开机自启时静默驻留后台不弹出主窗口；手动打开应用仍正常显示主窗口。",
         },
         closeToTray: {
           label: "关闭时最小化到托盘",
@@ -130,12 +168,32 @@ export const settingsLocale = defineLocaleBundle({
       themeSystem: "跟随系统",
       themeLight: "浅色",
       themeDark: "深色",
+      uiFontFamilyLabel: "界面字体",
+      uiFontFamilyHint: "留空使用系统默认无衬线字体；按回车或失焦后生效。",
+      uiFontFamilyPlaceholder: "系统默认字体",
       uiFontSizeLabel: "界面字号",
       uiFontSizeHint:
         "调整界面文字大小，图标与布局尺寸不受影响（10–36px，默认 14px）。",
+      codeFontFamilyLabel: "代码字体",
+      codeFontFamilyHint:
+        "用于代码块、文件预览与差异视图；不可用时自动回退默认等宽栈。",
+      codeFontFamilyPlaceholder: "默认等宽字体",
       codeFontSizeLabel: "代码字号",
       codeFontSizeHint:
-        "调整代码块、差异视图与内置终端的默认字号（默认 13px）。",
+        "调整代码块、文件预览与差异视图的默认字号（10–36px，默认 13px）。",
+      codeWordWrapLabel: "默认代码自动换行",
+      codeWordWrapHint:
+        "新建代码预览、代码块与差异视图默认开启自动换行，单视图仍可临时切换。",
+      terminalFontFamilyLabel: "终端字体",
+      terminalFontFamilyHint:
+        "独立设置内置终端字体（支持 Nerd Fonts 等）；按回车或失焦后生效。",
+      terminalFontFamilyPlaceholder: "默认等宽字体",
+      terminalFontSizeLabel: "终端字号",
+      terminalFontSizeHint:
+        "独立调整内置终端字号，不影响代码与差异视图（10–36px，默认 13px）。",
+      fontFamilyErrorTooLong: "字体名称不能超过 {{max}} 个字符。",
+      fontFamilyErrorInvalidChars:
+        "仅支持字母、数字、中文、空格、-、_、.、+ 与逗号分隔的字体名。",
       codePreviewLight: "浅色",
       codePreviewDark: "深色",
       codePreviewActive: "当前生效",
@@ -182,6 +240,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutNavigateThreadForward: "前进到下一访问对话",
       shortcutToggleSidebar: "显示或隐藏侧栏",
       shortcutToggleSidePane: "显示或隐藏右侧面板",
+      shortcutReopenClosedSidePaneTab: "恢复最近关闭的右侧标签页",
       shortcutToggleTerminal: "显示或隐藏终端",
       shortcutFindInThread: "在当前对话中查找",
       shortcutOpenModelPicker: "选择模型",
@@ -336,6 +395,25 @@ export const settingsLocale = defineLocaleBundle({
           errorControlChars: "Path cannot contain NUL or line breaks.",
           errorSaveFailed: "Could not save; reverted to the previous value.",
         },
+        cliPath: {
+          label: "Command line (pamu)",
+          description:
+            "Register pamu in your user PATH without admin rights to run pamu . and use portable local MCP commands.",
+          installAction: "Install to PATH",
+          uninstallAction: "Remove from PATH",
+          externalLabel: "Already on PATH",
+          installedNotice:
+            "Registered in your user PATH. Open a new terminal to use it.",
+          uninstalledNotice: "Removed Pamu from your user PATH.",
+          conflictTitle: "Shadowed by another pamu command",
+          conflictDescription:
+            "An earlier command at {{path}} takes precedence on PATH. Local MCP configs will fall back to the full executable path until resolved.",
+          shellHintTitle: "Install folder is not on your shell PATH yet",
+          shellHintDescription:
+            "The symlink was created. Add this line to your shell profile and open a new terminal:",
+          copyHintAction: "Copy",
+          copiedAction: "Copied",
+        },
         worktreesDirectory: {
           label: "Worktree copy folder",
           description:
@@ -374,6 +452,26 @@ export const settingsLocale = defineLocaleBundle({
           savedNotice: "Saved and applied.",
           errorInvalidUrl:
             "Enter a valid proxy address (e.g. 127.0.0.1:7890, http://, https://, or socks5://) without embedded credentials.",
+          caCertLabel: "Custom root CA certificate (optional)",
+          caCertDescription:
+            "Append a .pem root CA for enterprise proxies while keeping system root trust.",
+          caCertPlaceholder: "/path/to/enterprise-root-ca.pem",
+          caCertBrowseAction: "Browse",
+          caCertClearAction: "Clear",
+          caCertSavedNotice: "Custom root CA saved and applied.",
+          caCertClearedNotice: "Custom root CA cleared.",
+          errorCaCertApplyFailed:
+            "Could not load the custom root CA. Verify the file exists, is within 2 MB, and contains valid PEM certificates.",
+        },
+        launchAtLogin: {
+          label: "Launch at login",
+          description:
+            "Start Pamu automatically when you sign in so scheduled tasks and local MCP stay ready.",
+        },
+        startMinimizedToTray: {
+          label: "Start minimized to tray",
+          description:
+            "Start silently in the background at login without opening the window; manual launches still show the window.",
         },
         closeToTray: {
           label: "Minimize to tray on close",
@@ -394,12 +492,33 @@ export const settingsLocale = defineLocaleBundle({
       themeSystem: "System",
       themeLight: "Light",
       themeDark: "Dark",
+      uiFontFamilyLabel: "UI font",
+      uiFontFamilyHint:
+        "Leave empty to use the system default sans stack; commits on Enter or blur.",
+      uiFontFamilyPlaceholder: "System default",
       uiFontSizeLabel: "UI font size",
       uiFontSizeHint:
         "Adjust interface text size without affecting icons or layout (10–36px, default 14px).",
+      codeFontFamilyLabel: "Code font",
+      codeFontFamilyHint:
+        "Used for code blocks, file previews, and diffs; falls back to the default monospace stack if unavailable.",
+      codeFontFamilyPlaceholder: "Default monospace",
       codeFontSizeLabel: "Code font size",
       codeFontSizeHint:
-        "Adjust default font size for code blocks, diffs, and terminals (default 13px).",
+        "Adjust default font size for code blocks, file previews, and diffs (10–36px, default 13px).",
+      codeWordWrapLabel: "Default code word wrap",
+      codeWordWrapHint:
+        "Wrap lines by default in newly opened code previews, code blocks, and diffs; each view can still toggle temporarily.",
+      terminalFontFamilyLabel: "Terminal font",
+      terminalFontFamilyHint:
+        "Independent font for the integrated terminal (supports Nerd Fonts); commits on Enter or blur.",
+      terminalFontFamilyPlaceholder: "Default monospace",
+      terminalFontSizeLabel: "Terminal font size",
+      terminalFontSizeHint:
+        "Independent font size for the integrated terminal (10–36px, default 13px).",
+      fontFamilyErrorTooLong: "Font name cannot exceed {{max}} characters.",
+      fontFamilyErrorInvalidChars:
+        "Use only letters, numbers, spaces, -, _, ., +, and comma-separated family names.",
       codePreviewLight: "Light",
       codePreviewDark: "Dark",
       codePreviewActive: "Active",
@@ -446,6 +565,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutNavigateThreadForward: "Navigate chat forward",
       shortcutToggleSidebar: "Show or hide sidebar",
       shortcutToggleSidePane: "Show or hide right panel",
+      shortcutReopenClosedSidePaneTab: "Reopen closed right-pane tab",
       shortcutToggleTerminal: "Show or hide terminal",
       shortcutFindInThread: "Find in chat",
       shortcutOpenModelPicker: "Choose model",

@@ -19,6 +19,7 @@ import { appToast } from "@/state";
 import {
   evaluatePullRequestCreateGuard,
   evaluatePullRequestPushAndCreateGuard,
+  resolvePullRequestForgeKind,
 } from "./pullRequestModel";
 import {
   buildStatusFromSnapshot,
@@ -223,10 +224,15 @@ async function executeSubmitCreatePullRequest(
       createErrorCode: null,
       createErrorId: null,
     });
+    const isGitLab = resolvePullRequestForgeKind(pr) === "gitlab";
     const noticeKey =
       result.outcome === "opened_existing"
-        ? "pullRequests.openExistingNotice"
-        : "pullRequests.createSuccessNotice";
+        ? isGitLab
+          ? "pullRequests.openExistingMrNotice"
+          : "pullRequests.openExistingNotice"
+        : isGitLab
+          ? "pullRequests.createSuccessMrNotice"
+          : "pullRequests.createSuccessNotice";
     appToast.success(String(i18n.t(noticeKey, { number: pr.number })));
     await ctx.get().loadLinkedThreads(pr);
     if (state.activeThreadId) {

@@ -22,7 +22,10 @@ use pamu_agent_runtime::{
     ExecutionRoot, GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy,
     RuntimeError, RuntimeServices, RuntimeServicesOptions, WORKSPACE_DIR_MAX_ENTRIES,
     WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
-    git::{GitCommitRequest, GitDiffScope, GitUnavailableReason},
+    git::{
+        GitBranchDiffUnavailableReason, GitChangeKind, GitCommitRequest, GitDiffScope,
+        GitUnavailableReason,
+    },
     model::CreateThread,
     workspace_files::WorkspaceFilePreview,
 };
@@ -1311,4 +1314,425 @@ async fn active_agent_turn_allows_git_reads_and_writes_and_missing_git_keeps_bro
         .await
         .unwrap();
     assert!(matches!(preview_no_git, WorkspaceFilePreview::Text { .. }));
+}
+
+/// Verifies cumulative `Branch vs Base` (`merge-base(base, HEAD)..HEAD`) diff listing and
+/// single-file diff behavior across default branch, `pamu-merge-base`, renames/deletions/binaries,
+/// uncommitted-change exclusion, and unavailable/empty repository states.
+#[tokio::test]
+async fn branch_vs_base_cumulative_diff_honors_merge_base_pamu_merge_base_and_empty_states() {
+    let db_dir = tempfile::tempdir().unwrap();
+    let services = open_services(db_dir.path(), Vec::new(), RuntimeServicesOptions::default());
+
+    // 1. Plain non-Git folder -> NotRepository.
+    let plain_dir = tempfile::tempdir().unwrap();
+    let plain_ws = services
+        .runtime
+        .register_workspace(plain_dir.path().to_path_buf())
+        .await
+        .unwrap();
+    let plain_res = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(plain_ws.id))
+        .await
+        .unwrap();
+    assert!(!plain_res.available);
+    assert_eq!(
+        plain_res.reason,
+        Some(GitBranchDiffUnavailableReason::NotRepository)
+    );
+
+    // 2. Unborn Git repo (no commits yet) -> NoCommits.
+    let unborn_dir = tempfile::tempdir().unwrap();
+    init_repo(unborn_dir.path());
+    let unborn_ws = services
+        .runtime
+        .register_workspace(unborn_dir.path().to_path_buf())
+        .await
+        .unwrap();
+    let unborn_res = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(unborn_ws.id))
+        .await
+        .unwrap();
+    assert!(!unborn_res.available);
+    assert_eq!(
+        unborn_res.reason,
+        Some(GitBranchDiffUnavailableReason::NoCommits)
+    );
+
+    // 3. Multi-commit feature branch vs advancing `main` (must use merge-base, not tip of `main`).
+    let repo_dir = tempfile::tempdir().unwrap();
+    init_repo(repo_dir.path());
+    fs::create_dir_all(repo_dir.path().join("src")).unwrap();
+    fs::write(
+        repo_dir.path().join("src/keep.rs"),
+        "pub fn base() -> i32 { 1 }\n",
+    )
+    .unwrap();
+    fs::write(
+        repo_dir.path().join("src/remove_me.rs"),
+        "pub fn gone() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        repo_dir.path().join("src/old_name.rs"),
+        "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\npub fn gamma() -> i32 { 3 }\n",
+    )
+    .unwrap();
+    fs::write(
+        repo_dir.path().join("src/main_only.rs"),
+        "pub fn m() -> i32 { 0 }\n",
+    )
+    .unwrap();
+    run_git(repo_dir.path(), &["add", "."]);
+    run_git(repo_dir.path(), &["commit", "-m", "initial base"]);
+    let merge_base_sha = run_git(repo_dir.path(), &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+
+    // Create feature branch with 2 commits covering modify, add, delete, rename, and binary.
+    run_git(repo_dir.path(), &["switch", "-c", "feat/branch-review"]);
+    fs::write(
+        repo_dir.path().join("src/keep.rs"),
+        "pub fn base() -> i32 { 2 }\n",
+    )
+    .unwrap();
+    fs::write(
+        repo_dir.path().join("src/added.rs"),
+        "pub fn added() -> &'static str { \"新增\" }\n",
+    )
+    .unwrap();
+    fs::remove_file(repo_dir.path().join("src/remove_me.rs")).unwrap();
+    run_git(repo_dir.path(), &["add", "-A"]);
+    run_git(
+        repo_dir.path(),
+        &["commit", "-m", "feat: first branch commit"],
+    );
+
+    fs::remove_file(repo_dir.path().join("src/old_name.rs")).unwrap();
+    fs::write(
+        repo_dir.path().join("src/new_name.rs"),
+        "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 20 }\npub fn gamma() -> i32 { 3 }\n",
+    )
+    .unwrap();
+    fs::write(repo_dir.path().join("src/blob.bin"), [0u8, 1, 2, 3, 255]).unwrap();
+    run_git(repo_dir.path(), &["add", "-A"]);
+    run_git(
+        repo_dir.path(),
+        &["commit", "-m", "feat: second branch commit"],
+    );
+    let feature_head_sha = run_git(repo_dir.path(), &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+
+    // Advance `main` with an unrelated commit AFTER the branch diverged.
+    run_git(repo_dir.path(), &["switch", "main"]);
+    fs::write(
+        repo_dir.path().join("src/main_only.rs"),
+        "pub fn m() -> i32 { 999 }\n",
+    )
+    .unwrap();
+    run_git(repo_dir.path(), &["add", "src/main_only.rs"]);
+    run_git(repo_dir.path(), &["commit", "-m", "chore: advance main"]);
+
+    // Return to feature branch and add uncommitted working-tree changes (unstaged, staged, untracked).
+    run_git(repo_dir.path(), &["switch", "feat/branch-review"]);
+    fs::write(repo_dir.path().join("src/untracked_wip.rs"), "// wip\n").unwrap();
+    fs::write(repo_dir.path().join("src/staged_wip.rs"), "// staged\n").unwrap();
+    run_git(repo_dir.path(), &["add", "src/staged_wip.rs"]);
+    fs::write(
+        repo_dir.path().join("src/keep.rs"),
+        "pub fn base() -> i32 { 9999 }\n",
+    )
+    .unwrap();
+
+    let ws = services
+        .runtime
+        .register_workspace(repo_dir.path().to_path_buf())
+        .await
+        .unwrap();
+
+    let branch_files = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(ws.id))
+        .await
+        .unwrap();
+    assert!(branch_files.available);
+    assert_eq!(branch_files.reason, None);
+    assert_eq!(
+        branch_files.current_branch.as_deref(),
+        Some("feat/branch-review")
+    );
+    assert_eq!(branch_files.base_ref.as_deref(), Some("main"));
+    assert_eq!(
+        branch_files.merge_base_oid.as_deref(),
+        Some(merge_base_sha.as_str())
+    );
+    assert_eq!(
+        branch_files.head_oid.as_deref(),
+        Some(feature_head_sha.as_str())
+    );
+    assert_eq!(branch_files.commit_count, 2);
+
+    let paths: Vec<&str> = branch_files.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&"src/keep.rs"));
+    assert!(paths.contains(&"src/added.rs"));
+    assert!(paths.contains(&"src/remove_me.rs"));
+    assert!(paths.contains(&"src/new_name.rs"));
+    assert!(paths.contains(&"src/blob.bin"));
+    // Must NOT include commits made on `main` after fork, nor uncommitted working-tree edits.
+    assert!(!paths.contains(&"src/main_only.rs"));
+    assert!(!paths.contains(&"src/untracked_wip.rs"));
+    assert!(!paths.contains(&"src/staged_wip.rs"));
+
+    let renamed = branch_files
+        .files
+        .iter()
+        .find(|f| f.path == "src/new_name.rs")
+        .unwrap();
+    assert_eq!(renamed.kind, GitChangeKind::Renamed);
+    assert_eq!(renamed.original_path.as_deref(), Some("src/old_name.rs"));
+
+    let binary = branch_files
+        .files
+        .iter()
+        .find(|f| f.path == "src/blob.bin")
+        .unwrap();
+    assert!(binary.is_binary);
+
+    // Single-file diff for modified file reflects committed HEAD (`2`), NOT working-tree `9999`.
+    let keep_diff = services
+        .git
+        .diff(
+            ExecutionRoot::main(ws.id),
+            "src/keep.rs".into(),
+            GitDiffScope::BranchVsBase,
+        )
+        .await
+        .unwrap();
+    assert_eq!(keep_diff.scope, GitDiffScope::BranchVsBase);
+    assert!(!keep_diff.truncated);
+    assert!(!keep_diff.is_binary);
+    assert!(keep_diff.patch.contains("+pub fn base() -> i32 { 2 }"));
+    assert!(!keep_diff.patch.contains("9999"));
+    assert_eq!(
+        keep_diff.old_content.as_deref(),
+        Some("pub fn base() -> i32 { 1 }\n")
+    );
+    assert_eq!(
+        keep_diff.new_content.as_deref(),
+        Some("pub fn base() -> i32 { 2 }\n")
+    );
+
+    // Renamed file diff provides pre-rename `old_content` and post-rename `new_content`.
+    let rename_diff = services
+        .git
+        .diff(
+            ExecutionRoot::main(ws.id),
+            "src/new_name.rs".into(),
+            GitDiffScope::BranchVsBase,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rename_diff.old_content.as_deref(),
+        Some(
+            "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\npub fn gamma() -> i32 { 3 }\n"
+        )
+    );
+    assert_eq!(
+        rename_diff.new_content.as_deref(),
+        Some(
+            "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 20 }\npub fn gamma() -> i32 { 3 }\n"
+        )
+    );
+
+    // Deleted file diff provides old blob and empty new content.
+    let del_diff = services
+        .git
+        .diff(
+            ExecutionRoot::main(ws.id),
+            "src/remove_me.rs".into(),
+            GitDiffScope::BranchVsBase,
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_diff.old_content.as_deref(), Some("pub fn gone() {}\n"));
+    assert_eq!(del_diff.new_content.as_deref(), Some(""));
+
+    // Binary file diff marks `is_binary: true`.
+    let bin_diff = services
+        .git
+        .diff(
+            ExecutionRoot::main(ws.id),
+            "src/blob.bin".into(),
+            GitDiffScope::BranchVsBase,
+        )
+        .await
+        .unwrap();
+    assert!(bin_diff.is_binary);
+
+    // Clean uncommitted files before switching branches for remaining scenarios.
+    run_git(repo_dir.path(), &["reset", "--hard", "HEAD"]);
+    run_git(repo_dir.path(), &["clean", "-fd"]);
+
+    // 4. `branch.<name>.pamu-merge-base` overrides default branch `main`.
+    run_git(
+        repo_dir.path(),
+        &["branch", "release/v1", "feat/branch-review~1"],
+    );
+    run_git(
+        repo_dir.path(),
+        &[
+            "config",
+            "branch.feat/branch-review.pamu-merge-base",
+            "release/v1",
+        ],
+    );
+    let custom_base = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(ws.id))
+        .await
+        .unwrap();
+    assert!(custom_base.available);
+    assert_eq!(custom_base.base_ref.as_deref(), Some("release/v1"));
+    assert_eq!(custom_base.commit_count, 1);
+    let custom_paths: Vec<&str> = custom_base.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(custom_paths.contains(&"src/new_name.rs"));
+    assert!(custom_paths.contains(&"src/blob.bin"));
+    assert!(!custom_paths.contains(&"src/added.rs"));
+
+    // 5. On `main` with no remote -> available: true, zero files, commit_count: 0.
+    run_git(repo_dir.path(), &["switch", "main"]);
+    let on_main = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(ws.id))
+        .await
+        .unwrap();
+    assert!(on_main.available);
+    assert_eq!(on_main.reason, None);
+    assert_eq!(on_main.base_ref.as_deref(), Some("main"));
+    assert_eq!(on_main.commit_count, 0);
+    assert!(on_main.files.is_empty());
+
+    // 6. Orphan branch unrelated to `main` -> NoMergeBase.
+    run_git(repo_dir.path(), &["checkout", "--orphan", "orphan-docs"]);
+    run_git(repo_dir.path(), &["rm", "-rf", "."]);
+    fs::write(repo_dir.path().join("ORPHAN.md"), "orphan\n").unwrap();
+    run_git(repo_dir.path(), &["add", "ORPHAN.md"]);
+    run_git(repo_dir.path(), &["commit", "-m", "orphan root"]);
+    let orphan_res = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(ws.id))
+        .await
+        .unwrap();
+    assert!(!orphan_res.available);
+    assert_eq!(
+        orphan_res.reason,
+        Some(GitBranchDiffUnavailableReason::NoMergeBase)
+    );
+
+    // 7. Detached HEAD -> DetachedHead.
+    run_git(repo_dir.path(), &["checkout", "--detach", "HEAD"]);
+    let detached_res = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(ws.id))
+        .await
+        .unwrap();
+    assert!(!detached_res.available);
+    assert_eq!(
+        detached_res.reason,
+        Some(GitBranchDiffUnavailableReason::DetachedHead)
+    );
+
+    // 8. Repository with only non-default branch (`trunk`, no `main`/`master` or `pamu-merge-base`) -> NoBaseRef.
+    let no_base_dir = tempfile::tempdir().unwrap();
+    init_repo(no_base_dir.path());
+    run_git(no_base_dir.path(), &["checkout", "-b", "trunk"]);
+    fs::write(no_base_dir.path().join("a.txt"), "hello\n").unwrap();
+    run_git(no_base_dir.path(), &["add", "."]);
+    run_git(no_base_dir.path(), &["commit", "-m", "root on trunk"]);
+    let no_base_ws = services
+        .runtime
+        .register_workspace(no_base_dir.path().to_path_buf())
+        .await
+        .unwrap();
+    let no_base_res = services
+        .git
+        .branch_diff_files(ExecutionRoot::main(no_base_ws.id))
+        .await
+        .unwrap();
+    assert!(!no_base_res.available);
+    assert_eq!(
+        no_base_res.reason,
+        Some(GitBranchDiffUnavailableReason::NoBaseRef)
+    );
+}
+
+/// Verifies `GitDiffScope::BranchVsBase` enforces the 8 MiB diff cap with UTF-8 safe 256 KiB
+/// prefix truncation and rejects out-of-repo / `.git` paths.
+#[tokio::test]
+async fn branch_vs_base_diff_enforces_8mib_cap_and_path_boundary() {
+    let db_dir = tempfile::tempdir().unwrap();
+    let repo_dir = tempfile::tempdir().unwrap();
+    init_repo(repo_dir.path());
+    fs::write(repo_dir.path().join("huge.txt"), "").unwrap();
+    run_git(repo_dir.path(), &["add", "."]);
+    run_git(repo_dir.path(), &["commit", "-m", "base"]);
+
+    run_git(repo_dir.path(), &["switch", "-c", "feat/huge-diff"]);
+    let mut big = Vec::with_capacity(EIGHT_MIB as usize + 64);
+    big.resize(TWO_FIFTY_SIX_KIB - 1, b'x');
+    big.extend_from_slice("汉".as_bytes());
+    big.resize(EIGHT_MIB as usize + 32, b'y');
+    big.push(b'\n');
+    fs::write(repo_dir.path().join("huge.txt"), &big).unwrap();
+    run_git(repo_dir.path(), &["add", "huge.txt"]);
+    run_git(
+        repo_dir.path(),
+        &["commit", "-m", "feat: commit >8MiB file"],
+    );
+
+    let services = open_services(db_dir.path(), Vec::new(), RuntimeServicesOptions::default());
+    let ws = services
+        .runtime
+        .register_workspace(repo_dir.path().to_path_buf())
+        .await
+        .unwrap();
+
+    let diff = services
+        .git
+        .diff(
+            ExecutionRoot::main(ws.id),
+            "huge.txt".into(),
+            GitDiffScope::BranchVsBase,
+        )
+        .await
+        .unwrap();
+    assert_eq!(diff.scope, GitDiffScope::BranchVsBase);
+    assert!(diff.truncated);
+    assert!(!diff.is_binary);
+    assert!(diff.byte_length > EIGHT_MIB);
+    assert_eq!(diff.limit_bytes, EIGHT_MIB);
+    assert!(diff.patch.len() <= TWO_FIFTY_SIX_KIB);
+    assert!(!diff.patch.contains('\u{FFFD}'));
+    assert!(diff.old_content.is_none());
+    assert!(diff.new_content.is_none());
+
+    for bad_path in ["../escape.txt", ".git/HEAD"] {
+        assert!(matches!(
+            services
+                .git
+                .diff(
+                    ExecutionRoot::main(ws.id),
+                    bad_path.into(),
+                    GitDiffScope::BranchVsBase,
+                )
+                .await,
+            Err(RuntimeError::Git(
+                pamu_agent_runtime::GitError::InvalidPath(_)
+            ))
+        ));
+    }
 }

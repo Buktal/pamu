@@ -36,7 +36,9 @@ import {
   runLockedPullRequestAutoFixAll,
 } from "./pullRequestAgentActions";
 import {
+  formatPullRequestRef,
   resolveChecksStateMeta,
+  resolvePullRequestForgeKind,
   resolvePullRequestStateMeta,
   resolveReviewDecisionMeta,
 } from "./pullRequestModel";
@@ -151,6 +153,10 @@ function ThreadPullRequestCard({
     link.reviewDecision === "review_required";
   const showChecksBadge =
     link.checksState === "failing" || link.checksState === "pending";
+  const prRef = formatPullRequestRef(
+    link.prNumber,
+    resolvePullRequestForgeKind(link),
+  );
 
   return (
     <div
@@ -160,7 +166,7 @@ function ThreadPullRequestCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground tabular-nums">
-            #{link.prNumber}
+            {prRef}
           </span>
           {isRoutineOpen ? (
             <span className="text-xs font-medium text-success">

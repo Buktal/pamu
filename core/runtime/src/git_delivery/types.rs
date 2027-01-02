@@ -77,6 +77,74 @@ pub enum PullRequestForgeKind {
     Unknown,
 }
 
+impl PullRequestForgeKind {
+    /// Returns the canonical `snake_case` wire string for Git config persistence.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitHubEnterprise => "github_enterprise",
+            Self::GitLab => "gitlab",
+            Self::Gitea => "gitea",
+            Self::Bitbucket => "bitbucket",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Parses a persisted `snake_case` forge string back into `PullRequestForgeKind`.
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "github" => Some(Self::GitHub),
+            "github_enterprise" => Some(Self::GitHubEnterprise),
+            "gitlab" => Some(Self::GitLab),
+            "gitea" => Some(Self::Gitea),
+            "bitbucket" => Some(Self::Bitbucket),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// Normalized PR/MR identity stored in `branch.<name>.pamu-pr-ref` for checked-out PR/MR worktrees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedOutPullRequestRef {
+    pub forge_kind: PullRequestForgeKind,
+    pub host: String,
+    pub repository_key: String,
+    pub pr_number: u64,
+}
+
+impl CheckedOutPullRequestRef {
+    /// Formats `<forge>|<host>|<repository_key>|<number>` for single-key Git branch config storage.
+    pub fn format_git_config_value(&self) -> String {
+        format!(
+            "{}|{}|{}|{}",
+            self.forge_kind.as_str(),
+            self.host.trim().to_ascii_lowercase(),
+            self.repository_key.trim(),
+            self.pr_number
+        )
+    }
+
+    /// Parses a stored `branch.<name>.pamu-pr-ref` Git config value back into a typed PR/MR identity.
+    pub fn parse_git_config_value(raw: &str) -> Option<Self> {
+        let mut parts = raw.trim().split('|');
+        let forge_kind = PullRequestForgeKind::parse_str(parts.next()?)?;
+        let host = parts.next()?.trim().to_ascii_lowercase();
+        let repository_key = parts.next()?.trim().to_string();
+        let pr_number = parts.next()?.trim().parse::<u64>().ok()?;
+        if parts.next().is_some() || host.is_empty() || repository_key.is_empty() || pr_number == 0
+        {
+            return None;
+        }
+        Some(Self {
+            forge_kind,
+            host,
+            repository_key,
+            pr_number,
+        })
+    }
+}
+
 /// Discriminates in-flight remote delivery operations tracked by the exit and update barriers.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -85,6 +153,7 @@ pub enum GitDeliveryKind {
     Fetch,
     Pull,
     CreatePullRequest,
+    CheckoutPullRequest,
 }
 
 /// Strategy used for the local integration phase of `git_pull`.
@@ -238,6 +307,7 @@ pub(crate) struct LocalPrGitContext {
     pub pushed_remote_branch: Option<String>,
     pub default_branch: Option<String>,
     pub pamu_merge_base: Option<String>,
+    pub checked_out_pr: Option<CheckedOutPullRequestRef>,
     pub branch_pushed: bool,
     pub ahead_count: u32,
     pub behind_count: u32,

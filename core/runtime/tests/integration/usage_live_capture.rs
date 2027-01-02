@@ -286,6 +286,7 @@ async fn live_turns_ingest_usage_idempotently_preserve_partial_on_interrupt_and_
             source_thread_id: thread.id,
             up_to_turn_id: None,
             target: ForkThreadTarget::CurrentRoot,
+            carry_uncommitted_changes: false,
             worktree_start_head: None,
             worktree_branch_name: None,
             title: Some("Forked child".into()),

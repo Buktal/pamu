@@ -25,13 +25,15 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     model::Thread,
+    runtime::RuntimeInstanceResolver,
     storage::{NewUsageRecordInput, StoreHandle, UsageRollupOutcome},
     support::now_epoch_millis,
     usage::{
         PricingCatalogService, PricingResolver, PricingSyncStatus, ProviderRuntimeStatusItem,
         QuotaWindowSlot, RuntimeInstanceFailureSummary, RuntimeQuotaUpdatedEvent,
         RuntimeStatusSnapshot, ThreadUsageSummary, UsageDashboardQuery, UsageDashboardSnapshot,
-        UsagePolicy, UsageResetResult, quota_cache::QuotaWindowTracker, usd_to_nanodollars,
+        UsagePolicy, UsageResetResult, pricing::InstanceOverridePricingResolver,
+        quota_cache::QuotaWindowTracker, usd_to_nanodollars,
     },
 };
 
@@ -51,8 +53,9 @@ pub(crate) struct CachedInstanceProbe {
 pub(crate) struct UsageCoordinator {
     store: StoreHandle,
     usage_policy: UsagePolicy,
+    instance_resolver: Arc<dyn RuntimeInstanceResolver>,
     pricing_service: Arc<PricingCatalogService>,
-    pricing_resolver: Arc<dyn PricingResolver>,
+    custom_pricing_resolver: Option<Arc<dyn PricingResolver>>,
     pricing_auto_refresh: bool,
     pricing_status: StdRwLock<PricingSyncStatus>,
     usage_rollup_in_flight: AtomicBool,
@@ -70,10 +73,15 @@ fn provider_instance_lru_cap() -> NonZeroUsize {
 
 impl UsageCoordinator {
     /// Initializes a `UsageCoordinator`, loads persisted quota cache, and runs startup usage rollup.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "coordinator wiring keeps explicit dependency seams without a throwaway config wrapper"
+    )]
     pub(crate) fn new(
         store: StoreHandle,
         database_path: &Path,
         usage_policy: UsagePolicy,
+        instance_resolver: Arc<dyn RuntimeInstanceResolver>,
         custom_pricing_service: Option<Arc<PricingCatalogService>>,
         custom_pricing_resolver: Option<Arc<dyn PricingResolver>>,
         shutdown_token: CancellationToken,
@@ -86,18 +94,20 @@ impl UsageCoordinator {
         let pricing_service = custom_pricing_service
             .unwrap_or_else(|| Arc::new(PricingCatalogService::in_data_dir(data_dir)));
         let initial_pricing_status = pricing_service.status();
-        let (pricing_resolver, pricing_auto_refresh): (Arc<dyn PricingResolver>, bool) =
-            match custom_pricing_resolver {
-                Some(resolver) => (resolver, false),
-                None => (pricing_service.clone(), true),
-            };
+        let pricing_auto_refresh = custom_pricing_resolver.is_none();
         let quota_tracker = QuotaWindowTracker::new(
             database_path,
             data_dir,
             shutdown_token.clone(),
             task_tracker.clone(),
         );
-        let pricing_resolver_init = Arc::clone(&pricing_resolver);
+        let pricing_resolver_init: Arc<dyn PricingResolver> = match &custom_pricing_resolver {
+            Some(resolver) => Arc::clone(resolver),
+            None => Arc::new(InstanceOverridePricingResolver::new(
+                Arc::clone(&pricing_service),
+                instance_resolver.list_pricing_policies(),
+            )),
+        };
         let _ = store.run_startup_init_sync(move |writer| {
             let _ = writer.rollup_and_prune_usage(
                 now_epoch_millis(),
@@ -110,8 +120,9 @@ impl UsageCoordinator {
         Arc::new(Self {
             store,
             usage_policy,
+            instance_resolver,
             pricing_service,
-            pricing_resolver,
+            custom_pricing_resolver,
             pricing_auto_refresh,
             pricing_status: StdRwLock::new(initial_pricing_status),
             usage_rollup_in_flight: AtomicBool::new(false),
@@ -133,17 +144,23 @@ impl UsageCoordinator {
         self.pricing_auto_refresh
     }
 
-    /// Returns a cloned handle to the active pricing resolver for single-snapshot storage queries.
+    /// Builds a consistent point-in-time pricing resolver combining the catalog with live instance overrides.
     pub(crate) fn pricing_resolver(&self) -> Arc<dyn PricingResolver> {
-        Arc::clone(&self.pricing_resolver)
+        if let Some(custom) = &self.custom_pricing_resolver {
+            return Arc::clone(custom);
+        }
+        Arc::new(InstanceOverridePricingResolver::new(
+            Arc::clone(&self.pricing_service),
+            self.instance_resolver.list_pricing_policies(),
+        ))
     }
 
-    /// Triggers a cooldown-gated background pricing sync when unknown-cost turns were observed.
+    /// Triggers a cooldown-gated background pricing sync when refreshable unknown-cost turns appeared.
     pub(crate) fn maybe_refresh_pricing_for_unknown_turns(
         self: &Arc<Self>,
-        unknown_cost_turns: u64,
+        saw_refreshable_unknown: bool,
     ) {
-        if unknown_cost_turns > 0 {
+        if saw_refreshable_unknown {
             self.maybe_spawn_query_pricing_refresh(now_epoch_millis());
         }
     }
@@ -155,14 +172,18 @@ impl UsageCoordinator {
             .await
     }
 
-    /// Queries the reconciled Settings Usage Stats dashboard and triggers a cooldown-gated pricing refresh if needed.
+    /// Queries the reconciled Settings Usage Stats dashboard and triggers a cooldown- and
+    /// TTL-gated pricing refresh when at least one non-loopback record used `Catalog` pricing.
     pub async fn get_usage_dashboard(
         self: &Arc<Self>,
         query: UsageDashboardQuery,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let snapshot = self.get_usage_dashboard_at(query, now_ms).await?;
-        self.maybe_spawn_query_pricing_refresh(now_ms);
+        let (snapshot, saw_catalog_dependent_record) =
+            self.get_usage_dashboard_at_inner(query, now_ms).await?;
+        if saw_catalog_dependent_record {
+            self.maybe_spawn_query_pricing_refresh(now_ms);
+        }
         Ok(snapshot)
     }
 
@@ -172,10 +193,33 @@ impl UsageCoordinator {
         query: UsageDashboardQuery,
         now_ms: i64,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
-        let pricing = Arc::clone(&self.pricing_resolver);
+        let (snapshot, _) = self.get_usage_dashboard_at_inner(query, now_ms).await?;
+        Ok(snapshot)
+    }
+
+    /// Executes the dashboard query and reports whether any non-loopback record used `Catalog` pricing.
+    async fn get_usage_dashboard_at_inner(
+        &self,
+        query: UsageDashboardQuery,
+        now_ms: i64,
+    ) -> Result<(UsageDashboardSnapshot, bool), RuntimeError> {
+        let (pricing, override_resolver): (
+            Arc<dyn PricingResolver>,
+            Option<Arc<InstanceOverridePricingResolver>>,
+        ) = if let Some(custom) = &self.custom_pricing_resolver {
+            (Arc::clone(custom), None)
+        } else {
+            let resolver = Arc::new(InstanceOverridePricingResolver::new(
+                Arc::clone(&self.pricing_service),
+                self.instance_resolver.list_pricing_policies(),
+            ));
+            let trait_obj: Arc<dyn PricingResolver> = Arc::clone(&resolver) as _;
+            (trait_obj, Some(resolver))
+        };
         let pricing_status = self.pricing_status.read().expect("lock poisoned").clone();
         let usage_policy = self.usage_policy;
-        self.store
+        let snapshot = self
+            .store
             .read(move |store| {
                 store.query_usage_dashboard(
                     &query,
@@ -185,7 +229,11 @@ impl UsageCoordinator {
                     pricing_status,
                 )
             })
-            .await
+            .await?;
+        let saw_catalog_dependent = override_resolver
+            .as_deref()
+            .is_some_and(InstanceOverridePricingResolver::saw_catalog_dependent_record);
+        Ok((snapshot, saw_catalog_dependent))
     }
 
     /// Queries cumulative token, cache-hit, and three-state cost metrics for a single active thread.
@@ -193,12 +241,15 @@ impl UsageCoordinator {
         self: &Arc<Self>,
         thread_id: Uuid,
     ) -> Result<ThreadUsageSummary, RuntimeError> {
-        let pricing = Arc::clone(&self.pricing_resolver);
+        let pricing = self.pricing_resolver();
+        let pricing_for_query = Arc::clone(&pricing);
         let summary = self
             .store
-            .read(move |store| store.query_thread_usage_summary(thread_id, pricing.as_ref()))
+            .read(move |store| {
+                store.query_thread_usage_summary(thread_id, pricing_for_query.as_ref())
+            })
             .await?;
-        if summary.cost.unknown_cost_turns > 0 {
+        if pricing.saw_refreshable_unknown() {
             self.maybe_spawn_query_pricing_refresh(now_epoch_millis());
         }
         Ok(summary)
@@ -279,7 +330,7 @@ impl UsageCoordinator {
         &self,
         now_ms: i64,
     ) -> Result<UsageRollupOutcome, RuntimeError> {
-        let pricing = Arc::clone(&self.pricing_resolver);
+        let pricing = self.pricing_resolver();
         let usage_policy = self.usage_policy;
         self.store
             .write(move |store| {
@@ -419,7 +470,7 @@ impl UsageCoordinator {
                     && (raw_count as usize) > raw_max_rows
                     && !shutdown.is_cancelled()
                 {
-                    let pricing = Arc::clone(&coordinator.pricing_resolver);
+                    let pricing = coordinator.pricing_resolver();
                     let policy = coordinator.usage_policy;
                     let _ = tokio::select! {
                         biased;
@@ -434,7 +485,8 @@ impl UsageCoordinator {
         self.trigger_unpriced_live_refresh(record, now_ms);
     }
 
-    /// Triggers at most one cooldown-gated background pricing refresh for an unpriced live turn.
+    /// Triggers at most one cooldown-gated background pricing refresh for an unpriced live turn,
+    /// skipping explicitly `free`/`custom` models and provider instances on local loopback endpoints.
     fn trigger_unpriced_live_refresh(self: &Arc<Self>, record: &NewUsageRecordInput, now_ms: i64) {
         if self.shutdown_token.is_cancelled()
             || record.reported_cost_nanodollars.is_some()
@@ -445,11 +497,19 @@ impl UsageCoordinator {
         let Some(model_id) = record.model_id.as_deref() else {
             return;
         };
-        if !self.pricing_service.should_refresh_for_unpriced_model(
-            &record.provider,
-            model_id,
-            now_ms,
-        ) {
+        let policy = record
+            .instance_id
+            .as_deref()
+            .and_then(|id| self.instance_resolver.resolve_pricing_policy(id));
+        if !self
+            .pricing_service
+            .should_refresh_for_unpriced_model_with_policy(
+                &record.provider,
+                model_id,
+                policy.as_ref(),
+                now_ms,
+            )
+        {
             return;
         }
         self.spawn_background_pricing_sync();

@@ -27,6 +27,7 @@ import {
   runClaudeListSessions,
   runClaudeReadSessionHistory,
 } from "@/standalone/sessions";
+import { probeStandaloneClaudeUsage } from "@/standalone/usage";
 import { errorText, requireClaudeExecutable } from "./state";
 
 export type BridgeControlCommand =
@@ -324,6 +325,15 @@ export async function tryRunStandaloneMode(
         cwd,
       );
       return { catalog };
+    });
+  }
+  if (modeFlag === "--usage") {
+    return runStandaloneJson(async () => {
+      const quotaWindows = await probeStandaloneClaudeUsage(
+        requireClaudeExecutable(executable),
+        cwd,
+      );
+      return { quotaWindows };
     });
   }
   if (modeFlag === "--fork-session") {

@@ -877,4 +877,111 @@ describe("ThreadComposerArea missing-worktree read-only recovery", () => {
     expect(html).toContain('data-testid="missing-worktree-composer-rebuild"');
     expect(html).toContain("从分支重建工作副本");
   });
+
+  test("renders PR / MR checkout tab in HomeWorktreePickerPanel and PR progress badge in WorktreeCreationStage", async () => {
+    const defaultPickerHtml = await renderInLocale(
+      "en-US",
+      createElement(HomeWorktreePickerPanel, {
+        selection: {
+          enabled: true,
+          mode: "new",
+          startRef: null,
+          branchName: "",
+        },
+        currentBranchLabel: "main",
+        startRefs: null,
+        reusableWorktrees: [],
+        loading: false,
+        onChangeSelection: NOOP,
+        onClose: NOOP,
+      }),
+    );
+    expect(defaultPickerHtml).not.toContain('data-testid="worktree-mode-pr"');
+
+    const prInvalidHtml = await renderInLocale(
+      "en-US",
+      createElement(HomeWorktreePickerPanel, {
+        selection: {
+          enabled: true,
+          mode: "pr",
+          prReference: "invalid-ref",
+        },
+        currentBranchLabel: "main",
+        startRefs: null,
+        reusableWorktrees: [],
+        loading: false,
+        allowPullRequestCheckout: true,
+        onCheckoutPrNow: NOOP,
+        onChangeSelection: NOOP,
+        onClose: NOOP,
+      }),
+    );
+    expect(prInvalidHtml).toContain('data-testid="worktree-mode-pr"');
+    expect(prInvalidHtml).toContain(
+      'data-testid="worktree-pr-reference-input"',
+    );
+    expect(prInvalidHtml).not.toContain(
+      'data-testid="worktree-pr-reference-error"',
+    );
+    expect(prInvalidHtml).toContain('data-testid="worktree-pr-checkout-now"');
+
+    const prEmptyHtml = await renderInLocale(
+      "en-US",
+      createElement(HomeWorktreePickerPanel, {
+        selection: {
+          enabled: true,
+          mode: "pr",
+          prReference: "   ",
+        },
+        currentBranchLabel: "main",
+        startRefs: null,
+        reusableWorktrees: [],
+        loading: false,
+        allowPullRequestCheckout: true,
+        onCheckoutPrNow: NOOP,
+        onChangeSelection: NOOP,
+        onClose: NOOP,
+      }),
+    );
+    expect(prEmptyHtml).toMatch(
+      /data-testid="worktree-pr-checkout-now"[^>]*disabled=""|disabled=""[^>]*data-testid="worktree-pr-checkout-now"/,
+    );
+
+    const stageHtml = await renderInLocale(
+      "en-US",
+      createElement(WorktreeCreationStage, {
+        creation: {
+          operationId: "op-pr-1",
+          workspace: makeWorkspace(),
+          startRef: null,
+          branchName: null,
+          prReference: "!45",
+          promptText: "",
+          richDraft: null,
+          hasDraft: false,
+          execution: {
+            instanceId: "claude",
+            permissionMode: "read_only",
+            modelId: null,
+            reasoningEffort: null,
+          },
+          phase: "creating",
+          output: "",
+          resolvedBranchName: null,
+          errorMessage: null,
+          errorId: null,
+          failureCode: null,
+          cancelling: false,
+        },
+        busyAction: false,
+        onCancel: NOOP,
+        onRetry: NOOP,
+        onContinueMain: NOOP,
+        onDiscardDraft: NOOP,
+      }),
+    );
+    expect(stageHtml).toContain("Fetching &amp; checking out PR / MR worktree");
+    expect(stageHtml).toContain('data-testid="worktree-creation-pr-ref"');
+    expect(stageHtml).toContain("PR / MR: !45");
+  });
 });

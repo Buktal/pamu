@@ -32,6 +32,7 @@ pub(super) const CONPTY_INITIAL_DSR_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) struct PtyLaunchCommand {
     pub(crate) program: String,
     pub(crate) args: Vec<String>,
+    pub(crate) extra_env: Vec<(String, String)>,
     pub(crate) temp_script: Option<tempfile::TempPath>,
 }
 
@@ -249,6 +250,7 @@ pub(super) fn open_and_spawn_pty_process(
     let PtyLaunchCommand {
         program,
         args,
+        extra_env,
         temp_script,
     } = launch;
     let mut cmd = CommandBuilder::new(&program);
@@ -257,6 +259,9 @@ pub(super) fn open_and_spawn_pty_process(
     }
     cmd.cwd(canonical_cwd);
     apply_clean_terminal_env(&mut cmd);
+    for (key, value) in extra_env {
+        cmd.env(key, value);
+    }
 
     let mut child = pair.slave.spawn_command(cmd).map_err(|error| {
         RuntimeError::Terminal(crate::error::TerminalError::SpawnFailed(error.to_string()))

@@ -73,6 +73,15 @@ const SHORTCUT_SPECS = [
     bubbleFromTerminal: true,
   },
   {
+    id: "reopen-closed-side-pane-tab",
+    labelKey: "settings.shortcutReopenClosedSidePaneTab",
+    key: "t",
+    requiresMod: true,
+    requiresShift: true,
+    scope: "global",
+    bubbleFromTerminal: true,
+  },
+  {
     id: "toggle-terminal",
     labelKey: "settings.shortcutToggleTerminal",
     key: "j",

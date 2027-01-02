@@ -7,6 +7,8 @@
 #[cfg(feature = "runtime-primitives")]
 pub mod cli_discovery;
 #[cfg(feature = "runtime-primitives")]
+pub mod cli_path;
+#[cfg(feature = "runtime-primitives")]
 mod command_resolve;
 pub mod diagnostics;
 #[cfg(feature = "runtime-primitives")]
@@ -22,9 +24,13 @@ mod http_proxy;
 #[cfg(feature = "runtime-primitives")]
 pub mod local_ipc;
 #[cfg(feature = "runtime-primitives")]
+pub mod login_shell_env;
+#[cfg(feature = "runtime-primitives")]
 pub mod paths;
 #[cfg(feature = "runtime-primitives")]
 pub mod process;
+#[cfg(feature = "runtime-primitives")]
+mod process_io;
 #[cfg(feature = "runtime-primitives")]
 mod process_tree;
 

@@ -17,6 +17,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
+    host_contracts::format_thread_deep_link,
     mcp::{
         config::{
             MCP_DEFAULT_WAIT_TASKS_MS, MCP_INSPECT_MAX_BYTES, MCP_MAX_PARENT_DEPTH,
@@ -95,6 +96,7 @@ enum WaitMode {
 /// Snapshot of one task's live status evaluated inside `pamu_wait_tasks`.
 struct EvaluatedTask {
     thread_id: Uuid,
+    is_primary_thread: bool,
     workspace_id: Option<Uuid>,
     worktree_path: Option<String>,
     worktree_branch: Option<String>,
@@ -314,6 +316,7 @@ async fn evaluate_tasks(
             Err(_) => {
                 out.push(EvaluatedTask {
                     thread_id,
+                    is_primary_thread: false,
                     workspace_id: None,
                     worktree_path: None,
                     worktree_branch: None,
@@ -351,6 +354,7 @@ async fn evaluate_tasks(
         };
         out.push(EvaluatedTask {
             thread_id,
+            is_primary_thread: snap.thread.side_chat_parent_thread_id.is_none(),
             workspace_id: snap.thread.workspace_id,
             worktree_path: snap
                 .thread
@@ -396,6 +400,8 @@ fn build_wait_response(
         .map(|task| {
             json!({
                 "thread_id": task.thread_id.to_string(),
+                "deep_link": (task.status != "not_found" && task.is_primary_thread)
+                    .then(|| format_thread_deep_link(task.thread_id)),
                 "workspace_id": task.workspace_id.map(|id| id.to_string()),
                 "worktree_path": task.worktree_path,
                 "worktree_branch": task.worktree_branch,

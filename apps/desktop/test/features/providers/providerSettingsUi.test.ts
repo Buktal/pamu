@@ -205,6 +205,7 @@ function createScopedInstanceCrudStub(): Partial<ShellTransport> {
         lastReasoningEffort: null,
         hiddenModels: [],
         favoriteModels: [],
+        costMultiplierBps: input.costMultiplierBps ?? null,
       };
       store.set(id, created);
       return created;
@@ -241,6 +242,10 @@ function createScopedInstanceCrudStub(): Partial<ShellTransport> {
             )
           : existing.environment,
         config: nextConfig,
+        costMultiplierBps:
+          input.costMultiplierBps !== undefined
+            ? input.costMultiplierBps
+            : existing.costMultiplierBps,
       };
       store.set(existing.id, updated);
       return updated;
@@ -1463,6 +1468,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
 
     const authMethods: AcpAuthMethodInfo[] = [

@@ -13,6 +13,8 @@ import type {
   StreamMessage,
   Thread,
   ThreadsAutoArchivedEvent,
+  Workspace,
+  WorkspaceLaunchRequestedEvent,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -23,6 +25,7 @@ import {
   startShellLifecycleForTests,
   stopShellLifecycleForTests,
 } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createEventChannel,
   installTestTransports,
@@ -32,6 +35,7 @@ import { threadProjectionStore } from "@/agent/projection";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   registerGlobalShellShortcuts,
+  subscribeCliWorkspaceLaunches,
   subscribeHostMenuActions,
   subscribeProviderAuthInvalidation,
   subscribeSettingsLanguageSync,
@@ -426,6 +430,118 @@ describe("registerGlobalShellShortcuts", () => {
     } finally {
       dispose();
       activateSpy.mockRestore();
+    }
+  });
+
+  test("Mod+Shift+T consecutively restores recently closed right-pane tabs in LIFO order and gates on view/empty stack", () => {
+    const registry = createShortcutRegistry();
+    const dispose = registerGlobalShellShortcuts({
+      registry,
+      canShowTerminal: () => false,
+      getActiveExecutionRoot: () => null,
+    });
+
+    try {
+      useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+      useLayoutStore.setState(useLayoutStore.getInitialState(), true);
+
+      // Empty recent-closed stack declines the shortcut cleanly without opening the side pane.
+      const emptyEvent = keyEvent({ key: "t", ctrlKey: true, shiftKey: true });
+      expect(
+        registry.dispatch(emptyEvent, {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBeNull();
+      expect(emptyEvent.prevented).toBe(false);
+      expect(useLayoutStore.getState().sidePaneOpen).toBe(false);
+
+      // Open and close a file tab, a diff tab, and a browser preview tab (LIFO close order: file -> diff -> browser).
+      const layout = useLayoutStore.getState();
+      const fileTabId = layout.openFileTab({
+        rootKey: "ws-1:main",
+        workspaceId: "ws-1",
+        worktreePath: null,
+        relativePath: "src/app.ts",
+      });
+      const diffTabId = layout.openDiffTab({
+        threadId: "thread-1",
+        turnId: "turn-1",
+        file: {
+          path: "src/diff.ts",
+          oldPath: null,
+          kind: "modified",
+          isBinary: false,
+          additions: 3,
+          deletions: 1,
+          beforeBlob: null,
+          afterBlob: null,
+        },
+      });
+      const browserTabId = layout.openBrowserTab({
+        url: "http://localhost:5173",
+        title: "Preview",
+      });
+      if (!fileTabId) {
+        throw new Error("expected fileTabId");
+      }
+      useLayoutStore.getState().closeSidePaneTab(fileTabId);
+      useLayoutStore.getState().closeSidePaneTab(diffTabId);
+      useLayoutStore.getState().closeSidePaneTab(browserTabId);
+      useLayoutStore.getState().setSidePaneOpen(false);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(3);
+
+      // Settings view declines Mod+Shift+T without popping the stack.
+      useNavigationStore.getState().setActiveView("settings");
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "T", metaKey: true, shiftKey: true }),
+          { platform: "macos", modalOpen: false },
+        ),
+      ).toBeNull();
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(3);
+
+      // Returning to workspace view reopens browser -> diff -> file consecutively and opens the side pane.
+      useNavigationStore.getState().setActiveView("home");
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "T", metaKey: true, shiftKey: true }),
+          { platform: "macos", modalOpen: false },
+        ),
+      ).toBe("reopen-closed-side-pane-tab");
+      expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+      expect(useLayoutStore.getState().browserTabs).toHaveLength(1);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(2);
+
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+          { platform: "windows", modalOpen: false },
+        ),
+      ).toBe("reopen-closed-side-pane-tab");
+      expect(useLayoutStore.getState().diffTabs).toHaveLength(1);
+      expect(useLayoutStore.getState().activeSidePaneTabId).toBe(diffTabId);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(1);
+
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+          { platform: "linux", modalOpen: false },
+        ),
+      ).toBe("reopen-closed-side-pane-tab");
+      expect(useLayoutStore.getState().fileTabs).toHaveLength(1);
+      expect(useLayoutStore.getState().activeSidePaneTabId).toBe(fileTabId);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(0);
+
+      // Once exhausted, the next Mod+Shift+T declines cleanly.
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+          { platform: "windows", modalOpen: false },
+        ),
+      ).toBeNull();
+    } finally {
+      dispose();
     }
   });
 });
@@ -1139,6 +1255,202 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
       await threadProjectionStore.getState().evictThread("t-active-1");
       await threadProjectionStore.getState().evictThread("t-auto-1");
       useDraftStore.getState().reset();
+    }
+  });
+});
+
+describe("subscribeCliWorkspaceLaunches", () => {
+  test("consumes buffered cold-start workspace launch and handles warm-start live events until disposed", async () => {
+    const launchChannel = createEventChannel<WorkspaceLaunchRequestedEvent>();
+    const registeredPaths: string[] = [];
+    let pendingLaunch: WorkspaceLaunchRequestedEvent | null = {
+      path: "/repos/cold-workspace",
+    };
+
+    installTestTransports({
+      agent: {
+        registerWorkspace: async (path: string): Promise<Workspace> => {
+          registeredPaths.push(path);
+          return {
+            id: path.includes("warm") ? "ws-warm" : "ws-cold",
+            name: path.split("/").pop() ?? "repo",
+            path,
+            available: true,
+            isGitRepo: true,
+            gitBranch: "main",
+            lastOpenedAt: Date.now(),
+            defaultInstanceId: null,
+            defaultModelId: null,
+            defaultPermissionMode: null,
+            autoRunWorktreeSetup: false,
+          };
+        },
+      },
+      shell: {
+        subscribeWorkspaceLaunchRequested: launchChannel.subscribe,
+        takePendingWorkspaceLaunch: async () => {
+          const next = pendingLaunch;
+          pendingLaunch = null;
+          return next;
+        },
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = spyOn(queryClient, "invalidateQueries");
+    useNavigationStore.setState({
+      activeView: "settings",
+      activeWorkspaceId: null,
+      activeThreadId: "old-thread",
+    });
+
+    const dispose = subscribeCliWorkspaceLaunches(queryClient);
+    try {
+      // Allow cold-start listener attachment + takePendingWorkspaceLaunch + registerWorkspace to settle.
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      expect(registeredPaths).toEqual(["/repos/cold-workspace"]);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-cold");
+      expect(useNavigationStore.getState().activeThreadId).toBeNull();
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: WORKSPACES_QUERY_KEY,
+      });
+
+      // Warm-start event while in Settings jumps straight to Home with the new workspace selected.
+      useNavigationStore.setState({ activeView: "settings" });
+      launchChannel.emit({ path: "/repos/warm-workspace" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      expect(registeredPaths).toEqual([
+        "/repos/cold-workspace",
+        "/repos/warm-workspace",
+      ]);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-warm");
+
+      // After disposal, subsequent launch events are ignored cleanly.
+      dispose();
+      launchChannel.emit({ path: "/repos/after-dispose" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      expect(registeredPaths).toEqual([
+        "/repos/cold-workspace",
+        "/repos/warm-workspace",
+      ]);
+    } finally {
+      dispose();
+      invalidateSpy.mockRestore();
+    }
+  });
+
+  test("preserves cold-start CLI workspace launch across StrictMode double-mount when Mount 1 unmounts mid-take", async () => {
+    const launchChannel = createEventChannel<WorkspaceLaunchRequestedEvent>();
+    const registeredPaths: string[] = [];
+    let pendingLaunch: WorkspaceLaunchRequestedEvent | null = {
+      path: "/repos/strictmode-cold",
+    };
+    let resolveFirstTake!: (
+      event: WorkspaceLaunchRequestedEvent | null,
+    ) => void;
+    let takeCallCount = 0;
+
+    installTestTransports({
+      agent: {
+        registerWorkspace: async (path: string): Promise<Workspace> => {
+          registeredPaths.push(path);
+          return {
+            id: "ws-strictmode-cold",
+            name: "strictmode-cold",
+            path,
+            available: true,
+            isGitRepo: true,
+            gitBranch: "main",
+            lastOpenedAt: Date.now(),
+            defaultInstanceId: null,
+            defaultModelId: null,
+            defaultPermissionMode: null,
+            autoRunWorktreeSetup: false,
+          };
+        },
+      },
+      shell: {
+        subscribeWorkspaceLaunchRequested: launchChannel.subscribe,
+        takePendingWorkspaceLaunch: () => {
+          takeCallCount += 1;
+          const next = pendingLaunch;
+          pendingLaunch = null;
+          if (takeCallCount === 1) {
+            return new Promise<WorkspaceLaunchRequestedEvent | null>(
+              (resolve) => {
+                resolveFirstTake = () => resolve(next);
+              },
+            );
+          }
+          return Promise.resolve(next);
+        },
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    useNavigationStore.setState({
+      activeView: "settings",
+      activeWorkspaceId: null,
+      activeThreadId: "old-thread",
+    });
+
+    // StrictMode Mount 1 subscribes and invokes host `.take()`, then immediately unmounts before IPC resolves.
+    const disposeFirst = subscribeCliWorkspaceLaunches(queryClient);
+    await Promise.resolve();
+    expect(takeCallCount).toBe(1);
+    disposeFirst();
+
+    // StrictMode Mount 2 re-subscribes; host queue is already empty (`null`).
+    const disposeSecond = subscribeCliWorkspaceLaunches(queryClient);
+    try {
+      await Promise.resolve();
+      expect(takeCallCount).toBe(2);
+
+      // Mount 1's consumed cold-start target resolves and MUST still open the workspace.
+      resolveFirstTake({ path: "/repos/strictmode-cold" });
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+
+      expect(registeredPaths).toEqual(["/repos/strictmode-cold"]);
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeWorkspaceId).toBe(
+        "ws-strictmode-cold",
+      );
+      expect(useNavigationStore.getState().activeThreadId).toBeNull();
+    } finally {
+      disposeSecond();
+    }
+  });
+
+  test("surfaces error toast when takePendingWorkspaceLaunch rejects instead of swallowing silently", async () => {
+    const launchChannel = createEventChannel<WorkspaceLaunchRequestedEvent>();
+    installTestTransports({
+      shell: {
+        subscribeWorkspaceLaunchRequested: launchChannel.subscribe,
+        takePendingWorkspaceLaunch: async () => {
+          throw new Error("cli launch queue unavailable");
+        },
+      },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const toasts = createToastCapture();
+    const dispose = subscribeCliWorkspaceLaunches(queryClient);
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      expect(toasts.latestError()).toContain("cli launch queue unavailable");
+    } finally {
+      dispose();
+      toasts.dispose();
     }
   });
 });

@@ -3,8 +3,10 @@
 //! summary string so logs and IPC failure envelopes never leak dynamic paths or secrets.
 
 mod detail;
+mod extensions;
 mod storage;
 
+pub use self::extensions::ExtensionsError;
 pub use self::storage::StorageError;
 use pamu_provider_api::ProviderError;
 
@@ -602,7 +604,11 @@ pub enum PullRequestError {
     GhNotInstalled,
     #[error("GitHub CLI (gh) is not authenticated for this host")]
     GhUnauthenticated,
-    #[error("GitHub CLI (gh) lacks permission for this pull request operation")]
+    #[error("GitLab CLI (glab) is not installed on this machine")]
+    GlabNotInstalled,
+    #[error("GitLab CLI (glab) is not authenticated for this host")]
+    GlabUnauthenticated,
+    #[error("Hosting CLI lacks permission for this pull request operation")]
     PermissionDenied,
     #[error("Branch must be pushed to a remote before creating a pull request")]
     BranchNotPushed,
@@ -610,6 +616,12 @@ pub enum PullRequestError {
     HeadEqualsBase,
     #[error("Pull request title cannot be empty")]
     EmptyTitle,
+    #[error("Pull request or merge request reference is invalid")]
+    InvalidReference,
+    #[error("Pull request or merge request was not found on the remote host")]
+    NotFound,
+    #[error("Pull request or merge request URL does not match any Git remote in this workspace")]
+    RepositoryMismatch,
     #[error("Pull request provider command timed out: {0}")]
     Timeout(String),
     #[error("Pull request provider command failed: {0}")]
@@ -623,10 +635,15 @@ impl PullRequestError {
             Self::UnsupportedHost => CommandFailureCode::PullRequestUnsupportedHost,
             Self::GhNotInstalled => CommandFailureCode::PullRequestGhNotInstalled,
             Self::GhUnauthenticated => CommandFailureCode::PullRequestGhUnauthenticated,
+            Self::GlabNotInstalled => CommandFailureCode::PullRequestGlabNotInstalled,
+            Self::GlabUnauthenticated => CommandFailureCode::PullRequestGlabUnauthenticated,
             Self::PermissionDenied => CommandFailureCode::PullRequestPermissionDenied,
             Self::BranchNotPushed => CommandFailureCode::PullRequestBranchNotPushed,
             Self::HeadEqualsBase => CommandFailureCode::PullRequestHeadEqualsBase,
             Self::EmptyTitle => CommandFailureCode::PullRequestEmptyTitle,
+            Self::InvalidReference => CommandFailureCode::PullRequestInvalidReference,
+            Self::NotFound => CommandFailureCode::PullRequestNotFound,
+            Self::RepositoryMismatch => CommandFailureCode::PullRequestRepositoryMismatch,
             Self::Timeout(_) => CommandFailureCode::PullRequestTimeout,
             Self::CommandFailed(_) => CommandFailureCode::PullRequestCommandFailed,
         }
@@ -638,59 +655,19 @@ impl PullRequestError {
             Self::UnsupportedHost => "Pull request integration is not supported for this host",
             Self::GhNotInstalled => "GitHub CLI (gh) is not installed",
             Self::GhUnauthenticated => "GitHub CLI (gh) is not authenticated for this host",
-            Self::PermissionDenied => "GitHub CLI (gh) lacks permission for this operation",
+            Self::GlabNotInstalled => "GitLab CLI (glab) is not installed",
+            Self::GlabUnauthenticated => "GitLab CLI (glab) is not authenticated for this host",
+            Self::PermissionDenied => "Hosting CLI lacks permission for this operation",
             Self::BranchNotPushed => "Branch must be pushed before creating a pull request",
             Self::HeadEqualsBase => "Pull request head branch cannot match base branch",
             Self::EmptyTitle => "Pull request title cannot be empty",
+            Self::InvalidReference => "Pull request or merge request reference is invalid",
+            Self::NotFound => "Pull request or merge request was not found on the remote host",
+            Self::RepositoryMismatch => {
+                "Pull request or merge request URL does not match this workspace's Git remotes"
+            }
             Self::Timeout(_) => "Pull request command timed out",
             Self::CommandFailed(_) => "Pull request command failed",
-        }
-    }
-}
-
-/// Failure variants owned by workspace extension discovery and external MCP control plane.
-#[derive(Debug, thiserror::Error)]
-pub enum ExtensionsError {
-    #[error("User external MCP configuration limit reached (max 64)")]
-    ExternalMcpLimitReached,
-    #[error("External MCP server not found: {0}")]
-    NotFound(String),
-    #[error("External MCP or extension configuration is invalid: {0}")]
-    InvalidConfig(String),
-    #[error("External MCP server is disabled; enable it before retrying")]
-    Disabled,
-    #[error("External MCP probe failed: {0}")]
-    ProbeFailed(String),
-    #[error("External MCP probe timed out")]
-    ProbeTimeout,
-    #[error("External MCP control plane is not ready")]
-    NotReady,
-}
-
-impl ExtensionsError {
-    /// Maps this extensions error exhaustively to its stable `CommandFailureCode`.
-    pub const fn code(&self) -> CommandFailureCode {
-        match self {
-            Self::ExternalMcpLimitReached => CommandFailureCode::ExternalMcpLimitReached,
-            Self::NotFound(_) => CommandFailureCode::ExternalMcpNotFound,
-            Self::InvalidConfig(_) => CommandFailureCode::ExternalMcpInvalidConfig,
-            Self::Disabled => CommandFailureCode::ExternalMcpDisabled,
-            Self::ProbeFailed(_) => CommandFailureCode::ExternalMcpProbeFailed,
-            Self::ProbeTimeout => CommandFailureCode::ExternalMcpProbeTimeout,
-            Self::NotReady => CommandFailureCode::WorkspaceExtensionNotReady,
-        }
-    }
-
-    /// Returns a controlled static English summary dropping dynamic identifiers, paths, and raw stderr.
-    pub const fn summary(&self) -> &'static str {
-        match self {
-            Self::ExternalMcpLimitReached => "External MCP configuration limit reached",
-            Self::NotFound(_) => "External MCP server not found",
-            Self::InvalidConfig(_) => "External MCP or extension configuration is invalid",
-            Self::Disabled => "External MCP server is disabled",
-            Self::ProbeFailed(_) => "External MCP probe failed",
-            Self::ProbeTimeout => "External MCP probe timed out",
-            Self::NotReady => "External MCP control plane is not ready",
         }
     }
 }

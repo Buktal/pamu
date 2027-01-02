@@ -10,12 +10,12 @@ import type {
 import { cn } from "cn";
 import { clamp } from "es-toolkit";
 import { Check, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Progress } from "@/components/ui/progress";
 import { useCopyFeedback } from "@/lib/clipboard";
+import { useCountdownNow } from "@/lib/clock";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 
 export interface ProviderQuotaAndFailureRowsProps {
@@ -173,18 +173,11 @@ export function ProviderQuotaAndFailureRows({
   runtimeItem,
   nowMs,
 }: ProviderQuotaAndFailureRowsProps) {
-  const [liveNowMs, setLiveNowMs] = useState(() => nowMs ?? Date.now());
   const needsTimer =
     nowMs === undefined &&
     runtimeItem !== null &&
     hasResetCountdown(runtimeItem);
-
-  useEffect(() => {
-    if (!needsTimer) return;
-    setLiveNowMs(Date.now());
-    const timer = setInterval(() => setLiveNowMs(Date.now()), 10_000);
-    return () => clearInterval(timer);
-  }, [needsTimer]);
+  const liveNowMs = useCountdownNow(needsTimer);
 
   if (
     !runtimeItem ||

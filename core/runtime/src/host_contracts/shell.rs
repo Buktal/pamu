@@ -90,6 +90,36 @@ pub struct NotificationClickedEvent {
     pub workspace_id: Option<Uuid>,
 }
 
+/// Target canonical local workspace directory requested by a terminal `pamu .` / `pamu <dir>` launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLaunchRequestedEvent {
+    pub path: String,
+}
+
+/// Installation ownership state of the admin-free user-level `pamu` CLI command on `PATH`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CliPathInstallState {
+    NotInstalled,
+    InstalledManaged,
+    InstalledExternal,
+}
+
+/// Status snapshot for user-level `pamu` CLI `PATH` registration, external shadowing conflicts,
+/// shell `PATH` reachability, and portable local MCP command readiness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CliPathStatus {
+    pub state: CliPathInstallState,
+    pub entry_path: String,
+    pub target_executable: String,
+    pub on_path: bool,
+    pub conflict_path: Option<String>,
+    pub portable_mcp_ready: bool,
+    pub shell_path_hint: Option<String>,
+}
+
 /// Non-sensitive notification emitted when background auto-archive moves idle threads into the archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +150,15 @@ pub struct OpenInExternalEditorRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledTasksChangedEvent {
     pub task_id: Option<Uuid>,
+}
+
+/// Lightweight non-sensitive payload emitted on `pamu://host-wake` after an OS sleep/wake clock jump.
+/// Drives local relative-time and cached countdown recomputation without network or CLI polling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostWakeEvent {
+    pub wall_time_ms: i64,
+    pub sleep_delta_ms: i64,
 }
 
 /// Operating system family reported by the desktop host in diagnostics and About metadata.

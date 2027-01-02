@@ -4,7 +4,7 @@
  * and missing-worktree rebuild recovery through the injectable `DesktopTransport` seam.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type {
   CreateThreadInput,
   RebuildThreadWorktreeResult,
@@ -29,6 +29,7 @@ import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnS
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
+  executePullRequestWorktreeLaunch,
   rebuildMissingThreadWorktree,
   requestCancelWorktreeCreation,
   runWorktreeBootstrap,
@@ -36,6 +37,7 @@ import {
 import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import i18n from "@/i18n";
 import {
+  appToast,
   useDraftStore,
   useNavigationStore,
   useSettingsStore,
@@ -970,6 +972,170 @@ describe("worktreeCreationFlow", () => {
     } finally {
       infoSpy.mockRestore();
       errorSpy.mockRestore();
+      restore();
+    }
+  });
+
+  test("executePullRequestWorktreeLaunch checks out PR, notifies collision rename, preloads links, and handles cancellation", async () => {
+    await i18n.changeLanguage("en-US");
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const infoSpy = spyOn(appToast, "info");
+    const linkedThread = makeThread({
+      id: "thread-pr-42",
+      worktreePath: "/data/worktrees/deadbeef/pamu",
+      worktreeBranch: "pamu/pr-42-deadbeef",
+    });
+    const loadedLinkThreads: string[] = [];
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        checkoutPullRequestWorktree: async (req) => {
+          if (req.reference === "#999") {
+            throw createCommandFailure(
+              "worktree_create_cancelled",
+              "cancelled",
+              "ERR-PR-CANCEL",
+            );
+          }
+          return {
+            operationId: req.operationId ?? "op-pr-42",
+            pullRequest: {
+              forgeKind: "github",
+              host: "github.com",
+              repositoryKey: "org/repo",
+              number: 42,
+              title: "Fix fork checkout",
+              url: "https://github.com/org/repo/pull/42",
+              state: "open",
+              isDraft: false,
+              headBranch: "main",
+              headOwner: "alice",
+              baseBranch: "main",
+              authorLogin: "alice",
+              reviewDecision: "none",
+              mergeability: "mergeable",
+              mergeStateStatus: "CLEAN",
+              reviewers: [],
+              checks: [],
+              checksState: "none",
+              additions: 10,
+              deletions: 2,
+              changedFiles: 1,
+              updatedAt: "2026-12-04T10:00:00Z",
+              fetchedAt: 100,
+            },
+            worktree: {
+              workspaceId: "ws-1",
+              path: "/data/worktrees/deadbeef/pamu",
+              executionPath: "/data/worktrees/deadbeef/pamu",
+              executionRootKey: "/data/worktrees/deadbeef/pamu",
+              bucket: "deadbeef",
+              repoName: "pamu",
+              branch: "pamu/pr-42-deadbeef",
+              headOid: "abcdef1234567890",
+              mergeBase: "main",
+              health: "ready",
+              locked: false,
+              lockReason: null,
+              prunable: false,
+              prunableReason: null,
+              hasSubmodules: false,
+              mergedIntoTarget: false,
+              dirty: null,
+              probePending: false,
+              threads: [],
+              activeOperationId: null,
+              terminalCount: 0,
+            },
+            bootstrap: {
+              copiedIncludeFiles: [],
+              skippedIncludeFilesCount: 0,
+              truncatedByFileLimit: false,
+              truncatedByByteLimit: false,
+              setupHook: null,
+              setupDiagnostic: null,
+            },
+            branchRenamedOnCollision: true,
+            thread: linkedThread,
+            threadLink: {
+              threadId: linkedThread.id,
+              host: "github.com",
+              repositoryKey: "org/repo",
+              prNumber: 42,
+              url: "https://github.com/org/repo/pull/42",
+              title: "Fix fork checkout",
+              state: "open",
+              headBranch: "main",
+              baseBranch: "main",
+              reviewDecision: "none",
+              checksState: "none",
+              mergeability: "mergeable",
+              source: "linked",
+              linkedAt: 100,
+              updatedAt: 100,
+            },
+          };
+        },
+        listThreadPullRequests: async (threadId) => {
+          loadedLinkThreads.push(threadId);
+          return [];
+        },
+      },
+    });
+
+    try {
+      const okOutcome = await executePullRequestWorktreeLaunch({
+        operationId: "op-pr-42",
+        workspace: makeWorkspace(),
+        prReference: "#42",
+        promptText: "",
+        richDraft: null,
+        hasDraft: false,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        queryClient: new QueryClient(),
+      });
+      expect(okOutcome).toEqual({ status: "completed", thread: linkedThread });
+      expect(useNavigationStore.getState().activeThreadId).toBe("thread-pr-42");
+      expect(loadedLinkThreads).toEqual(["thread-pr-42"]);
+      expect(
+        infoSpy.mock.calls.some(([msg]) =>
+          String(msg).includes("pamu/pr-42-deadbeef"),
+        ),
+      ).toBe(true);
+
+      const cancelledOutcome = await executePullRequestWorktreeLaunch({
+        operationId: "op-pr-cancel",
+        workspace: makeWorkspace(),
+        prReference: "#999",
+        promptText: "",
+        richDraft: null,
+        hasDraft: false,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        queryClient: new QueryClient(),
+      });
+      expect(cancelledOutcome.status).toBe("cancelled");
+      expect(progressChannel.listenerCount()).toBe(0);
+    } finally {
+      infoSpy.mockRestore();
       restore();
     }
   });

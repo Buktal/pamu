@@ -16,6 +16,10 @@ export const MAX_UI_FONT_SIZE = 36;
 export const DEFAULT_CODE_FONT_SIZE = 13;
 export const MIN_CODE_FONT_SIZE = 10;
 export const MAX_CODE_FONT_SIZE = 36;
+export const DEFAULT_TERMINAL_FONT_SIZE = 13;
+export const MIN_TERMINAL_FONT_SIZE = 10;
+export const MAX_TERMINAL_FONT_SIZE = 36;
+export const MAX_FONT_FAMILY_CHARS = 128;
 export const MAX_IPC_ERROR_DETAIL_BYTES = 1024;
 export const MAX_DISABLED_USER_SKILLS = 256;
 export const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES = 256;
@@ -24,11 +28,15 @@ export const MAX_COMMAND_RULES_PER_WORKSPACE = 128;
 export const MAX_COMMAND_RULE_PATTERN_CHARS = 512;
 export const MAX_WORKSPACE_RULE_KEY_CHARS = 1024;
 export const MAX_EXTERNAL_EDITOR_CHARS = 512;
+export const MAX_CUSTOM_CA_CERT_PATH_CHARS = 1024;
+export const MAX_CUSTOM_CA_CERT_BYTES = 2097152;
+export const LOGIN_SHELL_ENV_TIMEOUT_MS = 3000;
 export const LOCAL_MCP_MIN_HTTP_PORT = 1024;
 export const LOCAL_MCP_MAX_HTTP_PORT = 65535;
 export const MAX_LOCAL_MCP_HTTP_SESSIONS = 64;
 export const MAX_MCP_CALLER_LABEL_CHARS = 128;
 export const MAX_PROVIDER_INSTANCES = 64;
+export const PROVIDER_CONNECTION_SLOW_LATENCY_MS = 6000;
 export const MAX_CUSTOM_MODELS_PER_INSTANCE = 64;
 export const MAX_CUSTOM_MODEL_EFFORT_LEVELS = 8;
 export const MAX_MODEL_PREFERENCES_PER_INSTANCE = 256;
@@ -108,9 +116,21 @@ export const GIT_PUSH_MAX_OUTPUT_BYTES = 2097152;
 export const GIT_PUSH_PREVIEW_MAX_COMMITS = 50;
 export const GH_CLI_TIMEOUT_MS = 30000;
 export const GH_CLI_MAX_CONCURRENCY = 4;
+export const GLAB_CLI_TIMEOUT_MS = 30000;
+export const GLAB_CLI_MAX_CONCURRENCY = 4;
+export const GITLAB_MAX_CHILD_PIPELINES = 20;
+export const GITLAB_PIPELINE_FETCH_CONCURRENCY = 4;
+export const PR_REVIEW_THREADS_MAX_ITEMS = 50;
+export const PR_REVIEW_COMMENTS_PER_THREAD_MAX = 20;
+export const PR_CHECK_LOG_MAX_BYTES = 16384;
+export const PR_CHECK_LOG_MAX_LINES = 200;
 export const PR_CACHE_MAX_ENTRIES = 128;
 export const PR_CACHE_TTL_MS = 60000;
 export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 10485760;
+export const MAX_DEEP_LINK_PROMPT_BYTES = 8192;
+export const MAX_PENDING_DEEP_LINKS = 16;
+export const DEEP_LINK_PREVIEW_MAX_CHARS = 240;
+export const DEEP_LINK_PREVIEW_MAX_LINES = 4;
 export const AUTO_UPDATE_STARTUP_DELAY_MS = 15000;
 export const AUTO_UPDATE_CHECK_INTERVAL_MS = 21600000;
 export const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS = 30;
@@ -179,7 +199,21 @@ export const USAGE_THREAD_RANKING_LIMIT = 100;
 export const PRICING_CATALOG_MAX_BYTES = 16777216;
 export const PRICING_CATALOG_TTL_SECS = 86400;
 export const PRICING_SYNC_COOLDOWN_SECS = 60;
-export const PRICING_FETCH_TIMEOUT_SECS = 15;
+export const PRICING_FETCH_TIMEOUT_SECS = 60;
+export const DEFAULT_COST_MULTIPLIER_BPS = 10000;
+export const MIN_COST_MULTIPLIER_BPS = 100;
+export const MAX_COST_MULTIPLIER_BPS = 1000000;
+export const MAX_CUSTOM_MODEL_RATE_NANODOLLARS_PER_MILLION = 1000000000000000;
+export const MAX_SKILL_ARCHIVE_BYTES = 33554432;
+export const MAX_SKILL_UNPACKED_BYTES = 67108864;
+export const MAX_SKILL_FILES = 500;
+export const MAX_SKILL_DIRECTORY_DEPTH = 8;
+export const SKILLS_REGISTRY_SEARCH_TIMEOUT_MS = 15000;
+export const SKILLS_REGISTRY_MAX_RESPONSE_BYTES = 2097152;
+export const SKILLS_REGISTRY_MAX_RESULTS = 50;
+export const SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS = 60000;
+export const SKILLS_REMOTE_MAX_REDIRECTS = 3;
+export const DEFAULT_SKILLS_REGISTRY_URL = "https://skills.sh/api/search";
 export const MAX_STEERS_PER_TURN = 16;
 export const TEXT_GENERATION_TIMEOUT_MS = 120000;
 export const TEXT_GENERATION_MAX_PROMPT_BYTES = 65536;
@@ -225,12 +259,15 @@ export const DESKTOP_SETTINGS_KEYS = [
   "autoCheckUpdates",
   "autoDownloadUpdates",
   "closeToTray",
+  "codeFontFamily",
   "codeFontSize",
+  "codeWordWrap",
   "composerSendKey",
   "defaultProviderInstanceId",
   "disabledUserSkills",
   "externalMcpServers",
   "language",
+  "launchAtLogin",
   "localMcp",
   "onboardingDismissed",
   "outboundProxy",
@@ -238,8 +275,12 @@ export const DESKTOP_SETTINGS_KEYS = [
   "previousWorktreesDirectories",
   "providerInstances",
   "shortcutOverrides",
+  "startMinimizedToTray",
+  "terminalFontFamily",
+  "terminalFontSize",
   "terminalShell",
   "theme",
+  "uiFontFamily",
   "uiFontSize",
   "uiZoomPercent",
   "version",
@@ -359,10 +400,15 @@ export const COMMAND_FAILURE_CODES = [
   "pull_request_unsupported_host",
   "pull_request_gh_not_installed",
   "pull_request_gh_unauthenticated",
+  "pull_request_glab_not_installed",
+  "pull_request_glab_unauthenticated",
   "pull_request_permission_denied",
   "pull_request_branch_not_pushed",
   "pull_request_head_equals_base",
   "pull_request_empty_title",
+  "pull_request_invalid_reference",
+  "pull_request_not_found",
+  "pull_request_repository_mismatch",
   "pull_request_timeout",
   "pull_request_command_failed",
   "checkpoint_not_found",
@@ -387,6 +433,8 @@ export const COMMAND_FAILURE_CODES = [
   "fork_unsupported",
   "fork_at_turn_unsupported",
   "fork_active_turn_blocked",
+  "fork_git_operation_in_progress",
+  "fork_dirty_submodules_blocked",
   "fork_source_instance_unavailable",
   "fork_source_binding_missing",
   "fork_timeout",
@@ -414,6 +462,18 @@ export const COMMAND_FAILURE_CODES = [
   "external_mcp_probe_timeout",
   "local_mcp_config_write_failed",
   "workspace_extension_not_ready",
+  "skill_not_found",
+  "skill_package_invalid",
+  "skill_archive_too_large",
+  "skill_unpacked_too_large",
+  "skill_too_many_files",
+  "skill_depth_exceeded",
+  "skill_unsafe_path",
+  "skill_trash_failed",
+  "skill_registry_unavailable",
+  "skill_remote_source_invalid",
+  "skill_remote_target_blocked",
+  "skill_remote_download_failed",
   "scheduled_task_not_found",
   "scheduled_task_limit_reached",
   "scheduled_task_empty_title",
@@ -614,3 +674,6 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     dynamicCapabilities: true,
   },
 };
+export const DEEP_LINK_RECEIVED_EVENT = "pamu://deep-link-received";
+export const HOST_WAKE_EVENT = "pamu://host-wake";
+export const WORKSPACE_LAUNCH_REQUESTED_EVENT = "pamu://workspace-launch-requested";

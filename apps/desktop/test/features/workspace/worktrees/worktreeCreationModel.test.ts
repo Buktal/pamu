@@ -12,7 +12,10 @@ import type {
   WorkspaceReference,
   WorktreeCreationRecord,
 } from "@pamu/contracts";
-import { executeHomeNewWorktreeSubmission } from "@/features/shell/home/useHomeSubmission";
+import {
+  executeHomeNewWorktreeSubmission,
+  executeHomePrCheckoutSubmission,
+} from "@/features/shell/home/useHomeSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
 import { resolveInitialWorktreeSelection } from "@/features/workspace/worktree-creation/useHomeWorktreeState";
 import {
@@ -21,6 +24,7 @@ import {
   canRebuildMissingWorktree,
   createDefaultHomeWorktreeSelection,
   filterReusableWorktrees,
+  formatPullRequestSelectionTriggerLabel,
   formatWorktreeDisplayLabel,
   isThreadWorktreeMissing,
   isWorktreeToggleEligible,
@@ -478,5 +482,111 @@ describe("worktree handoffs in workbenchSyncStore", () => {
     });
     expect(await third).toBe(true);
     expect(creationCalls).toBe(2);
+  });
+
+  test("formats PR / MR trigger badges without blocking submission and leaves reference parsing to Rust", async () => {
+    expect(formatPullRequestSelectionTriggerLabel("#123")).toBe("PR #123");
+    expect(formatPullRequestSelectionTriggerLabel("!45")).toBe("MR !45");
+    expect(formatPullRequestSelectionTriggerLabel("77")).toBe("#77");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://github.com/org/repo/pull/88/files#diff-1",
+      ),
+    ).toBe("PR #88");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://github.com/pull/repo/pull/42",
+      ),
+    ).toBe("PR #42");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://github.com/org/pull/pull/99",
+      ),
+    ).toBe("PR #99");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://gitlab.corp.internal:8443/team/sub/deep/repo/-/merge_requests/91/diffs",
+      ),
+    ).toBe("MR !91");
+    expect(
+      formatPullRequestSelectionTriggerLabel(
+        "https://gitlab.com/team/sub/repo/merge_requests/9",
+      ),
+    ).toBe("MR !9");
+    expect(formatPullRequestSelectionTriggerLabel("#9007199254740993")).toBe(
+      "PR #9007199254740993",
+    );
+    expect(formatPullRequestSelectionTriggerLabel("custom-ref-text")).toBe(
+      "custom-ref-text",
+    );
+    expect(formatPullRequestSelectionTriggerLabel("   ")).toBeNull();
+    expect(
+      buildThreadWorktreeStrategy({
+        enabled: true,
+        mode: "pr",
+        prReference: "#123",
+      }),
+    ).toEqual({ mode: "workspace_root" });
+
+    const guard = new TurnSubmitGuard(() => "turn-pr-1");
+    const launched: Array<{ prReference?: string | null; hasDraft: boolean }> =
+      [];
+    const errors: Array<string | null> = [];
+    const workspace = makeWorkspace();
+
+    // Blank PR reference is blocked locally with required message.
+    const emptyOk = await executeHomePrCheckoutSubmission({
+      activeWorkspace: workspace,
+      hasDraft: false,
+      draft: "",
+      richDraft: null,
+      instanceId: "claude",
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      prReference: "   ",
+      guard,
+      editorHandle: null,
+      onStartNewWorktreeCreation: (req) => launched.push(req),
+      setComposerError: (err) => errors.push(err),
+      setIsSubmitting: () => {},
+      messages: {
+        prReferenceRequired: "required",
+      },
+    });
+    expect(emptyOk).toBe(false);
+    expect(errors).toEqual(["required"]);
+    expect(launched).toHaveLength(0);
+
+    // Non-empty references (including >512-char URLs or unparsed strings) pass trimmed straight to Rust.
+    const longUrl = `https://gitlab.corp.internal/${"sub/".repeat(160)}repo/-/merge_requests/45`;
+    expect(longUrl.length).toBeGreaterThan(512);
+    const validOk = await executeHomePrCheckoutSubmission({
+      activeWorkspace: workspace,
+      hasDraft: false,
+      draft: "",
+      richDraft: null,
+      instanceId: "claude",
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      prReference: ` ${longUrl} `,
+      guard,
+      editorHandle: null,
+      onStartNewWorktreeCreation: (req) => launched.push(req),
+      setComposerError: (err) => errors.push(err),
+      setIsSubmitting: () => {},
+      messages: {
+        prReferenceRequired: "required",
+      },
+    });
+    expect(validOk).toBe(true);
+    expect(launched).toEqual([
+      expect.objectContaining({
+        prReference: longUrl,
+        hasDraft: false,
+        promptText: "",
+      }),
+    ]);
   });
 });

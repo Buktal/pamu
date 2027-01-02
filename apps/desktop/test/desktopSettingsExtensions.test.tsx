@@ -4,12 +4,18 @@
  * optimistic settings patching, and Settings SSR smoke rendering.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GeneralSettingsSection } from "@/features/settings/general";
 import {
+  buildCustomCaCertSavePayload,
   buildOutboundProxySavePayload,
   isValidCustomProxyUrl,
 } from "@/features/settings/general/outboundProxySetting";
@@ -19,8 +25,9 @@ import {
 } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
 import { ShortcutRowItem } from "@/features/settings/ShortcutsSettingsSection";
-import i18n from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
+import { appToast, useSettingsStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
@@ -42,6 +49,12 @@ function makeKeyEvent(init: {
     keyCode: 0,
   } as KeyboardEvent;
 }
+
+afterEach(() => {
+  resetTestTransports();
+  appToast.dismissAll();
+  useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
+});
 
 describe("desktop settings extensions", () => {
   test("validates custom outbound proxy URL schemes and rejects invalid inputs", () => {
@@ -85,9 +98,16 @@ describe("desktop settings extensions", () => {
   test("optimistically patches proxy, zoom, dual-track font sizes, tray, editor, and deduplicated disabled skills", () => {
     const updated = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
       closeToTray: true,
+      launchAtLogin: true,
+      startMinimizedToTray: true,
       uiZoomPercent: 120,
       uiFontSize: 16,
+      uiFontFamily: "  Inter  ",
       codeFontSize: 15,
+      codeFontFamily: "Fira Code",
+      codeWordWrap: true,
+      terminalFontSize: 17,
+      terminalFontFamily: "MesloLGS NF",
       preferredExternalEditor: ' "code" ',
       outboundProxy: {
         mode: "custom",
@@ -97,9 +117,16 @@ describe("desktop settings extensions", () => {
       disabledUserSkills: ["zeta", " alpha ", "zeta", ""],
     });
     expect(updated.closeToTray).toBe(true);
+    expect(updated.launchAtLogin).toBe(true);
+    expect(updated.startMinimizedToTray).toBe(true);
     expect(updated.uiZoomPercent).toBe(120);
     expect(updated.uiFontSize).toBe(16);
+    expect(updated.uiFontFamily).toBe("Inter");
     expect(updated.codeFontSize).toBe(15);
+    expect(updated.codeFontFamily).toBe("Fira Code");
+    expect(updated.codeWordWrap).toBe(true);
+    expect(updated.terminalFontSize).toBe(17);
+    expect(updated.terminalFontFamily).toBe("MesloLGS NF");
     expect(updated.preferredExternalEditor).toBe("code");
     expect(updated.outboundProxy).toEqual({
       mode: "custom",
@@ -107,6 +134,7 @@ describe("desktop settings extensions", () => {
       noProxy: "localhost,127.0.0.1",
       username: null,
       passwordSecretRef: null,
+      customCaCertPath: null,
     });
     expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
 
@@ -119,6 +147,7 @@ describe("desktop settings extensions", () => {
         noProxy: "localhost",
         username: "corp-user",
         passwordSecretRef: "sec_proxy_existing",
+        customCaCertPath: null,
       },
     };
     const keptSecret = applySettingsPatch(seededProxy, {
@@ -130,6 +159,7 @@ describe("desktop settings extensions", () => {
       noProxy: null,
       username: null,
       passwordSecretRef: "sec_proxy_existing",
+      customCaCertPath: null,
     });
     const clearedNull = applySettingsPatch(seededProxy, {
       outboundProxy: {
@@ -158,11 +188,21 @@ describe("desktop settings extensions", () => {
     );
     expect(generalHtml).toContain("outbound-proxy-setting-row");
     expect(generalHtml).toContain("outbound-proxy-mode-select");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-row");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-input");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-browse");
+    expect(generalHtml).toContain("outbound-proxy-ca-cert-save");
     expect(generalHtml).toContain("terminal-shell-preset-trigger");
     expect(generalHtml).not.toContain("terminal-shell-input");
     expect(generalHtml).toContain("terminal-shell-browse");
     expect(generalHtml).not.toContain("external-editor-setting-row");
     expect(generalHtml).not.toContain("external-editor-preset-select");
+    expect(generalHtml).toContain("launch-at-login-setting-row");
+    expect(generalHtml).toContain("launch-at-login-toggle");
+    expect(generalHtml).toContain("start-minimized-to-tray-setting-row");
+    expect(generalHtml).toContain("start-minimized-to-tray-toggle");
+    expect(generalHtml).toContain("开机自动启动");
+    expect(generalHtml).toContain("启动时最小化到托盘");
     expect(generalHtml).toContain("close-to-tray-setting-row");
     expect(generalHtml).toContain("worktrees-directory-browse");
     expect(generalHtml).toContain(".pamu/worktrees");
@@ -174,6 +214,10 @@ describe("desktop settings extensions", () => {
     const langIdx = generalHtml.indexOf("language-setting-control");
     const shellIdx = generalHtml.indexOf("settings-terminal-shell-row");
     const proxyIdx = generalHtml.indexOf("outbound-proxy-setting-row");
+    const launchIdx = generalHtml.indexOf("launch-at-login-setting-row");
+    const startMinIdx = generalHtml.indexOf(
+      "start-minimized-to-tray-setting-row",
+    );
     const trayIdx = generalHtml.indexOf("close-to-tray-setting-row");
     const worktreesIdx = generalHtml.indexOf(
       "settings-worktrees-directory-row",
@@ -181,8 +225,27 @@ describe("desktop settings extensions", () => {
     expect(langIdx).toBeGreaterThan(-1);
     expect(shellIdx).toBeGreaterThan(langIdx);
     expect(proxyIdx).toBeGreaterThan(shellIdx);
-    expect(trayIdx).toBeGreaterThan(proxyIdx);
+    expect(launchIdx).toBeGreaterThan(proxyIdx);
+    expect(startMinIdx).toBeGreaterThan(launchIdx);
+    expect(trayIdx).toBeGreaterThan(startMinIdx);
     expect(worktreesIdx).toBeGreaterThan(trayIdx);
+
+    // English copy renders both flat autostart toggles alongside tray preferences.
+    await i18n.changeLanguage("en-US");
+    try {
+      const enGeneralHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <GeneralSettingsSection />
+        </I18nextProvider>,
+      );
+      expect(enGeneralHtml).toContain("launch-at-login-setting-row");
+      expect(enGeneralHtml).toContain("start-minimized-to-tray-setting-row");
+      expect(enGeneralHtml).toContain("Launch at login");
+      expect(enGeneralHtml).toContain("Start minimized to tray");
+      expect(enGeneralHtml).toContain("Custom root CA certificate");
+    } finally {
+      await i18n.changeLanguage("zh-CN");
+    }
 
     const appearanceHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -205,15 +268,38 @@ describe("desktop settings extensions", () => {
     expect(appearanceHtml).toContain("theme-setting-control");
     expect(appearanceHtml).toContain("text-subtle-foreground");
     const themeIdx = appearanceHtml.indexOf("theme-setting-row");
+    const uiFamilyIdx = appearanceHtml.indexOf("ui-font-family-setting-row");
     const uiFontIdx = appearanceHtml.indexOf("ui-font-size-setting-row");
     const zoomIdx = appearanceHtml.indexOf("ui-zoom-setting-row");
+    const codeCardIdx = appearanceHtml.indexOf("code-display-settings-card");
+    const codeFamilyIdx = appearanceHtml.indexOf(
+      "code-font-family-setting-row",
+    );
     const codeFontIdx = appearanceHtml.indexOf("code-font-size-setting-row");
+    const wrapIdx = appearanceHtml.indexOf("code-word-wrap-setting-row");
     const previewIdx = appearanceHtml.indexOf("code-font-size-preview");
+    const termCardIdx = appearanceHtml.indexOf(
+      "terminal-display-settings-card",
+    );
+    const termFamilyIdx = appearanceHtml.indexOf(
+      "terminal-font-family-setting-row",
+    );
+    const termFontIdx = appearanceHtml.indexOf(
+      "terminal-font-size-setting-row",
+    );
     expect(themeIdx).toBeGreaterThan(-1);
-    expect(uiFontIdx).toBeGreaterThan(themeIdx);
+    expect(uiFamilyIdx).toBeGreaterThan(themeIdx);
+    expect(uiFontIdx).toBeGreaterThan(uiFamilyIdx);
     expect(zoomIdx).toBeGreaterThan(uiFontIdx);
-    expect(codeFontIdx).toBeGreaterThan(zoomIdx);
-    expect(previewIdx).toBeGreaterThan(codeFontIdx);
+    expect(codeCardIdx).toBeGreaterThan(zoomIdx);
+    expect(codeFamilyIdx).toBeGreaterThan(codeCardIdx);
+    expect(codeFontIdx).toBeGreaterThan(codeFamilyIdx);
+    expect(wrapIdx).toBeGreaterThan(codeFontIdx);
+    expect(previewIdx).toBeGreaterThan(wrapIdx);
+    expect(termCardIdx).toBeGreaterThan(previewIdx);
+    expect(termFamilyIdx).toBeGreaterThan(termCardIdx);
+    expect(termFontIdx).toBeGreaterThan(termFamilyIdx);
+    expect(appearanceHtml).not.toContain('data-slot="collapsible"');
 
     const shortcutsHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -229,6 +315,9 @@ describe("desktop settings extensions", () => {
     expect(shortcutsHtml).toContain("composer-send-key-control");
     expect(shortcutsHtml).toContain("shortcuts-reset-all-button");
     expect(shortcutsHtml).toContain("shortcut-record-search-threads");
+    expect(shortcutsHtml).toContain(
+      "shortcut-record-reopen-closed-side-pane-tab",
+    );
     expect(shortcutsHtml).not.toContain("shortcut-record-close-view");
     expect(shortcutsHtml).toContain("lg:grid-cols-2");
     expect(shortcutsHtml).toContain("pamu-kbd");
@@ -428,6 +517,48 @@ describe("desktop settings extensions", () => {
     ).toContain("Tab");
   });
 
+  test("setLaunchAtLogin and setStartMinimizedToTray commit via host IPC and roll back on OS sync failure", async () => {
+    const patches: unknown[] = [];
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          patches.push(patch);
+          return applySettingsPatch(
+            useSettingsStore.getState().settings,
+            patch,
+          );
+        },
+      },
+    });
+
+    expect(await useSettingsStore.getState().setLaunchAtLogin(true)).toBe(true);
+    expect(useSettingsStore.getState().settings.launchAtLogin).toBe(true);
+
+    expect(
+      await useSettingsStore.getState().setStartMinimizedToTray(true),
+    ).toBe(true);
+    expect(useSettingsStore.getState().settings.startMinimizedToTray).toBe(
+      true,
+    );
+    expect(patches).toEqual([
+      { launchAtLogin: true },
+      { startMinimizedToTray: true },
+    ]);
+
+    // Host OS login-item failure must roll back optimistic state cleanly.
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async () => {
+          throw createCommandFailure("host_command_failed");
+        },
+      },
+    });
+    expect(await useSettingsStore.getState().setLaunchAtLogin(false)).toBe(
+      false,
+    );
+    expect(useSettingsStore.getState().settings.launchAtLogin).toBe(true);
+  });
+
   test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {
     expect(
       buildOutboundProxySavePayload({
@@ -470,5 +601,96 @@ describe("desktop settings extensions", () => {
       noProxy: null,
       username: null,
     });
+  });
+
+  test("builds non-destructive custom root CA patches, delegates path validation to Rust, and surfaces backend errors on rollback", async () => {
+    const existingProxy = {
+      mode: "custom" as const,
+      customUrl: "http://127.0.0.1:7890",
+      noProxy: "localhost",
+      username: "corp-user",
+      passwordSecretRef: "sec_proxy_demo",
+      customCaCertPath: "/etc/ssl/old-ca.pem",
+    };
+    const nextPatch = buildCustomCaCertSavePayload(
+      existingProxy,
+      ' "/etc/ssl/new-ca.pem" ',
+    );
+    expect(nextPatch).toEqual({
+      mode: "custom",
+      customUrl: "http://127.0.0.1:7890",
+      noProxy: "localhost",
+      username: "corp-user",
+      customCaCertPath: "/etc/ssl/new-ca.pem",
+    });
+
+    const clearedPatch = buildCustomCaCertSavePayload(existingProxy, null);
+    expect(clearedPatch.customCaCertPath).toBeNull();
+
+    const patched = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
+      outboundProxy: {
+        mode: "system",
+        customCaCertPath: ' "/etc/ssl/corp-root.pem" ',
+      },
+    });
+    expect(patched.outboundProxy.customCaCertPath).toBe(
+      "/etc/ssl/corp-root.pem",
+    );
+
+    const preserved = applySettingsPatch(patched, {
+      outboundProxy: {
+        mode: "direct",
+        customUrl: null,
+        noProxy: null,
+        username: null,
+      },
+    });
+    expect(preserved.outboundProxy.mode).toBe("direct");
+    expect(preserved.outboundProxy.customCaCertPath).toBe(
+      "/etc/ssl/corp-root.pem",
+    );
+
+    const cleared = applySettingsPatch(preserved, {
+      outboundProxy: {
+        mode: "direct",
+        customCaCertPath: null,
+      },
+    });
+    expect(cleared.outboundProxy.customCaCertPath).toBeNull();
+
+    // Backend rejection of a corrupt/missing PEM path rolls back and exposes the real backend error.
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async () => {
+          throw createCommandFailure(
+            "invalid_settings",
+            "Custom CA certificate file does not exist",
+          );
+        },
+      },
+    });
+    const prevCa =
+      useSettingsStore.getState().settings.outboundProxy.customCaCertPath;
+    let capturedError: unknown = null;
+    expect(
+      await useSettingsStore.getState().setOutboundProxy(
+        {
+          mode: "system",
+          customCaCertPath: "relative/or/corrupt.pem",
+        },
+        {
+          suppressToast: true,
+          onError: (err) => {
+            capturedError = err;
+          },
+        },
+      ),
+    ).toBe(false);
+    expect(
+      useSettingsStore.getState().settings.outboundProxy.customCaCertPath,
+    ).toBe(prevCa);
+    expect(extractErrorMessage(capturedError)).toContain(
+      "Custom CA certificate file does not exist",
+    );
   });
 });

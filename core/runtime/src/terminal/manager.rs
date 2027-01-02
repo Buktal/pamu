@@ -316,6 +316,7 @@ impl TerminalManager {
         let launch = custom_launch.unwrap_or_else(|| PtyLaunchCommand {
             args: interactive_shell_args(&effective_shell, cfg!(windows)),
             program: effective_shell,
+            extra_env: Vec::new(),
             temp_script: None,
         });
         self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, launch)

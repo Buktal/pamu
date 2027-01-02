@@ -203,6 +203,7 @@ export interface LayoutStoreState {
   reopenClosedSidePaneTab: (
     closedId: string,
   ) => "reopened" | "limit_reached" | "missing";
+  reopenLastClosedSidePaneTab: () => "reopened" | "limit_reached" | "missing";
   closeTabsForThread: (threadId: string) => SideChatSidePaneTab[];
   pruneDynamicTabsForThread: (activeThreadId: string | null) => void;
   setSidePaneSize: (size: number) => void;

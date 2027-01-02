@@ -3339,6 +3339,94 @@ async fn managed_worktree_service_reclaims_untouched_ephemeral_worktrees_only() 
     services.runtime.shutdown().await;
 }
 
+/// Verifies interactive `WorktreeSetupRunner` PTY injects all four standard `PAMU_*` context
+/// environment variables (`PAMU_ROOT_PATH`, `PAMU_WORKTREE_PATH`, `PAMU_BRANCH`, `PAMU_WORKTREE_BUCKET`).
+#[tokio::test]
+async fn worktree_setup_pty_injects_pamu_context_env_vars() {
+    use pamu_agent_runtime::worktrees::StartWorktreeSetupRequest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+
+    let wt_root = dir.path().join("managed-wt");
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
+    .unwrap();
+
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+    let created = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            operation_id: None,
+            workspace_id: ws.id,
+            start_ref: None,
+            branch_name: Some("feat/setup-env".into()),
+        })
+        .await
+        .unwrap();
+
+    let wt_dir = std::path::PathBuf::from(&created.worktree.path);
+    let setup_script = if cfg!(windows) {
+        "(echo ROOT=%PAMU_ROOT_PATH%&echo WT=%PAMU_WORKTREE_PATH%&echo BRANCH=%PAMU_BRANCH%&echo BUCKET=%PAMU_WORKTREE_BUCKET%) > setup-env.txt"
+    } else {
+        "printf 'ROOT=%s\\nWT=%s\\nBRANCH=%s\\nBUCKET=%s\\n' \"$PAMU_ROOT_PATH\" \"$PAMU_WORKTREE_PATH\" \"$PAMU_BRANCH\" \"$PAMU_WORKTREE_BUCKET\" > setup-env.txt"
+    };
+    fs::create_dir_all(wt_dir.join(".pamu")).unwrap();
+    fs::write(
+        wt_dir.join(".pamu").join("worktree-setup.json"),
+        serde_json::json!({ "setupCommand": setup_script }).to_string(),
+    )
+    .unwrap();
+
+    let started = services
+        .worktrees
+        .start_setup(
+            StartWorktreeSetupRequest {
+                workspace_id: ws.id,
+                worktree_path: created.worktree.path.clone(),
+                label: Some("Setup Env".into()),
+                cols: Some(80),
+                rows: Some(24),
+            },
+            Some(test_shell()),
+        )
+        .await
+        .unwrap();
+    let waited = services
+        .worktrees
+        .wait_setup(started.terminal.terminal_id)
+        .await
+        .unwrap();
+    assert_eq!(waited.exit_code, Some(0));
+    assert!(!waited.cancelled);
+
+    let canonical_root = dunce::canonicalize(&repo).unwrap();
+    let canonical_wt = dunce::canonicalize(&wt_dir).unwrap();
+    let recorded = fs::read_to_string(wt_dir.join("setup-env.txt")).unwrap();
+    let lines: Vec<&str> = recorded.lines().map(str::trim).collect();
+    assert_eq!(
+        lines,
+        vec![
+            format!("ROOT={}", canonical_root.to_string_lossy()),
+            format!("WT={}", canonical_wt.to_string_lossy()),
+            "BRANCH=feat/setup-env".to_string(),
+            format!("BUCKET={}", created.worktree.bucket),
+        ]
+    );
+
+    services.runtime.shutdown().await;
+}
+
 /// Verifies merge-back hardening across monorepo `workspace_path` execution-key blocker checks,
 /// `remove_after_merge == false` bypassing worktree deletion lease & active-turn blocking,
 /// clear gitignored overwrite diagnostics, `GitChangedEvent` emission, rebuild timeout rollback,

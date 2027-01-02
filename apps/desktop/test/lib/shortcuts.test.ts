@@ -172,6 +172,29 @@ describe("shortcuts", () => {
     ).toBe("toggle-side-pane");
     expect(
       matchAppShortcut(
+        keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+        "windows",
+      ),
+    ).toBe("reopen-closed-side-pane-tab");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "T", metaKey: true, shiftKey: true }),
+        "macos",
+      ),
+    ).toBe("reopen-closed-side-pane-tab");
+    expect(
+      matchAppShortcut(
+        keyEvent({
+          key: "t",
+          ctrlKey: true,
+          shiftKey: true,
+          isComposing: true,
+        }),
+        "windows",
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
         keyEvent({
           key: "e",
           ctrlKey: true,
@@ -288,6 +311,18 @@ describe("shortcuts", () => {
     expect(
       formatShortcutKeys(getShortcutSpec("toggle-side-pane"), "macos"),
     ).toEqual(["⌘", "⇧", "E"]);
+    expect(
+      formatShortcutKeys(
+        getShortcutSpec("reopen-closed-side-pane-tab"),
+        "windows",
+      ),
+    ).toEqual(["Ctrl", "Shift", "T"]);
+    expect(
+      formatShortcutKeys(
+        getShortcutSpec("reopen-closed-side-pane-tab"),
+        "macos",
+      ),
+    ).toEqual(["⌘", "⇧", "T"]);
     expect(
       formatShortcutKeys(getShortcutSpec("toggle-terminal"), "windows"),
     ).toEqual(["Ctrl", "J"]);
@@ -415,6 +450,7 @@ describe("shortcuts", () => {
     expect([...macBubbled].sort()).toEqual([
       "open-settings",
       "quit-app",
+      "reopen-closed-side-pane-tab",
       "toggle-side-pane",
       "toggle-sidebar",
       "toggle-terminal",
@@ -426,6 +462,7 @@ describe("shortcuts", () => {
     expect([...getTerminalBubbledShortcuts("windows")].sort()).toEqual([
       "open-settings",
       "quit-app",
+      "reopen-closed-side-pane-tab",
       "toggle-side-pane",
       "zoom-in",
       "zoom-out",
@@ -433,6 +470,7 @@ describe("shortcuts", () => {
     ]);
     expect([...getTerminalBubbledShortcuts("linux")].sort()).toEqual([
       "open-settings",
+      "reopen-closed-side-pane-tab",
       "toggle-side-pane",
       "zoom-in",
       "zoom-out",

@@ -835,6 +835,7 @@ mod shell_tests {
                     no_proxy: None,
                     username: None,
                     password: None,
+                    custom_ca_cert_path: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -870,6 +871,7 @@ mod shell_tests {
                     no_proxy: Some("corp.local;http://bad.example".into()),
                     username: None,
                     password: None,
+                    custom_ca_cert_path: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -904,6 +906,7 @@ mod shell_tests {
                     no_proxy: Some("localhost".into()),
                     username: None,
                     password: None,
+                    custom_ca_cert_path: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -925,6 +928,135 @@ mod shell_tests {
             store.current().theme,
             crate::host_store::settings::ThemePreference::Light
         );
+    }
+
+    /// Verifies custom `.pem` root CA settings validate strictly, write and clear `<data_dir>/cache/ca-bundle.pem`,
+    /// return `InvalidSettings` with detail on corrupt/missing PEM, and never disrupt the existing HTTP pool.
+    #[test]
+    fn commit_settings_patch_validates_custom_ca_cert_and_preserves_working_pool_on_error() {
+        use std::fs;
+
+        use pamu_agent_runtime::{
+            CommandFailureCode,
+            host_contracts::{DesktopSettingsPatch, OutboundProxyMode, OutboundProxySettingsPatch},
+        };
+
+        use crate::host_store::{
+            secrets::InstanceSecretStore,
+            settings::{SETTINGS_FILE_NAME, SettingsStore},
+            settings_patch::commit_desktop_settings_patch,
+        };
+
+        const VALID_PEM: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIC5jCCAc6gAwIBAgIJAMMRD8R0j8YNMA0GCSqGSIb3DQEBCwUAMCcxJTAjBgNVBAMTHFBhbXUg\n\
+VGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwIBcNMjAwMTAxMDAwMDAwWhgPMjA5OTAxMDEwMDAwMDBa\n\
+MCcxJTAjBgNVBAMTHFBhbXUgVGVzdCBFbnRlcnByaXNlIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEB\n\
+AQUAA4IBDwAwggEKAoIBAQDQn19xkHr04Z0j/6X9GgWsGBbdce+VIaoRRRdWzyHd7tEmCzaMSEwR\n\
+aoD8iCHZCs9DkjgQJl43zOtFMFripl6o4RBgPmqpDKQPoar70B9fWxQ6Fkc7y3vcupotPd/iHoaL\n\
+7YQbRkm7RJDgxD5zLg4biY4fUxz5bsWWQXbsXIKtpc3pIW/el+4wyw1XUqIlxMd3Ljec3u4TdCBn\n\
+sadJksdzzTIb9uVU5FVrZFi8eIbfOGp2jPQ5+oIdsoP+uXIg7o0EtSCyDAKwVxwRjdS/MF/x+HVF\n\
+DYvFAH1LKUsbIni8j/GukF/P2dk7ymkLAfWt0520f4aFRV6pPgK6hshiqfIJAgMBAAGjEzARMA8G\n\
+A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBABuktZbOigQ7GjFYQaJD6+QIR1wmqV3A\n\
+dhoY90Al+NcZmpLTA0Vv1ivQYUOMmOkH78oGWqDUMJW7lzOguQ6+Xka5zVvc69JgLpXON1bOLoZ/\n\
+EpWL5rCDaRO0KIyYLMNJXiV4qKEj4360YO2AWMrlbzwZB1/ZiwWquxEJ3b4vmHIMBoxkWq/3DfM2\n\
+sgSUl8gHzCj3qSfJ4a6soapFJhfgifNa1JO6FAjHj7ur7Q5b6ndGJyy5J5nPklfAnMbZf4QNdC/7\n\
+277GJmgwzC/HX2qTp/ObiHrEUc3WvLckc1hj+qHWAoP/IFb6qeKd+2VXOZ9Kdf/6pE1CIFa1apOt\n\
+w7iyKU0=\n\
+-----END CERTIFICATE-----\n";
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::new(dir.path(), "win.buktal.pamu.test");
+        let valid_pem_path = dir.path().join("corp-root.pem");
+        let corrupt_pem_path = dir.path().join("corrupt.pem");
+        fs::write(&valid_pem_path, VALID_PEM).unwrap();
+        fs::write(&corrupt_pem_path, b"corrupt-not-pem").unwrap();
+
+        let valid_pem_str = valid_pem_path.to_string_lossy().into_owned();
+        let saved = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::System,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: Some(Some(valid_pem_str.clone())),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .expect("valid custom .pem must commit");
+        assert_eq!(
+            saved.updated.outbound_proxy.custom_ca_cert_path.as_deref(),
+            Some(valid_pem_str.as_str())
+        );
+        let merged_bundle = dir.path().join("cache").join("ca-bundle.pem");
+        assert!(merged_bundle.is_file());
+        let saved_settings_bytes = fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+
+        // Corrupt PEM must reject with InvalidSettings + detail and preserve settings + pool + ca-bundle.pem.
+        let corrupt_err: HostCommandError = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::System,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: Some(Some(
+                        corrupt_pem_path.to_string_lossy().into_owned(),
+                    )),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("corrupt PEM must fail")
+        .into();
+        assert_eq!(
+            corrupt_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert!(corrupt_err.envelope().detail.is_some());
+        assert_eq!(
+            fs::read(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
+            saved_settings_bytes
+        );
+        assert_eq!(
+            store
+                .current()
+                .outbound_proxy
+                .custom_ca_cert_path
+                .as_deref(),
+            Some(valid_pem_str.as_str())
+        );
+        assert!(merged_bundle.is_file());
+
+        // Clearing customCaCertPath persists None and removes cache/ca-bundle.pem.
+        let cleared = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::System,
+                    custom_url: None,
+                    no_proxy: None,
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: Some(None),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .expect("clearing custom CA must succeed");
+        assert!(cleared.updated.outbound_proxy.custom_ca_cert_path.is_none());
+        assert!(!merged_bundle.exists());
     }
 
     /// Verifies `commit_desktop_settings_patch` rejects unknown `defaultProviderInstanceId` and
@@ -1361,6 +1493,10 @@ mod ipc_glue_and_state_injection_tests {
                 allowlisted_provider_docs_url, shell_open_provider_docs,
                 shell_request_unfocused_attention, shell_reveal_workspace_path,
             },
+            window_attention::{
+                UNREAD_OVERLAY_ICON_SIZE, format_main_window_title, render_unread_dot_rgba,
+                shell_set_unread_badge, shell_set_window_title,
+            },
         },
         worktrees::agent_list_worktree_start_refs,
     };
@@ -1446,6 +1582,7 @@ mod ipc_glue_and_state_injection_tests {
             _f: F,
         ) {
         }
+        fn check_sync_1<A, R, F: Fn(MainWindow, A) -> HostResult<R>>(_f: F) {}
         fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
             _f: F,
         ) {
@@ -1506,6 +1643,8 @@ mod ipc_glue_and_state_injection_tests {
         check_sync_5::<bool, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>, bool, _>(
             shell_request_unfocused_attention,
         );
+        check_sync_1::<u32, (), _>(shell_set_unread_badge);
+        check_sync_1::<Option<String>, (), _>(shell_set_window_title);
         check_async_0::<Option<String>, _, _>(shell_pick_provider_executable);
         check_async_state_2::<DesktopHost, Uuid, String, (), _, _>(|main, host, ws, rel| {
             shell_reveal_workspace_path(main, host, ws, rel, None)
@@ -1843,6 +1982,114 @@ mod ipc_glue_and_state_injection_tests {
         assert_eq!(
             super::super::host::data_recovery::compute_database_bytes(temp.path()),
             1024 + 256 + 64
+        );
+    }
+
+    /// Verifies `format_main_window_title` sanitizes control characters, bounds length, and falls back to `Pamu`.
+    #[test]
+    fn format_main_window_title_sanitizes_bounds_and_falls_back() {
+        assert_eq!(format_main_window_title(None), "Pamu");
+        assert_eq!(format_main_window_title(Some("")), "Pamu");
+        assert_eq!(
+            format_main_window_title(Some("   \r\n\t\u{0007}  ")),
+            "Pamu"
+        );
+        assert_eq!(
+            format_main_window_title(Some("Fix auth flow")),
+            "Fix auth flow — Pamu"
+        );
+        assert_eq!(
+            format_main_window_title(Some("  Line 1\n\tLine 2\u{0000}  ")),
+            "Line 1 Line 2 — Pamu"
+        );
+        assert_eq!(
+            format_main_window_title(Some("中文工作区 · Thread")),
+            "中文工作区 · Thread — Pamu"
+        );
+
+        let long_title = "a".repeat(150);
+        let formatted = format_main_window_title(Some(&long_title));
+        assert!(formatted.ends_with("… — Pamu"));
+        let prefix = formatted.strip_suffix("… — Pamu").unwrap();
+        assert_eq!(prefix.chars().count(), 120);
+    }
+
+    /// Verifies the 16x16 Windows taskbar unread overlay draws a symmetric, anti-aliased red dot on transparent pixels.
+    #[test]
+    fn render_unread_dot_rgba_draws_antialiased_symmetric_red_circle() {
+        let rgba = render_unread_dot_rgba();
+        let size = UNREAD_OVERLAY_ICON_SIZE as usize;
+        assert_eq!(size, 16);
+        assert_eq!(rgba.len(), size * size * 4);
+
+        let pixel = |x: usize, y: usize| -> [u8; 4] {
+            let offset = (y * size + x) * 4;
+            [
+                rgba[offset],
+                rgba[offset + 1],
+                rgba[offset + 2],
+                rgba[offset + 3],
+            ]
+        };
+
+        // All four corners are fully transparent.
+        for (cx, cy) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+            assert_eq!(
+                pixel(cx, cy),
+                [0, 0, 0, 0],
+                "corner ({cx},{cy}) must be clear"
+            );
+        }
+
+        // Center pixels are opaque status red (#E03131).
+        for (cx, cy) in [(7, 7), (8, 7), (7, 8), (8, 8)] {
+            assert_eq!(
+                pixel(cx, cy),
+                [0xE0, 0x31, 0x31, 255],
+                "center ({cx},{cy}) must be opaque status red"
+            );
+        }
+
+        // Must contain partial-alpha anti-aliased edge pixels, exact 4-way symmetry, and only status-red RGB on non-clear pixels.
+        let mut opaque_count = 0usize;
+        let mut antialiased_edge_count = 0usize;
+        let mut transparent_count = 0usize;
+        for y in 0..size {
+            for x in 0..size {
+                let p = pixel(x, y);
+                assert_eq!(
+                    p,
+                    pixel(size - 1 - x, y),
+                    "horizontal symmetry at ({x},{y})"
+                );
+                assert_eq!(p, pixel(x, size - 1 - y), "vertical symmetry at ({x},{y})");
+                match p[3] {
+                    0 => {
+                        assert_eq!(p, [0, 0, 0, 0]);
+                        transparent_count += 1;
+                    }
+                    255 => {
+                        assert_eq!(&p[0..3], &[0xE0, 0x31, 0x31]);
+                        opaque_count += 1;
+                    }
+                    _ => {
+                        assert_eq!(&p[0..3], &[0xE0, 0x31, 0x31]);
+                        antialiased_edge_count += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            opaque_count > 60,
+            "expected solid interior dot pixels, got {opaque_count}"
+        );
+        assert!(
+            antialiased_edge_count >= 16,
+            "expected smooth anti-aliased edge pixels, got {antialiased_edge_count}"
+        );
+        assert!(
+            transparent_count > 60,
+            "expected transparent margin, got {transparent_count}"
         );
     }
 

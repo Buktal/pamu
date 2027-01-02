@@ -33,6 +33,7 @@ function makePr(
   overrides: Partial<PullRequestSnapshot> = {},
 ): PullRequestSnapshot {
   return {
+    forgeKind: "github",
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     number: 114,
@@ -191,6 +192,22 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     expect(html).toContain('data-testid="git-changes-pr-checks-dot"');
     expect(html).toContain("bg-destructive");
     expect(html).not.toContain('data-testid="git-changes-create-pr-trigger"');
+
+    const gitlabMr = makePr({
+      forgeKind: "gitlab",
+      host: "gitlab.com",
+      repositoryKey: "team/platform/api",
+      number: 19,
+      url: "https://gitlab.com/team/platform/api/-/merge_requests/19",
+      checksState: "passing",
+    });
+    const gitlabHtml = await renderToolbar(
+      "en-US",
+      makeToolbarProps({ branchPullRequest: gitlabMr }),
+    );
+    expect(gitlabHtml).toContain('data-testid="git-changes-pr-status-trigger"');
+    expect(gitlabHtml).toContain("!19");
+    expect(gitlabHtml).not.toContain("#19");
   });
 
   test("routes openPullRequestAction to create dialog or Changes status popover cleanly", async () => {

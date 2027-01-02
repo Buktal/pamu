@@ -392,6 +392,60 @@ fn format_claude_auth_label(
 /// Maximum byte budget read from local `.claude.json` when manually refreshing cached quota windows.
 const MAX_CLAUDE_JSON_BYTES: u64 = 512 * 1024;
 
+/// Hard timeout for standalone Claude SDK `--usage` control requests before falling back to cache.
+const CLAUDE_USAGE_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Refreshes Claude Code quota windows strictly on explicit user request (zero tokens, zero polling):
+/// tries the official SDK/CLI `get_usage` control request via `claude-bridge --usage` first, and
+/// gracefully falls back to local `.claude.json` cached windows whenever unavailable or unsupported.
+pub(crate) async fn refresh_quota_windows(
+    bridge: &Path,
+    launch: ResolvedProviderLaunch,
+) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
+    if pamu_adapter_support::auth::resolve_claude_api_endpoint(&launch.runtime.environment)
+        .is_some()
+    {
+        return None;
+    }
+    if let Some(live_windows) = probe_live_quota_windows_via_bridge(bridge, &launch).await {
+        return Some(live_windows);
+    }
+    tokio::task::spawn_blocking(move || read_cached_quota_windows(&launch))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Runs `claude-bridge --usage` within a bounded timeout and validates returned quota window slots.
+async fn probe_live_quota_windows_via_bridge(
+    bridge: &Path,
+    launch: &ResolvedProviderLaunch,
+) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
+    let command = crate::sessions::build_bridge_command(bridge, "--usage", None, launch)
+        .await
+        .ok()?;
+    let parsed = crate::sessions::run_bridge_json_command_with_timeout(
+        command,
+        None,
+        CLAUDE_USAGE_PROBE_TIMEOUT,
+        "Claude quota lookup timed out",
+        &launch.runtime.secret_values,
+    )
+    .await
+    .ok()?;
+    let raw = parsed.get("quotaWindows")?.clone();
+    let windows: Vec<pamu_provider_api::QuotaWindowSlot> = serde_json::from_value(raw).ok()?;
+    let valid: Vec<_> = windows
+        .into_iter()
+        .filter(|slot| {
+            !slot.window_id.trim().is_empty()
+                && !slot.label.trim().is_empty()
+                && (slot.used_percent.is_some() || slot.reset_at_ms.is_some())
+        })
+        .collect();
+    (!valid.is_empty()).then_some(valid)
+}
+
 /// Reads cached rate-limit / quota windows from Claude Code's local `.claude.json` on explicit user refresh.
 /// Honors configured `home_path`, instance env `CLAUDE_CONFIG_DIR`, or process env `CLAUDE_CONFIG_DIR`
 /// exclusively before falling back to the user's home directory.

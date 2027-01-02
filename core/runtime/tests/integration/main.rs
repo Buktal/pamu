@@ -34,6 +34,7 @@ mod native_subagents;
 mod probe_preemption;
 mod provider_instances_acceptance;
 mod provider_switch;
+mod remote_skills;
 mod rules_and_skills_discovery;
 mod runtime;
 mod scheduled_tasks_acceptance;

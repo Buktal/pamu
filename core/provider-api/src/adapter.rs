@@ -375,7 +375,8 @@ pub struct ProviderCapabilities {
     pub dynamic_capabilities: bool,
 }
 
-/// One model advertised by a provider catalog, including optional vision capability and reasoning effort levels.
+/// One model advertised by a provider catalog, including optional vision, tool-calling,
+/// and reasoning effort metadata.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInfo {
@@ -385,6 +386,9 @@ pub struct ModelInfo {
     pub description: Option<String>,
     #[serde(default)]
     pub supports_vision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub supports_tools: Option<bool>,
     #[serde(default)]
     pub effort_levels: Vec<String>,
     #[serde(default)]

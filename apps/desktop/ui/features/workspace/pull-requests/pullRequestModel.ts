@@ -9,6 +9,7 @@ import type {
   PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestChecksState,
+  PullRequestForgeKind,
   PullRequestReviewDecision,
   PullRequestReviewerState,
   PullRequestState,
@@ -81,6 +82,61 @@ export function formatPullRequestBranchRange(
   baseBranch: string,
 ): string {
   return `${headBranch} → ${baseBranch}`;
+}
+
+// Resolves a PR/MR forge kind from explicit metadata, URL path (`/-/merge_requests/`), or host.
+export function resolvePullRequestForgeKind(target: {
+  forgeKind?: PullRequestForgeKind | null;
+  host?: string | null;
+  url?: string | null;
+}): PullRequestForgeKind {
+  if (target.forgeKind && target.forgeKind !== "unknown") {
+    return target.forgeKind;
+  }
+  const url = target.url?.toLowerCase() ?? "";
+  if (url.includes("/-/merge_requests/") || url.includes("/merge_requests/")) {
+    return "gitlab";
+  }
+  if (url.includes("/pull/")) {
+    return "github";
+  }
+  const rawHost = target.host?.trim().toLowerCase() ?? "";
+  const hostname = rawHost.startsWith("[")
+    ? rawHost.slice(1, Math.max(1, rawHost.indexOf("]")))
+    : (rawHost.split(":")[0] ?? "");
+  if (
+    hostname === "gitlab.com" ||
+    hostname.startsWith("gitlab.") ||
+    hostname.includes(".gitlab.")
+  ) {
+    return "gitlab";
+  }
+  if (hostname === "github.com") {
+    return "github";
+  }
+  return target.forgeKind ?? "unknown";
+}
+
+// Formats the platform-native pull/merge request reference (`!19` on GitLab, `#42` on GitHub).
+export function formatPullRequestRef(
+  number: number,
+  forgeKind?: PullRequestForgeKind | null,
+): string {
+  return forgeKind === "gitlab" ? `!${number}` : `#${number}`;
+}
+
+// Formats a `glab` CLI command hint, using `GITLAB_HOST` for ported self-hosted instances.
+function formatGlabHostCommand(
+  subcommand: string,
+  host: string | null,
+): string {
+  if (!host || host.toLowerCase() === "gitlab.com") {
+    return `glab ${subcommand}`;
+  }
+  if (host.includes(":")) {
+    return `GITLAB_HOST=${host} glab ${subcommand}`;
+  }
+  return `glab ${subcommand} --hostname ${host}`;
 }
 
 // Maps PR lifecycle state and draft flag onto a DESIGN.md semantic badge tone and i18n label key.
@@ -260,16 +316,78 @@ export function groupPullRequestChecks(
   };
 }
 
-// Maps every `PullRequestUnavailableReason` to localized recovery copy, terminal command hints, and fallback actions.
-export function resolveUnavailableGuidance(
-  reason: PullRequestUnavailableReason,
-  host?: string | null,
-  compareUrl?: string | null,
+// Maps provider-specific CLI permission, timeout, and general failure reasons for GitLab or GitHub.
+function resolveCliErrorGuidance(
+  reason: "gh_permission_denied" | "gh_timeout" | "gh_failed",
+  isGitLab: boolean,
+  normalizedHost: string | null,
 ): PullRequestUnavailableGuidance {
-  const normalizedHost = host?.trim() || null;
-  const isCustomHost =
+  const isCustomGhHost =
     normalizedHost !== null && normalizedHost.toLowerCase() !== "github.com";
+  if (reason === "gh_permission_denied") {
+    return isGitLab
+      ? {
+          titleKey: "pullRequests.unavailableGlabPermissionDeniedTitle",
+          descriptionKey:
+            "pullRequests.unavailableGlabPermissionDeniedDescription",
+          commandHint: formatGlabHostCommand("auth status", normalizedHost),
+          canRecheck: true,
+          showCompareLink: false,
+          tone: "destructive",
+        }
+      : {
+          titleKey: "pullRequests.unavailableGhPermissionDeniedTitle",
+          descriptionKey:
+            "pullRequests.unavailableGhPermissionDeniedDescription",
+          commandHint: isCustomGhHost
+            ? `gh auth refresh --hostname ${normalizedHost} -s repo`
+            : "gh auth refresh -s repo",
+          canRecheck: true,
+          showCompareLink: false,
+          tone: "destructive",
+        };
+  }
+  if (reason === "gh_timeout") {
+    return {
+      titleKey: isGitLab
+        ? "pullRequests.unavailableGlabTimeoutTitle"
+        : "pullRequests.unavailableGhTimeoutTitle",
+      descriptionKey: isGitLab
+        ? "pullRequests.unavailableGlabTimeoutDescription"
+        : "pullRequests.unavailableGhTimeoutDescription",
+      commandHint: null,
+      canRecheck: true,
+      showCompareLink: false,
+      tone: "warning",
+    };
+  }
+  return {
+    titleKey: isGitLab
+      ? "pullRequests.unavailableGlabFailedTitle"
+      : "pullRequests.unavailableGhFailedTitle",
+    descriptionKey: isGitLab
+      ? "pullRequests.unavailableGlabFailedDescription"
+      : "pullRequests.unavailableGhFailedDescription",
+    commandHint: isGitLab
+      ? formatGlabHostCommand("auth status", normalizedHost)
+      : "gh auth status",
+    canRecheck: true,
+    showCompareLink: false,
+    tone: "destructive",
+  };
+}
 
+// Maps CLI installation and authentication unavailability reasons for GitHub (`gh`) and GitLab (`glab`).
+function resolveCliAuthGuidance(
+  reason:
+    | "gh_not_installed"
+    | "gh_unauthenticated"
+    | "glab_not_installed"
+    | "glab_unauthenticated",
+  normalizedHost: string | null,
+): PullRequestUnavailableGuidance {
+  const isCustomGhHost =
+    normalizedHost !== null && normalizedHost.toLowerCase() !== "github.com";
   switch (reason) {
     case "gh_not_installed":
       return {
@@ -284,24 +402,58 @@ export function resolveUnavailableGuidance(
       return {
         titleKey: "pullRequests.unavailableGhUnauthenticatedTitle",
         descriptionKey: "pullRequests.unavailableGhUnauthenticatedDescription",
-        commandHint: isCustomHost
+        commandHint: isCustomGhHost
           ? `gh auth login --hostname ${normalizedHost}`
           : "gh auth login",
         canRecheck: true,
         showCompareLink: false,
         tone: "warning",
       };
-    case "gh_permission_denied":
+    case "glab_not_installed":
       return {
-        titleKey: "pullRequests.unavailableGhPermissionDeniedTitle",
-        descriptionKey: "pullRequests.unavailableGhPermissionDeniedDescription",
-        commandHint: isCustomHost
-          ? `gh auth refresh --hostname ${normalizedHost} -s repo`
-          : "gh auth refresh -s repo",
+        titleKey: "pullRequests.unavailableGlabNotInstalledTitle",
+        descriptionKey: "pullRequests.unavailableGlabNotInstalledDescription",
+        commandHint: "glab --version && glab auth login",
         canRecheck: true,
         showCompareLink: false,
-        tone: "destructive",
+        tone: "warning",
       };
+    case "glab_unauthenticated":
+      return {
+        titleKey: "pullRequests.unavailableGlabUnauthenticatedTitle",
+        descriptionKey:
+          "pullRequests.unavailableGlabUnauthenticatedDescription",
+        commandHint: formatGlabHostCommand("auth login", normalizedHost),
+        canRecheck: true,
+        showCompareLink: false,
+        tone: "warning",
+      };
+  }
+}
+
+// Maps every `PullRequestUnavailableReason` to localized recovery copy, terminal command hints, and fallback actions.
+export function resolveUnavailableGuidance(
+  reason: PullRequestUnavailableReason,
+  host?: string | null,
+  compareUrl?: string | null,
+  forgeKind?: PullRequestForgeKind | null,
+): PullRequestUnavailableGuidance {
+  const normalizedHost = host?.trim() || null;
+  const resolvedForge = resolvePullRequestForgeKind({
+    forgeKind,
+    host: normalizedHost,
+  });
+  const isGitLab = resolvedForge === "gitlab";
+
+  switch (reason) {
+    case "gh_not_installed":
+    case "gh_unauthenticated":
+    case "glab_not_installed":
+    case "glab_unauthenticated":
+      return resolveCliAuthGuidance(reason, normalizedHost);
+    case "gh_permission_denied":
+    case "gh_timeout":
+      return resolveCliErrorGuidance(reason, isGitLab, normalizedHost);
     case "unsupported_host": {
       const hasCompareUrl = Boolean(compareUrl?.trim());
       return {
@@ -342,24 +494,8 @@ export function resolveUnavailableGuidance(
         showCompareLink: false,
         tone: "neutral",
       };
-    case "gh_timeout":
-      return {
-        titleKey: "pullRequests.unavailableGhTimeoutTitle",
-        descriptionKey: "pullRequests.unavailableGhTimeoutDescription",
-        commandHint: null,
-        canRecheck: true,
-        showCompareLink: false,
-        tone: "warning",
-      };
     default:
-      return {
-        titleKey: "pullRequests.unavailableGhFailedTitle",
-        descriptionKey: "pullRequests.unavailableGhFailedDescription",
-        commandHint: "gh auth status",
-        canRecheck: true,
-        showCompareLink: false,
-        tone: "destructive",
-      };
+      return resolveCliErrorGuidance("gh_failed", isGitLab, normalizedHost);
   }
 }
 

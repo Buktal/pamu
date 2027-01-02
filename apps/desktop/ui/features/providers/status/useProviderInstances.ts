@@ -6,6 +6,7 @@
 import type {
   ProviderCapabilities,
   ProviderInstanceConfig,
+  UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
@@ -227,7 +228,8 @@ function useProviderProbeSync(
       const fingerprint = computeInstanceProbeFingerprint(latestConfig);
       await queryClient.fetchQuery({
         queryKey: providerProbeQueryKey(instanceId, fingerprint),
-        queryFn: () => probeProviderInstance(instanceId),
+        queryFn: () =>
+          probeProviderInstance(instanceId, { refreshQuota: true }),
         staleTime: 0,
       });
       void queryClient.invalidateQueries({
@@ -238,17 +240,22 @@ function useProviderProbeSync(
   );
 
   const recheckAll = useCallback(async () => {
-    await Promise.all(
-      orderedConfigs.map((instance, index) =>
-        instance.enabled && probeQueries[index]
-          ? probeQueries[index].refetch()
-          : Promise.resolve(),
-      ),
+    await Promise.allSettled(
+      orderedConfigs.map((instance) => {
+        if (!instance.enabled) return Promise.resolve();
+        const fingerprint = computeInstanceProbeFingerprint(instance);
+        return queryClient.fetchQuery({
+          queryKey: providerProbeQueryKey(instance.id, fingerprint),
+          queryFn: () =>
+            probeProviderInstance(instance.id, { refreshQuota: true }),
+          staleTime: 0,
+        });
+      }),
     );
     void queryClient.invalidateQueries({
       queryKey: usageQueryKey({ kind: "runtime-status" }),
     });
-  }, [orderedConfigs, probeQueries, queryClient]);
+  }, [orderedConfigs, queryClient]);
 
   return { providerBaselines, probeQueries, recheckInstance, recheckAll };
 }
@@ -355,6 +362,18 @@ export function useProviderInstances() {
     },
     [setDefaultProviderInstance],
   );
+  const updateInstance = useCallback(
+    async (input: UpdateProviderInstanceInput) => {
+      const updated = await updateProviderInstance(input);
+      if (updated) {
+        void queryClient.invalidateQueries({
+          queryKey: usageQueryKey({ kind: "dashboard" }),
+        });
+      }
+      return updated;
+    },
+    [queryClient, updateProviderInstance],
+  );
   const toggleInstanceEnabled = useCallback(
     async (instanceId: string, enabled: boolean) => {
       return updateProviderInstance({ id: instanceId, enabled });
@@ -373,7 +392,7 @@ export function useProviderInstances() {
     recheckInstance,
     recheckAll,
     createInstance: createProviderInstance,
-    updateInstance: updateProviderInstance,
+    updateInstance,
     deleteInstance: deleteProviderInstance,
     toggleInstanceEnabled,
     browseExecutable: browseProviderExecutable,

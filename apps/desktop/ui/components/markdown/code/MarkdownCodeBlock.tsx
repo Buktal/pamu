@@ -27,6 +27,7 @@ import {
   parseCodeFenceTitle,
   resolveWorkspaceMarkdownTarget,
 } from "@/lib/markdown-links";
+import { useSettingsStore } from "@/state";
 import {
   type CodeThemeMode,
   type HighlightedCodeLine,
@@ -159,7 +160,9 @@ export function MarkdownCodeBlock({
       : null;
   const highlightEnabled = !isIncomplete && normalizedLanguage !== "text";
 
-  const [wrapped, setWrapped] = useState(false);
+  const [wrapped, setWrapped] = useState(
+    () => useSettingsStore.getState().settings.codeWordWrap,
+  );
   const [copied, copyText] = useCopyFeedback();
   const preRef = useRef<HTMLPreElement | null>(null);
   const highlighted = useSelectionSafeHighlight(

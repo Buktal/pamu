@@ -183,6 +183,7 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
                     display_name: format!("Model {count} for {instance_id}"),
                     description: None,
                     supports_vision: false,
+                    supports_tools: None,
                     effort_levels: Vec::new(),
                     default_effort: None,
                     context_window: None,
@@ -293,6 +294,7 @@ fn claude_instance(
         }),
         hidden_models: Vec::new(),
         favorite_models: Vec::new(),
+        cost_multiplier_bps: None,
         last_permission_mode: None,
         last_model_id: None,
         last_reasoning_effort: None,
@@ -591,7 +593,7 @@ async fn default_runtime_resolves_registered_providers_via_default_instance_reso
             .unwrap();
 
     assert!(matches!(
-        runtime.probe_instance("claude").await.unwrap(),
+        runtime.probe_instance("claude", false).await.unwrap(),
         ProviderStatus::Available { .. }
     ));
     let catalog = runtime
@@ -602,7 +604,7 @@ async fn default_runtime_resolves_registered_providers_via_default_instance_reso
     assert_eq!(adapter.catalog_probe_count(), 1);
 
     assert!(matches!(
-        runtime.probe_instance("missing-instance").await,
+        runtime.probe_instance("missing-instance", false).await,
         Err(RuntimeError::Core(
             pamu_agent_runtime::RuntimeCoreError::ProviderInstanceNotFound(id),
         )) if id == "missing-instance"

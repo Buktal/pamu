@@ -4,6 +4,7 @@
 export {
   type AppendSelectionQuoteResult,
   appendBoundedSelectionQuote,
+  DIFF_COMMENT_SIDES,
   type DiffCommentQuoteMeta,
   formatPromptSelectionPreview,
   formatSideChatTabTitle,

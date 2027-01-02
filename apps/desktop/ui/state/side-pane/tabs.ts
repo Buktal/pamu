@@ -653,6 +653,31 @@ function createTabCloseAndReopenActions(
     subagents: ReturnType<typeof createSubagentAndSideChatActions>;
   },
 ) {
+  const reopenClosedSidePaneTab = (
+    closedId: string,
+  ): "reopened" | "limit_reached" | "missing" => {
+    let target: RecentClosedSidePaneTab | undefined;
+    set((state) => {
+      target = state.recentClosedTabs.find(
+        (item) => item.closedId === closedId,
+      );
+      return state;
+    });
+    if (!target) return "missing";
+    if (
+      target.payload &&
+      !dispatchReopenClosedPayload(set, target.payload, openers)
+    ) {
+      return "limit_reached";
+    }
+    set((state) => ({
+      recentClosedTabs: state.recentClosedTabs.filter(
+        (item) => item.closedId !== closedId,
+      ),
+    }));
+    return "reopened";
+  };
+
   return {
     closeSidePaneTab: (tabId: string) => {
       let removedQuoteScopeId: string | null = null;
@@ -668,29 +693,18 @@ function createTabCloseAndReopenActions(
     closeOtherSidePaneTabs: (tabId: string) =>
       closeBatchTabs(set, (id) => id === tabId),
     closeAllSidePaneTabs: () => closeBatchTabs(set, () => false),
-    reopenClosedSidePaneTab: (
-      closedId: string,
-    ): "reopened" | "limit_reached" | "missing" => {
-      let target: RecentClosedSidePaneTab | undefined;
+    reopenClosedSidePaneTab,
+    reopenLastClosedSidePaneTab: ():
+      | "reopened"
+      | "limit_reached"
+      | "missing" => {
+      let latestClosedId: string | null = null;
       set((state) => {
-        target = state.recentClosedTabs.find(
-          (item) => item.closedId === closedId,
-        );
+        latestClosedId = state.recentClosedTabs[0]?.closedId ?? null;
         return state;
       });
-      if (!target) return "missing";
-      if (
-        target.payload &&
-        !dispatchReopenClosedPayload(set, target.payload, openers)
-      ) {
-        return "limit_reached";
-      }
-      set((state) => ({
-        recentClosedTabs: state.recentClosedTabs.filter(
-          (item) => item.closedId !== closedId,
-        ),
-      }));
-      return "reopened";
+      if (!latestClosedId) return "missing";
+      return reopenClosedSidePaneTab(latestClosedId);
     },
     closeTabsForThread: (threadId: string) => {
       let removed: SideChatSidePaneTab[] = [];

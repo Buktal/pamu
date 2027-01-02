@@ -49,6 +49,11 @@
     ]
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["pamu"]
+      }
+    },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUzQUNBQUZFNzMzMDAxRUMKUldUc0FUQnovcXFzVXcxOW9ncTBnd2NWbUhTaEFEMFdZMjU3RWhHQmU0aDRWU0xnclFzSjlYY20K",
       "endpoints": [

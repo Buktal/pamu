@@ -13,7 +13,7 @@ use std::{
 use crate::{
     RuntimeError,
     git_delivery::{
-        LocalPrGitContext, ParsedRemoteRepository, PullRequestForgeKind,
+        CheckedOutPullRequestRef, LocalPrGitContext, ParsedRemoteRepository, PullRequestForgeKind,
         parse_remote_repository_async,
     },
 };
@@ -60,11 +60,7 @@ pub(crate) fn collect_local_remote_status(
     parsed: &ParsedPorcelainStatus,
     config: &GitConfigSnapshot,
 ) -> LocalRemoteStatus {
-    let remotes = if has_legacy_remote_dirs(git_common_dir) {
-        read_local_remotes(cli, repo_root)
-    } else {
-        config.configured_remotes()
-    };
+    let remotes = read_configured_remotes(cli, repo_root, git_common_dir, config);
     let primary_remote =
         resolve_primary_remote_from_config(config, parsed.branch_name.as_deref(), &remotes);
     let needs_local_ahead =
@@ -110,6 +106,20 @@ pub(crate) fn collect_local_remote_status(
     }
 }
 
+/// Lists configured remote names from `config`, falling back to `git remote` when legacy dirs exist.
+pub(crate) fn read_configured_remotes(
+    cli: &GitCli,
+    repo_root: &Path,
+    git_common_dir: &Path,
+    config: &GitConfigSnapshot,
+) -> Vec<String> {
+    if has_legacy_remote_dirs(git_common_dir) {
+        read_local_remotes(cli, repo_root)
+    } else {
+        config.configured_remotes()
+    }
+}
+
 /// Returns whether legacy `.git/remotes` or `.git/branches` directories contain entries requiring `git remote` fallback.
 fn has_legacy_remote_dirs(git_common_dir: &Path) -> bool {
     dir_has_entries(&git_common_dir.join("remotes"))
@@ -125,28 +135,28 @@ fn dir_has_entries(path: &Path) -> bool {
     }
 }
 
-/// Resolves the primary local remote from a pre-fetched `GitConfigSnapshot` without spawning subprocesses.
-pub(crate) fn resolve_primary_remote_from_config(
-    config: &GitConfigSnapshot,
+/// Shared push-remote precedence resolver parameterized by a Git config lookup closure.
+fn resolve_primary_remote_with(
     current_branch: Option<&str>,
     remotes: &[String],
+    mut get_config: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
     if remotes.is_empty() {
         return None;
     }
     if let Some(branch) = current_branch
-        && let Some(push_remote) = config.get_non_empty(&format!("branch.{branch}.pushRemote"))
+        && let Some(push_remote) = get_config(&format!("branch.{branch}.pushRemote"))
         && remotes.iter().any(|r| r == &push_remote)
     {
         return Some(push_remote);
     }
-    if let Some(push_default) = config.get_non_empty("remote.pushDefault")
+    if let Some(push_default) = get_config("remote.pushDefault")
         && remotes.iter().any(|r| r == &push_default)
     {
         return Some(push_default);
     }
     if let Some(branch) = current_branch
-        && let Some(branch_remote) = config.get_non_empty(&format!("branch.{branch}.remote"))
+        && let Some(branch_remote) = get_config(&format!("branch.{branch}.remote"))
         && remotes.iter().any(|r| r == &branch_remote)
     {
         return Some(branch_remote);
@@ -157,8 +167,17 @@ pub(crate) fn resolve_primary_remote_from_config(
     remotes.first().cloned()
 }
 
+/// Resolves the primary local remote from a pre-fetched `GitConfigSnapshot` without spawning subprocesses.
+pub(crate) fn resolve_primary_remote_from_config(
+    config: &GitConfigSnapshot,
+    current_branch: Option<&str>,
+    remotes: &[String],
+) -> Option<String> {
+    resolve_primary_remote_with(current_branch, remotes, |key| config.get_non_empty(key))
+}
+
 /// Builds deduplicated ref patterns for a single batched `git for-each-ref` probe.
-fn collect_ref_probe_patterns(
+pub(crate) fn collect_ref_probe_patterns(
     primary_remote: Option<&str>,
     pamu_merge_base: Option<&str>,
 ) -> Vec<String> {
@@ -289,32 +308,9 @@ pub(crate) fn resolve_primary_remote(
     current_branch: Option<&str>,
     remotes: &[String],
 ) -> Option<String> {
-    if remotes.is_empty() {
-        return None;
-    }
-    if let Some(branch) = current_branch
-        && let Some(push_remote) =
-            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pushRemote"))
-        && remotes.iter().any(|r| r == &push_remote)
-    {
-        return Some(push_remote);
-    }
-    if let Some(push_default) = read_optional_git_config(cli, repo_root, "remote.pushDefault")
-        && remotes.iter().any(|r| r == &push_default)
-    {
-        return Some(push_default);
-    }
-    if let Some(branch) = current_branch
-        && let Some(branch_remote) =
-            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.remote"))
-        && remotes.iter().any(|r| r == &branch_remote)
-    {
-        return Some(branch_remote);
-    }
-    if remotes.iter().any(|r| r == "origin") {
-        return Some("origin".to_string());
-    }
-    remotes.first().cloned()
+    resolve_primary_remote_with(current_branch, remotes, |key| {
+        read_optional_git_config(cli, repo_root, key)
+    })
 }
 
 /// Resolves the repository default branch locally from `refs/remotes/<primary>/HEAD`, falling back to `main` / `master`.
@@ -508,6 +504,7 @@ where
             push_repo.forge_kind,
             PullRequestForgeKind::GitHub
                 | PullRequestForgeKind::GitHubEnterprise
+                | PullRequestForgeKind::GitLab
                 | PullRequestForgeKind::Unknown
         )
     {
@@ -516,18 +513,42 @@ where
     preliminary.push_remote.clone()
 }
 
+/// Reads Pamu branch metadata (`pamu-merge-base` and `pamu-pr-ref`) for the checked-out branch.
+fn read_branch_pamu_metadata(
+    cli: &GitCli,
+    repo_root: &Path,
+    branch: Option<&str>,
+    available_remotes: &[String],
+) -> (Option<String>, Option<CheckedOutPullRequestRef>) {
+    let Some(branch) = branch else {
+        return (None, None);
+    };
+    let merge_base =
+        read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
+            .map(|raw| normalize_base_branch_name(&raw, available_remotes))
+            .filter(|value| !value.is_empty());
+    let checked_out_pr =
+        read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-pr-ref"))
+            .and_then(|raw| CheckedOutPullRequestRef::parse_git_config_value(&raw));
+    (merge_base, checked_out_pr)
+}
+
 /// Finishes pure-local PR Git context assembly once `pr_target_remote` has been resolved.
 pub(crate) fn finish_local_pr_git_context(
     cli: &GitCli,
     preliminary: LocalPrGitPreliminary,
     pr_target_remote: Option<String>,
 ) -> LocalPrGitContext {
-    let repo_root = preliminary.repo_root.as_path();
-    let parsed = preliminary.parsed;
-    let available_remotes = preliminary.available_remotes;
-    let remote_urls = preliminary.remote_urls;
-    let push_remote = preliminary.push_remote;
-    let push_remote_url = preliminary.push_remote_url;
+    let LocalPrGitPreliminary {
+        repo_root,
+        parsed,
+        available_remotes,
+        remote_urls,
+        push_remote,
+        push_remote_url,
+        ..
+    } = preliminary;
+    let repo_root = repo_root.as_path();
     let pr_target_remote_url = pr_target_remote.as_deref().and_then(|target| {
         remote_urls
             .iter()
@@ -536,15 +557,12 @@ pub(crate) fn finish_local_pr_git_context(
     });
     let target_or_primary = pr_target_remote.as_deref().or(push_remote.as_deref());
     let default_branch = read_default_branch(cli, repo_root, target_or_primary);
-
-    let pamu_merge_base = parsed
-        .branch_name
-        .as_deref()
-        .and_then(|branch| {
-            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
-        })
-        .map(|raw| normalize_base_branch_name(&raw, &available_remotes))
-        .filter(|value| !value.is_empty());
+    let (pamu_merge_base, checked_out_pr) = read_branch_pamu_metadata(
+        cli,
+        repo_root,
+        parsed.branch_name.as_deref(),
+        &available_remotes,
+    );
 
     let (branch_pushed, ahead_count, behind_count, pushed_remote_branch) =
         match (parsed.branch_name.as_deref(), push_remote.as_deref()) {
@@ -563,14 +581,15 @@ pub(crate) fn finish_local_pr_git_context(
             _ => (false, 0, 0, None),
         };
 
-    let allow_same_branch_name = pr_target_remote.as_deref() != push_remote.as_deref();
+    let allow_same = pr_target_remote.as_deref() != push_remote.as_deref();
+    let branch_ref = parsed.branch_name.as_deref();
     let base_ref = resolve_pr_base_ref(
         cli,
         repo_root,
         target_or_primary,
         pamu_merge_base.as_deref(),
-        parsed.branch_name.as_deref(),
-        allow_same_branch_name,
+        branch_ref,
+        allow_same,
     )
     .or_else(|| {
         resolve_pr_base_ref(
@@ -578,19 +597,19 @@ pub(crate) fn finish_local_pr_git_context(
             repo_root,
             target_or_primary,
             default_branch.as_deref(),
-            parsed.branch_name.as_deref(),
-            allow_same_branch_name,
+            branch_ref,
+            allow_same,
         )
     });
     let commits_since_base = if parsed.head_oid.is_some() && !parsed.detached_head {
-        let (commits, _) = read_outgoing_commits(
+        read_outgoing_commits(
             cli,
             repo_root,
             base_ref.as_deref(),
             1,
             PR_SUGGESTION_MAX_COMMITS,
-        );
-        commits
+        )
+        .0
     } else {
         Vec::new()
     };
@@ -607,6 +626,7 @@ pub(crate) fn finish_local_pr_git_context(
         pushed_remote_branch,
         default_branch,
         pamu_merge_base,
+        checked_out_pr,
         branch_pushed,
         ahead_count,
         behind_count,

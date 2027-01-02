@@ -9,10 +9,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   ANTIGRAVITY_AUTH_EVENT,
   BROWSER_PREVIEW_EVENT,
+  DEEP_LINK_RECEIVED_EVENT,
   EXIT_PROMPT_DISMISSED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
+  HOST_WAKE_EVENT,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
   PROVIDER_AUTH_CHANGED_EVENT,
@@ -22,6 +24,7 @@ import {
   THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
+  WORKSPACE_LAUNCH_REQUESTED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
 } from "@pamu/contracts";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
@@ -33,6 +36,7 @@ import {
   cancelGitRemoteSync,
   cancelStagedAttachment,
   cancelWorktreeCreation,
+  checkoutPullRequestWorktree,
   clearTerminal,
   closeTerminal,
   commitGitChanges,
@@ -52,6 +56,7 @@ import {
   fetchThreadSnapshot,
   getBranchPullRequestStatus,
   getCheckpointDiff,
+  getGitBranchDiffFiles,
   getGitCommitDiff,
   getGitCommitFiles,
   getGitDiff,
@@ -116,6 +121,7 @@ import {
   writeTerminal,
 } from "@/agent/client";
 import {
+  ackPendingDeepLink,
   browserPreviewGoBack,
   browserPreviewGoForward,
   cancelBrowserElementPicker,
@@ -126,6 +132,7 @@ import {
   downloadUpdate,
   exportDatabaseSnapshot,
   exportDiagnosticBundle,
+  getCliPathStatus,
   getDesktopSettings,
   getHostInfo,
   getLocalMcpState,
@@ -134,12 +141,16 @@ import {
   getTerminalShellInfo,
   getUpdateState,
   getWorktreesDirectoryInfo,
+  installCliPath,
   installUpdateAndRestart,
   navigateBrowserPreview,
   openInExternalEditor,
   openLocalDataDir,
+  peekPendingDeepLink,
   pickAttachments,
+  pickCaCertificate,
   pickDatabaseSnapshot,
+  pickSkillArchive,
   pickTerminalShell,
   pickWorkspaceDirectory,
   popupBrowserMoreMenu,
@@ -152,8 +163,13 @@ import {
   resetLocalData,
   restoreDatabaseSnapshot,
   setShortcutRecording,
+  setUnreadBadge,
+  setWindowTitle,
   startBrowserElementPicker,
   syncBrowserPreviewBounds,
+  takePendingWorkspaceLaunch,
+  testProviderConnection,
+  uninstallCliPath,
   updateDesktopSettings,
   updateLocalMcpSettings,
   updateProviderInstance,
@@ -186,6 +202,12 @@ describe("generated IPC bindings dispatch coverage", () => {
     await setShortcutRecording(true);
     await getTerminalShellInfo();
     await getWorktreesDirectoryInfo();
+    await getCliPathStatus();
+    await installCliPath();
+    await uninstallCliPath();
+    await takePendingWorkspaceLaunch();
+    await peekPendingDeepLink();
+    await ackPendingDeepLink(1);
     await getLocalMcpState();
     await updateLocalMcpSettings({ enabled: true, httpEnabled: false });
     await rebindLocalMcpHttpPort();
@@ -206,6 +228,8 @@ describe("generated IPC bindings dispatch coverage", () => {
     });
     await pickTerminalShell();
     await pickWorkspaceDirectory();
+    await pickSkillArchive();
+    await pickCaCertificate();
     await pickAttachments();
     await navigateBrowserPreview({
       tabId: "browser:1",
@@ -255,11 +279,23 @@ describe("generated IPC bindings dispatch coverage", () => {
       displayName: "Claude Updated",
     });
     await deleteProviderInstance("claude-custom");
+    await testProviderConnection({
+      providerKind: "claude",
+      instanceId: "claude",
+      authMode: "anthropic_api_key",
+      apiKeyEnv: "ANTHROPIC_API_KEY",
+      baseUrl: "https://api.anthropic.com",
+      credential: { kind: "inline", apiKey: "test-dry-run-key" },
+    });
     await exportDiagnosticBundle();
     await getUpdateState();
     await checkForUpdates();
     await downloadUpdate();
     await installUpdateAndRestart({ confirmed: true });
+    await setUnreadBadge(3);
+    await setUnreadBadge(0);
+    await setWindowTitle("Active Thread");
+    await setWindowTitle(null);
 
     const commands = fake.invokes.map((entry) => entry.command);
     expect(commands).toEqual(
@@ -276,6 +312,12 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_set_shortcut_recording",
         "shell_get_terminal_shell_info",
         "shell_get_worktrees_directory_info",
+        "shell_get_cli_path_status",
+        "shell_install_cli_path",
+        "shell_uninstall_cli_path",
+        "shell_take_pending_workspace_launch",
+        "shell_peek_pending_deep_link",
+        "shell_ack_pending_deep_link",
         "shell_get_local_mcp_state",
         "shell_update_local_mcp_settings",
         "shell_rebind_local_mcp_http_port",
@@ -287,6 +329,8 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_open_in_external_editor",
         "shell_pick_terminal_shell",
         "shell_pick_workspace_directory",
+        "shell_pick_skill_archive",
+        "shell_pick_ca_certificate",
         "shell_pick_attachments",
         "shell_browser_navigate",
         "shell_browser_sync_bounds",
@@ -300,11 +344,14 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_create_provider_instance",
         "shell_update_provider_instance",
         "shell_delete_provider_instance",
+        "shell_test_provider_connection",
         "shell_export_diagnostic_bundle",
         "shell_get_update_state",
         "shell_check_for_updates",
         "shell_download_update",
         "shell_install_update_and_restart",
+        "shell_set_unread_badge",
+        "shell_set_window_title",
       ]),
     );
     const openEditorUser = fake.invokes.find(
@@ -352,6 +399,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       relativeDirs: ["src"],
     });
     await getGitStatus("ws-1");
+    await getGitBranchDiffFiles("ws-1");
     await getGitDiff({
       workspaceId: "ws-1",
       path: "src/main.rs",
@@ -428,6 +476,11 @@ describe("generated IPC bindings dispatch coverage", () => {
       checkName: "CI",
       detailsUrl: "https://github.com/org/repo/actions/runs/100/job/200",
     });
+    await checkoutPullRequestWorktree({
+      workspaceId: "ws-1",
+      reference: "#123",
+      operationId: "op-pr-1",
+    });
 
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_workspaces",
@@ -439,6 +492,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_list_workspace_directory",
       "agent_watch_workspace_directories",
       "agent_git_status",
+      "agent_git_branch_diff_files",
       "agent_git_diff",
       "agent_git_stage_files",
       "agent_git_unstage_files",
@@ -465,6 +519,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_pr_list_linked_threads",
       "agent_pr_list_review_threads",
       "agent_pr_get_check_log",
+      "agent_pr_checkout_worktree",
     ]);
   });
 
@@ -680,7 +735,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 16 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 19 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -694,6 +749,13 @@ describe("generated IPC bindings dispatch coverage", () => {
         payload: { type: "picker_cancelled", tabId: "browser:1" },
       },
       {
+        name: DEEP_LINK_RECEIVED_EVENT,
+        payload: {
+          seq: 1,
+          route: { kind: "thread", threadId: "t-1" },
+        },
+      },
+      {
         name: EXIT_PROMPT_EVENT,
         payload: { promptId: 1, summary: { activeTurns: [] } },
       },
@@ -702,6 +764,10 @@ describe("generated IPC bindings dispatch coverage", () => {
       {
         name: GIT_CHANGED_EVENT,
         payload: { workspaceId: "ws-1", revision: 1 },
+      },
+      {
+        name: HOST_WAKE_EVENT,
+        payload: { wallTimeMs: 1_750_000_600_000, sleepDeltaMs: 600_000 },
       },
       { name: MENU_ACTION_EVENT, payload: "open-settings" },
       {
@@ -743,6 +809,12 @@ describe("generated IPC bindings dispatch coverage", () => {
           worktreePath: null,
           executionRootKey: "main",
           relativeDirs: ["src"],
+        },
+      },
+      {
+        name: WORKSPACE_LAUNCH_REQUESTED_EVENT,
+        payload: {
+          path: "/repo/pamu",
         },
       },
       {

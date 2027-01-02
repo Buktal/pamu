@@ -30,6 +30,7 @@ import {
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
 import { createClientId, upsertLruRecord } from "@/lib/utils";
+import { useSettingsStore } from "@/state";
 import { buildGitDiffCacheKey, MAX_CACHED_GIT_DIFFS } from "./gitModel";
 import {
   entriesForScope,
@@ -269,6 +270,28 @@ function createStatusMutationRunner(
   };
 }
 
+// Builds the initial store state patch when binding or switching the active execution root.
+function buildBoundExecutionRootPatch(
+  state: WorkspaceGitStoreState,
+  executionRoot: BoundGitRoot | null,
+): Partial<WorkspaceGitStoreState> {
+  const sameRoot = state.rootKey === (executionRoot?.rootKey ?? null);
+  const defaultWrap = useSettingsStore.getState().settings.codeWordWrap;
+  const wrapLinesOverride = sameRoot ? state.wrapLinesOverride : null;
+  return {
+    ...INITIAL_WORKSPACE_GIT_STATE,
+    workspaceId: executionRoot?.workspaceId ?? null,
+    worktreePath: executionRoot?.worktreePath ?? null,
+    rootKey: executionRoot?.rootKey ?? null,
+    executionRootKey: executionRoot?.executionRootKey ?? null,
+    loading: executionRoot !== null,
+    revision: state.revision + 1,
+    diffStyle: state.diffStyle,
+    wrapLinesOverride,
+    wrapLines: wrapLinesOverride ?? defaultWrap,
+  };
+}
+
 // Builds root-binding, status refresh, watcher event, external snapshot, and reset lifecycle actions.
 function createGitLifecycleActions(
   ctx: GitStoreRuntimeContext,
@@ -283,17 +306,7 @@ function createGitLifecycleActions(
       const expectedRootGen = ctx.gens.root;
       const expectedStatusGen = ctx.gens.status;
 
-      ctx.set((state) => ({
-        ...INITIAL_WORKSPACE_GIT_STATE,
-        workspaceId: executionRoot?.workspaceId ?? null,
-        worktreePath: executionRoot?.worktreePath ?? null,
-        rootKey: executionRoot?.rootKey ?? null,
-        executionRootKey: executionRoot?.executionRootKey ?? null,
-        loading: executionRoot !== null,
-        revision: state.revision + 1,
-        diffStyle: state.diffStyle,
-        wrapLines: state.wrapLines,
-      }));
+      ctx.set((state) => buildBoundExecutionRootPatch(state, executionRoot));
 
       if (!executionRoot) return;
 
@@ -452,9 +465,15 @@ function createGitSelectionAndViewActions(
     // Switches `<CodeView>` between unified and split diff presentation.
     setDiffStyle: (diffStyle: GitDiffViewStyle) => ctx.set({ diffStyle }),
 
-    // Toggles soft line wrapping inside the `<CodeView>` diff viewer.
+    // Toggles soft line wrapping temporarily for the current Changes diff session without mutating global defaults.
     toggleWrapLines: () =>
-      ctx.set((state) => ({ wrapLines: !state.wrapLines })),
+      ctx.set((state) => {
+        const current =
+          state.wrapLinesOverride ??
+          useSettingsStore.getState().settings.codeWordWrap;
+        const next = !current;
+        return { wrapLines: next, wrapLinesOverride: next };
+      }),
 
     // Dismisses any inline staging/unstaging error or diverged-pull prompt.
     dismissMutationError: () => {

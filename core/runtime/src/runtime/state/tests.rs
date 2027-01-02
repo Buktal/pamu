@@ -140,6 +140,9 @@ fn discovered_skill_enabled_predicate_enforces_user_global_workspace_and_invocab
             user_invocable,
             user_invocation_only: false,
             recognized_by: vec!["claude".into()],
+            canonical_slug: None,
+            managed_by_pamu: false,
+            sync_conflicts: Vec::new(),
         };
     let disabled_user = BTreeSet::from(["deploy".to_string()]);
     assert!(!is_discovered_skill_enabled(
