@@ -52,6 +52,7 @@ function makeClaudeInstance(
     builtinDefault: true,
     favoriteModels: [],
     hiddenModels: [],
+    costMultiplierBps: null,
     lastPermissionMode: null,
     lastModelId: null,
     lastReasoningEffort: null,

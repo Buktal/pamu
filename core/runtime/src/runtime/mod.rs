@@ -42,6 +42,7 @@ pub use self::compaction::{CompactionPolicy, MAX_POST_COMPACTION_TURNS_PER_THREA
 pub use self::connection::INTERRUPT_DEADLINE;
 pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook, PostTurnAfterGuard};
 pub use self::resolver::DefaultProviderInstanceResolver;
+pub(crate) use self::resolver::RuntimeInstanceResolver;
 pub use self::services::{RuntimeServices, RuntimeServicesOptions};
 pub(crate) use self::session_ops::ForkWorktreeDestination;
 pub use self::session_ops::{ForkPolicy, ImportPolicy, rewind_thread_with_services};

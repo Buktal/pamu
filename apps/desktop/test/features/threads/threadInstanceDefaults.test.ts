@@ -102,6 +102,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
             lastReasoningEffort: null,
             hiddenModels: [],
             favoriteModels: [],
+            costMultiplierBps: null,
           };
           persisted = {
             ...persisted,

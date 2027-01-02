@@ -12,6 +12,7 @@ import type {
 import { isEqual } from "es-toolkit";
 import { compileSecretFieldPatch } from "@/components/secret-field";
 import { PROVIDER_UI_CATALOG } from "@/features/providers/providerDescriptorUi";
+import { parseCostMultiplierInput } from "./costMultiplier";
 import {
   buildProviderConfigFromDraft,
   type EnvVarDraftRow,
@@ -58,6 +59,7 @@ export function compileUpdateInstanceInput(
   draft: ProviderInstanceFormDraft,
 ): UpdateProviderInstanceInput {
   const config = buildProviderConfigFromDraft(existing, draft);
+  const parsedMultiplier = parseCostMultiplierInput(draft.costMultiplier);
   return {
     id: existing.id,
     displayName: draft.displayName.trim() || existing.displayName,
@@ -65,6 +67,9 @@ export function compileUpdateInstanceInput(
     enabled: draft.enabled,
     environment: compileEnvVarPatches(draft.environment),
     config,
+    costMultiplierBps: parsedMultiplier.ok
+      ? parsedMultiplier.value
+      : existing.costMultiplierBps,
     apiKey:
       existing.providerKind === "antigravity"
         ? compileSecretFieldPatch(draft.apiKey)
@@ -81,6 +86,11 @@ export function isInstanceDraftDirty(
   existing: ProviderInstanceConfig,
   draft: ProviderInstanceFormDraft,
 ): boolean {
+  const parsedMultiplier = parseCostMultiplierInput(draft.costMultiplier);
+  if (!parsedMultiplier.ok) return true;
+  if (parsedMultiplier.value !== (existing.costMultiplierBps ?? null)) {
+    return true;
+  }
   const compiled = compileUpdateInstanceInput(existing, draft);
   if (compiled.displayName !== existing.displayName) return true;
   if (

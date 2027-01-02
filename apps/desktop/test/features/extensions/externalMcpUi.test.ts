@@ -394,6 +394,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     const acpHtml = renderHtml(
       createElement(ExternalMcpSectionBody, {

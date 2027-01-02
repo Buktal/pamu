@@ -60,6 +60,7 @@ impl TestInstanceResolver {
                 config: ProviderConfig::Claude(ClaudeInstanceConfig::default()),
                 hidden_models: Vec::new(),
                 favorite_models: Vec::new(),
+                cost_multiplier_bps: None,
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,

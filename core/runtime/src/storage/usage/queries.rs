@@ -167,6 +167,7 @@ impl Store {
         for row in raw_rows {
             let resolved = pricing.resolve_record_cost(
                 &row.provider,
+                row.instance_id.as_deref(),
                 row.model_id.as_deref(),
                 &row.tokens,
                 row.reported_cost_nanodollars,
@@ -205,27 +206,35 @@ impl Store {
         window: UsageDateWindow<'_>,
         pricing: &dyn PricingResolver,
     ) -> Result<(), RuntimeError> {
-        type HeatmapTailRow = (String, Option<String>, i64, UsageTokenBuckets, Option<i64>);
+        type HeatmapTailRow = (
+            String,
+            Option<String>,
+            Option<String>,
+            i64,
+            UsageTokenBuckets,
+            Option<i64>,
+        );
         let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<HeatmapTailRow> {
             let tokens = UsageTokenBuckets::new(
-                row.get::<_, i64>(3)?.max(0) as u64,
                 row.get::<_, i64>(4)?.max(0) as u64,
                 row.get::<_, i64>(5)?.max(0) as u64,
                 row.get::<_, i64>(6)?.max(0) as u64,
                 row.get::<_, i64>(7)?.max(0) as u64,
+                row.get::<_, i64>(8)?.max(0) as u64,
             );
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
                 tokens,
-                row.get::<_, Option<i64>>(8)?,
+                row.get::<_, Option<i64>>(9)?,
             ))
         };
 
         let rows: Vec<HeatmapTailRow> = if let Some(ws_id) = workspace_id {
             let mut stmt = self.connection.prepare_cached(
-                "SELECT provider_id, model_id, completed_at, input_tokens, output_tokens,
+                "SELECT provider_id, instance_id, model_id, completed_at, input_tokens, output_tokens,
                         cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
                  FROM usage_records
                  WHERE workspace_id IS NOT NULL
@@ -237,7 +246,7 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             let mut stmt = self.connection.prepare_cached(
-                "SELECT provider_id, model_id, completed_at, input_tokens, output_tokens,
+                "SELECT provider_id, instance_id, model_id, completed_at, input_tokens, output_tokens,
                         cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
                  FROM usage_records
                  WHERE completed_at >= ?1
@@ -247,16 +256,21 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()?
         };
 
-        for (provider, model_id, completed_at, tokens, reported_cost) in rows {
+        for (provider, instance_id, model_id, completed_at, tokens, reported_cost) in rows {
             let date_local = local_date_string(completed_at);
-            let resolved =
-                pricing.resolve_record_cost(&provider, model_id.as_deref(), &tokens, reported_cost);
+            let resolved = pricing.resolve_record_cost(
+                &provider,
+                instance_id.as_deref(),
+                model_id.as_deref(),
+                &tokens,
+                reported_cost,
+            );
             let mut cost = UsageCostSummary::default();
             cost.add_resolved(resolved);
             let fact = UniformFact {
                 date_local: &date_local,
                 provider: &provider,
-                instance_id: None,
+                instance_id: instance_id.as_deref(),
                 model_id: model_id.as_deref(),
                 turns: 1,
                 tokens,
@@ -433,7 +447,7 @@ impl Store {
         pricing: &dyn PricingResolver,
     ) -> Result<(ThreadUsageSummary, Vec<TurnTraceUsage>), RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT turn_id, provider_id, model_id, duration_ms, completed_at,
+            "SELECT turn_id, instance_id, provider_id, model_id, duration_ms, completed_at,
                     input_tokens, output_tokens, cache_read_tokens,
                     cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
              FROM usage_records
@@ -442,20 +456,21 @@ impl Store {
         )?;
         let rows = stmt.query_map([thread_id], |row| {
             let tokens = UsageTokenBuckets::new(
-                row.get::<_, i64>(5)?.max(0) as u64,
                 row.get::<_, i64>(6)?.max(0) as u64,
                 row.get::<_, i64>(7)?.max(0) as u64,
                 row.get::<_, i64>(8)?.max(0) as u64,
                 row.get::<_, i64>(9)?.max(0) as u64,
+                row.get::<_, i64>(10)?.max(0) as u64,
             );
             Ok((
                 row.get::<_, Uuid>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, i64>(5)?,
                 tokens,
-                row.get::<_, Option<i64>>(10)?,
+                row.get::<_, Option<i64>>(11)?,
             ))
         })?;
 
@@ -467,10 +482,23 @@ impl Store {
         let mut turn_usage = Vec::new();
 
         for row in rows {
-            let (turn_id, provider, model_id, duration_ms, completed_at, tokens, reported_cost) =
-                row?;
-            let resolved =
-                pricing.resolve_record_cost(&provider, model_id.as_deref(), &tokens, reported_cost);
+            let (
+                turn_id,
+                instance_id,
+                provider,
+                model_id,
+                duration_ms,
+                completed_at,
+                tokens,
+                reported_cost,
+            ) = row?;
+            let resolved = pricing.resolve_record_cost(
+                &provider,
+                instance_id.as_deref(),
+                model_id.as_deref(),
+                &tokens,
+                reported_cost,
+            );
             turns = turns.saturating_add(1);
             total_tokens.add_assign(&tokens);
             cost.add_resolved(resolved);

@@ -28,6 +28,10 @@ import {
 } from "@/features/providers/providerDescriptorUi";
 import type { TranslationKey } from "@/i18n";
 import { normalizePathInput } from "@/state";
+import {
+  formatCostMultiplierBpsInput,
+  parseCostMultiplierInput,
+} from "./costMultiplier";
 
 export interface EnvVarDraftRow {
   rowId: string;
@@ -55,6 +59,7 @@ export interface ProviderInstanceFormDraft {
   commandPath: string;
   commandArgs: string[];
   authMethodId: string;
+  costMultiplier: string;
   customModels: CustomModelConfig[];
   environment: EnvVarDraftRow[];
 }
@@ -69,14 +74,16 @@ export interface AddInstanceDraft {
   homePath: string;
 }
 
+export type SchemaFieldValidationError =
+  "provider.acpCommandRequired" | "provider.invalidServerUrl";
+
 export type AddInstanceValidationError =
   | "provider.limitReachedError"
   | "provider.displayNameRequired"
-  | "provider.acpCommandRequired"
-  | "provider.invalidServerUrl";
+  | SchemaFieldValidationError;
 
 export type EditInstanceValidationError =
-  "provider.acpCommandRequired" | "provider.invalidServerUrl";
+  SchemaFieldValidationError | "provider.invalidCostMultiplier";
 
 export type ProviderFieldKind =
   | "path"
@@ -114,7 +121,7 @@ export interface ProviderFieldDescriptor {
   labelKey: TranslationKey;
   hintKey?: TranslationKey;
   placeholderKey?: TranslationKey;
-  errorKey?: EditInstanceValidationError;
+  errorKey?: SchemaFieldValidationError;
   addInputId?: string;
   addTestId?: string;
   editInputId?: string;
@@ -412,6 +419,7 @@ export function normalizeCustomModels(
       supportsVision: raw.supportsVision,
       effortLevels,
       defaultEffort,
+      pricing: raw.pricing ?? { mode: "catalog" },
     });
   }
   return out;
@@ -494,6 +502,7 @@ export function createInstanceFormDraft(
     commandArgs: config.providerKind === "acp" ? [...config.commandArgs] : [],
     authMethodId:
       config.providerKind === "acp" ? (config.authMethodId ?? "") : "",
+    costMultiplier: formatCostMultiplierBpsInput(instance.costMultiplierBps),
     customModels: config.customModels.map((model) => ({
       ...model,
       effortLevels: [...model.effortLevels],
@@ -506,7 +515,7 @@ export function createInstanceFormDraft(
 function validateSchemaField(
   field: ProviderFieldDescriptor,
   rawValue: string,
-): EditInstanceValidationError | null {
+): SchemaFieldValidationError | null {
   if (field.required && field.kind === "path") {
     if (!normalizePathInput(rawValue)) {
       return field.errorKey ?? "provider.acpCommandRequired";
@@ -600,6 +609,9 @@ export function validateEditInstanceDraft(
     if (rawValue === null) continue;
     const error = validateSchemaField(field, rawValue);
     if (error) return error;
+  }
+  if (!parseCostMultiplierInput(draft.costMultiplier).ok) {
+    return "provider.invalidCostMultiplier";
   }
   return null;
 }

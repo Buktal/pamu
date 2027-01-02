@@ -69,6 +69,7 @@ impl PricingResolver for StaticPricingResolver {
     fn resolve_record_cost(
         &self,
         _provider: &str,
+        _instance_id: Option<&str>,
         model_id: Option<&str>,
         tokens: &UsageTokenBuckets,
         reported_cost_nanodollars: Option<i64>,

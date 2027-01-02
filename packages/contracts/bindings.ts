@@ -1348,6 +1348,7 @@ export type CreateProviderInstanceInput = {
 	config: ProviderConfig,
 	hiddenModels?: string[],
 	favoriteModels?: string[],
+	costMultiplierBps?: number | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -1450,7 +1451,20 @@ export type CustomModelConfig = {
 	supportsVision: boolean,
 	effortLevels: string[],
 	defaultEffort: string | null,
+	pricing: CustomModelPricing,
 };
+
+/**
+ *  Orthogonal three-state pricing override configured on a custom model entry.
+ *  Manual rates are stored as exact integer nanodollars per 1M tokens so configs retain `Eq`.
+ */
+export type CustomModelPricing = 
+/**  Follow the remote model pricing catalog (default). */
+{ mode: "catalog" } | 
+/**  Explicitly settle at `$0` (`CostConfidence::Estimated`), overriding reported costs. */
+{ mode: "free" } | 
+/**  Apply explicit per-1M-token rates (scaled by instance multiplier), overriding reported costs. */
+{ mode: "custom"; inputNanodollarsPerMillion: number; outputNanodollarsPerMillion: number; cacheReadNanodollarsPerMillion: number | null; cacheWriteNanodollarsPerMillion: number | null };
 
 /**  Reports whether the user exported a consistent database snapshot through a native save dialog. */
 export type DataExportResult = {
@@ -3035,6 +3049,7 @@ export type ProviderInstanceConfig = {
 	config: ProviderConfig,
 	hiddenModels: string[],
 	favoriteModels: string[],
+	costMultiplierBps: number | null,
 	lastPermissionMode: PermissionMode | null,
 	lastModelId: string | null,
 	lastReasoningEffort: string | null,
@@ -4349,6 +4364,7 @@ export type UpdateProviderInstanceInput = {
 	config?: ProviderConfig | null,
 	hiddenModels?: string[] | null,
 	favoriteModels?: string[] | null,
+	costMultiplierBps?: number | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };

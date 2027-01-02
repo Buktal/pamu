@@ -131,6 +131,7 @@ function makeInstanceState(params: {
     config,
     hiddenModels: [],
     favoriteModels: [],
+    costMultiplierBps: null,
   };
   return {
     instance,

@@ -61,6 +61,7 @@ export function createDefaultBuiltinInstances(): Record<
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
   }
   return instances;

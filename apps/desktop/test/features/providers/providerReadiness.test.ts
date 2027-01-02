@@ -323,6 +323,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     const acpAgent: ProviderInstanceConfig = {
       id: "acp-deepseek",
@@ -338,6 +339,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
 
     const ordered = orderProviderInstances([
@@ -520,6 +522,7 @@ describe("effective capabilities & status guidance helpers", () => {
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     expect(
       validateEditInstanceDraft("acp", createInstanceFormDraft(registryAcp), {

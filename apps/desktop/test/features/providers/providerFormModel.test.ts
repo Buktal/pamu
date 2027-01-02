@@ -7,13 +7,16 @@ import { describe, expect, test } from "bun:test";
 import type { ProviderInstanceConfig } from "@pamu/contracts";
 import { compileSecretFieldPatch } from "@/components/secret-field";
 import {
+  formatCostMultiplierBpsInput,
   isInstanceDraftDirty,
+  parseCostMultiplierInput,
   reconcileInstanceFormDraft,
 } from "@/features/providers/config";
 import {
   compileCreateInstanceInput,
   createInstanceFormDraft,
   validateAddInstanceDraft,
+  validateEditInstanceDraft,
 } from "@/features/providers/config/providerFieldSchema";
 import {
   compileEnvVarPatches,
@@ -56,6 +59,7 @@ describe("SecretFieldPatch zero-plaintext-echo invariant", () => {
             supportsVision: true,
             effortLevels: ["low", "medium", "high"],
             defaultEffort: "medium",
+            pricing: { mode: "catalog" },
           },
         ],
       },
@@ -64,6 +68,7 @@ describe("SecretFieldPatch zero-plaintext-echo invariant", () => {
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
 
     const draft = createInstanceFormDraft(opencodeInstance);
@@ -228,6 +233,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
       lastReasoningEffort: null,
       hiddenModels: [],
       favoriteModels: [],
+      costMultiplierBps: null,
     };
     const toggledOffInstance: ProviderInstanceConfig = {
       ...baseInstance,
@@ -284,6 +290,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
             supportsVision: true,
             effortLevels: ["low", "high"],
             defaultEffort: "high",
+            pricing: { mode: "catalog" },
           },
         ],
       },
@@ -301,6 +308,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
         supportsVision: true,
         effortLevels: ["low", "high"],
         defaultEffort: "high",
+        pricing: { mode: "catalog" },
       },
     ]);
 
@@ -363,5 +371,98 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
       currentDraft: dirtyDraft,
     });
     expect(switchedDraft).toEqual(createInstanceFormDraft(otherInstance));
+  });
+});
+
+describe("Provider instance fixed-point billing multiplier validation and compilation", () => {
+  test("parses and formats 0.01..=100.0 multipliers cleanly to/from 100..=1_000_000 bps", () => {
+    expect(parseCostMultiplierInput("")).toEqual({ ok: true, value: null });
+    expect(parseCostMultiplierInput("   ")).toEqual({ ok: true, value: null });
+    expect(parseCostMultiplierInput("0.01")).toEqual({ ok: true, value: 100 });
+    expect(parseCostMultiplierInput("0.2")).toEqual({ ok: true, value: 2_000 });
+    expect(parseCostMultiplierInput("1")).toEqual({ ok: true, value: 10_000 });
+    expect(parseCostMultiplierInput("1.5")).toEqual({
+      ok: true,
+      value: 15_000,
+    });
+    expect(parseCostMultiplierInput("100")).toEqual({
+      ok: true,
+      value: 1_000_000,
+    });
+    expect(parseCostMultiplierInput("100.0")).toEqual({
+      ok: true,
+      value: 1_000_000,
+    });
+
+    // Strict out-of-range and syntax rejection before rounding.
+    for (const invalid of [
+      "0",
+      "0.00999",
+      "100.00001",
+      "100.1",
+      "-0.5",
+      "abc",
+      "1e2",
+    ]) {
+      expect(parseCostMultiplierInput(invalid)).toEqual({ ok: false });
+    }
+
+    expect(formatCostMultiplierBpsInput(null)).toBe("");
+    expect(formatCostMultiplierBpsInput(100)).toBe("0.01");
+    expect(formatCostMultiplierBpsInput(2_000)).toBe("0.2");
+    expect(formatCostMultiplierBpsInput(10_000)).toBe("1");
+    expect(formatCostMultiplierBpsInput(12_500)).toBe("1.25");
+    expect(formatCostMultiplierBpsInput(1_000_000)).toBe("100");
+  });
+
+  test("tracks dirty state, validates bounds, and compiles UpdateProviderInstanceInput.costMultiplierBps", () => {
+    const relayInstance: ProviderInstanceConfig = {
+      id: "claude-relay",
+      providerKind: "claude",
+      displayName: "Claude Relay",
+      accentColor: "orange",
+      enabled: true,
+      builtinDefault: false,
+      environment: [],
+      config: {
+        providerKind: "claude",
+        binaryPath: null,
+        homePath: null,
+        customModels: [],
+      },
+      hiddenModels: [],
+      favoriteModels: [],
+      costMultiplierBps: 2_000,
+      lastPermissionMode: null,
+      lastModelId: null,
+      lastReasoningEffort: null,
+    };
+
+    const draft = createInstanceFormDraft(relayInstance);
+    expect(draft.costMultiplier).toBe("0.2");
+    expect(isInstanceDraftDirty(relayInstance, draft)).toBe(false);
+    expect(validateEditInstanceDraft("claude", draft)).toBeNull();
+
+    // Clearing back to blank marks dirty and compiles `costMultiplierBps: null` (1.0x).
+    const clearedDraft = { ...draft, costMultiplier: "" };
+    expect(isInstanceDraftDirty(relayInstance, clearedDraft)).toBe(true);
+    expect(validateEditInstanceDraft("claude", clearedDraft)).toBeNull();
+    expect(
+      compileUpdateInstanceInput(relayInstance, clearedDraft).costMultiplierBps,
+    ).toBeNull();
+
+    // Changing to 0.5x compiles `costMultiplierBps: 5000`.
+    const halfDraft = { ...draft, costMultiplier: "0.5" };
+    expect(isInstanceDraftDirty(relayInstance, halfDraft)).toBe(true);
+    expect(
+      compileUpdateInstanceInput(relayInstance, halfDraft).costMultiplierBps,
+    ).toBe(5_000);
+
+    // Out-of-range value marks dirty and reports `provider.invalidCostMultiplier`.
+    const badDraft = { ...draft, costMultiplier: "0.005" };
+    expect(isInstanceDraftDirty(relayInstance, badDraft)).toBe(true);
+    expect(validateEditInstanceDraft("claude", badDraft)).toBe(
+      "provider.invalidCostMultiplier",
+    );
   });
 });
