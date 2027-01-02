@@ -26,6 +26,9 @@ export const STREAM_RECONNECT_BACKOFF_MS = [
   250, 500, 1000, 2000, 4000,
 ] as const;
 
+/** Minimum continuous live duration (ms) before resetting exponential reconnect backoff. */
+export const STREAM_RECONNECT_STABLE_WINDOW_MS = 10_000;
+
 /** Reserved lease identifier held by the main stage (`activateThread`). */
 export const PRIMARY_STAGE_LEASE_ID = "__primary_stage__";
 
@@ -42,6 +45,7 @@ export interface ThreadStreamSlot {
   recoveryBuffer: StreamEventMessage[];
   reconnectAttempts: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
+  stableTimer: ReturnType<typeof setTimeout> | null;
   pendingAnchor: { generation: number; turnId: string } | null;
   lastTouchedAt: number;
 }
@@ -124,6 +128,7 @@ export function ensureStreamSlot(params: {
     recoveryBuffer: [],
     reconnectAttempts: 0,
     reconnectTimer: null,
+    stableTimer: null,
     pendingAnchor: null,
     lastTouchedAt: 0,
   };
@@ -131,6 +136,18 @@ export function ensureStreamSlot(params: {
   touchSlot(session, slot);
   session.slots.set(threadId, slot);
   return slot;
+}
+
+// Clears both reconnect backoff and stable-window timers armed on `slot`.
+export function clearSlotTimers(slot: ThreadStreamSlot): void {
+  if (slot.reconnectTimer !== null) {
+    clearTimeout(slot.reconnectTimer);
+    slot.reconnectTimer = null;
+  }
+  if (slot.stableTimer !== null) {
+    clearTimeout(slot.stableTimer);
+    slot.stableTimer = null;
+  }
 }
 
 // Invalidates, records the retired generation, clears, and detaches one stream slot synchronously.
@@ -146,10 +163,7 @@ function detachSlotHandle(
   slot.recoveringGeneration = null;
   slot.highestGapSeq = 0;
   slot.recoveryBuffer = [];
-  if (slot.reconnectTimer !== null) {
-    clearTimeout(slot.reconnectTimer);
-    slot.reconnectTimer = null;
-  }
+  clearSlotTimers(slot);
   slot.pendingAnchor = null;
   slot.deltaBatcher.clear();
   slot.leaseIds.clear();
@@ -177,7 +191,7 @@ export function detachAndCloseSlot(
 ): void {
   const handle = detachSlotHandle(session, threadId);
   if (handle) {
-    void handle.unsubscribe();
+    void Promise.resolve(handle.unsubscribe()).catch(() => {});
   }
 }
 

@@ -5,8 +5,18 @@
  */
 
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useThreadStructuralProjection } from "@/agent/projection";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  threadProjectionStore,
+  useThreadStructuralProjection,
+} from "@/agent/projection";
 import {
   isInitialOnboardingProbing,
   shouldShowFirstLaunchOnboarding,
@@ -171,6 +181,44 @@ function useShellExecutionRootEffects(params: {
   return { handleToggleTerminal, gitStatusByPath };
 }
 
+// Reactively tracks whether `threadId` currently owns an active projection stream slot.
+function useThreadHasActiveStream(threadId: string | null): boolean {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      threadProjectionStore.subscribe(onStoreChange),
+    [],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      threadId !== null &&
+      threadProjectionStore.getState().hasActiveStream(threadId),
+    [threadId],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+// Subscribes to structural thread projection and active stream state for the current stage thread.
+function useShellStageThreadState(
+  stageThreadId: string | null,
+  threads: readonly Thread[],
+) {
+  const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
+  const activeThreadHasStream = useThreadHasActiveStream(stageThreadId);
+  const projectedThread = activeThreadProjection?.snapshot?.thread ?? null;
+  const projectedArchivedThreads = useMemo(
+    () => (projectedThread ? [projectedThread] : EMPTY_ARCHIVED_THREADS),
+    [projectedThread],
+  );
+  const activeThread = useActiveThread(threads, projectedArchivedThreads);
+  const projectedActiveThread = projectedThread ?? activeThread;
+  return {
+    activeThreadProjection,
+    activeThreadHasStream,
+    activeThread,
+    projectedActiveThread,
+  };
+}
+
 // Resolves active workspace, pane visibility, runtime subscriptions, and SessionStage projection for `App`.
 export function useAppShellStage() {
   const hydrated = useSettingsStore((state) => state.hydrated);
@@ -227,14 +275,12 @@ export function useAppShellStage() {
 
   const stageThreadId =
     activeView === "home" && !showOnboarding ? activeThreadId : null;
-  const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
-  const projectedThread = activeThreadProjection?.snapshot?.thread ?? null;
-  const projectedArchivedThreads = useMemo(
-    () => (projectedThread ? [projectedThread] : EMPTY_ARCHIVED_THREADS),
-    [projectedThread],
-  );
-  const activeThread = useActiveThread(threads, projectedArchivedThreads);
-  const projectedActiveThread = projectedThread ?? activeThread;
+  const {
+    activeThreadProjection,
+    activeThreadHasStream,
+    activeThread,
+    projectedActiveThread,
+  } = useShellStageThreadState(stageThreadId, threads);
   const { activeThreadWorkspace, activeSidePaneWorkspace } =
     resolveStageWorkspaces(
       workspaces,
@@ -274,6 +320,7 @@ export function useAppShellStage() {
     stageThreadId,
     activeThread,
     activeThreadProjection,
+    activeThreadHasStream,
     projectedActiveThread,
     activeThreadWorkspace,
     activeSidePaneWorkspace,

@@ -104,12 +104,14 @@ function ActiveTurnQueueActions({
   activity,
   exitSettling,
   followupQueue,
+  providerSupportsSteer,
   canSteerActiveTurn,
   isMac,
 }: {
   activity: ThreadActivityState;
   exitSettling: boolean;
   followupQueue: ThreadFollowupQueueControls;
+  providerSupportsSteer: boolean;
   canSteerActiveTurn: boolean;
   isMac: boolean;
 }) {
@@ -190,11 +192,17 @@ function ActiveTurnQueueActions({
               <ArrowUpFromLine className="size-3.5" />
             </TooltipTrigger>
             <AppTooltipContent side="top">
-              <ShortcutTooltipContent
-                label={t("thread.sendNowFollowupAria")}
-                shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
-                isMac={isMac}
-              />
+              {providerSupportsSteer ? (
+                <span className="text-sm">
+                  {t("thread.sendNowFollowupAria")}
+                </span>
+              ) : (
+                <ShortcutTooltipContent
+                  label={t("thread.sendNowFollowupAria")}
+                  shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
+                  isMac={isMac}
+                />
+              )}
             </AppTooltipContent>
           </Tooltip>
         )
@@ -209,6 +217,7 @@ export function ComposerSubmitControls({
   isSubmitting,
   exitSettling,
   followupQueue,
+  providerSupportsSteer = false,
   canSteerActiveTurn = false,
   compactionRunning = false,
   hasQueueableContent,
@@ -219,6 +228,7 @@ export function ComposerSubmitControls({
   isSubmitting: boolean;
   exitSettling: boolean;
   followupQueue?: ThreadFollowupQueueControls;
+  providerSupportsSteer?: boolean;
   canSteerActiveTurn?: boolean;
   compactionRunning?: boolean;
   hasQueueableContent: boolean;
@@ -300,6 +310,7 @@ export function ComposerSubmitControls({
             activity={activity}
             exitSettling={exitSettling}
             followupQueue={followupQueue}
+            providerSupportsSteer={providerSupportsSteer}
             canSteerActiveTurn={canSteerActiveTurn}
             isMac={isMac}
           />

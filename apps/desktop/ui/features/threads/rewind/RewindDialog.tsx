@@ -29,7 +29,10 @@ import {
   RestoreDialogPreviewContent,
 } from "@/features/threads/checkpoints/CheckpointRestoreDialog";
 import { RestorePreviewFileRow } from "@/features/threads/checkpoints/CheckpointRestoreFileList";
-import { useCheckpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
+import {
+  isCheckpointRestoreActiveForRoot,
+  useCheckpointRestoreDialogStore,
+} from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import {
   hasLaterRestorableCheckpoint,
   type ParsedCheckpointError,
@@ -217,11 +220,13 @@ export function RewindDialogBody(props: RewindDialogBodyProps) {
 // Host-mounted dialog bound to `rewindDialogStore`.
 export function RewindDialog() {
   const state = useRewindDialogStore((store) => store);
-  const globalRestoreInProgress = useCheckpointRestoreDialogStore(
-    (store) => store.restoreInProgress,
-  );
   const request = state.request;
-  const restoreBlocksRequestRoot = globalRestoreInProgress && !state.submitting;
+  const rootRestoreInProgress = useCheckpointRestoreDialogStore((store) =>
+    request
+      ? isCheckpointRestoreActiveForRoot(store, request.executionRoot)
+      : false,
+  );
+  const restoreBlocksRequestRoot = rootRestoreInProgress && !state.submitting;
   const availability = useMemo(
     () =>
       request

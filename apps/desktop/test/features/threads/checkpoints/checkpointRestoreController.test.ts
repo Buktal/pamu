@@ -811,4 +811,60 @@ describe("checkpointRestoreDialogStore async controller", () => {
       cache[buildInlineDiffCacheKey("turn", "restore_preview", "src/three.ts")],
     ).toBeDefined();
   });
+
+  test("isolates restore locks per normalized executionRoot so sibling workspaces and worktrees do not block each other", () => {
+    const store = createCheckpointRestoreDialogStore();
+
+    const alphaToken = store.getState().acquireRestoreLock({
+      threadId: "thread-a",
+      turnId: "turn-a",
+      executionRoot: "/repo/alpha/",
+    });
+    expect(alphaToken).not.toBeNull();
+    // Same root (normalized without trailing slash) must be blocked.
+    expect(
+      store.getState().acquireRestoreLock({
+        threadId: "thread-a2",
+        turnId: "turn-a2",
+        executionRoot: "/repo/alpha",
+      }),
+    ).toBeNull();
+
+    // Distinct execution root can acquire concurrently.
+    const betaToken = store.getState().acquireRestoreLock({
+      threadId: "thread-b",
+      turnId: "turn-b",
+      executionRoot: "/repo/beta",
+    });
+    expect(betaToken).not.toBeNull();
+
+    // Windows drive-letter & backslash normalization also matches same root.
+    const winToken = store.getState().acquireRestoreLock({
+      threadId: "thread-w1",
+      turnId: "turn-w1",
+      executionRoot: "Z:\\Work\\Proj\\",
+    });
+    expect(winToken).not.toBeNull();
+    expect(
+      store.getState().acquireRestoreLock({
+        threadId: "thread-w2",
+        turnId: "turn-w2",
+        executionRoot: "z:/work/proj",
+      }),
+    ).toBeNull();
+
+    // Releasing alpha keeps beta and win active; releasing all clears restoreInProgress.
+    if (alphaToken) store.getState().releaseRestoreLock(alphaToken);
+    expect(store.getState().restoreInProgress).toBe(true);
+    expect(
+      store.getState().acquireRestoreLock({
+        threadId: "thread-a3",
+        turnId: "turn-a3",
+        executionRoot: "/repo/alpha",
+      }),
+    ).not.toBeNull();
+
+    store.getState().reset();
+    expect(store.getState().restoreInProgress).toBe(false);
+  });
 });
