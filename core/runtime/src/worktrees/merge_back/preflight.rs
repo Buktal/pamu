@@ -1,39 +1,38 @@
-//! Local worktree merge-back workflow on `ManagedWorktreeService`.
-//! Validates main checkout cleanliness, active worktree removal blockers, and isolated
-//! `git merge-tree --write-tree` conflict preflight before mutating the main checkout, then executes
-//! fast-forward, merge commit, or squash merge with optional post-merge worktree and branch cleanup.
+//! Pure and blocking preflight helpers for local worktree merge-back:
+//! target validation, isolated `git merge-tree --write-tree` conflict detection with clear
+//! Git >= 2.38 version checks, gitignored/untracked overwrite diagnostics, and merge runners.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use crate::{
     RuntimeError,
-    git::cli::{
-        DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, detect_operation_in_progress, read_head_orientation,
+    git::{
+        cli::{
+            DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, GitOutput, GitRunOptions,
+            detect_operation_in_progress,
+        },
+        extract_untracked_overwrite_paths,
     },
     host_contracts::CommandFailureCode,
-    workspace::normalize_identity_key,
+    worktrees::{
+        branch_merge_proof::{
+            is_ancestor, is_target_checked_out_in_other_worktree, resolve_requested_target_branch,
+        },
+        git_ops::probe_dirty_status,
+        removal::{RemovalTarget, WorktreeRemovalSafetyCheck, inspect_linked_worktree_for_removal},
+        types::{
+            MergeBackManagedWorktreeRequest, MergeBackManagedWorktreeResult,
+            MergeBackWorktreeStatus, WorktreeDirtySummary, WorktreeMergeStrategy,
+            WorktreeRemovalBlocker, WorktreeRemovalBlockerKind,
+        },
+    },
 };
 
-use super::{
-    branch_merge_proof::{
-        BranchMergeProofOutcome, is_ancestor, is_target_checked_out_in_other_worktree,
-        resolve_requested_target_branch, try_delete_merged_branch,
-    },
-    git_ops::probe_dirty_status,
-    removal::{
-        RemovalTarget, WorktreeRemovalSafetyCheck, execute_safe_worktree_removal,
-        inspect_linked_worktree_for_removal,
-    },
-    service::ManagedWorktreeService,
-    types::{
-        MergeBackManagedWorktreeRequest, MergeBackManagedWorktreeResult, MergeBackWorktreeStatus,
-        WorktreeDirtySummary, WorktreeMergeStrategy, WorktreeRemovalBlocker,
-        WorktreeRemovalBlockerKind,
-    },
-};
+/// Minimum Git `(major, minor)` version supporting `git merge-tree --write-tree`.
+const MIN_MERGE_TREE_GIT_VERSION: (u32, u32) = (2, 38);
 
 /// Preflight validation outcome before mutating the main workspace checkout.
-enum MergeBackPreflight {
+pub(super) enum MergeBackPreflight {
     Ready {
         target_branch: String,
         already_merged: bool,
@@ -49,282 +48,28 @@ enum IsolatedMergeTreeCheck {
     Failed(String),
 }
 
-impl ManagedWorktreeService {
-    /// Merges a clean managed worktree branch back into its target local branch with preflight
-    /// validation and optional post-merge worktree removal and merged branch deletion.
-    pub async fn merge_back(
-        &self,
-        request: MergeBackManagedWorktreeRequest,
-    ) -> Result<MergeBackManagedWorktreeResult, RuntimeError> {
-        self.inner.runtime.ensure_not_shutting_down().await?;
-        let target = self
-            .resolve_managed_target_by_path(request.workspace_id, &request.worktree_path)
-            .await?;
-
-        let source_branch = match validate_merge_target(&target, &request) {
-            Ok(branch) => branch,
-            Err(rejected) => return Ok(*rejected),
-        };
-
-        let Some(_lease_guard) = self.inner.removal_gate.try_acquire(&target.canonical_wt) else {
-            return Ok(blocked_merge_result(
-                &target.wt_str,
-                Some(source_branch),
-                request.target_branch,
-                request.strategy,
-                CommandFailureCode::WorktreeRemoving,
-                vec![WorktreeRemovalBlocker {
-                    kind: WorktreeRemovalBlockerKind::Removing,
-                    count: 1,
-                    labels: Vec::new(),
-                }],
-            ));
-        };
-        self.inner.removal_gate.settle(&target.canonical_wt).await;
-
-        let mut blockers = self
-            .collect_blockers(&target.canonical_wt, &target.execution_root_key, None)
-            .await;
-        let main_exec_key = normalize_identity_key(&target.source.checkout_root.to_string_lossy());
-        blockers.extend(
-            self.collect_blockers(&target.source.checkout_root, &main_exec_key, None)
-                .await,
-        );
-        if !blockers.is_empty() {
-            return Ok(blocked_merge_result(
-                &target.wt_str,
-                Some(source_branch),
-                request.target_branch,
-                request.strategy,
-                CommandFailureCode::WorktreeBusy,
-                blockers,
-            ));
-        }
-
-        let _common_guard = self
-            .write_common_dir(&target.source.git_common_dir_key)
-            .await;
-        let main_git_dir_key = normalize_identity_key(&target.source.git_dir.to_string_lossy());
-        let _main_git_dir_guard = self.inner.git_locks.lock_git_dir(&main_git_dir_key).await;
-
-        let preflight = self
-            .run_merge_back_preflight(&target, &source_branch, &request)
-            .await?;
-        match preflight {
-            MergeBackPreflight::Ready {
-                target_branch,
-                already_merged,
-                safety,
-            } => {
-                self.finalize_merge_back(
-                    &target,
-                    source_branch,
-                    target_branch,
-                    already_merged,
-                    safety,
-                    request.strategy,
-                    request.remove_after_merge,
-                )
-                .await
-            }
-            MergeBackPreflight::Rejected(result) => Ok(*result),
-        }
-    }
-
-    /// Executes the validated merge (unless already merged) and optional post-merge cleanup.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "coordinates preflight outputs with merge execution and optional cleanup"
-    )]
-    async fn finalize_merge_back(
-        &self,
-        target: &RemovalTarget,
-        source_branch: String,
-        target_branch: String,
-        already_merged: bool,
-        safety: WorktreeRemovalSafetyCheck,
-        strategy: WorktreeMergeStrategy,
-        remove_after_merge: bool,
-    ) -> Result<MergeBackManagedWorktreeResult, RuntimeError> {
-        let merged_commit_oid = if already_merged {
-            None
-        } else {
-            match self
-                .execute_local_merge(target, &source_branch, &target_branch, strategy)
-                .await?
-            {
-                Ok(oid) => Some(oid),
-                Err(message) => {
-                    return Ok(simple_merge_result(
-                        MergeBackWorktreeStatus::Failed,
-                        &target.wt_str,
-                        Some(source_branch),
-                        Some(target_branch),
-                        strategy,
-                        Some(message),
-                    ));
-                }
-            }
-        };
-
-        let (removed_worktree, deleted_branch, branch_retention_reason) =
-            if remove_after_merge && !safety.locked && !safety.has_submodules {
-                self.cleanup_merged_worktree(target, &safety, &source_branch)
-                    .await?
-            } else {
-                (false, None, None)
-            };
-
-        Ok(MergeBackManagedWorktreeResult {
-            merged_commit_oid,
-            removed_worktree,
-            deleted_branch,
-            branch_retention_reason,
-            dirty: Some(safety.dirty),
-            ..simple_merge_result(
-                if already_merged {
-                    MergeBackWorktreeStatus::AlreadyMerged
-                } else {
-                    MergeBackWorktreeStatus::Merged
-                },
-                &target.wt_str,
-                Some(source_branch),
-                Some(target_branch),
-                strategy,
-                None,
-            )
-        })
-    }
-
-    /// Runs read-only preflight checks on the worktree, main checkout, target branch, and isolated merge-tree.
-    async fn run_merge_back_preflight(
-        &self,
-        target: &RemovalTarget,
-        source_branch: &str,
-        request: &MergeBackManagedWorktreeRequest,
-    ) -> Result<MergeBackPreflight, RuntimeError> {
-        let cli = Arc::clone(&self.inner.cli);
-        let ws_path = target.workspace_path.clone();
-        let wt_path = target.canonical_wt.clone();
-        let wt_str = target.wt_str.clone();
-        let checkout_root = target.source.checkout_root.clone();
-        let git_dir = target.source.git_dir.clone();
-        let common_dir = target.source.git_common_dir.clone();
-        let source_branch = source_branch.to_string();
-        let requested_target = request.target_branch.clone();
-        let strategy = request.strategy;
-
-        self.run_blocking("worktree merge-back preflight failed", move || {
-            evaluate_merge_back_preflight(
-                &cli,
-                &ws_path,
-                &wt_path,
-                &wt_str,
-                &checkout_root,
-                &git_dir,
-                &common_dir,
-                source_branch,
-                requested_target,
-                strategy,
-            )
-        })
-        .await
-    }
-
-    /// Executes the validated local merge in the main workspace checkout using `strategy`.
-    async fn execute_local_merge(
-        &self,
-        target: &RemovalTarget,
-        source_branch: &str,
-        target_branch: &str,
-        strategy: WorktreeMergeStrategy,
-    ) -> Result<Result<String, String>, RuntimeError> {
-        let cli = Arc::clone(&self.inner.cli);
-        let checkout_root = target.source.checkout_root.clone();
-        let git_dir = target.source.git_dir.clone();
-        let source_branch = source_branch.to_string();
-        let target_branch = target_branch.to_string();
-
-        self.run_blocking("worktree local merge execution failed", move || {
-            let (current_branch, detached) = read_head_orientation(&git_dir);
-            if detached || current_branch.as_deref() != Some(target_branch.as_str()) {
-                let switch_out = cli.run(
-                    &checkout_root,
-                    &["switch", "--no-guess", target_branch.as_str()],
-                    &[],
-                    DEFAULT_GIT_METADATA_MAX_BYTES,
-                    None,
-                )?;
-                if !switch_out.succeeded() {
-                    return Ok(Err(stderr_or_fallback(
-                        &switch_out.stderr,
-                        "Failed to switch main checkout to target branch.",
-                    )));
-                }
-            }
-
-            let merge_res = run_merge_strategy(
-                &cli,
-                &checkout_root,
-                &source_branch,
-                &target_branch,
-                strategy,
-            )?;
-            if let Err(err_msg) = merge_res {
-                abort_merge_best_effort(&cli, &checkout_root);
-                return Ok(Err(err_msg));
-            }
-
-            let head_out = cli.run(
-                &checkout_root,
-                &["rev-parse", "HEAD"],
-                &[],
-                DEFAULT_GIT_METADATA_MAX_BYTES,
-                None,
-            )?;
-            let oid = head_out.stdout_lossy().trim().to_string();
-            Ok(Ok(oid))
-        })
-        .await
-    }
-
-    /// Closes worktree handles, deletes the clean worktree directory, and deletes its proven-merged branch.
-    async fn cleanup_merged_worktree(
-        &self,
-        target: &RemovalTarget,
-        safety: &WorktreeRemovalSafetyCheck,
-        source_branch: &str,
-    ) -> Result<
-        (
-            bool,
-            Option<String>,
-            Option<super::types::WorktreeBranchRetentionReason>,
-        ),
-        RuntimeError,
-    > {
-        self.teardown_execution_root_handles(target.workspace_id, &target.execution_root_key)
-            .await;
-
-        let cli = Arc::clone(&self.inner.cli);
-        let checkout_root = target.source.checkout_root.clone();
-        let wt_toplevel = safety.worktree_toplevel.clone();
-        let common_dir = safety.git_common_dir.clone();
-        let branch = source_branch.to_string();
-        self.run_blocking("worktree post-merge cleanup failed", move || {
-            execute_safe_worktree_removal(&cli, &wt_toplevel, &common_dir, false, false)?;
-            let (deleted_branch, retention) =
-                match try_delete_merged_branch(&cli, &checkout_root, &common_dir, &branch) {
-                    BranchMergeProofOutcome::Deleted(name) => (Some(name), None),
-                    BranchMergeProofOutcome::Retained(reason) => (None, Some(reason)),
-                };
-            Ok((true, deleted_branch, retention))
-        })
-        .await
-    }
+/// Builds a `WorktreeRemoving` blocked result for merge-back.
+pub(super) fn removing_blocked_merge_result(
+    target: &RemovalTarget,
+    source_branch: &str,
+    request: &MergeBackManagedWorktreeRequest,
+) -> MergeBackManagedWorktreeResult {
+    blocked_merge_result(
+        &target.wt_str,
+        Some(source_branch.to_string()),
+        request.target_branch.clone(),
+        request.strategy,
+        CommandFailureCode::WorktreeRemoving,
+        vec![WorktreeRemovalBlocker {
+            kind: WorktreeRemovalBlockerKind::Removing,
+            count: 1,
+            labels: Vec::new(),
+        }],
+    )
 }
 
 /// Validates that the target worktree is non-detached and present on disk.
-fn validate_merge_target(
+pub(super) fn validate_merge_target(
     target: &RemovalTarget,
     request: &MergeBackManagedWorktreeRequest,
 ) -> Result<String, Box<MergeBackManagedWorktreeResult>> {
@@ -375,7 +120,7 @@ fn reject_simple(
     clippy::too_many_arguments,
     reason = "blocking preflight helper receives resolved git paths and request options"
 )]
-fn evaluate_merge_back_preflight(
+pub(super) fn evaluate_merge_back_preflight(
     cli: &GitCli,
     ws_path: &Path,
     wt_path: &Path,
@@ -456,6 +201,7 @@ fn evaluate_merge_back_preflight(
 
     Ok(check_merge_applicability(
         cli,
+        checkout_root,
         common_dir,
         wt_str,
         source_branch,
@@ -465,9 +211,15 @@ fn evaluate_merge_back_preflight(
     ))
 }
 
-/// Checks ancestor status, fast-forward eligibility, and isolated `git merge-tree` conflicts.
+/// Checks ancestor status, fast-forward eligibility, isolated `git merge-tree` conflicts,
+/// and local gitignored/untracked files in `checkout_root` that would be overwritten.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "preflight step evaluates ancestor, merge-tree, and checkout overwrite safety together"
+)]
 fn check_merge_applicability(
     cli: &GitCli,
+    checkout_root: &Path,
     common_dir: &Path,
     wt_str: &str,
     source_branch: String,
@@ -499,11 +251,29 @@ fn check_merge_applicability(
     }
 
     match check_isolated_merge_tree(cli, common_dir, &target_ref, &source_ref) {
-        IsolatedMergeTreeCheck::Clean => MergeBackPreflight::Ready {
-            target_branch,
-            already_merged: false,
-            safety,
-        },
+        IsolatedMergeTreeCheck::Clean => {
+            if let Some(overwrite_msg) = detect_checkout_overwrite_conflicts(
+                cli,
+                checkout_root,
+                &target_branch,
+                &target_ref,
+                &source_ref,
+            ) {
+                return reject_simple(
+                    MergeBackWorktreeStatus::Failed,
+                    wt_str,
+                    source_branch,
+                    Some(target_branch),
+                    strategy,
+                    &overwrite_msg,
+                );
+            }
+            MergeBackPreflight::Ready {
+                target_branch,
+                already_merged: false,
+                safety,
+            }
+        }
         IsolatedMergeTreeCheck::Conflicts(conflict_files) => {
             MergeBackPreflight::Rejected(Box::new(MergeBackManagedWorktreeResult {
                 conflict_files,
@@ -577,14 +347,209 @@ fn check_isolated_merge_tree(
         return IsolatedMergeTreeCheck::Conflicts(parse_merge_tree_conflict_files(&out.stdout));
     }
 
-    IsolatedMergeTreeCheck::Failed(stderr_or_fallback(
+    let git_version = detect_git_version(cli, git_common_dir);
+    IsolatedMergeTreeCheck::Failed(classify_merge_tree_preflight_failure(
+        out.exit_code,
         &out.stderr,
-        "git merge-tree preflight failed.",
+        git_version,
     ))
 }
 
+/// Probes `git --version` and parses its `(major, minor)` version tuple when available.
+fn detect_git_version(cli: &GitCli, cwd: &Path) -> Option<(u32, u32)> {
+    let out = cli
+        .run(cwd, &["--version"], &[], 1024, None)
+        .ok()
+        .filter(GitOutput::succeeded)?;
+    parse_git_version(&out.stdout_lossy())
+}
+
+/// Parses `(major, minor)` from `git --version` output (e.g. `git version 2.37.1.windows.1`).
+pub(crate) fn parse_git_version(stdout: &str) -> Option<(u32, u32)> {
+    let version_token = stdout
+        .split_whitespace()
+        .find(|token| token.chars().next().is_some_and(|ch| ch.is_ascii_digit()))?;
+    let mut parts = version_token.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor_raw = parts.next()?;
+    let minor_digits: String = minor_raw.chars().take_while(char::is_ascii_digit).collect();
+    let minor = minor_digits.parse::<u32>().ok()?;
+    Some((major, minor))
+}
+
+/// Formats a `git merge-tree --write-tree` failure, returning a clear Git >= 2.38 upgrade notice
+/// when local Git predates 2.38 or rejects `--write-tree` instead of mutating the main checkout.
+pub(crate) fn classify_merge_tree_preflight_failure(
+    exit_code: Option<i32>,
+    stderr: &str,
+    git_version: Option<(u32, u32)>,
+) -> String {
+    let lower = stderr.to_lowercase();
+    let version_too_old = git_version.is_some_and(|v| v < MIN_MERGE_TREE_GIT_VERSION);
+    let unsupported_flag = (lower.contains("unknown option")
+        && (lower.contains("write-tree") || lower.contains("name-only")))
+        || (lower.contains("usage: git merge-tree") && lower.contains("<base-tree>"))
+        || (exit_code == Some(129)
+            && (lower.contains("write-tree") || lower.contains("merge-tree")));
+    if version_too_old || unsupported_flag {
+        return match git_version {
+            Some((major, minor)) => format!(
+                "Local Git {major}.{minor} does not support conflict-free merge-back preflight (`git merge-tree --write-tree`). Please upgrade Git to 2.38 or later."
+            ),
+            None => "Local Git does not support conflict-free merge-back preflight (`git merge-tree --write-tree`). Please upgrade Git to 2.38 or later.".to_string(),
+        };
+    }
+    stderr_or_fallback(stderr, "git merge-tree preflight failed.")
+}
+
+/// Detects local gitignored or untracked files in `checkout_root` that would be silently
+/// overwritten when switching to `target_ref` or merging `source_ref` (since `git merge`
+/// overwrites ignored files by default even when `git status` reports a clean working tree).
+fn detect_checkout_overwrite_conflicts(
+    cli: &GitCli,
+    checkout_root: &Path,
+    target_branch: &str,
+    target_ref: &str,
+    source_ref: &str,
+) -> Option<String> {
+    let mut colliding = Vec::new();
+    for compare_ref in [target_ref, source_ref] {
+        let Ok(out) = cli.run(
+            checkout_root,
+            &[
+                "diff",
+                "--name-only",
+                "--diff-filter=A",
+                "-z",
+                "HEAD",
+                compare_ref,
+            ],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        ) else {
+            continue;
+        };
+        if !out.succeeded() {
+            continue;
+        }
+        for raw in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            let rel = String::from_utf8_lossy(raw).into_owned();
+            if let Some(conflict_path) = find_existing_disk_collision(checkout_root, &rel)
+                && !colliding.contains(&conflict_path)
+            {
+                colliding.push(conflict_path);
+            }
+        }
+    }
+    if colliding.is_empty() {
+        return None;
+    }
+    Some(build_overwrite_conflict_notice(
+        cli,
+        checkout_root,
+        target_branch,
+        &colliding,
+    ))
+}
+
+/// Returns the colliding repo-relative path when `rel` (or a non-directory ancestor of `rel`)
+/// already exists on disk in `checkout_root`.
+fn find_existing_disk_collision(checkout_root: &Path, rel: &str) -> Option<String> {
+    let full = checkout_root.join(rel);
+    if std::fs::symlink_metadata(&full).is_ok() {
+        return Some(rel.to_string());
+    }
+    let mut prefix = std::path::PathBuf::new();
+    let mut components = Path::new(rel).components().peekable();
+    while let Some(comp) = components.next() {
+        if components.peek().is_none() {
+            break;
+        }
+        prefix.push(comp);
+        if let Ok(meta) = std::fs::symlink_metadata(checkout_root.join(&prefix))
+            && !meta.is_dir()
+        {
+            return Some(prefix.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    None
+}
+
+/// Formats a concise user-facing overwrite conflict notice distinguishing gitignored vs untracked files.
+fn build_overwrite_conflict_notice(
+    cli: &GitCli,
+    checkout_root: &Path,
+    target_branch: &str,
+    overwrite_paths: &[String],
+) -> String {
+    const MAX_LISTED_PATHS: usize = 10;
+    let ignored_paths = filter_gitignored_paths(cli, checkout_root, overwrite_paths);
+    let (label, chosen) = if !ignored_paths.is_empty() {
+        ("gitignored", ignored_paths.as_slice())
+    } else {
+        ("untracked", overwrite_paths)
+    };
+    let listed = if chosen.len() > MAX_LISTED_PATHS {
+        format!(
+            "{} (and {} more)",
+            chosen[..MAX_LISTED_PATHS].join(", "),
+            chosen.len() - MAX_LISTED_PATHS
+        )
+    } else {
+        chosen.join(", ")
+    };
+    format!(
+        "Cannot merge into '{target_branch}' because {label} local file(s) in the main checkout would be overwritten: {listed}. Move or remove them before retrying."
+    )
+}
+
+/// Formats a `git switch` or `git merge` failure in the main checkout, surfacing a clear notice
+/// when gitignored or untracked local files would be overwritten.
+pub(super) fn format_merge_checkout_error(
+    cli: &GitCli,
+    checkout_root: &Path,
+    target_branch: &str,
+    stderr: &str,
+    fallback: &str,
+) -> String {
+    let overwrite_paths = extract_untracked_overwrite_paths(stderr);
+    if overwrite_paths.is_empty() {
+        return stderr_or_fallback(stderr, fallback);
+    }
+    build_overwrite_conflict_notice(cli, checkout_root, target_branch, &overwrite_paths)
+}
+
+/// Returns the subset of `paths` currently matched by Git ignore rules in `checkout_root`.
+fn filter_gitignored_paths(cli: &GitCli, checkout_root: &Path, paths: &[String]) -> Vec<String> {
+    let mut stdin_buf = Vec::new();
+    for path in paths {
+        stdin_buf.extend_from_slice(path.as_bytes());
+        stdin_buf.push(0);
+    }
+    let Ok(out) = cli.run_with_options(GitRunOptions {
+        cwd: checkout_root,
+        args: &["check-ignore", "-z", "--stdin"],
+        stdin: Some(&stdin_buf),
+        extra_env: &[],
+        timeout: None,
+        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+        truncate_prefix_bytes: None,
+    }) else {
+        return Vec::new();
+    };
+    if out.exit_code != Some(0) {
+        return Vec::new();
+    }
+    out.stdout
+        .split(|&b| b == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| String::from_utf8_lossy(entry).into_owned())
+        .collect()
+}
+
 /// Parses NUL-delimited conflicted file paths from `git merge-tree --write-tree --name-only -z` stdout.
-pub(super) fn parse_merge_tree_conflict_files(stdout: &[u8]) -> Vec<String> {
+pub(crate) fn parse_merge_tree_conflict_files(stdout: &[u8]) -> Vec<String> {
     let mut parts = stdout.split(|&byte| byte == 0);
     // First NUL token is the merged tree OID.
     let _tree_oid = parts.next();
@@ -602,7 +567,7 @@ pub(super) fn parse_merge_tree_conflict_files(stdout: &[u8]) -> Vec<String> {
 }
 
 /// Runs the requested Git merge command (`--ff-only`, `--no-ff`, or `--squash` + `commit`) in `checkout_root`.
-fn run_merge_strategy(
+pub(super) fn run_merge_strategy(
     cli: &GitCli,
     checkout_root: &Path,
     source_branch: &str,
@@ -624,7 +589,10 @@ fn run_merge_strategy(
         None,
     )?;
     if !merge_out.succeeded() {
-        return Ok(Err(stderr_or_fallback(
+        return Ok(Err(format_merge_checkout_error(
+            cli,
+            checkout_root,
+            target_branch,
             &merge_out.stderr,
             "Git merge failed.",
         )));
@@ -650,7 +618,7 @@ fn run_merge_strategy(
 }
 
 /// Best-effort rollback of an unexpectedly aborted local merge in `checkout_root`.
-fn abort_merge_best_effort(cli: &GitCli, checkout_root: &Path) {
+pub(super) fn abort_merge_best_effort(cli: &GitCli, checkout_root: &Path) {
     for args in [&["merge", "--abort"][..], &["reset", "--hard", "HEAD"][..]] {
         let _ = cli.run(
             checkout_root,
@@ -671,7 +639,7 @@ fn stderr_or_fallback(stderr: &str, fallback: &str) -> String {
 }
 
 /// Constructs a simple rejection or failure `MergeBackManagedWorktreeResult`.
-fn simple_merge_result(
+pub(super) fn simple_merge_result(
     status: MergeBackWorktreeStatus,
     worktree_path: &str,
     source_branch: Option<String>,
@@ -699,7 +667,7 @@ fn simple_merge_result(
 }
 
 /// Constructs a blocked `MergeBackManagedWorktreeResult` carrying structured removal blockers.
-fn blocked_merge_result(
+pub(super) fn blocked_merge_result(
     worktree_path: &str,
     source_branch: Option<String>,
     target_branch: Option<String>,

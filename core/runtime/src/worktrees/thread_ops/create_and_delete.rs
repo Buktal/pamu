@@ -1,6 +1,5 @@
-//! Thread-facing worktree orchestration on `ManagedWorktreeService`: three-mode thread creation
-//! (`workspace_root` / `new_worktree` / `existing_worktree`), explicit missing-worktree rebuild
-//! from preserved local branch, exclusive-worktree thread deletion preview, and coupled deletion.
+//! Three-mode thread creation (`workspace_root` / `new_worktree` / `existing_worktree`),
+//! worktree fork allocation, rollback, exclusive-worktree deletion preview, and coupled deletion.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -8,32 +7,20 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    error::{RuntimeCoreError, WorktreeError},
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, map_git_command_error},
     model::{CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview},
     runtime::ForkWorktreeDestination,
     session_ops::{ForkThreadRequest, ForkThreadResult, ForkThreadTarget},
-    workspace::{
-        VerifiedLinkedWorktree, extract_managed_worktree_parts, normalize_identity_key,
-        verify_linked_git_worktree,
-    },
-};
-
-use super::{
-    bootstrap::collect_raw_worktree_bootstrap,
-    creation::{allocate_bucket_dir, ensure_active_managed_root},
-    git_ops::{
-        list_merge_bases, list_porcelain_worktrees, local_branch_exists, probe_dirty_status,
-        prune_worktrees, resolve_source_repo, verify_monorepo_subdir_in_commit,
-    },
-    removal::inspect_linked_worktree_for_removal,
-    service::ManagedWorktreeService,
-    types::{
-        CreateManagedWorktreeRequest, CreateThreadResult, DeleteThreadOptions,
-        ExclusiveWorktreeDeletePreview, ManagedWorktreeHealth, ManagedWorktreeInfo,
-        RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
-        RemoveManagedWorktreeStatus, ThreadWorktreeStrategy, WorktreeBootstrapSummary,
-        WorktreeDirtySummary, WorktreeStartHead,
+    workspace::{extract_managed_worktree_parts, normalize_identity_key},
+    worktrees::{
+        git_ops::resolve_source_repo,
+        removal::inspect_linked_worktree_for_removal,
+        service::ManagedWorktreeService,
+        types::{
+            CreateManagedWorktreeRequest, CreateThreadResult, DeleteThreadOptions,
+            ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeRequest,
+            RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, ThreadWorktreeStrategy,
+            WorktreeBootstrapSummary, WorktreeStartHead,
+        },
     },
 };
 
@@ -42,32 +29,6 @@ pub(crate) struct AllocatedWorktree {
     pub(crate) workspace_path: PathBuf,
     pub(crate) destination: ForkWorktreeDestination,
     pub(crate) bootstrap: WorktreeBootstrapSummary,
-}
-
-/// Result of checking out a preserved local branch into a freshly allocated managed worktree bucket.
-struct RebuiltWorktreeCheckout {
-    bucket_dir: PathBuf,
-    bucket: String,
-    verified: VerifiedLinkedWorktree,
-    head_oid: String,
-    merge_base: Option<String>,
-    dirty: WorktreeDirtySummary,
-}
-
-/// Failure returned by `checkout_rebuilt_branch_blocking` carrying optional post-drop rollback paths.
-struct RebuildCheckoutFailure {
-    error: RuntimeError,
-    rollback: Option<(std::path::PathBuf, std::path::PathBuf)>,
-}
-
-impl From<RuntimeError> for RebuildCheckoutFailure {
-    /// Wraps a pre-allocation failure with no rollback paths.
-    fn from(error: RuntimeError) -> Self {
-        Self {
-            error,
-            rollback: None,
-        }
-    }
 }
 
 impl ManagedWorktreeService {
@@ -263,293 +224,10 @@ impl ManagedWorktreeService {
         {
             let wt_path = PathBuf::from(worktree_path);
             if let Some(bucket_dir) = wt_path.parent() {
-                let _guard = self.write_common_dir(&source.git_common_dir_key).await;
-                self.rollback_creation_blocking(&source, bucket_dir, &wt_path, branch)
+                self.rollback_creation_cleanly(&source, bucket_dir, &wt_path, branch)
                     .await;
             }
         }
-    }
-
-    /// Explicitly rebuilds a missing managed worktree for `thread_id` by checking out its preserved
-    /// local branch into a fresh managed `<8-hex>/<repoName>` bucket and rebinding the thread.
-    pub async fn rebuild_thread_worktree(
-        &self,
-        thread_id: Uuid,
-    ) -> Result<RebuildThreadWorktreeResult, RuntimeError> {
-        self.inner.runtime.ensure_not_shutting_down().await?;
-        let thread = self.inner.runtime.thread_record(thread_id).await?;
-        let workspace_id = thread
-            .workspace_id
-            .ok_or(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound))?;
-        let old_worktree_path = thread
-            .worktree_path
-            .clone()
-            .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
-        let branch = thread
-            .worktree_branch
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-            .ok_or(RuntimeError::Worktree(WorktreeError::BranchNotFound))?;
-
-        let workspace_path = self.inner.runtime.workspace_path(workspace_id).await?;
-        let active_root = self
-            .inner
-            .runtime
-            .active_worktree_root()
-            .ok_or(RuntimeError::Core(RuntimeCoreError::InvalidPath))?;
-        let source = self.resolve_source_repo_blocking(&workspace_path).await?;
-
-        let write_guard = self.write_common_dir(&source.git_common_dir_key).await;
-        self.prune_common_dir_blocking(&source.git_common_dir)
-            .await?;
-        drop(write_guard);
-
-        let common_read = self.read_common_dir(&source.git_common_dir_key).await;
-        let worktree_add_guard = self
-            .inner
-            .git_locks
-            .lock_worktree_add(&source.git_common_dir_key)
-            .await;
-        let branch_guard = self.lock_branch(&source.git_common_dir_key, &branch).await;
-        let rebuilt_res = self
-            .checkout_rebuilt_branch_blocking(&source, &workspace_path, &active_root, &branch)
-            .await;
-        drop(branch_guard);
-        drop(worktree_add_guard);
-        drop(common_read);
-        let rebuilt = match rebuilt_res {
-            Ok(rebuilt) => rebuilt,
-            Err(failure) => {
-                if let Some((bucket_dir, wt_path)) = failure.rollback {
-                    self.rollback_with_write_lock(&source, &bucket_dir, &wt_path, None)
-                        .await;
-                }
-                return Err(failure.error);
-            }
-        };
-
-        let source_root_for_bootstrap = source.checkout_root.clone();
-        let wt_toplevel_for_bootstrap = rebuilt.verified.worktree_toplevel.clone();
-        let raw_bootstrap = self
-            .run_blocking("worktree rebuild bootstrap failed", move || {
-                Ok(collect_raw_worktree_bootstrap(
-                    &source_root_for_bootstrap,
-                    &wt_toplevel_for_bootstrap,
-                ))
-            })
-            .await?;
-        let bootstrap = self
-            .finalize_bootstrap_summary(workspace_id, raw_bootstrap)
-            .await;
-
-        let updated_thread = match self
-            .inner
-            .runtime
-            .update_thread_worktree_after_rebuild(
-                thread_id,
-                workspace_id,
-                &old_worktree_path,
-                &rebuilt.verified.execution_path,
-                &rebuilt.verified.worktree_toplevel,
-                &branch,
-            )
-            .await
-        {
-            Ok(updated) => updated,
-            Err(error) => {
-                self.rollback_with_write_lock(
-                    &source,
-                    &rebuilt.bucket_dir,
-                    &rebuilt.verified.worktree_toplevel,
-                    None,
-                )
-                .await;
-                return Err(error);
-            }
-        };
-
-        let worktree = self
-            .build_rebuilt_worktree_info(workspace_id, source.repo_name, branch, rebuilt)
-            .await?;
-
-        Ok(RebuildThreadWorktreeResult {
-            thread: updated_thread,
-            worktree,
-            bootstrap,
-        })
-    }
-
-    /// Builds reconciled `ManagedWorktreeInfo` for a freshly rebuilt linked worktree checkout.
-    async fn build_rebuilt_worktree_info(
-        &self,
-        workspace_id: Uuid,
-        repo_name: String,
-        branch: String,
-        rebuilt: RebuiltWorktreeCheckout,
-    ) -> Result<ManagedWorktreeInfo, RuntimeError> {
-        let thread_refs = self
-            .associated_thread_refs(workspace_id, &rebuilt.verified.worktree_toplevel)
-            .await?;
-        let path_str = rebuilt
-            .verified
-            .worktree_toplevel
-            .to_string_lossy()
-            .into_owned();
-        let exec_str = rebuilt
-            .verified
-            .execution_path
-            .to_string_lossy()
-            .into_owned();
-        let exec_key = normalize_identity_key(&exec_str);
-        let terminal_count = self
-            .inner
-            .terminals
-            .count_for_execution_root(workspace_id, &exec_key);
-        Ok(ManagedWorktreeInfo {
-            workspace_id,
-            path: path_str,
-            execution_root_key: exec_key,
-            execution_path: exec_str,
-            bucket: rebuilt.bucket,
-            repo_name,
-            branch: Some(branch),
-            head_oid: Some(rebuilt.head_oid),
-            merge_base: rebuilt.merge_base,
-            health: ManagedWorktreeHealth::Ready,
-            locked: false,
-            lock_reason: None,
-            prunable: false,
-            prunable_reason: None,
-            has_submodules: false,
-            dirty: Some(rebuilt.dirty),
-            merged_into_target: false,
-            probe_pending: false,
-            threads: thread_refs,
-            active_operation_id: None,
-            terminal_count,
-        })
-    }
-
-    /// Prunes stale missing worktree entries before rebuild so Git releases branch checkout records.
-    async fn prune_common_dir_blocking(
-        &self,
-        git_common_dir: &std::path::Path,
-    ) -> Result<(), RuntimeError> {
-        let cli = Arc::clone(&self.inner.cli);
-        let common_dir = git_common_dir.to_path_buf();
-        self.run_blocking("worktree rebuild pre-prune failed", move || {
-            prune_worktrees(&cli, &common_dir)
-        })
-        .await
-    }
-
-    /// Validates `branch`, checks it out into a fresh managed bucket on the blocking pool, and probes status.
-    /// Never runs `prune_worktrees` under `read_common_dir`; callers execute returned rollback under `write_common_dir`.
-    async fn checkout_rebuilt_branch_blocking(
-        &self,
-        source: &super::git_ops::SourceRepo,
-        workspace_path: &std::path::Path,
-        active_root: &std::path::Path,
-        branch: &str,
-    ) -> Result<RebuiltWorktreeCheckout, Box<RebuildCheckoutFailure>> {
-        let cli = Arc::clone(&self.inner.cli);
-        let source = source.clone();
-        let ws_path = workspace_path.to_path_buf();
-        let active_root = active_root.to_path_buf();
-        let branch = branch.to_string();
-        tokio::task::spawn_blocking(move || {
-            let wrap = |error: RuntimeError| Box::new(RebuildCheckoutFailure::from(error));
-            if !local_branch_exists(&cli, &source.git_common_dir, &branch).map_err(wrap)? {
-                return Err(wrap(RuntimeError::Worktree(WorktreeError::BranchNotFound)));
-            }
-            let entries = list_porcelain_worktrees(&cli, &source.checkout_root).map_err(wrap)?;
-            if entries.iter().any(|entry| {
-                !entry.bare
-                    && !entry.prunable
-                    && entry.path.is_dir()
-                    && entry.branch.as_deref() == Some(branch.as_str())
-            }) {
-                return Err(wrap(RuntimeError::Worktree(WorktreeError::BranchInUse)));
-            }
-            let head_ref = format!("refs/heads/{branch}^{{commit}}");
-            let head_out = cli
-                .run(
-                    &source.checkout_root,
-                    &["rev-parse", "--verify", "--quiet", &head_ref],
-                    &[],
-                    DEFAULT_GIT_METADATA_MAX_BYTES,
-                    None,
-                )
-                .map_err(wrap)?;
-            let head_oid = head_out.stdout_lossy().trim().to_string();
-            if !head_out.succeeded() || head_oid.is_empty() {
-                return Err(wrap(RuntimeError::Worktree(WorktreeError::BranchNotFound)));
-            }
-            if let Some(subdir) = source.relative_subdir.as_deref() {
-                verify_monorepo_subdir_in_commit(&cli, &source.checkout_root, &head_oid, subdir)
-                    .map_err(wrap)?;
-            }
-
-            let real_root = ensure_active_managed_root(&active_root).map_err(wrap)?;
-            let (bucket_dir, bucket) = allocate_bucket_dir(&real_root).map_err(wrap)?;
-            let wt_path = bucket_dir.join(&source.repo_name);
-            let wt_str = wt_path.to_string_lossy().into_owned();
-            let add_out = match cli.run(
-                &source.checkout_root,
-                &["worktree", "add", "--", &wt_str, &branch],
-                &[],
-                DEFAULT_GIT_METADATA_MAX_BYTES,
-                None,
-            ) {
-                Ok(out) => out,
-                Err(error) => {
-                    return Err(Box::new(RebuildCheckoutFailure {
-                        error,
-                        rollback: Some((bucket_dir, wt_path)),
-                    }));
-                }
-            };
-            if !add_out.succeeded() {
-                return Err(Box::new(RebuildCheckoutFailure {
-                    error: map_git_command_error("git worktree add", &add_out),
-                    rollback: Some((bucket_dir, wt_path)),
-                }));
-            }
-            let Some(verified) = verify_linked_git_worktree(&ws_path, &wt_path) else {
-                return Err(Box::new(RebuildCheckoutFailure {
-                    error: RuntimeError::Worktree(WorktreeError::NotManaged),
-                    rollback: Some((bucket_dir, wt_path)),
-                }));
-            };
-            let dirty = match probe_dirty_status(&cli, &verified.worktree_toplevel) {
-                Ok(dirty) => dirty,
-                Err(error) => {
-                    return Err(Box::new(RebuildCheckoutFailure {
-                        error,
-                        rollback: Some((bucket_dir, verified.worktree_toplevel)),
-                    }));
-                }
-            };
-            let merge_base = list_merge_bases(&cli, &source.git_common_dir).remove(&branch);
-            Ok(RebuiltWorktreeCheckout {
-                bucket_dir,
-                bucket,
-                verified,
-                head_oid,
-                merge_base,
-                dirty,
-            })
-        })
-        .await
-        .map_err(|err| {
-            Box::new(RebuildCheckoutFailure::from(RuntimeError::Git(
-                crate::error::GitError::CommandFailed(format!(
-                    "worktree rebuild checkout failed: {err}"
-                )),
-            )))
-        })?
     }
 
     /// Computes `ThreadDeletePreview` enriched with `exclusive_worktree` when `thread_id` is the

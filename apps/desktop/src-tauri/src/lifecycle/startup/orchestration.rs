@@ -184,6 +184,7 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
     let scheduled_for_keep_awake = services.scheduled_tasks.clone();
     let scheduled_for_runner = services.scheduled_tasks.clone();
     let runtime_for_hydration = services.runtime.clone();
+    let worktrees_for_trash_sweep = services.worktrees.clone();
     let mcp_host = initialize_local_mcp_host(app, &host, &services, &settings, &secrets);
     let oauth_for_status = std::sync::Arc::clone(mcp_host.oauth_manager());
     external_mcp_resolver.attach_oauth_status_hook(std::sync::Arc::new(move |server_id| {
@@ -233,6 +234,9 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
         runtime_for_hydration
             .hydrate_cached_provider_catalogs()
             .await;
+    });
+    host.exit.track_background_task(async move {
+        worktrees_for_trash_sweep.sweep_stale_trash_dirs().await;
     });
 
     #[cfg(target_os = "macos")]
