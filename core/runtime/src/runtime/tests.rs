@@ -8398,6 +8398,227 @@ mod steer_and_regenerate {
         assert_eq!(persisted_steers.len(), MAX_STEERS_PER_TURN);
     }
 
+    /// Verifies `steer_turn` rejects turns still in `TurnStatus::Starting`, rejects genuine
+    /// leading slash commands, and steers filesystem path prefixes and `//` comments cleanly.
+    #[tokio::test]
+    async fn steer_turn_gates_starting_state_and_allows_leading_file_paths() {
+        struct GatedStartSteerAdapter {
+            start_received: Arc<Notify>,
+            allow_running: Arc<Notify>,
+            hold_finish: Arc<Notify>,
+        }
+
+        impl ProviderAdapter for GatedStartSteerAdapter {
+            fn description(&self) -> ProviderDescription {
+                let mut capabilities = ProviderCapabilities::default();
+                capabilities.steer = true;
+                capabilities.interrupt = true;
+                ProviderDescription {
+                    id: "steer-gated",
+                    name: "steer-gated",
+                    capabilities,
+                    supports_server_url: false,
+                }
+            }
+
+            fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("test") })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let start_received = Arc::clone(&self.start_received);
+                let allow_running = Arc::clone(&self.allow_running);
+                let hold_finish = Arc::clone(&self.hold_finish);
+                Box::pin(async move {
+                    let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
+                    let (evt_tx, evt_rx) = mpsc::channel::<ProviderEvent>(32);
+                    tokio::spawn(async move {
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, .. } => {
+                                    start_received.notify_one();
+                                    let allow_ref = Arc::clone(&allow_running);
+                                    let hold_ref = Arc::clone(&hold_finish);
+                                    let run_tx = evt_tx.clone();
+                                    tokio::spawn(async move {
+                                        allow_ref.notified().await;
+                                        let _ = run_tx
+                                            .send(ProviderEvent::TurnStarted { turn_id })
+                                            .await;
+                                        hold_ref.notified().await;
+                                        let _ = run_tx
+                                            .send(ProviderEvent::TurnFinished {
+                                                turn_id,
+                                                status: TurnStatus::Completed,
+                                                error: None,
+                                                failure: None,
+                                            })
+                                            .await;
+                                    });
+                                }
+                                ProviderCommand::Steer {
+                                    turn_id, steer_id, ..
+                                } => {
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::SteerAccepted { turn_id, steer_id })
+                                        .await;
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession {
+                        commands: cmd_tx,
+                        events: evt_rx,
+                    })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let start_received = Arc::new(Notify::new());
+        let allow_running = Arc::new(Notify::new());
+        let hold_finish = Arc::new(Notify::new());
+        let runtime = build_runtime(
+            dir.path(),
+            Arc::new(GatedStartSteerAdapter {
+                start_received: Arc::clone(&start_received),
+                allow_running: Arc::clone(&allow_running),
+                hold_finish: Arc::clone(&hold_finish),
+            }),
+        )
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &ws, "steer-gated").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread_id,
+                turn_id,
+                TurnInput {
+                    prompt: "Initial task".into(),
+                    ..TurnInput::default()
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), start_received.notified())
+            .await
+            .expect("provider must receive Start command");
+
+        // Turn is still in Starting state before TurnStarted arrives: steer must be rejected.
+        let snap_starting = runtime.snapshot(thread_id).await.unwrap();
+        assert_eq!(
+            snap_starting
+                .turns
+                .iter()
+                .find(|t| t.id == turn_id)
+                .map(|t| t.status),
+            Some(TurnStatus::Starting)
+        );
+        let starting_err = runtime
+            .steer_turn(
+                thread_id,
+                SteerTurnInput {
+                    prompt: "Too early".into(),
+                    attachments: vec![],
+                    references: vec![],
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            starting_err,
+            RuntimeError::Core(RuntimeCoreError::TurnNotActive)
+        ));
+
+        // Transition turn to Running.
+        allow_running.notify_one();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id: tid,
+                    status: TurnStatus::Running,
+                    ..
+                } if *tid == turn_id
+            )
+        })
+        .await;
+
+        // Genuine leading slash commands are rejected with InvalidSteerPayload.
+        for slash_prompt in ["/compact", "  /review:pr 42", "/compact\nfocus on auth"] {
+            let err = runtime
+                .steer_turn(
+                    thread_id,
+                    SteerTurnInput {
+                        prompt: slash_prompt.into(),
+                        attachments: vec![],
+                        references: vec![],
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    RuntimeError::Core(RuntimeCoreError::InvalidSteerPayload)
+                ),
+                "expected InvalidSteerPayload for {slash_prompt:?}, got {err:?}"
+            );
+        }
+
+        // Filesystem path prefixes and `//` comments are not slash commands and steer cleanly.
+        for ok_prompt in [
+            "/src/foo.rs fix strict null check",
+            "// comment about /compact",
+        ] {
+            let res = runtime
+                .steer_turn(
+                    thread_id,
+                    SteerTurnInput {
+                        prompt: ok_prompt.into(),
+                        attachments: vec![],
+                        references: vec![],
+                    },
+                )
+                .await
+                .unwrap_or_else(|err| panic!("expected steer ok for {ok_prompt:?}, got {err:?}"));
+            let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+                matches!(
+                    c,
+                    ThreadChange::TurnItemUpserted {
+                        item: TurnItem::UserSteer { id, status: SteerStatus::Accepted, .. },
+                        ..
+                    } if id == &format!("steer-{}", res.steer_id)
+                )
+            })
+            .await;
+        }
+
+        hold_finish.notify_one();
+        let _ = next_change(&mut sub, Duration::from_secs(3), |c| {
+            matches!(
+                c,
+                ThreadChange::TurnState {
+                    turn_id: tid,
+                    status: TurnStatus::Completed,
+                    ..
+                } if *tid == turn_id
+            )
+        })
+        .await;
+        runtime.shutdown().await;
+    }
+
     /// Verifies `regenerate_turn` clones latest settled turn's prompt, references, and skills
     /// under override execution settings and rejects non-latest or active-turn invocations.
     #[tokio::test]
