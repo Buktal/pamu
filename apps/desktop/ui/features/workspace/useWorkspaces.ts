@@ -13,6 +13,7 @@ import {
 import {
   reconcileActiveWorkspaceSelection,
   useWorkspaceCommandStore,
+  workspaceCommandScope,
 } from "./workspaceCommands";
 
 export { useThreadsQuery, useWorkspacesQuery };
@@ -56,7 +57,11 @@ export function useActiveWorkspaceSync(workspaces: readonly Workspace[]): void {
   }, [activeWorkspaceId, workspaces]);
 }
 
-// Returns whether any workspace or thread lifecycle command is currently in flight across the app.
-export function useWorkspaceCommandBusy(): boolean {
-  return useWorkspaceCommandStore((state) => state.pendingCount > 0);
+// Returns whether a command is in flight for `workspaceId` (or globally when omitted).
+export function useWorkspaceCommandBusy(workspaceId?: string | null): boolean {
+  return useWorkspaceCommandStore((state) => {
+    if (workspaceId === undefined) return state.pendingCount > 0;
+    if (workspaceId === null) return false;
+    return (state.pendingByScope[workspaceCommandScope(workspaceId)] ?? 0) > 0;
+  });
 }

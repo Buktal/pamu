@@ -477,7 +477,7 @@ describe("ExecutionRoot integrated terminal isolation", () => {
 
     isolatedStore
       .getState()
-      .handleSessionClosed(mainClean.rootKey, "term-last");
+      .handleSessionClosed("term-last", mainClean.rootKey);
     expect(isolatedStore.getState().byRoot[mainClean.rootKey]).toBeUndefined();
 
     await isolatedStore.getState().syncTerminalsForRoot(siblingRoot);

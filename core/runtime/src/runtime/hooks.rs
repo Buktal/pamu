@@ -655,6 +655,7 @@ pub(crate) trait CheckpointLifecycleHook: Send + Sync {
         turn_id: Uuid,
         workspace_id: Option<Uuid>,
         execution_root: PathBuf,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> CheckpointHookFuture<'_, ()>;
 
     /// Captures the post-turn `after` snapshot, persists attributed changes, enforces FIFO pruning,

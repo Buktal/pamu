@@ -342,7 +342,8 @@ impl ManagedWorktreeService {
             for entry in entries.into_iter().filter(|entry| !entry.bare) {
                 let exists_on_disk = !entry.prunable && entry.path.is_dir();
                 let canonical_candidate = if exists_on_disk {
-                    dunce::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone())
+                    pamu_platform::paths::canonicalize_normalized(&entry.path)
+                        .unwrap_or_else(|_| entry.path.clone())
                 } else {
                     entry.path.clone()
                 };
@@ -546,7 +547,8 @@ impl ManagedWorktreeService {
         self.run_blocking("worktree lookup porcelain failed", move || {
             let entries = list_porcelain_worktrees(&cli, &source_root)?;
             Ok(entries.into_iter().find(|entry| {
-                let real = dunce::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone());
+                let real = pamu_platform::paths::canonicalize_normalized(&entry.path)
+                    .unwrap_or_else(|_| entry.path.clone());
                 normalize_identity_key(&real.to_string_lossy()) == wanted_key
             }))
         })

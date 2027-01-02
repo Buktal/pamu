@@ -397,3 +397,47 @@ fn cursor_tracker_capacity_uses_named_bound_with_lru_eviction() {
     );
     assert_eq!(super::MCP_CURSOR_TRACKER_CAPACITY, 2048);
 }
+
+#[test]
+fn effective_ceiling_applies_external_max_permission_only_to_external_clients() {
+    use super::McpInvocationScope;
+    use crate::host_contracts::LocalMcpSettings;
+
+    let policy = LocalMcpSettings {
+        max_permission_mode: PermissionMode::ReadOnly,
+        ..Default::default()
+    };
+
+    let external = McpInvocationScope::external(None);
+    assert_eq!(
+        external.effective_ceiling(&policy, None),
+        PermissionMode::ReadOnly
+    );
+
+    let internal = McpInvocationScope::InternalThread {
+        thread_id: uuid::Uuid::new_v4(),
+        caller_label: Some("main".to_string()),
+        ceiling: PermissionMode::FullAccess,
+    };
+    assert_eq!(
+        internal.effective_ceiling(&policy, None),
+        PermissionMode::FullAccess,
+        "internal thread ceiling must follow its own PermissionMode rather than external max_permission_mode"
+    );
+    assert_eq!(
+        internal.effective_ceiling(&policy, Some(PermissionMode::Ask)),
+        PermissionMode::Ask,
+        "explicit tighter extra_ceiling (e.g. non-Git default) still clamps downward"
+    );
+
+    let subagent = McpInvocationScope::InternalSubagent {
+        parent_thread_id: uuid::Uuid::new_v4(),
+        thread_id: uuid::Uuid::new_v4(),
+        caller_label: Some("sub".to_string()),
+        ceiling: PermissionMode::AutoEdit,
+    };
+    assert_eq!(
+        subagent.effective_ceiling(&policy, None),
+        PermissionMode::AutoEdit
+    );
+}

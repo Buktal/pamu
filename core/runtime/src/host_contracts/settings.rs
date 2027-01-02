@@ -259,12 +259,12 @@ pub struct OutboundProxySettings {
     pub password_secret_ref: Option<String>,
 }
 
-/// Partial update patch for outbound proxy settings accepting an optional plaintext password
-/// written exclusively into `InstanceSecretStore` (`secrets.enc`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
+/// Full-replace update payload for outbound proxy non-secret fields (`mode`, `customUrl`,
+/// `noProxy`, `username`) paired with a 3-state `password` patch (`omitted` = keep existing
+/// vault secret, `null` or empty = clear, string = replace in `InstanceSecretStore` (`secrets.enc`)).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OutboundProxySettingsPatch {
-    #[serde(default)]
     pub mode: OutboundProxyMode,
     #[serde(default)]
     pub custom_url: Option<String>,

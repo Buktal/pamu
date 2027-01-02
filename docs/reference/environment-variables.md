@@ -18,6 +18,7 @@
 | `PAMU_CLAUDE_AUTH_TIMEOUT_SECS`            | `20 s`（上限 `180 s`）        | 覆盖 Claude 登录状态探测超时秒数                                                |
 | `PAMU_CODEX_APP_SERVER_PROBE_TIMEOUT_SECS` | `20 s`（上限 `180 s`）        | 覆盖 Codex `app-server` 探测超时秒数                                            |
 | `PAMU_CODEX_LOGIN_STATUS_TIMEOUT_SECS`     | `15 s`（上限 `180 s`）        | 覆盖 Codex `login status` 探测超时秒数                                          |
+| `PAMU_CODEX_CATALOG_TIMEOUT_SECS`          | `12 s`（上限 `180 s`）        | 覆盖 Codex `model/list` 模型目录探测超时秒数                                    |
 | `PAMU_OPENCODE_REMOTE_PROBE_TIMEOUT_SECS`  | `8 s`（上限 `180 s`）         | 覆盖远程 OpenCode 服务探测超时秒数                                              |
 | `PAMU_ACP_HANDSHAKE_TIMEOUT_SECS`          | `30 s`（上限 `180 s`）        | 覆盖通用 ACP `initialize` 与会话建连握手超时秒数                                |
 | `PAMU_ANTIGRAVITY_HANDSHAKE_TIMEOUT_SECS`  | `90 s`（上限 `180 s`）        | 覆盖 Antigravity ACP 握手与会话建连超时秒数                                     |

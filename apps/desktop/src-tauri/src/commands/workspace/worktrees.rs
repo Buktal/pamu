@@ -2,6 +2,14 @@
 //! start-ref discovery, creation progress and cancellation, synchronous removal gate execution,
 //! stale metadata pruning, and explicit branch rebuild recovery.
 
+use std::{
+    collections::HashMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
 use pamu_agent_runtime::worktrees::{
     BulkCleanupManagedWorktreesRequest, BulkCleanupManagedWorktreesResult,
     ManagedWorktreeListResult, MergeBackManagedWorktreeRequest, MergeBackManagedWorktreeResult,
@@ -11,16 +19,74 @@ use pamu_agent_runtime::worktrees::{
     WorktreeStartRefsResult,
 };
 use tauri::{State, ipc::Channel};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::commands::{HostCommandError, HostResult, MainWindow};
 use crate::host::DesktopHost;
 
+/// Coordinates at most one active background worktree probe stream per `workspace_id`,
+/// cancelling any superseded in-flight probe for the same workspace without affecting others.
+#[derive(Default)]
+pub struct WorktreeProbeCoordinator {
+    active: Mutex<HashMap<Uuid, (u64, CancellationToken)>>,
+    next_generation: AtomicU64,
+}
+
+impl WorktreeProbeCoordinator {
+    /// Cancels any previous in-flight probe for `workspace_id` and registers a fresh child token
+    /// tied to `shutdown`, returning `(generation, token)`.
+    pub(crate) fn begin_probe(
+        &self,
+        workspace_id: Uuid,
+        shutdown: &CancellationToken,
+    ) -> (u64, CancellationToken) {
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let token = shutdown.child_token();
+        let previous = self
+            .active
+            .lock()
+            .expect("worktree probe coordinator lock poisoned")
+            .insert(workspace_id, (generation, token.clone()));
+        if let Some((_, old_token)) = previous {
+            old_token.cancel();
+        }
+        (generation, token)
+    }
+
+    /// Cancels any in-flight probe for `workspace_id` when a refresh yields no probe targets.
+    pub(crate) fn cancel_workspace(&self, workspace_id: Uuid) {
+        if let Some((_, old_token)) = self
+            .active
+            .lock()
+            .expect("worktree probe coordinator lock poisoned")
+            .remove(&workspace_id)
+        {
+            old_token.cancel();
+        }
+    }
+
+    /// Removes the tracked probe entry strictly if `generation` is still active for `workspace_id`.
+    pub(crate) fn finish_probe(&self, workspace_id: Uuid, generation: u64) {
+        let mut active = self
+            .active
+            .lock()
+            .expect("worktree probe coordinator lock poisoned");
+        if active
+            .get(&workspace_id)
+            .is_some_and(|(current_gen, _)| *current_gen == generation)
+        {
+            active.remove(&workspace_id);
+        }
+    }
+}
+
 /// Lists all Pamu-managed worktrees for `workspace_id` in two phases: returns fast metadata immediately
 /// and streams bounded-parallel dirty/submodule probe updates keyed by `request_seq` over `on_probe`.
+/// Cancels any superseded in-flight probe stream for the same `workspace_id`.
 #[tauri::command]
 pub async fn agent_list_managed_worktrees(
-    _main: MainWindow,
+    main: MainWindow,
     host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     request_seq: u32,
@@ -32,19 +98,32 @@ pub async fn agent_list_managed_worktrees(
         .list_metadata(workspace_id)
         .await
         .map_err(HostCommandError::from)?;
-    if !probe_targets.is_empty() {
+    if probe_targets.is_empty() {
+        services.worktree_probes.cancel_workspace(workspace_id);
+    } else {
         let worktrees = services.worktrees.clone();
         let shutdown = host.exit.shutdown_token();
+        let (generation, probe_cancel) = services
+            .worktree_probes
+            .begin_probe(workspace_id, &shutdown);
+        let app = main.app_handle().clone();
         host.exit.track_background_task(async move {
             worktrees
                 .stream_worktree_probes(
                     workspace_id,
                     request_seq,
                     probe_targets,
-                    shutdown,
+                    probe_cancel,
                     |update| on_probe.send(update).is_ok(),
                 )
                 .await;
+            if let Some(desktop) = tauri::Manager::try_state::<DesktopHost>(&app)
+                && let Some(opened) = desktop.services()
+            {
+                opened
+                    .worktree_probes
+                    .finish_probe(workspace_id, generation);
+            }
         });
     }
     Ok(result)

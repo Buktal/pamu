@@ -1,11 +1,12 @@
 /**
  * Run history table card for a single scheduled task, displaying trigger timestamps,
- * sources, outcomes (with skip reason, gate exit code, or scrubbed error), usage metrics,
- * and one-click navigation back to the resulting chat thread.
+ * sources, outcomes (with skip reason, gate exit code, command output, or scrubbed error),
+ * usage metrics, and one-click navigation back to the resulting chat thread.
  */
 
 import type { ScheduledTaskRun } from "@pamu/contracts";
 import { cn } from "cn";
+import type { TFunction } from "i18next";
 import { ArrowUpRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
@@ -76,6 +77,166 @@ function resolveRunStatusPresentation(status: ScheduledTaskRun["status"]): {
   }
 }
 
+// Builds concise status detail summary and optional command output text for one run row.
+function resolveRunDetail(
+  run: ScheduledTaskRun,
+  t: TFunction,
+): { summary: string; gateOutput: string; gateOutputPreview: string } {
+  const detailParts: string[] = [];
+  if (run.skipReason) {
+    detailParts.push(formatSkipReason(run.skipReason, t));
+  }
+  if (run.gateExitCode !== null && run.gateExitCode !== 0) {
+    detailParts.push(`exit ${run.gateExitCode}`);
+  }
+  const errorMessage = run.errorMessage?.trim() ?? "";
+  if (errorMessage) {
+    detailParts.push(errorMessage);
+  }
+  const gateOutput = run.gateOutput?.trim() ?? "";
+  const gateOutputPreview =
+    gateOutput
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? "";
+  return {
+    summary: detailParts.join(" · "),
+    gateOutput,
+    gateOutputPreview,
+  };
+}
+
+// Renders one execution history row with inline detail preview and expandable command-output popover.
+function ScheduleRunHistoryRow({
+  run,
+  locale,
+  workspaceId,
+  onOpenThread,
+}: {
+  run: ScheduledTaskRun;
+  locale: string;
+  workspaceId: string;
+  onOpenThread: (threadId: string, workspaceId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const presentation = resolveRunStatusPresentation(run.status);
+  const { summary, gateOutput, gateOutputPreview } = resolveRunDetail(run, t);
+  const hasDetail = summary.length > 0 || gateOutput.length > 0;
+  const ariaSummary = summary || gateOutputPreview;
+  const threadId = run.threadId;
+
+  return (
+    <TableRow
+      data-testid="schedules-history-row"
+      data-run-status={run.status}
+      className="transition-colors hover:bg-hover/40"
+    >
+      <TableCell className="px-3 py-3 whitespace-nowrap text-foreground tabular-nums first:pl-4">
+        {formatScheduleTimestamp(run.startedAt, locale)}
+      </TableCell>
+      <TableCell className="px-3 py-3 whitespace-nowrap text-muted-foreground">
+        {run.triggerKind === "manual"
+          ? t("schedules.triggerManual")
+          : t("schedules.triggerScheduled")}
+      </TableCell>
+      <TableCell className="max-w-72 px-3 py-3 whitespace-normal">
+        <div className="flex items-center gap-2 text-foreground">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              presentation.dotClass,
+            )}
+          />
+          <span className="font-medium whitespace-nowrap">
+            {t(presentation.labelKey)}
+          </span>
+        </div>
+        {hasDetail && (
+          <div className="mt-0.5 max-w-72">
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Pressable
+                    type="button"
+                    aria-label={`${t("schedules.viewRunDetailAria")}: ${ariaSummary}`}
+                    className="block max-w-full cursor-pointer rounded-sm text-left text-xs text-subtle-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                }
+              >
+                {summary && (
+                  <span className="block truncate underline decoration-dotted underline-offset-2">
+                    {summary}
+                  </span>
+                )}
+                {gateOutputPreview && (
+                  <span
+                    data-testid="schedules-run-gate-output-preview"
+                    className={cn(
+                      "block truncate font-mono text-xs text-muted-foreground",
+                      summary
+                        ? "mt-0.5"
+                        : "underline decoration-dotted underline-offset-2",
+                    )}
+                  >
+                    {gateOutputPreview}
+                  </span>
+                )}
+              </PopoverTrigger>
+              <AppPopoverContent
+                align="start"
+                side="bottom"
+                className="max-h-72 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto break-words p-3 text-xs text-popover-foreground shadow-md"
+              >
+                {summary && (
+                  <div
+                    data-testid="schedules-run-detail-summary"
+                    className="whitespace-pre-wrap break-words"
+                  >
+                    {summary}
+                  </div>
+                )}
+                {gateOutput && (
+                  <div
+                    className={cn("flex flex-col gap-1", summary && "mt-2.5")}
+                  >
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {t("schedules.gateOutputLabel")}
+                    </span>
+                    <pre
+                      data-testid="schedules-run-gate-output"
+                      className="max-h-44 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground"
+                    >
+                      {gateOutput}
+                    </pre>
+                  </div>
+                )}
+              </AppPopoverContent>
+            </Popover>
+          </div>
+        )}
+      </TableCell>
+      <TableCell className="px-3 py-3 whitespace-nowrap text-subtle-foreground tabular-nums">
+        {formatRunMetrics(run, t)}
+      </TableCell>
+      <TableCell className="px-3 py-3 text-right whitespace-nowrap last:pr-4">
+        {threadId !== null && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="schedules-open-thread-button"
+            onClick={() => onOpenThread(threadId, workspaceId)}
+          >
+            {t("schedules.openThread")}
+            <ArrowUpRight data-icon="inline-end" />
+          </Button>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}
+
 // Renders the execution history table or empty/loading state for a scheduled task.
 export function ScheduleRunHistoryCard({
   runs,
@@ -130,93 +291,15 @@ export function ScheduleRunHistoryCard({
             </TableRow>
           </TableHeader>
           <TableBody className="divide-y divide-border">
-            {runs.map((run) => {
-              const presentation = resolveRunStatusPresentation(run.status);
-              const detailParts: string[] = [];
-              if (run.skipReason) {
-                detailParts.push(formatSkipReason(run.skipReason, t));
-              }
-              if (run.gateExitCode !== null && run.gateExitCode !== 0) {
-                detailParts.push(`exit ${run.gateExitCode}`);
-              }
-              if (run.errorMessage && !run.skipReason) {
-                detailParts.push(run.errorMessage);
-              }
-              const detail = detailParts.join(" · ");
-              const threadId = run.threadId;
-              return (
-                <TableRow
-                  key={run.id}
-                  data-testid="schedules-history-row"
-                  data-run-status={run.status}
-                  className="transition-colors hover:bg-hover/40"
-                >
-                  <TableCell className="px-3 py-3 whitespace-nowrap text-foreground tabular-nums first:pl-4">
-                    {formatScheduleTimestamp(run.startedAt, i18n.language)}
-                  </TableCell>
-                  <TableCell className="px-3 py-3 whitespace-nowrap text-muted-foreground">
-                    {run.triggerKind === "manual"
-                      ? t("schedules.triggerManual")
-                      : t("schedules.triggerScheduled")}
-                  </TableCell>
-                  <TableCell className="max-w-72 px-3 py-3 whitespace-normal">
-                    <div className="flex items-center gap-2 text-foreground">
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "size-2 shrink-0 rounded-full",
-                          presentation.dotClass,
-                        )}
-                      />
-                      <span className="font-medium whitespace-nowrap">
-                        {t(presentation.labelKey)}
-                      </span>
-                    </div>
-                    {detail && (
-                      <div className="mt-0.5 max-w-72">
-                        <Popover>
-                          <PopoverTrigger
-                            render={
-                              <Pressable
-                                type="button"
-                                aria-label={`${t("schedules.viewRunDetailAria")}: ${detail}`}
-                                className="block max-w-full cursor-pointer truncate rounded-sm text-left text-xs text-subtle-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                              />
-                            }
-                          >
-                            {detail}
-                          </PopoverTrigger>
-                          <AppPopoverContent
-                            align="start"
-                            side="bottom"
-                            className="max-h-60 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto break-words p-3 text-xs text-popover-foreground shadow-md"
-                          >
-                            {detail}
-                          </AppPopoverContent>
-                        </Popover>
-                      </div>
-                    )}
-                  </TableCell>
-                  <TableCell className="px-3 py-3 whitespace-nowrap text-subtle-foreground tabular-nums">
-                    {formatRunMetrics(run, t)}
-                  </TableCell>
-                  <TableCell className="px-3 py-3 text-right whitespace-nowrap last:pr-4">
-                    {threadId !== null && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        data-testid="schedules-open-thread-button"
-                        onClick={() => onOpenThread(threadId, workspaceId)}
-                      >
-                        {t("schedules.openThread")}
-                        <ArrowUpRight data-icon="inline-end" />
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+            {runs.map((run) => (
+              <ScheduleRunHistoryRow
+                key={run.id}
+                run={run}
+                locale={i18n.language}
+                workspaceId={workspaceId}
+                onOpenThread={onOpenThread}
+              />
+            ))}
           </TableBody>
         </Table>
       </div>

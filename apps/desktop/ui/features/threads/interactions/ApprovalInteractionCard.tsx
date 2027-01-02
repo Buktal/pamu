@@ -37,7 +37,8 @@ import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import type { TranslationKey } from "@/i18n";
-import { isImeComposing } from "@/lib/shortcuts";
+import { isImeComposing, useShortcut } from "@/lib/shortcuts";
+import { isBlockingModalOpen } from "@/state";
 import {
   type ApprovalImpactKind,
   classifyApprovalOptionTone,
@@ -45,6 +46,8 @@ import {
   hasUnsafeShellSyntaxForAllowRule,
   selectAllowOnceOptionId,
   selectDenyOptionId,
+  shouldEscapeDismissApproval,
+  shouldFocusApprovalCardOnMount,
   summarizeApprovalRequest,
 } from "./interactionModel";
 import { SubagentOriginBadge } from "./SubagentOriginBadge";
@@ -57,6 +60,7 @@ interface ApprovalInteractionCardProps {
   queueCount: number;
   submitting: boolean;
   errorMessage: string | null;
+  compact?: boolean;
   onRespond: (reply: InteractionReply) => void;
   onSaveCommandRule?: (
     effect: CommandRuleEffect,
@@ -343,6 +347,7 @@ function StandardApprovalInteractionCard({
   queueCount,
   submitting,
   errorMessage,
+  compact = false,
   onRespond,
   onSaveCommandRule,
 }: ApprovalInteractionCardProps) {
@@ -352,24 +357,42 @@ function StandardApprovalInteractionCard({
   const cardRef = useRef<HTMLElement | null>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Focuses the approval card on mount unless the user is actively typing in an input or terminal.
+  // Focuses the approval card on mount (handing off cleanly from the exiting thread composer)
+  // unless the user is typing in an external input, editor, or terminal.
   useEffect(() => {
-    const active =
-      typeof document !== "undefined"
-        ? (document.activeElement as HTMLElement | null)
-        : null;
-    const typingElsewhere =
-      active !== null &&
-      active !== document.body &&
-      (active.tagName === "INPUT" ||
-        active.tagName === "TEXTAREA" ||
-        active.isContentEditable ||
-        Boolean(active.closest(".xterm, [contenteditable='true']")));
-    if (!typingElsewhere) {
+    if (typeof document === "undefined") return;
+    if (shouldFocusApprovalCardOnMount(document.activeElement, document.body)) {
       cardRef.current?.focus();
     }
   }, []);
 
+  // Registers thread-scoped Escape dismissal below Mod+F search (priority 20) and above global handlers.
+  useShortcut(
+    "close-view",
+    (event) => {
+      if (
+        !shouldEscapeDismissApproval({
+          defaultPrevented: event.defaultPrevented,
+          isComposing: isImeComposing(event),
+          submitting,
+          blockingModalOpen: isBlockingModalOpen(),
+          target: event.target,
+          composedPath: event.composedPath(),
+        })
+      ) {
+        return false;
+      }
+      onRespond({ type: "dismiss" });
+      return true;
+    },
+    {
+      scope: "thread",
+      priority: 19,
+      allowWhenModalOpen: false,
+      containerRef: cardRef,
+      enabled: !compact,
+    },
+  );
   const redactedFieldCount = request.redactedFieldCount ?? 0;
   const summary = summarizeApprovalRequest(request.title, request.detail);
   const commandRulePattern = extractCommandRulePattern(
@@ -541,6 +564,7 @@ export function ApprovalInteractionCard(props: ApprovalInteractionCardProps) {
         queueCount={props.queueCount}
         submitting={props.submitting}
         errorMessage={props.errorMessage}
+        compact={props.compact}
         onRespond={props.onRespond}
       />
     );

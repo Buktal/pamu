@@ -12,7 +12,7 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{
     CompactionTrigger, InteractionReply, InteractionRequest, ProviderCommand, ProviderEvent,
-    ProviderFailure, SessionContext, TurnInput,
+    ProviderFailure, ProviderNotice, SessionContext, TurnInput,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ use super::{init::initialize_session, state::Session};
 pub(crate) async fn run(
     process: JsonProcess,
     context: SessionContext,
-    _mcp_config_guard: Option<crate::mcp_config::PiMcpConfigGuard>,
+    mcp_config_guard: Option<crate::mcp_config::PiMcpConfigGuard>,
     input: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
 ) {
@@ -36,6 +36,29 @@ pub(crate) async fn run(
     let init = initialize_session(&mut channel, &context).await;
     let reason = match init {
         Ok(init_state) => {
+            if let Some(ref guard) = mcp_config_guard {
+                let mut secrets = context.launch.runtime.secret_values.clone();
+                for server in &context.workspace_trust.external_mcp_servers {
+                    secrets.extend(server.secret_values.iter().cloned());
+                }
+                let failures = guard.read_registration_failures(&secrets);
+                for (server_name, detail) in failures {
+                    if events
+                        .send(ProviderEvent::Notice {
+                            turn_id: None,
+                            notice: ProviderNotice::ExternalMcpRegistrationFailed {
+                                server_name,
+                                detail,
+                            },
+                        })
+                        .await
+                        .is_err()
+                    {
+                        channel.close().await;
+                        return;
+                    }
+                }
+            }
             let mut session = Session {
                 channel,
                 native_session_id: init_state.native_session_id,

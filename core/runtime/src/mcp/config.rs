@@ -247,12 +247,19 @@ impl McpInvocationScope {
 
     /// Computes the effective permission ceiling for this scope given live `policy` and an optional
     /// tighter constraint (for example, `Some(PermissionMode::Ask)` for non-Git default isolation).
+    /// `policy.max_permission_mode` constrains external MCP clients only; internal threads retain
+    /// their own `PermissionMode` ceiling.
     pub fn effective_ceiling(
         &self,
         policy: &LocalMcpSettings,
         extra_ceiling: Option<PermissionMode>,
     ) -> PermissionMode {
-        let mut ceiling = clamp_permission_mode(policy.max_permission_mode, self.scope_ceiling());
+        let mut ceiling = match self {
+            Self::ExternalClient { .. } => policy.max_permission_mode,
+            Self::InternalThread { ceiling, .. } | Self::InternalSubagent { ceiling, .. } => {
+                *ceiling
+            }
+        };
         if let Some(extra) = extra_ceiling {
             ceiling = clamp_permission_mode(ceiling, extra);
         }

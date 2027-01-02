@@ -7,6 +7,7 @@ export {
   formatBrowserTabTitle,
   isHtmlWorkspacePath,
   isLocalDevelopmentBrowserUrl,
+  isTauriBundleHost,
   isTauriBundleUrl,
   normalizeBrowserAddressInput,
   resolveExternalLinkOpenTarget,

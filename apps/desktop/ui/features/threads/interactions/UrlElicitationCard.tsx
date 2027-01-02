@@ -31,9 +31,13 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { localizeElicitationOption, parseMcpConfirmationTitle } from "@/i18n";
-import { isImeComposing } from "@/lib/shortcuts";
-import { appToast } from "@/state";
-import { classifyApprovalOptionTone } from "./interactionModel";
+import { isImeComposing, useShortcut } from "@/lib/shortcuts";
+import { appToast, isBlockingModalOpen } from "@/state";
+import {
+  classifyApprovalOptionTone,
+  shouldEscapeDismissApproval,
+  shouldFocusApprovalCardOnMount,
+} from "./interactionModel";
 import { SubagentOriginBadge } from "./SubagentOriginBadge";
 import {
   isUrlElicitationConfirmOption,
@@ -49,6 +53,7 @@ interface UrlElicitationCardProps {
   queueCount: number;
   submitting: boolean;
   errorMessage: string | null;
+  compact?: boolean;
   onRespond: (reply: InteractionReply) => void;
 }
 
@@ -280,6 +285,7 @@ export function UrlElicitationCard({
   queueCount,
   submitting,
   errorMessage,
+  compact = false,
   onRespond,
 }: UrlElicitationCardProps) {
   const { t } = useTranslation();
@@ -290,23 +296,42 @@ export function UrlElicitationCard({
   const openUrlButtonRef = useRef<HTMLButtonElement | null>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Focuses the card on mount unless the user is actively typing in an input or terminal.
+  // Focuses the card on mount (handing off cleanly from the exiting thread composer)
+  // unless the user is typing in an external input, editor, or terminal.
   useEffect(() => {
-    const active =
-      typeof document !== "undefined"
-        ? (document.activeElement as HTMLElement | null)
-        : null;
-    const typingElsewhere =
-      active !== null &&
-      active !== document.body &&
-      (active.tagName === "INPUT" ||
-        active.tagName === "TEXTAREA" ||
-        active.isContentEditable ||
-        Boolean(active.closest(".xterm, [contenteditable='true']")));
-    if (!typingElsewhere) {
+    if (typeof document === "undefined") return;
+    if (shouldFocusApprovalCardOnMount(document.activeElement, document.body)) {
       cardRef.current?.focus();
     }
   }, []);
+
+  // Registers thread-scoped Escape dismissal below Mod+F search (priority 20) and above global handlers.
+  useShortcut(
+    "close-view",
+    (event) => {
+      if (
+        !shouldEscapeDismissApproval({
+          defaultPrevented: event.defaultPrevented,
+          isComposing: isImeComposing(event),
+          submitting,
+          blockingModalOpen: isBlockingModalOpen(),
+          target: event.target,
+          composedPath: event.composedPath(),
+        })
+      ) {
+        return false;
+      }
+      onRespond({ type: "dismiss" });
+      return true;
+    },
+    {
+      scope: "thread",
+      priority: 19,
+      allowWhenModalOpen: false,
+      containerRef: cardRef,
+      enabled: !compact,
+    },
+  );
 
   const hasOpenedUrl = openedRequestId === request.id;
   const redactedFieldCount = request.redactedFieldCount ?? 0;

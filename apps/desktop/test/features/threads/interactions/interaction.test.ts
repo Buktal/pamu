@@ -18,6 +18,8 @@ import {
   type QuestionRequestDraft,
   selectAllowOnceOptionId,
   selectDenyOptionId,
+  shouldEscapeDismissApproval,
+  shouldFocusApprovalCardOnMount,
   summarizeApprovalRequest,
   toggleQuestionOption,
   updateQuestionText,
@@ -32,6 +34,7 @@ import {
   isTurnNotActiveError,
   shouldEscapeTriggerStop,
 } from "@/features/threads/useThreadActions";
+import { createShortcutRegistry } from "@/lib/shortcuts";
 
 const SAMPLE_QUESTIONS: [Question, Question, Question] = [
   {
@@ -1236,5 +1239,247 @@ describe("approval option selection and shell rule syntax guards", () => {
     expect(guard.begin("req-s")).toBe(false);
     guard.pruneClosed(new Set(["req-other"]));
     expect(guard.begin("req-s")).toBe(true);
+  });
+});
+
+describe("pending approval keyboard focus handoff and safe Escape dismissal", () => {
+  function makeMockElement(config: {
+    tagName?: string;
+    isContentEditable?: boolean;
+    selectors?: readonly string[];
+  }): Element {
+    const matched = new Set(config.selectors ?? []);
+    return {
+      tagName: config.tagName ?? "DIV",
+      isContentEditable: config.isContentEditable ?? false,
+      closest: (selector: string) => {
+        for (const part of selector.split(",").map((s) => s.trim())) {
+          if (matched.has(part)) return {} as Element;
+        }
+        return null;
+      },
+    } as unknown as Element;
+  }
+
+  test("shouldFocusApprovalCardOnMount transfers focus from exiting thread composer but yields to external inputs and terminals", () => {
+    const body = makeMockElement({ tagName: "BODY" });
+    expect(shouldFocusApprovalCardOnMount(null, body)).toBe(true);
+    expect(shouldFocusApprovalCardOnMount(body, body)).toBe(true);
+
+    const composerEditor = makeMockElement({
+      tagName: "DIV",
+      isContentEditable: true,
+      selectors: [
+        '[data-testid="thread-composer-area"]',
+        "[contenteditable='true']",
+      ],
+    });
+    expect(shouldFocusApprovalCardOnMount(composerEditor, body)).toBe(true);
+
+    const searchInput = makeMockElement({ tagName: "INPUT" });
+    const notesTextarea = makeMockElement({ tagName: "TEXTAREA" });
+    const terminalArea = makeMockElement({
+      tagName: "DIV",
+      selectors: [".xterm"],
+    });
+    const codeEditor = makeMockElement({
+      tagName: "DIV",
+      isContentEditable: true,
+      selectors: [".cm-editor", "[contenteditable='true']"],
+    });
+    expect(shouldFocusApprovalCardOnMount(searchInput, body)).toBe(false);
+    expect(shouldFocusApprovalCardOnMount(notesTextarea, body)).toBe(false);
+    expect(shouldFocusApprovalCardOnMount(terminalArea, body)).toBe(false);
+    expect(shouldFocusApprovalCardOnMount(codeEditor, body)).toBe(false);
+  });
+
+  test("shouldEscapeDismissApproval allows safe dismissal from thread stage while blocking modals, popovers, IME, and external editors", () => {
+    const timelineDiv = makeMockElement({ tagName: "DIV" });
+    const externalInput = makeMockElement({ tagName: "INPUT" });
+    const terminalEl = makeMockElement({
+      tagName: "DIV",
+      selectors: [".xterm"],
+    });
+    const popoverNode = {
+      dataset: { slot: "popover-content" },
+    } as unknown as EventTarget;
+
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: false,
+        submitting: false,
+        blockingModalOpen: false,
+        target: timelineDiv,
+        composedPath: [timelineDiv],
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: true,
+        isComposing: false,
+        submitting: false,
+        blockingModalOpen: false,
+        target: timelineDiv,
+      }),
+    ).toBe(false);
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: true,
+        submitting: false,
+        blockingModalOpen: false,
+        target: timelineDiv,
+      }),
+    ).toBe(false);
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: false,
+        submitting: true,
+        blockingModalOpen: false,
+        target: timelineDiv,
+      }),
+    ).toBe(false);
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: false,
+        submitting: false,
+        blockingModalOpen: true,
+        target: timelineDiv,
+      }),
+    ).toBe(false);
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: false,
+        submitting: false,
+        blockingModalOpen: false,
+        target: timelineDiv,
+        composedPath: [timelineDiv, popoverNode],
+      }),
+    ).toBe(false);
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: false,
+        submitting: false,
+        blockingModalOpen: false,
+        target: externalInput,
+      }),
+    ).toBe(false);
+    expect(
+      shouldEscapeDismissApproval({
+        defaultPrevented: false,
+        isComposing: false,
+        submitting: false,
+        blockingModalOpen: false,
+        target: terminalEl,
+      }),
+    ).toBe(false);
+  });
+
+  test("shortcut registry closes Mod+F search before dismissing pending approval and respects modal and inert guards", () => {
+    const registry = createShortcutRegistry();
+    let searchOpen = true;
+    let searchClosedCount = 0;
+    let approvalDismissCount = 0;
+    let isInert = false;
+
+    const cardEl = {
+      closest: (selector: string) =>
+        selector === "[inert]" && isInert ? ({} as Element) : null,
+    } as unknown as Element;
+
+    registry.register(
+      "close-view",
+      () => {
+        if (searchOpen) {
+          searchOpen = false;
+          searchClosedCount += 1;
+          return true;
+        }
+        return false;
+      },
+      { scope: "thread", allowWhenModalOpen: false },
+    );
+
+    registry.register(
+      "close-view",
+      (event) => {
+        if (
+          shouldEscapeDismissApproval({
+            defaultPrevented: event.defaultPrevented,
+            isComposing: false,
+            submitting: false,
+            blockingModalOpen: false,
+            target: event.target,
+          })
+        ) {
+          approvalDismissCount += 1;
+          return true;
+        }
+        return false;
+      },
+      {
+        scope: "thread",
+        priority: 19,
+        allowWhenModalOpen: false,
+        containerRef: { current: cardEl },
+      },
+    );
+
+    const makeEscapeEvent = () => {
+      let prevented = false;
+      return {
+        key: "Escape",
+        code: "Escape",
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        isComposing: false,
+        target: makeMockElement({ tagName: "BODY" }),
+        get defaultPrevented() {
+          return prevented;
+        },
+        preventDefault: () => {
+          prevented = true;
+        },
+      } as unknown as KeyboardEvent;
+    };
+
+    // First Esc closes Mod+F search only.
+    registry.dispatch(makeEscapeEvent(), {
+      platform: "windows",
+      modalOpen: false,
+    });
+    expect(searchClosedCount).toBe(1);
+    expect(approvalDismissCount).toBe(0);
+
+    // While a blocking modal is open, Esc does not dismiss the approval.
+    registry.dispatch(makeEscapeEvent(), {
+      platform: "windows",
+      modalOpen: true,
+    });
+    expect(approvalDismissCount).toBe(0);
+
+    // While the approval card container is inert, Esc does not dismiss it.
+    isInert = true;
+    registry.dispatch(makeEscapeEvent(), {
+      platform: "windows",
+      modalOpen: false,
+    });
+    expect(approvalDismissCount).toBe(0);
+
+    // Once search is closed and stage is active, Esc safely dismisses the pending approval.
+    isInert = false;
+    registry.dispatch(makeEscapeEvent(), {
+      platform: "windows",
+      modalOpen: false,
+    });
+    expect(approvalDismissCount).toBe(1);
   });
 });

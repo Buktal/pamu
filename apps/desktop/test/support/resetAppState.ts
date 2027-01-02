@@ -9,12 +9,14 @@ import { resetUiFailureReporting } from "@/agent/startup";
 import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
 import { clearDocumentAttachmentPreviewCache } from "@/components/document-preview/documentPreviewModel";
 import { clearCodeHighlightCache } from "@/components/markdown/code/shikiHighlighter";
+import { clearWorkspaceMarkdownImageCache } from "@/components/markdown/MarkdownExternalImageCard";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
   createInitialUpdateState,
   useUpdaterStore,
 } from "@/features/settings/updater/updaterStore";
 import { bootShellLifecycle } from "@/features/shell/lifecycle";
+import { disposeAllTerminalHosts } from "@/features/terminal/terminalHostRegistry";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
 import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
@@ -27,13 +29,13 @@ import { clearEditAndResendValidation } from "@/features/threads/submission/edit
 import { threadSubmitRegistry } from "@/features/threads/submission/turnSubmitGuard";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowHeightCache";
+import { clearAllBrowserSessionState } from "@/features/workspace/browser/browserViewportSync";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import { useWorkspaceCommandStore } from "@/features/workspace/workspaceCommands";
-import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { appQueryClient } from "@/lib/queryClient";
@@ -86,6 +88,7 @@ export function stopShellLifecycleForTests(): void {
 
 // Restores the singleton integrated terminal store to its clean default in-memory state for tests.
 export function resetTerminalStoreForTests(): void {
+  disposeAllTerminalHosts();
   useTerminalStore.setState({
     drawerOpen: false,
     drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
@@ -134,7 +137,7 @@ export function resetNavigationStoreForTests(): void {
   void threadProjectionStore.getState().activateThread(null);
 }
 
-// Clears transport/bridge overrides, React Query cache, and all 28 singleton application stores.
+// Clears transport/bridge overrides, React Query cache, and all 27 singleton application stores.
 export function resetAppStateForTests(): void {
   stopShellLifecycleForTests();
   resetTestTransports();
@@ -183,7 +186,6 @@ export function resetAppStateForTests(): void {
   useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
   useTraceToolbarStore.getState().reset();
-  useWorkspaceTrustStore.getState().reset();
   useWorktreeSetupConfirmStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
   useFollowupQueueStore.getState().reset();
@@ -205,6 +207,8 @@ export function resetAppStateForTests(): void {
   clearTurnAttachmentPreviewCache();
   clearDocumentAttachmentPreviewCache();
   clearCodeHighlightCache();
+  clearWorkspaceMarkdownImageCache();
+  clearAllBrowserSessionState();
   disposeDiffWorkerPool();
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
   useQuestionDraftStore.setState(useQuestionDraftStore.getInitialState(), true);

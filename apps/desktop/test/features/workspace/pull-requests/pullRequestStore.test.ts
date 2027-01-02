@@ -1753,4 +1753,96 @@ describe("createPullRequestStore", () => {
     await Promise.all(pending);
     expect(peak).toBeLessThanOrEqual(3);
   });
+
+  test("allows one-click pushAndCreatePullRequest when branch is already pushed with aheadCount > 0", async () => {
+    let pushed = false;
+    let pushCalls = 0;
+    let createCalls = 0;
+
+    installTestTransports({
+      agent: {
+        preparePullRequest: async () =>
+          makePrepare({
+            branchPushed: true,
+            aheadCount: pushed ? 0 : 2,
+            headBranch: "feat/ahead-pr",
+            pushRemoteName: "origin",
+            targetRemoteName: "origin",
+            defaultBaseBranch: "main",
+          }),
+        previewGitPush: async () => ({
+          available: true,
+          failureKind: null,
+          message: null,
+          localBranch: "feat/ahead-pr",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/org/repo.git",
+          targetBranch: "feat/ahead-pr",
+          upstreamBranch: "origin/feat/ahead-pr",
+          setUpstream: false,
+          isDefaultBranch: false,
+          defaultBranch: "main",
+          availableRemotes: ["origin"],
+          aheadCount: 2,
+          behindCount: 0,
+          commits: [],
+          commitsTruncated: false,
+          dirty: false,
+          forgeKind: "github",
+        }),
+        pushGitBranch: async () => {
+          pushCalls += 1;
+          pushed = true;
+          return {
+            ok: true,
+            operationId: "op-ahead-push",
+            failureKind: null,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/org/repo.git",
+            localBranch: "feat/ahead-pr",
+            targetBranch: "feat/ahead-pr",
+            upstreamBranch: "origin/feat/ahead-pr",
+            setUpstream: false,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: null,
+            summary: {} as never,
+          };
+        },
+        createPullRequest: async (req) => {
+          createCalls += 1;
+          return {
+            outcome: "created",
+            pullRequest: makePr({
+              number: 512,
+              title: req.title,
+              headBranch: "feat/ahead-pr",
+              baseBranch: req.baseBranch,
+            }),
+          };
+        },
+        listPullRequestLinkedThreads: async () => [],
+      },
+    });
+
+    const store = createPullRequestStore();
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: buildExecutionRootKey("ws-1", null),
+      branchName: "feat/ahead-pr",
+      threadId: null,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    await store.getState().openCreatePullRequestDialog();
+    store.getState().setTitle("Ship latest ahead commits");
+
+    const ok = await store.getState().pushAndCreatePullRequest();
+    expect(ok).toBe(true);
+    expect(pushCalls).toBe(1);
+    expect(createCalls).toBe(1);
+    expect(store.getState().createResult?.pullRequest.number).toBe(512);
+  });
 });

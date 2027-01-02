@@ -86,6 +86,7 @@ import type {
   PullRequestReviewThreadsResult,
   RebuildThreadWorktreeResult,
   RegenerateTurnInput,
+  RegenerateTurnResult,
   RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
   RestoreCheckpointRequest,
@@ -122,7 +123,6 @@ import type {
   ThreadSnapshot,
   ThreadTraceSnapshot,
   ThreadUsageSummary,
-  Turn,
   TurnInput,
   TurnItemDetail,
   UpdateScheduledTaskInput,
@@ -255,6 +255,11 @@ export interface AgentTransport {
     relativePath: string;
     worktreePath?: string | null;
   }): Promise<WorkspaceEntryMutationResult>;
+  deleteWorkspaceEntryPermanently(params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceEntryMutationResult>;
   watchWorkspaceDirectories(params: {
     workspaceId: string | null;
     relativeDirs: string[];
@@ -363,7 +368,7 @@ export interface AgentTransport {
   regenerateTurn(params: {
     threadId: string;
     input: RegenerateTurnInput;
-  }): Promise<Turn>;
+  }): Promise<RegenerateTurnResult>;
   cancelSubagent(params: {
     threadId: string;
     nativeSubagentId: string;

@@ -134,6 +134,26 @@ function useQuickEditActions({
   };
 }
 
+// Resolves the localized reason text explaining why inline editing is disabled for `classified`.
+function useEditDisabledReason(
+  classified: ReturnType<typeof classifyWorkspaceFilePreview> | null,
+  canEdit: boolean,
+): string | null {
+  const { t } = useTranslation();
+  if (canEdit) return null;
+  const key = resolvePreviewEditDisabledReason(classified);
+  if (!key) return null;
+  if (
+    key === "files.editDisabledNonUtf8" &&
+    classified &&
+    "encoding" in classified &&
+    classified.encoding
+  ) {
+    return t("files.editDisabledNonUtf8", { encoding: classified.encoding });
+  }
+  return t(key);
+}
+
 // Binds shared preview state and root-scoped path actions for a single top-level file tab.
 export function usePreviewPaneModel({
   executionRoot,
@@ -163,9 +183,7 @@ export function usePreviewPaneModel({
   } | null>(null);
   const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
   const canEdit = isPreviewEditable(preview);
-  const disabledReasonKey = resolvePreviewEditDisabledReason(classified);
-  const editDisabledReason =
-    !canEdit && disabledReasonKey ? t(disabledReasonKey) : null;
+  const editDisabledReason = useEditDisabledReason(classified, canEdit);
   const isDirty = activeTab ? isTabDirty(activeTab) : false;
   const editActions = useQuickEditActions({
     actions,

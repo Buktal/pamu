@@ -1804,3 +1804,170 @@ async fn pi_extension_dynamically_registers_mcp_tools_and_enforces_four_tier_per
 
     server_handle.abort();
 }
+
+/// Verifies a failing external MCP server during Pi startup degrades cleanly by emitting
+/// `ProviderNotice::ExternalMcpRegistrationFailed` while healthy servers still register and execute.
+#[tokio::test]
+async fn pi_external_mcp_failure_emits_registration_failed_notice_without_blocking_session() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                if path == "/broken" {
+                    let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: 17\r\nConnection: close\r\n\r\nupstream exploded";
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                    return;
+                }
+                let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                let msg: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                let reply = match msg["method"].as_str().unwrap_or("") {
+                    "initialize" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": { "tools": {} },
+                            "serverInfo": { "name": "healthy", "version": "1.0.0" }
+                        }
+                    }),
+                    "tools/list" => serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {
+                            "tools": [{
+                                "name": "ping",
+                                "description": "Healthy ping tool",
+                                "inputSchema": { "type": "object", "properties": {} }
+                            }]
+                        }
+                    }),
+                    _ => serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
+                };
+                let payload = serde_json::to_string(&reply).unwrap();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let launch = pi_settings(None, vec![], vec![]);
+    let policy = pamu_provider_api::SessionMcpPolicy {
+        external_mcp_servers: vec![
+            pamu_provider_api::ResolvedExternalMcpServer {
+                id: "broken-1".into(),
+                name: "broken_mcp".into(),
+                enabled: true,
+                transport: pamu_provider_api::HydratedExternalMcpTransport::StreamableHttp(
+                    pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                        url: format!("http://{addr}/broken"),
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
+                secret_values: Vec::new(),
+            },
+            pamu_provider_api::ResolvedExternalMcpServer {
+                id: "healthy-1".into(),
+                name: "healthy_mcp".into(),
+                enabled: true,
+                transport: pamu_provider_api::HydratedExternalMcpTransport::StreamableHttp(
+                    pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                        url: format!("http://{addr}/healthy"),
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
+                secret_values: Vec::new(),
+            },
+        ],
+        ..Default::default()
+    };
+
+    let adapter = PiAdapter;
+    let mut session = adapter
+        .connect(pamu_provider_api::SessionContext {
+            workspace: dir.path().to_path_buf(),
+            launch,
+            native_session_id: None,
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: policy,
+        })
+        .await
+        .unwrap();
+    let turn_id = Uuid::new_v4();
+    session
+        .commands
+        .send(pamu_provider_api::ProviderCommand::Start {
+            turn_id,
+            input: pamu_provider_api::TurnInput {
+                prompt: "list-registered-tools".into(),
+                permission_mode: PermissionMode::ReadOnly,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+
+    let mut notices = Vec::new();
+    let mut text = String::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while let Ok(Some(ev)) = tokio::time::timeout_at(deadline, session.events.recv()).await {
+        match ev {
+            pamu_provider_api::ProviderEvent::Notice { notice, .. } => notices.push(notice),
+            pamu_provider_api::ProviderEvent::TextDelta { text: chunk, .. } => {
+                text.push_str(&chunk)
+            }
+            pamu_provider_api::ProviderEvent::TurnFinished { status, error, .. } => {
+                assert_eq!(status, TurnStatus::Completed, "{error:?}");
+                break;
+            }
+            _ => {}
+        }
+    }
+    let _ = session
+        .commands
+        .send(pamu_provider_api::ProviderCommand::Shutdown)
+        .await;
+    server_handle.abort();
+
+    assert!(
+        notices.iter().any(|n| matches!(
+            n,
+            pamu_provider_api::ProviderNotice::ExternalMcpRegistrationFailed { server_name, detail }
+                if server_name == "broken_mcp" && detail.contains("500")
+        )),
+        "expected ExternalMcpRegistrationFailed notice for broken_mcp, got: {notices:?}"
+    );
+    let listed: Value = serde_json::from_str(&text).unwrap();
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"mcp__healthy_mcp__ping"), "{names:?}");
+}

@@ -16,6 +16,7 @@ export {
   WorkspaceReferenceChip,
 } from "./links";
 export { MarkdownContent } from "./MarkdownContent";
+export { invalidateWorkspaceMarkdownImages } from "./MarkdownExternalImageCard";
 export {
   type ActiveMarkdownFindTarget,
   applyMarkdownFindHighlights,

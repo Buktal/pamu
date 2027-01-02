@@ -1,6 +1,7 @@
 /**
  * Confirmation dialog for moving a workspace file or directory to the OS trash,
- * warning explicitly when open preview tabs under the target have unsaved edits.
+ * escalating to an explicit permanent-delete confirmation strictly when OS trash
+ * is unavailable (`trash_unavailable`), while warning when open tabs have unsaved edits.
  */
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
 import { Trash2 } from "lucide-react";
@@ -8,18 +9,22 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { StatusAlert } from "@/components/StatusAlert";
+import type { WorkspaceFileDeleteMode } from "./useWorkspaceFileTreeCrud";
 
 export interface WorkspaceFileTrashDialogProps {
   target: WorkspaceDirectoryEntry | null;
+  mode?: WorkspaceFileDeleteMode;
   dirtyTabCount: number;
   busy: boolean;
   onConfirm: () => Promise<void>;
   onCancel: () => void;
 }
 
-// Renders a destructive confirmation modal before moving a workspace entry to OS trash.
+// Renders a destructive confirmation modal before moving a workspace entry to OS trash
+// or permanently deleting it after an explicit `trash_unavailable` escalation.
 export function WorkspaceFileTrashDialog({
   target,
+  mode = "trash",
   dirtyTabCount,
   busy,
   onConfirm,
@@ -27,6 +32,7 @@ export function WorkspaceFileTrashDialog({
 }: WorkspaceFileTrashDialogProps) {
   const { t } = useTranslation();
   const displayName = target?.name ?? "";
+  const isPermanent = mode === "permanent";
 
   return (
     <ConfirmDialog
@@ -39,8 +45,17 @@ export function WorkspaceFileTrashDialog({
       locked={busy}
       icon={<Trash2 />}
       contentTestId="workspace-file-trash-dialog"
-      title={t("files.trashDialogTitle")}
-      description={t("files.trashDialogDescription", { name: displayName })}
+      title={t(
+        isPermanent
+          ? "files.permanentDeleteDialogTitle"
+          : "files.trashDialogTitle",
+      )}
+      description={t(
+        isPermanent
+          ? "files.permanentDeleteDialogDescription"
+          : "files.trashDialogDescription",
+        { name: displayName },
+      )}
       footer={
         <>
           <Button
@@ -59,23 +74,36 @@ export function WorkspaceFileTrashDialog({
             size="sm"
             disabled={busy}
             onClick={() => void onConfirm()}
-            data-testid="workspace-file-trash-confirm"
+            data-testid={
+              isPermanent
+                ? "workspace-file-permanent-delete-confirm"
+                : "workspace-file-trash-confirm"
+            }
           >
-            {t("files.trashDialogConfirm")}
+            {t(
+              isPermanent
+                ? "files.permanentDeleteDialogConfirm"
+                : "files.trashDialogConfirm",
+            )}
           </Button>
         </>
       }
     >
-      {dirtyTabCount > 0 && (
+      {dirtyTabCount > 0 ? (
         <StatusAlert
           tone="warning"
           density="compact"
-          description={t("files.trashDialogDirtyWarning", {
-            name: displayName,
-            count: dirtyTabCount,
-          })}
+          description={t(
+            isPermanent
+              ? "files.permanentDeleteDialogDirtyWarning"
+              : "files.trashDialogDirtyWarning",
+            {
+              name: displayName,
+              count: dirtyTabCount,
+            },
+          )}
         />
-      )}
+      ) : null}
     </ConfirmDialog>
   );
 }

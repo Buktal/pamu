@@ -1,7 +1,8 @@
 //! Hard-bounded read-only file preview under the unified workspace path boundary (8 MiB text/image,
 //! 25 MiB binary documents). Uses streaming `Read::take` reads, NUL-byte + truncation-tolerant UTF-8
-//! binary detection (trimming 1–3 incomplete trailing UTF-8 bytes at the read cap so split multi-byte
-//! CJK/emoji characters are never misclassified as binary), base64 raster/document delivery, and SVG text.
+//! decoding (trimming 1–3 incomplete trailing UTF-8 bytes at the read cap), `chardetng` +
+//! `encoding_rs` read-only fallback for non-UTF-8 text without NUL bytes, base64 raster/document
+//! delivery, and SVG text.
 
 use std::{
     fs::{File, Metadata},
@@ -224,7 +225,52 @@ fn read_raster_image_preview(
     }
 }
 
-/// Classifies a bounded byte buffer as UTF-8 text or binary using NUL check + truncation-tolerant UTF-8 decoding.
+/// Decodes a NUL-free non-UTF-8 byte buffer using `chardetng` + `encoding_rs` for read-only preview.
+/// Rejects known non-text binary magic headers, BOM-prefixed invalid sequences, decode errors, and
+/// decoded C0/DEL control bytes so genuine binary blobs continue mapping to `Binary`.
+fn decode_non_utf8_text(bytes: &[u8], truncated: bool) -> Option<(String, String)> {
+    if let Some(kind) = infer::get(bytes) {
+        let mime = kind.mime_type();
+        if !mime.starts_with("text/") && mime != "application/xml" {
+            return None;
+        }
+    }
+    if encoding_rs::Encoding::for_bom(bytes).is_some() {
+        return None;
+    }
+
+    let mut detector = chardetng::EncodingDetector::new();
+    detector.feed(bytes, !truncated);
+    let encoding = detector.guess(None, false);
+
+    let mut decoder = encoding.new_decoder_without_bom_handling();
+    let mut decoded = String::with_capacity(bytes.len());
+    let mut offset = 0usize;
+    loop {
+        let (result, read, had_errors) =
+            decoder.decode_to_string(&bytes[offset..], &mut decoded, !truncated);
+        if had_errors {
+            return None;
+        }
+        offset += read;
+        match result {
+            encoding_rs::CoderResult::InputEmpty => break,
+            encoding_rs::CoderResult::OutputFull => {
+                decoded.reserve(bytes.len().saturating_sub(offset).max(64));
+            }
+        }
+    }
+
+    if decoded
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r' | '\u{000C}'))
+    {
+        return None;
+    }
+    Some((decoded, encoding.name().to_string()))
+}
+
+/// Classifies a bounded byte buffer as UTF-8 text, read-only non-UTF-8 text, or binary.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal preview builder carries bounded metadata fields from the open file handle"
@@ -249,7 +295,7 @@ fn classify_text_or_binary(
         });
     }
 
-    let decoded = match std::str::from_utf8(bytes) {
+    let utf8_decoded = match std::str::from_utf8(bytes) {
         Ok(text) => Some(text),
         // When the read stopped at the truncation cap, trim trailing 1–3 incomplete UTF-8 continuation bytes.
         Err(error) if truncated && error.error_len().is_none() => {
@@ -258,7 +304,28 @@ fn classify_text_or_binary(
         Err(_) => None,
     };
 
-    let Some(text) = decoded else {
+    if let Some(text) = utf8_decoded {
+        let display_text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+        let editable = !truncated && path_editable;
+        // Compute SHA-256 over the exact raw disk bytes only for editable (complete, contained) text files.
+        let content_sha256 = editable.then(|| sha256_hex(bytes));
+
+        return Ok(WorkspaceFilePreview::Text {
+            relative_path,
+            content: display_text.to_string(),
+            byte_length: total_byte_length,
+            line_count: display_text.lines().count(),
+            truncated,
+            limit_bytes,
+            extension,
+            content_sha256,
+            modified_unix_ms,
+            editable,
+            encoding: None,
+        });
+    }
+
+    let Some((decoded_text, detected_encoding)) = decode_non_utf8_text(bytes, truncated) else {
         let mime_type = binary_hint_mime_type(bytes, extension.as_deref());
         return Ok(WorkspaceFilePreview::Binary {
             relative_path,
@@ -268,22 +335,19 @@ fn classify_text_or_binary(
         });
     };
 
-    let display_text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let editable = !truncated && path_editable;
-    // Compute SHA-256 over the exact raw disk bytes only for editable (complete, contained) text files.
-    let content_sha256 = editable.then(|| sha256_hex(bytes));
-
+    let line_count = decoded_text.lines().count();
     Ok(WorkspaceFilePreview::Text {
         relative_path,
-        content: display_text.to_string(),
+        content: decoded_text,
         byte_length: total_byte_length,
-        line_count: display_text.lines().count(),
+        line_count,
         truncated,
         limit_bytes,
         extension,
-        content_sha256,
+        content_sha256: None,
         modified_unix_ms,
-        editable,
+        editable: false,
+        encoding: Some(detected_encoding),
     })
 }
 

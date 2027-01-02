@@ -303,32 +303,30 @@ function RemoteTransportFields({
         />
       )}
 
-      {(draft.authKind === "bearer" || draft.authKind === "custom_headers") && (
-        <SecretKeyValueRowsEditor
-          disabled={disabled}
-          rows={toSharedKvRows(draft.headerRows)}
-          label={t("extensions.mcp.form.headersLabel")}
-          addLabel={t("extensions.mcp.form.addHeader")}
-          keyLabel={t("extensions.mcp.form.headerKeyLabel")}
-          valueLabel={t("extensions.mcp.form.headerValueLabel")}
-          keyPlaceholder={t("extensions.mcp.form.headerKeyPlaceholder")}
-          valuePlaceholder={t("extensions.mcp.form.headerValuePlaceholder")}
-          secretPlaceholder={t("extensions.mcp.form.headerValuePlaceholder")}
-          sensitiveLabel={t("extensions.mcp.form.sensitiveToggle")}
-          removeLabel={t("extensions.mcp.form.removeHeader")}
-          maxRows={MAX_EXTERNAL_MCP_HEADERS}
-          maxNameBytes={MAX_EXTERNAL_MCP_KV_NAME_BYTES}
-          maxValueBytes={MAX_EXTERNAL_MCP_KV_VALUE_BYTES}
-          showColumnHeaders
-          rowIdPrefix="mcp-header"
-          getRowTestIds={(row) => ({
-            row: `mcp-header-row-${row.name || row.rowId}`,
-            maskedBadge: "mcp-header-stored-placeholder",
-            sensitiveToggle: `mcp-header-sensitive-${row.name || row.rowId}`,
-          })}
-          onChange={(next) => onPatch({ headerRows: fromSharedKvRows(next) })}
-        />
-      )}
+      <SecretKeyValueRowsEditor
+        disabled={disabled}
+        rows={toSharedKvRows(draft.headerRows)}
+        label={t("extensions.mcp.form.headersLabel")}
+        addLabel={t("extensions.mcp.form.addHeader")}
+        keyLabel={t("extensions.mcp.form.headerKeyLabel")}
+        valueLabel={t("extensions.mcp.form.headerValueLabel")}
+        keyPlaceholder={t("extensions.mcp.form.headerKeyPlaceholder")}
+        valuePlaceholder={t("extensions.mcp.form.headerValuePlaceholder")}
+        secretPlaceholder={t("extensions.mcp.form.headerValuePlaceholder")}
+        sensitiveLabel={t("extensions.mcp.form.sensitiveToggle")}
+        removeLabel={t("extensions.mcp.form.removeHeader")}
+        maxRows={MAX_EXTERNAL_MCP_HEADERS}
+        maxNameBytes={MAX_EXTERNAL_MCP_KV_NAME_BYTES}
+        maxValueBytes={MAX_EXTERNAL_MCP_KV_VALUE_BYTES}
+        showColumnHeaders
+        rowIdPrefix="mcp-header"
+        getRowTestIds={(row) => ({
+          row: `mcp-header-row-${row.name || row.rowId}`,
+          maskedBadge: "mcp-header-stored-placeholder",
+          sensitiveToggle: `mcp-header-sensitive-${row.name || row.rowId}`,
+        })}
+        onChange={(next) => onPatch({ headerRows: fromSharedKvRows(next) })}
+      />
     </>
   );
 }

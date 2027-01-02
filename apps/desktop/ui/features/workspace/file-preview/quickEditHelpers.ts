@@ -13,6 +13,76 @@ export const MAX_FILE_PREVIEW_PAYLOAD_BYTES = 32 * 1024 * 1024;
 export type OpenFileTabResult =
   { ok: true } | { ok: false; reason: "dirty_tab_limit" };
 
+// Applies one settled preview read result to a tab while keeping truncated text in source view.
+export function applyPreviewReadResult<
+  TTab extends {
+    viewMode: "rendered" | "source";
+    status:
+      | { kind: "loading"; token: number }
+      | { kind: "ready"; preview: WorkspaceFilePreview; payloadBytes: number }
+      | { kind: "error"; error: string }
+      | { kind: "evicted" };
+  },
+>(
+  current: TTab,
+  result:
+    | { kind: "ready"; preview: WorkspaceFilePreview }
+    | { kind: "error"; error: unknown }
+    | { kind: "evicted" },
+  formatError: (error: unknown) => string,
+): TTab {
+  return {
+    ...current,
+    viewMode:
+      result.kind === "ready" &&
+      result.preview.kind === "text" &&
+      result.preview.truncated
+        ? "source"
+        : current.viewMode,
+    status:
+      result.kind === "ready"
+        ? {
+            kind: "ready",
+            preview: result.preview,
+            payloadBytes: previewPayloadBytes(result.preview),
+          }
+        : result.kind === "evicted"
+          ? { kind: "evicted" }
+          : { kind: "error", error: formatError(result.error) },
+  };
+}
+
+// Validates optional 1-based line and end-line jump targets for opening a file preview tab.
+export function resolveRequestedLineRange(target: {
+  targetLine?: number;
+  targetEndLine?: number;
+}): { line: number; endLine: number } | null {
+  const line =
+    target.targetLine !== undefined &&
+    Number.isInteger(target.targetLine) &&
+    target.targetLine > 0
+      ? target.targetLine
+      : null;
+  if (line === null) return null;
+  const endLine =
+    target.targetEndLine !== undefined &&
+    Number.isInteger(target.targetEndLine) &&
+    target.targetEndLine >= line
+      ? target.targetEndLine
+      : line;
+  return { line, endLine };
+}
+
+// Deletes all map keys beginning with `prefix`.
+export function deleteMapKeysByPrefix(
+  map: Map<string, number>,
+  prefix: string,
+): void {
+  for (const key of map.keys()) {
+    if (key.startsWith(prefix)) map.delete(key);
+  }
+}
+
 // Counts retained display content rather than the original disk size of truncated previews.
 export function previewPayloadBytes(preview: WorkspaceFilePreview): number {
   if (preview.kind === "text") return utf8ByteLength(preview.content);
@@ -20,6 +90,68 @@ export function previewPayloadBytes(preview: WorkspaceFilePreview): number {
     return preview.dataBase64.length;
   }
   return 0;
+}
+
+// Compares two preview snapshots for display-equivalent content so background refreshes skip no-op updates.
+export function areWorkspaceFilePreviewsEqual(
+  left: WorkspaceFilePreview,
+  right: WorkspaceFilePreview,
+): boolean {
+  if (left.kind !== right.kind || left.relativePath !== right.relativePath) {
+    return false;
+  }
+  switch (left.kind) {
+    case "text":
+      return (
+        right.kind === "text" &&
+        left.content === right.content &&
+        left.byteLength === right.byteLength &&
+        left.lineCount === right.lineCount &&
+        left.truncated === right.truncated &&
+        left.limitBytes === right.limitBytes &&
+        left.extension === right.extension &&
+        left.contentSha256 === right.contentSha256 &&
+        left.editable === right.editable &&
+        (left.encoding ?? null) === (right.encoding ?? null)
+      );
+    case "image":
+      return (
+        right.kind === "image" &&
+        left.mimeType === right.mimeType &&
+        left.byteLength === right.byteLength &&
+        left.dataBase64 === right.dataBase64
+      );
+    case "too_large_image":
+      return (
+        right.kind === "too_large_image" &&
+        left.mimeType === right.mimeType &&
+        left.byteLength === right.byteLength &&
+        left.limitBytes === right.limitBytes
+      );
+    case "document":
+      return (
+        right.kind === "document" &&
+        left.documentKind === right.documentKind &&
+        left.mimeType === right.mimeType &&
+        left.byteLength === right.byteLength &&
+        left.dataBase64 === right.dataBase64
+      );
+    case "too_large_document":
+      return (
+        right.kind === "too_large_document" &&
+        left.documentKind === right.documentKind &&
+        left.mimeType === right.mimeType &&
+        left.byteLength === right.byteLength &&
+        left.limitBytes === right.limitBytes
+      );
+    case "binary":
+      return (
+        right.kind === "binary" &&
+        left.byteLength === right.byteLength &&
+        left.extension === right.extension &&
+        left.mimeType === right.mimeType
+      );
+  }
 }
 
 export interface WorkspaceFileEditState {
@@ -107,21 +239,29 @@ export function reconcileExternalPreviewForEditingTab<
     latest.contentSha256 !== null &&
     latest.contentSha256 === capturedBaseSha;
   if (unchanged) {
-    if (
+    const extensionChanged =
       tab.status.kind === "ready" &&
       tab.status.preview?.kind === "text" &&
-      tab.status.preview.extension !== latest.extension
-    ) {
-      return {
-        ...tab,
-        status: {
-          kind: "ready",
-          preview: latest,
-          payloadBytes: previewPayloadBytes(latest),
-        },
-      };
+      tab.status.preview.extension !== latest.extension;
+    const conflictCleared = Boolean(tab.edit?.conflict);
+    if (!extensionChanged && !conflictCleared) {
+      return null;
     }
-    return null;
+    return {
+      ...tab,
+      ...(extensionChanged
+        ? {
+            status: {
+              kind: "ready",
+              preview: latest,
+              payloadBytes: previewPayloadBytes(latest),
+            },
+          }
+        : {}),
+      ...(conflictCleared && tab.edit
+        ? { edit: { ...tab.edit, conflict: false } }
+        : {}),
+    };
   }
   if (isTabDirty(tab)) {
     return tab.edit ? { ...tab, edit: { ...tab.edit, conflict: true } } : null;
@@ -170,6 +310,7 @@ export function applySavedPreviewToTab<
 }
 
 export type PreviewEditDisabledReasonKey =
+  | "files.editDisabledNonUtf8"
   | "files.editDisabledTruncated"
   | "files.editDisabledReadOnly"
   | "files.editDisabledBinary"
@@ -191,6 +332,7 @@ export function resolvePreviewEditDisabledReason(
   ) {
     return "files.editDisabledDocument";
   }
+  if (classified.encoding) return "files.editDisabledNonUtf8";
   if (classified.truncated) return "files.editDisabledTruncated";
   if (!classified.editable) return "files.editDisabledReadOnly";
   return null;

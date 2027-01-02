@@ -32,8 +32,9 @@ export function resolveExtensionFileTarget(params: {
       relativePath: params.relativePath,
     };
   }
-  if (params.scope === "user_global" && params.displayPath?.startsWith("~/")) {
-    return { userExtensionPath: params.displayPath };
+  const trimmedDisplayPath = params.displayPath?.trim();
+  if (params.scope === "user_global" && trimmedDisplayPath) {
+    return { userExtensionPath: trimmedDisplayPath };
   }
   return null;
 }
