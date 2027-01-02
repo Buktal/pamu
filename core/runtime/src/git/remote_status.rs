@@ -50,11 +50,7 @@ pub(crate) fn collect_local_remote_status(
     parsed: &ParsedPorcelainStatus,
     config: &GitConfigSnapshot,
 ) -> LocalRemoteStatus {
-    let remotes = if has_legacy_remote_dirs(git_common_dir) {
-        read_local_remotes(cli, repo_root)
-    } else {
-        config.configured_remotes()
-    };
+    let remotes = read_configured_remotes(cli, repo_root, git_common_dir, config);
     let primary_remote =
         resolve_primary_remote_from_config(config, parsed.branch_name.as_deref(), &remotes);
     let needs_local_ahead =
@@ -97,6 +93,20 @@ pub(crate) fn collect_local_remote_status(
         behind_count: parsed.behind_count,
         default_branch,
         remotes,
+    }
+}
+
+/// Lists configured remote names from `config`, falling back to `git remote` when legacy dirs exist.
+pub(crate) fn read_configured_remotes(
+    cli: &GitCli,
+    repo_root: &Path,
+    git_common_dir: &Path,
+    config: &GitConfigSnapshot,
+) -> Vec<String> {
+    if has_legacy_remote_dirs(git_common_dir) {
+        read_local_remotes(cli, repo_root)
+    } else {
+        config.configured_remotes()
     }
 }
 
@@ -148,7 +158,7 @@ pub(crate) fn resolve_primary_remote_from_config(
 }
 
 /// Builds deduplicated ref patterns for a single batched `git for-each-ref` probe.
-fn collect_ref_probe_patterns(
+pub(crate) fn collect_ref_probe_patterns(
     primary_remote: Option<&str>,
     pamu_merge_base: Option<&str>,
 ) -> Vec<String> {

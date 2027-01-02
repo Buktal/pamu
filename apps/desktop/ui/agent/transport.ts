@@ -38,6 +38,7 @@ import type {
   GeneratedPullRequestDraft,
   GeneratePullRequestDraftRequest,
   GetWorkspaceExtensionsRequest,
+  GitBranchDiffFilesResult,
   GitBranchListResult,
   GitBranchMutationResult,
   GitChangedEvent,
@@ -396,6 +397,10 @@ export interface AgentTransport {
     workspaceId: string,
     worktreePath?: string | null,
   ): Promise<GitStatusSnapshot>;
+  getGitBranchDiffFiles(
+    workspaceId: string,
+    worktreePath?: string | null,
+  ): Promise<GitBranchDiffFilesResult>;
   getGitDiff(params: {
     workspaceId: string;
     path: string;

@@ -1,20 +1,27 @@
 //! Single-file Git diff execution enforcing the 8 MiB hard cap, diff config guardrails,
-//! binary detection, untracked unified diff generation, and bounded full-file context loading.
+//! binary detection, untracked unified diff generation, bounded full-file context loading,
+//! and cumulative `Branch vs Base` diff dispatch.
+
+mod branch_diff;
 
 use std::{fs::File, io::Read, path::Path};
 
-use crate::RuntimeError;
-
-use super::{
-    cli::{
-        DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, contains_nul_byte,
-        decode_utf8_prefix_tolerant, literal_pathspec, map_git_command_error,
-        normalize_git_posix_path, validate_and_resolve_repo_path,
+use crate::{
+    RuntimeError,
+    git::{
+        cli::{
+            DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, contains_nul_byte,
+            decode_utf8_prefix_tolerant, literal_pathspec, map_git_command_error,
+            normalize_git_posix_path, validate_and_resolve_repo_path,
+        },
+        types::{
+            GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitDiffResult, GitDiffScope,
+            GitUnavailableReason,
+        },
     },
-    types::{GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitDiffResult, GitDiffScope},
 };
 
-/// Reads the bounded single-file unified diff (unstaged, staged, or untracked) for one workspace path.
+/// Reads the bounded single-file unified diff (unstaged, staged, untracked, or branch-vs-base) for one workspace path.
 pub(crate) fn collect_file_diff(
     cli: &GitCli,
     workspace_path: &Path,
@@ -25,6 +32,10 @@ pub(crate) fn collect_file_diff(
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
     let repo_rel_path = validate_and_resolve_repo_path(&repo, raw_path)?;
+
+    if scope == GitDiffScope::BranchVsBase {
+        return branch_diff::collect_branch_file_diff(cli, &repo, &repo_rel_path);
+    }
 
     let mut args = vec![
         "-c".to_string(),
@@ -225,6 +236,17 @@ fn format_untracked_patch_prefix(repo_rel_path: &str, text_prefix: &str) -> Stri
     decode_utf8_prefix_tolerant(&bytes[..GIT_DIFF_TRUNCATED_PREFIX_BYTES])
 }
 
+/// Inspects a unified diff header to classify rename, new-file, and deleted-file markers.
+fn parse_patch_header_flags(patch: &str) -> (bool, bool, bool) {
+    let header = patch.split("\n@@ ").next().unwrap_or(patch);
+    let is_rename = header.contains("\nrename from ");
+    let is_new_file =
+        !is_rename && (header.contains("\nnew file mode ") || header.contains("\n--- /dev/null\n"));
+    let is_deleted_file = !is_rename
+        && (header.contains("\ndeleted file mode ") || header.contains("\n+++ /dev/null\n"));
+    (is_rename, is_new_file, is_deleted_file)
+}
+
 /// Loads bounded `oldContent` and `newContent` pairs for `<CodeView>` context expansion; omits both if either fails.
 fn load_complete_diff_contents(
     cli: &GitCli,
@@ -233,17 +255,17 @@ fn load_complete_diff_contents(
     scope: GitDiffScope,
     patch: &str,
 ) -> (Option<String>, Option<String>) {
-    let header = patch.split("\n@@ ").next().unwrap_or(patch);
-    let is_rename = header.contains("\nrename from ");
-    let is_new_file =
-        !is_rename && (header.contains("\nnew file mode ") || header.contains("\n--- /dev/null\n"));
-    let is_deleted_file = !is_rename
-        && (header.contains("\ndeleted file mode ") || header.contains("\n+++ /dev/null\n"));
+    let (is_rename, is_new_file, is_deleted_file) = parse_patch_header_flags(patch);
 
     let (old_content, new_content) = match scope {
         GitDiffScope::Staged => {
             let staged_rename_src = if is_rename || is_new_file {
-                resolve_staged_rename_source(cli, &repo.repo_root, repo_rel_path)
+                resolve_rename_source_from_name_status(
+                    cli,
+                    &repo.repo_root,
+                    &["diff", "--cached", "--name-status", "-z", "-M"],
+                    repo_rel_path,
+                )
             } else {
                 None
             };
@@ -274,6 +296,7 @@ fn load_complete_diff_contents(
             };
             (old, new)
         }
+        GitDiffScope::BranchVsBase => (None, None),
     };
 
     // Never return a half-populated content pair so UI never misinterprets an unreadable blob as an empty file.
@@ -283,20 +306,15 @@ fn load_complete_diff_contents(
     }
 }
 
-/// Resolves the raw staged rename source `old_path` when `repo_rel_path` is a staged rename destination.
-fn resolve_staged_rename_source(
+/// Resolves the rename source `old_path` matching `repo_rel_path` from a `git diff --name-status -z -M` invocation.
+fn resolve_rename_source_from_name_status(
     cli: &GitCli,
     repo_root: &Path,
+    args: &[&str],
     repo_rel_path: &str,
 ) -> Option<String> {
     let output = cli
-        .run(
-            repo_root,
-            &["diff", "--cached", "--name-status", "-z", "-M"],
-            &[],
-            DEFAULT_GIT_METADATA_MAX_BYTES,
-            None,
-        )
+        .run(repo_root, args, &[], DEFAULT_GIT_METADATA_MAX_BYTES, None)
         .ok()?;
     if !output.succeeded() {
         return None;
@@ -318,7 +336,7 @@ fn resolve_staged_rename_source(
 }
 
 /// Reads a Git blob (`<ref>:<path>`) up to `GIT_DIFF_MAX_BYTES`, returning `None` if missing, oversized, or binary.
-pub(super) fn read_git_blob_bounded(
+pub(in crate::git) fn read_git_blob_bounded(
     cli: &GitCli,
     repo_root: &Path,
     git_ref: &str,
@@ -359,7 +377,7 @@ fn read_worktree_file_bounded(path: &Path) -> Option<String> {
 }
 
 /// Detects Git's standard binary diff markers in unified patch output.
-pub(super) fn is_git_binary_patch(patch: &str) -> bool {
+pub(in crate::git) fn is_git_binary_patch(patch: &str) -> bool {
     patch.contains("GIT binary patch")
         || patch
             .lines()
@@ -382,17 +400,15 @@ fn binary_diff_result(path: String, scope: GitDiffScope) -> GitDiffResult {
 }
 
 /// Converts a repository-resolution unavailability reason into the matching `RuntimeError`.
-pub(crate) fn unavailable_reason_to_error(
-    reason: super::types::GitUnavailableReason,
-) -> RuntimeError {
+pub(crate) fn unavailable_reason_to_error(reason: GitUnavailableReason) -> RuntimeError {
     match reason {
-        super::types::GitUnavailableReason::GitUnavailable => {
+        GitUnavailableReason::GitUnavailable => {
             RuntimeError::Git(crate::error::GitError::Unavailable)
         }
-        super::types::GitUnavailableReason::NotRepository => {
+        GitUnavailableReason::NotRepository => {
             RuntimeError::Git(crate::error::GitError::NotRepository)
         }
-        super::types::GitUnavailableReason::WorkspaceUnavailable => {
+        GitUnavailableReason::WorkspaceUnavailable => {
             RuntimeError::Core(crate::error::RuntimeCoreError::WorkspaceNotFound)
         }
     }

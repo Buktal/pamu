@@ -103,13 +103,15 @@ export const INITIAL_WORKSPACE_GIT_STATE: WorkspaceGitDataState = {
   diffCacheOrder: [],
 };
 
-// Resolves the list of change entries for a given source scope inside a snapshot.
+// Resolves the list of working-tree change entries for a given source scope inside a snapshot.
 export function entriesForScope(
   snapshot: GitStatusSnapshot | null,
   scope: GitDiffScope,
 ): GitChangeEntry[] {
   if (!snapshot?.summary.available) return [];
-  return scope === "staged" ? snapshot.staged : snapshot.unstaged;
+  if (scope === "staged") return snapshot.staged;
+  if (scope === "unstaged") return snapshot.unstaged;
+  return [];
 }
 
 // Reconciles the selected file path against a fresh list of entries in the active scope.

@@ -104,15 +104,16 @@ export function buildUnstagedChangeRows(
   return rows;
 }
 
-// Builds flat virtualized rows for staged index entries.
+// Builds flat virtualized rows for staged index or branch-vs-base entries.
 export function buildStagedChangeRows(
   entries: readonly GitChangeEntry[],
+  scope: GitDiffScope = "staged",
 ): GitChangeVirtualRow[] {
   return entries.map((entry) => ({
     kind: "entry",
-    id: `staged:${entry.path}`,
+    id: `${scope}:${entry.path}`,
     entry,
-    scope: "staged",
+    scope,
   }));
 }
 
