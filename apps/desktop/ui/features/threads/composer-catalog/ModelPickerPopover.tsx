@@ -30,6 +30,7 @@ import type { TranslationKey } from "@/i18n";
 import {
   formatShortcutLabel,
   getShortcutSpec,
+  isImeComposing,
   useShortcut,
 } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
@@ -174,6 +175,16 @@ function ModelPickerProviderSubmenu({
   );
 }
 
+// Returns whether a capture-phase keydown should close the provider submenu without breaking IME composition.
+function shouldCloseSubmenuOnEscape(
+  submenuOpen: boolean,
+  event: React.KeyboardEvent<HTMLDivElement>,
+): boolean {
+  return (
+    submenuOpen && event.key === "Escape" && !isImeComposing(event.nativeEvent)
+  );
+}
+
 // Renders the interactive popover interior composing header, search, error banner, option list, and effort slider.
 export function ModelPickerContent({
   providerLabel,
@@ -246,7 +257,7 @@ export function ModelPickerContent({
   // Handles Escape inside the popover capture phase so closing the submenu preserves the outer picker.
   const handleContentKeyDownCapture = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (!submenuOpen || event.key !== "Escape") return;
+      if (!shouldCloseSubmenuOnEscape(submenuOpen, event)) return;
       event.preventDefault();
       event.stopPropagation();
       setSubmenuOpen(false);

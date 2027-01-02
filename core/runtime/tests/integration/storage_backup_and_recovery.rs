@@ -741,3 +741,63 @@ fn restore_recovers_database_with_corrupt_header_bytes_after_magic() {
         pamu_agent_runtime::CURRENT_SCHEMA_VERSION
     );
 }
+
+/// Verifies the pre-restore 2 GiB retention pre-check uses SQLite logical bytes (`page_size * page_count`)
+/// when readable instead of double-counting a large `-wal` sidecar on top of the main file.
+#[test]
+fn pre_restore_retention_precheck_uses_logical_bytes_without_double_counting_wal() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let snapshot_path = dir.path().join("good-snapshot.sqlite3");
+    seed_current_database(&db_path);
+    seed_current_database(&snapshot_path);
+
+    // Attach a sparse 2 GiB `-wal` file so `main_file.len() + wal.len() > MAX_BACKUP_TOTAL_BYTES`
+    // while SQLite's logical database size (`page_size * page_count`) stays tiny (~100 KiB).
+    let wal_path = dir.path().join("agent.sqlite3-wal");
+    fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&wal_path)
+        .unwrap()
+        .set_len(MAX_BACKUP_TOTAL_BYTES)
+        .unwrap();
+
+    let prepared = prepare_database_restore(&db_path, &snapshot_path).expect(
+        "readable SQLite page metadata must use logical_bytes instead of adding WAL physical size",
+    );
+    drop(prepared);
+
+    // Removing the WAL sidecar and pushing SQLite's logical size (`page_size * page_count`)
+    // above MAX_BACKUP_TOTAL_BYTES still rejects with SnapshotRetentionExceeded before shutdown.
+    fs::remove_file(&wal_path).unwrap();
+    let page_size: u64 = {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.pragma_query_value(None, "page_size", |row| row.get::<_, i64>(0))
+            .unwrap() as u64
+    };
+    let over_limit_pages = (MAX_BACKUP_TOTAL_BYTES / page_size) + 1;
+    let over_limit_bytes = over_limit_pages * page_size;
+    {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let mut header = [0u8; 100];
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&db_path)
+            .unwrap();
+        file.read_exact(&mut header).unwrap();
+        header[28..32].copy_from_slice(&(over_limit_pages as u32).to_be_bytes());
+        let change_counter = [header[24], header[25], header[26], header[27]];
+        header[92..96].copy_from_slice(&change_counter);
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.write_all(&header).unwrap();
+        file.set_len(over_limit_bytes).unwrap();
+    }
+
+    assert!(matches!(
+        prepare_database_restore(&db_path, &snapshot_path),
+        Err(StorageError::SnapshotRetentionExceeded)
+    ));
+}

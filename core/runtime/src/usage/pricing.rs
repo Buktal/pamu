@@ -408,7 +408,27 @@ fn lookup_model_pricing(
         "claude" => &["anthropic/", "claude/"],
         "codex" => &["openai/"],
         "antigravity" => &["gemini/", "google/", "vertex_ai/"],
-        _ => &["anthropic/", "openai/", "gemini/", "google/"],
+        _ => &[
+            "anthropic/",
+            "openai/",
+            "gemini/",
+            "google/",
+            "deepseek/",
+            "xai/",
+            "mistral/",
+            "cohere/",
+            "perplexity/",
+            "zhipuai/",
+            "zai/",
+            "moonshotai/",
+            "minimax/",
+            "alibaba/",
+            "qwen/",
+            "meta/",
+            "stepfun/",
+            "xiaomi/",
+            "nvidia/",
+        ],
     };
     for prefix in vendor_prefixes {
         let candidate = format!("{prefix}{stripped}");

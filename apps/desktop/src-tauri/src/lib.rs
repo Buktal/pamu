@@ -28,7 +28,8 @@ pub use lifecycle::startup::{
     HostStartupError, HostStartupErrorKind, LocalIpcConnectionGuard, Startup, ensure_main_window,
 };
 pub use lifecycle::window::{
-    MacOsMenuAccelerators, format_macos_menu_accelerator, resolve_macos_menu_accelerators,
+    MacOsMenuAccelerators, attach_windows_session_end_hook, format_macos_menu_accelerator,
+    resolve_macos_menu_accelerators,
 };
 
 /// Dispatches early windowless CLI subcommands before Tauri setup, or boots the desktop host.
