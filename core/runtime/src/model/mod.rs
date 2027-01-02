@@ -11,7 +11,7 @@ mod trace;
 pub use archive::{
     ArchivedThreadSort, ArchivedThreadsPage, ArchivedThreadsQuery, ArchivedWorkspaceCount,
     BatchDeleteThreadsResult, BatchThreadDeletePreview, DEFAULT_ARCHIVED_THREADS_PAGE_SIZE,
-    MAX_ARCHIVED_THREADS_PAGE_SIZE,
+    MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
 };
 pub use exit::{
     ActiveTurnSummary, ExitBlockerSource, PendingInteractionKind, PendingInteractionSummary,

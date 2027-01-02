@@ -20,11 +20,17 @@ pub const DEFAULT_ARCHIVED_THREADS_PAGE_SIZE: u32 = 50;
 /// Maximum accepted page size for a single archived threads page request.
 pub const MAX_ARCHIVED_THREADS_PAGE_SIZE: u32 = 200;
 
+/// Maximum archived thread IDs returned by a single batch-ID query (`list_archived_thread_ids`).
+pub const MAX_ARCHIVED_BATCH_IDS: usize = 10_000;
+
 /// Filter, ordering, and pagination parameters for listing archived threads.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchivedThreadsQuery {
     pub workspace_id: Option<Uuid>,
+    /// Filters strictly `workspace_id IS NULL` threads matching one exact `execution_root_path`.
+    #[serde(default)]
+    pub unassigned_execution_root: Option<String>,
     pub query: Option<String>,
     #[serde(default)]
     pub sort: ArchivedThreadSort,
@@ -34,11 +40,14 @@ pub struct ArchivedThreadsQuery {
     pub offset: Option<u32>,
 }
 
-/// Per-workspace archived thread count entry returned alongside a paginated archive page.
+/// Per-workspace (or per-unassigned execution root) archived thread count entry returned alongside a page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchivedWorkspaceCount {
     pub workspace_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub execution_root_path: Option<String>,
     pub count: u64,
 }
 

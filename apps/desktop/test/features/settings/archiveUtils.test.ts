@@ -326,7 +326,16 @@ describe("archive filter and expansion helpers", () => {
     const workspaceCounts = [
       { workspaceId: "ws-beta", count: 40 },
       { workspaceId: "ws-alpha", count: 65 },
-      { workspaceId: null, count: 3 },
+      {
+        workspaceId: null,
+        executionRootPath: "D:\\Scratch\\Unassigned",
+        count: 3,
+      },
+      {
+        workspaceId: null,
+        executionRootPath: "D:\\Scratch\\Other",
+        count: 7,
+      },
     ];
     expect(
       buildArchiveWorkspaceOptionsFromCounts(
@@ -348,6 +357,8 @@ describe("archive filter and expansion helpers", () => {
     );
     expect(keys.has("ws:ws-alpha")).toBe(true);
     expect(keys.has("ws:ws-beta")).toBe(true);
+    expect(keys.has("path:d:/scratch/unassigned")).toBe(true);
+    expect(keys.has("path:d:/scratch/other")).toBe(true);
 
     const groups = groupArchivedThreadsByWorkspace(
       [WS_ALPHA, WS_BETA],
@@ -357,5 +368,32 @@ describe("archive filter and expansion helpers", () => {
     );
     expect(groups).toHaveLength(1);
     expect(groups[0]?.totalCount).toBe(65);
+
+    const withUnassigned = groupArchivedThreadsByWorkspace(
+      [WS_ALPHA, WS_BETA],
+      [
+        ...pageOneOnlyAlpha,
+        makeArchivedThread({
+          id: "t-null-1",
+          workspaceId: null,
+          workspace: "D:\\Scratch\\Unassigned",
+        }),
+        makeArchivedThread({
+          id: "t-null-2",
+          workspaceId: null,
+          workspace: "D:\\Scratch\\Other",
+        }),
+      ],
+      "updatedAt",
+      workspaceCounts,
+    );
+    const firstUnassigned = withUnassigned.find(
+      (g) => g.workspacePath === "D:\\Scratch\\Unassigned",
+    );
+    const secondUnassigned = withUnassigned.find(
+      (g) => g.workspacePath === "D:\\Scratch\\Other",
+    );
+    expect(firstUnassigned?.totalCount).toBe(3);
+    expect(secondUnassigned?.totalCount).toBe(7);
   });
 });

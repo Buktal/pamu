@@ -198,6 +198,7 @@ function normalizeArchivedThreadsQuery(
 ): ArchivedThreadsQuery {
   return {
     workspaceId: query?.workspaceId ?? null,
+    unassignedExecutionRoot: query?.unassignedExecutionRoot ?? null,
     query: query?.query ?? null,
     sort: query?.sort ?? "updatedAt",
     limit: query?.limit ?? null,

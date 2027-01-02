@@ -81,10 +81,12 @@ function useArchiveRestoreHandlers(ctx: ArchiveActionContext) {
       setBusyRestoringGroup(true);
       try {
         const threadIds =
-          group.threads.length >= group.totalCount || group.workspaceId === null
+          group.threads.length >= group.totalCount
             ? group.threads.map((thread) => thread.id)
             : await listArchivedThreadIds({
                 workspaceId: group.workspaceId,
+                unassignedExecutionRoot:
+                  group.workspaceId === null ? group.workspacePath : null,
                 query:
                   ctx.normalizedQuery.length > 0 ? ctx.normalizedQuery : null,
                 sort: ctx.sort,
@@ -152,10 +154,7 @@ function useArchiveDeleteHandlers(ctx: ArchiveActionContext) {
         name: group.workspaceName,
         count: group.totalCount,
       });
-      if (
-        group.threads.length >= group.totalCount ||
-        group.workspaceId === null
-      ) {
+      if (group.threads.length >= group.totalCount) {
         setPendingBatchDelete({
           title,
           threadIds: group.threads.map((thread) => thread.id),
@@ -165,6 +164,8 @@ function useArchiveDeleteHandlers(ctx: ArchiveActionContext) {
       void openBatchDeleteWithIds(title, () =>
         listArchivedThreadIds({
           workspaceId: group.workspaceId,
+          unassignedExecutionRoot:
+            group.workspaceId === null ? group.workspacePath : null,
           query: ctx.normalizedQuery.length > 0 ? ctx.normalizedQuery : null,
           sort: ctx.sort,
         }),
