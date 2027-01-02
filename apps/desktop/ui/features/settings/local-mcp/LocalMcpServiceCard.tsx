@@ -3,7 +3,10 @@
  * flat master enable switch, local stdio client selector (`AppSelect`) with read-only monospace
  * config preview, copy action, single filled primary safe-write CTA, and optional HTTP access rows.
  */
-import type { LocalMcpClientTarget } from "@pamu/contracts";
+import type {
+  LocalMcpClientConfigPreview,
+  LocalMcpClientTarget,
+} from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle, Check, Copy, Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +17,9 @@ import {
   SettingsCard,
   SettingsRow,
 } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { LocalMcpHttpRows } from "./LocalMcpHttpRows";
@@ -26,6 +31,92 @@ import {
 export interface LocalMcpServiceCardProps {
   controller: LocalMcpSettingsController;
   settingsSearch: string;
+}
+
+// Renders client target path, setup status, and snippet preview with loading and error states.
+function LocalMcpClientPreviewArea({
+  clientPreview,
+  previewLoading,
+  previewError,
+  retryPreview,
+}: {
+  clientPreview: LocalMcpClientConfigPreview | null;
+  previewLoading: boolean;
+  previewError: string | null;
+  retryPreview: () => void;
+}) {
+  const { t } = useTranslation();
+
+  if (previewError) {
+    return (
+      <StatusAlert
+        tone="destructive"
+        density="compact"
+        data-testid="local-mcp-preview-error-alert"
+        icon={<AlertCircle />}
+        title={t("localMcp.previewErrorTitle")}
+        description={previewError}
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="local-mcp-preview-retry-button"
+            disabled={previewLoading}
+            onClick={retryPreview}
+          >
+            {t("localMcp.retryAction")}
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (previewLoading && !clientPreview) {
+    return (
+      <div
+        data-testid="local-mcp-preview-loading"
+        className="flex items-center gap-2 rounded-lg border border-border bg-surface-recessed px-3.5 py-3 text-sm text-subtle-foreground"
+      >
+        <AppSpinner className="size-3.5" />
+        <span>{t("localMcp.previewLoading")}</span>
+      </div>
+    );
+  }
+
+  if (!clientPreview) return null;
+
+  return (
+    <>
+      <div
+        data-testid="local-mcp-client-target"
+        className="flex flex-wrap items-center justify-between gap-2"
+      >
+        <span
+          data-testid="local-mcp-config-path"
+          title={clientPreview.configPath}
+          className="min-w-0 truncate font-mono text-sm text-subtle-foreground select-text"
+        >
+          {t("localMcp.configPathHint", { path: clientPreview.configPath })}
+        </span>
+        <StatusBadge
+          tone={clientPreview.alreadyConfigured ? "success" : "neutral"}
+          data-testid="local-mcp-client-configured-status"
+          className="shrink-0"
+        >
+          {clientPreview.alreadyConfigured
+            ? t("localMcp.clientAlreadyConfigured")
+            : t("localMcp.clientNotConfigured")}
+        </StatusBadge>
+      </div>
+      <pre
+        data-testid="local-mcp-client-snippet"
+        className="overflow-x-auto rounded-lg border border-border bg-surface-recessed px-3.5 py-2.5 font-mono text-sm leading-relaxed text-foreground select-text"
+      >
+        <code>{clientPreview.snippet}</code>
+      </pre>
+    </>
+  );
 }
 
 // Renders Card 1 (Service & access) with zero collapsibles and a single filled primary write CTA.
@@ -124,32 +215,12 @@ export function LocalMcpServiceCard({
           </div>
         </div>
 
-        {previewError ? (
-          <StatusAlert
-            tone="destructive"
-            density="compact"
-            data-testid="local-mcp-preview-error-alert"
-            icon={<AlertCircle />}
-            description={previewError}
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={retryPreview}
-              >
-                {t("localMcp.retryAction")}
-              </Button>
-            }
-          />
-        ) : (
-          <pre
-            data-testid="local-mcp-client-snippet"
-            className="overflow-x-auto rounded-lg border border-border bg-surface-recessed px-3.5 py-2.5 font-mono text-sm leading-relaxed text-foreground select-text"
-          >
-            <code>{snippetText}</code>
-          </pre>
-        )}
+        <LocalMcpClientPreviewArea
+          clientPreview={clientPreview}
+          previewLoading={previewLoading}
+          previewError={previewError}
+          retryPreview={retryPreview}
+        />
 
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -157,7 +228,7 @@ export function LocalMcpServiceCard({
             variant="outline"
             size="lg"
             data-testid="local-mcp-copy-config-button"
-            disabled={!snippetText}
+            disabled={previewLoading || !snippetText || previewError !== null}
             onClick={() => {
               if (snippetText) void copySnippet(snippetText);
             }}
@@ -176,7 +247,12 @@ export function LocalMcpServiceCard({
             variant="default"
             size="lg"
             data-testid="local-mcp-write-config-button"
-            disabled={writingConfig || previewLoading || previewError !== null}
+            disabled={
+              writingConfig ||
+              previewLoading ||
+              !clientPreview ||
+              previewError !== null
+            }
             onClick={() => void onWriteClientConfig()}
           >
             <Download data-icon="inline-start" />
@@ -234,6 +310,7 @@ export function LocalMcpServiceCard({
       {state.settings.enabled && state.settings.httpEnabled && (
         <LocalMcpHttpRows
           state={state}
+          stateLoading={controller.stateLoading}
           settingsSearch={settingsSearch}
           busy={busy}
           portDraft={controller.portDraft}

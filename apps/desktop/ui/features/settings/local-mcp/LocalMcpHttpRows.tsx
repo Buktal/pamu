@@ -1,16 +1,24 @@
 /**
  * Flat optional HTTP access rows rendered inside Local MCP Service Card 1 when HTTP is enabled:
  * inline error alert (strictly on port conflict or startup error), listen scope, numeric port,
- * explicit 127.0.0.1 endpoint URL copy row, and single masked Bearer token copy & rotate row.
+ * loopback/LAN endpoint URL row with host guidance, and masked Bearer token copy & confirmed rotate row.
  */
 import type {
   LocalMcpHttpBindMode,
   LocalMcpSettingsPatch,
   LocalMcpStateSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
+import type { TFunction } from "i18next";
 import { AlertCircle, Check, Copy, RefreshCw } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import {
+  ConfirmDialog,
+  ConfirmDialogBody,
+  type ConfirmDialogBodyProps,
+} from "@/components/ConfirmDialog";
 import { AppSelect, FormField, FormFieldError } from "@/components/FormField";
 import {
   AppTooltipContent,
@@ -21,13 +29,16 @@ import {
   matchesSettingsRowSearch,
   SettingsRow,
 } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { shouldSuppressImeKeyEvent } from "@/lib/ime";
+import { formatLocalMcpLanEndpointTemplate } from "./useLocalMcpSettings";
 
 export interface LocalMcpHttpRowsProps {
   state: LocalMcpStateSnapshot;
+  stateLoading: boolean;
   settingsSearch: string;
   busy: boolean;
   portDraft: string;
@@ -85,9 +96,103 @@ function LocalMcpHttpErrorBanner({
   );
 }
 
-// Renders the read-only explicit 127.0.0.1 URL row and single masked Bearer token copy/rotate row.
+// Builds shared destructive confirmation props for rotating the live HTTP Bearer token.
+function buildRegenerateTokenConfirmProps(
+  {
+    busy,
+    onCancel,
+    onConfirm,
+  }: {
+    busy: boolean;
+    onCancel: () => void;
+    onConfirm: () => Promise<void>;
+  },
+  t: TFunction,
+): ConfirmDialogBodyProps {
+  return {
+    busy,
+    tone: "destructive",
+    icon: <RefreshCw />,
+    title: t("localMcp.regenerateTokenConfirmTitle"),
+    description: t("localMcp.regenerateTokenConfirmDescription"),
+    footer: (
+      <>
+        <Button
+          type="button"
+          size="default"
+          variant="outline"
+          disabled={busy}
+          data-testid="local-mcp-regenerate-token-cancel"
+          onClick={onCancel}
+        >
+          {t("localMcp.cancelAction")}
+        </Button>
+        <Button
+          type="button"
+          size="default"
+          variant="destructive"
+          disabled={busy}
+          data-testid="local-mcp-regenerate-token-confirm"
+          onClick={() => void onConfirm()}
+        >
+          {busy && <AppSpinner data-icon="inline-start" />}
+          <span>{t("localMcp.regenerateTokenConfirmAction")}</span>
+        </Button>
+      </>
+    ),
+  };
+}
+
+// Renders the standalone destructive confirmation body for token rotation copy verification.
+export function RegenerateTokenConfirmDialogBody({
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ConfirmDialogBody
+      {...buildRegenerateTokenConfirmProps({ busy, onCancel, onConfirm }, t)}
+    />
+  );
+}
+
+// Renders the destructive confirmation dialog before rotating the live HTTP Bearer token.
+function RegenerateTokenConfirmDialog({
+  open,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !busy) onCancel();
+      }}
+      locked={busy}
+      closeLabel={t("localMcp.cancelAction")}
+      contentTestId="local-mcp-regenerate-token-dialog"
+      {...buildRegenerateTokenConfirmProps({ busy, onCancel, onConfirm }, t)}
+    />
+  );
+}
+
+// Renders the endpoint URL (loopback or LAN template) and masked Bearer token copy/confirmed-rotate rows.
 function LocalMcpHttpEndpointAndTokenRows({
   state,
+  stateLoading,
   settingsSearch,
   busy,
   onCopyHttpToken,
@@ -95,6 +200,7 @@ function LocalMcpHttpEndpointAndTokenRows({
 }: Pick<
   LocalMcpHttpRowsProps,
   | "state"
+  | "stateLoading"
   | "settingsSearch"
   | "busy"
   | "onCopyHttpToken"
@@ -103,6 +209,23 @@ function LocalMcpHttpEndpointAndTokenRows({
   const { t } = useTranslation();
   const [urlCopied, copyUrl] = useCopyFeedback();
   const [tokenCopied, copyToken] = useCopyFeedback(1800, onCopyHttpToken);
+  const [regenerateDialogOpen, setRegenerateDialogOpen] = useState(false);
+
+  const isLanMode = state.settings.httpBindMode === "lan";
+  const lanTemplate = isLanMode
+    ? formatLocalMcpLanEndpointTemplate(state)
+    : null;
+  const copyableEndpoint = isLanMode ? lanTemplate : state.httpUrl;
+  const copyUrlLabel = isLanMode
+    ? t("localMcp.copyUrlTemplateAction")
+    : t("localMcp.copyUrlAction");
+  const tokenDisplayText =
+    state.httpAuthTokenMasked ??
+    (stateLoading && state.hasHttpAuthToken
+      ? t("localMcp.httpTokenLoading")
+      : state.hasHttpAuthToken
+        ? "••••••••"
+        : t("localMcp.httpTokenNotGenerated"));
 
   return (
     <>
@@ -110,12 +233,22 @@ function LocalMcpHttpEndpointAndTokenRows({
         testId="local-mcp-http-url-row"
         label={t("localMcp.httpUrlLabel")}
         description={
-          <span
-            data-testid="local-mcp-http-url-value"
-            className="block truncate font-mono text-sm text-subtle-foreground"
-          >
-            {state.httpUrl ?? t("localMcp.httpUrlDescription")}
-          </span>
+          <div className="flex flex-col gap-0.5">
+            <span
+              data-testid="local-mcp-http-url-value"
+              className="block truncate font-mono text-sm text-subtle-foreground select-text"
+            >
+              {copyableEndpoint ?? t("localMcp.httpUrlDescription")}
+            </span>
+            {isLanMode && (
+              <span
+                data-testid="local-mcp-http-url-lan-guidance"
+                className="block text-sm text-subtle-foreground"
+              >
+                {t("localMcp.httpUrlLanGuidance")}
+              </span>
+            )}
+          </div>
         }
         controlWidth="auto"
         highlighted={matchesSettingsRowSearch(settingsSearch, [
@@ -123,7 +256,10 @@ function LocalMcpHttpEndpointAndTokenRows({
           "url",
           "endpoint",
           "127.0.0.1",
+          "lan",
+          "wsl",
           "地址",
+          "局域网",
         ])}
         control={
           <Tooltip>
@@ -134,10 +270,10 @@ function LocalMcpHttpEndpointAndTokenRows({
                   variant="outline"
                   size="icon-lg"
                   data-testid="local-mcp-copy-url-button"
-                  aria-label={t("localMcp.copyUrlAction")}
-                  disabled={!state.httpUrl}
+                  aria-label={copyUrlLabel}
+                  disabled={!copyableEndpoint}
                   onClick={() => {
-                    if (state.httpUrl) void copyUrl(state.httpUrl);
+                    if (copyableEndpoint) void copyUrl(copyableEndpoint);
                   }}
                 />
               }
@@ -146,9 +282,7 @@ function LocalMcpHttpEndpointAndTokenRows({
             </TooltipTrigger>
             <AppTooltipContent side="bottom">
               <span className="text-sm">
-                {urlCopied
-                  ? t("localMcp.copiedAction")
-                  : t("localMcp.copyUrlAction")}
+                {urlCopied ? t("localMcp.copiedAction") : copyUrlLabel}
               </span>
             </AppTooltipContent>
           </Tooltip>
@@ -159,12 +293,23 @@ function LocalMcpHttpEndpointAndTokenRows({
         testId="local-mcp-http-token-row"
         label={t("localMcp.httpTokenLabel")}
         description={
-          <span
-            data-testid="local-mcp-http-token-masked"
-            className="block truncate font-mono text-sm text-subtle-foreground"
-          >
-            {state.httpAuthTokenMasked ?? t("localMcp.httpTokenNotGenerated")}
-          </span>
+          <div className="flex flex-col gap-0.5">
+            <span
+              data-testid="local-mcp-http-token-masked"
+              className={cn(
+                "block truncate text-sm text-subtle-foreground",
+                state.httpAuthTokenMasked && "font-mono",
+              )}
+            >
+              {tokenDisplayText}
+            </span>
+            <span
+              data-testid="local-mcp-http-token-description"
+              className="block text-sm text-subtle-foreground"
+            >
+              {t("localMcp.httpTokenDescription")}
+            </span>
+          </div>
         }
         controlWidth="auto"
         highlighted={matchesSettingsRowSearch(settingsSearch, [
@@ -205,13 +350,23 @@ function LocalMcpHttpEndpointAndTokenRows({
               size="lg"
               data-testid="local-mcp-regenerate-token-button"
               disabled={busy}
-              onClick={() => void onRegenerateHttpToken()}
+              onClick={() => setRegenerateDialogOpen(true)}
             >
               <RefreshCw data-icon="inline-start" />
               {t("localMcp.regenerateTokenAction")}
             </Button>
           </>
         }
+      />
+
+      <RegenerateTokenConfirmDialog
+        open={regenerateDialogOpen}
+        busy={busy}
+        onCancel={() => setRegenerateDialogOpen(false)}
+        onConfirm={async () => {
+          await onRegenerateHttpToken();
+          setRegenerateDialogOpen(false);
+        }}
       />
     </>
   );
@@ -222,6 +377,7 @@ export function LocalMcpHttpRows(props: LocalMcpHttpRowsProps) {
   const { t } = useTranslation();
   const {
     state,
+    stateLoading,
     settingsSearch,
     busy,
     portDraft,
@@ -332,6 +488,7 @@ export function LocalMcpHttpRows(props: LocalMcpHttpRowsProps) {
 
       <LocalMcpHttpEndpointAndTokenRows
         state={state}
+        stateLoading={stateLoading}
         settingsSearch={settingsSearch}
         busy={busy}
         onCopyHttpToken={onCopyHttpToken}

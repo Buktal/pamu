@@ -22,7 +22,11 @@ import {
   LocalMcpSettingsSection,
   parseLocalMcpHttpPortInput,
 } from "@/features/settings/local-mcp";
-import type { LocalMcpSettingsController } from "@/features/settings/local-mcp/useLocalMcpSettings";
+import { RegenerateTokenConfirmDialogBody } from "@/features/settings/local-mcp/LocalMcpHttpRows";
+import {
+  formatLocalMcpLanEndpointTemplate,
+  type LocalMcpSettingsController,
+} from "@/features/settings/local-mcp/useLocalMcpSettings";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
 import i18n from "@/i18n";
@@ -79,6 +83,7 @@ function makeController(
   const state = overrides.state ?? makeState();
   return {
     state,
+    stateLoading: false,
     loadError: null,
     retryLoad: () => {},
     selectedClient: "antigravity",
@@ -197,14 +202,19 @@ describe("Settings -> Agents -> Local MCP Service", () => {
     expect(html).not.toContain('data-slot="collapsible"');
     expect(html).not.toContain('data-slot="toggle-group"');
 
-    // Healthy state renders zero error alerts and zero internal target file path diagnostics.
+    // Healthy state renders zero error alerts while displaying target config path and status before writing.
     expect(html).not.toContain('data-testid="local-mcp-http-error-alert"');
     expect(html).not.toContain('data-testid="local-mcp-write-error-alert"');
-    expect(html).not.toContain(preview.configPath);
+    expect(html).toContain('data-testid="local-mcp-config-path"');
+    expect(html).toContain(preview.configPath);
+    expect(html).toContain('data-testid="local-mcp-client-configured-status"');
+    expect(html).toContain("未配置");
 
-    // Explicit 127.0.0.1 URL and masked token render cleanly without plaintext secrets.
+    // Explicit 127.0.0.1 URL, masked token, and token rotation disconnect warning render cleanly.
     expect(html).toContain("http://127.0.0.1:41234/mcp");
     expect(html).toContain("pamu_mcp_••••••abcd");
+    expect(html).toContain('data-testid="local-mcp-http-token-description"');
+    expect(html).toContain("重生成将立即使旧令牌失效并断开当前 HTTP 连接。");
 
     // Single filled primary (`bg-primary`) button on the entire screen (Write config CTA).
     const primaryMatches = html.match(/bg-primary(?:\s|")/g) ?? [];
@@ -347,19 +357,214 @@ describe("Settings -> Agents -> Local MCP Service", () => {
       <LocalMcpServiceCard
         controller={makeController({
           clientPreview: null,
-          previewError: "Failed to render snippet",
+          previewError: "HomeDirUnavailable: Could not resolve home directory",
           portError: "Port must be an integer between 1024 and 65535.",
         })}
         settingsSearch=""
       />,
     );
     expect(html).toContain('data-testid="local-mcp-preview-error-alert"');
-    expect(html).toContain("Failed to render snippet");
+    expect(html).toContain('data-testid="local-mcp-preview-retry-button"');
+    expect(html).toContain("Could not load client config preview");
+    expect(html).toContain("HomeDirUnavailable");
+    expect(html).toContain("Retry");
     expect(html).not.toContain('data-testid="local-mcp-client-snippet"');
+    expect(html).not.toContain('data-testid="local-mcp-config-path"');
     expect(html).toMatch(
       /data-testid="local-mcp-write-config-button"[^>]*disabled=""|disabled=""[^>]*data-testid="local-mcp-write-config-button"/,
     );
     expect(html).toContain('data-testid="local-mcp-port-error"');
     expect(html).toContain("Port must be an integer between 1024 and 65535.");
+  });
+
+  test("shows target config path, alreadyConfigured status, and preview loading guard in zh-CN and en-US", async () => {
+    await i18n.changeLanguage("en-US");
+    const configuredHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          selectedClient: "cursor",
+          clientPreview: makePreview({
+            client: "cursor",
+            configPath: "/Users/dev/.cursor/mcp.json",
+            alreadyConfigured: true,
+          }),
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(configuredHtml).toContain(
+      "Target file: /Users/dev/.cursor/mcp.json",
+    );
+    expect(configuredHtml).toContain("Already configured");
+    expect(configuredHtml).not.toMatch(
+      /data-testid="local-mcp-write-config-button"[^>]*disabled=""|disabled=""[^>]*data-testid="local-mcp-write-config-button"/,
+    );
+
+    const loadingHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          clientPreview: null,
+          previewLoading: true,
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(loadingHtml).toContain('data-testid="local-mcp-preview-loading"');
+    expect(loadingHtml).toContain("Loading config preview…");
+    expect(loadingHtml).not.toContain('data-testid="local-mcp-client-snippet"');
+    expect(loadingHtml).toMatch(
+      /data-testid="local-mcp-write-config-button"[^>]*disabled=""|disabled=""[^>]*data-testid="local-mcp-write-config-button"/,
+    );
+
+    await i18n.changeLanguage("zh-CN");
+    const zhConfiguredHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          selectedClient: "cursor",
+          clientPreview: makePreview({
+            client: "cursor",
+            configPath: "/Users/dev/.cursor/mcp.json",
+            alreadyConfigured: true,
+          }),
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(zhConfiguredHtml).toContain("目标文件：/Users/dev/.cursor/mcp.json");
+    expect(zhConfiguredHtml).toContain("已配置");
+  });
+
+  test("prevents token hydration flash and keeps disconnect warning visible in both locales", async () => {
+    await i18n.changeLanguage("en-US");
+    const hydratingHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          stateLoading: true,
+          state: makeState({
+            hasHttpAuthToken: true,
+            httpAuthTokenMasked: null,
+          }),
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(hydratingHtml).toContain("Loading access token…");
+    expect(hydratingHtml).not.toContain(
+      "Generated automatically when HTTP is enabled",
+    );
+    expect(hydratingHtml).toContain(
+      "Regenerating immediately invalidates the old token and disconnects active HTTP sessions.",
+    );
+
+    const ungeneratedHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          stateLoading: false,
+          state: makeState({
+            hasHttpAuthToken: false,
+            httpAuthTokenMasked: null,
+          }),
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(ungeneratedHtml).toContain(
+      "Generated automatically when HTTP is enabled",
+    );
+
+    await i18n.changeLanguage("zh-CN");
+    const zhHydratingHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({
+          stateLoading: true,
+          state: makeState({
+            hasHttpAuthToken: true,
+            httpAuthTokenMasked: null,
+          }),
+        })}
+        settingsSearch=""
+      />,
+    );
+    expect(zhHydratingHtml).toContain("正在加载访问令牌…");
+    expect(zhHydratingHtml).not.toContain("启用 HTTP 后自动生成");
+    expect(zhHydratingHtml).toContain(
+      "重生成将立即使旧令牌失效并断开当前 HTTP 连接。",
+    );
+  });
+
+  test("renders LAN endpoint template and host guidance instead of bare 127.0.0.1 in LAN mode", async () => {
+    const lanState = makeState({
+      settings: {
+        ...DEFAULT_DESKTOP_SETTINGS.localMcp,
+        enabled: true,
+        httpEnabled: true,
+        httpBindMode: "lan",
+        httpPort: 41234,
+        httpAuthTokenSecretRef: "sec_00000000000000000000000000000001",
+      },
+      httpUrl: "http://127.0.0.1:41234/mcp",
+      httpBoundPort: 41234,
+    });
+    expect(formatLocalMcpLanEndpointTemplate(lanState)).toBe(
+      "http://<this-device-ip>:41234/mcp",
+    );
+
+    await i18n.changeLanguage("en-US");
+    const enHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({ state: lanState })}
+        settingsSearch=""
+      />,
+    );
+    expect(enHtml).toContain("http://&lt;this-device-ip&gt;:41234/mcp");
+    expect(enHtml).toContain('data-testid="local-mcp-http-url-lan-guidance"');
+    expect(enHtml).toContain("Replace &lt;this-device-ip&gt;");
+    expect(enHtml).not.toContain("http://127.0.0.1:41234/mcp");
+    expect(enHtml).toContain('aria-label="Copy template"');
+
+    await i18n.changeLanguage("zh-CN");
+    const zhHtml = renderWithQuery(
+      <LocalMcpServiceCard
+        controller={makeController({ state: lanState })}
+        settingsSearch=""
+      />,
+    );
+    expect(zhHtml).toContain("http://&lt;this-device-ip&gt;:41234/mcp");
+    expect(zhHtml).toContain('data-testid="local-mcp-http-url-lan-guidance"');
+    expect(zhHtml).toContain("替换为本机局域网 IP");
+    expect(zhHtml).not.toContain("http://127.0.0.1:41234/mcp");
+    expect(zhHtml).toContain('aria-label="复制模板"');
+  });
+
+  test("renders destructive token regeneration confirmation dialog copy in zh-CN and en-US", async () => {
+    await i18n.changeLanguage("en-US");
+    const enHtml = renderWithQuery(
+      <RegenerateTokenConfirmDialogBody
+        busy={false}
+        onCancel={() => {}}
+        onConfirm={async () => {}}
+      />,
+    );
+    expect(enHtml).toContain("Regenerate access token?");
+    expect(enHtml).toContain("Active HTTP clients will be disconnected");
+    expect(enHtml).toContain('data-testid="local-mcp-regenerate-token-cancel"');
+    expect(enHtml).toContain("Cancel");
+    expect(enHtml).toContain(
+      'data-testid="local-mcp-regenerate-token-confirm"',
+    );
+    expect(enHtml).toContain("Regenerate token");
+
+    await i18n.changeLanguage("zh-CN");
+    const zhHtml = renderWithQuery(
+      <RegenerateTokenConfirmDialogBody
+        busy={false}
+        onCancel={() => {}}
+        onConfirm={async () => {}}
+      />,
+    );
+    expect(zhHtml).toContain("重生成访问令牌？");
+    expect(zhHtml).toContain("外部客户端会被断开");
+    expect(zhHtml).toContain("取消");
+    expect(zhHtml).toContain("确认重生成");
   });
 });
