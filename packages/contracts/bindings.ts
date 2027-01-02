@@ -1027,7 +1027,7 @@ export type BatchArchiveThreadsResult = {
 	skippedThreadIds: string[],
 };
 
-/**  Outcome reported after batch-deleting archived threads and reclaiming freed SQLite pages. */
+/**  Outcome reported after batch-deleting threads and reclaiming freed SQLite pages. */
 export type BatchDeleteThreadsResult = {
 	deletedThreadIds: string[],
 	skippedThreadIds: string[],
