@@ -95,7 +95,8 @@
 
 | 常量                                                                                                  | 值                              |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                                         | `120 s` / `16`                  |
+| `WORKTREE_CREATE_TIMEOUT_SECS`（创建与重建）/ `MAX_PREVIOUS_WORKTREE_DIRS`                            | `120 s` / `16`                  |
+| `DEFAULT_RENAME_RETRY_DELAYS_MS`（`pamu-platform`，含 Worktree 删除同卷改名重试）                     | `50 / 100 / 200 / 400 ms`       |
 | `MAX_WORKTREE_INCLUDE_FILES` / `MAX_WORKTREE_INCLUDE_BYTES`                                           | `64` / `16 MiB`                 |
 | `MAX_WORKTREE_SETUP_COMMAND_CHARS`                                                                    | `8,192` 字符                    |
 | `WORKTREE_PROBE_CONCURRENCY`（`worktrees/reconcile.rs`）                                              | `4`                             |
