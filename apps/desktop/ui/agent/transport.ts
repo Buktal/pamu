@@ -255,6 +255,11 @@ export interface AgentTransport {
     relativePath: string;
     worktreePath?: string | null;
   }): Promise<WorkspaceEntryMutationResult>;
+  deleteWorkspaceEntryPermanently(params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceEntryMutationResult>;
   watchWorkspaceDirectories(params: {
     workspaceId: string | null;
     relativeDirs: string[];

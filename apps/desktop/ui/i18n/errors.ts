@@ -109,6 +109,7 @@ const zhErrorCodes = {
   workspace_write_too_large:
     "文件超过 8 MB 内置编辑上限，请使用外部编辑器修改。",
   workspace_entry_unwritable: "无法保存工作区文件，请检查文件权限或磁盘状态。",
+  trash_unavailable: "当前位置不支持系统回收站，无法将项目移入回收站。",
   invalid_workspace_path: "工作区路径越界或包含不允许访问的路径。",
   attachment_count_limit_exceeded: "单次发送最多可附带 32 个附件。",
   attachment_size_limit_exceeded: "单次发送附件合计体积不能超过 50 MB。",
@@ -390,6 +391,7 @@ const enErrorCodes = {
     "File exceeds the 8 MB inline editing limit. Open it in an external editor to edit.",
   workspace_entry_unwritable:
     "Unable to save the workspace file. Check file permissions or disk space.",
+  trash_unavailable: "System trash is unavailable for this location.",
   invalid_workspace_path:
     "The workspace path is outside the allowed workspace boundary.",
   attachment_count_limit_exceeded:

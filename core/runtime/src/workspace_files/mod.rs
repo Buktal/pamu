@@ -45,8 +45,8 @@ pub(crate) use self::{
     directory::list_workspace_directory,
     grep::grep_workspace_files,
     mutate::{
-        create_workspace_directory, create_workspace_file, rename_workspace_entry,
-        trash_workspace_entry,
+        create_workspace_directory, create_workspace_file, delete_workspace_entry_permanently,
+        rename_workspace_entry, trash_workspace_entry,
     },
     preview::read_workspace_file_preview,
     search_cache::WorkspaceFileIndexCache,

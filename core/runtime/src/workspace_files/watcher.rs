@@ -145,8 +145,9 @@ impl ActiveWatchSession {
         })
     }
 
-    /// Reconciles the requested path set without retaining stale native handles.
-    fn sync_paths(&mut self, desired: HashMap<PathBuf, String>) -> Result<usize, RuntimeError> {
+    /// Reconciles the requested path set best-effort without dropping healthy watches when a
+    /// single directory fails to register or unwatch.
+    fn sync_paths(&mut self, desired: HashMap<PathBuf, String>) -> usize {
         if self
             .pending
             .lock()
@@ -155,32 +156,12 @@ impl ActiveWatchSession {
         {
             self.debouncer.reset_pending();
         }
-        for path in self
-            .paths
-            .keys()
-            .filter(|path| !desired.contains_key(*path))
-        {
-            match self.debouncer.unwatch(path) {
-                Ok(()) => {}
-                Err(error)
-                    if matches!(
-                        error.kind,
-                        ErrorKind::WatchNotFound | ErrorKind::PathNotFound
-                    ) => {}
-                Err(error) => return Err(watch_error(error)),
-            }
-        }
-        let mut installed = HashMap::new();
-        for (path, label) in desired {
-            if !self.paths.contains_key(&path) {
-                match self.debouncer.watch(&path, RecursiveMode::NonRecursive) {
-                    Ok(()) => {}
-                    Err(error) if matches!(error.kind, ErrorKind::PathNotFound) => continue,
-                    Err(error) => return Err(watch_error(error)),
-                }
-            }
-            installed.insert(path, label);
-        }
+        let debouncer = &mut self.debouncer;
+        let installed =
+            reconcile_watch_entries(&self.paths, desired, |action, path| match action {
+                WatchAction::Unwatch => debouncer.unwatch(path),
+                WatchAction::Watch => debouncer.watch(path, RecursiveMode::NonRecursive),
+            });
         if self
             .pending
             .lock()
@@ -190,8 +171,62 @@ impl ActiveWatchSession {
             self.debouncer.reset_pending();
         }
         self.paths = installed;
-        Ok(self.paths.len())
+        self.paths.len()
     }
+}
+
+/// Operation dispatched by [`reconcile_watch_entries`] against a native watch backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WatchAction {
+    Watch,
+    Unwatch,
+}
+
+/// Reconciles `current` watched paths toward `desired`, skipping individual failing directories
+/// with a warning so one unreadable or OS-rejected directory never clears healthy workspace watches.
+pub(super) fn reconcile_watch_entries(
+    current: &HashMap<PathBuf, String>,
+    desired: HashMap<PathBuf, String>,
+    mut apply: impl FnMut(WatchAction, &Path) -> Result<(), notify::Error>,
+) -> HashMap<PathBuf, String> {
+    for (path, label) in current {
+        if desired.contains_key(path) {
+            continue;
+        }
+        match apply(WatchAction::Unwatch, path) {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.kind,
+                    ErrorKind::WatchNotFound | ErrorKind::PathNotFound
+                ) => {}
+            Err(error) => {
+                log::warn!(
+                    target: "pamu::workspace_files",
+                    "Failed to unwatch stale workspace directory '{label}': {error}"
+                );
+            }
+        }
+    }
+
+    let mut installed = HashMap::with_capacity(desired.len());
+    for (path, label) in desired {
+        if !current.contains_key(&path) {
+            match apply(WatchAction::Watch, &path) {
+                Ok(()) => {}
+                Err(error) if matches!(error.kind, ErrorKind::PathNotFound) => continue,
+                Err(error) => {
+                    log::warn!(
+                        target: "pamu::workspace_files",
+                        "Skipping workspace directory watch '{label}' after registration failure: {error}"
+                    );
+                    continue;
+                }
+            }
+        }
+        installed.insert(path, label);
+    }
+    installed
 }
 
 /// Manages a single active execution root's bounded directory subscriptions.
@@ -293,19 +328,17 @@ impl WorkspaceDirectoryWatcher {
                 )?);
             }
         }
-        let result = self
+        let count = self
             .active
             .as_mut()
             .expect("active root initialized")
             .sync_paths(desired);
-        if result.is_err() {
-            self.active = None;
-        }
-        result
+        Ok(count)
     }
 }
 
-/// Validates the retained watch targets through the shared workspace path boundary.
+/// Validates the retained watch targets through the shared workspace path boundary, skipping
+/// missing, non-directory, or unreadable individual directories without aborting healthy siblings.
 fn resolve_watch_paths(
     root: &Path,
     requested: &[String],
@@ -321,6 +354,12 @@ fn resolve_watch_paths(
                 crate::error::WorkspaceFileError::EntryNotFound
                 | crate::error::WorkspaceFileError::PathNotDirectory,
             )) => {}
+            Err(RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)) => {
+                log::warn!(
+                    target: "pamu::workspace_files",
+                    "Skipping unreadable workspace directory '{relative_dir}' from watch list"
+                );
+            }
             Err(error) => return Err(error),
         }
     }
@@ -349,7 +388,7 @@ fn is_ignored_watch_event_path(path: &Path) -> bool {
 
 /// Normalizes canonical native paths for lookup without additional filesystem I/O.
 fn watch_key(path: &Path) -> String {
-    normalize_identity_key(&dunce::simplified(path).to_string_lossy())
+    normalize_identity_key(&path.to_string_lossy())
 }
 
 /// Publishes pending refresh labels once and invalidates the linked workspace search index cache.

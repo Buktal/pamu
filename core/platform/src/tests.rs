@@ -1133,7 +1133,7 @@ mod paths {
     }
 
     /// Verifies `is_network_path` catches UNC, verbatim UNC, device namespace, and GLOBALROOT paths
-    /// while permitting local drive, verbatim local disk, and POSIX paths.
+    /// while permitting local drive, verbatim local disk, POSIX, and exact Windows WSL2 distro paths.
     #[test]
     fn is_network_path_classifies_unc_and_local_paths() {
         for network in [
@@ -1143,10 +1143,56 @@ mod paths {
             r"\\?\unc\server\share\file.txt",
             r"\\.\UNC\server\share\file.txt",
             r"\\?\GLOBALROOT\Device\Mup\server\share",
+            // Spoofed WSL hosts, empty/dot distro segments, WebDAV, and device namespaces must stay blocked.
+            r"\\wsl.localhost",
+            r"\\wsl.localhost\",
+            r"\\wsl.localhost\\Ubuntu\home",
+            r"\\wsl$",
+            r"\\wsl$\",
+            r"\\wsl.localhost\.",
+            r"\\wsl.localhost\..",
+            r"\\wsl$\..\evil\file.txt",
+            r"\\wsl.localhost\   \home",
+            r"\\wsl\Ubuntu\home\user",
+            r"\\wsl.evil.com\Ubuntu\home\user",
+            r"\\wsl.localhost.evil.com\Ubuntu\home\user",
+            r"\\wsl$evil\Ubuntu\home\user",
+            r"\\wsl-nas\share\file.txt",
+            r"\\wsl.localhost@SSL\Ubuntu\file.txt",
+            r"\\wsl.localhost:80\Ubuntu\file.txt",
+            r"\\?\UNC\wsl.localhost\",
+            r"\\?\UNC\wsl.evil.com\Ubuntu\home",
+            r"\\.\UNC\wsl.localhost\Ubuntu\home",
+            r"\\?\GLOBALROOT\Device\Mup\wsl.localhost\Ubuntu\home",
         ] {
+            assert!(
+                !is_wsl_unc_path(Path::new(network)),
+                "expected non-WSL path to fail WSL allowlist: {network}"
+            );
             assert!(
                 is_network_path(Path::new(network)),
                 "expected network path to be blocked: {network}"
+            );
+        }
+
+        for wsl in [
+            r"\\wsl.localhost\Ubuntu",
+            r"\\wsl.localhost\Ubuntu\home\dev\repo",
+            r"\\WSL.LOCALHOST\Ubuntu-24.04\home\dev",
+            r"\\wsl$\Ubuntu\home\dev\repo",
+            r"\\WSL$\Debian\src\lib.rs",
+            "//wsl.localhost/Ubuntu/home/dev",
+            "//wsl$/Ubuntu-22.04/workspace",
+            r"\\?\UNC\wsl.localhost\Ubuntu\home\dev",
+            r"\\?\unc\WSL$\Debian\repo",
+        ] {
+            assert!(
+                is_wsl_unc_path(Path::new(wsl)),
+                "expected valid WSL2 path to match allowlist: {wsl}"
+            );
+            assert!(
+                !is_network_path(Path::new(wsl)),
+                "expected valid WSL2 path to be permitted: {wsl}"
             );
         }
 
@@ -1157,10 +1203,119 @@ mod paths {
             "relative/path/file.txt",
         ] {
             assert!(
+                !is_wsl_unc_path(Path::new(local)),
+                "expected non-UNC local path not to match WSL allowlist: {local}"
+            );
+            assert!(
                 !is_network_path(Path::new(local)),
                 "expected local path to be permitted: {local}"
             );
         }
+    }
+
+    /// Verifies single-source extended-prefix normalization simplifies `\\?\UNC\...` and `\\?\<drive>:\...`
+    /// while preserving device/GLOBALROOT prefixes and supporting WSL2 root containment checks.
+    #[test]
+    fn normalize_extended_path_and_wsl_containment_stay_consistent() {
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev")),
+            Path::new(r"\\wsl.localhost\Ubuntu\home\dev")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\unc\WSL$\Debian\repo")),
+            Path::new(r"\\WSL$\Debian\repo")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\C:\Projects\pamu")),
+            Path::new(r"C:\Projects\pamu")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\?\GLOBALROOT\Device\Mup\server\share")),
+            Path::new(r"\\?\GLOBALROOT\Device\Mup\server\share")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new(r"\\.\UNC\server\share")),
+            Path::new(r"\\.\UNC\server\share")
+        );
+        assert_eq!(
+            normalize_extended_path(Path::new("/tmp/workspace/file.rs")),
+            Path::new("/tmp/workspace/file.rs")
+        );
+
+        #[cfg(windows)]
+        {
+            assert!(is_within_canonical_root(
+                Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\repo"),
+                Path::new(r"\\wsl.localhost\Ubuntu\home\dev\repo\src\main.rs"),
+            ));
+            assert!(!is_within_canonical_root(
+                Path::new(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\repo"),
+                Path::new(r"\\wsl.localhost\Ubuntu\home\dev\repo-2\secret.txt"),
+            ));
+        }
+    }
+
+    /// Verifies Windows 9P `FILE_SHARE_DELETE` pinning and unsupported attribute-query fallback
+    /// activate exclusively on validated WSL2 paths, keeping native NTFS paths strictly locked.
+    #[cfg(windows)]
+    #[test]
+    fn wsl_9p_compat_policies_apply_only_to_validated_wsl_paths() {
+        use std::io;
+
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+
+        let wsl_root = Path::new(r"\\wsl.localhost\Ubuntu\home\dev\repo");
+        let wsl_verbatim = Path::new(r"\\?\UNC\wsl$\Debian\repo");
+        let ntfs_root = Path::new(r"C:\Projects\pamu");
+        let smb_root = Path::new(r"\\wsl.evil.com\Ubuntu\repo");
+
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(wsl_root),
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        );
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(wsl_verbatim),
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+        );
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(ntfs_root),
+            FILE_SHARE_READ | FILE_SHARE_WRITE
+        );
+        assert_eq!(
+            crate::fs_atomic::windows_ancestor_pin_share_mode(smb_root),
+            FILE_SHARE_READ | FILE_SHARE_WRITE
+        );
+
+        let err_invalid_fn = io::Error::from_raw_os_error(1);
+        let err_not_supported = io::Error::from_raw_os_error(50);
+        let err_access_denied = io::Error::from_raw_os_error(5);
+
+        assert!(should_fallback_wsl_reparse_attr_query(
+            wsl_root,
+            &err_invalid_fn
+        ));
+        assert!(should_fallback_wsl_reparse_attr_query(
+            wsl_verbatim,
+            &err_not_supported
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            wsl_root,
+            &err_access_denied
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            ntfs_root,
+            &err_invalid_fn
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            ntfs_root,
+            &err_not_supported
+        ));
+        assert!(!should_fallback_wsl_reparse_attr_query(
+            smb_root,
+            &err_invalid_fn
+        ));
     }
 
     /// Verifies `resolve_local_canonical_path` resolves local symlinks/junctions, blocks network

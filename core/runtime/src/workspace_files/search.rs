@@ -179,20 +179,24 @@ fn classify_walk_entry(entry: &ignore::DirEntry) -> WalkEntryKind {
 
 /// Builds a `follow_links(false)` `ignore::Walk` for one verified local directory segment,
 /// deferring symlinks and Windows NTFS junctions into `pending_links` so network paths are
-/// rejected before any OS metadata probe.
+/// rejected before any OS metadata probe. Git repositories respect `.gitignore` and
+/// `.git/info/exclude` without hard-skipping unignored build directories; plain non-Git folders
+/// retain default build/dependency directory fallbacks.
 fn build_segment_walker(
     scan_dir: &Path,
     max_depth: usize,
     visited_dirs: Arc<Mutex<HashSet<PathBuf>>>,
     pending_links: Arc<Mutex<Vec<(PathBuf, usize)>>>,
 ) -> ignore::Walk {
-    WalkBuilder::new(scan_dir)
+    let in_git_repo = crate::workspace::find_git_dir(scan_dir).is_some();
+    let mut builder = WalkBuilder::new(scan_dir);
+    builder
         .hidden(false)
         .git_ignore(true)
-        .git_exclude(true)
+        .git_exclude(in_git_repo)
         .git_global(false)
-        .parents(false)
-        .require_git(false)
+        .parents(in_git_repo)
+        .require_git(in_git_repo)
         .follow_links(false)
         .max_depth(Some(max_depth))
         .sort_by_file_name(compare_file_names)
@@ -217,7 +221,9 @@ fn build_segment_walker(
                 }
                 WalkEntryKind::Skip => return false,
             };
-            if is_common_ignored_entry(name, is_dir) {
+            if name.eq_ignore_ascii_case(".DS_Store")
+                || (!in_git_repo && is_common_ignored_entry(name, is_dir))
+            {
                 return false;
             }
             if is_dir {
@@ -227,8 +233,8 @@ fn build_segment_walker(
                     .insert(entry.path().to_path_buf());
             }
             true
-        })
-        .build()
+        });
+    builder.build()
 }
 
 /// Emits regular files and directories yielded by `walker` mapped under `virtual_prefix`.
@@ -290,6 +296,7 @@ where
 {
     let mut links = std::mem::take(&mut *pending_links.lock().expect("lock poisoned"));
     links.sort_by(|a, b| a.0.cmp(&b.0));
+    let in_git_repo = crate::workspace::find_git_dir(&segment.scan_dir).is_some();
 
     for (link_path, rel_depth) in links {
         let Some(name_str) = link_path.file_name().and_then(|n| n.to_str()) else {
@@ -311,7 +318,9 @@ where
         if !is_dir && !resolved.is_file() {
             continue;
         }
-        if is_common_ignored_entry(name_str, is_dir) {
+        if name_str.eq_ignore_ascii_case(".DS_Store")
+            || (!in_git_repo && is_common_ignored_entry(name_str, is_dir))
+        {
             continue;
         }
         let gitignores = build_ancestor_gitignores(

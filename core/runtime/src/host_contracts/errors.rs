@@ -122,6 +122,7 @@ define_command_failure_codes!(
     WorkspaceFileConflict => "workspace_file_conflict",
     WorkspaceWriteTooLarge => "workspace_write_too_large",
     WorkspaceEntryUnwritable => "workspace_entry_unwritable",
+    TrashUnavailable => "trash_unavailable",
     GitUnavailable => "git_unavailable",
     GitNotRepository => "git_not_repository",
     GitInvalidPath => "git_invalid_path",

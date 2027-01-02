@@ -35,6 +35,7 @@ import {
   compactThread,
   createWorkspaceDirectory,
   createWorkspaceFile,
+  deleteWorkspaceEntryPermanently,
   exportThread,
   forkThread,
   generateCommitMessage,
@@ -474,6 +475,11 @@ describe("In-memory desktop bridge command wrappers", () => {
           parentDir: "src",
           kind: "file",
         }),
+        agent_delete_workspace_entry_permanently: () => ({
+          relativePath: "src/renamed.ts",
+          parentDir: "src",
+          kind: "file",
+        }),
         agent_git_watch_workspace: () => undefined,
         agent_list_worktree_start_refs: () => startRefs,
         agent_pr_list_thread_links: () => prLinks,
@@ -568,6 +574,16 @@ describe("In-memory desktop bridge command wrappers", () => {
     });
     expect(
       await trashWorkspaceEntry({
+        workspaceId: "ws-1",
+        relativePath: "src/renamed.ts",
+      }),
+    ).toEqual({
+      relativePath: "src/renamed.ts",
+      parentDir: "src",
+      kind: "file",
+    });
+    expect(
+      await deleteWorkspaceEntryPermanently({
         workspaceId: "ws-1",
         relativePath: "src/renamed.ts",
       }),
@@ -683,6 +699,14 @@ describe("In-memory desktop bridge command wrappers", () => {
       },
       {
         command: "agent_trash_workspace_entry",
+        args: {
+          workspaceId: "ws-1",
+          relativePath: "src/renamed.ts",
+          worktreePath: null,
+        },
+      },
+      {
+        command: "agent_delete_workspace_entry_permanently",
         args: {
           workspaceId: "ws-1",
           relativePath: "src/renamed.ts",
