@@ -54,6 +54,7 @@ struct MockRewindAdapter {
     fork_counter: Arc<AtomicUsize>,
     recorded_forks: Arc<StdMutex<Vec<RecordedRewindFork>>>,
     next_write: Arc<StdMutex<Option<(String, String)>>>,
+    hold_turn_gate: Arc<StdMutex<Option<tokio::sync::oneshot::Receiver<()>>>>,
 }
 
 impl MockRewindAdapter {
@@ -70,7 +71,14 @@ impl MockRewindAdapter {
             fork_counter: Arc::new(AtomicUsize::new(0)),
             recorded_forks: Arc::new(StdMutex::new(Vec::new())),
             next_write: Arc::new(StdMutex::new(None)),
+            hold_turn_gate: Arc::new(StdMutex::new(None)),
         }
+    }
+
+    fn hold_next_turn(&self) -> tokio::sync::oneshot::Sender<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self.hold_turn_gate.lock().unwrap() = Some(rx);
+        tx
     }
 
     fn set_fork_mode(&self, mode: MockForkMode) {
@@ -125,6 +133,7 @@ impl ProviderAdapter for MockRewindAdapter {
     ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         let id = self.id;
         let next_write = Arc::clone(&self.next_write);
+        let hold_turn_gate = Arc::clone(&self.hold_turn_gate);
         Box::pin(async move {
             let (commands, mut command_rx) = mpsc::channel(16);
             let (tx, events) = mpsc::channel(32);
@@ -153,6 +162,10 @@ impl ProviderAdapter for MockRewindAdapter {
                                     text: format!("reply: {}", input.prompt),
                                 })
                                 .await;
+                            let gate_rx = hold_turn_gate.lock().unwrap().take();
+                            if let Some(gate_rx) = gate_rx {
+                                let _ = gate_rx.await;
+                            }
                             let _ = tx
                                 .send(ProviderEvent::TurnFinished {
                                     turn_id,
@@ -642,4 +655,161 @@ async fn rewind_rejects_provider_without_fork_at_turn() {
         .unwrap_err();
     let _ = err;
     assert_eq!(services.runtime.threads().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn rewind_turn_1_skips_fork_at_turn_capability_check() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = setup_git_workspace(temp.path());
+    let adapter = Arc::new(MockRewindAdapter::new("mock-no-fork", false, false));
+    let services = open_services(temp.path(), Arc::clone(&adapter));
+
+    let source = services
+        .runtime
+        .create_thread(make_thread_input(repo.clone(), "mock-no-fork"))
+        .await
+        .unwrap();
+
+    let turn1 = run_turn_with_edit(
+        &services.runtime,
+        &adapter,
+        source.id,
+        "turn 1",
+        "v1\n",
+        vec![],
+    )
+    .await;
+
+    let result = services
+        .rewind_thread(RewindThreadRequest {
+            source_thread_id: source.id,
+            target_turn_id: turn1,
+            mode: RewindThreadMode::ConversationOnly,
+            target: ForkThreadTarget::CurrentRoot,
+            checkpoint: None,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await
+        .unwrap();
+
+    assert!(adapter.forks().is_empty());
+    assert_eq!(result.thread.native_session_id, None);
+    assert_eq!(result.thread.forked_from_thread_id, Some(source.id));
+    assert_eq!(services.runtime.threads().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn rewind_historical_turns_succeed_while_later_turn_is_running() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = setup_git_workspace(temp.path());
+    let adapter = Arc::new(MockRewindAdapter::new("mock-rewind-live", true, true));
+    let services = open_services(temp.path(), Arc::clone(&adapter));
+
+    let source = services
+        .runtime
+        .create_thread(make_thread_input(repo.clone(), "mock-rewind-live"))
+        .await
+        .unwrap();
+
+    let turn1 = run_turn_with_edit(
+        &services.runtime,
+        &adapter,
+        source.id,
+        "turn 1",
+        "v1\n",
+        vec![],
+    )
+    .await;
+    let turn2 = run_turn_with_edit(
+        &services.runtime,
+        &adapter,
+        source.id,
+        "turn 2",
+        "v2\n",
+        vec![],
+    )
+    .await;
+
+    // Start turn 3 and hold it in Running state.
+    let release_turn3 = adapter.hold_next_turn();
+    let turn3 = Uuid::new_v4();
+    services
+        .runtime
+        .send_turn(
+            source.id,
+            turn3,
+            TurnInput {
+                prompt: "turn 3 running".into(),
+                ..TurnInput::default()
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let snap = services.runtime.snapshot(source.id).await.unwrap();
+        if snap
+            .turns
+            .iter()
+            .any(|t| t.id == turn3 && t.status == TurnStatus::Running)
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    // Rewinding to completed turn 1 and turn 2 must succeed while turn 3 is still running.
+    let rewound_t1 = services
+        .rewind_thread(RewindThreadRequest {
+            source_thread_id: source.id,
+            target_turn_id: turn1,
+            mode: RewindThreadMode::ConversationOnly,
+            target: ForkThreadTarget::CurrentRoot,
+            checkpoint: None,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rewound_t1.thread.forked_from_thread_id, Some(source.id));
+
+    let rewound_t2 = services
+        .rewind_thread(RewindThreadRequest {
+            source_thread_id: source.id,
+            target_turn_id: turn2,
+            mode: RewindThreadMode::ConversationOnly,
+            target: ForkThreadTarget::CurrentRoot,
+            checkpoint: None,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rewound_t2.source_turn_id, Some(turn1));
+
+    // Rewinding the actively running turn 3 itself must still be rejected.
+    let active_err = services
+        .rewind_thread(RewindThreadRequest {
+            source_thread_id: source.id,
+            target_turn_id: turn3,
+            mode: RewindThreadMode::ConversationOnly,
+            target: ForkThreadTarget::CurrentRoot,
+            checkpoint: None,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await;
+    assert!(active_err.is_err());
+
+    let _ = release_turn3.send(());
+    assert_eq!(
+        wait_turn_terminal(&services.runtime, source.id, turn3).await,
+        TurnStatus::Completed
+    );
 }

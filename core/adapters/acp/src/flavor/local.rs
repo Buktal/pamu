@@ -68,7 +68,13 @@ pub fn build_spawn_command(
     resolved: &ResolvedAcpCommand,
     workspace: Option<&Path>,
 ) -> Result<tokio::process::Command, String> {
-    let mut command = process::cli_command(&resolved.executable)?;
+    let instance_path = resolved
+        .env_set
+        .iter()
+        .rev()
+        .find(|(key, value)| key.eq_ignore_ascii_case("PATH") && !value.trim().is_empty())
+        .map(|(_, value)| std::ffi::OsStr::new(value));
+    let mut command = process::cli_command_with_path(&resolved.executable, instance_path)?;
     command.args(&resolved.args);
     if let Some(dir) = workspace {
         command.current_dir(dir);

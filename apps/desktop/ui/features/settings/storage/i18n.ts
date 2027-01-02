@@ -38,15 +38,15 @@ export const storageLocale = defineLocaleBundle({
       usageResetDone: "已清除本地用量统计。",
       resetCredentialsTitle: "清除已保存凭据",
       resetCredentialsDescription:
-        "清除已保存的 API 密钥、外部 MCP 与代理凭据，不影响对话与工作区文件。",
+        "清除已保存的 API 密钥、外部 MCP 与代理凭据并关闭本地 MCP HTTP 接入，不影响对话与工作区文件。",
       resetCredentialsAction: "清除凭据",
       confirmResetCredentials: "清除已保存凭据？",
       resetCredentialsWarning:
-        "清除后无法恢复，相关智能体、MCP 与代理需重新填写密钥或密码。",
-      resetCredentialsImpactRemoved: "API 密钥、外部 MCP 凭据与代理密码",
+        "清除后无法恢复，相关智能体、外部 MCP 与代理需重新填写密钥或密码，且会同步关闭本地 MCP HTTP 接入。",
+      resetCredentialsImpactRemoved:
+        "API 密钥、外部 MCP 凭据、代理密码与本地 MCP HTTP 令牌（并关闭本地 MCP HTTP）",
       resetCredentialsImpactRetained: "对话记录、应用设置与工作区文件",
       confirmResetCredentialsAction: "清除凭据",
-      ackResetCredentials: "确认清除所有已保存凭据",
       resetTitle: "重置本地数据",
       resetDescription:
         "永久删除本地对话、定时任务、用量统计与附件并重启，保留设置、凭据与工作区文件。",
@@ -111,16 +111,15 @@ export const storageLocale = defineLocaleBundle({
       usageResetDone: "Local usage statistics cleared.",
       resetCredentialsTitle: "Clear saved credentials",
       resetCredentialsDescription:
-        "Clear saved API keys, external MCP secrets, and proxy passwords without affecting chats or workspace files.",
+        "Clear saved API keys, external MCP secrets, and proxy passwords and disable Local MCP HTTP access without affecting chats or workspace files.",
       resetCredentialsAction: "Clear credentials",
       confirmResetCredentials: "Clear saved credentials?",
       resetCredentialsWarning:
-        "Cannot be undone. Re-enter keys or passwords for affected agents, MCP servers, and proxies.",
+        "Cannot be undone. Re-enter keys or passwords for affected agents, external MCP servers, and proxies; Local MCP HTTP access will also be disabled.",
       resetCredentialsImpactRemoved:
-        "API keys, external MCP secrets, and proxy passwords",
+        "API keys, external MCP secrets, proxy passwords, and Local MCP HTTP tokens (disables Local MCP HTTP)",
       resetCredentialsImpactRetained: "Chats, settings, and workspace files",
       confirmResetCredentialsAction: "Clear credentials",
-      ackResetCredentials: "Clear all saved credentials",
       resetTitle: "Reset local data",
       resetDescription:
         "Permanently delete local chats, scheduled tasks, usage stats, and attachments and restart; settings and credentials stay.",

@@ -313,6 +313,30 @@ pub fn expand_user_remote_url(raw_url: &str) -> Result<String, EnvExpandError> {
     Ok(expanded.url)
 }
 
+/// Expanded user-managed remote MCP endpoint URL, custom headers, and resolved secret values.
+pub struct ExpandedUserRemoteFields {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub expanded_secrets: Vec<String>,
+}
+
+/// Expands `${env:VAR}` placeholders across a user-managed remote MCP URL and custom headers
+/// (`allow_bare_var = false`), validates the expanded URL, and returns resolved secret values
+/// for exact-value redaction alongside the expanded fields.
+pub fn expand_user_remote_url_and_headers(
+    raw_url: &str,
+    raw_headers: &[(String, String)],
+) -> Result<ExpandedUserRemoteFields, EnvExpandError> {
+    let mut expanded_secrets = Vec::new();
+    let expanded =
+        expand_remote_transport_fields(raw_url, raw_headers, None, false, &mut expanded_secrets)?;
+    Ok(ExpandedUserRemoteFields {
+        url: expanded.url,
+        headers: expanded.headers,
+        expanded_secrets,
+    })
+}
+
 /// Expands placeholders inside an in-memory hydrated MCP server definition and validates remote
 /// URLs post-expansion. Only `workspace:*` entries allow `${VAR}` / `${VAR:-default}` syntax.
 pub fn expand_resolved_server(

@@ -216,18 +216,27 @@ export function groupArchivedThreadsByWorkspace(
   return groups;
 }
 
-// Derives unique registered workspace filter options from SQLite per-workspace archive counts.
+// Derives unique registered workspace filter options from SQLite per-workspace/orphan archive counts.
 export function buildArchiveWorkspaceOptionsFromCounts(
   workspaces: readonly Workspace[],
   workspaceCounts: readonly ArchivedWorkspaceCount[],
 ): ArchiveWorkspaceOption[] {
+  const { workspaceByPath } = buildWorkspaceLookup(workspaces);
   const counts = new Map<string, number>();
   for (const entry of workspaceCounts) {
-    if (entry.workspaceId && entry.count > 0) {
+    if (entry.count <= 0) continue;
+    if (entry.workspaceId) {
       counts.set(
         entry.workspaceId,
         (counts.get(entry.workspaceId) ?? 0) + entry.count,
       );
+    } else if (entry.executionRootPath) {
+      const matched = workspaceByPath.get(
+        normalizeExecutionRootPathKey(entry.executionRootPath),
+      );
+      if (matched) {
+        counts.set(matched.id, (counts.get(matched.id) ?? 0) + entry.count);
+      }
     }
   }
 

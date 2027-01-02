@@ -364,6 +364,8 @@ function useScheduleEditorState(
     validatingSaveRef.current = false;
     setIsValidatingSave(false);
     setEditorDraft(null);
+    setInitialSnapshot("");
+    setDetailTab("config");
     setFormError(null);
   }, []);
 
@@ -535,6 +537,8 @@ function useScheduleRowActions(
   );
   const runNowAsyncRef = useRef(mutations.runNowMutation.mutateAsync);
   runNowAsyncRef.current = mutations.runNowMutation.mutateAsync;
+  const editorDraftIdRef = useRef(editorDraftId);
+  editorDraftIdRef.current = editorDraftId;
 
   const handleRunNow = useCallback(
     (task: ScheduledTask) => {
@@ -556,18 +560,12 @@ function useScheduleRowActions(
     try {
       await mutations.deleteMutation.mutateAsync(target.id);
       setPendingDelete(null);
-      if (editorDraftId === target.id) onClearDeletedEditor();
+      if (editorDraftIdRef.current === target.id) onClearDeletedEditor();
       appToast.success(t("schedules.deletedToast"));
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
-  }, [
-    editorDraftId,
-    mutations.deleteMutation,
-    onClearDeletedEditor,
-    pendingDelete,
-    t,
-  ]);
+  }, [mutations.deleteMutation, onClearDeletedEditor, pendingDelete, t]);
 
   const handleEnableCloseToTray = useCallback(async () => {
     const ok = await setCloseToTray(true);
@@ -595,6 +593,9 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
   const tasksQuery = useScheduledTasksQuery(true);
   const mutations = useScheduledTaskMutations();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const trayAvailable = useSettingsStore(
+    (state) => state.hostInfo.trayAvailable,
+  );
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
   const toggleState = usePerItemToggleState(mutations.toggleMutation, t);
 
@@ -608,7 +609,7 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
   const rowActions = useScheduleRowActions(
     mutations,
     editor.editorDraft?.id ?? null,
-    () => editor.setEditorDraft(null),
+    editor.closeEditor,
     t,
   );
 
@@ -643,7 +644,10 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
     runs: runsQuery.data ?? [],
     runsLoading: runsQuery.isLoading,
     showCloseToTrayWarning:
-      platform !== "macos" && filters.enabledCount > 0 && !closeToTray,
+      platform !== "macos" &&
+      trayAvailable &&
+      filters.enabledCount > 0 &&
+      !closeToTray,
     togglingTaskIds: toggleState.togglingTaskIds,
     handleToggle: toggleState.handleToggle,
     ...editor,

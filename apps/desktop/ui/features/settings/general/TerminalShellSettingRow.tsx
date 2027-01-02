@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { AlertTriangle, Check } from "lucide-react";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
 import { AppSelect, type AppSelectOption } from "@/components/FormField";
 import {
   matchesSettingsRowSearch,
@@ -29,6 +30,7 @@ export interface TerminalShellSettingRowViewProps {
   highlighted?: boolean;
   onSelectAuto: () => Promise<boolean>;
   onSelectShell: (shell: string) => Promise<boolean>;
+  onBrowse: () => Promise<boolean>;
 }
 
 // Lists platform shell candidates alongside any detected or previously saved custom shell path.
@@ -48,13 +50,14 @@ function resolveShellOptions(
   return [...set];
 }
 
-// Pure presentational single-dropdown row for Default Terminal inside Settings -> General.
+// Pure presentational row for Default Terminal inside Settings -> General with preset dropdown and path picker.
 export function TerminalShellSettingRowView({
   state,
   platform,
   highlighted = false,
   onSelectAuto,
   onSelectShell,
+  onBrowse,
 }: TerminalShellSettingRowViewProps) {
   const { t } = useTranslation();
   const busy = state.saving || state.picking;
@@ -95,21 +98,36 @@ export function TerminalShellSettingRowView({
       <SettingsRow
         label={t("settings.general.terminalShell.label")}
         description={t("settings.general.terminalShell.description")}
+        controlWidth="auto"
         control={
-          <AppSelect
-            value={selectedValue}
-            disabled={busy}
-            options={selectOptions}
-            ariaLabel={t("settings.general.terminalShell.label")}
-            testId="terminal-shell-preset-trigger"
-            onValueChange={(next) => {
-              if (next === AUTO_SHELL_VALUE) {
-                void onSelectAuto();
-              } else {
-                void onSelectShell(next);
-              }
-            }}
-          />
+          <div className="flex w-full max-w-80 min-w-0 items-center justify-end gap-2 sm:w-auto">
+            <AppSelect
+              value={selectedValue}
+              disabled={busy}
+              options={selectOptions}
+              ariaLabel={t("settings.general.terminalShell.label")}
+              testId="terminal-shell-preset-trigger"
+              triggerClassName="min-w-0 max-w-52 sm:w-48"
+              onValueChange={(next) => {
+                if (next === AUTO_SHELL_VALUE) {
+                  void onSelectAuto();
+                } else {
+                  void onSelectShell(next);
+                }
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              data-testid="terminal-shell-browse"
+              disabled={busy}
+              onClick={() => void onBrowse()}
+              className="shrink-0"
+            >
+              {t("settings.general.terminalShell.browseAction")}
+            </Button>
+          </div>
         }
       />
 
@@ -197,6 +215,7 @@ export function TerminalShellSettingRow() {
         controller.setDraft(shell);
         return controller.save();
       }}
+      onBrowse={controller.browse}
     />
   );
 }

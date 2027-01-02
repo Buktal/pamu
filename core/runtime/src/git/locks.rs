@@ -1,8 +1,10 @@
 //! Weak-referenced per-repository async lock primitives preventing concurrent local `git` CLI
-//! write subprocesses from racing on shared metadata (`common_dir`), branches, or worktree indexes (`git_dir`).
+//! write subprocesses from racing on worktree admin metadata (`worktree_admin`), shared repository
+//! metadata (`common_dir`), branches (`branch`), or worktree indexes (`git_dir`).
 //!
 //! Strict global lock order to prevent deadlocks:
-//! `common_dir` (`read` or `write`) -> `worktree_add` -> `branch` -> `git_dir`. Never acquire a higher-tier lock while holding a lower one.
+//! `worktree_admin` (Mutex) -> `common_dir` (`read` or `write`) -> `branch` (Mutex) -> `git_dir` (Mutex).
+//! Never acquire a higher-tier lock while holding a lower one.
 
 use std::{
     collections::HashMap,
@@ -41,8 +43,8 @@ impl WeakKeyedLocks {
     }
 }
 
-/// Weak-referenced per-key async `RwLock` table allowing parallel read-side worktree operations
-/// while serializing shared repository metadata mutations (`prune`, `remove`, `create_branch`).
+/// Weak-referenced per-key async `RwLock` table allowing parallel read-side worktree and branch
+/// operations while serializing ultra-short `.git/config` writes (such as `pamu-merge-base`).
 #[derive(Default)]
 pub(crate) struct WeakKeyedRwLocks {
     entries: AsyncMutex<HashMap<String, Weak<AsyncRwLock<()>>>>,
@@ -75,42 +77,51 @@ impl WeakKeyedRwLocks {
 }
 
 /// Shared lock coordinator across `GitService`, `CheckpointService`, and `ManagedWorktreeService`.
-/// Enforces fixed acquisition order: `common_dir` -> `worktree_add` -> `branch` -> `git_dir`.
-/// `checkpoint_capture` is an independent lock tier decoupled from `common_dir -> worktree_add -> branch -> git_dir`
+/// Enforces fixed acquisition order: `worktree_admin` -> `common_dir` -> `branch` -> `git_dir`.
+/// `checkpoint_capture` is an independent lock tier decoupled from `worktree_admin -> common_dir -> branch -> git_dir`
 /// and must never be nested inside or acquire those tiers, preventing local Git writes from blocking turns.
 #[derive(Default)]
 pub(crate) struct GitLockCoordinator {
+    worktree_admin_locks: WeakKeyedLocks,
     common_dir_locks: WeakKeyedRwLocks,
-    worktree_add_locks: WeakKeyedLocks,
     branch_locks: WeakKeyedLocks,
     git_dir_locks: WeakKeyedLocks,
     checkpoint_capture_locks: WeakKeyedLocks,
 }
 
 impl GitLockCoordinator {
-    /// Acquires a shared read guard on `common_dir_key` (allows concurrent checkouts/fetches, blocks prune/remove).
+    /// Serializes `.git/worktrees` administrative metadata mutations (`worktree add`, `unlock`,
+    /// `prune`, rebuild checkout, and creation rollback) per repository without blocking sibling
+    /// commits, branch operations, or lock-free filesystem deletion.
+    pub(crate) async fn lock_worktree_admin(&self, common_dir_key: &str) -> OwnedMutexGuard<()> {
+        self.worktree_admin_locks.lock_owned(common_dir_key).await
+    }
+
+    /// Acquires a shared read guard on `common_dir_key` (allows concurrent branch/worktree/merge
+    /// operations while preventing Windows NTFS `.git/config` replacement races).
     pub(crate) async fn read_common_dir(&self, common_dir_key: &str) -> OwnedRwLockReadGuard<()> {
         self.common_dir_locks.read_owned(common_dir_key).await
     }
 
-    /// Acquires an exclusive write guard on `common_dir_key` (serializes shared ref/config/prune/remove mutations).
+    /// Acquires an exclusive write guard on `common_dir_key` strictly for brief `.git/config`
+    /// mutations (never held across branch ops, merge-back, worktree removal, or prune).
     pub(crate) async fn write_common_dir(&self, common_dir_key: &str) -> OwnedRwLockWriteGuard<()> {
         self.common_dir_locks.write_owned(common_dir_key).await
     }
 
-    /// Serializes concurrent `git worktree add` calls per repository so `.git/worktrees/<repoName>`
-    /// basename allocation never races without blocking sibling worktree reads, commits, or fetches.
-    pub(crate) async fn lock_worktree_add(&self, common_dir_key: &str) -> OwnedMutexGuard<()> {
-        self.worktree_add_locks.lock_owned(common_dir_key).await
-    }
-
-    /// Acquires an exclusive guard for `(common_dir_key, branch)` to serialize concurrent branch creation/checkout.
+    /// Acquires an exclusive guard for `(common_dir_key, branch)` to serialize concurrent branch
+    /// creation, checkout, and deletion for the same branch name.
     pub(crate) async fn lock_branch(
         &self,
         common_dir_key: &str,
         branch: &str,
     ) -> OwnedMutexGuard<()> {
-        let key = format!("{common_dir_key}::{branch}");
+        let normalized_branch = if cfg!(any(windows, target_os = "macos")) {
+            branch.to_lowercase()
+        } else {
+            branch.to_string()
+        };
+        let key = format!("{common_dir_key}::{normalized_branch}");
         self.branch_locks.lock_owned(&key).await
     }
 

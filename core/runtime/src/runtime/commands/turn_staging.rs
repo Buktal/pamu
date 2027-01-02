@@ -1,5 +1,5 @@
 //! Off-lock turn snapshot loading, input/reference validation, attachment commit/rollback,
-//! and post-compaction queue staging.
+//! and compaction-aware routing into immediate dispatch or persisted follow-up queues.
 
 use pamu_provider_api::{TurnInput, TurnStatus, WorkspaceBinding};
 use uuid::Uuid;
@@ -7,17 +7,16 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     attachments::ClaimedBatch,
-    model::{Thread, Turn},
-    runtime::{
-        compaction::MAX_POST_COMPACTION_TURNS_PER_THREAD,
-        state::{RuntimeInner, State},
-    },
+    model::{FollowupQueuePauseReason, QueuedFollowupItem, Thread, Turn},
+    runtime::state::{RuntimeInner, State},
+    support::now_epoch_millis,
 };
 
 /// Snapshot read off-lock before validating and persisting a `send_turn` submission.
 pub(super) struct SendTurnStoreSnapshot {
     pub record: Thread,
     pub existing_turn: Option<Turn>,
+    pub existing_followup: Option<QueuedFollowupItem>,
     pub next_ordinal: u32,
     pub db_seq: i64,
 }
@@ -33,11 +32,13 @@ pub(super) async fn load_send_turn_snapshot(
         .read(move |store| {
             let record = store.thread(thread_id)?;
             let existing_turn = store.turn(thread_id, turn_id)?;
+            let existing_followup = store.get_thread_followup(thread_id, turn_id)?;
             let next_ordinal = store.next_turn_ordinal(thread_id)?;
             let db_seq = store.thread_seq(thread_id)?;
             Ok(SendTurnStoreSnapshot {
                 record,
                 existing_turn,
+                existing_followup,
                 next_ordinal,
                 db_seq,
             })
@@ -56,6 +57,13 @@ pub(super) fn check_snapshot_idempotency(
         ));
     }
     if let Some(previous) = &snapshot.existing_turn {
+        return (previous.prompt == prompt)
+            .then_some(false)
+            .ok_or(RuntimeError::Core(
+                crate::error::RuntimeCoreError::CommandConflict,
+            ));
+    }
+    if let Some(previous) = &snapshot.existing_followup {
         return (previous.prompt == prompt)
             .then_some(false)
             .ok_or(RuntimeError::Core(
@@ -108,34 +116,63 @@ pub(in crate::runtime) async fn commit_claimed_off_lock(inner: &RuntimeInner, ba
         .await;
 }
 
-/// Placement chosen under `State` lock right before live publication.
-pub(super) enum TurnPlacement {
-    PostCompaction,
+/// Routing decision for `send_turn` evaluated under `State` lock before slot reservation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SendTurnRoute {
     Immediate,
+    QueueBehindCompaction,
 }
 
-/// Validates under `State` lock that `thread_id` is mutable and eligible to accept a new turn,
-/// without mutating `compactions` before off-lock SQLite persistence succeeds.
-pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<(), RuntimeError> {
+/// Classifies whether `send_turn` should dispatch immediately or enqueue into the persisted
+/// follow-up queue behind starting, promoting, queued, or dedicated active compaction.
+pub(super) fn classify_send_turn_route(
+    state: &State,
+    thread_id: Uuid,
+) -> Result<SendTurnRoute, RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
     let status = state.thread_work_status(thread_id);
-    if status.compaction_starting {
+    if status.reconfiguring
+        || status.starting_send
+        || status.followup_promoting
+        || status.pre_dispatch
+    {
         return Err(RuntimeError::Core(
             crate::error::RuntimeCoreError::TurnInProgress,
         ));
     }
-    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id);
-    if status.has_other_work_excluding_send_starting() && !queue_behind_compaction {
+    if state.compactions.is_dedicated_compaction_active(thread_id) {
+        return Ok(SendTurnRoute::QueueBehindCompaction);
+    }
+    if status.connection_turn || status.live_active_turn {
         return Err(RuntimeError::Core(
             crate::error::RuntimeCoreError::TurnInProgress,
         ));
     }
-    if queue_behind_compaction
-        && state
-            .compactions
-            .post_compaction_turns
-            .get(&thread_id)
-            .is_some_and(|queue| queue.len() >= MAX_POST_COMPACTION_TURNS_PER_THREAD)
+    if status.compaction_active
+        || status.compaction_starting
+        || status.compaction_promoting
+        || status.compaction_queued
+    {
+        return Ok(SendTurnRoute::QueueBehindCompaction);
+    }
+    Ok(SendTurnRoute::Immediate)
+}
+
+/// Validates under `State` lock that an already-reserved `starting_send_turns` submission can still
+/// publish immediately without conflicting with any active execution or promotion.
+pub(super) fn validate_immediate_turn_can_stage(
+    state: &State,
+    thread_id: Uuid,
+) -> Result<(), RuntimeError> {
+    state.ensure_thread_mutable(thread_id)?;
+    let status = state.thread_work_status(thread_id);
+    if status.connection_turn
+        || status.live_active_turn
+        || status.pre_dispatch
+        || status.reconfiguring
+        || status.compaction_active
+        || status.compaction_promoting
+        || status.followup_promoting
     {
         return Err(RuntimeError::Core(
             crate::error::RuntimeCoreError::TurnInProgress,
@@ -144,33 +181,68 @@ pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<
     Ok(())
 }
 
-/// Stages turn placement under the same `State` lock that immediately inserts `live_turns` or
-/// `post_compaction_turns` and broadcasts `TurnAdded`.
-pub(super) fn stage_turn_placement(
-    state: &mut State,
+/// Persists a `send_turn` payload into `thread_queued_followups` behind an in-flight compaction,
+/// preserving `turn_id` idempotency and attachment claiming without rejecting startup windows.
+pub(super) async fn persist_turn_behind_compaction(
+    inner: &RuntimeInner,
     thread_id: Uuid,
     turn_id: Uuid,
-    record: &Thread,
-    next_ordinal: u32,
-    input: &TurnInput,
-    now_ms: i64,
-) -> Result<(Turn, TurnPlacement), RuntimeError> {
-    validate_turn_can_stage(state, thread_id)?;
-    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id);
-    let turn = build_standard_turn(
-        turn_id,
-        next_ordinal,
-        record,
-        input,
-        TurnStatus::Starting,
-        now_ms,
-    );
-    let placement = if queue_behind_compaction {
-        TurnPlacement::PostCompaction
-    } else {
-        TurnPlacement::Immediate
+    input: TurnInput,
+) -> Result<Option<(Vec<QueuedFollowupItem>, Option<FollowupQueuePauseReason>)>, RuntimeError> {
+    let attachments_mgr = inner.attachments.clone();
+    let raw_attachments = input.attachments;
+    let claimed = tokio::task::spawn_blocking(move || {
+        attachments_mgr.claim_for_followup(thread_id, &raw_attachments)
+    })
+    .await
+    .map_err(|err| {
+        RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+            format!("followup attachment claim failed: {err}"),
+        )))
+    })??;
+
+    let now_ms = now_epoch_millis();
+    let item = QueuedFollowupItem {
+        id: turn_id,
+        prompt: input.prompt,
+        rich_prompt_json: None,
+        references: input.references,
+        skills: input.skills,
+        attachments: claimed.attachments.clone(),
+        created_at: now_ms,
+        updated_at: now_ms,
     };
-    Ok((turn, placement))
+    let queued =
+        inner
+            .store
+            .write(move |store| {
+                if let Some(existing) = store.turn(thread_id, turn_id)? {
+                    return (existing.prompt == item.prompt).then_some(None).ok_or(
+                        RuntimeError::Core(crate::error::RuntimeCoreError::CommandConflict),
+                    );
+                }
+                if let Some(existing) = store.get_thread_followup(thread_id, turn_id)? {
+                    return (existing.prompt == item.prompt).then_some(None).ok_or(
+                        RuntimeError::Core(crate::error::RuntimeCoreError::CommandConflict),
+                    );
+                }
+                store.enqueue_thread_followup(thread_id, &item).map(Some)
+            })
+            .await;
+    match queued {
+        Ok(Some(queue_state)) => {
+            commit_claimed_off_lock(inner, claimed).await;
+            Ok(Some(queue_state))
+        }
+        Ok(None) => {
+            rollback_claimed_off_lock(inner, claimed).await;
+            Ok(None)
+        }
+        Err(err) => {
+            rollback_claimed_off_lock(inner, claimed).await;
+            Err(err)
+        }
+    }
 }
 
 /// Constructs a `TurnKind::Standard` row prior to SQLite insertion or live publication.

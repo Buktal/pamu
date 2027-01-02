@@ -60,7 +60,6 @@ import {
   useWorkbenchSyncStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
-import { requestWorkspaceTrustConfirmation } from "./workspaceTrustStore";
 import { selectNextActiveThreadAfterRemoval } from "./workspaceUtils";
 
 export { ARCHIVED_THREADS_QUERY_KEY, THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY };
@@ -79,37 +78,79 @@ export interface CreateWorkspaceThreadParams {
   worktreeStrategy?: ThreadWorktreeStrategy | null;
 }
 
-interface WorkspaceCommandStoreState {
-  pendingCount: number;
-  beginCommand: () => void;
-  endCommand: () => void;
+export type WorkspaceCommandScope =
+  | `workspace:${string}`
+  | `thread:${string}`
+  | "picker"
+  | "archived-batch"
+  | "thread-batch";
+
+// Builds a stable busy-tracking scope key bound to a specific workspace entity.
+export function workspaceCommandScope(
+  workspaceId: string,
+): WorkspaceCommandScope {
+  return `workspace:${workspaceId}`;
 }
 
-// Tracks in-flight workspace/thread lifecycle commands globally across all views.
+// Builds a stable busy-tracking scope key bound to a specific thread entity.
+export function threadCommandScope(threadId: string): WorkspaceCommandScope {
+  return `thread:${threadId}`;
+}
+
+interface WorkspaceCommandStoreState {
+  pendingCount: number;
+  pendingByScope: Record<string, number>;
+  beginCommand: (scope: WorkspaceCommandScope) => void;
+  endCommand: (scope: WorkspaceCommandScope) => void;
+  isScopeBusy: (scope: WorkspaceCommandScope) => boolean;
+}
+
+// Tracks in-flight workspace/thread lifecycle commands per target entity scope.
 export const useWorkspaceCommandStore = create<WorkspaceCommandStoreState>(
-  (set) => ({
+  (set, get) => ({
     pendingCount: 0,
-    beginCommand: () =>
-      set((state) => ({ pendingCount: state.pendingCount + 1 })),
-    endCommand: () =>
-      set((state) => ({ pendingCount: Math.max(0, state.pendingCount - 1) })),
+    pendingByScope: {},
+    beginCommand: (scope) =>
+      set((state) => ({
+        pendingCount: state.pendingCount + 1,
+        pendingByScope: {
+          ...state.pendingByScope,
+          [scope]: (state.pendingByScope[scope] ?? 0) + 1,
+        },
+      })),
+    endCommand: (scope) =>
+      set((state) => {
+        const nextScopeCount = (state.pendingByScope[scope] ?? 0) - 1;
+        const nextPendingByScope = { ...state.pendingByScope };
+        if (nextScopeCount <= 0) {
+          delete nextPendingByScope[scope];
+        } else {
+          nextPendingByScope[scope] = nextScopeCount;
+        }
+        return {
+          pendingCount: Math.max(0, state.pendingCount - 1),
+          pendingByScope: nextPendingByScope,
+        };
+      }),
+    isScopeBusy: (scope) => (get().pendingByScope[scope] ?? 0) > 0,
   }),
 );
 
-// Runs one workspace/thread command while maintaining global busy count and unified error reporting.
+// Runs one workspace/thread command while maintaining scoped busy counts and unified error reporting.
 async function runWorkspaceCommand<T>(
+  scope: WorkspaceCommandScope,
   fallbackErrorKey: NoticeErrorKey,
   task: () => Promise<T>,
 ): Promise<T | null> {
   const store = useWorkspaceCommandStore.getState();
-  store.beginCommand();
+  store.beginCommand(scope);
   try {
     return await task();
   } catch (error) {
     appToast.errorFromUnknown(error, fallbackErrorKey);
     return null;
   } finally {
-    store.endCommand();
+    store.endCommand(scope);
   }
 }
 
@@ -247,27 +288,27 @@ async function invalidateWorkspaceThreadQueries(
   await Promise.all(tasks);
 }
 
-// Opens the native OS folder dialog, prompts the non-persistent Layer 1 workspace-trust confirmation,
-// registers the selected directory only on explicit confirm, and guards dirty workspace switches.
+// Opens the native OS folder dialog, registers the selected directory, and selects it for a new thread.
 export async function openWorkspaceWithPicker(
   options?: WorkspaceCommandOptions,
 ): Promise<Workspace | null> {
   const queryClient = resolveQueryClient(options);
-  return runWorkspaceCommand("errors.pickWorkspaceFailed", async () => {
-    const picked = await pickWorkspaceDirectory();
-    if (!picked) return null;
-    const confirmed = await requestWorkspaceTrustConfirmation(picked);
-    if (!confirmed) return null;
-    try {
+  const picked = await runWorkspaceCommand(
+    "picker",
+    "errors.pickWorkspaceFailed",
+    () => pickWorkspaceDirectory(),
+  );
+  if (!picked) return null;
+  return runWorkspaceCommand(
+    "picker",
+    "errors.registerWorkspaceFailed",
+    async () => {
       const registered = await registerWorkspace(picked);
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
       useNavigationStore.getState().startNewThread(registered.id);
       return registered;
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
-      return null;
-    }
-  });
+    },
+  );
 }
 
 // Opens the native OS folder dialog to relocate a moved workspace without losing its threads.
@@ -276,14 +317,22 @@ export async function relocateWorkspaceWithPicker(
   deps?: WorkspaceCommandOptions,
 ): Promise<Workspace | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.relocateWorkspaceFailed", async () => {
-    const picked = await pickWorkspaceDirectory();
-    if (!picked) return null;
-    const workspace = await relocateWorkspace(workspaceId, picked);
-    await invalidateWorkspaceThreadQueries(queryClient);
-    selectRelocatedWorkspace(workspace.id);
-    return workspace;
-  });
+  const picked = await runWorkspaceCommand(
+    "picker",
+    "errors.relocateWorkspaceFailed",
+    () => pickWorkspaceDirectory(),
+  );
+  if (!picked) return null;
+  return runWorkspaceCommand(
+    workspaceCommandScope(workspaceId),
+    "errors.relocateWorkspaceFailed",
+    async () => {
+      const workspace = await relocateWorkspace(workspaceId, picked);
+      await invalidateWorkspaceThreadQueries(queryClient);
+      selectRelocatedWorkspace(workspace.id);
+      return workspace;
+    },
+  );
 }
 
 // Removes a workspace from Pamu, evicting its cached threads, closing previews, and clearing active selection.
@@ -293,6 +342,7 @@ export async function removeWorkspaceFromList(
 ): Promise<boolean> {
   const queryClient = resolveQueryClient(deps);
   const result = await runWorkspaceCommand(
+    workspaceCommandScope(workspaceId),
     "errors.removeWorkspaceFailed",
     async () => {
       const activeThreads =
@@ -351,55 +401,61 @@ export async function createWorkspaceThread(
   deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.createThreadFailed", async () => {
-    const { settings } = useSettingsStore.getState();
-    const providerInstance = settings.providerInstances[params.instanceId];
-    const resolvedPreset = resolveWorkspaceExecutionPreset({
-      workspace: params.workspace,
-      fallbackInstanceId: params.instanceId,
-      enabledInstanceIds: new Set(
-        Object.values(settings.providerInstances)
-          .filter((instance) => instance.enabled)
-          .map((instance) => instance.id),
-      ),
-      targetInstanceId: params.instanceId,
-      settings,
-    });
-    const resolvedPermissionMode =
-      params.permissionMode ?? resolvedPreset.permissionMode;
-    const provider: ProviderLaunchSpec = providerInstance
-      ? buildInstanceProviderSettings(providerInstance)
-      : {
-          provider: params.instanceId,
-          instanceId: params.instanceId,
-          executablePath: getInstanceExecutablePath(providerInstance),
-          serverUrl: null,
-          providerConfig: null,
-        };
-    const { thread } = await createThread({
-      workspace: params.workspace.path,
-      worktreeStrategy: params.worktreeStrategy ?? undefined,
-      provider,
-      instanceId: params.instanceId,
-      permissionMode: resolvedPermissionMode,
-      modelId:
-        params.modelId === undefined ? resolvedPreset.modelId : params.modelId,
-      reasoningEffort:
-        params.reasoningEffort === undefined
-          ? resolvedPreset.reasoningEffort
-          : params.reasoningEffort,
-    });
+  return runWorkspaceCommand(
+    workspaceCommandScope(params.workspace.id),
+    "errors.createThreadFailed",
+    async () => {
+      const { settings } = useSettingsStore.getState();
+      const providerInstance = settings.providerInstances[params.instanceId];
+      const resolvedPreset = resolveWorkspaceExecutionPreset({
+        workspace: params.workspace,
+        fallbackInstanceId: params.instanceId,
+        enabledInstanceIds: new Set(
+          Object.values(settings.providerInstances)
+            .filter((instance) => instance.enabled)
+            .map((instance) => instance.id),
+        ),
+        targetInstanceId: params.instanceId,
+        settings,
+      });
+      const resolvedPermissionMode =
+        params.permissionMode ?? resolvedPreset.permissionMode;
+      const provider: ProviderLaunchSpec = providerInstance
+        ? buildInstanceProviderSettings(providerInstance)
+        : {
+            provider: params.instanceId,
+            instanceId: params.instanceId,
+            executablePath: getInstanceExecutablePath(providerInstance),
+            serverUrl: null,
+            providerConfig: null,
+          };
+      const { thread } = await createThread({
+        workspace: params.workspace.path,
+        worktreeStrategy: params.worktreeStrategy ?? undefined,
+        provider,
+        instanceId: params.instanceId,
+        permissionMode: resolvedPermissionMode,
+        modelId:
+          params.modelId === undefined
+            ? resolvedPreset.modelId
+            : params.modelId,
+        reasoningEffort:
+          params.reasoningEffort === undefined
+            ? resolvedPreset.reasoningEffort
+            : params.reasoningEffort,
+      });
 
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
-    ]);
-    if (params.initialDraft && params.initialDraft.trim().length > 0) {
-      useDraftStore.getState().setThreadDraft(thread.id, params.initialDraft);
-    }
-    useNavigationStore.getState().selectThread(thread.id, thread.workspaceId);
-    return thread;
-  });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
+      ]);
+      if (params.initialDraft && params.initialDraft.trim().length > 0) {
+        useDraftStore.getState().setThreadDraft(thread.id, params.initialDraft);
+      }
+      useNavigationStore.getState().selectThread(thread.id, thread.workspaceId);
+      return thread;
+    },
+  );
 }
 
 // Renames a thread manually and locks its title against future automatic overwrites.
@@ -409,11 +465,15 @@ export async function renameWorkspaceThread(
   deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.renameThreadFailed", async () => {
-    const updated = await renameThread({ threadId, title });
-    await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
-    return updated;
-  });
+  return runWorkspaceCommand(
+    threadCommandScope(threadId),
+    "errors.renameThreadFailed",
+    async () => {
+      const updated = await renameThread({ threadId, title });
+      await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
+      return updated;
+    },
+  );
 }
 
 // Pins or unpins an active thread in its workspace list.
@@ -423,11 +483,15 @@ export async function toggleThreadPinned(
   deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.pinThreadFailed", async () => {
-    const updated = await setThreadPinned({ threadId, pinned });
-    await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
-    return updated;
-  });
+  return runWorkspaceCommand(
+    threadCommandScope(threadId),
+    "errors.pinThreadFailed",
+    async () => {
+      const updated = await setThreadPinned({ threadId, pinned });
+      await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
+      return updated;
+    },
+  );
 }
 
 // Adds and/or removes custom tags across one or more threads and refreshes the thread list cache.
@@ -440,19 +504,27 @@ export async function updateWorkspaceThreadsTags(
   deps?: WorkspaceCommandOptions,
 ): Promise<BatchUpdateThreadTagsResult | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.updateThreadTagsFailed", async () => {
-    const result = await batchUpdateThreadTags(params);
-    if (result.updatedThreads.length > 0) {
-      const updatedById = new Map(
-        result.updatedThreads.map((thread) => [thread.id, thread]),
-      );
-      queryClient.setQueryData<Thread[]>(THREADS_QUERY_KEY, (current) =>
-        current?.map((thread) => updatedById.get(thread.id) ?? thread),
-      );
-    }
-    await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
-    return result;
-  });
+  const scope: WorkspaceCommandScope =
+    params.threadIds.length === 1 && params.threadIds[0]
+      ? threadCommandScope(params.threadIds[0])
+      : "thread-batch";
+  return runWorkspaceCommand(
+    scope,
+    "errors.updateThreadTagsFailed",
+    async () => {
+      const result = await batchUpdateThreadTags(params);
+      if (result.updatedThreads.length > 0) {
+        const updatedById = new Map(
+          result.updatedThreads.map((thread) => [thread.id, thread]),
+        );
+        queryClient.setQueryData<Thread[]>(THREADS_QUERY_KEY, (current) =>
+          current?.map((thread) => updatedById.get(thread.id) ?? thread),
+        );
+      }
+      await queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
+      return result;
+    },
+  );
 }
 
 // Archives a batch of idle threads, skips running/pending ones, emits an Undo toast, and updates caches.
@@ -461,44 +533,48 @@ export async function archiveWorkspaceThreadsBatch(
   deps?: WorkspaceCommandOptions,
 ): Promise<BatchArchiveThreadsResult | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.archiveThreadFailed", async () => {
-    const result = await archiveThreadsBatch(threadIds);
-    const archivedSet = new Set(result.archivedThreadIds);
-    for (const id of result.archivedThreadIds) {
-      await purgeThreadRendererState(id);
-    }
-    const nav = useNavigationStore.getState();
-    if (nav.activeThreadId !== null && archivedSet.has(nav.activeThreadId)) {
-      nav.startNewThread(nav.activeWorkspaceId);
-    }
-    await invalidateWorkspaceThreadQueries(queryClient);
+  return runWorkspaceCommand(
+    "thread-batch",
+    "errors.archiveThreadFailed",
+    async () => {
+      const result = await archiveThreadsBatch(threadIds);
+      const archivedSet = new Set(result.archivedThreadIds);
+      for (const id of result.archivedThreadIds) {
+        await purgeThreadRendererState(id);
+      }
+      const nav = useNavigationStore.getState();
+      if (nav.activeThreadId !== null && archivedSet.has(nav.activeThreadId)) {
+        nav.startNewThread(nav.activeWorkspaceId);
+      }
+      await invalidateWorkspaceThreadQueries(queryClient);
 
-    const archivedCount = result.archivedThreadIds.length;
-    const skippedCount = result.skippedThreadIds.length;
-    if (archivedCount === 0 && skippedCount > 0) {
-      appToast.info(i18n.t("sidebar.bulkArchiveAllSkippedToast"));
-    } else if (archivedCount > 0) {
-      const undoIds = [...result.archivedThreadIds];
-      const message =
-        skippedCount > 0
-          ? i18n.t("sidebar.bulkArchivedWithSkippedToast", {
-              archived: archivedCount,
-              skipped: skippedCount,
-            })
-          : i18n.t("sidebar.bulkArchivedToast", { count: archivedCount });
-      appToast.success(message, {
-        action: {
-          label: i18n.t("sidebar.undoArchiveAction"),
-          onClick: () => {
-            void Promise.all(
-              undoIds.map((id) => restoreWorkspaceThread(id, deps)),
-            );
+      const archivedCount = result.archivedThreadIds.length;
+      const skippedCount = result.skippedThreadIds.length;
+      if (archivedCount === 0 && skippedCount > 0) {
+        appToast.info(i18n.t("sidebar.bulkArchiveAllSkippedToast"));
+      } else if (archivedCount > 0) {
+        const undoIds = [...result.archivedThreadIds];
+        const message =
+          skippedCount > 0
+            ? i18n.t("sidebar.bulkArchivedWithSkippedToast", {
+                archived: archivedCount,
+                skipped: skippedCount,
+              })
+            : i18n.t("sidebar.bulkArchivedToast", { count: archivedCount });
+        appToast.success(message, {
+          action: {
+            label: i18n.t("sidebar.undoArchiveAction"),
+            onClick: () => {
+              void Promise.all(
+                undoIds.map((id) => restoreWorkspaceThread(id, deps)),
+              );
+            },
           },
-        },
-      });
-    }
-    return result;
-  });
+        });
+      }
+      return result;
+    },
+  );
 }
 
 // Archives an idle thread, purges renderer caches, advances active focus, and invalidates workspace/thread queries.
@@ -507,12 +583,16 @@ export async function archiveWorkspaceThread(
   deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.archiveThreadFailed", async () => {
-    const archived = await archiveThread(thread.id);
-    await purgeThreadAndSelectFallback(thread, queryClient);
-    await invalidateWorkspaceThreadQueries(queryClient);
-    return archived;
-  });
+  return runWorkspaceCommand(
+    threadCommandScope(thread.id),
+    "errors.archiveThreadFailed",
+    async () => {
+      const archived = await archiveThread(thread.id);
+      await purgeThreadAndSelectFallback(thread, queryClient);
+      await invalidateWorkspaceThreadQueries(queryClient);
+      return archived;
+    },
+  );
 }
 
 // Restores an archived thread back to its workspace's active thread list and syncs its snapshot if open.
@@ -521,14 +601,18 @@ export async function restoreWorkspaceThread(
   deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.restoreThreadFailed", async () => {
-    const restored = await restoreThread(threadId);
-    await invalidateWorkspaceThreadQueries(queryClient);
-    if (useNavigationStore.getState().activeThreadId === restored.id) {
-      await threadProjectionStore.getState().syncActiveThreadSnapshot();
-    }
-    return restored;
-  });
+  return runWorkspaceCommand(
+    threadCommandScope(threadId),
+    "errors.restoreThreadFailed",
+    async () => {
+      const restored = await restoreThread(threadId);
+      await invalidateWorkspaceThreadQueries(queryClient);
+      if (useNavigationStore.getState().activeThreadId === restored.id) {
+        await threadProjectionStore.getState().syncActiveThreadSnapshot();
+      }
+      return restored;
+    },
+  );
 }
 
 // Resolves a user-displayable localized error message for a failed managed worktree removal outcome.
@@ -569,29 +653,33 @@ export async function deleteWorkspaceThread(
   deps?: WorkspaceCommandOptions & { options?: DeleteThreadOptions },
 ): Promise<DeleteThreadResult | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
-    const result = await deleteThread(thread.id, deps?.options);
-    if (result.worktreeRemoval) {
-      if (result.worktreeRemoval.status === "removed") {
-        if (thread.workspaceId && thread.worktreePath) {
-          useWorkspaceFilePreviewStore
-            .getState()
-            .closeExecutionRootTabs(
-              buildExecutionRootKey(thread.workspaceId, thread.worktreePath),
-            );
-          useWorkbenchSyncStore.getState().notifyExecutionRootRemoved({
-            workspaceId: thread.workspaceId,
-            worktreePath: thread.worktreePath,
-          });
+  return runWorkspaceCommand(
+    threadCommandScope(thread.id),
+    "errors.deleteThreadFailed",
+    async () => {
+      const result = await deleteThread(thread.id, deps?.options);
+      if (result.worktreeRemoval) {
+        if (result.worktreeRemoval.status === "removed") {
+          if (thread.workspaceId && thread.worktreePath) {
+            useWorkspaceFilePreviewStore
+              .getState()
+              .closeExecutionRootTabs(
+                buildExecutionRootKey(thread.workspaceId, thread.worktreePath),
+              );
+            useWorkbenchSyncStore.getState().notifyExecutionRootRemoved({
+              workspaceId: thread.workspaceId,
+              worktreePath: thread.worktreePath,
+            });
+          }
+        } else {
+          notifyKeptWorktreeAfterDelete(result.worktreeRemoval);
         }
-      } else {
-        notifyKeptWorktreeAfterDelete(result.worktreeRemoval);
       }
-    }
-    await purgeThreadAndSelectFallback(thread, queryClient);
-    await invalidateWorkspaceThreadQueries(queryClient);
-    return result;
-  });
+      await purgeThreadAndSelectFallback(thread, queryClient);
+      await invalidateWorkspaceThreadQueries(queryClient);
+      return result;
+    },
+  );
 }
 
 // Permanently deletes a batch of archived threads, cleans up renderer caches, and resets active view if deleted.
@@ -600,19 +688,23 @@ export async function deleteArchivedWorkspaceThreads(
   deps?: WorkspaceCommandOptions,
 ): Promise<BatchDeleteThreadsResult | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
-    const result = await deleteArchivedThreads(threadIds);
-    const deletedSet = new Set(result.deletedThreadIds);
-    for (const id of result.deletedThreadIds) {
-      await purgeThreadRendererState(id);
-    }
-    const nav = useNavigationStore.getState();
-    if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
-      nav.startNewThread(nav.activeWorkspaceId);
-    }
-    await invalidateWorkspaceThreadQueries(queryClient);
-    return result;
-  });
+  return runWorkspaceCommand(
+    "archived-batch",
+    "errors.deleteThreadFailed",
+    async () => {
+      const result = await deleteArchivedThreads(threadIds);
+      const deletedSet = new Set(result.deletedThreadIds);
+      for (const id of result.deletedThreadIds) {
+        await purgeThreadRendererState(id);
+      }
+      const nav = useNavigationStore.getState();
+      if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
+        nav.startNewThread(nav.activeWorkspaceId);
+      }
+      await invalidateWorkspaceThreadQueries(queryClient);
+      return result;
+    },
+  );
 }
 
 // Permanently deletes a batch of active or archived threads, cleans up renderer caches, and resets active view if deleted.
@@ -621,19 +713,23 @@ export async function deleteWorkspaceThreadsBatch(
   deps?: WorkspaceCommandOptions,
 ): Promise<BatchDeleteThreadsResult | null> {
   const queryClient = resolveQueryClient(deps);
-  return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
-    const result = await deleteThreadsBatch(threadIds);
-    const deletedSet = new Set(result.deletedThreadIds);
-    for (const id of result.deletedThreadIds) {
-      await purgeThreadRendererState(id);
-    }
-    const nav = useNavigationStore.getState();
-    if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
-      nav.startNewThread(nav.activeWorkspaceId);
-    }
-    await invalidateWorkspaceThreadQueries(queryClient);
-    return result;
-  });
+  return runWorkspaceCommand(
+    "thread-batch",
+    "errors.deleteThreadFailed",
+    async () => {
+      const result = await deleteThreadsBatch(threadIds);
+      const deletedSet = new Set(result.deletedThreadIds);
+      for (const id of result.deletedThreadIds) {
+        await purgeThreadRendererState(id);
+      }
+      const nav = useNavigationStore.getState();
+      if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
+        nav.startNewThread(nav.activeWorkspaceId);
+      }
+      await invalidateWorkspaceThreadQueries(queryClient);
+      return result;
+    },
+  );
 }
 
 // Re-checks workspace availability, Git branch state, thread lists from the host.

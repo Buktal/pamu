@@ -108,6 +108,7 @@ export function InteractionDock({
               request={activeRequest}
               queueCount={requests.length}
               submitting={submittingRequestId === activeRequest.id}
+              compact={compact}
               errorMessage={
                 responseError?.requestId === activeRequest.id
                   ? responseError.message

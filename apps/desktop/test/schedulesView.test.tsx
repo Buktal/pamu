@@ -17,6 +17,8 @@ import {
   type Workspace,
 } from "@pamu/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
@@ -59,6 +61,7 @@ import {
 import {
   buildInitialScheduleDraft,
   saveScheduleDraft,
+  useSchedulesController,
 } from "@/features/schedules/useScheduleEditorState";
 import {
   patchScheduledTaskInList,
@@ -154,6 +157,24 @@ const SAMPLE_RUN: ScheduledTaskRun = {
 };
 
 let restoreBridge: (() => void) | null = null;
+
+function SchedulesControllerHarness({
+  validateComposerBeforeSave,
+  onCapture,
+}: {
+  validateComposerBeforeSave: () => Promise<string | null>;
+  onCapture: (ctrl: ReturnType<typeof useSchedulesController>) => void;
+}) {
+  const ctrl = useSchedulesController({
+    defaultWorkspaceId: "ws-1",
+    defaultInstanceId: "claude",
+    defaultModelId: null,
+    defaultReasoningEffort: null,
+    validateComposerBeforeSave,
+  });
+  onCapture(ctrl);
+  return null;
+}
 
 afterEach(() => {
   restoreBridge?.();
@@ -1316,5 +1337,272 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     expect(switchTags[0]).toContain('data-disabled=""');
     expect(switchTags[1]).not.toContain('data-disabled=""');
     expect(switchTags[2]).not.toContain('data-disabled=""');
+  });
+
+  test("reflects persisted lastRunStatus=running in list row and disables Run Now even when runningTaskId is null", async () => {
+    await i18n.changeLanguage("en-US");
+    const runningTask: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-running",
+      title: "Active audit",
+      lastRunStatus: "running",
+    };
+    const idleTask: ScheduledTask = {
+      ...SAMPLE_TASK,
+      id: "task-idle",
+      title: "Idle audit",
+      lastRunStatus: "succeeded",
+    };
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <SchedulesListSection
+            tasks={[runningTask, idleTask]}
+            filteredTasks={[runningTask, idleTask]}
+            enabledCount={2}
+            workspaces={[SAMPLE_WORKSPACE]}
+            loading={false}
+            refreshing={false}
+            showCloseToTrayWarning={false}
+            searchQuery=""
+            workspaceFilter="all"
+            statusFilter="all"
+            runningTaskId={null}
+            onSearchChange={() => {}}
+            onWorkspaceFilterChange={() => {}}
+            onStatusFilterChange={() => {}}
+            onRefresh={() => {}}
+            onCreate={() => {}}
+            onCreateFromTemplate={() => {}}
+            onEdit={() => {}}
+            onToggle={() => {}}
+            onRunNow={() => {}}
+            onRequestDelete={() => {}}
+            onEnableCloseToTray={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    const runButtons =
+      html.match(/<button[^>]*data-testid="schedule-run-now-button"[^>]*>/g) ??
+      [];
+    expect(runButtons).toHaveLength(2);
+    expect(runButtons[0]).toMatch(/\sdisabled(?:=""|\s|>)/);
+    expect(runButtons[1]).not.toMatch(/\sdisabled(?:=""|\s|>)/);
+    expect(html).toContain("Running");
+  });
+
+  test("displays gateOutput preview and errorMessage alongside skipReason in ScheduleRunHistoryCard", async () => {
+    await i18n.changeLanguage("en-US");
+    const skippedProviderRun: ScheduledTaskRun = {
+      ...SAMPLE_RUN,
+      id: "run-skip-provider",
+      status: "skipped",
+      skipReason: "provider_unavailable",
+      gateExitCode: null,
+      gateOutput: null,
+      errorMessage: "Provider instance (claude) is disabled",
+      threadId: null,
+      turnId: null,
+    };
+    const skippedGateRun: ScheduledTaskRun = {
+      ...SAMPLE_RUN,
+      id: "run-skip-gate",
+      status: "skipped",
+      skipReason: "gate_exit_non_zero",
+      gateExitCode: 2,
+      gateOutput: "M src/main.rs\nworking tree has uncommitted changes",
+      errorMessage: "Pre-check command returned a non-zero exit status",
+      threadId: null,
+      turnId: null,
+    };
+    const failedSetupRun: ScheduledTaskRun = {
+      ...SAMPLE_RUN,
+      id: "run-fail-setup",
+      status: "failed",
+      skipReason: null,
+      gateExitCode: 17,
+      gateOutput: "setup-step-1\nmissing lockfile",
+      errorMessage: "Worktree setup hook exited with status 17",
+      threadId: null,
+      turnId: null,
+    };
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ScheduleRunHistoryCard
+          runs={[skippedProviderRun, skippedGateRun, failedSetupRun]}
+          loading={false}
+          workspaceId="ws-1"
+          onOpenThread={() => {}}
+        />
+      </I18nextProvider>,
+    );
+
+    // Skipped runs must surface both skipReason label and specific errorMessage.
+    expect(html).toContain("Agent unavailable");
+    expect(html).toContain("Provider instance (claude) is disabled");
+    expect(html).toContain("Pre-check exited non-zero");
+    expect(html).toContain("exit 2");
+    expect(html).toContain("Pre-check command returned a non-zero exit status");
+    // Gate and worktree setup command output must be surfaced cleanly.
+    expect(html).toContain("schedules-run-gate-output-preview");
+    expect(html).toContain("M src/main.rs");
+    expect(html).toContain("setup-step-1");
+    expect(html).toContain("Worktree setup hook exited with status 17");
+  });
+
+  test("deleting the currently edited task clears transient editor state and discards stale in-flight saves", async () => {
+    await i18n.changeLanguage("en-US");
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const prevDocument = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document",
+    );
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+
+    const ownerDocument = {
+      nodeType: 9,
+      defaultView: null,
+      activeElement: null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const container = {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument,
+      childNodes: [],
+      firstChild: null,
+      lastChild: null,
+      textContent: "",
+      appendChild() {},
+      removeChild() {},
+      insertBefore() {},
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as Element;
+
+    Object.defineProperty(globalThis, "window", {
+      value: { event: undefined, HTMLIFrameElement: class {} },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: ownerDocument,
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    let tasksOnHost: ScheduledTask[] = [SAMPLE_TASK];
+    const fake = installFakeTauriBridge({
+      handlers: {
+        agent_list_scheduled_tasks: () => [...tasksOnHost],
+        agent_list_scheduled_task_runs: () => [],
+        agent_delete_scheduled_task: () => {
+          tasksOnHost = [];
+          return true;
+        },
+        agent_update_scheduled_task: () => SAMPLE_TASK,
+      },
+    });
+    restoreBridge = fake.restore;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData<ScheduledTask[]>(SCHEDULED_TASKS_QUERY_KEY, [
+      SAMPLE_TASK,
+    ]);
+
+    let resolveValidation: ((value: string | null) => void) | null = null;
+    let latestCtrl: ReturnType<typeof useSchedulesController> | null = null;
+    const validateComposerBeforeSave = () =>
+      new Promise<string | null>((resolve) => {
+        resolveValidation = resolve;
+      });
+    const captureController = (
+      ctrl: ReturnType<typeof useSchedulesController>,
+    ) => {
+      latestCtrl = ctrl;
+    };
+
+    let root: Root | null = null;
+    try {
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          <QueryClientProvider client={queryClient}>
+            <I18nextProvider i18n={i18n}>
+              <SchedulesControllerHarness
+                validateComposerBeforeSave={validateComposerBeforeSave}
+                onCapture={captureController}
+              />
+            </I18nextProvider>
+          </QueryClientProvider>,
+        );
+      });
+
+      const getCtrl = () => {
+        if (!latestCtrl) throw new Error("controller not mounted");
+        return latestCtrl;
+      };
+
+      // Open task for edit on history tab, set a formError, and kick off an in-flight save.
+      await act(async () => {
+        getCtrl().openEdit(SAMPLE_TASK, "history");
+      });
+      await act(async () => {
+        getCtrl().setFormError("stale validation error");
+        getCtrl().setPendingDelete(SAMPLE_TASK);
+      });
+      let savePromise: Promise<void> | undefined;
+      await act(async () => {
+        savePromise = getCtrl().handleSave();
+      });
+      expect(getCtrl().saving).toBe(true);
+      expect(getCtrl().detailTab).toBe("history");
+
+      // Delete the currently edited task while save validation is still pending.
+      await act(async () => {
+        await getCtrl().handleConfirmDelete();
+      });
+
+      expect(getCtrl().editorDraft).toBeNull();
+      expect(getCtrl().formError).toBeNull();
+      expect(getCtrl().saving).toBe(false);
+      expect(getCtrl().detailTab).toBe("config");
+
+      // When the stale in-flight save resolves, it must be ignored and never reopen or set errors.
+      await act(async () => {
+        resolveValidation?.("late stale error");
+        await savePromise;
+      });
+      expect(getCtrl().editorDraft).toBeNull();
+      expect(getCtrl().formError).toBeNull();
+      expect(getCtrl().saving).toBe(false);
+    } finally {
+      await act(async () => {
+        root?.unmount();
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      if (prevWindow) {
+        Object.defineProperty(globalThis, "window", prevWindow);
+      } else {
+        delete (globalThis as { window?: unknown }).window;
+      }
+      if (prevDocument) {
+        Object.defineProperty(globalThis, "document", prevDocument);
+      } else {
+        delete (globalThis as { document?: unknown }).document;
+      }
+    }
   });
 });

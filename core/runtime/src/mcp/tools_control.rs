@@ -19,7 +19,7 @@ use crate::{
         },
         payload::{
             ToolResult, fit_bounded_list_payload, fit_json_object_to_budget, runtime_err_response,
-            tool_err, tool_err_json, tool_ok_json, truncate_utf8_bytes,
+            serialized_len, tool_err, tool_err_json, tool_ok_json, truncate_utf8_bytes,
         },
         schema::{object_schema, string_enum_prop},
         server::McpServerSession,
@@ -30,6 +30,9 @@ use crate::{
 
 /// Chunk byte size used when paginating a single `TurnItemDetail` payload via `item_id`.
 const DETAIL_CHUNK_BYTES: usize = 5 * 1024;
+
+/// Maximum number of per-turn tool/audit item summaries embedded in one inspect turn record.
+const MAX_INSPECT_TOOL_SUMMARIES_PER_TURN: usize = 16;
 
 /// Returns the Antigravity-safe MCP tool descriptor for `pamu_task_control`.
 pub(crate) fn task_control_tool() -> Tool {
@@ -289,6 +292,77 @@ async fn handle_inspect(session: &McpServerSession, req: &ValidatedControl) -> C
     build_turns_inspect_page(session, &snapshot, req)
 }
 
+/// Pagination slice coordinates passed into post-budget pagination reconciliation.
+struct InspectPageWindow {
+    start: usize,
+    requested_page: usize,
+    requested_page_size: usize,
+    total_items: usize,
+    requested_count: usize,
+}
+
+/// Finds the largest step `1..=max_step` dividing `next_offset` so `(next_page - 1) * step == next_offset`.
+fn compute_next_page_step(next_offset: usize, max_step: usize) -> usize {
+    let upper = max_step.clamp(1, MCP_MAX_INSPECT_PAGE_LIMIT);
+    for step in (1..=upper).rev() {
+        if next_offset.is_multiple_of(step) {
+            return step;
+        }
+    }
+    1
+}
+
+/// Recomputes pagination fields from the post-budget item count so budget-dropped turns remain reachable.
+fn update_inspect_pagination(
+    obj: &mut Map<String, Value>,
+    window: &InspectPageWindow,
+    returned_count: usize,
+) {
+    let budget_popped = returned_count < window.requested_count;
+    if budget_popped {
+        obj.insert("truncated".to_string(), Value::Bool(true));
+    }
+    let next_offset = window.start.saturating_add(returned_count);
+    let has_next_page = returned_count > 0 && next_offset < window.total_items;
+
+    let (effective_page_size, next_page, next_page_size) = if !has_next_page {
+        let page_size = if budget_popped && returned_count > 0 {
+            returned_count
+        } else {
+            window.requested_page_size
+        };
+        (page_size, None, None)
+    } else if budget_popped {
+        let step = compute_next_page_step(next_offset, returned_count);
+        (step, Some((next_offset / step) + 1), Some(step))
+    } else {
+        (
+            window.requested_page_size,
+            Some(window.requested_page + 1),
+            Some(window.requested_page_size),
+        )
+    };
+
+    let total_pages = window
+        .total_items
+        .div_ceil(effective_page_size.max(1))
+        .max(1);
+    obj.insert(
+        "page_size".to_string(),
+        Value::from(effective_page_size as u64),
+    );
+    obj.insert("total_pages".to_string(), Value::from(total_pages as u64));
+    obj.insert("has_next_page".to_string(), Value::Bool(has_next_page));
+    obj.insert(
+        "next_page".to_string(),
+        next_page.map_or(Value::Null, |p| Value::from(p as u64)),
+    );
+    obj.insert(
+        "next_page_size".to_string(),
+        next_page_size.map_or(Value::Null, |s| Value::from(s as u64)),
+    );
+}
+
 /// Builds a `<= 8 KiB` paginated turn/item inspection response with structured IDs and zero `pamu://` links.
 fn build_turns_inspect_page(
     session: &McpServerSession,
@@ -305,14 +379,19 @@ fn build_turns_inspect_page(
     };
 
     let total_items = matching_turns.len();
-    let total_pages = total_items.div_ceil(req.page_size).max(1);
     let start = (req.page - 1).saturating_mul(req.page_size);
     let page_slice = if start < total_items {
         &matching_turns[start..(start + req.page_size).min(total_items)]
     } else {
         &[]
     };
-    let has_next_page = req.page < total_pages;
+    let window = InspectPageWindow {
+        start,
+        requested_page: req.page,
+        requested_page_size: req.page_size,
+        total_items,
+        requested_count: page_slice.len(),
+    };
 
     let mut response_truncated = false;
     let items: Vec<Value> = page_slice
@@ -322,22 +401,26 @@ fn build_turns_inspect_page(
 
     let mut obj = build_inspect_header(session, snapshot);
     obj.insert("page".to_string(), Value::from(req.page as u64));
-    obj.insert("page_size".to_string(), Value::from(req.page_size as u64));
     obj.insert("total_items".to_string(), Value::from(total_items as u64));
-    obj.insert("total_pages".to_string(), Value::from(total_pages as u64));
-    obj.insert("has_next_page".to_string(), Value::Bool(has_next_page));
-    obj.insert(
-        "next_page".to_string(),
-        if has_next_page {
-            Value::from((req.page + 1) as u64)
-        } else {
-            Value::Null
-        },
-    );
     obj.insert("truncated".to_string(), Value::Bool(response_truncated));
+    update_inspect_pagination(&mut obj, &window, items.len());
     obj.insert("items".to_string(), Value::Array(items));
 
     fit_bounded_list_payload(&mut obj, "items", None);
+    loop {
+        let returned_count = obj
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        update_inspect_pagination(&mut obj, &window, returned_count);
+        if serialized_len(&obj) <= MCP_INSPECT_MAX_BYTES || returned_count == 0 {
+            break;
+        }
+        if let Some(Value::Array(arr)) = obj.get_mut("items") {
+            arr.pop();
+        }
+        obj.insert("truncated".to_string(), Value::Bool(true));
+    }
     tool_ok_json(Value::Object(obj))
 }
 
@@ -503,10 +586,7 @@ fn build_inspect_header(
 fn serialize_turn_summary(turn: &Turn, any_truncated: &mut bool) -> Value {
     let (prompt_preview, prompt_cut) = truncate_utf8_bytes(&turn.prompt, 512);
     let (response_preview, resp_cut) = truncate_utf8_bytes(&turn.response, 4096);
-    if prompt_cut || resp_cut {
-        *any_truncated = true;
-    }
-    let tool_summaries: Vec<Value> = turn
+    let all_tool_summaries: Vec<Value> = turn
         .items
         .iter()
         .filter_map(|item| match item {
@@ -536,8 +616,16 @@ fn serialize_turn_summary(turn: &Turn, any_truncated: &mut bool) -> Value {
             })),
             _ => None,
         })
-        .take(16)
         .collect();
+    let items_cut = all_tool_summaries.len() > MAX_INSPECT_TOOL_SUMMARIES_PER_TURN;
+    let tool_summaries: Vec<Value> = all_tool_summaries
+        .into_iter()
+        .take(MAX_INSPECT_TOOL_SUMMARIES_PER_TURN)
+        .collect();
+    let turn_truncated = prompt_cut || resp_cut || items_cut;
+    if turn_truncated {
+        *any_truncated = true;
+    }
 
     json!({
         "turn_id": turn.id.to_string(),
@@ -547,7 +635,7 @@ fn serialize_turn_summary(turn: &Turn, any_truncated: &mut bool) -> Value {
         "prompt": prompt_preview,
         "response": response_preview,
         "error": turn.error,
-        "truncated": prompt_cut || resp_cut,
+        "truncated": turn_truncated,
         "items": tool_summaries,
     })
 }

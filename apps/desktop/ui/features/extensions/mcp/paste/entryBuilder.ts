@@ -278,6 +278,80 @@ function buildRemoteAuthAndHeaders(rawHeaders: unknown) {
   return buildRemoteAuthAndHeadersFromEntries(parsedMap.entries);
 }
 
+// Resolves final auth, headers, and sensitive field count for a parsed remote MCP server entry.
+function resolveRemoteServerAuth(
+  name: string,
+  transportKind: ExternalMcpTransportKind,
+  rawEntry: Record<string, unknown>,
+):
+  | {
+      ok: true;
+      auth: ExternalMcpAuthPatch;
+      headers: ExternalMcpHeaderPatch[];
+      sensitiveFieldCount: number;
+    }
+  | EntryParseFailure {
+  const rawAuth = isRecord(rawEntry.auth) ? rawEntry.auth : null;
+  const rawAuthKind =
+    rawAuth !== null && typeof rawAuth.kind === "string"
+      ? rawAuth.kind.trim().toLowerCase()
+      : null;
+  const oauthAuth = rawAuthKind === "oauth" ? rawAuth : null;
+  const isExplicitNone = rawAuthKind === "none";
+  if (oauthAuth !== null && transportKind === "sse") {
+    return {
+      ok: false,
+      errorCode: "validationJsonSseOAuthUnsupported",
+      serverName: name,
+    };
+  }
+  const remoteAuth = buildRemoteAuthAndHeaders(rawEntry.headers);
+  if (!remoteAuth.ok) return remoteAuth;
+  const rawClientSecret =
+    oauthAuth !== null && typeof oauthAuth.clientSecret === "string"
+      ? oauthAuth.clientSecret.trim()
+      : "";
+  const hasOAuthClientSecret = rawClientSecret.length > 0;
+  const nonAuthHeaders = remoteAuth.headers.filter(
+    (header) => header.name.toLowerCase() !== "authorization",
+  );
+  const auth: ExternalMcpAuthPatch =
+    oauthAuth !== null
+      ? {
+          kind: "oauth",
+          clientId:
+            typeof oauthAuth.clientId === "string" && oauthAuth.clientId.trim()
+              ? oauthAuth.clientId.trim()
+              : null,
+          clientSecret: hasOAuthClientSecret
+            ? { action: "set", value: rawClientSecret }
+            : { action: "keep" },
+          scopes: Array.isArray(oauthAuth.scopes)
+            ? oauthAuth.scopes
+                .filter((s): s is string => typeof s === "string")
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : [],
+        }
+      : isExplicitNone
+        ? { kind: "none" }
+        : remoteAuth.auth;
+  const headers =
+    oauthAuth !== null || isExplicitNone ? nonAuthHeaders : remoteAuth.headers;
+  const sensitiveHeaderCount = headers.filter((h) => h.sensitive).length;
+  return {
+    ok: true,
+    auth,
+    headers,
+    sensitiveFieldCount:
+      oauthAuth !== null
+        ? (hasOAuthClientSecret ? 1 : 0) + sensitiveHeaderCount
+        : isExplicitNone
+          ? sensitiveHeaderCount
+          : remoteAuth.sensitiveCount,
+  };
+}
+
 // Parses one server definition object into a validated CreateExternalMcpServerInput payload.
 export function parseSingleServerEntry(
   name: string,
@@ -306,8 +380,7 @@ export function parseSingleServerEntry(
         if (typeof item !== "string") {
           return { ok: false, errorCode: "validationJsonEntryInvalid" };
         }
-        const trimmed = item.trim();
-        if (trimmed.length > 0) parsedArgs.push(trimmed);
+        parsedArgs.push(item);
       }
       args = parsedArgs;
     }
@@ -349,58 +422,20 @@ export function parseSingleServerEntry(
         : "";
   const transportKind: ExternalMcpTransportKind =
     rawType === "sse" ? "sse" : "streamable_http";
-  const rawAuth = isRecord(rawEntry.auth) ? rawEntry.auth : null;
-  const isOAuth =
-    rawAuth !== null &&
-    typeof rawAuth.kind === "string" &&
-    rawAuth.kind.trim().toLowerCase() === "oauth";
-  if (isOAuth && transportKind === "sse") {
-    return {
-      ok: false,
-      errorCode: "validationJsonSseOAuthUnsupported",
-      serverName: name,
-    };
-  }
-  const remoteAuth = buildRemoteAuthAndHeaders(rawEntry.headers);
-  if (!remoteAuth.ok) return remoteAuth;
-  const hasOAuthClientSecret =
-    isOAuth &&
-    typeof rawAuth.clientSecret === "string" &&
-    rawAuth.clientSecret.trim().length > 0;
-  const finalAuth: ExternalMcpAuthPatch = isOAuth
-    ? {
-        kind: "oauth",
-        clientId:
-          typeof rawAuth.clientId === "string" && rawAuth.clientId.trim()
-            ? rawAuth.clientId.trim()
-            : null,
-        clientSecret: hasOAuthClientSecret
-          ? { action: "set", value: (rawAuth.clientSecret as string).trim() }
-          : { action: "keep" },
-        scopes: Array.isArray(rawAuth.scopes)
-          ? rawAuth.scopes
-              .filter((s): s is string => typeof s === "string")
-              .map((s) => s.trim())
-              .filter(Boolean)
-          : [],
-      }
-    : remoteAuth.auth;
+  const resolved = resolveRemoteServerAuth(name, transportKind, rawEntry);
+  if (!resolved.ok) return resolved;
   const transport: ExternalMcpTransportInput = {
     type: transportKind,
     url,
-    auth: finalAuth,
-    headers: isOAuth ? [] : remoteAuth.headers,
+    auth: resolved.auth,
+    headers: resolved.headers,
   };
   return {
     ok: true,
     server: {
       input: { name, enabled, transport },
       transportKind,
-      sensitiveFieldCount: isOAuth
-        ? hasOAuthClientSecret
-          ? 1
-          : 0
-        : remoteAuth.sensitiveCount,
+      sensitiveFieldCount: resolved.sensitiveFieldCount,
     },
   };
 }

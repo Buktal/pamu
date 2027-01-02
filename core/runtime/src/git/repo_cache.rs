@@ -11,7 +11,7 @@ use std::{
 use lru::LruCache;
 
 use pamu_platform::{
-    paths::is_within_canonical_root,
+    paths::{canonicalize_normalized, is_within_canonical_root},
     process::{find_executable_in_path, strip_outer_quotes},
 };
 
@@ -131,7 +131,7 @@ pub(super) fn parse_rev_parse_repository(
     }
 
     let repo_root =
-        dunce::canonicalize(Path::new(raw_root)).unwrap_or_else(|_| PathBuf::from(raw_root));
+        canonicalize_normalized(Path::new(raw_root)).unwrap_or_else(|_| PathBuf::from(raw_root));
     let repo_root_str = repo_root.to_string_lossy().into_owned();
     let (_, repo_lock_key, _) = identity_key_for_stored_path(&repo_root_str);
 
@@ -144,7 +144,7 @@ pub(super) fn parse_rev_parse_repository(
     } else {
         PathBuf::from(raw_git_dir)
     };
-    let git_dir = dunce::canonicalize(&git_dir_path).unwrap_or(git_dir_path);
+    let git_dir = canonicalize_normalized(&git_dir_path).unwrap_or(git_dir_path);
 
     // `git rev-parse --git-common-dir` returns a path relative to the command's cwd (`canonical_ws`), NOT `repo_root`.
     let raw_common_dir = lines.get(3).map(|line| line.trim()).unwrap_or("");
@@ -158,7 +158,7 @@ pub(super) fn parse_rev_parse_repository(
             canonical_ws.join(candidate)
         }
     };
-    let git_common_dir = dunce::canonicalize(&common_dir_path).unwrap_or(common_dir_path);
+    let git_common_dir = canonicalize_normalized(&common_dir_path).unwrap_or(common_dir_path);
 
     Ok(ResolvedRepository {
         workspace_path: canonical_ws,
@@ -227,7 +227,7 @@ pub(crate) fn validate_and_resolve_repo_path(
         )));
     };
     let target = repo.repo_root.join(&final_rel);
-    if let Ok(resolved) = dunce::canonicalize(&target) {
+    if let Ok(resolved) = canonicalize_normalized(&target) {
         if !is_within_canonical_root(&repo.repo_root, &resolved)
             || contains_git_metadata_relative(&repo.repo_root, &resolved)
         {
@@ -236,7 +236,7 @@ pub(crate) fn validate_and_resolve_repo_path(
             )));
         }
     } else if let Some(existing_ancestor) = nearest_existing_ancestor(&target, &repo.repo_root)
-        && let Ok(resolved) = dunce::canonicalize(&existing_ancestor)
+        && let Ok(resolved) = canonicalize_normalized(&existing_ancestor)
         && (!is_within_canonical_root(&repo.repo_root, &resolved)
             || contains_git_metadata_relative(&repo.repo_root, &resolved))
     {

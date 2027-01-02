@@ -134,7 +134,9 @@ async function persistUpsertDraft(
     await upsertThreadDraft({
       threadId,
       prompt: text,
-      richPromptJson: richDraft?.editorStateJson ?? null,
+      richPromptJson: richDraft?.editorStateJson
+        ? richDraft.editorStateJson
+        : null,
       references: richDraft?.references ?? [],
       skills: richDraft?.skills ?? [],
     });

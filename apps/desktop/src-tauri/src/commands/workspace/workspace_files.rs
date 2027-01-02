@@ -222,3 +222,23 @@ pub async fn agent_trash_workspace_entry(
         .await
         .map_err(HostCommandError::from)
 }
+
+/// Permanently deletes a contained file, symlink/junction, or directory inside a validated
+/// execution root after explicit user confirmation when OS trash is unavailable.
+#[tauri::command]
+pub async fn agent_delete_workspace_entry_permanently(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceEntryMutationResult> {
+    host.require_services()?
+        .workspace_files
+        .delete_entry_permanently(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            relative_path,
+        )
+        .await
+        .map_err(HostCommandError::from)
+}

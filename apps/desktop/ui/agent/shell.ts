@@ -7,6 +7,7 @@ import {
   type BrowserMoreMenuItem,
   type BrowserPreviewEventPayload,
   type BrowserViewportBounds,
+  EXIT_PROMPT_DISMISSED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   commands as ipcCommands,
@@ -47,6 +48,12 @@ export const getDesktopSettings = bindCommand("getDesktopSettings", () =>
 export const updateDesktopSettings = bindCommand(
   "updateDesktopSettings",
   (patch) => unwrapCommand(() => ipcCommands.shellUpdateSettings(patch)),
+);
+
+export const setShortcutRecording = bindCommand(
+  "setShortcutRecording",
+  (recording) =>
+    unwrapVoidCommand(() => ipcCommands.shellSetShortcutRecording(recording)),
 );
 
 export const getTerminalShellInfo = bindCommand("getTerminalShellInfo", () =>
@@ -357,16 +364,16 @@ export const requestAppExit = bindCommand("requestAppExit", () =>
   unwrapVoidCommand(() => ipcCommands.shellRequestExit()),
 );
 
-export const cancelAppExit = bindCommand("cancelAppExit", () =>
-  unwrapVoidCommand(() => ipcCommands.shellCancelExit()),
+export const cancelAppExit = bindCommand("cancelAppExit", (promptId) =>
+  unwrapVoidCommand(() => ipcCommands.shellCancelExit(promptId)),
 );
 
-export const confirmAppExit = bindCommand("confirmAppExit", () =>
-  unwrapVoidCommand(() => ipcCommands.shellConfirmExit()),
+export const confirmAppExit = bindCommand("confirmAppExit", (promptId) =>
+  unwrapVoidCommand(() => ipcCommands.shellConfirmExit(promptId)),
 );
 
-export const ackExitPrompt = bindCommand("ackExitPrompt", () =>
-  unwrapVoidCommand(() => ipcCommands.shellAckExitPrompt()),
+export const ackExitPrompt = bindCommand("ackExitPrompt", (promptId) =>
+  unwrapVoidCommand(() => ipcCommands.shellAckExitPrompt(promptId)),
 );
 
 export const ackDraftsFlushed = bindCommand("ackDraftsFlushed", () =>
@@ -376,6 +383,11 @@ export const ackDraftsFlushed = bindCommand("ackDraftsFlushed", () =>
 export const subscribeExitPrompt = bindCommand(
   "subscribeExitPrompt",
   (onPrompt) => listenEvent(EXIT_PROMPT_EVENT, onPrompt),
+);
+
+export const subscribeExitPromptDismissed = bindCommand(
+  "subscribeExitPromptDismissed",
+  (onDismissed) => listenEvent(EXIT_PROMPT_DISMISSED_EVENT, onDismissed),
 );
 
 export const subscribeExitSettling = bindCommand(
@@ -431,7 +443,7 @@ export const navigateBrowserPreview = bindCommand(
 export const syncBrowserPreviewBounds = bindCommand(
   "syncBrowserPreviewBounds",
   (params: { tabId: string; bounds: BrowserViewportBounds }) =>
-    unwrapVoidCommand(() =>
+    unwrapCommand(() =>
       ipcCommands.shellBrowserSyncBounds(params.tabId, params.bounds),
     ),
 );

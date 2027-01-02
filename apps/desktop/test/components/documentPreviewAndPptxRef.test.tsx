@@ -4,18 +4,27 @@
  * Home-to-Thread failure handoff, preview routing, and clickable document attachment chips.
  */
 import { beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   MAX_PPTX_ELEMENT_COMMENT_CHARS,
   WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES,
 } from "@pamu/contracts";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ErrorBoundary } from "react-error-boundary";
 import "@/i18n";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { DocumentPreviewSurface } from "@/components/document-preview/DocumentPreviewSurface";
+import DocxDocumentViewer from "@/components/document-preview/DocxDocumentViewer";
 import {
+  buildDocumentPreviewResetKeys,
   cloneBytesForWorker,
   computeContainerFitScale,
   decodeBase64ToBytes,
   detectDocumentPreviewKind,
+  installDocumentLinkGuard,
   sanitizeDocumentExternalHref,
 } from "@/components/document-preview/documentPreviewModel";
 import {
@@ -23,6 +32,7 @@ import {
   hitTestPresentationElement,
   summarizeSlideText,
 } from "@/components/document-preview/pptxPreviewEngine";
+import { useDocxDocumentViewer } from "@/components/document-preview/useDocxDocumentViewer";
 import { resolveNextVisibleSheetTab } from "@/components/document-preview/XlsxDocumentViewer";
 import { TooltipProvider } from "@/components/Overlays";
 import { AttachmentStrip } from "@/features/threads/composer-attachments/AttachmentStrip";
@@ -440,5 +450,401 @@ describe("PPTX selection quotes, failure handoff, and file preview routing", () 
     );
     expect(turnHtml).toContain('data-testid="turn-attachment-claimed-doc-1"');
     expect(turnHtml).toContain("<button");
+  });
+});
+
+function createHookHost(): HTMLElement {
+  const ownerDocument = {
+    nodeType: 9,
+    defaultView: null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return {
+    nodeType: 1,
+    tagName: "DIV",
+    nodeName: "DIV",
+    ownerDocument,
+    childNodes: [],
+    firstChild: null,
+    lastChild: null,
+    textContent: "",
+    appendChild() {},
+    removeChild() {},
+    insertBefore() {},
+    addEventListener() {},
+    removeEventListener() {},
+  } as unknown as HTMLElement;
+}
+
+async function withReactHookGlobals(
+  run: (root: ReturnType<typeof createRoot>) => Promise<void>,
+): Promise<void> {
+  const originalWindow = globalThis.window;
+  const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+    .IS_REACT_ACT_ENVIRONMENT;
+  Object.defineProperty(globalThis, "window", {
+    value: {
+      event: undefined,
+      document: { activeElement: null },
+      HTMLIFrameElement: class FakeIFrame {},
+    },
+    configurable: true,
+    writable: true,
+  });
+  (
+    globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(createHookHost());
+  try {
+    await run(root);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    if (originalWindow === undefined) {
+      Reflect.deleteProperty(globalThis, "window");
+    } else {
+      Object.defineProperty(globalThis, "window", {
+        value: originalWindow,
+        configurable: true,
+        writable: true,
+      });
+    }
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+  }
+}
+
+function DocxZoomHarness({
+  bytes,
+  onState,
+}: {
+  bytes: Uint8Array;
+  onState: (state: ReturnType<typeof useDocxDocumentViewer>) => void;
+}) {
+  onState(useDocxDocumentViewer(bytes));
+  return null;
+}
+
+function FlakyDocumentChild({
+  bytes,
+  badBytes,
+  onRecovered,
+}: {
+  bytes: Uint8Array;
+  badBytes: Uint8Array;
+  onRecovered: () => void;
+}) {
+  if (bytes === badBytes) {
+    throw new Error("corrupt payload");
+  }
+  onRecovered();
+  return null;
+}
+
+function DocumentBoundaryHarness({
+  bytes,
+  badBytes,
+  onFallback,
+  onRecovered,
+}: {
+  bytes: Uint8Array;
+  badBytes: Uint8Array;
+  onFallback: () => void;
+  onRecovered: () => void;
+}) {
+  return createElement(
+    ErrorBoundary,
+    {
+      resetKeys: [...buildDocumentPreviewResetKeys("pdf", "spec.pdf", bytes)],
+      fallbackRender: () => {
+        onFallback();
+        return null;
+      },
+    },
+    createElement(FlakyDocumentChild, { bytes, badBytes, onRecovered }),
+  );
+}
+
+function SurfaceKeyProbe({
+  documentKind,
+  fileName,
+  relativePath,
+  onKey,
+}: {
+  documentKind: "pdf" | "docx";
+  fileName: string;
+  relativePath?: string;
+  onKey: (key: string | null) => void;
+}) {
+  const boundary = DocumentPreviewSurface({
+    documentKind,
+    fileName,
+    relativePath,
+    dataBase64: "SGVsbG8=",
+  });
+  const suspense = (
+    boundary.props as {
+      children?: { props?: { children?: { key?: string | null } } };
+    }
+  ).children;
+  onKey(suspense?.props?.children?.key ?? null);
+  return null;
+}
+
+describe("DOCX scope isolation, zoom reset, ErrorBoundary ref reset, and PDF annotation links", () => {
+  test("renders distinct DOCX CSS scope classes per mounted instance and resets zoom when switching files", async () => {
+    const bytesA = new Uint8Array([1, 2, 3, 4]);
+    const bytesB = new Uint8Array([5, 6, 7, 8]);
+    const markup = renderToStaticMarkup(
+      <TooltipProvider>
+        <div>
+          <DocxDocumentViewer bytes={bytesA} fileName="first.docx" />
+          <DocxDocumentViewer bytes={bytesB} fileName="second.docx" />
+        </div>
+      </TooltipProvider>,
+    );
+    const scopes = Array.from(
+      markup.matchAll(/data-docx-scope="([^"]+)"/g),
+      (match) => match[1],
+    );
+    expect(scopes).toHaveLength(2);
+    expect(scopes[0]).toMatch(/^pamu-docx-[a-zA-Z0-9_-]+$/);
+    expect(scopes[1]).toMatch(/^pamu-docx-[a-zA-Z0-9_-]+$/);
+    expect(scopes[0]).not.toBe(scopes[1]);
+
+    const latestState: {
+      current: ReturnType<typeof useDocxDocumentViewer> | null;
+    } = { current: null };
+    await withReactHookGlobals(async (root) => {
+      await act(async () => {
+        root.render(
+          createElement(DocxZoomHarness, {
+            bytes: bytesA,
+            onState: (state) => {
+              latestState.current = state;
+            },
+          }),
+        );
+      });
+      expect(latestState.current?.zoom).toBe(1);
+      await act(async () => {
+        latestState.current?.zoomIn();
+      });
+      expect(latestState.current?.zoom).toBe(1.25);
+
+      await act(async () => {
+        root.render(
+          createElement(DocxZoomHarness, {
+            bytes: bytesB,
+            onState: (state) => {
+              latestState.current = state;
+            },
+          }),
+        );
+      });
+      expect(latestState.current?.zoom).toBe(1);
+    });
+  });
+
+  test("resets DocumentPreviewSurface ErrorBoundary when equal-length document bytes change", async () => {
+    const firstBytes = decodeBase64ToBytes("QUFBQQ==");
+    const secondBytes = decodeBase64ToBytes("QkJCQg==");
+    expect(firstBytes.byteLength).toBe(secondBytes.byteLength);
+
+    let activeView: "fallback" | "recovered" | null = null;
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      await withReactHookGlobals(async (root) => {
+        await act(async () => {
+          root.render(
+            createElement(DocumentBoundaryHarness, {
+              bytes: firstBytes,
+              badBytes: firstBytes,
+              onFallback: () => {
+                activeView = "fallback";
+              },
+              onRecovered: () => {
+                activeView = "recovered";
+              },
+            }),
+          );
+        });
+        expect(activeView).toBe("fallback");
+
+        await act(async () => {
+          root.render(
+            createElement(DocumentBoundaryHarness, {
+              bytes: secondBytes,
+              badBytes: firstBytes,
+              onFallback: () => {
+                activeView = "fallback";
+              },
+              onRecovered: () => {
+                activeView = "recovered";
+              },
+            }),
+          );
+        });
+        expect(activeView).toBe("recovered");
+      });
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  test("enables PDF annotation layer with stylesheet and guards annotation link clicks", () => {
+    const pdfSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../ui/components/document-preview/PdfDocumentViewer.tsx",
+      ),
+      "utf8",
+    );
+    expect(pdfSource).toContain(
+      'import "react-pdf/dist/Page/AnnotationLayer.css"',
+    );
+    expect(pdfSource).toContain("renderAnnotationLayer");
+    expect(pdfSource).not.toContain("renderAnnotationLayer={false}");
+
+    const surfaceSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../ui/components/document-preview/DocumentPreviewSurface.tsx",
+      ),
+      "utf8",
+    );
+    expect(surfaceSource).toContain("buildDocumentPreviewResetKeys");
+    expect(surfaceSource).not.toContain("dataBase64.length");
+
+    // Verify DocumentPreviewSurface keys PDF and DOCX viewers by `relativePath ?? fileName` even for identical bytes.
+    const extractViewerKey = (props: {
+      documentKind: "pdf" | "docx";
+      fileName: string;
+      relativePath?: string;
+    }): string | null => {
+      let viewerKey: string | null = null;
+      renderToStaticMarkup(
+        createElement(SurfaceKeyProbe, {
+          ...props,
+          onKey: (key) => {
+            viewerKey = key;
+          },
+        }),
+      );
+      return viewerKey;
+    };
+    expect(
+      extractViewerKey({
+        documentKind: "docx",
+        fileName: "report.docx",
+        relativePath: "a/report.docx",
+      }),
+    ).toBe("a/report.docx");
+    expect(
+      extractViewerKey({
+        documentKind: "docx",
+        fileName: "report.docx",
+        relativePath: "b/report.docx",
+      }),
+    ).toBe("b/report.docx");
+    expect(
+      extractViewerKey({
+        documentKind: "pdf",
+        fileName: "spec.pdf",
+      }),
+    ).toBe("spec.pdf");
+
+    // Verify installDocumentLinkGuard opens safe links, blocks unsafe schemes, and passes `#` anchors.
+    const opened: string[] = [];
+    let listener: ((event: MouseEvent) => void) | null = null;
+    const container = {
+      addEventListener(
+        type: string,
+        fn: (event: MouseEvent) => void,
+        capture?: boolean,
+      ) {
+        if (type === "click" && capture === true) listener = fn;
+      },
+      removeEventListener(
+        type: string,
+        fn: (event: MouseEvent) => void,
+        capture?: boolean,
+      ) {
+        if (type === "click" && capture === true && listener === fn) {
+          listener = null;
+        }
+      },
+    } as unknown as HTMLElement;
+
+    const detach = installDocumentLinkGuard(container, (url) =>
+      opened.push(url),
+    );
+    const originalElement = globalThis.Element;
+    class FakeElement {
+      constructor(private readonly href: string | null) {}
+      closest(selector: string) {
+        return selector === "a[href]" && this.href !== null ? this : null;
+      }
+      getAttribute(name: string) {
+        return name === "href" ? this.href : null;
+      }
+    }
+    Object.defineProperty(globalThis, "Element", {
+      value: FakeElement,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const dispatch = (href: string) => {
+        let prevented = false;
+        let stopped = false;
+        listener?.({
+          target: new FakeElement(href),
+          preventDefault() {
+            prevented = true;
+          },
+          stopPropagation() {
+            stopped = true;
+          },
+        } as unknown as MouseEvent);
+        return { prevented, stopped };
+      };
+
+      expect(dispatch("https://example.com/guide")).toEqual({
+        prevented: true,
+        stopped: true,
+      });
+      expect(dispatch("mailto:team@example.com")).toEqual({
+        prevented: true,
+        stopped: true,
+      });
+      expect(dispatch("javascript:alert(1)")).toEqual({
+        prevented: true,
+        stopped: true,
+      });
+      expect(dispatch("file:///etc/passwd")).toEqual({
+        prevented: true,
+        stopped: true,
+      });
+      expect(dispatch("#page=2")).toEqual({
+        prevented: false,
+        stopped: false,
+      });
+      expect(opened).toEqual([
+        "https://example.com/guide",
+        "mailto:team@example.com",
+      ]);
+    } finally {
+      detach();
+      Object.defineProperty(globalThis, "Element", {
+        value: originalElement,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

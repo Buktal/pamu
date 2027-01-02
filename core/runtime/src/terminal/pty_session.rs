@@ -6,7 +6,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -26,6 +26,7 @@ use super::{
         TerminalStatus, TerminalStreamEvent,
     },
     scrollback::{IncrementalUtf8Decoder, ScrollbackBuffer},
+    shell::interactive_shell_args,
 };
 
 /// Maximum wait for the reader/coalescer pipeline to flush trailing bytes after child exit.
@@ -78,6 +79,8 @@ pub(crate) struct SessionHandle {
     restart_lock: tokio::sync::Mutex<()>,
     subscribers: SubscriberHub,
     settled_notify: tokio::sync::Notify,
+    reclaimed: AtomicBool,
+    reclaimed_notify: tokio::sync::Notify,
     next_generation: AtomicU64,
 }
 
@@ -132,6 +135,8 @@ impl SessionHandle {
                 spec.policy.backpressure_pause_max,
             ),
             settled_notify: tokio::sync::Notify::new(),
+            reclaimed: AtomicBool::new(false),
+            reclaimed_notify: tokio::sync::Notify::new(),
             next_generation: AtomicU64::new(1),
         })
     }
@@ -247,7 +252,7 @@ impl SessionHandle {
             canonical_cwd,
             PtyLaunchCommand {
                 program: shell.to_string(),
-                args: Vec::new(),
+                args: interactive_shell_args(shell, cfg!(windows)),
                 temp_script: None,
             },
             emit_state_event,
@@ -448,6 +453,21 @@ impl SessionHandle {
             self.terminate_live_pty(&live).await;
         }
         self.reclaim_retained_guards().await;
+        self.reclaimed.store(true, Ordering::Release);
+        self.reclaimed_notify.notify_waiters();
+    }
+
+    /// Waits until an in-flight `close()` has finished reclaiming this session's OS process tree.
+    pub(crate) async fn wait_reclaimed(&self) {
+        loop {
+            let notified = self.reclaimed_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.reclaimed.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// Reads the configured `{cols, rows}` for a new spawn, failing if the session was already closed.

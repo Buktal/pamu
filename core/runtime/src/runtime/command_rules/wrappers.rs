@@ -3,17 +3,36 @@
 
 use super::matcher::executable_basename;
 
+/// Shell language dialect of an unwrapped wrapper script payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScriptDialect {
+    Posix,
+    WindowsCmd,
+    WindowsPowerShell,
+}
+
+/// Explicit outer shell host identified from a command's executable token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExplicitShellKind {
+    None,
+    Posix,
+    WindowsCmd,
+    WindowsPowerShell,
+}
+
 /// Classification of a shell wrapper or command launcher prefix.
 pub(super) enum WrapperOutcome {
     None,
     Script {
         inner: String,
         extra_deny_scripts: Vec<String>,
+        dialect: ScriptDialect,
         force_unsafe: bool,
     },
     DualScriptAndCommand {
         script: String,
         tokens: Vec<String>,
+        dialect: ScriptDialect,
         force_unsafe: bool,
     },
     EnvSplit {
@@ -31,9 +50,15 @@ pub(super) enum WrapperOutcome {
 }
 
 /// Classifies POSIX shells, shell prefix keywords/builtins, Windows `cmd`/`powershell`, and launcher wrappers.
-pub(super) fn classify_wrapper(segment: &[String]) -> WrapperOutcome {
+/// When `allow_top_level_safe_wrappers` is true (depth 0, sole clean segment), permits clean
+/// top-level POSIX `-l` login flags and strict-allowlist `cmd /c` / PowerShell `-Command` unwrapping.
+pub(super) fn classify_wrapper(
+    segment: &[String],
+    allow_top_level_safe_wrappers: bool,
+) -> WrapperOutcome {
     let tokens = strip_leading_env_assignments(segment);
     let had_leading_env = tokens.len() != segment.len();
+    let allow_clean_wrapper = allow_top_level_safe_wrappers && !had_leading_env;
     let Some(first) = tokens.first() else {
         return WrapperOutcome::None;
     };
@@ -48,13 +73,13 @@ pub(super) fn classify_wrapper(segment: &[String]) -> WrapperOutcome {
         return classify_time_prefix(&tokens[1..]);
     }
     if matches!(exe, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish") {
-        return classify_posix_shell(&tokens[1..], had_leading_env);
+        return classify_posix_shell(&tokens[1..], had_leading_env, allow_clean_wrapper);
     }
     if exe == "cmd" {
-        return classify_cmd_shell(&tokens[1..]);
+        return classify_cmd_shell(&tokens[1..], allow_clean_wrapper);
     }
     if matches!(exe, "powershell" | "pwsh") {
-        return classify_powershell(&tokens[1..]);
+        return classify_powershell(&tokens[1..], allow_clean_wrapper);
     }
     if exe == "eval" {
         let rest = if tokens.get(1).is_some_and(|tok| tok == "--") {
@@ -68,6 +93,7 @@ pub(super) fn classify_wrapper(segment: &[String]) -> WrapperOutcome {
             WrapperOutcome::Script {
                 inner: rest.join(" "),
                 extra_deny_scripts: Vec::new(),
+                dialect: ScriptDialect::Posix,
                 force_unsafe: true,
             }
         };
@@ -77,7 +103,11 @@ pub(super) fn classify_wrapper(segment: &[String]) -> WrapperOutcome {
 
 /// Detects `-c` (including combined clusters like `-ce`, `-lc`, `-cu`) and skips option args
 /// both before and after `-c` so trailing flags cannot hide the executed script payload.
-fn classify_posix_shell(args: &[String], had_leading_env: bool) -> WrapperOutcome {
+fn classify_posix_shell(
+    args: &[String],
+    had_leading_env: bool,
+    allow_login_flag: bool,
+) -> WrapperOutcome {
     let mut has_non_basic_flag = false;
     let mut found_c = false;
     let mut saw_option_after_c = false;
@@ -127,7 +157,8 @@ fn classify_posix_shell(args: &[String], had_leading_env: bool) -> WrapperOutcom
             if found_c {
                 saw_option_after_c = true;
             }
-            let (flag_c, attached_o, non_basic, extra_slots) = scan_posix_short_flags(short);
+            let (flag_c, attached_o, non_basic, extra_slots) =
+                scan_posix_short_flags(short, allow_login_flag);
             found_c |= flag_c;
             had_attached_o_opt |= attached_o;
             has_non_basic_flag |= non_basic;
@@ -157,6 +188,7 @@ fn classify_posix_shell(args: &[String], had_leading_env: bool) -> WrapperOutcom
         Some(script) => WrapperOutcome::Script {
             inner: script.clone(),
             extra_deny_scripts,
+            dialect: ScriptDialect::Posix,
             force_unsafe: had_leading_env
                 || has_non_basic_flag
                 || had_attached_o_opt
@@ -168,7 +200,7 @@ fn classify_posix_shell(args: &[String], had_leading_env: bool) -> WrapperOutcom
 }
 
 /// Scans one short POSIX option cluster (e.g. `-lc`, `-onoclobber`) without parsing attached option names.
-fn scan_posix_short_flags(short: &str) -> (bool, bool, bool, usize) {
+fn scan_posix_short_flags(short: &str, allow_login_flag: bool) -> (bool, bool, bool, usize) {
     let mut found_c = false;
     let mut had_attached_o_opt = false;
     let mut has_non_basic_flag = false;
@@ -189,7 +221,10 @@ fn scan_posix_short_flags(short: &str) -> (bool, bool, bool, usize) {
             found_c = true;
             continue;
         }
-        // Treat `-l` (login profile scripts) and `-x` (xtrace PS4 expansion) as unsafe.
+        if ch == 'l' && allow_login_flag {
+            continue;
+        }
+        // Treat nested `-l` and flags like `-x`/`-i` as unsafe.
         if !matches!(ch, 'e' | 'u') {
             has_non_basic_flag = true;
         }
@@ -233,10 +268,39 @@ fn extract_cmd_exec_switch_attached(flag: &str) -> Option<&str> {
     None
 }
 
+/// Returns whether `flag` is an allowlisted benign standalone `cmd.exe` pre-flag before `/c`.
+fn is_safe_cmd_pre_flag(flag: &str) -> bool {
+    flag.eq_ignore_ascii_case("/d")
+        || flag.eq_ignore_ascii_case("/q")
+        || flag.eq_ignore_ascii_case("/s")
+}
+
 /// Detects Windows `cmd.exe /c`, `/r` (synonym for `/c`), and `/k` (including chained `/d/c` and
-/// attached `/c"..."`, always fail-closed).
-fn classify_cmd_shell(args: &[String]) -> WrapperOutcome {
+/// attached `/c"..."`). Only standalone `/c` with allowlisted pre-flags (`/d`, `/q`, `/s`) and a
+/// single script argument at top level may route into the safe Allow splitter.
+fn classify_cmd_shell(args: &[String], allow_safe_unwrap: bool) -> WrapperOutcome {
+    let mut all_pre_flags_safe = true;
     for (idx, flag) in args.iter().enumerate() {
+        if flag.eq_ignore_ascii_case("/c") {
+            let tail = &args[idx + 1..];
+            if tail.is_empty() {
+                return WrapperOutcome::OpaqueUnsafe;
+            }
+            if tail.len() == 1 {
+                return WrapperOutcome::Script {
+                    inner: tail[0].clone(),
+                    extra_deny_scripts: Vec::new(),
+                    dialect: ScriptDialect::WindowsCmd,
+                    force_unsafe: !(allow_safe_unwrap && all_pre_flags_safe),
+                };
+            }
+            return WrapperOutcome::DualScriptAndCommand {
+                script: tail.join(" "),
+                tokens: tail.to_vec(),
+                dialect: ScriptDialect::WindowsCmd,
+                force_unsafe: true,
+            };
+        }
         if let Some(attached) = extract_cmd_exec_switch_attached(flag) {
             let tail = &args[idx + 1..];
             if !attached.is_empty() {
@@ -248,6 +312,7 @@ fn classify_cmd_shell(args: &[String]) -> WrapperOutcome {
                 return WrapperOutcome::Script {
                     inner,
                     extra_deny_scripts: Vec::new(),
+                    dialect: ScriptDialect::WindowsCmd,
                     force_unsafe: true,
                 };
             }
@@ -258,23 +323,42 @@ fn classify_cmd_shell(args: &[String]) -> WrapperOutcome {
                 return WrapperOutcome::Script {
                     inner: tail[0].clone(),
                     extra_deny_scripts: Vec::new(),
+                    dialect: ScriptDialect::WindowsCmd,
                     force_unsafe: true,
                 };
             }
             return WrapperOutcome::DualScriptAndCommand {
                 script: tail.join(" "),
                 tokens: tail.to_vec(),
+                dialect: ScriptDialect::WindowsCmd,
                 force_unsafe: true,
             };
+        }
+        if !is_safe_cmd_pre_flag(flag) {
+            all_pre_flags_safe = false;
         }
     }
     WrapperOutcome::None
 }
 
+/// Returns whether `flag` is an allowlisted benign PowerShell flag before `-Command`/`-c`.
+fn is_safe_powershell_pre_flag(flag: &str) -> bool {
+    let Some(name) = flag.strip_prefix('-') else {
+        return false;
+    };
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "noprofile" | "nop" | "noninteractive" | "noni" | "nologo" | "nol"
+    )
+}
+
 /// Detects PowerShell `-Command` (including unambiguous prefixes `-co`..`-command` and `/c`),
-/// `-EncodedCommand`, `-File`, or implicit positional script arguments, always failing allow closed.
-fn classify_powershell(args: &[String]) -> WrapperOutcome {
+/// `-EncodedCommand`, `-File`, or implicit positional script arguments. Only clean top-level
+/// `-Command`/`-c` with allowlisted non-profile flags and `tail.len() == 1` may route into the
+/// safe PowerShell Allow splitter.
+fn classify_powershell(args: &[String], allow_safe_unwrap: bool) -> WrapperOutcome {
     let mut first_positional: Option<usize> = None;
+    let mut all_pre_flags_safe = true;
     let mut idx = 0;
     while idx < args.len() {
         let flag = &args[idx];
@@ -282,6 +366,7 @@ fn classify_powershell(args: &[String]) -> WrapperOutcome {
             if first_positional.is_none() {
                 first_positional = Some(idx);
             }
+            all_pre_flags_safe = false;
             idx += 1;
             continue;
         };
@@ -298,10 +383,18 @@ fn classify_powershell(args: &[String]) -> WrapperOutcome {
                 return WrapperOutcome::Script {
                     inner,
                     extra_deny_scripts: Vec::new(),
+                    dialect: ScriptDialect::WindowsPowerShell,
                     force_unsafe: true,
                 };
             }
-            return unwrap_powershell_script_tail(tail);
+            let clean_switch = flag.starts_with('-') && (lower == "c" || lower == "command");
+            return unwrap_powershell_script_tail(
+                tail,
+                allow_safe_unwrap && all_pre_flags_safe && clean_switch,
+            );
+        }
+        if !is_safe_powershell_pre_flag(flag) {
+            all_pre_flags_safe = false;
         }
         if matches!(
             lower.as_str(),
@@ -334,13 +427,13 @@ fn classify_powershell(args: &[String]) -> WrapperOutcome {
         idx += 1;
     }
     if let Some(pos_idx) = first_positional {
-        return unwrap_powershell_script_tail(&args[pos_idx..]);
+        return unwrap_powershell_script_tail(&args[pos_idx..], false);
     }
     WrapperOutcome::OpaqueUnsafe
 }
 
-/// Wraps a PowerShell command tail as a script or dual script+argv outcome for fail-closed deny checks.
-fn unwrap_powershell_script_tail(tail: &[String]) -> WrapperOutcome {
+/// Wraps a PowerShell command tail as a script or dual script+argv outcome.
+fn unwrap_powershell_script_tail(tail: &[String], allow_safe_unwrap: bool) -> WrapperOutcome {
     if tail.is_empty() {
         return WrapperOutcome::OpaqueUnsafe;
     }
@@ -348,12 +441,14 @@ fn unwrap_powershell_script_tail(tail: &[String]) -> WrapperOutcome {
         return WrapperOutcome::Script {
             inner: tail[0].clone(),
             extra_deny_scripts: Vec::new(),
-            force_unsafe: true,
+            dialect: ScriptDialect::WindowsPowerShell,
+            force_unsafe: !allow_safe_unwrap,
         };
     }
     WrapperOutcome::DualScriptAndCommand {
         script: tail.join(" "),
         tokens: tail.to_vec(),
+        dialect: ScriptDialect::WindowsPowerShell,
         force_unsafe: true,
     }
 }
@@ -686,7 +781,7 @@ fn is_shell_identifier(token: &str) -> bool {
 }
 
 /// Returns whether a token has the form `VALID_IDENT=...`.
-fn is_env_assignment(token: &str) -> bool {
+pub(super) fn is_env_assignment(token: &str) -> bool {
     let Some((key, _)) = token.split_once('=') else {
         return false;
     };

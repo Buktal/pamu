@@ -27,7 +27,7 @@ use pamu_provider_api::{
     Interaction, InteractionOption, InteractionOptionKind, InteractionReply, InteractionRequest,
     PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
     ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderSession,
-    ProviderStatus, SessionContext, TurnStatus,
+    ProviderStatus, SessionContext, ToolCallStatus, ToolKind, TurnStatus,
 };
 use rmcp::{
     ClientHandler,
@@ -51,6 +51,9 @@ enum FixtureTurnBehavior {
         write_file: Option<(String, String)>,
     },
     HoldUntilRelease,
+    WithToolCalls {
+        count: usize,
+    },
     OpenCommandApproval {
         command: String,
     },
@@ -203,6 +206,48 @@ impl ProviderAdapter for McpFixtureAdapter {
                                         .send(ProviderEvent::TextDelta {
                                             turn_id,
                                             text: response.clone(),
+                                        })
+                                        .await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Completed,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                    current_turn = None;
+                                }
+                                FixtureTurnBehavior::WithToolCalls { count } => {
+                                    for idx in 0..*count {
+                                        let call_id = format!("call-{idx}");
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::ToolCallStarted {
+                                                turn_id,
+                                                call_id: call_id.clone(),
+                                                kind: ToolKind::FileRead,
+                                                tool_name: format!("tool_{idx}"),
+                                                title: format!("Tool {idx}"),
+                                                command: None,
+                                                input: None,
+                                            })
+                                            .await;
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::ToolCallCompleted {
+                                                turn_id,
+                                                call_id,
+                                                status: ToolCallStatus::Completed,
+                                                output: None,
+                                                result: Some("ok".to_string()),
+                                                exit_code: None,
+                                                error: None,
+                                            })
+                                            .await;
+                                    }
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TextDelta {
+                                            turn_id,
+                                            text: "done".to_string(),
                                         })
                                         .await;
                                     let _ = evt_tx
@@ -1381,6 +1426,185 @@ async fn mcp_wait_tasks_mode_any_wakes_on_first_settled_parallel_task() {
     adapter
         .release(turn2, TurnStatus::Completed, "second-done")
         .await;
+
+    drop(client);
+    let _ = server_task.await;
+}
+
+#[tokio::test]
+async fn mcp_task_control_inspect_recomputes_pagination_after_budget_trim_and_marks_tool_truncation()
+ {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    common::clone_template_git_repo(&repo);
+    let adapter = McpFixtureAdapter::new("claude", "Claude Fixture");
+    let (services, _policy, core) = build_test_harness(
+        temp.path(),
+        vec![adapter.clone()],
+        None,
+        enabled_external_settings(),
+        McpCoreTiming::default(),
+    );
+    let ws = services.runtime.register_workspace(repo).await.unwrap();
+    let (client, _, server_task) =
+        connect_in_memory(&core, McpInvocationScope::external(None), "inspect-client").await;
+
+    // 1. Create a thread with 32 turns so requesting `page=1, page_size=32` exceeds the 8 KiB
+    //    budget and pops trailing turns; pagination must advance cleanly without skipping any turn.
+    adapter
+        .set_behavior(FixtureTurnBehavior::Immediate {
+            response: "resp-".repeat(80),
+            write_file: None,
+        })
+        .await;
+    let (is_err, first, raw) = call_tool_json(
+        &client,
+        "pamu_delegate",
+        json!({
+            "workspace": ws.id.to_string(),
+            "prompt": "turn-1",
+            "use_worktree": false,
+            "wait_ms": 5000
+        }),
+    )
+    .await;
+    assert!(!is_err, "first delegate failed: {raw}");
+    let thread_id = first["thread_id"].as_str().unwrap().to_string();
+    for idx in 2..=32 {
+        let (is_err, _, raw) = call_tool_json(
+            &client,
+            "pamu_delegate",
+            json!({
+                "thread_id": thread_id,
+                "prompt": format!("turn-{idx}"),
+                "wait_ms": 5000
+            }),
+        )
+        .await;
+        assert!(!is_err, "delegate turn {idx} failed: {raw}");
+    }
+
+    let mut page = 1u64;
+    let mut page_size = 32u64;
+    let mut seen_ordinals: Vec<u64> = Vec::new();
+    let mut saw_budget_split = false;
+    for _ in 0..40 {
+        let (is_err, inspected, inspect_raw) = call_tool_json(
+            &client,
+            "pamu_task_control",
+            json!({
+                "action": "inspect",
+                "thread_id": thread_id,
+                "page": page,
+                "page_size": page_size
+            }),
+        )
+        .await;
+        assert!(!is_err, "inspect page {page} failed: {inspect_raw}");
+        assert!(
+            inspect_raw.len() <= MCP_INSPECT_MAX_BYTES,
+            "inspect receipt exceeded 8 KiB: {} bytes",
+            inspect_raw.len()
+        );
+        let items = inspected["items"].as_array().unwrap();
+        assert!(!items.is_empty(), "expected non-empty page");
+        for item in items {
+            seen_ordinals.push(item["ordinal"].as_u64().unwrap());
+        }
+        if page == 1 && (items.len() as u64) < 32 {
+            saw_budget_split = true;
+            assert_eq!(inspected["truncated"], true);
+            assert_eq!(inspected["has_next_page"], true);
+            assert!(inspected["next_page"].as_u64().is_some());
+        }
+        if inspected["has_next_page"] == false {
+            assert!(inspected["next_page"].is_null());
+            assert!(inspected["next_page_size"].is_null());
+            break;
+        }
+        page = inspected["next_page"].as_u64().unwrap();
+        page_size = inspected["next_page_size"].as_u64().unwrap();
+    }
+    assert!(
+        saw_budget_split,
+        "expected page=1, page_size=32 to trigger 8 KiB trimming"
+    );
+    let expected_ordinals: Vec<u64> = (1..=32).collect();
+    assert_eq!(
+        seen_ordinals, expected_ordinals,
+        "every turn must be visited in exact order with zero skipped or duplicated turns"
+    );
+
+    // 2. Verify mid-thread pagination (`page > 1`) also reaches every remaining turn cleanly.
+    let mut mid_page = 2u64;
+    let mut mid_page_size = 15u64;
+    let mut mid_ordinals: Vec<u64> = Vec::new();
+    for _ in 0..25 {
+        let (is_err, inspected, raw) = call_tool_json(
+            &client,
+            "pamu_task_control",
+            json!({
+                "action": "inspect",
+                "thread_id": thread_id,
+                "page": mid_page,
+                "page_size": mid_page_size
+            }),
+        )
+        .await;
+        assert!(!is_err, "mid-thread inspect failed: {raw}");
+        assert!(raw.len() <= MCP_INSPECT_MAX_BYTES);
+        for item in inspected["items"].as_array().unwrap() {
+            mid_ordinals.push(item["ordinal"].as_u64().unwrap());
+        }
+        if inspected["has_next_page"] == false {
+            break;
+        }
+        mid_page = inspected["next_page"].as_u64().unwrap();
+        mid_page_size = inspected["next_page_size"].as_u64().unwrap();
+    }
+    let expected_mid: Vec<u64> = (16..=32).collect();
+    assert_eq!(mid_ordinals, expected_mid);
+
+    // 3. Verify a single turn with 20 tool calls (> 16 summary cap) marks `truncated: true`.
+    adapter
+        .set_behavior(FixtureTurnBehavior::WithToolCalls { count: 20 })
+        .await;
+    let (is_err, tools_del, raw) = call_tool_json(
+        &client,
+        "pamu_delegate",
+        json!({
+            "workspace": ws.id.to_string(),
+            "prompt": "many tools",
+            "use_worktree": false,
+            "wait_ms": 5000
+        }),
+    )
+    .await;
+    assert!(!is_err, "many-tools delegate failed: {raw}");
+    let tools_thread_id = tools_del["thread_id"].as_str().unwrap();
+
+    let (is_err, tools_inspected, tools_raw) = call_tool_json(
+        &client,
+        "pamu_task_control",
+        json!({
+            "action": "inspect",
+            "thread_id": tools_thread_id,
+            "page": 1,
+            "page_size": 10
+        }),
+    )
+    .await;
+    assert!(!is_err, "many-tools inspect failed: {tools_raw}");
+    assert!(tools_raw.len() <= MCP_INSPECT_MAX_BYTES);
+    assert_eq!(tools_inspected["truncated"], true);
+    assert_eq!(tools_inspected["items"][0]["truncated"], true);
+    assert_eq!(
+        tools_inspected["items"][0]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        16
+    );
 
     drop(client);
     let _ = server_task.await;

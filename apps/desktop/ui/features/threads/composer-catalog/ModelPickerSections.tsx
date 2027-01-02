@@ -20,7 +20,7 @@ import {
   Search,
   Star,
 } from "lucide-react";
-import type { KeyboardEvent, RefObject } from "react";
+import { type KeyboardEvent, type RefObject, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
@@ -37,6 +37,12 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
+import {
+  createImeCompositionGuard,
+  handleImeSafeSearchEscape,
+  type ImeCompositionGuard,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 
@@ -338,7 +344,7 @@ export function ModelPickerInstanceList({
   );
 }
 
-// Renders the model search filter input group with full CJK IME guard (`isImeComposing`) on ArrowDown focus transfer.
+// Renders the model search filter input group with CJK IME Escape guard and keyboard list focus transfer.
 export function ModelPickerSearchBar({
   searchQuery,
   searchInputRef,
@@ -351,6 +357,7 @@ export function ModelPickerSearchBar({
   onSearchChange: (next: string) => void;
 }) {
   const { t } = useTranslation();
+  const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
   return (
     <div className="px-1 py-1">
       <AppInputGroup className="h-7 w-full rounded-lg border-transparent bg-transparent shadow-none hover:border-border focus-within:border-border focus-within:bg-transparent">
@@ -369,8 +376,19 @@ export function ModelPickerSearchBar({
           aria-label={t("composer.modelPickerSearchPlaceholder")}
           placeholder={t("composer.modelPickerSearchPlaceholder")}
           onChange={(event) => onSearchChange(event.target.value)}
+          onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+          onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
           onKeyDown={(event) => {
-            if (isImeComposing(event.nativeEvent)) return;
+            if (event.key === "Escape" || event.key === "Process") {
+              handleImeSafeSearchEscape(
+                event,
+                searchQuery,
+                () => onSearchChange(""),
+                imeGuardRef.current,
+              );
+              return;
+            }
+            if (shouldSuppressImeKeyEvent(event, imeGuardRef.current)) return;
             if (event.key === "ArrowDown") {
               event.preventDefault();
               listRef.current
@@ -591,5 +609,78 @@ export function ModelOptionList({
         </div>
       )}
     </ScrollFadeViewport>
+  );
+}
+
+// Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.
+export function isPointInSubmenuCorridor(
+  x: number,
+  y: number,
+  triggerRect: DOMRect,
+  submenuRect: DOMRect,
+  submenuSide: "left" | "right",
+): boolean {
+  const isPointInRect = (rect: DOMRect, pad = 4): boolean =>
+    x >= rect.left - pad &&
+    x <= rect.right + pad &&
+    y >= rect.top - pad &&
+    y <= rect.bottom + pad;
+  if (isPointInRect(triggerRect) || isPointInRect(submenuRect)) {
+    return true;
+  }
+  const corridorLeft = Math.min(triggerRect.right, submenuRect.left) - 4;
+  const corridorRight = Math.max(triggerRect.left, submenuRect.right) + 4;
+  const corridorTop = Math.min(triggerRect.top, submenuRect.top) - 6;
+  const corridorBottom = Math.max(triggerRect.bottom, submenuRect.bottom) + 6;
+  const inHorizontalBridge =
+    submenuSide === "right"
+      ? x >= triggerRect.left && x <= submenuRect.right
+      : x >= submenuRect.left && x <= triggerRect.right;
+  return (
+    inHorizontalBridge &&
+    x >= corridorLeft &&
+    x <= corridorRight &&
+    y >= corridorTop &&
+    y <= corridorBottom
+  );
+}
+
+// Renders the floating cascading provider-instance submenu anchored beside the picker popover.
+export function ModelPickerProviderSubmenu({
+  submenuRef,
+  submenuSide,
+  ariaLabel,
+  switcher,
+  onClose,
+  onOpenProviderSettings,
+}: {
+  submenuRef: RefObject<HTMLDivElement | null>;
+  submenuSide: "left" | "right";
+  ariaLabel: string;
+  switcher: ProviderInstanceSwitchControl;
+  onClose: () => void;
+  onOpenProviderSettings?: () => void;
+}) {
+  return (
+    <div
+      ref={submenuRef}
+      role="dialog"
+      aria-label={ariaLabel}
+      data-testid="model-picker-provider-submenu"
+      className={
+        submenuSide === "right"
+          ? "absolute top-0 left-full z-30 pl-1.5"
+          : "absolute top-0 right-full z-30 pr-1.5"
+      }
+    >
+      <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md">
+        <ModelPickerInstanceList
+          switcher={switcher}
+          compactSubmenu
+          onBack={onClose}
+          onOpenProviderSettings={onOpenProviderSettings}
+        />
+      </div>
+    </div>
   );
 }

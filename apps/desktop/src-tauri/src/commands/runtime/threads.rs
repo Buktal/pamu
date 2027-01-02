@@ -1,8 +1,10 @@
 //! Runtime Tauri IPC command handlers for thread CRUD, search, archive/delete workflows,
 //! execution settings, and native file export.
 
+use std::{fs, io, path::Path};
+
 use pamu_agent_runtime::{
-    RuntimeError, ThreadSearchQuery, ThreadSearchResponse,
+    CommandFailureCode, RuntimeError, ThreadSearchQuery, ThreadSearchResponse,
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
@@ -13,13 +15,20 @@ use pamu_agent_runtime::{
     },
     worktrees::{CreateThreadResult, DeleteThreadOptions},
 };
-use tauri::State;
+use pamu_platform::{
+    fs_atomic::write_bytes_atomic,
+    paths::{canonicalize_future_path, is_symlink_or_name_surrogate, is_within_canonical_root},
+};
+use tauri::{Manager, State};
 use uuid::Uuid;
 
 pub use pamu_agent_runtime::model::ThreadExecutionSettingsPatch;
 
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow, dialogs::pick_save_file_path},
+    commands::{
+        HostCommandError, HostResult, MainWindow, dialogs::pick_save_file_path,
+        entry::run_blocking_command,
+    },
     host::DesktopHost,
 };
 
@@ -310,8 +319,66 @@ pub async fn agent_delete_thread(
         .map_err(HostCommandError::from)
 }
 
+/// Validates that a thread export target path lies outside Pamu's canonical `<data_dir>` and is
+/// not an existing symlink, NTFS name-surrogate reparse point, or directory.
+pub(crate) fn validate_thread_export_target(target_path: &Path, data_dir: &Path) -> HostResult<()> {
+    match fs::symlink_metadata(target_path) {
+        Ok(meta) => {
+            if meta.is_dir() || is_symlink_or_name_surrogate(target_path, &meta).unwrap_or(true) {
+                return Err(HostCommandError::host(
+                    CommandFailureCode::InvalidPath,
+                    stage::HOST,
+                    "导出目标不能是目录或符号链接，请选择普通文件路径",
+                ));
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => {
+            return Err(HostCommandError::host(
+                CommandFailureCode::InvalidPath,
+                stage::HOST,
+                "无法校验导出目标路径状态",
+            ));
+        }
+    }
+    let canonical_data_dir = canonicalize_future_path(data_dir).map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::InvalidPath,
+            stage::HOST,
+            "无法校验 Pamu 数据目录边界",
+        )
+    })?;
+    let canonical_target = canonicalize_future_path(target_path).map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::InvalidPath,
+            stage::HOST,
+            "导出目标路径无效，请重新选择保存位置",
+        )
+    })?;
+    if is_within_canonical_root(&canonical_data_dir, &canonical_target) {
+        return Err(HostCommandError::host(
+            CommandFailureCode::InvalidPath,
+            stage::HOST,
+            "不允许将对话导出文件保存到 Pamu 内部数据目录中",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates `target_path` outside `data_dir` and atomically writes `bytes` via `write_bytes_atomic`.
+pub(crate) fn write_validated_thread_export(
+    target_path: &Path,
+    data_dir: &Path,
+    bytes: &[u8],
+) -> HostResult<()> {
+    validate_thread_export_target(target_path, data_dir)?;
+    write_bytes_atomic(target_path, bytes)
+        .map_err(|error| HostCommandError::from(RuntimeError::from(error)))
+}
+
 /// Exports one thread's complete history to Markdown or JSON at a user-selected native Save path.
-/// The host owns the OS save dialog so the renderer can never supply arbitrary filesystem targets.
+/// Opens the OS save dialog before loading full thread turns, rejects targets inside `<data_dir>`
+/// or symlink targets, and writes atomically off the async worker thread.
 #[tauri::command]
 pub async fn agent_export_thread(
     main: MainWindow,
@@ -319,10 +386,9 @@ pub async fn agent_export_thread(
     thread_id: Uuid,
     format: ThreadExportFormat,
 ) -> HostResult<ThreadExportResult> {
-    let exported = host
-        .require_services()?
-        .runtime
-        .export_thread_content(thread_id, format)
+    let runtime = host.require_services()?.runtime.clone();
+    let suggested_file_name = runtime
+        .suggested_thread_export_file_name(thread_id, format)
         .await
         .map_err(HostCommandError::from)?;
 
@@ -332,7 +398,7 @@ pub async fn agent_export_thread(
     };
     let target_path = pick_save_file_path(
         &main,
-        &exported.suggested_file_name,
+        &suggested_file_name,
         filter_label,
         &[extension],
         stage::HOST,
@@ -344,22 +410,50 @@ pub async fn agent_export_thread(
             saved: false,
             file_path: None,
             format,
-            turn_count: exported.turn_count,
+            turn_count: 0,
             bytes_written: 0,
         });
     };
 
-    let bytes = exported.content.as_bytes();
-    tokio::fs::write(&target_path, bytes)
+    let data_dir = main.app_handle().path().app_data_dir().map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::IoError,
+            stage::STORAGE,
+            "无法确定 Pamu 用户数据目录",
+        )
+    })?;
+    let precheck_target = target_path.clone();
+    let precheck_data_dir = data_dir.clone();
+    run_blocking_command(
+        CommandFailureCode::InvalidPath,
+        stage::HOST,
+        "校验导出目标路径失败",
+        move || validate_thread_export_target(&precheck_target, &precheck_data_dir),
+    )
+    .await?;
+
+    let exported = runtime
+        .export_thread_content(thread_id, format)
         .await
-        .map_err(|error| HostCommandError::from(RuntimeError::from(error)))?;
+        .map_err(HostCommandError::from)?;
+
+    let bytes = exported.content.into_bytes();
+    let bytes_len = bytes.len() as u64;
+    let write_target = target_path.clone();
+    run_blocking_command(
+        CommandFailureCode::IoError,
+        stage::HOST,
+        "写入对话导出文件失败",
+        move || write_validated_thread_export(&write_target, &data_dir, &bytes),
+    )
+    .await?;
 
     Ok(ThreadExportResult {
         saved: true,
         file_path: Some(target_path.to_string_lossy().into_owned()),
         format,
         turn_count: exported.turn_count,
-        bytes_written: bytes.len() as u64,
+        bytes_written: bytes_len,
     })
 }
 

@@ -1,6 +1,7 @@
 //! Thread table CRUD, row projection/decoding, and organization lifecycle (rename, pin,
 //! archive/restore, hard delete with incremental vacuum) facade.
 
+mod archive;
 pub(crate) mod lifecycle;
 mod records;
 mod tags;

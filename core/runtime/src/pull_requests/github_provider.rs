@@ -28,11 +28,10 @@ use super::{
 };
 
 /// JSON field list requested from `gh pr list --json` for fast branch PR discovery.
-const GH_PR_LIST_FIELDS: &str =
-    "number,url,title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,author,updatedAt";
+const GH_PR_LIST_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,isCrossRepository,author,updatedAt";
 
 /// Complete JSON field list requested from `gh pr view --json` including reviews and CI checks.
-const GH_PR_VIEW_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,author,reviewDecision,reviews,latestReviews,statusCheckRollup,mergeable,mergeStateStatus,additions,deletions,changedFiles,updatedAt";
+const GH_PR_VIEW_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,isCrossRepository,author,reviewDecision,reviews,latestReviews,statusCheckRollup,mergeable,mergeStateStatus,additions,deletions,changedFiles,updatedAt";
 
 /// RAII temporary markdown file holding a pull-request body passed to `gh pr create --body-file`.
 struct TempBodyFile {
@@ -171,9 +170,13 @@ impl PullRequestProvider for GitHubCliProvider {
     ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>> {
         Box::pin(async move {
             let candidates = self.list_branch_prs(branch, "open").await?;
-            let Some(chosen) =
-                select_best_branch_pr(candidates, branch.head_branch, branch.head_owner, true)
-            else {
+            let Some(chosen) = select_best_branch_pr(
+                candidates,
+                branch.head_branch,
+                branch.head_owner,
+                branch.is_cross_repository,
+                true,
+            ) else {
                 return Ok(None);
             };
             let detailed = self
@@ -190,9 +193,13 @@ impl PullRequestProvider for GitHubCliProvider {
     ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>> {
         Box::pin(async move {
             let candidates = self.list_branch_prs(branch, "all").await?;
-            let Some(chosen) =
-                select_best_branch_pr(candidates, branch.head_branch, branch.head_owner, false)
-            else {
+            let Some(chosen) = select_best_branch_pr(
+                candidates,
+                branch.head_branch,
+                branch.head_owner,
+                branch.is_cross_repository,
+                false,
+            ) else {
                 return Ok(None);
             };
             let detailed = self
@@ -290,7 +297,8 @@ impl PullRequestProvider for GitHubCliProvider {
                     &params.repository_key,
                     &params.head_branch,
                 )
-                .with_head_owner(params.head_owner.as_deref()),
+                .with_head_owner(params.head_owner.as_deref())
+                .with_is_cross_repository(params.is_cross_repository),
             )
             .await?
             .ok_or_else(|| {
@@ -577,16 +585,23 @@ pub(crate) fn format_gh_head_arg(
     head_branch.to_string()
 }
 
-/// Selects the highest-priority pull request matching `head_branch` and optional case-insensitive `head_owner`.
+/// Selects the highest-priority pull request matching `head_branch`, `is_cross_repository`,
+/// and case-insensitive `head_owner`, preventing external fork PRs from hijacking same-repo lookups.
 pub(crate) fn select_best_branch_pr(
     mut candidates: Vec<PullRequestSnapshot>,
     head_branch: &str,
     head_owner: Option<&str>,
+    is_cross_repository: bool,
     open_only: bool,
 ) -> Option<PullRequestSnapshot> {
     let owner_filter = head_owner.map(str::trim).filter(|s| !s.is_empty());
     candidates.retain(|pr| {
         if pr.head_branch != head_branch || (open_only && !pr.state.is_open()) {
+            return false;
+        }
+        if let Some(actual_cross) = pr.is_cross_repository
+            && actual_cross != is_cross_repository
+        {
             return false;
         }
         match (owner_filter, pr.head_owner.as_deref()) {

@@ -414,7 +414,9 @@ mod watcher {
             attrs: Default::default(),
         };
 
-        let check = |rs: &[PathBuf], ev: &Event| should_trigger_watch_refresh(rs, None, ev);
+        let empty_tracked = std::collections::HashSet::new();
+        let check =
+            |rs: &[PathBuf], ev: &Event| should_trigger_watch_refresh(rs, None, &empty_tracked, ev);
         assert!(!check(&roots, &make_modify(root.join("index.lock"))));
         assert!(!check(&roots, &make_modify(root.join("HEAD.lock"))));
         assert!(!check(
@@ -473,29 +475,35 @@ mod watcher {
             attrs: Default::default(),
         };
 
+        let empty_tracked = std::collections::HashSet::new();
         assert!(should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("logs").join("app.log"))
         ));
         assert!(!should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(git_root.join("logs").join("HEAD"))
         ));
         assert!(!should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("node_modules").join("pkg").join("index.js"))
         ));
         assert!(!should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("target").join("debug").join("pamu"))
         ));
         assert!(should_trigger_watch_refresh(
             &roots,
             Some(&wt_root),
+            &empty_tracked,
             &make_modify(wt_root.join("src").join("main.rs"))
         ));
     }
@@ -1696,8 +1704,14 @@ mod remote_push_tests {
             }],
             attrs: Default::default(),
         };
+        let empty_tracked = std::collections::HashSet::new();
         assert!(
-            crate::git::watcher::should_trigger_watch_refresh(&roots, None, &nested_non_noisy),
+            crate::git::watcher::should_trigger_watch_refresh(
+                &roots,
+                None,
+                &empty_tracked,
+                &nested_non_noisy,
+            ),
             "stripping \\\\?\\ root prefix must keep refs/objects/keep non-noisy"
         );
 
@@ -1713,7 +1727,12 @@ mod remote_push_tests {
             attrs: Default::default(),
         };
         assert!(
-            !crate::git::watcher::should_trigger_watch_refresh(&roots, None, &noisy_logs),
+            !crate::git::watcher::should_trigger_watch_refresh(
+                &roots,
+                None,
+                &empty_tracked,
+                &noisy_logs,
+            ),
             "top-level .git/logs events must be filtered out"
         );
     }
@@ -2102,9 +2121,11 @@ mod remote_push_tests {
             paths: vec![path],
             attrs: Default::default(),
         };
+        let empty_tracked = std::collections::HashSet::new();
         assert!(!crate::git::watcher::should_trigger_watch_refresh(
             &watch_roots,
             Some(&wt),
+            &empty_tracked,
             &make_modify(git_dir.join("index.lock")),
         ));
         for lock_name in ["Cargo.lock", "bun.lock", "yarn.lock"] {
@@ -2112,6 +2133,7 @@ mod remote_push_tests {
                 crate::git::watcher::should_trigger_watch_refresh(
                     &watch_roots,
                     Some(&wt),
+                    &empty_tracked,
                     &make_modify(wt.join(lock_name)),
                 ),
                 "working-tree {lock_name} must trigger git status refresh"
@@ -2502,6 +2524,54 @@ mod metadata_batching_tests {
         let create_res =
             create_workspace_branch(&cli, ws_id, &work, "feat/new-branch", None).unwrap();
         assert!(create_res.ok && create_res.created && create_res.did_change);
+    }
+
+    /// Verifies Git status refresh enforces an explicit cumulative read-byte budget across untracked
+    /// files, counting exact-fit files up to 8 MiB and skipping line counting for remaining files.
+    #[test]
+    fn git_status_enforces_cumulative_byte_budget_for_untracked_line_counting() {
+        let (_root, work) = setup_representative_repo();
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let ws_id = Uuid::new_v4();
+        let resolved = cli.resolve_repository(&work).unwrap();
+
+        // Each file is exactly 1 MiB (1024 lines of 1023 'a' + '\n'); 8 files fit the 8 MiB budget exactly.
+        let one_mib_line = format!("{}\n", "a".repeat(1023));
+        let one_mib_payload = one_mib_line.repeat(1024);
+        assert_eq!(one_mib_payload.len(), 1024 * 1024);
+
+        for idx in 0..8 {
+            fs::write(work.join(format!("u_{idx:02}.txt")), &one_mib_payload).unwrap();
+        }
+        // 9th and 10th untracked files exceed the cumulative 8 MiB read budget and must skip counting.
+        fs::write(work.join("u_08.txt"), "line1\nline2\nline3\n").unwrap();
+        fs::write(work.join("u_09.txt"), "extra1\nextra2\n").unwrap();
+
+        let status = collect_status_for_resolved(&cli, ws_id, &resolved).unwrap();
+        assert_eq!(status.unstaged.len(), 10);
+
+        let by_path: std::collections::HashMap<&str, &crate::git::GitChangeEntry> = status
+            .unstaged
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry))
+            .collect();
+        for idx in 0..8 {
+            let name = format!("u_{idx:02}.txt");
+            let entry = by_path[name.as_str()];
+            assert_eq!(
+                entry.additions, 1024,
+                "{name} within 8 MiB cumulative budget must be counted"
+            );
+            assert!(!entry.is_binary);
+        }
+        for skipped in ["u_08.txt", "u_09.txt"] {
+            let entry = by_path[skipped];
+            assert_eq!(
+                entry.additions, 0,
+                "{skipped} beyond 8 MiB cumulative budget must skip line counting"
+            );
+            assert!(!entry.is_binary);
+        }
     }
 
     /// Initializes a representative repository with an upstream `origin/main` and a second branch `topic`.
@@ -2943,5 +3013,712 @@ mod git_v1_1_tests {
             .await
             .unwrap();
         assert!(merged.ok && merged.did_change);
+    }
+
+    /// Verifies `GitCli` exit-code mapping and `wait_managed_child` preserve real non-zero exit
+    /// codes when a failing `git` command overflows stdout and exits before kill reclamation, while
+    /// mapping `Overflowed`, `TimedOut`, and `Cancelled` to `None`.
+    #[tokio::test]
+    async fn git_cli_preserves_nonzero_exit_code_on_truncated_stdout() {
+        use std::time::Duration;
+        use tempfile::TempDir;
+
+        use super::super::cli::{
+            ManagedWaitOutcome, read_bounded_stdout_async, resolve_git_exit_code,
+            wait_managed_child,
+        };
+
+        assert_eq!(
+            resolve_git_exit_code(&ManagedWaitOutcome::Exited(Some(0))),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_git_exit_code(&ManagedWaitOutcome::Exited(Some(128))),
+            Some(128)
+        );
+        assert_eq!(resolve_git_exit_code(&ManagedWaitOutcome::Overflowed), None);
+        assert_eq!(resolve_git_exit_code(&ManagedWaitOutcome::TimedOut), None);
+        assert_eq!(resolve_git_exit_code(&ManagedWaitOutcome::Cancelled), None);
+
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+        fs::write(repo.join("big.txt"), "payload_line_0123456789\n".repeat(80)).unwrap();
+        run_git(&repo, &["add", "big.txt"]);
+
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let git_bin = cli.resolve_binary().expect("git binary");
+        let mut cmd = pamu_platform::process::command(&git_bin);
+        cmd.current_dir(&repo)
+            .args(["diff", "--cached", "--exit-code", "--no-color"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = pamu_platform::process::ManagedChild::spawn(cmd).unwrap();
+        let stdout_pipe = child.take_stdout().unwrap();
+        let stderr_pipe = child.take_stderr().unwrap();
+        let overflow_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+        let notify_task = std::sync::Arc::clone(&overflow_notify);
+
+        // Wait for the failing `git diff --cached --exit-code` (writing ~2 KiB into the OS pipe
+        // buffer and exiting with status 1) before draining stdout past the 512 B cap — matching
+        // the production sequence where `child.wait()` completes with `Exited(Some(1))` and
+        // `stdout_task` subsequently reports `truncated = true`.
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            wait_managed_child(&mut child, None, &overflow_notify, None),
+        )
+        .await
+        .expect("wait_managed_child completes promptly")
+        .unwrap();
+        let (prefix, truncated, _) =
+            read_bounded_stdout_async(stdout_pipe, 512, Some(256), notify_task)
+                .await
+                .unwrap();
+        let _ = pamu_platform::process::read_bounded_utf8_lossy(Some(stderr_pipe), 4096).await;
+        assert!(truncated, "stdout exceeded max_stdout_bytes");
+        assert_eq!(prefix.len(), 256);
+        assert_eq!(
+            resolve_git_exit_code(&outcome),
+            Some(1),
+            "exited failing git command must preserve exit code 1 despite truncated stdout"
+        );
+    }
+
+    /// Verifies `create_branch`, `switch_branch`, and `delete_branch` use `read_common_dir -> branch -> git_dir`
+    /// without acquiring exclusive `write_common_dir`, preventing repository-wide write starvation.
+    #[tokio::test]
+    async fn branch_mutations_do_not_require_exclusive_common_dir_write_lock() {
+        use std::time::Duration;
+
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        run_git(&repo, &["config", "user.name", "Pamu Test"]);
+        run_git(&repo, &["config", "user.email", "test@pamu.local"]);
+        fs::write(repo.join("a.txt"), "base\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "init"]);
+
+        let (services, reg_ws_id) = open_services_with_workspace(temp.path(), &repo).await;
+        let target = ExecutionRoot::new(reg_ws_id, None);
+        let (common_dir_key, _) = services.git.resolve_git_lock_keys(&repo).await;
+
+        // Hold a shared `read_common_dir` guard; if any branch mutation took `write_common_dir` it would block/timeout.
+        let _common_read = services
+            .git
+            .inner
+            .locks
+            .read_common_dir(&common_dir_key)
+            .await;
+
+        let created = tokio::time::timeout(
+            Duration::from_secs(5),
+            services
+                .git
+                .create_branch(target.clone(), "feat/no-write-lock".into(), None),
+        )
+        .await
+        .expect("create_branch must not block on read_common_dir")
+        .unwrap();
+        assert!(created.ok && created.did_change);
+
+        let switched = tokio::time::timeout(
+            Duration::from_secs(5),
+            services.git.switch_branch(target.clone(), "main".into()),
+        )
+        .await
+        .expect("switch_branch must not block on read_common_dir")
+        .unwrap();
+        assert!(switched.ok && switched.did_change);
+
+        let deleted = tokio::time::timeout(
+            Duration::from_secs(5),
+            services
+                .git
+                .delete_branch(target, "feat/no-write-lock".into(), false),
+        )
+        .await
+        .expect("delete_branch must not block on read_common_dir")
+        .unwrap();
+        assert!(deleted.ok && deleted.did_change);
+    }
+
+    /// Verifies Git CLI env uses `LANGUAGE=C` + `LC_MESSAGES=C` instead of `LC_ALL=C`/`LANG=C`,
+    /// forwarding a parent UTF-8 `LC_ALL` into `LC_CTYPE` when `LC_CTYPE` and `LANG` are unset.
+    #[test]
+    fn git_cli_env_preserves_utf8_locale_without_lc_all() {
+        use super::super::cli::{
+            HARDENED_GIT_ENV_OVERRIDES, INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES,
+            neutralize_lc_all_preserving_ctype,
+        };
+
+        for table in [
+            HARDENED_GIT_ENV_OVERRIDES,
+            INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES,
+        ] {
+            assert!(table.contains(&("LANGUAGE", "C")));
+            assert!(table.contains(&("LC_MESSAGES", "C")));
+            assert!(!table.iter().any(|(k, _)| *k == "LC_ALL" || *k == "LANG"));
+        }
+
+        // When parent only set `LC_ALL=en_US.UTF-8`, remove `LC_ALL` and preserve UTF-8 via `LC_CTYPE`.
+        let mut cmd = tokio::process::Command::new("git");
+        neutralize_lc_all_preserving_ctype(&mut cmd, |k| match k {
+            "LC_ALL" => Some("en_US.UTF-8".into()),
+            _ => None,
+        });
+        let envs: std::collections::HashMap<_, _> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(envs.get("LC_ALL"), Some(&None));
+        assert_eq!(envs.get("LC_CTYPE"), Some(&Some("en_US.UTF-8".to_string())));
+
+        // When `LANG` is already set, do not override `LC_CTYPE`.
+        let mut cmd_with_lang = tokio::process::Command::new("git");
+        neutralize_lc_all_preserving_ctype(&mut cmd_with_lang, |k| match k {
+            "LC_ALL" => Some("en_US.UTF-8".into()),
+            "LANG" => Some("zh_CN.UTF-8".into()),
+            _ => None,
+        });
+        let envs2: std::collections::HashMap<_, _> = cmd_with_lang
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(envs2.get("LC_ALL"), Some(&None));
+        assert!(!envs2.contains_key("LC_CTYPE"));
+    }
+
+    /// Verifies creating a branch on a 0-commit (unborn) repository succeeds and preserves staged files.
+    #[tokio::test]
+    async fn create_branch_succeeds_in_unborn_zero_commit_repo_preserving_staged_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("unborn");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        fs::write(repo.join("draft.txt"), "hello unborn\n").unwrap();
+        run_git(&repo, &["add", "draft.txt"]);
+
+        let (services, ws_id) = open_services_with_workspace(temp.path(), &repo).await;
+        let created = services
+            .git
+            .create_branch(ExecutionRoot::new(ws_id, None), "feat/first".into(), None)
+            .await
+            .unwrap();
+        assert!(created.ok, "unexpected failure: {:?}", created.detail);
+        assert!(created.created && created.did_change);
+        assert_eq!(created.branch_name.as_deref(), Some("feat/first"));
+        assert_eq!(
+            created.summary.current_branch.as_deref(),
+            Some("feat/first")
+        );
+        assert_eq!(created.summary.staged_count, 1);
+
+        let status = services
+            .git
+            .status(ExecutionRoot::new(ws_id, None))
+            .await
+            .unwrap();
+        assert_eq!(status.summary.current_branch.as_deref(), Some("feat/first"));
+        assert!(
+            status.staged.iter().any(|entry| entry.path == "draft.txt"),
+            "staged file must survive unborn branch creation"
+        );
+    }
+
+    /// Verifies pushing a branch with a renamed non-default upstream (`origin/team-feature`) preserves
+    /// the remote target mapping while still guarding branches tracking `pamu-merge-base`.
+    #[tokio::test]
+    async fn push_preserves_renamed_non_default_upstream_mapping_and_guards_merge_base() {
+        use crate::git_delivery::{GitPushBranchRequest, GitPushPreviewRequest};
+
+        let root = tempfile::tempdir().unwrap();
+        let bare = root.path().join("remote.git");
+        let work = root.path().join("work");
+        fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        run_git(&bare, &["init", "--bare", "-b", "main"]);
+        run_git(&work, &["init", "-b", "main"]);
+        run_git(&work, &["config", "user.name", "Test"]);
+        run_git(&work, &["config", "user.email", "test@example.com"]);
+        fs::write(work.join("README.md"), "init\n").unwrap();
+        run_git(&work, &["add", "README.md"]);
+        run_git(&work, &["commit", "-m", "init"]);
+        run_git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        run_git(&work, &["push", "-u", "origin", "main"]);
+
+        // Publish `team-feature` on origin, then check it out locally under a different branch name.
+        run_git(&work, &["checkout", "-b", "team-feature"]);
+        fs::write(work.join("base.txt"), "v1\n").unwrap();
+        run_git(&work, &["add", "base.txt"]);
+        run_git(&work, &["commit", "-m", "seed team feature"]);
+        run_git(&work, &["push", "-u", "origin", "team-feature"]);
+
+        run_git(
+            &work,
+            &[
+                "checkout",
+                "-b",
+                "feat/local-alias",
+                "--track",
+                "origin/team-feature",
+            ],
+        );
+        fs::write(work.join("work.txt"), "v2\n").unwrap();
+        run_git(&work, &["add", "work.txt"]);
+        run_git(&work, &["commit", "-m", "local work on renamed upstream"]);
+
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let preview = services
+            .git
+            .preview_git_push(GitPushPreviewRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_override: None,
+            })
+            .await
+            .unwrap();
+        assert!(preview.available);
+        assert_eq!(preview.local_branch.as_deref(), Some("feat/local-alias"));
+        assert_eq!(preview.target_branch.as_deref(), Some("team-feature"));
+        assert!(!preview.set_upstream);
+        assert_eq!(preview.ahead_count, 1);
+
+        let pushed = services
+            .git
+            .push_git_branch(GitPushBranchRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_name: None,
+                expected_branch: "feat/local-alias".into(),
+                set_upstream: false,
+                confirm_default_branch: false,
+                operation_id: Some("op-renamed-upstream".into()),
+            })
+            .await
+            .unwrap();
+        assert!(pushed.ok, "push failed: {:?}", pushed.message);
+        assert_eq!(pushed.target_branch.as_deref(), Some("team-feature"));
+
+        // Confirm bare remote updated `refs/heads/team-feature` and did NOT create `feat/local-alias`.
+        let bare_refs = Command::new("git")
+            .current_dir(&bare)
+            .args(["for-each-ref", "refs/heads", "--format=%(refname:short)"])
+            .output()
+            .unwrap();
+        let ref_list = String::from_utf8_lossy(&bare_refs.stdout);
+        assert!(ref_list.lines().any(|line| line == "team-feature"));
+        assert!(!ref_list.lines().any(|line| line == "feat/local-alias"));
+
+        // Guard check: when `pamu-merge-base` equals the tracked upstream (`origin/team-feature`),
+        // push must NOT overwrite the merge base and must publish under `feat/local-alias`.
+        run_git(
+            &work,
+            &[
+                "config",
+                "branch.feat/local-alias.pamu-merge-base",
+                "origin/team-feature",
+            ],
+        );
+        let guarded = services
+            .git
+            .preview_git_push(GitPushPreviewRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_override: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(guarded.target_branch.as_deref(), Some("feat/local-alias"));
+        assert!(guarded.set_upstream);
+    }
+
+    /// Verifies watcher disables symlink following, refreshes tracked `build`/`dist`/`target` dirs,
+    /// keeps untracked build artifacts ignored, and enforces `MAX_TRACKED_BUILD_DIRS` (512).
+    #[test]
+    fn watcher_disables_symlink_following_and_allows_only_tracked_build_dirs() {
+        use super::super::watcher::{
+            MAX_TRACKED_BUILD_DIRS, collect_tracked_build_dirs, parse_tracked_build_dirs,
+            should_trigger_watch_refresh,
+        };
+        use crate::support::observed_debouncer::build_watcher_notify_config;
+        use notify_debouncer_full::notify::{Event, EventKind, EventKindMask, event::ModifyKind};
+        use std::path::PathBuf;
+
+        let notify_cfg = build_watcher_notify_config();
+        assert!(!notify_cfg.follow_symlinks());
+        assert_eq!(notify_cfg.event_kinds(), EventKindMask::CORE);
+
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("tracked-dirs");
+        fs::create_dir_all(repo.join("build")).unwrap();
+        fs::create_dir_all(repo.join("packages").join("app").join("dist")).unwrap();
+        fs::create_dir_all(repo.join("crates").join("foo").join("src").join("target")).unwrap();
+        fs::create_dir_all(repo.join("target").join("debug")).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        fs::write(
+            repo.join("build").join("config.ts"),
+            "export const a = 1;\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("packages")
+                .join("app")
+                .join("dist")
+                .join("index.d.ts"),
+            "export {};\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("crates")
+                .join("foo")
+                .join("src")
+                .join("target")
+                .join("arch.rs"),
+            "pub const ARCH: &str = \"x86_64\";\n",
+        )
+        .unwrap();
+        fs::write(repo.join("target").join("debug").join("pamu"), "bin").unwrap();
+        run_git(
+            &repo,
+            &[
+                "add",
+                "build/config.ts",
+                "packages/app/dist/index.d.ts",
+                "crates/foo/src/target/arch.rs",
+            ],
+        );
+
+        let cli = GitCli::default();
+        let tracked = collect_tracked_build_dirs(&cli, &repo);
+        assert!(tracked.contains("build"));
+        assert!(tracked.contains("packages/app/dist"));
+        assert!(tracked.contains("crates/foo/src/target"));
+        assert!(!tracked.contains("target"));
+
+        let watch_roots = vec![repo.join(".git")];
+        let make_modify = |path: PathBuf| Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: vec![path],
+            attrs: Default::default(),
+        };
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(repo.join("build").join("config.ts")),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(
+                repo.join("packages")
+                    .join("app")
+                    .join("dist")
+                    .join("index.d.ts")
+            ),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(
+                repo.join("crates")
+                    .join("foo")
+                    .join("src")
+                    .join("target")
+                    .join("arch.rs")
+            ),
+        ));
+        // Untracked root `target/debug/pamu` and `build/node_modules/x.js` must remain ignored.
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(repo.join("target").join("debug").join("pamu")),
+        ));
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&repo),
+            &tracked,
+            &make_modify(
+                repo.join("build")
+                    .join("node_modules")
+                    .join("pkg")
+                    .join("a.js")
+            ),
+        ));
+
+        // Explicit bound test: 513 distinct tracked `build` directories are capped at MAX_TRACKED_BUILD_DIRS (512).
+        let over_limit = (0..=MAX_TRACKED_BUILD_DIRS)
+            .map(|idx| format!("pkg-{idx}/build/file.ts"))
+            .collect::<Vec<_>>()
+            .join("\0");
+        let bounded = parse_tracked_build_dirs(&over_limit);
+        assert_eq!(bounded.len(), MAX_TRACKED_BUILD_DIRS);
+    }
+
+    /// Verifies Git watcher prefix matching normalizes `\\?\UNC\wsl.localhost\...` roots
+    /// against `\\wsl.localhost\...` watch event paths so `.lock` and `node_modules` noise are filtered.
+    #[test]
+    fn watcher_filters_wsl_unc_extended_roots_against_standard_unc_events() {
+        use std::collections::HashSet;
+        use std::path::PathBuf;
+
+        use notify_debouncer_full::notify::{Event, EventKind, event::ModifyKind};
+
+        use crate::git::watcher::should_trigger_watch_refresh;
+
+        let make_modify = |path: &str| Event {
+            kind: EventKind::Modify(ModifyKind::Any),
+            paths: vec![PathBuf::from(path)],
+            attrs: Default::default(),
+        };
+
+        let watch_roots = vec![PathBuf::from(r"\\?\UNC\wsl.localhost\Ubuntu\repo\.git")];
+        let wt_root = PathBuf::from(r"\\?\UNC\wsl.localhost\Ubuntu\repo");
+        let tracked = HashSet::new();
+
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\.git\index.lock"),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\.git\HEAD"),
+        ));
+        assert!(!should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\node_modules\pkg\index.js"),
+        ));
+        assert!(should_trigger_watch_refresh(
+            &watch_roots,
+            Some(&wt_root),
+            &tracked,
+            &make_modify(r"\\wsl.localhost\Ubuntu\repo\src\main.rs"),
+        ));
+    }
+
+    /// Verifies PR target-remote matching and push preview forge inference resolve custom
+    /// `~/.ssh/config` host aliases asynchronously instead of falling back to `origin`/`Unknown`.
+    #[tokio::test]
+    async fn pr_context_and_push_preview_resolve_ssh_host_aliases_async() {
+        use std::sync::Arc;
+
+        use crate::git_delivery::{
+            GitPushPreviewRequest, ParsedRemoteRepository, PullRequestForgeKind,
+            parse_remote_repository,
+        };
+        use crate::workspace::ExecutionRoot;
+
+        use super::super::{
+            remote::{preview_workspace_push, resolve_push_preview_forge_kind_with},
+            remote_status::{
+                finish_local_pr_git_context, prepare_local_pr_git_context,
+                resolve_pr_target_remote_with,
+            },
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("alias-fork");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        run_git(&repo, &["config", "user.name", "Pamu Tester"]);
+        run_git(&repo, &["config", "user.email", "tester@pamu.local"]);
+        fs::write(repo.join("README.md"), "base\n").unwrap();
+        run_git(&repo, &["add", "README.md"]);
+        run_git(&repo, &["commit", "-m", "initial commit"]);
+        run_git(&repo, &["update-ref", "refs/remotes/upstream/main", "HEAD"]);
+        run_git(
+            &repo,
+            &["remote", "add", "origin", "git@work-gh:fork/pamu.git"],
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "upstream",
+                "https://github.com/org/pamu.git",
+            ],
+        );
+        run_git(&repo, &["checkout", "-b", "feat/ssh-alias"]);
+        fs::write(repo.join("feature.txt"), "hello\n").unwrap();
+        run_git(&repo, &["add", "feature.txt"]);
+        run_git(&repo, &["commit", "-m", "feat: add ssh alias test"]);
+
+        let cli = Arc::new(GitCli::default());
+        let resolve_with_ssh_alias = |url: String| async move {
+            if let Some(rest) = url.strip_prefix("git@work-gh:") {
+                return parse_remote_repository(&format!("git@github.com:{rest}"));
+            }
+            if let Some(rest) = url.strip_prefix("git@work-gl:") {
+                return parse_remote_repository(&format!("git@gitlab.com:{rest}"));
+            }
+            parse_remote_repository(&url)
+        };
+
+        // Confirm sync parsing alone cannot match `work-gh` against `github.com`.
+        let cli_a = Arc::clone(&cli);
+        let repo_a = repo.clone();
+        let prelim_sync = tokio::task::spawn_blocking(move || {
+            prepare_local_pr_git_context(&cli_a, repo_a, None).unwrap()
+        })
+        .await
+        .unwrap();
+        let target_without_alias = resolve_pr_target_remote_with(&prelim_sync, |url| async move {
+            let parsed: Option<ParsedRemoteRepository> = parse_remote_repository(&url);
+            parsed
+        })
+        .await;
+        assert_eq!(target_without_alias.as_deref(), Some("origin"));
+
+        // With async SSH alias resolution, `origin` (`work-gh` -> `github.com`) matches `upstream`.
+        let cli_b = Arc::clone(&cli);
+        let repo_b = repo.clone();
+        let prelim_async = tokio::task::spawn_blocking(move || {
+            prepare_local_pr_git_context(&cli_b, repo_b, None).unwrap()
+        })
+        .await
+        .unwrap();
+        let target_with_alias =
+            resolve_pr_target_remote_with(&prelim_async, resolve_with_ssh_alias).await;
+        assert_eq!(target_with_alias.as_deref(), Some("upstream"));
+        let cli_c = Arc::clone(&cli);
+        let ctx = tokio::task::spawn_blocking(move || {
+            finish_local_pr_git_context(&cli_c, prelim_async, target_with_alias)
+        })
+        .await
+        .unwrap();
+        assert_eq!(ctx.pr_target_remote.as_deref(), Some("upstream"));
+        assert_eq!(
+            ctx.pr_target_remote_url.as_deref(),
+            Some("https://github.com/org/pamu.git")
+        );
+        assert_eq!(ctx.commits_since_base.len(), 1);
+
+        // Push preview draft carries raw URLs and resolves `work-gh` -> `GitHub` asynchronously.
+        let cli_d = Arc::clone(&cli);
+        let repo_d = repo.clone();
+        let draft = tokio::task::spawn_blocking(move || {
+            preview_workspace_push(&cli_d, &repo_d, None).unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(draft.preview.available);
+        assert_eq!(draft.preview.forge_kind, PullRequestForgeKind::Unknown);
+        assert_eq!(
+            draft.raw_remote_url.as_deref(),
+            Some("git@work-gh:fork/pamu.git")
+        );
+        let resolved_forge = resolve_push_preview_forge_kind_with(
+            draft.raw_remote_url.as_deref(),
+            draft.raw_fetch_url.as_deref(),
+            draft.preview.forge_kind,
+            resolve_with_ssh_alias,
+        )
+        .await;
+        assert_eq!(resolved_forge, PullRequestForgeKind::GitHub);
+
+        // When push URL is unmapped but fetch URL uses an SSH alias, fall back to fetch URL.
+        run_git(
+            &repo,
+            &["remote", "set-url", "origin", "git@work-gl:team/pamu.git"],
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                "git@unmapped-push:team/pamu.git",
+            ],
+        );
+        let cli_e = Arc::clone(&cli);
+        let repo_e = repo.clone();
+        let fallback_draft = tokio::task::spawn_blocking(move || {
+            preview_workspace_push(&cli_e, &repo_e, None).unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            fallback_draft.raw_remote_url.as_deref(),
+            Some("git@unmapped-push:team/pamu.git")
+        );
+        assert_eq!(
+            fallback_draft.raw_fetch_url.as_deref(),
+            Some("git@work-gl:team/pamu.git")
+        );
+        let fallback_forge = resolve_push_preview_forge_kind_with(
+            fallback_draft.raw_remote_url.as_deref(),
+            fallback_draft.raw_fetch_url.as_deref(),
+            fallback_draft.preview.forge_kind,
+            resolve_with_ssh_alias,
+        )
+        .await;
+        assert_eq!(fallback_forge, PullRequestForgeKind::GitLab);
+
+        // End-to-end async `GitService::preview_git_push` and `collect_pr_git_context` succeed on SSH remotes.
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "--delete",
+                "--push",
+                "origin",
+                "git@unmapped-push:team/pamu.git",
+            ],
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com-work:fork/pamu.git",
+            ],
+        );
+        let (services, ws_id) = open_services_with_workspace(root.path(), &repo).await;
+        let preview = services
+            .git
+            .preview_git_push(GitPushPreviewRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_override: None,
+            })
+            .await
+            .unwrap();
+        assert!(preview.available);
+        assert_eq!(preview.forge_kind, PullRequestForgeKind::GitHub);
+        let (_, pr_ctx_res) = services
+            .git
+            .collect_pr_git_context(ExecutionRoot::new(ws_id, None), None)
+            .await
+            .unwrap();
+        let pr_ctx = pr_ctx_res.unwrap();
+        assert_eq!(pr_ctx.pr_target_remote.as_deref(), Some("upstream"));
     }
 }

@@ -6,6 +6,7 @@ import type {
   GitChangeEntry,
   GitDiffResult,
   GitDiffScope,
+  GitPullStrategy,
   GitRemoteSyncResult,
   GitStatusSnapshot,
 } from "@pamu/contracts";
@@ -27,6 +28,7 @@ export interface WorkspaceGitDataState {
   remoteSyncing: GitRemoteSyncOperationKind | null;
   cancellingRemoteSync: boolean;
   activeRemoteSyncOperationId: string | null;
+  remoteSyncDiverged: boolean;
   error: string | null;
   mutationError: string | null;
   revision: number;
@@ -65,8 +67,11 @@ export interface WorkspaceGitStoreState extends WorkspaceGitDataState {
   }) => Promise<boolean>;
   stashPop: () => Promise<boolean>;
   fetchRemote: () => Promise<GitRemoteSyncResult | null>;
-  pullRemote: () => Promise<GitRemoteSyncResult | null>;
+  pullRemote: (
+    strategy?: GitPullStrategy,
+  ) => Promise<GitRemoteSyncResult | null>;
   cancelRemoteSync: () => Promise<boolean>;
+  dismissRemoteSyncDiverged: () => void;
   stageAll: () => Promise<boolean>;
   unstageAll: () => Promise<boolean>;
   setDiffStyle: (style: GitDiffViewStyle) => void;
@@ -88,6 +93,7 @@ export const INITIAL_WORKSPACE_GIT_STATE: WorkspaceGitDataState = {
   remoteSyncing: null,
   cancellingRemoteSync: false,
   activeRemoteSyncOperationId: null,
+  remoteSyncDiverged: false,
   error: null,
   mutationError: null,
   revision: 0,

@@ -4,16 +4,22 @@
  * exited scrollback preservation, clipboard/Ctrl+C/Ctrl+V key policies, and controlled link opening.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type {
-  TerminalSessionInfo,
-  TerminalSnapshot,
-  TerminalStreamEvent,
+import {
+  TERMINAL_MAX_WRITE_BYTES,
+  type TerminalSessionInfo,
+  type TerminalSnapshot,
+  type TerminalStreamEvent,
 } from "@pamu/contracts";
 import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
 import type { TerminalAttachmentHandle } from "@/agent/transport";
+import {
+  BRACKETED_PASTE_END,
+  BRACKETED_PASTE_START,
+  sliceTerminalInputChunks,
+} from "@/features/terminal/terminalInputHelpers";
 import {
   evaluateTerminalKeyEvent,
   openTerminalWebLink,
@@ -874,6 +880,199 @@ describe("TerminalViewportController", () => {
     );
     await flushAsyncWork();
     expect(sessionChanges).toEqual(["running", "exited"]);
+    controller.dispose();
+  });
+
+  test("slices oversized pastes safely along UTF-8 codepoint and ESC/VT escape boundaries", () => {
+    const encoder = new TextEncoder();
+
+    // Multi-byte CJK (3 bytes) and emoji surrogate pairs (4 bytes) never split mid-character.
+    const unicodePayload = `${BRACKETED_PASTE_START}${"中😀a".repeat(20_000)}${BRACKETED_PASTE_END}`;
+    const chunks = sliceTerminalInputChunks(
+      unicodePayload,
+      TERMINAL_MAX_WRITE_BYTES,
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join("")).toBe(unicodePayload);
+    for (const chunk of chunks) {
+      expect(encoder.encode(chunk).byteLength).toBeLessThanOrEqual(
+        TERMINAL_MAX_WRITE_BYTES,
+      );
+      // No lone UTF-16 surrogates left at chunk boundaries.
+      expect(chunk.includes("\uFFFD")).toBe(false);
+      const first = chunk.charCodeAt(0);
+      const last = chunk.charCodeAt(chunk.length - 1);
+      expect(first < 0xdc00 || first > 0xdfff).toBe(true);
+      expect(last < 0xd800 || last > 0xdbff).toBe(true);
+    }
+
+    // Escape sequences straddling the byte cap are pulled cleanly into the next chunk.
+    const escPayload = `${"a".repeat(12)}\x1b[201~tail`;
+    const escChunks = sliceTerminalInputChunks(escPayload, 15);
+    expect(escChunks).toEqual(["a".repeat(12), "\x1b[201~tail"]);
+
+    const oscPayload = `${"b".repeat(10)}\x1b]0;hi\x07end`;
+    const oscChunks = sliceTerminalInputChunks(oscPayload, 14);
+    expect(oscChunks).toEqual(["b".repeat(10), "\x1b]0;hi\x07end"]);
+
+    const stPayload = `${"c".repeat(10)}\x1b]0;hi\x1b\\ok`;
+    const stChunks = sliceTerminalInputChunks(stPayload, 17);
+    expect(stChunks).toEqual(["c".repeat(10), "\x1b]0;hi\x1b\\ok"]);
+  });
+
+  test("serializes oversized bracketed paste chunks and aborts with closing sequence on Ctrl+C / Ctrl+D", async () => {
+    const fakeTerm = createFakeXterm();
+    const writes: Array<{
+      data: string;
+      deferred: ReturnType<typeof createDeferred<void>>;
+    }> = [];
+
+    installTestTransports({
+      agent: {
+        async attachTerminal(terminalId, onEvent) {
+          const snapshot: TerminalSnapshot = {
+            session: makeSession({ terminalId, status: "running" }),
+            seq: 1,
+            scrollback: "",
+            truncated: false,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: "sub-paste",
+            snapshot,
+            async detach() {},
+          };
+        },
+        writeTerminal({ data }) {
+          const deferred = createDeferred<void>();
+          writes.push({ data, deferred });
+          return deferred.promise;
+        },
+        async resizeTerminal() {
+          return makeSession();
+        },
+      },
+    });
+
+    const controller = new TerminalViewportController({
+      term: fakeTerm.term,
+    });
+    await controller.attach("term-1");
+
+    // 1. Oversized bracketed paste (> 3 chunks) aborted mid-flight by Ctrl+C (\x03):
+    const bigBracketed = `${BRACKETED_PASTE_START}${"x".repeat(TERMINAL_MAX_WRITE_BYTES * 2 + 128)}${BRACKETED_PASTE_END}`;
+    fakeTerm.emitData(bigBracketed);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.data.startsWith(BRACKETED_PASTE_START)).toBe(true);
+    expect(writes[0]?.data.length).toBeLessThanOrEqual(
+      TERMINAL_MAX_WRITE_BYTES,
+    );
+
+    // Pressing Ctrl+C clears remaining paste chunks, closes paste mode once, and forwards \x03.
+    fakeTerm.emitData("\x03");
+    writes[0]?.deferred.resolve();
+    await flushAsyncWork();
+    expect(writes.map((w) => w.data)).toEqual([
+      writes[0]?.data ?? "",
+      BRACKETED_PASTE_END,
+    ]);
+
+    writes[1]?.deferred.resolve();
+    await flushAsyncWork();
+    expect(writes.map((w) => w.data)).toEqual([
+      writes[0]?.data ?? "",
+      BRACKETED_PASTE_END,
+      "\x03",
+    ]);
+
+    writes[2]?.deferred.resolve();
+    await flushAsyncWork();
+
+    // A second Ctrl+C after paste mode already closed sends ONLY \x03 (no duplicate closing sequence).
+    fakeTerm.emitData("\x03");
+    expect(writes.map((w) => w.data).slice(3)).toEqual(["\x03"]);
+    writes[3]?.deferred.resolve();
+    await flushAsyncWork();
+
+    // 2. Oversized bracketed paste aborted mid-flight by Ctrl+D (\x04) closes paste mode and sends \x04.
+    const beforeCtrlD = writes.length;
+    fakeTerm.emitData(bigBracketed);
+    expect(writes).toHaveLength(beforeCtrlD + 1);
+    fakeTerm.emitData("\x04");
+    writes[beforeCtrlD]?.deferred.resolve();
+    await flushAsyncWork();
+    expect(writes[beforeCtrlD + 1]?.data).toBe(BRACKETED_PASTE_END);
+    writes[beforeCtrlD + 1]?.deferred.resolve();
+    await flushAsyncWork();
+    expect(writes[beforeCtrlD + 2]?.data).toBe("\x04");
+    writes[beforeCtrlD + 2]?.deferred.resolve();
+    await flushAsyncWork();
+
+    // 3. Non-bracketed oversized paste aborted by Ctrl+C clears queue WITHOUT sending \x1b[201~.
+    const beforePlain = writes.length;
+    fakeTerm.emitData("p".repeat(TERMINAL_MAX_WRITE_BYTES * 2));
+    expect(writes).toHaveLength(beforePlain + 1);
+    fakeTerm.emitData("\x03");
+    writes[beforePlain]?.deferred.resolve();
+    await flushAsyncWork();
+    expect(writes.slice(beforePlain + 1).map((w) => w.data)).toEqual(["\x03"]);
+    writes[beforePlain + 1]?.deferred.resolve();
+    await flushAsyncWork();
+
+    controller.dispose();
+  });
+
+  test("passes through Ctrl+C, Ctrl+D, and Ctrl+Z during snapshot replay while still suppressing DA/DSR auto-replies", async () => {
+    const fakeTerm = createFakeXterm({ deferWrites: true });
+    const writtenInputs: string[] = [];
+
+    installTestTransports({
+      agent: {
+        async attachTerminal(terminalId, onEvent) {
+          const snapshot: TerminalSnapshot = {
+            session: makeSession({ terminalId, status: "running" }),
+            seq: 10,
+            scrollback: "flooding...\x1b[c\r\n",
+            truncated: true,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: "sub-resync-ctrl",
+            snapshot,
+            async detach() {},
+          };
+        },
+        async writeTerminal({ data }) {
+          writtenInputs.push(data);
+        },
+        async resizeTerminal() {
+          return makeSession();
+        },
+      },
+    });
+
+    const controller = new TerminalViewportController({
+      term: fakeTerm.term,
+    });
+    await controller.attach("term-1", { reconnecting: true });
+    expect(controller.isReplayingSnapshot()).toBe(true);
+
+    // Historical query replies and normal text stay suppressed during replay.
+    fakeTerm.emitData("\x1b[?1;2c");
+    fakeTerm.emitData("\x1b[1;1R");
+    fakeTerm.emitData("normal-text");
+    expect(writtenInputs).toEqual([]);
+
+    // Interrupt control bytes (\x03, \x04, \x1a) pass through immediately even while replaying!
+    fakeTerm.emitData("\x03");
+    await flushAsyncWork();
+    fakeTerm.emitData("\x04");
+    await flushAsyncWork();
+    fakeTerm.emitData("\x1a");
+    await flushAsyncWork();
+    expect(writtenInputs).toEqual(["\x03", "\x04", "\x1a"]);
+
+    fakeTerm.flushNextWriteCallback();
     controller.dispose();
   });
 });

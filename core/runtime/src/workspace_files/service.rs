@@ -17,9 +17,9 @@ use crate::{
 
 use super::{
     WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher, WorkspaceFileIndexCache,
-    create_workspace_directory, create_workspace_file, grep_workspace_files,
-    list_workspace_directory, read_workspace_file_preview, rename_workspace_entry,
-    resolve_workspace_entry,
+    create_workspace_directory, create_workspace_file, delete_workspace_entry_permanently,
+    grep_workspace_files, list_workspace_directory, read_workspace_file_preview,
+    rename_workspace_entry, resolve_workspace_entry,
     search_cache::search_workspace_files_unlocked,
     trash_workspace_entry,
     types::{
@@ -350,6 +350,33 @@ impl WorkspaceFilesService {
         })
         .await
         .map_err(|_| task_failed("workspace entry trash task failed"))??;
+        self.inner
+            .index
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_root(&cache_root);
+        Ok(result)
+    }
+
+    /// Permanently deletes a contained file, symlink/junction, or directory inside a validated
+    /// `ExecutionRoot` and invalidates the file index cache.
+    pub async fn delete_entry_permanently(
+        &self,
+        target: ExecutionRoot,
+        relative_path: String,
+    ) -> Result<WorkspaceEntryMutationResult, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        let execution_root = resolved.execution_path;
+        let cache_root = execution_root.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            delete_workspace_entry_permanently(&execution_root, &relative_path)
+        })
+        .await
+        .map_err(|_| task_failed("workspace entry permanent delete task failed"))??;
         self.inner
             .index
             .lock()

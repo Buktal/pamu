@@ -58,6 +58,29 @@ struct ThreadExitLabel {
 }
 
 impl AgentRuntime {
+    /// Computes the sanitized suggested filename for exporting `thread_id` in `format` using a
+    /// lightweight single-row metadata query so callers can open a Save dialog before loading full turns.
+    pub async fn suggested_thread_export_file_name(
+        &self,
+        thread_id: Uuid,
+        format: crate::export::ThreadExportFormat,
+    ) -> Result<String, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        let thread = self
+            .inner
+            .store
+            .read(move |store| store.thread(thread_id))
+            .await?;
+        Ok(crate::export::sanitize_export_file_name(
+            thread.title.as_deref(),
+            thread_id,
+            format,
+        ))
+    }
+
     /// Returns the number of currently active turns/compactions and queued items without touching SQLite.
     pub async fn active_turn_count(&self) -> usize {
         let state = self.inner.state.lock().await;
@@ -66,8 +89,7 @@ impl AgentRuntime {
             .into_iter()
             .filter(|&id| state.thread_work_status(id).has_active_work())
             .count();
-        let queued = state.compactions.queued.len()
-            + state.compactions.all_queued_post_compaction_turns().len();
+        let queued = state.compactions.queued.len();
         active + queued
     }
 
@@ -134,15 +156,6 @@ impl AgentRuntime {
                     pending_requests: 0,
                 });
             }
-        }
-
-        for (thread_id, turn_id) in state.compactions.all_queued_post_compaction_turns() {
-            active_turns.push(RawActiveTurnEntry {
-                thread_id,
-                turn_id,
-                status: TurnStatus::Starting,
-                pending_requests: 0,
-            });
         }
 
         (active_turns, pending_interactions)
@@ -425,10 +438,15 @@ impl AgentRuntime {
     /// sibling shutdown hooks, waits up to `RUNTIME_SHUTDOWN_DEADLINE` for active sessions to exit
     /// cleanly, and forcefully settles any remaining turns on timeout.
     pub async fn shutdown(&self) -> ShutdownOutcome {
-        let (connections, initial_persist) = {
+        let (connections, pre_dispatch_waiters, initial_persist) = {
             let mut state = self.inner.state.lock().await;
             state.shutting_down = true;
             state.drain_compactions_on_shutdown();
+            let mut waiters = Vec::with_capacity(state.pre_dispatch_turns.len());
+            for entry in state.pre_dispatch_turns.values() {
+                entry.cancel.cancel();
+                waiters.push(entry.finished.clone());
+            }
             let thread_ids: Vec<Uuid> = state.connections.keys().copied().collect();
             for thread_id in thread_ids {
                 state.close_requests(thread_id);
@@ -444,13 +462,18 @@ impl AgentRuntime {
                     )
                 })
                 .collect::<Vec<_>>();
-            (conns, state.take_persist_batch())
+            (conns, waiters, state.take_persist_batch())
         };
         let _ = initial_persist.finish(&self.inner).await;
 
         // Cancel periodic maintenance and live timers immediately once shutdown begins.
         self.inner.shutdown_token.cancel();
         self.inner.task_tracker.close();
+
+        crate::runtime::commands::pre_dispatch::wait_for_pre_dispatch_convergence(
+            pre_dispatch_waiters,
+        )
+        .await;
 
         // Run sibling shutdown hooks after `shutting_down = true` so no new mutations or watches can slip in.
         self.run_shutdown_hooks().await;
