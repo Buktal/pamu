@@ -329,7 +329,7 @@ jobs:
           set -euo pipefail
           mise run rust-check-prod
           mise run rust-clippy
-      - name: Run targeted OS-boundary unit tests
+      - name: Run targeted OS-boundary unit and integration tests
         shell: bash
         run: |
           set -euo pipefail

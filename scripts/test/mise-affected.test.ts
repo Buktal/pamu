@@ -155,6 +155,17 @@ describe("native mise --affected routing", () => {
     const committed = queryAffected(root, ["--affected-committed"]);
     expect(committed.size).toBe(0);
   }, 45_000);
+
+  test("selects ci:rust-platform when editing files under core/runtime/tests/", () => {
+    const root = createGitFixture();
+    writeFixture(
+      root,
+      "core/runtime/tests/integration/storage_backup_and_recovery.rs",
+      "// updated integration test\n",
+    );
+    const tasks = queryAffected(root, ["--tag", "ci-route"]);
+    expect(tasks.has("ci:rust-platform")).toBe(true);
+  }, 45_000);
 });
 
 interface CiWorkflowStep {
