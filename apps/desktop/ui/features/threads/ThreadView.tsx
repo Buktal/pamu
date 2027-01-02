@@ -77,6 +77,8 @@ interface ThreadViewProps {
   onRebuildWorktree?: (
     threadId: string,
   ) => Promise<{ ok: true } | { ok: false; errorMessage: string }>;
+  /** Whether the active execution root currently has uncommitted Git changes eligible to carry on fork. */
+  hasUncommittedChanges?: boolean;
   /** Opens a clicked inline code review comment inside the workspace file preview pane. */
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }
@@ -633,6 +635,7 @@ export function ThreadView(props: ThreadViewProps) {
     hasActiveWork,
     hasActiveCompaction: compactionState !== "idle",
     hasPendingInteraction,
+    hasUncommittedChanges: props.hasUncommittedChanges,
   });
   const search = useThreadSearch({
     threadId: thread.id,

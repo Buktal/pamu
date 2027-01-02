@@ -27,6 +27,12 @@ pub enum SessionOpsError {
     ForkAtTurnUnsupported,
     #[error("Cannot fork a thread while a turn is still active")]
     ForkActiveTurnBlocked,
+    #[error(
+        "Cannot carry uncommitted changes while a Git merge, rebase, or conflict resolution is in progress"
+    )]
+    ForkGitOperationInProgress,
+    #[error("Cannot carry uncommitted changes while submodules contain local modifications")]
+    ForkDirtySubmodulesBlocked,
     #[error("Original provider instance for the selected turn is unavailable or deleted")]
     ForkSourceInstanceUnavailable,
     #[error("Original native session binding for the selected turn is missing")]
@@ -79,6 +85,8 @@ impl SessionOpsError {
             Self::ForkUnsupported => CommandFailureCode::ForkUnsupported,
             Self::ForkAtTurnUnsupported => CommandFailureCode::ForkAtTurnUnsupported,
             Self::ForkActiveTurnBlocked => CommandFailureCode::ForkActiveTurnBlocked,
+            Self::ForkGitOperationInProgress => CommandFailureCode::ForkGitOperationInProgress,
+            Self::ForkDirtySubmodulesBlocked => CommandFailureCode::ForkDirtySubmodulesBlocked,
             Self::ForkSourceInstanceUnavailable => {
                 CommandFailureCode::ForkSourceInstanceUnavailable
             }
@@ -119,6 +127,12 @@ impl SessionOpsError {
                 "Provider does not support forking from a historical turn"
             }
             Self::ForkActiveTurnBlocked => "Cannot fork while a turn is active",
+            Self::ForkGitOperationInProgress => {
+                "Cannot carry uncommitted changes during an active Git operation or conflict"
+            }
+            Self::ForkDirtySubmodulesBlocked => {
+                "Cannot carry uncommitted changes while submodules are dirty"
+            }
             Self::ForkSourceInstanceUnavailable => {
                 "Original provider instance for the selected turn is unavailable"
             }

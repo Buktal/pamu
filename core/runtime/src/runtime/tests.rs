@@ -5719,6 +5719,7 @@ mod session_continuity_and_reconfig_tests {
                 source_thread_id: created.id,
                 up_to_turn_id: None,
                 target: ForkThreadTarget::CurrentRoot,
+                carry_uncommitted_changes: false,
                 title: None,
                 worktree_branch_name: None,
                 worktree_start_head: None,

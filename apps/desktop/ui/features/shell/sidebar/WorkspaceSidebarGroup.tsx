@@ -54,7 +54,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ForkAvailability } from "@/features/threads/fork";
+import type {
+  ForkAvailability,
+  ForkThreadOptions,
+} from "@/features/threads/fork";
 import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   SHOW_MORE_THREADS_STEP,
@@ -92,7 +95,11 @@ export interface WorkspaceSidebarGroupProps {
   onRelocate: (workspaceId: string) => void;
   onRequestRemove: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
-  onForkThread?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onForkThread?: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   resolveForkAvailability?: (
     thread: Thread,
     workspace: Workspace,

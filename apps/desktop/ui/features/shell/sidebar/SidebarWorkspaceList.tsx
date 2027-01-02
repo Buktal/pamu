@@ -28,7 +28,10 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import { type MouseEvent, useCallback, useMemo } from "react";
-import { evaluateSidebarThreadForkAvailability } from "@/features/threads/fork";
+import {
+  evaluateSidebarThreadForkAvailability,
+  type ForkThreadOptions,
+} from "@/features/threads/fork";
 import { relocateWorkspaceWithPicker } from "@/features/workspace/workspaceCommands";
 import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
@@ -97,7 +100,11 @@ export interface SidebarWorkspaceListProps {
   onReorderWorkspaces: (workspaceIds: string[]) => void;
   onRequestRemoveWorkspace: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
-  onForkThread: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onForkThread: (
+    thread: Thread,
+    target: ForkThreadTarget,
+    options?: ForkThreadOptions,
+  ) => Promise<void>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
   onExportThread: (thread: Thread, format: ThreadExportFormat) => void;

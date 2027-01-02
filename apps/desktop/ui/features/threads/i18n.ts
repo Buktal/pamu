@@ -286,6 +286,9 @@ export const threadsLocale = defineLocaleBundle({
       forkTargetCurrentRootHint: "复用当前工作区目录，不创建新的 Git Worktree",
       forkTargetNewWorktree: "在新工作副本（Worktree）中分叉",
       forkTargetNewWorktreeHint: "创建隔离工作区与分支，互不干扰本地改动",
+      forkTargetNewWorktreeCarry: "在新工作副本中分叉（携带未提交改动）",
+      forkTargetNewWorktreeCarryHint:
+        "将当前已暂存、未暂存与未跟踪改动无损带入新工作副本，不改动原目录",
       forkNoticeFromThread: "分叉自「{{title}}」",
       forkNoticeFromTurn: "分叉自「{{title}}」第 #{{ordinal}} 条回复",
       forkNoticeFilesUnchanged: "未修改工作区文件，需回退请使用检查点",
@@ -676,6 +679,10 @@ export const threadsLocale = defineLocaleBundle({
       forkTargetNewWorktree: "Fork into a new worktree copy",
       forkTargetNewWorktreeHint:
         "Create an isolated workspace and branch for independent edits",
+      forkTargetNewWorktreeCarry:
+        "Fork into a new worktree copy (carry uncommitted changes)",
+      forkTargetNewWorktreeCarryHint:
+        "Copy staged, unstaged, and untracked changes into the new worktree without altering this folder",
       forkNoticeFromThread: 'Forked from "{{title}}"',
       forkNoticeFromTurn: 'Forked from "{{title}}" at reply #{{ordinal}}',
       forkNoticeFilesUnchanged:

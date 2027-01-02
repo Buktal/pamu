@@ -230,6 +230,7 @@ pub(crate) fn write_temp_setup_script(
     Ok(PtyLaunchCommand {
         program: effective_shell.to_string(),
         args,
+        extra_env: Vec::new(),
         temp_script: Some(temp_path),
     })
 }

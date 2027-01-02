@@ -11,8 +11,6 @@ use crate::{
     error::{RuntimeCoreError, WorktreeError},
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, map_git_command_error},
     model::{CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview},
-    runtime::ForkWorktreeDestination,
-    session_ops::{ForkThreadRequest, ForkThreadResult, ForkThreadTarget},
     workspace::{
         VerifiedLinkedWorktree, extract_managed_worktree_parts, normalize_identity_key,
         verify_linked_git_worktree,
@@ -32,17 +30,9 @@ use super::{
         CreateManagedWorktreeRequest, CreateThreadResult, DeleteThreadOptions,
         ExclusiveWorktreeDeletePreview, ManagedWorktreeHealth, ManagedWorktreeInfo,
         RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
-        RemoveManagedWorktreeStatus, ThreadWorktreeStrategy, WorktreeBootstrapSummary,
-        WorktreeDirtySummary, WorktreeStartHead,
+        RemoveManagedWorktreeStatus, ThreadWorktreeStrategy, WorktreeDirtySummary,
     },
 };
-
-/// Allocated managed worktree destination plus rollback and bootstrap metadata.
-pub(crate) struct AllocatedWorktree {
-    pub(crate) workspace_path: PathBuf,
-    pub(crate) destination: ForkWorktreeDestination,
-    pub(crate) bootstrap: WorktreeBootstrapSummary,
-}
 
 /// Result of checking out a preserved local branch into a freshly allocated managed worktree bucket.
 struct RebuiltWorktreeCheckout {
@@ -135,108 +125,6 @@ impl ManagedWorktreeService {
                             &workspace.path,
                             &created.worktree.path,
                             created.worktree.branch.as_deref(),
-                        )
-                        .await;
-                        Err(err)
-                    }
-                }
-            }
-        }
-    }
-
-    /// Resolves/registers the source workspace, trims `worktree_start_head`, and creates a managed
-    /// Git worktree returning its destination, workspace root, and bootstrap summary.
-    pub(crate) async fn allocate_new_worktree(
-        &self,
-        source_workspace_id: Option<Uuid>,
-        source_workspace_path: PathBuf,
-        worktree_start_head: Option<&WorktreeStartHead>,
-        worktree_branch_name: Option<String>,
-    ) -> Result<AllocatedWorktree, RuntimeError> {
-        let (workspace_id, workspace_path) = match source_workspace_id {
-            Some(id) => (id, self.inner.runtime.workspace_path(id).await?),
-            None => {
-                let registered = self
-                    .inner
-                    .runtime
-                    .register_workspace(source_workspace_path)
-                    .await?;
-                (registered.id, registered.path)
-            }
-        };
-        let start_ref = worktree_start_head.and_then(|head| {
-            head.branch
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    let oid = head.oid.trim();
-                    (!oid.is_empty()).then_some(oid)
-                })
-                .map(str::to_string)
-        });
-        let created = self
-            .create(CreateManagedWorktreeRequest {
-                workspace_id,
-                operation_id: None,
-                start_ref,
-                branch_name: worktree_branch_name,
-            })
-            .await?;
-        Ok(AllocatedWorktree {
-            workspace_path,
-            destination: ForkWorktreeDestination {
-                worktree_toplevel: PathBuf::from(&created.worktree.path),
-                execution_path: PathBuf::from(&created.worktree.execution_path),
-                branch: created.worktree.branch,
-            },
-            bootstrap: created.bootstrap,
-        })
-    }
-
-    /// Forks an existing thread either on its current execution root (`CurrentRoot`) or inside a
-    /// freshly created managed Git worktree (`NewWorktree`). Pre-flight validates the fork plan
-    /// before allocating any worktree, and atomically destroys the new worktree and branch if
-    /// native session forking times out or fails so zero residue remains on disk or in SQLite.
-    pub async fn fork_thread(
-        &self,
-        request: ForkThreadRequest,
-    ) -> Result<ForkThreadResult, RuntimeError> {
-        let plan = self.inner.runtime.prepare_fork_plan(&request).await?;
-        match request.target {
-            ForkThreadTarget::CurrentRoot => {
-                self.inner.runtime.execute_prepared_fork(plan, None).await
-            }
-            ForkThreadTarget::NewWorktree => {
-                let allocated = self
-                    .allocate_new_worktree(
-                        plan.source_thread.workspace_id,
-                        plan.source_thread.workspace.clone(),
-                        request.worktree_start_head.as_ref(),
-                        request.worktree_branch_name.clone(),
-                    )
-                    .await?;
-                let wt_path = allocated
-                    .destination
-                    .worktree_toplevel
-                    .to_string_lossy()
-                    .into_owned();
-                let branch = allocated.destination.branch.clone();
-                match self
-                    .inner
-                    .runtime
-                    .execute_prepared_fork(plan, Some(allocated.destination))
-                    .await
-                {
-                    Ok(mut result) => {
-                        result.worktree_bootstrap = Some(allocated.bootstrap);
-                        Ok(result)
-                    }
-                    Err(err) => {
-                        self.rollback_new_worktree(
-                            &allocated.workspace_path,
-                            &wt_path,
-                            branch.as_deref(),
                         )
                         .await;
                         Err(err)

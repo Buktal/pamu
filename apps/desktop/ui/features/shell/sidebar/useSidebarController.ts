@@ -30,7 +30,10 @@ import {
   resolveActiveLogFilePath,
 } from "@/features/shell/thread-menu";
 import { useThreadExport } from "@/features/threads/export";
-import { executeForkThread } from "@/features/threads/fork";
+import {
+  executeForkThread,
+  type ForkThreadOptions,
+} from "@/features/threads/fork";
 import {
   useThreadsQuery,
   useWorkspacesQuery,
@@ -470,11 +473,19 @@ function useSidebarThreadMutations(params: {
   );
 
   const handleForkThread = useCallback(
-    async (thread: Thread, target: ForkThreadTarget): Promise<void> => {
+    async (
+      thread: Thread,
+      target: ForkThreadTarget,
+      options?: ForkThreadOptions,
+    ): Promise<void> => {
       if (forkingThreadId !== null) return;
       setForkingThreadId(thread.id);
       try {
-        await executeForkThread({ sourceThreadId: thread.id, target });
+        await executeForkThread({
+          sourceThreadId: thread.id,
+          target,
+          carryUncommittedChanges: options?.carryUncommittedChanges,
+        });
       } finally {
         setForkingThreadId((current) =>
           current === thread.id ? null : current,
