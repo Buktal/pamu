@@ -32,6 +32,7 @@ import {
 } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 import {
+  type ShortcutRecordAnnouncement,
   type ShortcutRecordFeedback,
   useShortcutRecorder,
 } from "./useShortcutRecorder";
@@ -56,7 +57,7 @@ interface ShortcutRowItemProps {
 }
 
 // Renders one shortcut row with optional click-to-record capture, Modified indicator, inline error, and Reset control.
-function ShortcutRowItem({
+export function ShortcutRowItem({
   row,
   isRecording,
   errorMessage,
@@ -115,6 +116,7 @@ function ShortcutRowItem({
           </span>
           {row.locked && (
             <Lock
+              role="img"
               aria-label={t("settings.shortcutLockedTooltip")}
               className="size-3.5 shrink-0 text-subtle-foreground"
             />
@@ -140,6 +142,9 @@ function ShortcutRowItem({
               variant="ghost"
               size="xs"
               data-testid={`shortcut-reset-${row.id}`}
+              aria-label={t("settings.shortcutResetAriaLabel", {
+                action: row.label,
+              })}
               onClick={() => onResetRow(shortcutId)}
             >
               {t("settings.shortcutReset")}
@@ -149,14 +154,20 @@ function ShortcutRowItem({
             <Pressable
               type="button"
               data-testid={`shortcut-record-${row.id}`}
-              aria-label={t("settings.shortcutRecordAriaLabel", {
-                action: row.label,
-              })}
+              aria-pressed={isRecording}
+              aria-label={t(
+                isRecording
+                  ? "settings.shortcutRecordingAriaLabel"
+                  : "settings.shortcutRecordAriaLabel",
+                {
+                  action: row.label,
+                },
+              )}
               onClick={() => onStartRecording(shortcutId)}
               className={cn(
                 "inline-flex items-center rounded-md",
                 isRecording &&
-                  "h-6 border border-ring bg-card px-2.5 text-xs font-medium text-foreground",
+                  "h-6 border border-ring bg-card px-2.5 text-xs font-medium whitespace-nowrap text-foreground",
               )}
             >
               {isRecording ? t("settings.shortcutPressKeys") : keycapGroup}
@@ -247,6 +258,22 @@ function formatRecordFeedback(
   return t("settings.shortcutErrorConflict", {
     action: t(conflictSpec.labelKey),
   });
+}
+
+// Formats a recorder lifecycle transition into a localized polite live-region announcement.
+function formatRecorderAnnouncement(
+  announcement: ShortcutRecordAnnouncement | null,
+  t: TFunction,
+): string {
+  if (!announcement) return "";
+  const action = t(getShortcutSpec(announcement.id).labelKey);
+  if (announcement.kind === "recording") {
+    return t("settings.shortcutStatusRecording", { action });
+  }
+  if (announcement.kind === "cancelled") {
+    return t("settings.shortcutStatusCancelled", { action });
+  }
+  return t("settings.shortcutStatusSaved", { action });
 }
 
 // Renders interactive keyboard shortcut settings with send-key selector, click-to-record rebinding, and reset controls.
@@ -386,8 +413,22 @@ export function ShortcutsSettingsSection() {
     },
   ];
 
+  const statusMessage = formatRecorderAnnouncement(recorder.announcement, t);
+
   return (
     <>
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="shortcut-recorder-status"
+        className="sr-only"
+      >
+        {statusMessage && recorder.announcement ? (
+          <span key={recorder.announcement.seq}>{statusMessage}</span>
+        ) : null}
+      </div>
+
       <SettingsPageHeader
         title={t("settings.shortcutsTitle")}
         actions={

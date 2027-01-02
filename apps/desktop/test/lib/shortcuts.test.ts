@@ -678,6 +678,64 @@ describe("shortcuts", () => {
     ).toEqual({ status: "cancel" });
     expect(
       captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Tab" }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({ status: "cancel", preserveDefault: true });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Tab", shiftKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({ status: "cancel", preserveDefault: true });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Tab", ctrlKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "Tab",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Tab", ctrlKey: true, shiftKey: true }),
+        "linux",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "Tab",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: true,
+      },
+    });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Tab", altKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({ status: "error", reason: "missing-modifier" });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "Tab", ctrlKey: true }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({ status: "error", reason: "missing-modifier" });
+    expect(
+      captureShortcutFromKeyboardEvent(
         keyEvent({ key: "a" }),
         "macos",
         "search-threads",

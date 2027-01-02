@@ -207,7 +207,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutResetAll: "全部重置",
       shortcutReset: "重置",
       shortcutModified: "已自定义",
-      shortcutPressKeys: "请按下快捷键...",
+      shortcutPressKeys: "请按下快捷键...（按 Esc 取消）",
       shortcutLockedTooltip: "系统快捷键已锁定",
       sendKeyLabel: "发送消息快捷键",
       sendKeyDescription:
@@ -216,6 +216,13 @@ export const settingsLocale = defineLocaleBundle({
       shortcutErrorReserved: "该组合键为系统保留，无法绑定",
       shortcutErrorConflict: "与「{{action}}」冲突",
       shortcutRecordAriaLabel: "编辑「{{action}}」快捷键",
+      shortcutRecordingAriaLabel:
+        "正在录制「{{action}}」快捷键，请按下新快捷键，或按 Esc 取消",
+      shortcutResetAriaLabel: "重置「{{action}}」快捷键",
+      shortcutStatusRecording:
+        "正在录制「{{action}}」快捷键，请按下新快捷键，按 Esc 或 Tab 取消",
+      shortcutStatusCancelled: "已取消录制「{{action}}」快捷键",
+      shortcutStatusSaved: "已更新「{{action}}」快捷键",
       shortcutCloseView: "返回工作区 / 关闭浮层",
       shortcutSubmitDiffReview: "提交差异评审意见",
       shortcutComposerSend: "发送消息",
@@ -525,7 +532,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutResetAll: "Reset all",
       shortcutReset: "Reset",
       shortcutModified: "Modified",
-      shortcutPressKeys: "Press keys...",
+      shortcutPressKeys: "Press keys... (Esc to cancel)",
       shortcutLockedTooltip: "System shortcut locked",
       sendKeyLabel: "Send message key",
       sendKeyDescription:
@@ -534,6 +541,13 @@ export const settingsLocale = defineLocaleBundle({
       shortcutErrorReserved: "Reserved by system",
       shortcutErrorConflict: "Conflicts with {{action}}",
       shortcutRecordAriaLabel: "Edit {{action}} shortcut",
+      shortcutRecordingAriaLabel:
+        "Recording {{action}} shortcut. Press new keys or Escape to cancel",
+      shortcutResetAriaLabel: "Reset {{action}} shortcut",
+      shortcutStatusRecording:
+        "Recording {{action}} shortcut. Press new keys, or press Escape or Tab to cancel",
+      shortcutStatusCancelled: "Cancelled recording {{action}} shortcut",
+      shortcutStatusSaved: "Updated {{action}} shortcut",
       shortcutCloseView: "Return to workspace / close overlay",
       shortcutSubmitDiffReview: "Submit diff review comments",
       shortcutComposerSend: "Send message",

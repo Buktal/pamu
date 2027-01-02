@@ -221,7 +221,7 @@ export type ShortcutOverridesMap = Readonly<
 
 export type ShortcutCaptureResult =
   | { status: "ignore" }
-  | { status: "cancel" }
+  | { status: "cancel"; preserveDefault?: boolean }
   | { status: "error"; reason: "missing-modifier" | "reserved" }
   | { status: "captured"; binding: ShortcutBindingOverride };
 
@@ -467,6 +467,14 @@ export function captureShortcutFromKeyboardEvent(
   if (isImeComposing(event)) return { status: "ignore" };
   const normalizedKey = resolveEventShortcutKey(event, platform);
   if (MODIFIER_ONLY_KEYS.has(normalizedKey)) return { status: "ignore" };
+  if (
+    normalizedKey === "Tab" &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
+    return { status: "cancel", preserveDefault: true };
+  }
   if (normalizedKey === "Escape") {
     return !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
       ? { status: "cancel" }
