@@ -121,7 +121,7 @@ describe("desktop settings extensions", () => {
     expect(generalHtml).toContain("outbound-proxy-mode-select");
     expect(generalHtml).toContain("terminal-shell-preset-trigger");
     expect(generalHtml).not.toContain("terminal-shell-input");
-    expect(generalHtml).not.toContain("terminal-shell-browse");
+    expect(generalHtml).toContain("terminal-shell-browse");
     expect(generalHtml).not.toContain("external-editor-setting-row");
     expect(generalHtml).not.toContain("external-editor-preset-select");
     expect(generalHtml).toContain("close-to-tray-setting-row");

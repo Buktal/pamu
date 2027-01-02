@@ -1081,6 +1081,27 @@ describe("shortcuts", () => {
         "toggle-side-pane",
       ),
     ).toBe(false);
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({
+          type: "keydown",
+          key: "b",
+          ctrlKey: true,
+          shiftKey: true,
+        }),
+        platform: "windows",
+        hasSelection: false,
+        shortcutOverrides: safeOverrides,
+      }).action,
+    ).toBe("bubble-app-shortcut");
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({ type: "keydown", key: "l", ctrlKey: true }),
+        platform: "linux",
+        hasSelection: false,
+        shortcutOverrides: ttyConflictOverrides,
+      }).action,
+    ).toBe("none");
   });
 
   test("exposes Windows explicit Ctrl+Shift+Q quit-app shortcut while leaving Ctrl+Q unassigned", () => {
