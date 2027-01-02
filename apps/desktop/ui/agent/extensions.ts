@@ -76,6 +76,14 @@ export const uninstallSkill = bindCommand("uninstallSkill", (request) =>
   unwrapCommand(() => ipcCommands.agentUninstallSkill(request)),
 );
 
+export const searchRemoteSkills = bindCommand("searchRemoteSkills", (request) =>
+  unwrapCommand(() => ipcCommands.agentSearchRemoteSkills(request)),
+);
+
+export const installRemoteSkill = bindCommand("installRemoteSkill", (request) =>
+  unwrapCommand(() => ipcCommands.agentInstallRemoteSkill(request)),
+);
+
 export const startExternalMcpOAuthLogin = bindCommand(
   "startExternalMcpOAuthLogin",
   (serverId) =>

@@ -3,6 +3,7 @@
 
 mod constants;
 mod git_delivery;
+mod skills;
 mod text_gen;
 
 pub use self::constants::render_constants_ts;

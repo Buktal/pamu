@@ -178,7 +178,11 @@ impl ExtensionsError {
             | Self::SkillNotFound(detail)
             | Self::SkillPackageInvalid(detail)
             | Self::SkillUnsafePath(detail)
-            | Self::SkillTrashFailed(detail) => non_empty(detail),
+            | Self::SkillTrashFailed(detail)
+            | Self::SkillRegistryUnavailable(detail)
+            | Self::SkillRemoteSourceInvalid(detail)
+            | Self::SkillRemoteTargetBlocked(detail)
+            | Self::SkillRemoteDownloadFailed(detail) => non_empty(detail),
             Self::ExternalMcpLimitReached
             | Self::Disabled
             | Self::ProbeTimeout

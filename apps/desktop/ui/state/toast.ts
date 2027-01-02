@@ -39,6 +39,8 @@ export type NoticeErrorKey =
   | "errors.importSkillFailed"
   | "errors.syncSkillFailed"
   | "errors.uninstallSkillFailed"
+  | "errors.searchRemoteSkillsFailed"
+  | "errors.installRemoteSkillFailed"
   | "errors.pickExecutableFailed"
   | "errors.pickWorkspaceFailed"
   | "errors.registerWorkspaceFailed"

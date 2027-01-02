@@ -62,6 +62,7 @@ import type {
   ImportLocalSkillResult,
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
+  InstallRemoteSkillRequest,
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
@@ -100,6 +101,8 @@ import type {
   ScheduledTask,
   ScheduledTaskRun,
   ScheduledTasksChangedEvent,
+  SearchRemoteSkillsRequest,
+  SearchRemoteSkillsResult,
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
@@ -608,6 +611,12 @@ export interface AgentTransport {
   ): Promise<ImportLocalSkillResult>;
   syncSkill(request: SyncSkillRequest): Promise<ImportLocalSkillResult>;
   uninstallSkill(request: UninstallSkillRequest): Promise<UninstallSkillResult>;
+  searchRemoteSkills(
+    request: SearchRemoteSkillsRequest,
+  ): Promise<SearchRemoteSkillsResult>;
+  installRemoteSkill(
+    request: InstallRemoteSkillRequest,
+  ): Promise<ImportLocalSkillResult>;
   getUsageDashboard(
     query?: UsageDashboardQuery,
   ): Promise<UsageDashboardSnapshot>;

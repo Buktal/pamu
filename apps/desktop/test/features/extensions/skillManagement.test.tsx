@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
   ImportLocalSkillRequest,
+  InstallRemoteSkillRequest,
   SkillEntry,
   SyncSkillRequest,
   UninstallSkillRequest,
@@ -15,8 +16,12 @@ import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";
+import { searchRemoteSkills } from "@/agent/extensions";
 import {
+  executeRemoteSkillInstall,
+  formatSkillInstallCount,
   type PendingSkillConflict,
+  RemoteSkillInstallDialog,
   SkillConflictDialog,
   SkillUninstallDialog,
 } from "@/features/extensions/skills";
@@ -343,6 +348,145 @@ describe("canonical skill management flows", () => {
       expect(i18n.t("errors.codes.skill_unsafe_path")).not.toBe(
         "errors.codes.skill_unsafe_path",
       );
+      expect(i18n.t("errors.codes.skill_registry_unavailable")).not.toBe(
+        "errors.codes.skill_registry_unavailable",
+      );
+      expect(i18n.t("errors.codes.skill_remote_source_invalid")).not.toBe(
+        "errors.codes.skill_remote_source_invalid",
+      );
+      expect(i18n.t("errors.codes.skill_remote_target_blocked")).not.toBe(
+        "errors.codes.skill_remote_target_blocked",
+      );
+      expect(i18n.t("errors.codes.skill_remote_download_failed")).not.toBe(
+        "errors.codes.skill_remote_download_failed",
+      );
     }
+  });
+
+  test("searches skills.sh, installs remote repos, and escalates remote overwrite conflicts", async () => {
+    const installRequests: InstallRemoteSkillRequest[] = [];
+    installTestTransports({
+      agent: {
+        searchRemoteSkills: async (req) => ({
+          query: req.query,
+          items: [
+            {
+              id: "acme/skills/react-audit",
+              skillId: "react-audit",
+              name: "React Audit",
+              description: "Audit React hooks and state",
+              source: "acme/skills",
+              subpath: "skills/react-audit",
+              installs: 3842,
+              url: "https://skills.sh/acme/skills/react-audit",
+            },
+          ],
+          truncated: false,
+        }),
+        installRemoteSkill: async (req) => {
+          installRequests.push(req);
+          if (!req.overwriteConflicts) {
+            return {
+              status: "conflict",
+              skillSlug: "react-audit",
+              skillName: "React Audit",
+              scope: req.scope,
+              canonicalPath: ".agents/skills/react-audit",
+              syncedTargets: [],
+              conflicts: [
+                {
+                  providerId: null,
+                  displayPath: ".agents/skills/react-audit",
+                  reason: "locally_modified",
+                },
+              ],
+            };
+          }
+          return {
+            status: "applied",
+            skillSlug: "react-audit",
+            skillName: "React Audit",
+            scope: req.scope,
+            canonicalPath: ".agents/skills/react-audit",
+            syncedTargets: [],
+            conflicts: [],
+          };
+        },
+      },
+    });
+
+    const searched = await searchRemoteSkills({ query: "react" });
+    expect(searched.items).toHaveLength(1);
+    expect(formatSkillInstallCount(searched.items[0].installs ?? 0)).toBe(
+      "3.8k",
+    );
+    expect(formatSkillInstallCount(1_250_000)).toBe("1.3M");
+    expect(formatSkillInstallCount(42)).toBe("42");
+
+    const pendingConflictRef: { current: PendingSkillConflict | null } = {
+      current: null,
+    };
+    let refreshCount = 0;
+    let closeCount = 0;
+    const callbacks = {
+      refresh: async () => {
+        refreshCount += 1;
+      },
+      t: i18n.t.bind(i18n),
+      setPendingConflict: (value: PendingSkillConflict | null) => {
+        pendingConflictRef.current = value;
+      },
+      setPendingUninstall: () => {},
+      onAppliedOrConflict: () => {
+        closeCount += 1;
+      },
+    };
+
+    const toast = createToastCapture();
+    try {
+      await executeRemoteSkillInstall(
+        {
+          source: searched.items[0].source,
+          subpath: searched.items[0].subpath,
+          skillId: searched.items[0].skillId,
+          scope: "workspace",
+          workspaceId: "ws-1",
+          overwriteConflicts: false,
+        },
+        callbacks,
+      );
+      expect(refreshCount).toBe(0);
+      expect(closeCount).toBe(1);
+      const conflict = pendingConflictRef.current;
+      if (conflict?.kind !== "remote") {
+        throw new Error("Expected pending remote conflict");
+      }
+      expect(conflict.source).toBe("acme/skills");
+
+      await confirmSkillConflict(conflict, callbacks).task();
+      expect(installRequests.map((r) => r.overwriteConflicts)).toEqual([
+        false,
+        true,
+      ]);
+      expect(pendingConflictRef.current).toBeNull();
+      expect(refreshCount).toBe(1);
+      expect(toast.latestNotice()).toContain("React Audit");
+    } finally {
+      toast.dispose();
+    }
+
+    const closedDialogHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <RemoteSkillInstallDialog
+          mode={null}
+          onModeChange={() => {}}
+          targetScopeLabel="Global"
+          onClose={() => {}}
+          onInstallDirectoryItem={() => {}}
+          onInstallRepository={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(closedDialogHtml).toBe("");
   });
 });

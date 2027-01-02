@@ -180,6 +180,8 @@
 | `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                                                        | `32` / `100 KiB`                                              |
 | `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                                              | `128` / `16` / `250` 字符                                     |
 | `MAX_SKILL_ARCHIVE_BYTES` / `MAX_SKILL_UNPACKED_BYTES` / `MAX_SKILL_FILES` / `MAX_SKILL_DIRECTORY_DEPTH`                | `32 MiB` / `64 MiB` / `500` 个 / `8` 层                       |
+| `SKILLS_REGISTRY_SEARCH_TIMEOUT_MS` / `SKILLS_REGISTRY_MAX_RESPONSE_BYTES` / `SKILLS_REGISTRY_MAX_RESULTS`              | `15 s` / `2 MiB` / `50` 条                                    |
+| `SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS` / `SKILLS_REMOTE_MAX_REDIRECTS`                                                      | `60 s` / `3` 跳                                               |
 | `MAX_MANAGED_SKILL_RECORDS`（`extensions/skills/manifest.rs`）                                                          | `512` 条                                                      |
 | `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                                                  | `4 KiB` / `4`                                                 |
 | `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                                                        | `20 s` / `5 s`                                                |
@@ -220,4 +222,5 @@
 | ACP Registry 清单 | `ACP_REGISTRY_URL`            | `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` |
 | ACP 图标前缀      | `ACP_REGISTRY_ICON_PREFIX`    | `https://cdn.agentclientprotocol.com/`                                 |
 | 模型定价目录      | `DEFAULT_PRICING_CATALOG_URL` | `https://models.dev/api.json`                                          |
+| 公开技能目录      | `DEFAULT_SKILLS_REGISTRY_URL` | `https://skills.sh/api/search`                                         |
 | 发布下载页        | `DEFAULT_RELEASES_PAGE_URL`   | `https://github.com/Buktal/pamu/releases/latest`                       |

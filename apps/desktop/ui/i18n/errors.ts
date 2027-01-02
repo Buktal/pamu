@@ -267,6 +267,14 @@ const zhErrorCodes = {
     "技能包含不安全的路径、上级目录穿越或指向外部的符号链接，已拒绝导入。",
   skill_trash_failed:
     "无法将该技能移入系统回收站，请检查文件占用与权限后重试。",
+  skill_registry_unavailable:
+    "无法连接技能目录或返回数据无效（单次限制 15 秒 / 2 MB），请检查网络或代理后重试。",
+  skill_remote_source_invalid:
+    "仓库地址、分支或子路径格式无效，请填写 owner/repo 或公开的 GitHub / GitLab HTTPS 链接。",
+  skill_remote_target_blocked:
+    "目标地址或重定向被安全策略拦截（仅允许受信任公开主机与 HTTPS，最多 3 次跳转）。",
+  skill_remote_download_failed:
+    "下载技能压缩包失败，请确认仓库公开可访问、分支存在且网络连接正常。",
 } satisfies Record<CommandFailureCode, string>;
 
 const enErrorCodes = {
@@ -609,6 +617,14 @@ const enErrorCodes = {
     "Skill package contains an unsafe path, traversal segment, or external symlink and was rejected.",
   skill_trash_failed:
     "Could not move the skill to the system Trash. Close any apps using those files and retry.",
+  skill_registry_unavailable:
+    "Could not reach the skills directory or its response was invalid (15 s / 2 MB limit). Check your network or proxy and retry.",
+  skill_remote_source_invalid:
+    "Invalid repository, branch, or subpath. Enter owner/repo or a public GitHub or GitLab HTTPS URL.",
+  skill_remote_target_blocked:
+    "The target address or redirect was blocked by security policy (trusted public HTTPS hosts only, max 3 hops).",
+  skill_remote_download_failed:
+    "Could not download the skill archive. Check that the repository is public, the branch exists, and your network is available.",
 } satisfies Record<CommandFailureCode, string>;
 
 export const errorsLocale = defineLocaleBundle({
@@ -635,6 +651,9 @@ export const errorsLocale = defineLocaleBundle({
       importSkillFailed: "导入技能失败，请检查目录或压缩包内容后重试。",
       syncSkillFailed: "同步技能失败，请检查目录权限后重试。",
       uninstallSkillFailed: "卸载技能失败，请检查文件占用与权限后重试。",
+      searchRemoteSkillsFailed: "搜索在线技能目录失败，请检查网络连接后重试。",
+      installRemoteSkillFailed:
+        "从远端安装技能失败，请检查仓库地址或网络后重试。",
       pickExecutableFailed: "无法打开系统文件选择框。",
       pickWorkspaceFailed: "无法打开系统目录选择框。",
       registerWorkspaceFailed: "无法添加所选工作区目录，请确认该目录可访问。",
@@ -708,6 +727,10 @@ export const errorsLocale = defineLocaleBundle({
         "Could not sync this skill. Check folder permissions and retry.",
       uninstallSkillFailed:
         "Could not uninstall this skill. Close any apps using its files and retry.",
+      searchRemoteSkillsFailed:
+        "Could not search the online skills directory. Check your connection and retry.",
+      installRemoteSkillFailed:
+        "Could not install the skill from the remote repository. Check the URL or network and retry.",
       pickExecutableFailed: "Could not open the system file picker.",
       pickWorkspaceFailed: "Could not open the system folder picker.",
       registerWorkspaceFailed: "Could not add the selected workspace folder.",

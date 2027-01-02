@@ -13,7 +13,8 @@ use crate::{
     extensions::{
         ExtensionProviderPolicy, ExternalMcpProber, GetWorkspaceExtensionsRequest,
         ImportLocalSkillRequest, ImportLocalSkillResult, ImportNativeMcpServerRequest,
-        McpProbeResult, ProbeExternalMcpRequest, SetWorkspaceExtensionOverrideRequest,
+        InstallRemoteSkillRequest, McpProbeResult, ProbeExternalMcpRequest,
+        SearchRemoteSkillsRequest, SearchRemoteSkillsResult, SetWorkspaceExtensionOverrideRequest,
         SkillManageScope, SyncSkillRequest, UninstallSkillRequest, UninstallSkillResult,
         WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
     },
@@ -184,6 +185,35 @@ impl AgentRuntime {
         self.inner
             .extensions
             .uninstall_skill(request, resolved_root, policy.config_roots)
+            .await
+    }
+
+    /// Searches the public skills directory (`skills.sh` or `PAMU_SKILLS_REGISTRY_URL`).
+    pub async fn search_remote_skills(
+        &self,
+        request: SearchRemoteSkillsRequest,
+    ) -> Result<SearchRemoteSkillsResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        self.inner.extensions.search_remote_skills(request).await
+    }
+
+    /// Downloads a public GitHub/GitLab repository archive and installs it into `.agents/skills`.
+    pub async fn install_remote_skill(
+        &self,
+        request: InstallRemoteSkillRequest,
+    ) -> Result<ImportLocalSkillResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let resolved_root = self
+            .resolve_skill_manage_root(
+                request.scope,
+                request.workspace_id,
+                request.worktree_path.clone(),
+            )
+            .await?;
+        let (policy, _) = self.resolve_extension_provider_policy(None);
+        self.inner
+            .extensions
+            .install_remote_skill(request, resolved_root, policy.config_roots)
             .await
     }
 

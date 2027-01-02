@@ -173,10 +173,6 @@ export const MAX_PROJECT_RULE_PREVIEW_BYTES = 102400;
 export const MAX_WORKSPACE_SKILLS = 128;
 export const MAX_TURN_SKILLS = 16;
 export const MAX_SKILL_DESCRIPTION_CHARS = 250;
-export const MAX_SKILL_ARCHIVE_BYTES = 33554432;
-export const MAX_SKILL_UNPACKED_BYTES = 67108864;
-export const MAX_SKILL_FILES = 500;
-export const MAX_SKILL_DIRECTORY_DEPTH = 8;
 export const EXTERNAL_MCP_STDERR_MAX_BYTES = 4096;
 export const EXTERNAL_MCP_PROBE_TIMEOUT_MS = 20000;
 export const EXTERNAL_MCP_PING_TIMEOUT_MS = 5000;
@@ -188,6 +184,16 @@ export const PRICING_CATALOG_MAX_BYTES = 16777216;
 export const PRICING_CATALOG_TTL_SECS = 86400;
 export const PRICING_SYNC_COOLDOWN_SECS = 60;
 export const PRICING_FETCH_TIMEOUT_SECS = 15;
+export const MAX_SKILL_ARCHIVE_BYTES = 33554432;
+export const MAX_SKILL_UNPACKED_BYTES = 67108864;
+export const MAX_SKILL_FILES = 500;
+export const MAX_SKILL_DIRECTORY_DEPTH = 8;
+export const SKILLS_REGISTRY_SEARCH_TIMEOUT_MS = 15000;
+export const SKILLS_REGISTRY_MAX_RESPONSE_BYTES = 2097152;
+export const SKILLS_REGISTRY_MAX_RESULTS = 50;
+export const SKILLS_REMOTE_ARCHIVE_TIMEOUT_MS = 60000;
+export const SKILLS_REMOTE_MAX_REDIRECTS = 3;
+export const DEFAULT_SKILLS_REGISTRY_URL = "https://skills.sh/api/search";
 export const MAX_STEERS_PER_TURN = 16;
 export const TEXT_GENERATION_TIMEOUT_MS = 120000;
 export const TEXT_GENERATION_MAX_PROMPT_BYTES = 65536;
@@ -432,6 +438,10 @@ export const COMMAND_FAILURE_CODES = [
   "skill_depth_exceeded",
   "skill_unsafe_path",
   "skill_trash_failed",
+  "skill_registry_unavailable",
+  "skill_remote_source_invalid",
+  "skill_remote_target_blocked",
+  "skill_remote_download_failed",
   "scheduled_task_not_found",
   "scheduled_task_limit_reached",
   "scheduled_task_empty_title",
