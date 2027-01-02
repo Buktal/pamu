@@ -14,8 +14,11 @@ use std::{
 };
 
 use pamu_agent_runtime::extensions::mcp_probe::env_expand::expand_user_remote_url;
+use pamu_platform::http::is_loopback_url;
 use pamu_provider_api::{ExternalMcpAuthConfig, ExternalMcpTransportConfig, McpOAuthStatus};
-use rmcp::transport::auth::{AuthError, AuthorizationManager, CredentialStore, OAuthClientConfig};
+use rmcp::transport::auth::{
+    AuthError, AuthorizationManager, CredentialStore, OAuthAddressPolicy, OAuthClientConfig,
+};
 use tokio::{net::TcpListener, sync::Mutex as TokioMutex};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -447,10 +450,13 @@ impl OutboundOAuthManager {
                 .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
         }
 
+        let base_url = reqwest::Url::parse(&snapshot.url)
+            .map_err(|err| OAuthManagerError::AuthFailed(format!("Invalid MCP URL: {err}")))?;
         let auth_url = manager
             .get_authorization_url(&scope_refs)
             .await
             .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
+        let auth_url = validate_oauth_authorization_url(&auth_url, &base_url)?;
         open_browser(&auth_url).map_err(OAuthManagerError::BrowserOpenFailed)?;
 
         let callback = await_loopback_oauth_callback(callback_listener, cancel).await?;
@@ -752,4 +758,35 @@ fn extract_access_token(resp: &rmcp::transport::auth::OAuthTokenResponse) -> Opt
     serde_json::to_value(resp)
         .ok()
         .and_then(|val| val.get("access_token")?.as_str().map(str::to_string))
+}
+
+/// Validates an OAuth authorization URL before invoking the OS browser opener.
+pub(super) fn validate_oauth_authorization_url(
+    raw: &str,
+    base_url: &reqwest::Url,
+) -> Result<String, OAuthManagerError> {
+    let fail = |msg: &str| OAuthManagerError::AuthFailed(msg.to_string());
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || raw.chars().any(char::is_control) {
+        return Err(fail(
+            "OAuth authorization URL is empty or has control chars",
+        ));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| fail(&format!("Invalid OAuth authorization URL: {err}")))?;
+    if !parsed.has_host() {
+        return Err(fail("OAuth authorization URL must include a valid host"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(fail("OAuth authorization URL must not contain userinfo"));
+    }
+    match parsed.scheme() {
+        "https" => {}
+        "http" if is_loopback_url(&parsed) => {}
+        scheme => return Err(fail(&format!("OAuth URL scheme '{scheme}' is not allowed"))),
+    }
+    if !OAuthAddressPolicy::new(base_url).allows_url(&parsed) {
+        return Err(fail("OAuth authorization URL host is blocked by policy"));
+    }
+    Ok(parsed.into())
 }

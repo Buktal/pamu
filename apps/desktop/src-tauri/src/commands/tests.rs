@@ -632,6 +632,39 @@ mod shell_tests {
         }
     }
 
+    /// Verifies OAuth browser URL validation accepts only well-formed http/https URLs without userinfo or control chars.
+    #[test]
+    fn validates_oauth_browser_url_rejects_non_http_and_unsafe_urls() {
+        use super::super::extensions::validate_oauth_browser_url;
+
+        assert_eq!(
+            validate_oauth_browser_url("https://auth.example.com/authorize?state=abc&scope=read"),
+            Ok("https://auth.example.com/authorize?state=abc&scope=read".into())
+        );
+        assert_eq!(
+            validate_oauth_browser_url("http://127.0.0.1:8080/authorize?state=1"),
+            Ok("http://127.0.0.1:8080/authorize?state=1".into())
+        );
+
+        for rejected in [
+            "mailto:support@example.com",
+            "file:///etc/hosts",
+            "smb://attacker.example/share",
+            "custom-app://launch",
+            "javascript:alert(1)",
+            "https://user:pass@auth.example.com/authorize",
+            "https://",
+            "https://auth.example.com/authorize\nnewline",
+            "",
+            "   ",
+        ] {
+            assert!(
+                validate_oauth_browser_url(rejected).is_err(),
+                "expected OAuth browser URL validator to reject {rejected:?}"
+            );
+        }
+    }
+
     /// Verifies `terminalShell` JSON patch distinguishes omitted, explicit `null`, trimmed value, and invalid input.
     #[test]
     fn patches_terminal_shell_with_three_state_json_semantics() {

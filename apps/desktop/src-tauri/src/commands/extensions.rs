@@ -221,8 +221,9 @@ pub async fn shell_start_external_mcp_oauth_login(
     let oauth = Arc::clone(services.mcp_host.oauth_manager());
     let status = oauth
         .start_interactive_login(&server_id, move |auth_url| {
+            let validated = validate_oauth_browser_url(auth_url)?;
             app.opener()
-                .open_url(auth_url, None::<&str>)
+                .open_url(validated, None::<&str>)
                 .map_err(|err| err.to_string())
         })
         .await
@@ -292,4 +293,29 @@ fn map_oauth_manager_error(err: crate::mcp_host::OAuthManagerError) -> HostComma
         "外部 MCP OAuth 操作失败",
         err.to_string(),
     )
+}
+
+/// Validates that an OAuth browser URL uses only `http` or `https` with a valid host and no control characters or userinfo.
+pub(super) fn validate_oauth_browser_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || raw.chars().any(char::is_control) {
+        return Err("OAuth authorization URL is empty or contains control characters".to_string());
+    }
+    let parsed = tauri::Url::parse(trimmed)
+        .map_err(|err| format!("Invalid OAuth authorization URL: {err}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        scheme => {
+            return Err(format!(
+                "OAuth authorization URL scheme '{scheme}' is not allowed"
+            ));
+        }
+    }
+    if !parsed.has_host() {
+        return Err("OAuth authorization URL must include a valid host".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("OAuth authorization URL must not contain embedded userinfo".to_string());
+    }
+    Ok(parsed.into())
 }
