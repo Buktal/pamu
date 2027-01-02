@@ -83,7 +83,7 @@ export type ShortcutOverridesMap = Readonly<
 
 export type ShortcutCaptureResult =
   | { status: "ignore" }
-  | { status: "cancel" }
+  | { status: "cancel"; preserveDefault?: boolean }
   | { status: "error"; reason: "missing-modifier" | "reserved" }
   | { status: "captured"; binding: ShortcutBindingOverride };
 
@@ -403,6 +403,14 @@ export function captureShortcutFromKeyboardEvent(
   }
   const normalizedKey =
     event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (
+    normalizedKey === "Tab" &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  ) {
+    return { status: "cancel", preserveDefault: true };
+  }
   if (
     normalizedKey === "Escape" &&
     !event.ctrlKey &&

@@ -18,6 +18,7 @@ import {
   SettingsSidebar,
 } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
+import { ShortcutRowItem } from "@/features/settings/ShortcutsSettingsSection";
 import i18n from "@/i18n";
 import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
 import {
@@ -261,6 +262,132 @@ describe("desktop settings extensions", () => {
     expect(compactHtml).toContain('data-compact="true"');
     expect(compactHtml).toContain("sr-only");
     expect(compactHtml).toContain("size-10");
+  });
+
+  test("exposes shortcut recorder ARIA state, reset labels, Lock role=img, polite live region, and localized Esc cancel hints", async () => {
+    await i18n.changeLanguage("en-US");
+    const enHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView section="shortcuts" />
+      </I18nextProvider>,
+    );
+    expect(enHtml).toContain('role="status"');
+    expect(enHtml).toContain('aria-live="polite"');
+    expect(enHtml).toContain('aria-atomic="true"');
+    expect(enHtml).toContain('data-testid="shortcut-recorder-status"');
+    expect(enHtml).toMatch(
+      /<button[^>]*data-testid="shortcut-record-search-threads"[^>]*aria-pressed="false"[^>]*aria-label="Edit Search chats shortcut"/,
+    );
+    expect(enHtml).toMatch(
+      /<svg[^>]*role="img"[^>]*aria-label="System shortcut locked"/,
+    );
+
+    const enModifiedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ShortcutRowItem
+          row={{
+            id: "search-threads",
+            shortcutId: "search-threads",
+            label: "Search chats",
+            keys: ["Ctrl", "Shift", "P"],
+            rebindable: true,
+            modified: true,
+          }}
+          isRecording={false}
+          errorMessage={null}
+          onStartRecording={() => {}}
+          onResetRow={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(enModifiedHtml).toMatch(
+      /<button[^>]*data-testid="shortcut-reset-search-threads"[^>]*aria-label="Reset Search chats shortcut"/,
+    );
+
+    const enRecordingHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ShortcutRowItem
+          row={{
+            id: "search-threads",
+            shortcutId: "search-threads",
+            label: "Search chats",
+            keys: ["Ctrl", "K"],
+            rebindable: true,
+          }}
+          isRecording={true}
+          errorMessage={null}
+          onStartRecording={() => {}}
+          onResetRow={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(enRecordingHtml).toMatch(
+      /<button[^>]*data-testid="shortcut-record-search-threads"[^>]*aria-pressed="true"[^>]*aria-label="Recording Search chats shortcut\. Press new keys or Escape to cancel"/,
+    );
+    expect(enRecordingHtml).toContain("Press keys... (Esc to cancel)");
+    expect(
+      i18n.t("settings.shortcutStatusRecording", { action: "Search chats" }),
+    ).toContain("Tab");
+
+    await i18n.changeLanguage("zh-CN");
+    const zhHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView section="shortcuts" />
+      </I18nextProvider>,
+    );
+    expect(zhHtml).toMatch(
+      /<button[^>]*data-testid="shortcut-record-search-threads"[^>]*aria-pressed="false"[^>]*aria-label="编辑「搜索对话」快捷键"/,
+    );
+    expect(zhHtml).toMatch(
+      /<svg[^>]*role="img"[^>]*aria-label="系统快捷键已锁定"/,
+    );
+
+    const zhModifiedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ShortcutRowItem
+          row={{
+            id: "search-threads",
+            shortcutId: "search-threads",
+            label: "搜索对话",
+            keys: ["Ctrl", "Shift", "P"],
+            rebindable: true,
+            modified: true,
+          }}
+          isRecording={false}
+          errorMessage={null}
+          onStartRecording={() => {}}
+          onResetRow={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(zhModifiedHtml).toMatch(
+      /<button[^>]*data-testid="shortcut-reset-search-threads"[^>]*aria-label="重置「搜索对话」快捷键"/,
+    );
+
+    const zhRecordingHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ShortcutRowItem
+          row={{
+            id: "search-threads",
+            shortcutId: "search-threads",
+            label: "搜索对话",
+            keys: ["Ctrl", "K"],
+            rebindable: true,
+          }}
+          isRecording={true}
+          errorMessage={null}
+          onStartRecording={() => {}}
+          onResetRow={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(zhRecordingHtml).toMatch(
+      /<button[^>]*data-testid="shortcut-record-search-threads"[^>]*aria-pressed="true"[^>]*aria-label="正在录制「搜索对话」快捷键，请按下新快捷键，或按 Esc 取消"/,
+    );
+    expect(zhRecordingHtml).toContain("请按下快捷键...（按 Esc 取消）");
+    expect(
+      i18n.t("settings.shortcutStatusRecording", { action: "搜索对话" }),
+    ).toContain("Tab");
   });
 
   test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {
