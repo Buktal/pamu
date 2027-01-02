@@ -192,8 +192,8 @@ impl ExternalMcpResolver for SingleUserMcpResolver {
         }
     }
 
-    fn collect_active_secret_values(&self) -> Vec<String> {
-        Vec::new()
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
+        Ok(Vec::new())
     }
 }
 

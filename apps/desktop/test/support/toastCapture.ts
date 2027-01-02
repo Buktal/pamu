@@ -14,6 +14,8 @@ import {
 export interface CapturedToastData {
   tone: AppToastTone;
   errorKey?: string;
+  infoKey?: string;
+  infoParams?: Record<string, string | number>;
   failureEnvelope?: CommandFailureEnvelope;
   action?: { label: string; onClick: () => void };
 }
@@ -77,6 +79,20 @@ function readAction(
   return undefined;
 }
 
+// Narrows an optional interpolation parameter record attached to informational toast metadata.
+function readInfoParams(
+  value: unknown,
+): Record<string, string | number> | undefined {
+  if (!isRecord(value)) return undefined;
+  const params: Record<string, string | number> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === "string" || typeof entry === "number") {
+      params[key] = entry;
+    }
+  }
+  return Object.keys(params).length > 0 ? params : undefined;
+}
+
 // Extracts typed toast metadata from an emitted Base UI toast payload.
 function readToastData(value: unknown): CapturedToastData | undefined {
   if (!isRecord(value)) return undefined;
@@ -85,6 +101,8 @@ function readToastData(value: unknown): CapturedToastData | undefined {
   return {
     tone,
     errorKey: typeof value.errorKey === "string" ? value.errorKey : undefined,
+    infoKey: typeof value.infoKey === "string" ? value.infoKey : undefined,
+    infoParams: readInfoParams(value.infoParams),
     failureEnvelope: readFailureEnvelope(value.failureEnvelope),
     action: readAction(value.action),
   };

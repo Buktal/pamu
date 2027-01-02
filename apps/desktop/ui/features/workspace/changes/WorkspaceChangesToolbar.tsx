@@ -3,10 +3,15 @@
  * and status/error banners for `WorkspaceChangesPane`.
  */
 
-import type { GitDiffScope, PullRequestSnapshot } from "@pamu/contracts";
+import type {
+  GitDiffScope,
+  GitPullStrategy,
+  PullRequestSnapshot,
+} from "@pamu/contracts";
 import { cn } from "cn";
 import {
   AlertCircle,
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   CloudDownload,
@@ -58,6 +63,7 @@ export interface WorkspaceChangesToolbarProps {
   aheadCount: number;
   currentBranch: string | null;
   upstreamBranch: string | null;
+  defaultBranch?: string | null;
   remotes?: readonly string[];
   hasRemotes: boolean;
   detachedHead: boolean;
@@ -65,6 +71,9 @@ export interface WorkspaceChangesToolbarProps {
   mutating: boolean;
   remoteSyncing?: GitRemoteSyncOperationKind | null;
   cancellingRemoteSync?: boolean;
+  remoteSyncDiverged?: boolean;
+  backgroundPushing?: boolean;
+  cancellingPush?: boolean;
   canCompleteOperation?: boolean;
   refreshing: boolean;
   displayedMutationError: string | null;
@@ -75,8 +84,10 @@ export interface WorkspaceChangesToolbarProps {
   onOpenPushDialog: () => void;
   onOpenCreatePullRequest: () => void;
   onFetchRemote?: () => void;
-  onPullRemote?: () => void;
+  onPullRemote?: (strategy?: GitPullStrategy) => void;
+  onDismissRemoteSyncDiverged?: () => void;
   onCancelRemoteSync?: () => void;
+  onCancelActivePush?: () => void;
   onStashPush?: () => void;
   onStashPop?: () => void;
   onManualRefresh: () => void;
@@ -124,6 +135,7 @@ interface ChangesDeliveryActionsProps {
   aheadCount: number;
   currentBranch: string | null;
   upstreamBranch: string | null;
+  defaultBranch?: string | null;
   remotes?: readonly string[];
   hasRemotes: boolean;
   detachedHead: boolean;
@@ -140,6 +152,7 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
     props.currentBranch,
     props.upstreamBranch,
     props.remotes,
+    props.defaultBranch,
   );
   const guards = deriveDeliveryActionGuards({
     aheadCount: props.aheadCount,
@@ -255,23 +268,45 @@ function ChangesSourceSelect({
   );
 }
 
-// Renders in-progress remote sync progress and dismissible mutation-error alerts below the Changes toolbar.
+// Renders in-progress remote sync / background push, diverged pull strategy selector, and error alerts.
 function ChangesToolbarStatusBanners({
   remoteSyncing,
   cancellingRemoteSync,
+  remoteSyncDiverged,
+  backgroundPushing,
+  cancellingPush,
+  onPullRemote,
+  onDismissRemoteSyncDiverged,
   onCancelRemoteSync,
+  onOpenPushDialog,
+  onCancelActivePush,
   displayedMutationError,
   onDismissMutationError,
 }: {
   remoteSyncing: GitRemoteSyncOperationKind | null;
   cancellingRemoteSync: boolean;
+  remoteSyncDiverged: boolean;
+  backgroundPushing: boolean;
+  cancellingPush: boolean;
+  onPullRemote?: (strategy?: GitPullStrategy) => void;
+  onDismissRemoteSyncDiverged?: () => void;
   onCancelRemoteSync?: () => void;
+  onOpenPushDialog: () => void;
+  onCancelActivePush?: () => void;
   displayedMutationError: string | null;
   onDismissMutationError: () => void;
 }) {
   const { t } = useTranslation();
+  const showPlainError = Boolean(displayedMutationError) && !remoteSyncDiverged;
 
-  if (!remoteSyncing && !displayedMutationError) return null;
+  if (
+    !remoteSyncing &&
+    !backgroundPushing &&
+    !remoteSyncDiverged &&
+    !showPlainError
+  ) {
+    return null;
+  }
 
   return (
     <>
@@ -308,7 +343,96 @@ function ChangesToolbarStatusBanners({
           }
         />
       )}
-      {displayedMutationError && (
+      {backgroundPushing && (
+        <StatusAlert
+          flush
+          data-testid="git-push-background-banner"
+          tone="info"
+          density="compact"
+          icon={<AppSpinner className="size-3.5" />}
+          description={t("git.pushBackgroundBanner")}
+          className="shrink-0 border-b border-border-subtle"
+          action={
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-testid="git-push-background-view"
+                onClick={onOpenPushDialog}
+              >
+                {t("git.pushBackgroundViewAction")}
+              </Button>
+              {onCancelActivePush && (
+                <Button
+                  type="button"
+                  variant="destructive-outline"
+                  size="xs"
+                  data-testid="git-push-background-cancel"
+                  disabled={cancellingPush}
+                  onClick={onCancelActivePush}
+                >
+                  {t(
+                    cancellingPush
+                      ? "git.pushCancellingAction"
+                      : "git.cancelRemoteSyncAction",
+                  )}
+                </Button>
+              )}
+            </div>
+          }
+        />
+      )}
+      {remoteSyncDiverged && (
+        <StatusAlert
+          flush
+          data-testid="git-remote-sync-diverged-banner"
+          tone="warning"
+          density="compact"
+          icon={<AlertTriangle />}
+          description={t("git.remoteSyncDivergedError")}
+          className="shrink-0 items-center border-b border-border-subtle"
+          action={
+            <div className="flex shrink-0 items-center gap-1">
+              {onPullRemote && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-testid="git-pull-strategy-merge"
+                    disabled={Boolean(remoteSyncing)}
+                    onClick={() => onPullRemote("merge")}
+                  >
+                    {t("git.pullStrategyMergeAction")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    data-testid="git-pull-strategy-rebase"
+                    disabled={Boolean(remoteSyncing)}
+                    onClick={() => onPullRemote("rebase")}
+                  >
+                    {t("git.pullStrategyRebaseAction")}
+                  </Button>
+                </>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("errors.dismiss")}
+                onClick={onDismissRemoteSyncDiverged ?? onDismissMutationError}
+                className="text-warning-surface-foreground"
+              >
+                <X />
+              </Button>
+            </div>
+          }
+        />
+      )}
+      {showPlainError && displayedMutationError && (
         <StatusAlert
           flush
           data-testid="git-mutation-error-banner"
@@ -494,6 +618,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             aheadCount={props.aheadCount}
             currentBranch={props.currentBranch}
             upstreamBranch={props.upstreamBranch}
+            defaultBranch={props.defaultBranch}
             remotes={props.remotes}
             hasRemotes={props.hasRemotes}
             detachedHead={props.detachedHead}
@@ -571,7 +696,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
                     props.detachedHead ||
                     Boolean(props.remoteSyncing)
                   }
-                  onClick={props.onPullRemote}
+                  onClick={() => props.onPullRemote?.()}
                 >
                   <CloudDownload className="size-3.5" />
                   <span>{t("git.pullRemoteAction")}</span>
@@ -604,7 +729,14 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
       <ChangesToolbarStatusBanners
         remoteSyncing={props.remoteSyncing ?? null}
         cancellingRemoteSync={Boolean(props.cancellingRemoteSync)}
+        remoteSyncDiverged={Boolean(props.remoteSyncDiverged)}
+        backgroundPushing={Boolean(props.backgroundPushing)}
+        cancellingPush={Boolean(props.cancellingPush)}
+        onPullRemote={props.onPullRemote}
+        onDismissRemoteSyncDiverged={props.onDismissRemoteSyncDiverged}
         onCancelRemoteSync={props.onCancelRemoteSync}
+        onOpenPushDialog={props.onOpenPushDialog}
+        onCancelActivePush={props.onCancelActivePush}
         displayedMutationError={props.displayedMutationError}
         onDismissMutationError={props.onDismissMutationError}
       />

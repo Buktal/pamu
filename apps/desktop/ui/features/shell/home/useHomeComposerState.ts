@@ -390,7 +390,7 @@ export function useHomeComposerState() {
   );
   const { workspaces } = useWorkspacesQuery();
   const activeWorkspace = useActiveWorkspace(workspaces);
-  const isBusy = useWorkspaceCommandBusy();
+  const isBusy = useWorkspaceCommandBusy(activeWorkspace?.id ?? null);
   const hostActionsAvailable = isDesktopHost();
 
   const draftState = useHomeDraftState(activeWorkspace?.id ?? null);

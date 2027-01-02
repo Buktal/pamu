@@ -5,6 +5,8 @@
 //! (`fs_atomic`), and canonical/directory path resolution (`paths`).
 
 #[cfg(feature = "runtime-primitives")]
+pub mod cli_discovery;
+#[cfg(feature = "runtime-primitives")]
 pub mod cli_path;
 #[cfg(feature = "runtime-primitives")]
 mod command_resolve;
@@ -17,6 +19,8 @@ pub mod fs_atomic;
 pub mod host;
 #[cfg(feature = "runtime-primitives")]
 pub mod http;
+#[cfg(feature = "runtime-primitives")]
+mod http_proxy;
 #[cfg(feature = "runtime-primitives")]
 pub mod local_ipc;
 #[cfg(feature = "runtime-primitives")]

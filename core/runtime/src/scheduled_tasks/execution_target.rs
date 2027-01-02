@@ -8,7 +8,7 @@ use pamu_provider_api::WorkspaceReference;
 use crate::{
     scheduled_tasks::{
         ScheduledTask, ScheduledTaskSkipReason, ScheduledTaskWorktreeConfig,
-        gate::run_gate_command_with_env,
+        gate::run_worktree_setup_command,
         runner::{FinalizedRunOutcome, RunnerContext},
     },
     worktrees::{CreateManagedWorktreeRequest, WorktreeSetupEnvInput, build_worktree_setup_env},
@@ -151,11 +151,11 @@ async fn provision_ephemeral_worktree(
             branch: target.worktree_branch.as_deref(),
             bucket: &worktree_bucket,
         });
-        let hook_res = run_gate_command_with_env(
+        let hook_res = run_worktree_setup_command(
             &hook.command,
             &target.execution_root,
             &setup_env,
-            ctx.policy.gate_timeout,
+            ctx.policy.worktree_setup_timeout,
             ctx.policy.gate_output_max_bytes,
             cancel,
         )
@@ -176,8 +176,15 @@ async fn provision_ephemeral_worktree(
             }
             let message = hook_res
                 .failure_message
-                .unwrap_or_else(|| "Worktree setup hook exited with non-zero status".to_string());
-            return Err(FinalizedRunOutcome::failed(message, None, None));
+                .unwrap_or_else(|| match hook_res.exit_code {
+                    Some(code) => format!("Worktree setup hook exited with status {code}"),
+                    None => "Worktree setup hook exited with non-zero status".to_string(),
+                });
+            return Err(FinalizedRunOutcome::failed_with_command_output(
+                message,
+                hook_res.exit_code,
+                hook_res.output,
+            ));
         }
     }
     Ok(target)

@@ -4,6 +4,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { ProviderApiCredentialsPanel } from "@/features/providers/config/ProviderApiCredentialsPanel";
@@ -110,7 +112,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
     );
     rows = applyProviderPresetToEnv(rows, deepseek);
     expect(readPlainEnvVar(rows, "ANTHROPIC_BASE_URL")).toBe("");
-    expect(readPlainEnvVar(rows, "OPENAI_BASE_URL")).toBe(
+    expect(readPlainEnvVar(rows, "DEEPSEEK_BASE_URL")).toBe(
       "https://api.deepseek.com/v1",
     );
     expect(inferProviderPresetFromEnv("opencode", rows)?.id).toBe(
@@ -284,7 +286,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
   });
 
   test("round8: custom Base URL edits preserve preset API keys on multi-key providers", () => {
-    // opencode-openrouter -> edited OPENAI_BASE_URL preserves OPENROUTER_API_KEY.
+    // opencode-openrouter -> edited OPENROUTER_BASE_URL preserves OPENROUTER_API_KEY.
     let openRouterRows = upsertSecretEnvVar([], "OPENROUTER_API_KEY", {
       hasStoredSecret: true,
       mode: "keep",
@@ -292,7 +294,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
     });
     openRouterRows = upsertPlainEnvVar(
       openRouterRows,
-      "OPENAI_BASE_URL",
+      "OPENROUTER_BASE_URL",
       "https://proxy.internal.example/v1",
     );
     expect(inferProviderPresetFromEnv("opencode", openRouterRows)).toBeNull();
@@ -301,7 +303,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
         customSelected: false,
         pinnedPresetEnv: {
           apiKeyEnvName: "OPENROUTER_API_KEY",
-          baseUrlEnvName: "OPENAI_BASE_URL",
+          baseUrlEnvName: "OPENROUTER_BASE_URL",
         },
       }).activeApiKeyEnv,
     ).toBe("OPENROUTER_API_KEY");
@@ -310,7 +312,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
         customSelected: false,
         pinnedPresetEnv: {
           apiKeyEnvName: "OPENROUTER_API_KEY",
-          baseUrlEnvName: "OPENAI_BASE_URL",
+          baseUrlEnvName: "OPENROUTER_BASE_URL",
         },
       }),
     ).toBeNull();
@@ -461,5 +463,86 @@ describe("first-class provider API Key, Base URL & presets", () => {
       activeApiKeyEnv: "OPENAI_API_KEY",
       activeBaseUrlEnv: "OPENAI_BASE_URL",
     });
+  });
+
+  test("allows keyless local loopback presets and URLs while still requiring keys for remote endpoints", () => {
+    const codexOllama = PROVIDER_API_CREDENTIAL_BINDINGS.codex?.presets.find(
+      (p) => p.id === "codex-ollama",
+    );
+    const opencodeOllama =
+      PROVIDER_API_CREDENTIAL_BINDINGS.opencode?.presets.find(
+        (p) => p.id === "opencode-ollama",
+      );
+    expect(codexOllama).toBeDefined();
+    expect(opencodeOllama).toBeDefined();
+    if (!codexOllama || !opencodeOllama) return;
+
+    const codexOllamaRows = applyProviderPresetToEnv([], codexOllama);
+    expect(validateApiCredentialsDraft("codex", codexOllamaRows)).toBeNull();
+
+    const opencodeOllamaRows = applyProviderPresetToEnv([], opencodeOllama);
+    expect(
+      validateApiCredentialsDraft("opencode", opencodeOllamaRows),
+    ).toBeNull();
+
+    const localhostRows = upsertPlainEnvVar(
+      [],
+      "ANTHROPIC_BASE_URL",
+      "http://localhost:11434",
+    );
+    expect(validateApiCredentialsDraft("claude", localhostRows)).toBeNull();
+
+    const ipv6LoopbackRows = upsertPlainEnvVar(
+      [],
+      "OPENAI_BASE_URL",
+      "http://[::1]:11434/v1",
+    );
+    expect(validateApiCredentialsDraft("codex", ipv6LoopbackRows)).toBeNull();
+
+    const remoteRows = upsertPlainEnvVar(
+      [],
+      "OPENAI_BASE_URL",
+      "https://api.example.com/v1",
+    );
+    expect(validateApiCredentialsDraft("codex", remoteRows)).toBe(
+      "missing_api_key",
+    );
+  });
+
+  test("keeps all frontend preset env var pairs synchronized with backend endpoint/resolve.rs", () => {
+    const endpointRsPath = resolve(
+      import.meta.dir,
+      "../../../core/adapters/support/src/auth/endpoint/resolve.rs",
+    );
+    const source = readFileSync(endpointRsPath, "utf8");
+    const tableMatch = source.match(
+      /pub const API_ENDPOINT_ENV_PAIRS:\s*&\[\(&str,\s*&str\)\]\s*=\s*&\[([\s\S]*?)\];/,
+    );
+    expect(tableMatch?.[1]).toBeDefined();
+    const backendPairs = new Set<string>();
+    for (const pair of (tableMatch?.[1] ?? "").matchAll(
+      /\(\s*"([A-Z0-9_]+)"\s*,\s*"([A-Z0-9_]+)"\s*\)/g,
+    )) {
+      backendPairs.add(`${pair[1]}=>${pair[2]}`);
+    }
+    expect(backendPairs.size).toBeGreaterThanOrEqual(4);
+
+    for (const [providerKind, binding] of Object.entries(
+      PROVIDER_API_CREDENTIAL_BINDINGS,
+    )) {
+      if (!binding) continue;
+      const defaultPair = `${binding.defaultApiKeyEnvName}=>${binding.defaultBaseUrlEnvName}`;
+      expect(
+        backendPairs.has(defaultPair),
+        `default binding for ${providerKind} (${defaultPair}) missing from endpoint.rs`,
+      ).toBe(true);
+      for (const preset of binding.presets) {
+        const pair = `${preset.apiKeyEnvName}=>${preset.baseUrlEnvName}`;
+        expect(
+          backendPairs.has(pair),
+          `preset ${preset.id} (${pair}) does not match endpoint.rs API_ENDPOINT_ENV_PAIRS`,
+        ).toBe(true);
+      }
+    }
   });
 });

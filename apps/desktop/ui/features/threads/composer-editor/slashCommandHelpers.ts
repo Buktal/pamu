@@ -2,6 +2,8 @@
  * Pure slash-command trigger extraction, Chinese `、` normalization, candidate merging,
  * fuzzy match ranking, and history/programmatic update suppression helpers.
  * Guarantees local UI commands (`/model`, `/mode`) never shadow provider-native commands.
+ * Leading `/command` token classification mirrors
+ * `core/runtime/src/runtime/session_ops/handoff_delivery.rs::is_pure_leading_slash_command`.
  */
 import type { SlashCommandInfo, SlashCommandSource } from "@pamu/contracts";
 import {
@@ -45,7 +47,18 @@ export interface ParsedCompactSlashCommand {
 }
 
 const PROMPT_START_SLASH_RE = /^(?:\/([^\s/]*)|、([A-Za-z0-9_:-]*))$/;
+const LEADING_SLASH_COMMAND_TOKEN_RE = /^[A-Za-z][A-Za-z0-9_:-]*$/;
 const COMPACT_SUBMIT_RE = /^\s*\/compact(?:\s+([\s\S]*))?$/i;
+
+// Returns true when `prompt` begins with a valid `/command` token (excluding `//` comments and filesystem paths like `/src/...`).
+export function isLeadingSlashCommandPrompt(prompt: string): boolean {
+  const trimmed = prompt.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+    return false;
+  }
+  const firstToken = trimmed.slice(1).split(/\s+/, 1)[0] ?? "";
+  return LEADING_SLASH_COMMAND_TOKEN_RE.test(firstToken);
+}
 
 // Parses a prompt-start `/compact [custom instructions]` submission, returning null for ordinary prompts.
 export function parseCompactSlashCommand(

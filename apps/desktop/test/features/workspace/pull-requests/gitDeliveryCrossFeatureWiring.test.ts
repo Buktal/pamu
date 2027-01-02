@@ -51,6 +51,7 @@ import {
   subscribeExecutionRootDeliverySync,
   syncDeliveryFromGitSnapshot,
 } from "@/features/workspace/delivery";
+import { handoffFromPullRequestToPush } from "@/features/workspace/delivery/executionRootDelivery";
 import {
   ComposerGitChangesPillTrigger,
   ComposerGitChangesPopoverBody,
@@ -1089,5 +1090,99 @@ describe("Git remote delivery cross-feature wiring", () => {
     } finally {
       dispose();
     }
+  });
+
+  test("preserves PR draft across handoffFromPullRequestToPush and restores it when returning to Create PR", async () => {
+    let pushed = false;
+    const status = makeGitStatus({
+      branch: "feat/keep-draft",
+      aheadCount: 2,
+    });
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => status,
+        previewGitPush: async () => ({
+          available: true,
+          failureKind: null,
+          message: null,
+          localBranch: "feat/keep-draft",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/Buktal/pamu.git",
+          targetBranch: "feat/keep-draft",
+          upstreamBranch: null,
+          setUpstream: true,
+          isDefaultBranch: false,
+          defaultBranch: "main",
+          availableRemotes: ["origin"],
+          aheadCount: 2,
+          behindCount: 0,
+          commits: [],
+          commitsTruncated: false,
+          dirty: false,
+          forgeKind: "github",
+        }),
+        preparePullRequest: async () =>
+          makePrepareResult({
+            headBranch: "feat/keep-draft",
+            branchPushed: pushed,
+            aheadCount: pushed ? 0 : 2,
+            suggestedTitle: "auto suggested title",
+            suggestedBody: "auto suggested body",
+          }),
+        getBranchPullRequestStatus: async () => ({
+          available: true,
+          unavailableReason: null,
+          message: null,
+          forgeKind: "github",
+          host: "github.com",
+          repositoryKey: "Buktal/pamu",
+          currentBranch: "feat/keep-draft",
+          pullRequest: null,
+          compareUrl: null,
+          fromCache: false,
+          retryAfterMs: null,
+        }),
+      },
+    });
+
+    const rootKey = `${WORKSPACE_ID}::${WORKSPACE_PATH}`;
+    workspaceGitStore.setState({
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      rootKey,
+      revision: 1,
+      status,
+    });
+    pullRequestStore.getState().syncExecutionRoot({
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      rootKey,
+      branchName: "feat/keep-draft",
+      threadId: THREAD_AUTHOR_ID,
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    await pullRequestStore.getState().openCreatePullRequestDialog();
+    pullRequestStore.getState().setTitle("Custom authored PR title");
+    pullRequestStore.getState().setBody("");
+    pullRequestStore.getState().setBaseBranch("release/2.0");
+    pullRequestStore.getState().setDraft(true);
+
+    // Jump to Push dialog -> PR dialog closes while preserving custom draft (including empty body).
+    await handoffFromPullRequestToPush();
+    expect(pullRequestStore.getState().dialogOpen).toBe(false);
+    expect(gitWorkflowStore.getState().pushDialogOpen).toBe(true);
+
+    // Return to PR dialog after push -> custom title, intentionally empty body, baseBranch, and draft survive.
+    pushed = true;
+    await handoffFromPushToPullRequest();
+    expect(gitWorkflowStore.getState().pushDialogOpen).toBe(false);
+    expect(pullRequestStore.getState().dialogOpen).toBe(true);
+    expect(pullRequestStore.getState().title).toBe("Custom authored PR title");
+    expect(pullRequestStore.getState().body).toBe("");
+    expect(pullRequestStore.getState().baseBranch).toBe("release/2.0");
+    expect(pullRequestStore.getState().draft).toBe(true);
   });
 });

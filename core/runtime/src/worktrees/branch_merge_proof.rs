@@ -17,6 +17,12 @@ pub(super) enum BranchMergeProofOutcome {
     Retained(WorktreeBranchRetentionReason),
 }
 
+/// Read-only merge proof outcome captured under `read_common_dir` before acquiring `worktree_admin`.
+pub(super) enum BranchMergeProofCheck {
+    ProvenMerged { branch: String, head_oid: String },
+    Retained(WorktreeBranchRetentionReason),
+}
+
 /// Runs the 3-stage pure-Git merge proof in read-only mode without deleting or mutating any refs.
 /// Returns `true` when `branch` exists locally and its changes are proven contained in a candidate target ref.
 pub(super) fn is_branch_merged_read_only(
@@ -43,7 +49,8 @@ pub(super) fn is_branch_merged_read_only(
 }
 
 /// Resolves the preferred local target branch for merging `branch` back, checking
-/// `branch.<branch>.pamu-merge-base`, main checkout HEAD, `origin/HEAD`, `main`, and `master`.
+/// `branch.<branch>.pamu-merge-base`, main checkout HEAD, configured remotes' `<remote>/HEAD`,
+/// `main`, and `master`.
 pub(super) fn resolve_default_merge_target_branch(
     cli: &GitCli,
     checkout_root: &Path,
@@ -51,6 +58,7 @@ pub(super) fn resolve_default_merge_target_branch(
     branch: &str,
 ) -> Option<String> {
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    let remotes = list_ordered_remotes(cli, git_common_dir, &git_dir_arg);
     let mut candidates = Vec::new();
 
     let merge_base_key = format!("branch.{branch}.pamu-merge-base");
@@ -64,13 +72,7 @@ pub(super) fn resolve_default_merge_target_branch(
             merge_base_key.as_str(),
         ],
     ) {
-        let normalized = base
-            .strip_prefix("refs/heads/")
-            .or_else(|| base.strip_prefix("refs/remotes/origin/"))
-            .or_else(|| base.strip_prefix("origin/"))
-            .unwrap_or(base.as_str())
-            .trim()
-            .to_string();
+        let normalized = normalize_merge_base_branch_name(&base, &remotes);
         if !normalized.is_empty() && !normalized.starts_with('-') && normalized != branch {
             candidates.push(normalized);
         }
@@ -85,21 +87,24 @@ pub(super) fn resolve_default_merge_target_branch(
         candidates.push(head_branch);
     }
 
-    if let Some(origin_head) = read_trimmed_git_stdout(
-        cli,
-        git_common_dir,
-        &[
-            git_dir_arg.as_str(),
-            "symbolic-ref",
-            "--short",
-            "-q",
-            "refs/remotes/origin/HEAD",
-        ],
-    ) && let Some(local_name) = origin_head.strip_prefix("origin/")
-        && !local_name.is_empty()
-        && local_name != branch
-    {
-        candidates.push(local_name.to_string());
+    for remote in &remotes {
+        let remote_head_ref = format!("refs/remotes/{remote}/HEAD");
+        if let Some(remote_head) = read_trimmed_git_stdout(
+            cli,
+            git_common_dir,
+            &[
+                git_dir_arg.as_str(),
+                "symbolic-ref",
+                "--short",
+                "-q",
+                remote_head_ref.as_str(),
+            ],
+        ) && let Some(local_name) = strip_named_remote_prefix(&remote_head, remote)
+            && !local_name.is_empty()
+            && local_name != branch
+        {
+            candidates.push(local_name.to_string());
+        }
     }
 
     for fallback in ["main", "master"] {
@@ -113,29 +118,28 @@ pub(super) fn resolve_default_merge_target_branch(
         .find(|candidate| local_branch_exists(cli, git_common_dir, candidate).unwrap_or(false))
 }
 
-/// Safely deletes `branch` only after confirming it is unused by every live worktree and proving
-/// via ancestor reachability, patch-ID equivalence, or isolated squash-merge tree equivalence that
-/// its changes are fully contained in a non-detached target branch.
-pub(super) fn try_delete_merged_branch(
+/// Runs the 3-stage pure-Git merge proof under `read_common_dir` without mutating any refs,
+/// capturing the proved branch tip OID so the brief deletion critical section can re-verify against races.
+pub(super) fn prove_branch_merged_for_deletion(
     cli: &GitCli,
     checkout_root: &Path,
     git_common_dir: &Path,
     branch: &str,
-) -> BranchMergeProofOutcome {
+) -> BranchMergeProofCheck {
     let trimmed = branch.trim();
     if trimmed.is_empty() || trimmed.starts_with('-') {
-        return BranchMergeProofOutcome::Retained(
+        return BranchMergeProofCheck::Retained(
             WorktreeBranchRetentionReason::TargetRefUnavailable,
         );
     }
     if !local_branch_exists(cli, git_common_dir, trimmed).unwrap_or(false) {
-        return BranchMergeProofOutcome::Retained(
+        return BranchMergeProofCheck::Retained(
             WorktreeBranchRetentionReason::TargetRefUnavailable,
         );
     }
 
     let Ok(entries) = list_porcelain_worktrees(cli, checkout_root) else {
-        return BranchMergeProofOutcome::Retained(
+        return BranchMergeProofCheck::Retained(
             WorktreeBranchRetentionReason::TargetRefUnavailable,
         );
     };
@@ -143,14 +147,31 @@ pub(super) fn try_delete_merged_branch(
         .iter()
         .any(|entry| !entry.bare && !entry.prunable && entry.branch.as_deref() == Some(trimmed))
     {
-        return BranchMergeProofOutcome::Retained(
-            WorktreeBranchRetentionReason::CheckedOutElsewhere,
-        );
+        return BranchMergeProofCheck::Retained(WorktreeBranchRetentionReason::CheckedOutElsewhere);
     }
+
+    let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    let branch_commit_spec = format!("refs/heads/{trimmed}^{{commit}}");
+    let Some(head_oid) = read_trimmed_git_stdout(
+        cli,
+        git_common_dir,
+        &[
+            git_dir_arg.as_str(),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            branch_commit_spec.as_str(),
+        ],
+    ) else {
+        return BranchMergeProofCheck::Retained(
+            WorktreeBranchRetentionReason::TargetRefUnavailable,
+        );
+    };
 
     let target_oids = resolve_candidate_target_oids(cli, checkout_root, git_common_dir, trimmed);
     if target_oids.is_empty() {
-        return BranchMergeProofOutcome::Retained(
+        return BranchMergeProofCheck::Retained(
             WorktreeBranchRetentionReason::TargetRefUnavailable,
         );
     }
@@ -160,21 +181,67 @@ pub(super) fn try_delete_merged_branch(
         is_branch_merged_into_target(cli, git_common_dir, &branch_ref, target_oid)
     });
     if !proven_merged {
-        return BranchMergeProofOutcome::Retained(WorktreeBranchRetentionReason::UnmergedCommits);
+        return BranchMergeProofCheck::Retained(WorktreeBranchRetentionReason::UnmergedCommits);
+    }
+
+    BranchMergeProofCheck::ProvenMerged {
+        branch: trimmed.to_string(),
+        head_oid,
+    }
+}
+
+/// Executes brief branch deletion under `worktree_admin -> read_common_dir -> lock_branch` after
+/// re-verifying the branch is still unchecked-out everywhere and still points at `proved_head_oid`.
+pub(super) fn delete_proven_merged_branch(
+    cli: &GitCli,
+    checkout_root: &Path,
+    git_common_dir: &Path,
+    branch: &str,
+    proved_head_oid: &str,
+) -> BranchMergeProofOutcome {
+    let Ok(entries) = list_porcelain_worktrees(cli, checkout_root) else {
+        return BranchMergeProofOutcome::Retained(
+            WorktreeBranchRetentionReason::TargetRefUnavailable,
+        );
+    };
+    if entries
+        .iter()
+        .any(|entry| !entry.bare && !entry.prunable && entry.branch.as_deref() == Some(branch))
+    {
+        return BranchMergeProofOutcome::Retained(
+            WorktreeBranchRetentionReason::CheckedOutElsewhere,
+        );
     }
 
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    let branch_commit_spec = format!("refs/heads/{branch}^{{commit}}");
+    let current_oid = read_trimmed_git_stdout(
+        cli,
+        git_common_dir,
+        &[
+            git_dir_arg.as_str(),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            branch_commit_spec.as_str(),
+        ],
+    );
+    if current_oid.as_deref() != Some(proved_head_oid) {
+        return BranchMergeProofOutcome::Retained(WorktreeBranchRetentionReason::UnmergedCommits);
+    }
+
     if cli
         .run(
             git_common_dir,
-            &[git_dir_arg.as_str(), "branch", "-D", "--", trimmed],
+            &[git_dir_arg.as_str(), "branch", "-D", "--", branch],
             &[],
             DEFAULT_GIT_METADATA_MAX_BYTES,
             None,
         )
         .is_ok_and(|out| out.succeeded())
     {
-        BranchMergeProofOutcome::Deleted(trimmed.to_string())
+        BranchMergeProofOutcome::Deleted(branch.to_string())
     } else {
         BranchMergeProofOutcome::Retained(WorktreeBranchRetentionReason::DeleteFailed)
     }
@@ -188,6 +255,7 @@ fn resolve_candidate_target_oids(
     branch: &str,
 ) -> Vec<String> {
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    let remotes = list_ordered_remotes(cli, git_common_dir, &git_dir_arg);
     let branch_full_ref = format!("refs/heads/{branch}");
     let mut candidates = Vec::new();
 
@@ -217,23 +285,33 @@ fn resolve_candidate_target_oids(
         candidates.push(format!("refs/heads/{head_branch}"));
     }
 
-    if let Some(origin_head) = read_trimmed_git_stdout(
-        cli,
-        git_common_dir,
-        &[
-            git_dir_arg.as_str(),
-            "symbolic-ref",
-            "--short",
-            "-q",
-            "refs/remotes/origin/HEAD",
-        ],
-    ) {
-        candidates.push(format!("refs/remotes/{origin_head}"));
-        if let Some(local_name) = origin_head.strip_prefix("origin/")
-            && !local_name.is_empty()
-            && local_name != branch
-        {
-            candidates.push(format!("refs/heads/{local_name}"));
+    for remote in &remotes {
+        let remote_head_ref = format!("refs/remotes/{remote}/HEAD");
+        if let Some(remote_head) = read_trimmed_git_stdout(
+            cli,
+            git_common_dir,
+            &[
+                git_dir_arg.as_str(),
+                "symbolic-ref",
+                "--short",
+                "-q",
+                remote_head_ref.as_str(),
+            ],
+        ) {
+            let local_name = strip_named_remote_prefix(&remote_head, remote);
+            if local_name != Some(branch) {
+                candidates.push(format!("refs/remotes/{remote_head}"));
+                if let Some(name) = local_name
+                    && !name.is_empty()
+                {
+                    candidates.push(format!("refs/heads/{name}"));
+                }
+            }
+        }
+        for fallback in ["main", "master"] {
+            if fallback != branch {
+                candidates.push(format!("refs/remotes/{remote}/{fallback}"));
+            }
         }
     }
 
@@ -264,6 +342,77 @@ fn resolve_candidate_target_oids(
         }
     }
     resolved
+}
+
+/// Lists configured local remotes prioritized as `origin`, `upstream`, then remaining remotes in order.
+fn list_ordered_remotes(cli: &GitCli, git_common_dir: &Path, git_dir_arg: &str) -> Vec<String> {
+    let Ok(output) = cli.run(
+        git_common_dir,
+        &[git_dir_arg, "remote"],
+        &[],
+        64 * 1024,
+        None,
+    ) else {
+        return Vec::new();
+    };
+    if !output.succeeded() {
+        return Vec::new();
+    }
+    let mut raw = Vec::new();
+    for line in output.stdout_lossy().lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !raw.iter().any(|existing| existing == trimmed) {
+            raw.push(trimmed.to_string());
+        }
+    }
+    let mut ordered = Vec::with_capacity(raw.len());
+    for preferred in ["origin", "upstream"] {
+        if let Some(idx) = raw.iter().position(|remote| remote == preferred) {
+            ordered.push(raw.remove(idx));
+        }
+    }
+    ordered.extend(raw);
+    ordered
+}
+
+/// Strips `<remote>/` from a short remote-tracking ref name when it belongs to `remote`.
+fn strip_named_remote_prefix<'a>(short_ref: &'a str, remote: &str) -> Option<&'a str> {
+    short_ref
+        .strip_prefix(remote)
+        .and_then(|rest| rest.strip_prefix('/'))
+}
+
+/// Normalizes a stored `pamu-merge-base` ref (`refs/heads/x`, `refs/remotes/<r>/x`, `<r>/x`) to a branch name.
+fn normalize_merge_base_branch_name(raw: &str, remotes: &[String]) -> String {
+    let trimmed = raw.trim();
+    if let Some(local) = trimmed.strip_prefix("refs/heads/") {
+        return local.trim().to_string();
+    }
+    if let Some(remote_tail) = trimmed.strip_prefix("refs/remotes/") {
+        if let Some(branch) = strip_longest_remote_prefix(remote_tail, remotes) {
+            return branch.trim().to_string();
+        }
+        if let Some((_, branch)) = remote_tail.split_once('/') {
+            return branch.trim().to_string();
+        }
+    }
+    if let Some(branch) = strip_longest_remote_prefix(trimmed, remotes) {
+        return branch.trim().to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Strips the longest matching `<remote>/` prefix from `value` using configured remote names.
+fn strip_longest_remote_prefix<'a>(value: &'a str, remotes: &[String]) -> Option<&'a str> {
+    let mut best_remote: Option<&str> = None;
+    for remote in remotes {
+        if strip_named_remote_prefix(value, remote).is_some()
+            && best_remote.is_none_or(|existing| remote.len() > existing.len())
+        {
+            best_remote = Some(remote.as_str());
+        }
+    }
+    best_remote.and_then(|remote| strip_named_remote_prefix(value, remote))
 }
 
 /// Runs the 3-stage merge proof (ancestor -> `git cherry` -> isolated `merge-tree --write-tree`).
@@ -437,7 +586,7 @@ pub(super) fn is_target_checked_out_in_other_worktree(
         return false;
     };
     let main_key = crate::workspace::normalize_identity_key(
-        &dunce::canonicalize(checkout_root)
+        &pamu_platform::paths::canonicalize_normalized(checkout_root)
             .unwrap_or_else(|_| checkout_root.to_path_buf())
             .to_string_lossy(),
     );
@@ -446,7 +595,7 @@ pub(super) fn is_target_checked_out_in_other_worktree(
             return false;
         }
         let entry_key = crate::workspace::normalize_identity_key(
-            &dunce::canonicalize(&entry.path)
+            &pamu_platform::paths::canonicalize_normalized(&entry.path)
                 .unwrap_or_else(|_| entry.path.clone())
                 .to_string_lossy(),
         );

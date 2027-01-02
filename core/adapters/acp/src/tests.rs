@@ -1519,4 +1519,34 @@ mod replay_history_budget {
             &gw_srv, &gw_remote
         ));
     }
+
+    /// Verifies `acp_config_switch_timeout` scales relative to `handshake_timeout` (`10s..=30s`)
+    /// without ever exceeding a shorter custom `handshake_timeout`.
+    #[test]
+    fn acp_config_switch_timeout_scales_cleanly_relative_to_handshake_timeout() {
+        use std::time::Duration;
+
+        use crate::session_config::acp_config_switch_timeout;
+
+        assert_eq!(
+            acp_config_switch_timeout(Duration::from_secs(30)),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            acp_config_switch_timeout(Duration::from_secs(90)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            acp_config_switch_timeout(Duration::from_secs(180)),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            acp_config_switch_timeout(Duration::from_secs(16)),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            acp_config_switch_timeout(Duration::from_secs(4)),
+            Duration::from_secs(4)
+        );
+    }
 }

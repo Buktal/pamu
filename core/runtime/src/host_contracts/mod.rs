@@ -69,11 +69,12 @@ pub use settings::{
     WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
-    CliPathInstallState, CliPathStatus, HostInfo, HostPlatform, HostWakeEvent, MenuAction,
-    NotificationClickedEvent, OpenInExternalEditorRequest, ProviderAuthChangedEvent,
-    ScheduledTasksChangedEvent, SettingsRecoveryKind, SettingsRecoveryNotice, StartupRecoveryState,
-    ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure,
-    UncleanExitInfo, WorkspaceLaunchRequestedEvent,
+    CliPathInstallState, CliPathStatus, ExitPromptDismissedPayload, ExitPromptPayload, HostInfo,
+    HostPlatform, HostWakeEvent, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
+    ProviderAuthChangedEvent, ScheduledTasksChangedEvent, SettingsRecoveryKind,
+    SettingsRecoveryNotice, StartupRecoveryState, StartupVaultError, ThreadActivityEvent,
+    ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure, UncleanExitInfo,
+    WorkspaceLaunchRequestedEvent,
 };
 pub use typography::{
     DEFAULT_CODE_FONT_SIZE, DEFAULT_CODE_FONT_STACK, DEFAULT_TERMINAL_FONT_SIZE,
@@ -94,6 +95,9 @@ pub const ANTIGRAVITY_AUTH_EVENT: &str = "pamu://antigravity-auth-event";
 
 /// Tauri event channel prompting the main window when active turns or pending approvals require exit confirmation.
 pub const EXIT_PROMPT_EVENT: &str = "pamu://exit-requested";
+
+/// Tauri event channel dismissing a stale or superseded WebView exit confirmation prompt.
+pub const EXIT_PROMPT_DISMISSED_EVENT: &str = "pamu://exit-prompt-dismissed";
 
 /// Tauri event channel switching the exit confirmation dialog into non-dismissible settling mode.
 pub const EXIT_SETTLING_EVENT: &str = "pamu://exit-settling";

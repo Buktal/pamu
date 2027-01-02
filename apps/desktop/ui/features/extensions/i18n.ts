@@ -361,13 +361,6 @@ export const extensionsLocale = defineLocaleBundle({
         externalMcpUnsupportedDescription:
           "切换到支持外部 MCP 的智能体后，这些服务才会生效。",
       },
-      workspaceTrust: {
-        title: "信任此工作区？",
-        description:
-          "智能体将按对话权限读写此目录，并自动执行或加载工作区内的项目配置、钩子、扩展与工作区 MCP 服务。",
-        cancel: "取消",
-        confirm: "信任工作区",
-      },
     },
   },
   "en-US": {
@@ -742,13 +735,6 @@ export const extensionsLocale = defineLocaleBundle({
           "This agent does not support external MCP servers",
         externalMcpUnsupportedDescription:
           "These servers take effect after you switch to an agent that supports external MCP.",
-      },
-      workspaceTrust: {
-        title: "Trust this workspace?",
-        description:
-          "Agents can access this folder under each chat's permission mode and automatically load or run project configs, hooks, extensions, and workspace MCP servers.",
-        cancel: "Cancel",
-        confirm: "Trust workspace",
       },
     },
   },

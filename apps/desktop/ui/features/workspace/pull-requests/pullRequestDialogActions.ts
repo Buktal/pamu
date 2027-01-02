@@ -49,7 +49,11 @@ export interface PullRequestDialogActionContext {
 // Loads pre-flight readiness for the active root and initializes create-form defaults.
 async function runPreparePullRequest(
   ctx: PullRequestDialogActionContext,
-  options: { preserveForm: boolean; resetBaseBranch?: boolean },
+  options: {
+    preserveForm: boolean;
+    preserveEmptyBody?: boolean;
+    resetBaseBranch?: boolean;
+  },
 ): Promise<boolean> {
   const state = ctx.get();
   if (!state.activeWorkspaceId || !state.activeRootKey) {
@@ -100,7 +104,7 @@ async function runPreparePullRequest(
         ? current.title
         : result.suggestedTitle;
     const nextBody =
-      options.preserveForm && current.body.trim()
+      options.preserveForm && (options.preserveEmptyBody || current.body.trim())
         ? current.body
         : result.suggestedBody;
 
@@ -215,6 +219,7 @@ async function executeSubmitCreatePullRequest(
     ctx.set({
       creating: false,
       createResult: result,
+      preservedDraft: null,
       createError: null,
       createErrorCode: null,
       createErrorId: null,
@@ -496,25 +501,37 @@ function createPullRequestFormActions(ctx: PullRequestDialogActionContext) {
       });
     },
 
-    // Updates the PR title input and clears stale submission errors.
-    setTitle: (title: string) =>
+    // Updates the PR title input, immediately cancelling any in-flight AI draft generation.
+    setTitle: (title: string) => {
+      if (ctx.get().generationRequestId || ctx.get().generatingDraft) {
+        cancelActivePrDraftGeneration(ctx);
+      }
       ctx.set({
         title,
+        generatingDraft: false,
+        generationRequestId: null,
         generationError: null,
         createError: null,
         createErrorCode: null,
         createErrorId: null,
-      }),
+      });
+    },
 
-    // Updates the PR description textarea and clears stale submission errors.
-    setBody: (body: string) =>
+    // Updates the PR description textarea, immediately cancelling any in-flight AI draft generation.
+    setBody: (body: string) => {
+      if (ctx.get().generationRequestId || ctx.get().generatingDraft) {
+        cancelActivePrDraftGeneration(ctx);
+      }
       ctx.set({
         body,
+        generatingDraft: false,
+        generationRequestId: null,
         generationError: null,
         createError: null,
         createErrorCode: null,
         createErrorId: null,
-      }),
+      });
+    },
 
     // Toggles Draft PR mode in the creation form.
     setDraft: (draft: boolean) => ctx.set({ draft }),
@@ -529,21 +546,95 @@ function createPullRequestFormActions(ctx: PullRequestDialogActionContext) {
   };
 }
 
+// Opens the Create/Open PR dialog (restoring any preserved draft for the active root/branch) and prepares it.
+async function executeOpenCreatePullRequestDialog(
+  ctx: PullRequestDialogActionContext,
+): Promise<void> {
+  const state = ctx.get();
+  const saved = state.preservedDraft;
+  const matchesSaved =
+    saved !== null &&
+    saved.rootKey === state.activeRootKey &&
+    saved.branchName === state.activeBranch;
+  ctx.gens.dialogSession += 1;
+  ctx.set({
+    ...EMPTY_DIALOG_STATE,
+    statusPopoverOpen: false,
+    dialogOpen: true,
+    preservedDraft: null,
+    ...(matchesSaved
+      ? {
+          selectedTargetRemote: saved.selectedTargetRemote,
+          baseBranch: saved.baseBranch,
+          title: saved.title,
+          body: saved.body,
+          draft: saved.draft,
+        }
+      : {}),
+  });
+  await runPreparePullRequest(ctx, {
+    preserveForm: matchesSaved,
+    preserveEmptyBody: matchesSaved,
+  });
+}
+
+// Closes the PR dialog unless submitting/pushing, optionally preserving the authored draft for push handoff.
+function executeClosePullRequestDialog(
+  ctx: PullRequestDialogActionContext,
+  options?: { preserveDraft?: boolean },
+): void {
+  const state = ctx.get();
+  if (state.creating || state.pushingBeforeCreate) return;
+  cancelActivePrDraftGeneration(ctx);
+  ctx.gens.dialogSession += 1;
+  ctx.gens.prepare += 1;
+  const shouldPreserve =
+    Boolean(options?.preserveDraft) &&
+    state.activeRootKey !== null &&
+    state.createResult === null &&
+    state.prepareResult?.existingPullRequest === null;
+  ctx.set({
+    ...EMPTY_DIALOG_STATE,
+    preservedDraft: shouldPreserve
+      ? {
+          rootKey: state.activeRootKey as string,
+          branchName: state.activeBranch,
+          selectedTargetRemote: state.selectedTargetRemote,
+          baseBranch: state.baseBranch,
+          title: state.title,
+          body: state.body,
+          draft: state.draft,
+        }
+      : null,
+  });
+}
+
+// Requests cancellation of the active inline push started by "Push & Create PR".
+async function executeCancelPushBeforeCreate(
+  ctx: PullRequestDialogActionContext,
+): Promise<void> {
+  const opId = ctx.get().pushOperationId;
+  if (!opId) return;
+  ctx.gens.pushCancel += 1;
+  ctx.gens.prepare += 1;
+  ctx.set({
+    pushingBeforeCreate: false,
+    pushOperationId: null,
+    preparing: false,
+  });
+  try {
+    await cancelGitPush(opId);
+  } catch {
+    // Ignore late cancel errors after the remote command has already settled.
+  }
+}
+
 // Builds PR dialog lifecycle, popover toggle, form field, and creation submission actions.
 export function createPullRequestDialogActions(
   ctx: PullRequestDialogActionContext,
 ) {
   return {
-    // Opens the Create/Open PR dialog and runs pre-flight readiness & existing-PR detection.
-    openCreatePullRequestDialog: async () => {
-      ctx.gens.dialogSession += 1;
-      ctx.set({
-        ...EMPTY_DIALOG_STATE,
-        statusPopoverOpen: false,
-        dialogOpen: true,
-      });
-      await runPreparePullRequest(ctx, { preserveForm: false });
-    },
+    openCreatePullRequestDialog: () => executeOpenCreatePullRequestDialog(ctx),
 
     // Re-runs pre-flight checks inside the open PR dialog while preserving any user-typed draft fields.
     recheckPreparePullRequest: async () => {
@@ -598,14 +689,8 @@ export function createPullRequestDialogActions(
         pushError: null,
       }),
 
-    // Closes the PR dialog unless a creation or inline push request is actively in flight.
-    closePullRequestDialog: () => {
-      if (ctx.get().creating || ctx.get().pushingBeforeCreate) return;
-      cancelActivePrDraftGeneration(ctx);
-      ctx.gens.dialogSession += 1;
-      ctx.gens.prepare += 1;
-      ctx.set({ ...EMPTY_DIALOG_STATE });
-    },
+    closePullRequestDialog: (options?: { preserveDraft?: boolean }) =>
+      executeClosePullRequestDialog(ctx, options),
 
     // Controls the Changes-pane PR status/checks popover visibility and triggers lazy refresh/linked threads on open.
     setStatusPopoverOpen: (open: boolean) => {
@@ -637,29 +722,8 @@ export function createPullRequestDialogActions(
     },
 
     ...createPullRequestFormActions(ctx),
-
-    // Creates a pull request (or reuses an existing open PR), updates root cache, and loads linked threads.
     submitCreatePullRequest: () => executeSubmitCreatePullRequest(ctx),
-
-    // Pushes the unpushed head branch inline and immediately creates the PR, preserving user drafts.
     pushAndCreatePullRequest: () => executePushAndCreatePullRequest(ctx),
-
-    // Requests cancellation of the active inline push started by "Push & Create PR".
-    cancelPushBeforeCreate: async () => {
-      const opId = ctx.get().pushOperationId;
-      if (!opId) return;
-      ctx.gens.pushCancel += 1;
-      ctx.gens.prepare += 1;
-      ctx.set({
-        pushingBeforeCreate: false,
-        pushOperationId: null,
-        preparing: false,
-      });
-      try {
-        await cancelGitPush(opId);
-      } catch {
-        // Ignore late cancel errors after the remote command has already settled.
-      }
-    },
+    cancelPushBeforeCreate: () => executeCancelPushBeforeCreate(ctx),
   };
 }

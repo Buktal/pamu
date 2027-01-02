@@ -38,6 +38,41 @@ mod catalog {
         );
         assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
     }
+
+    /// Verifies Codex catalog probe timeout defaults to 12 s and clamps `PAMU_CODEX_CATALOG_TIMEOUT_SECS` to 180 s.
+    #[test]
+    fn codex_catalog_timeout_defaults_to_12s_and_clamps_env_override() {
+        use std::time::Duration;
+
+        if std::env::var_os("PAMU_CODEX_CATALOG_TIMEOUT_SECS").is_none() {
+            assert_eq!(codex_catalog_timeout(), Duration::from_secs(12));
+        }
+        let max = Duration::from_secs(pamu_platform::process::MAX_PROBE_TIMEOUT_SECS);
+        assert_eq!(
+            pamu_platform::process::parse_bounded_timeout_secs(
+                Some("45"),
+                DEFAULT_CATALOG_PROBE_TIMEOUT,
+                max,
+            ),
+            Duration::from_secs(45)
+        );
+        assert_eq!(
+            pamu_platform::process::parse_bounded_timeout_secs(
+                Some("600"),
+                DEFAULT_CATALOG_PROBE_TIMEOUT,
+                max,
+            ),
+            Duration::from_secs(180)
+        );
+        assert_eq!(
+            pamu_platform::process::parse_bounded_timeout_secs(
+                Some("0"),
+                DEFAULT_CATALOG_PROBE_TIMEOUT,
+                max,
+            ),
+            Duration::from_secs(12)
+        );
+    }
 }
 
 mod home {

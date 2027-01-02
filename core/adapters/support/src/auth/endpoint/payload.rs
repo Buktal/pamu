@@ -176,7 +176,7 @@ pub(super) fn append_models_from_payload(
             continue;
         }
         let id = match model_prefix {
-            Some(prefix) if !raw_id.contains('/') => format!("{prefix}/{raw_id}"),
+            Some(prefix) if !has_model_prefix(raw_id, prefix) => format!("{prefix}/{raw_id}"),
             _ => raw_id.to_string(),
         };
         if !seen.insert(id.to_ascii_lowercase()) {
@@ -185,6 +185,14 @@ pub(super) fn append_models_from_payload(
         models.push(build_model_info(entry, id));
     }
     Ok(models.len() - before)
+}
+
+/// Reports whether `raw_id` already starts with `<prefix>/` (case-insensitive) so composite
+/// provider model IDs (such as OpenRouter `anthropic/claude-3.7-sonnet`) still receive `<prefix>/`.
+fn has_model_prefix(raw_id: &str, prefix: &str) -> bool {
+    raw_id.len() > prefix.len()
+        && raw_id.as_bytes().get(prefix.len()) == Some(&b'/')
+        && raw_id[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
 
 /// Normalizes a single `/models` JSON object into a conservative `ModelInfo` record.

@@ -48,6 +48,7 @@ import {
 import {
   buildThreadActionsParams,
   buildThreadComposerProps,
+  buildThreadComposerSessionParams,
   buildThreadDailyDriverParams,
   resolveThreadComposerCapabilities,
 } from "./threadViewProps";
@@ -544,6 +545,7 @@ function ThreadLiveStatusRegion({
 export function ThreadView(props: ThreadViewProps) {
   const { thread, workspace } = props;
   const { t } = useTranslation();
+  const threadRootRef = useRef<HTMLDivElement | null>(null);
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
   const openProviderSettings = useNavigationStore(
     (state) => state.openProviderSettings,
@@ -596,29 +598,23 @@ export function ThreadView(props: ThreadViewProps) {
       snapshot,
     ],
   );
-  const effectiveDeletedBlock =
-    summary.isInstanceDeleted && !providerSwitch.draft;
-  const session = useThreadComposerSession({
-    threadId: thread.id,
-    providerId: providerSwitch.effectiveProviderSettings.provider,
-    capabilities: resolvedCapabilities,
-    workspacePath: summary.resolvedExecutionPath,
-    workspaceId: summary.threadWorkspaceId,
-    worktreePath: summary.threadWorktreePath,
-    composerEditorRef,
-    isArchived: summary.isArchived,
-    effectiveDeletedBlock,
-    worktreeMissing: summary.worktreeMissing,
-    exitSettling,
-    hasPendingRequests: hasPendingInteraction,
-  });
+  const session = useThreadComposerSession(
+    buildThreadComposerSessionParams({
+      threadId: thread.id,
+      summary,
+      providerSwitch,
+      resolvedCapabilities,
+      composerEditorRef,
+      exitSettling,
+      hasPendingInteraction,
+    }),
+  );
   const actions = useThreadActions(
     buildThreadActionsParams({
       threadId: thread.id,
       summary,
       providerSwitch,
       resolvedCapabilities,
-      effectiveDeletedBlock,
       exitSettling,
       session,
       pendingRecovery,
@@ -644,9 +640,8 @@ export function ThreadView(props: ThreadViewProps) {
     anchorNonce: summary.anchorNonce,
     hasPendingInteraction,
     activeTurnInterruptible: actions.activity.activeTurnInterruptible,
-    onInterrupt: async () => {
-      await actions.handleInterrupt();
-    },
+    containerRef: threadRootRef,
+    onInterrupt: () => actions.handleInterrupt().then(() => undefined),
   });
   const activeTurnStatus = summary.anyActiveTurn?.status ?? null;
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
@@ -685,23 +680,26 @@ export function ThreadView(props: ThreadViewProps) {
     projectionState.projection?.status === "error"
       ? (projectionState.projection.error ?? t("thread.streamErrorFallback"))
       : null;
-  const latestTurnFailureRecovery = useMemo(() => {
-    return buildLatestTurnFailureRecovery({
-      providerSwitcher: providerSwitch.providerSwitcher,
-      effectiveInstanceId: providerSwitch.effectiveInstanceId ?? null,
-      projectedInstanceId: projectedThread.instanceId ?? null,
-      providerId: projectedThread.provider.provider,
-      onOpenProviderSettings: openProviderSettings,
-    });
-  }, [
-    openProviderSettings,
-    projectedThread.instanceId,
-    projectedThread.provider.provider,
-    providerSwitch.effectiveInstanceId,
-    providerSwitch.providerSwitcher,
-  ]);
+  const latestTurnFailureRecovery = useMemo(
+    () =>
+      buildLatestTurnFailureRecovery({
+        providerSwitcher: providerSwitch.providerSwitcher,
+        effectiveInstanceId: providerSwitch.effectiveInstanceId ?? null,
+        projectedInstanceId: projectedThread.instanceId ?? null,
+        providerId: projectedThread.provider.provider,
+        onOpenProviderSettings: openProviderSettings,
+      }),
+    [
+      openProviderSettings,
+      projectedThread.instanceId,
+      projectedThread.provider.provider,
+      providerSwitch.effectiveInstanceId,
+      providerSwitch.providerSwitcher,
+    ],
+  );
   return (
     <div
+      ref={threadRootRef}
       data-thread-phase={actions.activity.phase}
       className="relative flex min-h-0 flex-1 flex-col"
     >

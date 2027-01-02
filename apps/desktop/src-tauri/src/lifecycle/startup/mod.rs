@@ -19,4 +19,4 @@ pub use self::state::{
     HostStartupError, HostStartupErrorKind, LocalIpcConnectionGuard, LocalIpcConnectionTracker,
     Startup,
 };
-pub(crate) use self::storage::DATABASE_FILE_NAME;
+pub(crate) use self::storage::{DATABASE_FILE_NAME, probe_secret_vault};

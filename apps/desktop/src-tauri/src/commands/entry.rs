@@ -185,10 +185,11 @@ impl From<SettingsPatchError> for HostCommandError {
                 "更新 Provider 设置失败",
                 format!("找不到 Provider 实例：{instance_id}"),
             ),
-            SettingsPatchError::ProxyApplyFailed => Self::host(
+            SettingsPatchError::ProxyApplyFailed(detail) => Self::host_with_detail(
                 CommandFailureCode::InvalidSettings,
                 stage::HOST,
                 "应用全局出站代理配置失败",
+                detail,
             ),
             SettingsPatchError::CustomCaApplyFailed(detail) => Self::host_with_detail(
                 CommandFailureCode::InvalidSettings,

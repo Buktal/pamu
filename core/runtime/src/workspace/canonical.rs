@@ -6,6 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_platform::paths::{
+    canonicalize_normalized, is_network_path, strip_windows_extended_prefix_for_compare,
+};
+
 use crate::RuntimeError;
 
 /// Validated local workspace directory resolved to its physical filesystem location.
@@ -43,12 +47,22 @@ pub(crate) fn canonicalize_local_workspace(
             crate::error::RuntimeCoreError::WorkspaceNotFound,
         ));
     }
-    let canonical = dunce::canonicalize(path)
+    if is_network_path(path) {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::InvalidPath,
+        ));
+    }
+    let canonical = canonicalize_normalized(path)
         .ok()
         .filter(|resolved| resolved.is_dir())
         .ok_or(RuntimeError::Core(
             crate::error::RuntimeCoreError::WorkspaceNotFound,
         ))?;
+    if is_network_path(&canonical) {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::InvalidPath,
+        ));
+    }
     let path_str = canonical
         .to_str()
         .ok_or(RuntimeError::Core(
@@ -104,7 +118,8 @@ pub(crate) fn inspect_workspace(path: &Path) -> WorkspaceProbe {
 
 /// Normalizes a filesystem path into a separator- and case-aware deduplication key for the host platform.
 pub fn normalize_identity_key(path: &str) -> String {
-    let unified = path.trim().replace('\\', "/");
+    let stripped = strip_windows_extended_prefix_for_compare(path.trim());
+    let unified = stripped.replace('\\', "/");
     let trimmed = trim_trailing_separators(&unified);
     #[cfg(windows)]
     {
@@ -145,12 +160,17 @@ fn trim_trailing_separators(path: &str) -> &str {
     }
 }
 
-/// Walks parent directories to locate the canonical enclosing `.git` directory or linked worktree `gitdir`.
-pub(crate) fn find_git_dir(start: &Path) -> Option<PathBuf> {
+/// Walks parent directories to locate `(canonical_toplevel, canonical_git_dir)` for a standard
+/// `.git` directory or validated linked worktree `gitdir:` file. Stops at broken `.git` files
+/// just like `git rev-parse` instead of climbing to an outer parent repository.
+pub(crate) fn find_git_toplevel_and_dir(start: &Path) -> Option<(PathBuf, PathBuf)> {
     for ancestor in start.ancestors() {
         let dot_git = ancestor.join(".git");
         if dot_git.is_dir() {
-            return Some(dunce::canonicalize(&dot_git).unwrap_or(dot_git));
+            let toplevel =
+                canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
+            let git_dir = canonicalize_normalized(&dot_git).unwrap_or(dot_git);
+            return Some((toplevel, git_dir));
         }
         if dot_git.is_file() {
             let content = fs::read_to_string(&dot_git).ok()?;
@@ -168,13 +188,21 @@ pub(crate) fn find_git_dir(start: &Path) -> Option<PathBuf> {
                 ancestor.join(target_path)
             };
             if resolved.is_dir() {
-                return Some(dunce::canonicalize(&resolved).unwrap_or(resolved));
+                let toplevel =
+                    canonicalize_normalized(ancestor).unwrap_or_else(|_| ancestor.to_path_buf());
+                let git_dir = canonicalize_normalized(&resolved).unwrap_or(resolved);
+                return Some((toplevel, git_dir));
             }
             // Stop at a broken `.git` file just like `git rev-parse` instead of climbing to an outer parent repo.
             return None;
         }
     }
     None
+}
+
+/// Walks parent directories to locate the canonical enclosing `.git` directory or linked worktree `gitdir`.
+pub(crate) fn find_git_dir(start: &Path) -> Option<PathBuf> {
+    find_git_toplevel_and_dir(start).map(|(_, git_dir)| git_dir)
 }
 
 /// Parses a Git `HEAD` file without spawning a subprocess into a branch name, detached commit OID, or unknown state.
@@ -222,7 +250,7 @@ fn read_git_head_label(git_dir: &Path) -> Option<String> {
 /// repository and every linked Git worktree share one normalized key. Falls back to the
 /// canonicalized (or normalized) folder path for non-Git or unavailable directories.
 pub fn resolve_canonical_repo_root_key(path: &Path) -> String {
-    let canonical = dunce::canonicalize(path).ok();
+    let canonical = canonicalize_normalized(path).ok();
     let probe_path = canonical.as_deref().unwrap_or(path);
     if let Some(git_dir) = find_git_dir(probe_path) {
         let common_dir = resolve_git_common_dir(&git_dir);
@@ -232,7 +260,7 @@ pub fn resolve_canonical_repo_root_key(path: &Path) -> String {
             &common_dir
         };
         let resolved_root =
-            dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+            canonicalize_normalized(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
         return normalize_identity_key(&resolved_root.to_string_lossy());
     }
     normalize_identity_key(&probe_path.to_string_lossy())
@@ -251,7 +279,7 @@ fn resolve_git_common_dir(git_dir: &Path) -> PathBuf {
                 git_dir.join(target)
             };
             if joined.is_dir() {
-                return dunce::canonicalize(&joined).unwrap_or(joined);
+                return canonicalize_normalized(&joined).unwrap_or(joined);
             }
         }
     }

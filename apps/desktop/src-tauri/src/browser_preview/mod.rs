@@ -9,6 +9,7 @@ mod perception;
 mod picker_poll;
 mod picker_script;
 mod url_policy;
+mod webview_factory;
 
 #[cfg(test)]
 mod tests;
@@ -24,24 +25,20 @@ use std::{
 use pamu_agent_runtime::host_contracts::{
     BrowserMoreMenuItem, BrowserPreviewEventPayload, BrowserViewportBounds, MAX_OPEN_BROWSER_TABS,
 };
-use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Url, Webview, Window,
-    webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
-};
+use tauri::{AppHandle, Webview, Window};
 use tokio::task::AbortHandle;
 
 use self::{
     bounds::{
-        AppliedWebviewState, BoundsDrainWork, PhysicalBoundsRect, apply_bounds_ops,
-        effective_physical_bounds, plan_effective_bounds_ops,
+        AppliedWebviewState, BoundsDrainWork, apply_bounds_ops, effective_physical_bounds,
+        plan_effective_bounds_ops,
     },
     guards::{CreationSlotGuard, InFlightLabelGuard, pop_excess_lru_tabs_to},
     local_server::LocalPreviewServer,
     picker_poll::{emit_browser_event, poll_element_picker},
     picker_script::{CANCEL_ELEMENT_PICKER_SCRIPT, INSTALL_ELEMENT_PICKER_SCRIPT},
-    url_policy::{
-        is_allowed_child_navigation, tab_id_to_webview_label, validate_browser_preview_url,
-    },
+    url_policy::{tab_id_to_webview_label, validate_browser_preview_url},
+    webview_factory::create_child_webview,
 };
 
 pub(super) struct BrowserTabEntry {
@@ -157,8 +154,12 @@ impl BrowserPreviewManager {
                 }
                 CreationSlot::Reserved(slot) => slot,
             };
-        for victim in evicted {
+        for (victim_id, victim) in evicted {
             dispose_tab_entry(victim);
+            emit_browser_event(
+                &app_handle,
+                BrowserPreviewEventPayload::Evicted { tab_id: victim_id },
+            );
         }
 
         let tab_id_for_create = tab_id.clone();
@@ -190,6 +191,7 @@ impl BrowserPreviewManager {
             )?;
             // Commit inside the blocking task so caller cancellation can never orphan a live WebView.
             install_created_webview(
+                &app_handle,
                 &state_for_create,
                 &tab_id_for_create,
                 create_gen,
@@ -239,13 +241,14 @@ impl BrowserPreviewManager {
         }
     }
 
-    /// Updates a child WebView's bounds asynchronously using single-flight latest-wins coalescing.
+    /// Updates a child WebView's bounds asynchronously using single-flight latest-wins coalescing,
+    /// returning `true` when the tab exists (or is creating) on the host and `false` if evicted/absent.
     pub(crate) async fn sync_bounds(
         &self,
         tab_id: &str,
         bounds: BrowserViewportBounds,
         scale_factor: f64,
-    ) -> Result<(), &'static str> {
+    ) -> Result<bool, &'static str> {
         let _ = tab_id_to_webview_label(tab_id)?;
         let work = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
@@ -253,10 +256,10 @@ impl BrowserPreviewManager {
                 guard
                     .pending_creation_bounds
                     .insert(tab_id.to_string(), (bounds, scale_factor));
-                return Ok(());
+                return Ok(true);
             }
             if !guard.tabs.contains_key(tab_id) {
-                return Ok(());
+                return Ok(false);
             }
             if bounds.visible {
                 guard.seq += 1;
@@ -271,12 +274,12 @@ impl BrowserPreviewManager {
                 entry.bounds_version = entry.bounds_version.wrapping_add(1);
             }
             let Some(work) = claim_bounds_drain_work(&mut guard, tab_id, false) else {
-                return Ok(());
+                return Ok(true);
             };
             work
         };
         self.run_bounds_drain_loop(tab_id.to_string(), work).await;
-        Ok(())
+        Ok(true)
     }
 
     /// Reloads the active page for `tab_id` after aborting any running element picker.
@@ -544,9 +547,10 @@ impl BrowserPreviewManager {
 /// Commits a newly created child WebView if its reservation is still current, or closes it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "installs newly created child WebView with its initial URL, geometry, and reservation guards"
+    reason = "installs newly created child WebView with its app handle, initial URL, geometry, and reservation guards"
 )]
 fn install_created_webview(
+    app_handle: &AppHandle,
     state: &Arc<Mutex<BrowserPreviewState>>,
     tab_id: &str,
     create_gen: u64,
@@ -589,22 +593,21 @@ fn install_created_webview(
                     picker_poll_abort: None,
                 },
             );
-            let mut evicted = Vec::new();
-            if let Some(old) = replaced {
-                evicted.push(old);
-            }
-            evicted.extend(pop_excess_lru_tabs_to(
-                &mut guard,
-                tab_id,
-                MAX_OPEN_BROWSER_TABS,
-            ));
-            Ok(evicted)
+            let lru_evicted = pop_excess_lru_tabs_to(&mut guard, tab_id, MAX_OPEN_BROWSER_TABS);
+            Ok((replaced, lru_evicted))
         }
     };
     match outcome {
-        Ok(evicted) => {
-            for old in evicted {
+        Ok((replaced, lru_evicted)) => {
+            if let Some(old) = replaced {
                 dispose_tab_entry(old);
+            }
+            for (victim_id, old) in lru_evicted {
+                dispose_tab_entry(old);
+                emit_browser_event(
+                    app_handle,
+                    BrowserPreviewEventPayload::Evicted { tab_id: victim_id },
+                );
             }
         }
         Err(stale_webview) => {
@@ -641,7 +644,7 @@ fn claim_existing_webview_locked(
 
 enum CreationSlot {
     Existing(Box<Webview>),
-    Reserved((u64, bool, Vec<BrowserTabEntry>)),
+    Reserved((u64, bool, Vec<(String, BrowserTabEntry)>)),
 }
 
 /// Claims single-flight bounds-drain work for `tab_id` when idle and pending geometry/visibility changed.
@@ -688,97 +691,4 @@ fn dispose_tab_entry(entry: BrowserTabEntry) {
         abort.abort();
     }
     let _ = entry.webview.close();
-}
-
-/// Builds and attaches an unprivileged child WebView to `window` with navigation, popup, and
-/// lightweight console-error capture guards.
-fn create_child_webview(
-    window: &Window,
-    app_handle: &AppHandle,
-    state: &Arc<Mutex<BrowserPreviewState>>,
-    tab_id: &str,
-    label: &str,
-    parsed_url: Url,
-    initial_phys: Option<PhysicalBoundsRect>,
-) -> Result<(Webview, AppliedWebviewState), &'static str> {
-    let title_app = app_handle.clone();
-    let title_state = Arc::clone(state);
-    let title_tab_id = tab_id.to_string();
-    let load_app = app_handle.clone();
-    let load_state = Arc::clone(state);
-    let load_tab_id = tab_id.to_string();
-
-    let builder = WebviewBuilder::new(label, tauri::WebviewUrl::External(parsed_url))
-        .focused(false)
-        .initialization_script(perception::INSTALL_CONSOLE_ERROR_CAPTURE_SCRIPT)
-        .on_navigation(is_allowed_child_navigation)
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_document_title_changed(move |_, title| {
-            if let Some(entry) = title_state
-                .lock()
-                .expect("browser preview lock poisoned")
-                .tabs
-                .get_mut(&title_tab_id)
-            {
-                entry.last_title = Some(title.clone());
-            }
-            emit_browser_event(
-                &title_app,
-                BrowserPreviewEventPayload::TitleChanged {
-                    tab_id: title_tab_id.clone(),
-                    title,
-                },
-            );
-        })
-        .on_page_load(move |_, payload| {
-            let is_loading = matches!(payload.event(), PageLoadEvent::Started);
-            let url = payload.url().to_string();
-            if let Some(entry) = load_state
-                .lock()
-                .expect("browser preview lock poisoned")
-                .tabs
-                .get_mut(&load_tab_id)
-            {
-                entry.last_url = url.clone();
-            }
-            emit_browser_event(
-                &load_app,
-                BrowserPreviewEventPayload::Navigated {
-                    tab_id: load_tab_id.clone(),
-                    url,
-                    is_loading,
-                },
-            );
-        });
-
-    let webview = match initial_phys {
-        Some(rect) => window.add_child(
-            builder,
-            PhysicalPosition::new(rect.x, rect.y),
-            PhysicalSize::new(rect.width, rect.height),
-        ),
-        None => window.add_child(
-            builder,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(1.0, 1.0),
-        ),
-    }
-    .map_err(|_| "Failed to create native browser preview WebView")?;
-    let applied_state = match initial_phys {
-        Some(rect) => {
-            let _ = webview.show();
-            AppliedWebviewState {
-                rect: Some(rect),
-                visible: true,
-            }
-        }
-        None => {
-            let _ = webview.hide();
-            AppliedWebviewState {
-                rect: None,
-                visible: false,
-            }
-        }
-    };
-    Ok((webview, applied_state))
 }

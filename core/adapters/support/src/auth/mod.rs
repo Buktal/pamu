@@ -5,12 +5,14 @@
 pub mod endpoint;
 
 pub use endpoint::{
-    ApiEndpointError, ApiProtocol, ConfiguredApiEndpoint, GeminiApiEndpoint,
-    build_gemini_models_url, build_models_candidate_urls, build_models_endpoint_url,
-    is_loopback_ollama_endpoint, probe_api_endpoint_auth, probe_api_endpoint_connection,
-    probe_api_endpoint_models, probe_api_endpoint_models_with_custom, probe_gemini_api_connection,
-    probe_gemini_api_models, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
-    resolve_gemini_api_endpoint, resolve_multi_provider_api_endpoint, validate_api_base_url,
+    API_ENDPOINT_ENV_PAIRS, ApiEndpointError, ApiProtocol, ConfiguredApiEndpoint,
+    GeminiApiEndpoint, build_gemini_models_url, build_models_candidate_urls,
+    build_models_endpoint_url, is_loopback_ollama_endpoint, probe_api_endpoint_auth,
+    probe_api_endpoint_connection, probe_api_endpoint_models,
+    probe_api_endpoint_models_with_custom, probe_api_endpoints_auth, probe_api_endpoints_models,
+    probe_gemini_api_connection, probe_gemini_api_models, resolve_claude_api_endpoint,
+    resolve_codex_api_endpoint, resolve_gemini_api_endpoint, resolve_multi_provider_api_endpoints,
+    validate_api_base_url,
 };
 
 use std::path::{Path, PathBuf};

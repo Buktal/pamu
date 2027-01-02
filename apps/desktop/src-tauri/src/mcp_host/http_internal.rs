@@ -33,7 +33,7 @@ use crate::mcp_host::{
     auth_policy::{CredentialVerifier, HostAllowlistPolicy},
     body_stream::{BoundedHttpListenerConfig, serve_bounded_http_listener},
     http_external::{EXTERNAL_MCP_PATH, ExternalHttpError},
-    internal_tokens::{INTERNAL_TOKEN_IDLE_TTL, InternalTokenClock, InternalTokenRegistry},
+    internal_tokens::{InternalTokenClock, InternalTokenRegistry},
     oauth::{
         OUTBOUND_OAUTH_GATEWAY_PREFIX, OutboundOAuthGateway, format_outbound_oauth_gateway_url,
     },
@@ -253,8 +253,11 @@ impl InternalHttpServer {
             .map_err(|err| ExternalHttpError::BindFailed(err.to_string()))?
             .port();
         let host_policy = HostAllowlistPolicy::Loopback { port: actual_port };
-        let mut guard_config = custom_guard_config
-            .unwrap_or_else(|| SessionAuthGuardConfig::for_host_policy(host_policy));
+        let mut guard_config = custom_guard_config.unwrap_or_else(|| {
+            let mut cfg = SessionAuthGuardConfig::for_host_policy(host_policy);
+            cfg.idle_timeout = tokens.idle_ttl();
+            cfg
+        });
         guard_config.host_policy = host_policy;
 
         let shutdown = parent_shutdown.child_token();
@@ -287,7 +290,7 @@ impl InternalHttpServer {
             &tasks,
             Arc::clone(&tokens),
             Arc::clone(&guard),
-            guard_config.idle_timeout.min(INTERNAL_TOKEN_IDLE_TTL),
+            guard_config.idle_timeout.min(tokens.idle_ttl()),
             shutdown.clone(),
         );
         let accept_guard = Arc::clone(&guard);

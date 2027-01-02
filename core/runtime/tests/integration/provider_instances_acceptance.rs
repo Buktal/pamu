@@ -1041,8 +1041,10 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
             })
         }
 
-        fn collect_active_secret_values(&self) -> Vec<String> {
-            vec![self.secret.clone()]
+        fn collect_active_secret_values(
+            &self,
+        ) -> Result<Vec<String>, pamu_provider_api::ExternalMcpResolveError> {
+            Ok(vec![self.secret.clone()])
         }
     }
 

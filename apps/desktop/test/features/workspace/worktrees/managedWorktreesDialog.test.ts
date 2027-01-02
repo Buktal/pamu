@@ -15,6 +15,7 @@ import type {
   ManagedWorktreeListResult,
   RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
+  ThreadSnapshot,
   Workspace,
 } from "@pamu/contracts";
 import { createElement } from "react";
@@ -42,7 +43,7 @@ import {
   createExecutionRootTarget,
 } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
-import { useWorkbenchSyncStore } from "@/state";
+import { useNavigationStore, useWorkbenchSyncStore } from "@/state";
 
 // Builds one deterministic ManagedWorktreeInfo fixture with targeted overrides.
 function makeWorktree(
@@ -1668,5 +1669,99 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
     } finally {
       toast.dispose();
     }
+  });
+
+  test("merge-back conflict handoff rejects worktree threads and attaches main repo path for main-root threads", async () => {
+    const wt = makeWorktree({
+      bucket: "c0af1c71",
+      branch: "feat/conflict-handoff",
+    });
+    const sentPrompts: string[] = [];
+
+    const makeSnapshot = (
+      id: string,
+      worktreePath: string | null,
+    ): ThreadSnapshot =>
+      ({
+        thread: {
+          id,
+          workspaceId: "ws-1",
+          workspace: "/repos/pamu-main",
+          worktreePath,
+          worktreeBranch: worktreePath ? "feat/conflict-handoff" : null,
+          archivedAt: null,
+          instanceDeleted: false,
+          executionRootAvailable: true,
+          permissionMode: "auto_edit",
+          modelId: "o3",
+          reasoningEffort: "medium",
+        },
+        turns: [],
+        requests: [],
+      }) as unknown as ThreadSnapshot;
+
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([wt]),
+        listWorktreeStartRefs: async () => ({
+          workspaceId: "ws-1",
+          isGitRepo: true,
+          head: { oid: "aaa", shortOid: "aaa", branch: "main" },
+          localBranches: ["main", "feat/conflict-handoff"],
+          remoteBranches: [],
+        }),
+        mergeBackManagedWorktree: async (req) => ({
+          status: "conflicts",
+          worktreePath: req.worktreePath,
+          sourceBranch: "feat/conflict-handoff",
+          targetBranch: req.targetBranch ?? "main",
+          strategy: req.strategy,
+          mergedCommitOid: null,
+          removedWorktree: false,
+          deletedBranch: null,
+          branchRetentionReason: null,
+          conflictFiles: ["src/core.rs"],
+          blockers: [],
+          dirty: null,
+          mainDirty: null,
+          failureCode: null,
+          errorMessage: "Conflicts detected.",
+        }),
+        fetchThreadSnapshot: async (threadId) =>
+          makeSnapshot(threadId, threadId === "thread-wt" ? wt.path : null),
+        sendTurn: async (req) => {
+          sentPrompts.push(req.input.prompt);
+        },
+      },
+    });
+
+    const store = createManagedWorktreesDialogStore();
+    await store.getState().openDialog("ws-1");
+    await store.getState().openMergeBack(wt);
+    await store.getState().submitMergeBack();
+    expect(store.getState().mergeBackPanel?.conflictFiles).toEqual([
+      "src/core.rs",
+    ]);
+
+    // Worktree-bound active thread MUST be rejected and dialog stays open.
+    useNavigationStore.setState({ activeThreadId: "thread-wt" });
+    const rejected = await store
+      .getState()
+      .resolveMergeBackConflictsWithAgent("/repos/pamu-main");
+    expect(rejected).toBe(false);
+    expect(sentPrompts).toHaveLength(0);
+    expect(store.getState().open).toBe(true);
+
+    // Main-repository active thread (`worktreePath === null`) succeeds and carries main repo path.
+    useNavigationStore.setState({ activeThreadId: "thread-main" });
+    const dispatched = await store
+      .getState()
+      .resolveMergeBackConflictsWithAgent();
+    expect(dispatched).toBe(true);
+    expect(sentPrompts).toHaveLength(1);
+    expect(sentPrompts[0]).toContain("/repos/pamu-main");
+    expect(sentPrompts[0]).toContain(wt.path);
+    expect(sentPrompts[0]).toContain("src/core.rs");
+    expect(store.getState().open).toBe(false);
   });
 });

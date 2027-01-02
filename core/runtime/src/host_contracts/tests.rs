@@ -503,3 +503,48 @@ fn deep_link_log_redaction_and_preview_truncation_enforce_bounds() {
     assert_eq!(char_preview.chars().count(), DEEP_LINK_PREVIEW_MAX_CHARS);
     assert!(!char_preview.contains('\u{202E}'));
 }
+
+/// Verifies `OutboundProxySettingsPatch` requires explicit `mode` (no silent default to `system`),
+/// full-replaces omitted non-secret fields to `None`, and preserves 3-state `password` semantics.
+#[test]
+fn outbound_proxy_patch_requires_mode_and_preserves_three_state_password() {
+    use super::settings::{OutboundProxyMode, OutboundProxySettingsPatch};
+
+    // Omitting `mode` must be rejected rather than silently defaulting to `system`.
+    assert!(
+        serde_json::from_value::<OutboundProxySettingsPatch>(serde_json::json!({
+            "customUrl": "http://127.0.0.1:7890"
+        }))
+        .is_err()
+    );
+
+    // Explicit `mode` with omitted `password` -> `None` (keep existing vault secret).
+    let keep: OutboundProxySettingsPatch = serde_json::from_value(serde_json::json!({
+        "mode": "custom",
+        "customUrl": "http://127.0.0.1:7890"
+    }))
+    .unwrap();
+    assert_eq!(keep.mode, OutboundProxyMode::Custom);
+    assert_eq!(keep.custom_url.as_deref(), Some("http://127.0.0.1:7890"));
+    assert_eq!(keep.no_proxy, None);
+    assert_eq!(keep.username, None);
+    assert_eq!(keep.password, None);
+
+    // Explicit `password: null` -> `Some(None)` (clear stored secret).
+    let clear: OutboundProxySettingsPatch = serde_json::from_value(serde_json::json!({
+        "mode": "custom",
+        "customUrl": "http://127.0.0.1:7890",
+        "password": null
+    }))
+    .unwrap();
+    assert_eq!(clear.password, Some(None));
+
+    // Explicit `password: "secret"` -> `Some(Some("secret"))` (replace stored secret).
+    let replace: OutboundProxySettingsPatch = serde_json::from_value(serde_json::json!({
+        "mode": "direct",
+        "password": "secret"
+    }))
+    .unwrap();
+    assert_eq!(replace.mode, OutboundProxyMode::Direct);
+    assert_eq!(replace.password, Some(Some("secret".to_string())));
+}

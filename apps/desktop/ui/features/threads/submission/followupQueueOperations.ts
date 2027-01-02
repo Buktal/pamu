@@ -27,7 +27,10 @@ import {
 } from "@/features/threads/composer-attachments/attachmentModel";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
-import { parseCompactSlashCommand } from "@/features/threads/composer-editor/slashCommandHelpers";
+import {
+  isLeadingSlashCommandPrompt,
+  parseCompactSlashCommand,
+} from "@/features/threads/composer-editor/slashCommandHelpers";
 import { extractErrorMessage } from "@/i18n";
 import { serializePromptWithQuotes } from "@/lib/selection-quotes";
 import { appToast, useDraftStore, useSelectionQuoteStore } from "@/state";
@@ -557,9 +560,14 @@ export async function sendQueuedFollowupNow(
   }
 }
 
-// Injects mid-turn steer guidance directly into the active turn without interrupting it.
+// Injects mid-turn steer guidance directly into the active turn without interrupting it,
+// routing non-steerable leading slash commands or skill invocations to the follow-up queue.
 export async function steerActiveTurnFromComposer(
   params: FollowupDispatchContext & {
+    onCompact?: (
+      customInstructions?: string | null,
+      options?: { fromSlash?: boolean },
+    ) => Promise<boolean> | boolean;
     messages: FollowupEnqueueMessages;
   },
 ): Promise<boolean> {
@@ -570,6 +578,7 @@ export async function steerActiveTurnFromComposer(
     exitSettling,
     hasPendingRequests,
     hasPendingProviderSwitch,
+    onCompact,
     messages,
   } = params;
   const editorHandle = params.getEditorHandle?.() ?? params.editorHandle;
@@ -589,6 +598,19 @@ export async function steerActiveTurnFromComposer(
     fallbackText: drafts.threadDrafts[threadId] ?? "",
     fallbackRichDraft: drafts.threadRichDrafts[threadId] ?? null,
   });
+  if (
+    isLeadingSlashCommandPrompt(snapshot.prompt) ||
+    (snapshot.skills?.length ?? 0) > 0
+  ) {
+    const enqueuedId = await enqueueComposerFollowup({
+      threadId,
+      editorHandle,
+      hasPendingProviderSwitch,
+      onCompact,
+      messages,
+    });
+    return enqueuedId !== null;
+  }
   const scopeAttachments =
     useComposerAttachmentStore.getState().scopes[threadId] ?? [];
   const scopeQuotes =

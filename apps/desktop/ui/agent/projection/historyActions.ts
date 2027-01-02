@@ -113,20 +113,36 @@ interface HistoryActionContext {
 /** Explicit upper bound on per-thread history anchor sequence counters retained by the projection store. */
 export const MAX_TRACKED_ANCHOR_SEQUENCES = 64;
 
-type AnchorSequenceMap = LRUCache<string, number>;
+type HistorySequenceMap = LRUCache<string, number>;
 
-let nextGlobalAnchorSeq = 0;
+interface HistorySequenceMaps {
+  anchor: HistorySequenceMap;
+  older: HistorySequenceMap;
+  newer: HistorySequenceMap;
+}
 
-// Assigns a strictly monotonic anchor request sequence number across LRU evictions and store resets.
-function nextAnchorSeq(map: AnchorSequenceMap, threadId: string): number {
-  nextGlobalAnchorSeq += 1;
-  map.set(threadId, nextGlobalAnchorSeq);
-  return nextGlobalAnchorSeq;
+let nextGlobalHistorySeq = 0;
+
+// Assigns a strictly monotonic history request sequence number across LRU evictions and store resets.
+function nextHistorySeq(map: HistorySequenceMap, threadId: string): number {
+  nextGlobalHistorySeq += 1;
+  map.set(threadId, nextGlobalHistorySeq);
+  return nextGlobalHistorySeq;
+}
+
+// Invalidates in-flight directional paging requests when an anchor jump or live-tail reset supersedes them.
+function supersedeDirectionalPaging(
+  seqs: HistorySequenceMaps,
+  threadId: string,
+): void {
+  nextHistorySeq(seqs.older, threadId);
+  nextHistorySeq(seqs.newer, threadId);
 }
 
 // Loads the next older history page via cursor and prepends it ahead of currently loaded turns.
 async function loadOlderHistoryPage(
   ctx: HistoryActionContext,
+  seqs: HistorySequenceMaps,
   threadId: string,
 ): Promise<boolean> {
   ctx.flushPendingDeltas(threadId);
@@ -140,7 +156,13 @@ async function loadOlderHistoryPage(
   ) {
     return false;
   }
+  const expectedGen = ctx.getGeneration(threadId);
+  const requestSeq = nextHistorySeq(seqs.older, threadId);
   const requestCursor = snapshot.olderCursor;
+  const isCurrent = (): boolean =>
+    ctx.getGeneration(threadId) === expectedGen &&
+    requestSeq === seqs.older.peek(threadId);
+
   ctx.writeProjection(threadId, (prev) =>
     buildProjectionEntry(threadId, prev, {
       status: prev?.status ?? "live",
@@ -149,27 +171,24 @@ async function loadOlderHistoryPage(
       historyError: null,
     }),
   );
+  let settled = false;
   try {
     const page = await getThreadHistoryPage({
       threadId,
       cursor: requestCursor,
       direction: "older",
     });
+    if (!isCurrent()) return false;
     ctx.flushPendingDeltas(threadId);
     const latestProj = ctx.getProjection(threadId);
-    if (!latestProj?.snapshot) return false;
-    // Discard stale page completion if the thread was replaced with a different anchor window mid-flight.
-    if (latestProj.snapshot.olderCursor !== requestCursor) {
-      ctx.writeProjection(threadId, (prev) =>
-        buildProjectionEntry(threadId, prev, {
-          status: prev?.status ?? "live",
-          error: prev?.error ?? null,
-          loadingOlder: false,
-        }),
-      );
+    if (
+      !latestProj?.snapshot ||
+      latestProj.snapshot.olderCursor !== requestCursor
+    ) {
       return false;
     }
     const merged = prependHistoryPage(latestProj.snapshot, page);
+    settled = true;
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         snapshot: merged,
@@ -181,7 +200,8 @@ async function loadOlderHistoryPage(
     );
     return true;
   } catch (error) {
-    if (!ctx.hasProjection(threadId)) return false;
+    if (!isCurrent() || !ctx.hasProjection(threadId)) return false;
+    settled = true;
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         status: prev?.status ?? "live",
@@ -191,12 +211,23 @@ async function loadOlderHistoryPage(
       }),
     );
     return false;
+  } finally {
+    if (!settled && isCurrent() && ctx.getProjection(threadId)?.loadingOlder) {
+      ctx.writeProjection(threadId, (prev) =>
+        buildProjectionEntry(threadId, prev, {
+          status: prev?.status ?? "live",
+          error: prev?.error ?? null,
+          loadingOlder: false,
+        }),
+      );
+    }
   }
 }
 
 // Loads the next newer history page from an anchored window and re-syncs live tail once reached.
 async function loadNewerHistoryPage(
   ctx: HistoryActionContext,
+  seqs: HistorySequenceMaps,
   threadId: string,
 ): Promise<boolean> {
   ctx.flushPendingDeltas(threadId);
@@ -211,7 +242,13 @@ async function loadNewerHistoryPage(
   ) {
     return false;
   }
+  const expectedGen = ctx.getGeneration(threadId);
+  const requestSeq = nextHistorySeq(seqs.newer, threadId);
   const requestCursor = currentProj.newerCursor;
+  const isCurrent = (): boolean =>
+    ctx.getGeneration(threadId) === expectedGen &&
+    requestSeq === seqs.newer.peek(threadId);
+
   ctx.writeProjection(threadId, (prev) =>
     buildProjectionEntry(threadId, prev, {
       status: prev?.status ?? "live",
@@ -220,26 +257,21 @@ async function loadNewerHistoryPage(
       historyError: null,
     }),
   );
+  let settled = false;
   try {
     const page = await getThreadHistoryPage({
       threadId,
       cursor: requestCursor,
       direction: "newer",
     });
+    if (!isCurrent()) return false;
     ctx.flushPendingDeltas(threadId);
     const latestProj = ctx.getProjection(threadId);
-    if (!latestProj?.snapshot) return false;
-    if (latestProj.newerCursor !== requestCursor) {
-      ctx.writeProjection(threadId, (prev) =>
-        buildProjectionEntry(threadId, prev, {
-          status: prev?.status ?? "live",
-          error: prev?.error ?? null,
-          loadingNewer: false,
-        }),
-      );
+    if (!latestProj?.snapshot || latestProj.newerCursor !== requestCursor) {
       return false;
     }
     const appended = appendHistoryPage(latestProj.snapshot, page);
+    settled = true;
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         snapshot: appended.snapshot,
@@ -256,7 +288,8 @@ async function loadNewerHistoryPage(
     }
     return true;
   } catch (error) {
-    if (!ctx.hasProjection(threadId)) return false;
+    if (!isCurrent() || !ctx.hasProjection(threadId)) return false;
+    settled = true;
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         status: prev?.status ?? "live",
@@ -266,19 +299,33 @@ async function loadNewerHistoryPage(
       }),
     );
     return false;
+  } finally {
+    if (!settled && isCurrent() && ctx.getProjection(threadId)?.loadingNewer) {
+      ctx.writeProjection(threadId, (prev) =>
+        buildProjectionEntry(threadId, prev, {
+          status: prev?.status ?? "live",
+          error: prev?.error ?? null,
+          loadingNewer: false,
+        }),
+      );
+    }
   }
 }
 
 // Loads a contiguous history window centered on turnId (or bumps anchorNonce if already loaded for repeat jumps).
 async function loadHistoryWindowAroundTurn(
   ctx: HistoryActionContext,
-  anchorSeq: AnchorSequenceMap,
+  seqs: HistorySequenceMaps,
   threadId: string,
   turnId: string,
 ): Promise<boolean> {
   ctx.flushPendingDeltas(threadId);
   const expectedGen = ctx.getGeneration(threadId);
-  const requestSeq = nextAnchorSeq(anchorSeq, threadId);
+  const requestSeq = nextHistorySeq(seqs.anchor, threadId);
+  supersedeDirectionalPaging(seqs, threadId);
+  const isCurrent = (): boolean =>
+    ctx.getGeneration(threadId) === expectedGen &&
+    requestSeq === seqs.anchor.peek(threadId);
   const existing = ctx.getProjection(threadId);
   if (existing?.snapshot?.turns.some((turn) => turn.id === turnId)) {
     ctx.writeProjection(threadId, (prev) =>
@@ -286,6 +333,7 @@ async function loadHistoryWindowAroundTurn(
         status: prev?.status ?? "live",
         error: prev?.error ?? null,
         loadingOlder: false,
+        loadingNewer: false,
         anchoredTurnId: turnId,
         anchorNonce: (prev?.anchorNonce ?? 0) + 1,
         historyError: null,
@@ -301,30 +349,22 @@ async function loadHistoryWindowAroundTurn(
       historyError: null,
     }),
   );
+  let settled = false;
   try {
     const baseSnapshot =
       ctx.getProjection(threadId)?.snapshot ??
       (await fetchThreadSnapshot(threadId));
-    if (
-      ctx.getGeneration(threadId) !== expectedGen ||
-      requestSeq !== anchorSeq.peek(threadId)
-    ) {
-      return false;
-    }
+    if (!isCurrent()) return false;
     const page = await getThreadHistoryAroundTurn({
       threadId,
       turnId,
     });
-    if (
-      ctx.getGeneration(threadId) !== expectedGen ||
-      requestSeq !== anchorSeq.peek(threadId)
-    ) {
-      return false;
-    }
+    if (!isCurrent()) return false;
     ctx.flushPendingDeltas(threadId);
     const latestSnapshot =
       ctx.getProjection(threadId)?.snapshot ?? baseSnapshot;
     const anchored = applyAnchoredHistoryPage(latestSnapshot, page);
+    settled = true;
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         snapshot: anchored.snapshot,
@@ -342,13 +382,8 @@ async function loadHistoryWindowAroundTurn(
     );
     return true;
   } catch (error) {
-    if (
-      ctx.getGeneration(threadId) !== expectedGen ||
-      requestSeq !== anchorSeq.peek(threadId) ||
-      !ctx.hasProjection(threadId)
-    ) {
-      return false;
-    }
+    if (!isCurrent() || !ctx.hasProjection(threadId)) return false;
+    settled = true;
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         status: prev?.status ?? "live",
@@ -358,18 +393,29 @@ async function loadHistoryWindowAroundTurn(
       }),
     );
     return false;
+  } finally {
+    if (!settled && isCurrent() && ctx.getProjection(threadId)?.loadingOlder) {
+      ctx.writeProjection(threadId, (prev) =>
+        buildProjectionEntry(threadId, prev, {
+          status: prev?.status ?? "live",
+          error: prev?.error ?? null,
+          loadingOlder: false,
+        }),
+      );
+    }
   }
 }
 
 // Resets an anchored historical window back to the authoritative latest live snapshot.
 async function resetHistoryToLatest(
   ctx: HistoryActionContext,
-  anchorSeq: AnchorSequenceMap,
+  seqs: HistorySequenceMaps,
   threadId: string,
 ): Promise<void> {
   ctx.flushPendingDeltas(threadId);
   const expectedGen = ctx.getGeneration(threadId);
-  const requestSeq = nextAnchorSeq(anchorSeq, threadId);
+  const requestSeq = nextHistorySeq(seqs.anchor, threadId);
+  supersedeDirectionalPaging(seqs, threadId);
   try {
     await ctx.fetchAndCommitMonotonicSnapshot(
       threadId,
@@ -379,13 +425,13 @@ async function resetHistoryToLatest(
         resetToLatest: true,
         shouldCommit: () =>
           ctx.getGeneration(threadId) === expectedGen &&
-          requestSeq === anchorSeq.peek(threadId),
+          requestSeq === seqs.anchor.peek(threadId),
       },
     );
   } catch (error) {
     if (
       ctx.getGeneration(threadId) !== expectedGen ||
-      requestSeq !== anchorSeq.peek(threadId) ||
+      requestSeq !== seqs.anchor.peek(threadId) ||
       !ctx.hasProjection(threadId)
     ) {
       return;
@@ -421,18 +467,24 @@ function clearProjectionAnchoredTurn(
 export function createProjectionHistoryActions(
   ctx: HistoryActionContext,
 ): ProjectionHistoryActions & { resetAnchorSequences: () => void } {
-  const anchorSeq: AnchorSequenceMap = new LRUCache<string, number>({
-    max: MAX_TRACKED_ANCHOR_SEQUENCES,
-  });
+  const seqs: HistorySequenceMaps = {
+    anchor: new LRUCache<string, number>({ max: MAX_TRACKED_ANCHOR_SEQUENCES }),
+    older: new LRUCache<string, number>({ max: MAX_TRACKED_ANCHOR_SEQUENCES }),
+    newer: new LRUCache<string, number>({ max: MAX_TRACKED_ANCHOR_SEQUENCES }),
+  };
 
   return {
-    loadOlderHistory: (threadId) => loadOlderHistoryPage(ctx, threadId),
-    loadNewerHistory: (threadId) => loadNewerHistoryPage(ctx, threadId),
+    loadOlderHistory: (threadId) => loadOlderHistoryPage(ctx, seqs, threadId),
+    loadNewerHistory: (threadId) => loadNewerHistoryPage(ctx, seqs, threadId),
     loadHistoryAroundTurn: (threadId, turnId) =>
-      loadHistoryWindowAroundTurn(ctx, anchorSeq, threadId, turnId),
+      loadHistoryWindowAroundTurn(ctx, seqs, threadId, turnId),
     jumpToLatestHistory: (threadId) =>
-      resetHistoryToLatest(ctx, anchorSeq, threadId),
+      resetHistoryToLatest(ctx, seqs, threadId),
     clearAnchoredTurn: (threadId) => clearProjectionAnchoredTurn(ctx, threadId),
-    resetAnchorSequences: () => anchorSeq.clear(),
+    resetAnchorSequences: () => {
+      seqs.anchor.clear();
+      seqs.older.clear();
+      seqs.newer.clear();
+    },
   };
 }

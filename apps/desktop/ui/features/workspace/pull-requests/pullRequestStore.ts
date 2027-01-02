@@ -195,6 +195,7 @@ function executeSyncExecutionRoot(
       hasRemotes: params.hasRemotes,
       detachedHead: params.detachedHead,
       statusPopoverOpen: false,
+      preservedDraft: null,
       ...EMPTY_DIALOG_STATE,
     });
     return;
@@ -222,6 +223,7 @@ function executeSyncExecutionRoot(
       hasRemotes: params.hasRemotes,
       detachedHead: params.detachedHead,
       statusPopoverOpen: false,
+      preservedDraft: null,
       ...EMPTY_DIALOG_STATE,
     });
     return;

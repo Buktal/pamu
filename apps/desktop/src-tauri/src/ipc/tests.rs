@@ -1,8 +1,8 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
 //! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
 //! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
-//! 239-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
-//! and all 18 typed events.
+//! 241-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! and all 19 typed events.
 
 #![expect(
     clippy::too_many_lines,
@@ -23,13 +23,14 @@ use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
         ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, BROWSER_PREVIEW_EVENT,
-        BrowserPreviewEventPayload, DEEP_LINK_RECEIVED_EVENT, DeepLinkRoute, EXIT_PROMPT_EVENT,
-        EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT, HOST_WAKE_EVENT, HostWakeEvent, MENU_ACTION_EVENT,
-        MenuAction, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
-        PROVIDER_AUTH_CHANGED_EVENT, PendingDeepLinkEvent, ProviderAuthChangedEvent,
-        RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT,
-        ScheduledTasksChangedEvent, THREADS_AUTO_ARCHIVED_EVENT, ThreadActivityEvent,
-        ThreadActivityStatus, ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT,
+        BrowserPreviewEventPayload, DEEP_LINK_RECEIVED_EVENT, DeepLinkRoute,
+        EXIT_PROMPT_DISMISSED_EVENT, EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT,
+        ExitPromptDismissedPayload, ExitPromptPayload, GIT_CHANGED_EVENT, HOST_WAKE_EVENT,
+        HostWakeEvent, MENU_ACTION_EVENT, MenuAction, NOTIFICATION_CLICKED_EVENT,
+        NotificationClickedEvent, PROVIDER_AUTH_CHANGED_EVENT, PendingDeepLinkEvent,
+        ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT,
+        SCHEDULED_TASKS_CHANGED_EVENT, ScheduledTasksChangedEvent, THREADS_AUTO_ARCHIVED_EVENT,
+        ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT,
         WORKSPACE_DIRS_CHANGED_EVENT, WORKSPACE_LAUNCH_REQUESTED_EVENT,
         WORKTREE_CREATION_PROGRESS_EVENT, WorkspaceLaunchRequestedEvent,
     },
@@ -60,9 +61,9 @@ use uuid::Uuid;
 use super::{
     events::{
         AntigravityAuthPushEvent, BrowserPreviewPushEvent, DeepLinkReceivedPushEvent,
-        ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent, HostWakePushEvent,
-        MenuActionEvent, NotificationClickedPushEvent, ProviderAuthChangedPushEvent,
-        RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
+        ExitPromptDismissedEvent, ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent,
+        HostWakePushEvent, MenuActionEvent, NotificationClickedPushEvent,
+        ProviderAuthChangedPushEvent, RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
         ScheduledTasksChangedPushEvent, ThreadsAutoArchivedPushEvent, UpdaterStateEvent,
         WorkspaceDirsChangedPushEvent, WorkspaceLaunchRequestedPushEvent,
         WorktreeCreationProgressPushEvent, collect_ipc_events,
@@ -591,7 +592,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 239 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 241 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -603,8 +604,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        239,
-        "expected exact 239 Tauri IPC commands under src/commands/"
+        241,
+        "expected exact 241 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();
@@ -852,14 +853,15 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     assert_eq!(child_envelope.code, CommandFailureCode::MainWindowRequired);
 }
 
-/// Mounts all 18 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// Mounts all 19 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
 /// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
 #[test]
-fn mock_app_emits_and_receives_all_18_typed_events() {
+fn mock_app_emits_and_receives_all_19_typed_events() {
     assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
     assert_eq!(BrowserPreviewPushEvent::NAME, BROWSER_PREVIEW_EVENT);
     assert_eq!(DeepLinkReceivedPushEvent::NAME, DEEP_LINK_RECEIVED_EVENT);
     assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
+    assert_eq!(ExitPromptDismissedEvent::NAME, EXIT_PROMPT_DISMISSED_EVENT);
     assert_eq!(ExitSettlingEvent::NAME, EXIT_SETTLING_EVENT);
     assert_eq!(GitChangedPushEvent::NAME, GIT_CHANGED_EVENT);
     assert_eq!(HostWakePushEvent::NAME, HOST_WAKE_EVENT);
@@ -960,8 +962,19 @@ fn mock_app_emits_and_receives_all_18_typed_events() {
     );
     verify_event!(
         ExitPromptEvent,
-        ExitPromptEvent(RuntimeExitSummary::default()),
-        |ev: &ExitPromptEvent| assert!(!ev.0.has_pending_work())
+        ExitPromptEvent(ExitPromptPayload {
+            prompt_id: 7,
+            summary: RuntimeExitSummary::default(),
+        }),
+        |ev: &ExitPromptEvent| {
+            assert_eq!(ev.0.prompt_id, 7);
+            assert!(!ev.0.summary.has_pending_work());
+        }
+    );
+    verify_event!(
+        ExitPromptDismissedEvent,
+        ExitPromptDismissedEvent(ExitPromptDismissedPayload { prompt_id: 7 }),
+        |ev: &ExitPromptDismissedEvent| assert_eq!(ev.0.prompt_id, 7)
     );
     verify_event!(
         ExitSettlingEvent,
@@ -1114,7 +1127,7 @@ fn mock_app_emits_and_receives_all_18_typed_events() {
     let fired = received.lock().expect("lock");
     assert_eq!(
         fired.len(),
-        18,
-        "all 18 typed events must fire and deserialize"
+        19,
+        "all 19 typed events must fire and deserialize"
     );
 }

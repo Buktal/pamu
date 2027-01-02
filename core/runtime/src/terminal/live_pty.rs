@@ -15,6 +15,7 @@ use std::{
 use pamu_platform::process::ManagedProcessGuard;
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::Notify;
+use vte::{Parser, Perform};
 
 use crate::RuntimeError;
 
@@ -22,6 +23,10 @@ use super::{backpressure::ReaderBackpressure, shell::apply_clean_terminal_env};
 
 /// Read chunk buffer size for blocking PTY reads.
 const PTY_READ_CHUNK_BYTES: usize = 4096;
+
+/// Short startup arming window after which `ConptyInitialDsrFilter` permanently disarms
+/// even if ConPTY emitted no initial `\x1b[6n]` probe or printable output.
+pub(super) const CONPTY_INITIAL_DSR_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Command specification used to spawn a PTY process directly (interactive shell or temp script).
 pub(crate) struct PtyLaunchCommand {
@@ -348,20 +353,60 @@ pub(super) fn spawn_reader_thread(
         });
 }
 
-/// Incremental byte filter answering ConPTY's initial `ESC[6n]` cursor-position probe once,
-/// holding back any trailing partial `ESC[6n` prefix (up to 3 bytes) across read boundaries.
+/// Minimal `vte::Perform` observer flagging the first normal non-whitespace printable output.
 #[derive(Default)]
+struct PrintableOutputDetector {
+    saw_printable: bool,
+}
+
+impl Perform for PrintableOutputDetector {
+    fn print(&mut self, c: char) {
+        if !c.is_whitespace() {
+            self.saw_printable = true;
+        }
+    }
+}
+
+/// Incremental byte filter answering ConPTY's initial `ESC[6n]` cursor-position probe at most once.
+/// Permanently disarms after answering the probe, receiving the first normal non-whitespace
+/// printable character (outside VT/CSI/OSC escape sequences), or elapsing `CONPTY_INITIAL_DSR_TIMEOUT`
+/// so later interactive TUI cursor queries pass straight through to the frontend terminal.
 pub(super) struct ConptyInitialDsrFilter {
     tail: Vec<u8>,
-    answered: bool,
+    parser: Parser,
+    started_at: Instant,
+    timeout: Duration,
+    disarmed: bool,
+}
+
+impl Default for ConptyInitialDsrFilter {
+    fn default() -> Self {
+        Self::new_at(Instant::now(), CONPTY_INITIAL_DSR_TIMEOUT)
+    }
 }
 
 impl ConptyInitialDsrFilter {
     const DSR_PROBE: &'static [u8] = b"\x1b[6n";
 
-    /// Processes `slice` and returns `(forward_bytes, matched_initial_dsr)`.
+    /// Constructs a filter armed from `started_at` with an explicit disarmament `timeout`.
+    pub(super) fn new_at(started_at: Instant, timeout: Duration) -> Self {
+        Self {
+            tail: Vec::new(),
+            parser: Parser::new(),
+            started_at,
+            timeout,
+            disarmed: false,
+        }
+    }
+
+    /// Processes `slice` at the current wall-clock instant and returns `(forward_bytes, matched_initial_dsr)`.
     pub(super) fn feed(&mut self, slice: &[u8]) -> (Vec<u8>, bool) {
-        if self.answered || slice.is_empty() {
+        self.feed_at(slice, Instant::now())
+    }
+
+    /// Processes `slice` at `now` and returns `(forward_bytes, matched_initial_dsr)`.
+    pub(super) fn feed_at(&mut self, slice: &[u8], now: Instant) -> (Vec<u8>, bool) {
+        if self.disarmed || (slice.is_empty() && self.tail.is_empty()) {
             return (slice.to_vec(), false);
         }
         let mut combined = Vec::with_capacity(self.tail.len() + slice.len());
@@ -369,22 +414,34 @@ impl ConptyInitialDsrFilter {
         combined.extend_from_slice(slice);
         self.tail.clear();
 
-        if let Some(pos) = find_subslice(&combined, Self::DSR_PROBE) {
-            self.answered = true;
-            let mut stripped = Vec::with_capacity(combined.len() - Self::DSR_PROBE.len());
-            stripped.extend_from_slice(&combined[..pos]);
-            stripped.extend_from_slice(&combined[pos + Self::DSR_PROBE.len()..]);
-            return (stripped, true);
+        if now.saturating_duration_since(self.started_at) >= self.timeout {
+            self.disarmed = true;
+            return (combined, false);
         }
 
-        let hold_len = (1..Self::DSR_PROBE.len())
-            .rev()
-            .find(|&prefix_len| combined.ends_with(&Self::DSR_PROBE[..prefix_len]))
-            .unwrap_or(0);
-        if hold_len > 0 {
-            let split_at = combined.len() - hold_len;
-            self.tail.extend_from_slice(&combined[split_at..]);
-            combined.truncate(split_at);
+        let mut detector = PrintableOutputDetector::default();
+        for idx in 0..combined.len() {
+            if combined[idx] == 0x1B {
+                if combined[idx..].starts_with(Self::DSR_PROBE) {
+                    self.disarmed = true;
+                    let mut stripped = Vec::with_capacity(combined.len() - Self::DSR_PROBE.len());
+                    stripped.extend_from_slice(&combined[..idx]);
+                    stripped.extend_from_slice(&combined[idx + Self::DSR_PROBE.len()..]);
+                    return (stripped, true);
+                }
+                let remaining = &combined[idx..];
+                if remaining.len() < Self::DSR_PROBE.len() && Self::DSR_PROBE.starts_with(remaining)
+                {
+                    self.tail.extend_from_slice(remaining);
+                    combined.truncate(idx);
+                    return (combined, false);
+                }
+            }
+            self.parser.advance(&mut detector, &combined[idx..=idx]);
+            if detector.saw_printable {
+                self.disarmed = true;
+                return (combined, false);
+            }
         }
         (combined, false)
     }
@@ -393,14 +450,4 @@ impl ConptyInitialDsrFilter {
     pub(super) fn flush(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.tail)
     }
-}
-
-/// Finds the first byte offset of `needle` inside `haystack`.
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
 }

@@ -320,6 +320,7 @@ impl PullRequestService {
         forge_hint: PullRequestRefForgeHint,
     ) -> Result<ResolvedCheckoutTarget, RuntimeError> {
         let remotes = resolve_pr_remotes(ctx, None)
+            .await
             .map_err(|msg| RuntimeError::PullRequest(PullRequestError::CommandFailed(msg)))?
             .ok_or(RuntimeError::PullRequest(PullRequestError::UnsupportedHost))?;
         let repo = remotes.target_repo;

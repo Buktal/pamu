@@ -1129,6 +1129,88 @@ mod shared_deep_modules {
         assert_eq!(questions[0].options[0].label, "opt-a");
     }
 
+    #[test]
+    fn elicitation_unwraps_nullable_scalar_and_array_unions_and_omits_empty_values() {
+        use std::collections::BTreeMap;
+
+        use pamu_provider_api::{Interaction, InteractionReply, QuestionAnswer};
+        use serde_json::json;
+
+        let schema = json!({
+            "type": "object",
+            "required": ["tag", "retries", "enabled", "ratio", "modes"],
+            "properties": {
+                "tag": { "type": ["string", "null"], "title": "Tag" },
+                "retries": { "type": ["null", "integer"], "minimum": 0, "maximum": 5 },
+                "enabled": { "type": ["boolean", "null"] },
+                "ratio": { "type": ["number", "null"] },
+                "modes": {
+                    "type": ["array", "null"],
+                    "items": { "enum": ["fast", "safe"] }
+                }
+            }
+        });
+        let (Interaction::Question { questions }, spec) =
+            crate::elicitation::parse_json_schema_elicitation_form("Optional fields", &schema)
+                .expect("nullable scalar/array schema should parse")
+        else {
+            panic!("expected question interaction");
+        };
+        assert_eq!(questions.len(), 5);
+        assert!(questions.iter().all(|q| !q.required));
+        assert!(spec.fields.iter().all(|(_, _, req)| !*req));
+
+        let mut answers = BTreeMap::new();
+        answers.insert(
+            "tag".to_string(),
+            QuestionAnswer::Text {
+                text: "   ".to_string(),
+            },
+        );
+        answers.insert(
+            "retries".to_string(),
+            QuestionAnswer::Text {
+                text: "2".to_string(),
+            },
+        );
+        answers.insert(
+            "modes".to_string(),
+            QuestionAnswer::Choices {
+                option_ids: Vec::new(),
+            },
+        );
+        let content = crate::elicitation::build_json_elicitation_content(
+            &spec,
+            InteractionReply::Answer { answers },
+        )
+        .expect("nullable answers should serialize");
+        assert_eq!(content.len(), 1);
+        assert_eq!(content.get("retries"), Some(&json!(2)));
+        assert!(!content.contains_key("tag"));
+        assert!(!content.contains_key("enabled"));
+        assert!(!content.contains_key("ratio"));
+        assert!(!content.contains_key("modes"));
+
+        for bad_type in [
+            json!([]),
+            json!(["null"]),
+            json!(["string"]),
+            json!(["string", "integer"]),
+            json!(["string", "integer", "null"]),
+            json!(["object", "null"]),
+            json!(["string", 123]),
+        ] {
+            let bad = json!({
+                "type": "object",
+                "properties": { "field": { "type": bad_type } }
+            });
+            assert!(
+                crate::elicitation::parse_json_schema_elicitation_form("Bad", &bad).is_none(),
+                "expected invalid type array {bad_type} to be rejected"
+            );
+        }
+    }
+
     /// Verifies `filter_by_workspace` short-circuits on `None` and matches symlinked and
     /// Windows-formatted workspace paths identically to `workspace_matches`.
     #[tokio::test]
@@ -1664,5 +1746,119 @@ mod session_scan {
             min_idx,
             max_idx
         );
+    }
+}
+mod catalog_reconcile {
+    use pamu_provider_api::{
+        CustomModelConfig, ModelInfo, ProviderCatalog, ProviderError, SlashCommandInfo,
+        SlashCommandSource,
+    };
+
+    use crate::{
+        auth::ApiEndpointError,
+        models::{merge_api_discovered_models, reconcile_api_key_catalog},
+    };
+
+    /// Verifies API-key catalog reconciliation preserves native slash commands and model
+    /// capabilities while additively merging remote `/v1/models` and custom model entries.
+    #[test]
+    fn reconcile_api_key_catalog_preserves_native_metadata_and_slash_commands() {
+        let native = ProviderCatalog {
+            models: vec![ModelInfo {
+                id: "claude-sonnet-4-5".into(),
+                display_name: "Claude Sonnet 4.5".into(),
+                description: Some("Fast balanced model".into()),
+                supports_vision: true,
+                supports_tools: None,
+                effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+                default_effort: Some("medium".into()),
+                context_window: None,
+            }],
+            slash_commands: vec![SlashCommandInfo {
+                name: "review".into(),
+                description: Some("Review code".into()),
+                argument_hint: None,
+                source: SlashCommandSource::Native,
+            }],
+        };
+        let remote = vec![
+            ModelInfo {
+                id: "claude-sonnet-4-5".into(),
+                display_name: "claude-sonnet-4-5".into(),
+                description: None,
+                supports_vision: false,
+                supports_tools: Some(true),
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: Some(200_000),
+            },
+            ModelInfo {
+                id: "deepseek-chat".into(),
+                display_name: "DeepSeek Chat".into(),
+                description: None,
+                supports_vision: false,
+                supports_tools: None,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: Some(128_000),
+            },
+        ];
+
+        let mut merged_models = native.models.clone();
+        merge_api_discovered_models(&mut merged_models, remote.clone());
+        assert_eq!(merged_models.len(), 2);
+        assert_eq!(merged_models[0].display_name, "Claude Sonnet 4.5");
+        assert!(merged_models[0].supports_vision);
+        assert_eq!(merged_models[0].supports_tools, Some(true));
+        assert_eq!(
+            merged_models[0].effort_levels,
+            vec!["low", "medium", "high"]
+        );
+        assert_eq!(merged_models[0].default_effort.as_deref(), Some("medium"));
+        assert_eq!(merged_models[0].context_window, Some(200_000));
+        assert_eq!(merged_models[1].id, "deepseek-chat");
+
+        let custom = vec![CustomModelConfig {
+            id: "my-custom".into(),
+            display_name: Some("My Custom".into()),
+            supports_vision: true,
+            effort_levels: vec!["high".into()],
+            default_effort: Some("high".into()),
+            pricing: Default::default(),
+        }];
+        let catalog =
+            reconcile_api_key_catalog(Ok(native.clone()), vec![Ok(remote)], &custom, Vec::new())
+                .unwrap();
+        assert_eq!(catalog.slash_commands.len(), 1);
+        assert_eq!(catalog.slash_commands[0].name, "review");
+        assert_eq!(catalog.models.len(), 3);
+        assert_eq!(
+            catalog.models[0].effort_levels,
+            vec!["low", "medium", "high"]
+        );
+        assert!(catalog.models[0].supports_vision);
+        assert_eq!(catalog.models[1].id, "deepseek-chat");
+        assert_eq!(catalog.models[2].id, "my-custom");
+
+        // HTTP 404 on /v1/models keeps native catalog cleanly without failing.
+        let catalog_404 = reconcile_api_key_catalog(
+            Ok(native.clone()),
+            vec![Err(ApiEndpointError::HttpStatus(404))],
+            &[],
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(catalog_404.models.len(), 1);
+        assert_eq!(catalog_404.slash_commands.len(), 1);
+
+        // HTTP 401 on all endpoints surfaces AuthFailed even if native returned static models.
+        let err_401 = reconcile_api_key_catalog(
+            Ok(native),
+            vec![Err(ApiEndpointError::Unauthorized(401))],
+            &[],
+            Vec::new(),
+        )
+        .unwrap_err();
+        assert!(matches!(err_401, ProviderError::AuthFailed(_)));
     }
 }

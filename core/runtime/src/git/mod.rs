@@ -6,7 +6,7 @@ mod branch;
 pub(crate) mod cli;
 mod cli_process;
 mod commit;
-mod diff;
+pub(crate) mod diff;
 mod history;
 pub mod locks;
 pub(crate) mod remote;
@@ -21,6 +21,7 @@ mod watcher;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::branch::extract_untracked_overwrite_paths;
 pub use self::cli::GitBinaryPolicy;
 pub use self::remote_delivery::classify_git_push_failure;
 pub use self::service::GitService;

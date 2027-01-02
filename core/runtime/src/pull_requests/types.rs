@@ -318,6 +318,9 @@ pub struct PullRequestSnapshot {
     pub head_branch: String,
     #[serde(default)]
     pub head_owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub is_cross_repository: Option<bool>,
     pub base_branch: String,
     pub author_login: Option<String>,
     pub review_decision: PullRequestReviewDecision,

@@ -882,3 +882,127 @@ w7iyKU0=\n\
     .expect("updater client builder must accept merged custom root CA");
     drop(client);
 }
+
+// Verifies background checks skip Dev builds and preserve Status::Downloaded on periodic ticks.
+#[test]
+fn background_checks_skip_dev_builds_and_preserve_downloaded_state() {
+    assert!(!should_enable_background_checks(
+        true,
+        DesktopUpdatePackagingKind::Dev
+    ));
+    assert!(!should_enable_background_checks(
+        false,
+        DesktopUpdatePackagingKind::Nsis
+    ));
+    for kind in [
+        DesktopUpdatePackagingKind::Nsis,
+        DesktopUpdatePackagingKind::Dmg,
+        DesktopUpdatePackagingKind::Appimage,
+        DesktopUpdatePackagingKind::Deb,
+    ] {
+        assert!(should_enable_background_checks(true, kind));
+    }
+
+    assert!(!should_run_background_check(
+        true,
+        DesktopUpdateStatus::Downloaded
+    ));
+    assert!(!should_run_background_check(
+        true,
+        DesktopUpdateStatus::Downloading
+    ));
+    assert!(!should_run_background_check(
+        true,
+        DesktopUpdateStatus::Preparing
+    ));
+    assert!(!should_run_background_check(
+        true,
+        DesktopUpdateStatus::Installing
+    ));
+    assert!(!should_run_background_check(
+        false,
+        DesktopUpdateStatus::Idle
+    ));
+    for runnable in [
+        DesktopUpdateStatus::Idle,
+        DesktopUpdateStatus::UpToDate,
+        DesktopUpdateStatus::Available,
+        DesktopUpdateStatus::Error,
+    ] {
+        assert!(should_run_background_check(true, runnable));
+    }
+}
+
+// Verifies immediate Preparing transition before 5s re-verification and clean exit into Withdrawn/Superseded/Retry.
+#[test]
+fn install_prepare_transitions_immediately_and_recovers_on_abort_or_failure() {
+    let mut data = idle_data(nsis_packaging());
+    data.apply_check_available(
+        sample_release("0.2.0", "https://example.com/pamu-0.2.0.exe"),
+        None,
+        "2026-12-23T00:00:00Z".into(),
+    );
+    data.apply_download_complete("0.2.0".into(), vec![7; 256]);
+    assert_eq!(data.state.status, DesktopUpdateStatus::Downloaded);
+
+    // Entering Preparing immediately keeps verified bytes intact for subsequent re-verification or retry.
+    data.apply_install_prepare();
+    assert_eq!(data.state.status, DesktopUpdateStatus::Preparing);
+    assert!(data.verified_bytes_for("0.2.0").is_some());
+
+    // Failure after Preparing rolls back cleanly to Downloaded with retry enabled.
+    data.apply_install_failure(UpdaterMessageCode::HostExiting, None, "err-prep".into());
+    assert_eq!(data.state.status, DesktopUpdateStatus::Downloaded);
+    assert!(data.state.can_retry);
+
+    // Withdrawal during Preparing clears verified bytes and lands in UpToDate.
+    data.apply_install_prepare();
+    data.apply_check_no_update("2026-12-23T00:01:00Z".into());
+    assert_eq!(data.state.status, DesktopUpdateStatus::UpToDate);
+    assert!(data.verified_bytes_for("0.2.0").is_none());
+}
+
+// Verifies non-blocking try_lock contention returns current state immediately and background checks skip Downloaded.
+#[tokio::test]
+async fn check_and_download_use_non_blocking_try_lock_and_background_preserves_downloaded() {
+    let lock = tokio::sync::Mutex::new(());
+    let inner = std::sync::Mutex::new(idle_data(nsis_packaging()));
+    {
+        let mut guard = inner.lock().expect("lock");
+        guard.apply_download_complete("0.9.0".into(), vec![1, 2, 3]);
+    }
+
+    // Background check preserves Status::Downloaded without entering Checking; manual check remains allowed.
+    assert!(should_skip_update_check(
+        DesktopUpdateStatus::Downloaded,
+        true
+    ));
+    assert!(!should_skip_update_check(
+        DesktopUpdateStatus::Downloaded,
+        false
+    ));
+    assert!(should_skip_update_check(
+        DesktopUpdateStatus::Downloading,
+        false
+    ));
+    assert!(should_skip_update_check(
+        DesktopUpdateStatus::Preparing,
+        false
+    ));
+    assert!(should_skip_update_check(
+        DesktopUpdateStatus::Installing,
+        false
+    ));
+
+    // When unlocked, try_lock succeeds immediately.
+    let held = try_lock_action_or_snapshot(&lock, &inner)
+        .expect("unlocked action_lock must succeed via try_lock");
+    // While held, concurrent check/download calls immediately receive the current state snapshot without blocking.
+    let busy_snapshot = try_lock_action_or_snapshot(&lock, &inner)
+        .expect_err("held action_lock must return current snapshot immediately");
+    assert_eq!(busy_snapshot.status, DesktopUpdateStatus::Downloaded);
+    assert_eq!(busy_snapshot.downloaded_version.as_deref(), Some("0.9.0"));
+    drop(held);
+
+    assert!(try_lock_action_or_snapshot(&lock, &inner).is_ok());
+}

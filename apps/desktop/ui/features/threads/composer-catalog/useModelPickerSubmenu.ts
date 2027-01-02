@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { isImeComposing } from "@/lib/ime";
 import type { ProviderInstanceSwitchControl } from "./ModelPickerSections";
 
 // Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.
@@ -81,7 +82,13 @@ export function useModelPickerSubmenu(
 
   const handleContentKeyDownCapture = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (!submenuOpen || event.key !== "Escape") return;
+      if (
+        !submenuOpen ||
+        event.key !== "Escape" ||
+        isImeComposing(event.nativeEvent)
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       setSubmenuOpen(false);

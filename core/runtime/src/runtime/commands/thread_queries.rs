@@ -311,7 +311,7 @@ impl AgentRuntime {
         })
     }
 
-    /// Interrupts the currently active, pre-dispatch, or queued post-compaction turn on `thread_id`
+    /// Interrupts the currently active or pre-dispatch turn on `thread_id`
     /// and cascades cancellation to any active MCP child turns.
     pub(crate) async fn interrupt_active_turn_for_thread(
         &self,
@@ -322,7 +322,7 @@ impl AgentRuntime {
         Ok(cancelled)
     }
 
-    /// Interrupts any active, pre-dispatch, or queued post-compaction turn on `thread_id` alone.
+    /// Interrupts any active or pre-dispatch turn on `thread_id` alone.
     pub(crate) async fn interrupt_active_turn_single_thread(
         &self,
         thread_id: Uuid,
@@ -340,13 +340,6 @@ impl AgentRuntime {
                         .pre_dispatch_turns
                         .get(&thread_id)
                         .map(|pre| pre.turn_id)
-                })
-                .or_else(|| {
-                    state
-                        .compactions
-                        .post_compaction_turns
-                        .get(&thread_id)
-                        .and_then(|q| q.front().map(|t| t.turn_id))
                 })
         };
         let Some(turn_id) = active_turn_id else {

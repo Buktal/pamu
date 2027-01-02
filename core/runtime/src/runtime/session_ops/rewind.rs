@@ -127,7 +127,9 @@ impl AgentRuntime {
         .await
     }
 
-    /// Validates turn-1 rewind preconditions (mutability, idle/no-compaction, instance, capabilities).
+    /// Validates turn-1 rewind preconditions (mutability, compaction/interaction state, and instance).
+    /// Turn-1 rewind creates a clean zero-turn child thread without invoking native session fork,
+    /// so `fork_session` and `fork_at_turn` capabilities are not required.
     async fn prepare_first_turn_rewind_plan(
         &self,
         request: &RewindThreadRequest,
@@ -136,22 +138,13 @@ impl AgentRuntime {
         target_attachments: Vec<TurnAttachmentMeta>,
     ) -> Result<PreparedRewindPlan, RuntimeError> {
         let requested_title = normalize_optional_title(request.title.as_deref())?;
-        let (negotiated_caps, _) =
-            check_fork_turn_state(self, request.source_thread_id, false).await?;
+        let _ = check_fork_turn_state(self, request.source_thread_id, false).await?;
 
         let target_instance_id = target_turn_instance_id
             .unwrap_or(&source_thread.instance_id)
             .to_string();
-        let (target_instance, target_adapter) =
+        let (target_instance, _target_adapter) =
             self.resolve_fork_target_instance(&source_thread, &target_instance_id, request.target)?;
-        self.validate_effective_fork_capabilities(
-            &source_thread.instance_id,
-            &target_instance_id,
-            &target_instance,
-            target_adapter.as_ref(),
-            negotiated_caps,
-            true,
-        )?;
 
         Ok(PreparedRewindPlan {
             source_thread_id: source_thread.id,

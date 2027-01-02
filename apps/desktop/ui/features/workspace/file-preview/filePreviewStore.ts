@@ -8,7 +8,8 @@ import type {
 } from "@pamu/contracts";
 import { create } from "zustand";
 import { readWorkspaceFilePreview, writeWorkspaceFile } from "@/agent/client";
-import { CommandFailure } from "@/agent/errors";
+import { CommandFailure, hasCommandFailureCode } from "@/agent/errors";
+import { invalidateWorkspaceMarkdownImages } from "@/components/markdown";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
@@ -26,8 +27,11 @@ import {
   type PreviewReadTarget,
 } from "./filePreviewRequests";
 import {
+  applyPreviewReadResult,
   applySavedPreviewToTab,
+  areWorkspaceFilePreviewsEqual,
   createEditStateFromPreview,
+  deleteMapKeysByPrefix,
   evictExcessPreviewPayloads,
   findOldestEvictableTab,
   isPreviewEditable,
@@ -39,6 +43,7 @@ import {
   reconcileExternalPreviewForEditingTab,
   removePreviewRootPaths,
   removePreviewTab as removeTab,
+  resolveRequestedLineRange,
   retargetPreviewRootPaths,
   type SaveFileTabResult,
   updatePreviewTab,
@@ -156,6 +161,7 @@ function trimPreviewPayloads(
 class FilePreviewActions {
   private clock = 0;
   private token = 0;
+  private readonly loadTokens = new Map<string, number>();
   private readonly externalCheckTokens = new Map<string, number>();
   private readonly reads: PreviewReadQueue;
 
@@ -171,41 +177,34 @@ class FilePreviewActions {
     }) => Promise<WorkspaceFilePreview>,
   ) {
     this.reads = new PreviewReadQueue(read, (request, result) => {
+      const key = `${request.rootKey}\0${request.relativePath}`;
+      if (this.loadTokens.get(key) !== request.token) return;
+      this.loadTokens.delete(key);
       const state = this.store.get();
       const tab = state.byRoot[request.rootKey]?.tabs.find(
         (item) => item.relativePath === request.relativePath,
       );
-      if (tab?.status.kind !== "loading" || tab.status.token !== request.token)
+      if (!tab || tab.edit !== null) return;
+      if (
+        result.kind === "ready" &&
+        tab.status.kind === "ready" &&
+        areWorkspaceFilePreviewsEqual(tab.status.preview, result.preview)
+      ) {
         return;
+      }
+      if (result.kind === "evicted" && tab.status.kind === "ready") return;
+      const executionPath = state.byRoot[request.rootKey].target.executionPath;
       const byRoot = updateTab(
         state.byRoot,
         request.rootKey,
         request.relativePath,
-        (current) => ({
-          ...current,
-          viewMode:
-            result.kind === "ready" &&
-            result.preview.kind === "text" &&
-            result.preview.truncated
-              ? "source"
-              : current.viewMode,
-          status:
-            result.kind === "ready"
-              ? {
-                  kind: "ready",
-                  preview: result.preview,
-                  payloadBytes: previewPayloadBytes(result.preview),
-                }
-              : result.kind === "evicted"
-                ? { kind: "evicted" }
-                : {
-                    kind: "error",
-                    error: sanitizePreviewErrorMessage(
-                      extractErrorMessage(result.error) ?? result.error,
-                      state.byRoot[request.rootKey].target.executionPath,
-                    ),
-                  },
-        }),
+        (current) =>
+          applyPreviewReadResult(current, result, (err) =>
+            sanitizePreviewErrorMessage(
+              extractErrorMessage(err) ?? err,
+              executionPath,
+            ),
+          ),
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...state, byRoot }) });
     });
@@ -220,19 +219,7 @@ class FilePreviewActions {
       reviewComment?: CodeReviewCommentTarget | null;
     },
   ): Promise<OpenFileTabResult> => {
-    const requestedLine =
-      target.targetLine !== undefined &&
-      Number.isInteger(target.targetLine) &&
-      target.targetLine > 0
-        ? target.targetLine
-        : null;
-    const requestedEndLine =
-      requestedLine !== null &&
-      target.targetEndLine !== undefined &&
-      Number.isInteger(target.targetEndLine) &&
-      target.targetEndLine >= requestedLine
-        ? target.targetEndLine
-        : requestedLine;
+    const requestedRange = resolveRequestedLineRange(target);
     const nextReviewComment =
       target.reviewComment !== undefined ? target.reviewComment : undefined;
     const existing = this.store
@@ -241,7 +228,7 @@ class FilePreviewActions {
         (tab) => tab.relativePath === target.relativePath,
       );
     const forceSourceView =
-      requestedLine !== null || nextReviewComment !== undefined;
+      requestedRange !== null || nextReviewComment !== undefined;
     if (existing) {
       if (forceSourceView) {
         const byRoot = updateTab(
@@ -251,15 +238,9 @@ class FilePreviewActions {
           (tab) => ({
             ...tab,
             viewMode: "source",
-            ...(requestedLine !== null
-              ? {
-                  targetLine: {
-                    line: requestedLine,
-                    endLine: requestedEndLine ?? requestedLine,
-                    nonce: ++this.clock,
-                  },
-                }
-              : { targetLine: undefined }),
+            targetLine: requestedRange
+              ? { ...requestedRange, nonce: ++this.clock }
+              : undefined,
             ...(nextReviewComment !== undefined
               ? { reviewComment: nextReviewComment }
               : {}),
@@ -279,6 +260,7 @@ class FilePreviewActions {
       const oldest = findOldestEvictableTab(byRoot);
       if (!oldest) return { ok: false, reason: "dirty_tab_limit" };
       this.reads.cancel(oldest.rootKey, oldest.tab.relativePath);
+      this.loadTokens.delete(`${oldest.rootKey}\0${oldest.tab.relativePath}`);
       byRoot = removeTab(byRoot, oldest.rootKey, oldest.tab.relativePath);
     }
     const root = byRoot[target.rootKey] ?? {
@@ -300,14 +282,8 @@ class FilePreviewActions {
               viewMode: forceSourceView ? "source" : "rendered",
               wrapLines: useSettingsStore.getState().settings.codeWordWrap,
               lastUsed: ++this.clock,
-              ...(requestedLine !== null
-                ? {
-                    targetLine: {
-                      line: requestedLine,
-                      endLine: requestedEndLine ?? requestedLine,
-                      nonce: ++this.clock,
-                    },
-                  }
+              ...(requestedRange
+                ? { targetLine: { ...requestedRange, nonce: ++this.clock } }
                 : {}),
               ...(nextReviewComment !== undefined
                 ? { reviewComment: nextReviewComment }
@@ -355,6 +331,7 @@ class FilePreviewActions {
   // Closes one tab, cancels its queued read, and restores the adjacent selected tab if needed.
   closeFileTab = (rootKey: string, relativePath: string): void => {
     this.reads.cancel(rootKey, relativePath);
+    this.loadTokens.delete(`${rootKey}\0${relativePath}`);
     this.externalCheckTokens.delete(`${rootKey}\0${relativePath}`);
     const byRoot = removeTab(this.store.get().byRoot, rootKey, relativePath);
     this.store.set({ byRoot });
@@ -381,6 +358,7 @@ class FilePreviewActions {
     if (result.remappedPaths.length === 0) return;
     for (const { from } of result.remappedPaths) {
       this.reads.cancel(rootKey, from);
+      this.loadTokens.delete(`${rootKey}\0${from}`);
       this.externalCheckTokens.delete(`${rootKey}\0${from}`);
     }
     this.store.set({ byRoot: result.byRoot });
@@ -391,7 +369,10 @@ class FilePreviewActions {
       if (tab?.edit !== null && tab?.edit !== undefined) {
         void this.checkExternalModification(rootKey, path);
       } else {
-        void this.load(rootKey, path, true);
+        void this.load(rootKey, path, {
+          replacePending: true,
+          silent: tab?.status.kind === "ready",
+        });
       }
     }
   };
@@ -406,6 +387,7 @@ class FilePreviewActions {
     if (removedPaths.length === 0) return;
     for (const path of removedPaths) {
       this.reads.cancel(rootKey, path);
+      this.loadTokens.delete(`${rootKey}\0${path}`);
       this.externalCheckTokens.delete(`${rootKey}\0${path}`);
     }
     this.store.set({ byRoot });
@@ -423,9 +405,8 @@ class FilePreviewActions {
   closeExecutionRootTabs = (rootKey: string): void => {
     this.reads.cancel(rootKey);
     const prefix = `${rootKey}\0`;
-    for (const key of this.externalCheckTokens.keys()) {
-      if (key.startsWith(prefix)) this.externalCheckTokens.delete(key);
-    }
+    deleteMapKeysByPrefix(this.loadTokens, prefix);
+    deleteMapKeysByPrefix(this.externalCheckTokens, prefix);
     const byRoot = { ...this.store.get().byRoot };
     delete byRoot[rootKey];
     this.store.set({ byRoot });
@@ -442,6 +423,7 @@ class FilePreviewActions {
   // Cancels queued preview reads, invalidates in-flight tokens, and clears all tab slices.
   reset = (): void => {
     this.reads.cancelAll();
+    this.loadTokens.clear();
     this.externalCheckTokens.clear();
     this.token += 1;
     this.clock = 0;
@@ -451,7 +433,7 @@ class FilePreviewActions {
     });
   };
 
-  // Refreshes retained contents without clobbering dirty edit buffers or evicted inactive payloads.
+  // Refreshes retained contents silently in the background without clobbering dirty buffers or scroll state.
   refreshExecutionRoot = async (
     rootKey: string,
     paths?: readonly string[],
@@ -467,7 +449,10 @@ class FilePreviewActions {
       targets.map((tab) =>
         tab.edit !== null
           ? this.checkExternalModification(rootKey, tab.relativePath)
-          : this.load(rootKey, tab.relativePath, true),
+          : this.load(rootKey, tab.relativePath, {
+              replacePending: true,
+              silent: tab.status.kind === "ready",
+            }),
       ),
     );
   };
@@ -578,6 +563,7 @@ class FilePreviewActions {
               ),
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...nextState, byRoot }) });
+      invalidateWorkspaceMarkdownImages(rootKey, [relativePath]);
       return { ok: true };
     } catch (error) {
       const isConflict =
@@ -617,7 +603,10 @@ class FilePreviewActions {
     relativePath: string,
   ): Promise<void> => {
     this.cancelEditMode(rootKey, relativePath);
-    await this.load(rootKey, relativePath, true);
+    await this.load(rootKey, relativePath, {
+      replacePending: true,
+      silent: true,
+    });
   };
 
   // Non-destructively checks whether an open editing tab changed on disk without clobbering drafts or saved edits.
@@ -666,7 +655,10 @@ class FilePreviewActions {
         () => updated,
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...state, byRoot }) });
-    } catch {
+    } catch (error) {
+      if (!hasCommandFailureCode(error, "workspace_entry_not_found")) {
+        return;
+      }
       const state = this.store.get();
       const tab = state.byRoot[rootKey]?.tabs.find(
         (item) => item.relativePath === relativePath,
@@ -684,12 +676,13 @@ class FilePreviewActions {
     }
   }
 
-  // Loads one tab or awaits its coalesced request using a monotonic ownership token.
+  // Loads one tab or awaits its coalesced request, keeping ready content mounted when `silent` is set.
   private load(
     rootKey: string,
     relativePath: string,
-    replacePending = false,
+    options?: { replacePending?: boolean; silent?: boolean },
   ): Promise<void> {
+    const replacePending = options?.replacePending ?? false;
     const state = this.store.get();
     const root = state.byRoot[rootKey];
     const tab = root?.tabs.find((item) => item.relativePath === relativePath);
@@ -699,6 +692,7 @@ class FilePreviewActions {
       !replacePending && tab.status.kind === "loading"
         ? tab.status.token
         : ++this.token;
+    this.loadTokens.set(`${rootKey}\0${relativePath}`, token);
     const pending = this.reads.enqueue({
       workspaceId: root.target.workspaceId,
       worktreePath: root.target.worktreePath,
@@ -706,12 +700,14 @@ class FilePreviewActions {
       rootKey,
       token,
     });
-    this.store.set({
-      byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) => ({
-        ...current,
-        status: { kind: "loading", token },
-      })),
-    });
+    if (!(options?.silent && tab.status.kind === "ready")) {
+      this.store.set({
+        byRoot: updateTab(state.byRoot, rootKey, relativePath, (current) => ({
+          ...current,
+          status: { kind: "loading", token },
+        })),
+      });
+    }
     return pending;
   }
 }

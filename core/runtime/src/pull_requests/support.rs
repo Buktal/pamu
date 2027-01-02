@@ -6,14 +6,14 @@ use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use crate::{
     GitError, PullRequestError, RuntimeError,
     git::GitUnavailableReason,
-    git_delivery::{GitPushCommitSummary, LocalPrGitContext, PullRequestForgeKind},
+    git_delivery::{
+        GitPushCommitSummary, LocalPrGitContext, PullRequestForgeKind,
+        parse_remote_repository_async,
+    },
 };
 
 use super::{
-    provider::{
-        ParsedRemoteRepository, ProviderAuthProbe, build_compare_url_for_head,
-        parse_remote_repository,
-    },
+    provider::{ParsedRemoteRepository, ProviderAuthProbe, build_compare_url_for_head},
     service::ThreadLinkSync,
     types::{
         BranchPullRequestStatus, PreparePullRequestResult, PullRequestSnapshot,
@@ -32,8 +32,18 @@ pub(super) struct ResolvedPrRemotes {
     pub head_repository_key: Option<String>,
 }
 
-/// Resolves target remote selection, cross-repo fork coordinates, and candidate target remotes.
-pub(super) fn resolve_pr_remotes(
+impl ResolvedPrRemotes {
+    /// Returns `head_owner` only for cross-repository forks when constructing browser compare URLs.
+    pub(super) fn compare_head_owner(&self) -> Option<&str> {
+        self.is_cross_repo_fork
+            .then_some(self.head_owner.as_deref())
+            .flatten()
+    }
+}
+
+/// Resolves target remote selection, cross-repo fork coordinates, and candidate target remotes
+/// asynchronously using managed `ssh -G` host alias resolution when needed.
+pub(super) async fn resolve_pr_remotes(
     ctx: &LocalPrGitContext,
     target_remote_override: Option<&str>,
 ) -> Result<Option<ResolvedPrRemotes>, String> {
@@ -41,10 +51,10 @@ pub(super) fn resolve_pr_remotes(
         return Ok(None);
     }
     let push_remote_name = ctx.push_remote.clone();
-    let push_repo = ctx
-        .push_remote_url
-        .as_deref()
-        .and_then(parse_remote_repository);
+    let push_repo = match ctx.push_remote_url.as_deref() {
+        Some(url) => parse_remote_repository_async(url).await,
+        None => None,
+    };
 
     let trimmed_override = target_remote_override
         .map(str::trim)
@@ -72,8 +82,12 @@ pub(super) fn resolve_pr_remotes(
         return Ok(None);
     };
 
-    let Some(target_repo) = target_url.and_then(parse_remote_repository) else {
-        return Ok(None);
+    let target_repo = match target_url {
+        Some(url) => match parse_remote_repository_async(url).await {
+            Some(repo) => repo,
+            None => return Ok(None),
+        },
+        None => return Ok(None),
     };
 
     let is_cross_repo_fork = push_repo.as_ref().is_some_and(|push| {
@@ -87,7 +101,7 @@ pub(super) fn resolve_pr_remotes(
             .as_ref()
             .and_then(|push| push.owner().map(str::to_string))
     } else {
-        None
+        target_repo.owner().map(str::to_string)
     };
     let head_repository_key = if is_cross_repo_fork {
         push_repo.as_ref().map(|push| push.repository_key.clone())
@@ -95,34 +109,8 @@ pub(super) fn resolve_pr_remotes(
         None
     };
 
-    let available_target_remotes = ctx
-        .remote_urls
-        .iter()
-        .filter_map(|(name, url)| {
-            let repo = parse_remote_repository(url)?;
-            if is_known_unsupported_forge(repo.forge_kind) {
-                return None;
-            }
-            if let Some(push) = push_repo.as_ref()
-                && !repo.host.eq_ignore_ascii_case(&push.host)
-            {
-                return None;
-            }
-            let cross_fork = push_repo.as_ref().is_some_and(|push| {
-                push.host.eq_ignore_ascii_case(&repo.host)
-                    && !push
-                        .repository_key
-                        .eq_ignore_ascii_case(&repo.repository_key)
-            });
-            Some(PullRequestTargetRemote {
-                remote_name: name.clone(),
-                host: repo.host,
-                repository_key: repo.repository_key,
-                forge_kind: repo.forge_kind,
-                is_cross_repo_fork: cross_fork,
-            })
-        })
-        .collect();
+    let available_target_remotes =
+        collect_available_target_remotes(&ctx.remote_urls, push_repo.as_ref()).await;
 
     Ok(Some(ResolvedPrRemotes {
         target_repo,
@@ -135,8 +123,43 @@ pub(super) fn resolve_pr_remotes(
     }))
 }
 
+/// Resolves all candidate target remotes compatible with `push_repo`'s host asynchronously.
+async fn collect_available_target_remotes(
+    remote_urls: &[(String, String)],
+    push_repo: Option<&ParsedRemoteRepository>,
+) -> Vec<PullRequestTargetRemote> {
+    let mut targets = Vec::with_capacity(remote_urls.len());
+    for (name, url) in remote_urls {
+        let Some(repo) = parse_remote_repository_async(url).await else {
+            continue;
+        };
+        if is_known_unsupported_forge(repo.forge_kind) {
+            continue;
+        }
+        if let Some(push) = push_repo
+            && !repo.host.eq_ignore_ascii_case(&push.host)
+        {
+            continue;
+        }
+        let cross_fork = push_repo.is_some_and(|push| {
+            push.host.eq_ignore_ascii_case(&repo.host)
+                && !push
+                    .repository_key
+                    .eq_ignore_ascii_case(&repo.repository_key)
+        });
+        targets.push(PullRequestTargetRemote {
+            remote_name: name.clone(),
+            host: repo.host,
+            repository_key: repo.repository_key,
+            forge_kind: repo.forge_kind,
+            is_cross_repo_fork: cross_fork,
+        });
+    }
+    targets
+}
+
 /// Extracts `(branch, resolved_remotes, compare_url)` from `LocalPrGitContext` or returns an unavailable status.
-pub(super) fn extract_branch_and_remote(
+pub(super) async fn extract_branch_and_remote(
     ctx: &LocalPrGitContext,
 ) -> Result<(String, ResolvedPrRemotes, Option<String>), Box<BranchPullRequestStatus>> {
     if ctx.detached_head || ctx.current_branch.is_none() {
@@ -158,7 +181,7 @@ pub(super) fn extract_branch_and_remote(
             None,
         )));
     }
-    let Some(remotes) = resolve_pr_remotes(ctx, None).ok().flatten() else {
+    let Some(remotes) = resolve_pr_remotes(ctx, None).await.ok().flatten() else {
         return Err(Box::new(unavailable_branch_status(
             PullRequestUnavailableReason::UnsupportedHost,
             "Remote URL does not point to a supported pull-request host",
@@ -175,7 +198,7 @@ pub(super) fn extract_branch_and_remote(
     let compare_url = build_compare_url_for_head(
         &remotes.target_repo,
         base_branch,
-        remotes.head_owner.as_deref(),
+        remotes.compare_head_owner(),
         lookup_head,
     );
     Ok((branch, remotes, compare_url))

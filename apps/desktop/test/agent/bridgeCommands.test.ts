@@ -35,6 +35,7 @@ import {
   compactThread,
   createWorkspaceDirectory,
   createWorkspaceFile,
+  deleteWorkspaceEntryPermanently,
   exportThread,
   forkThread,
   generateCommitMessage,
@@ -474,6 +475,11 @@ describe("In-memory desktop bridge command wrappers", () => {
           parentDir: "src",
           kind: "file",
         }),
+        agent_delete_workspace_entry_permanently: () => ({
+          relativePath: "src/renamed.ts",
+          parentDir: "src",
+          kind: "file",
+        }),
         agent_git_watch_workspace: () => undefined,
         agent_list_worktree_start_refs: () => startRefs,
         agent_pr_list_thread_links: () => prLinks,
@@ -568,6 +574,16 @@ describe("In-memory desktop bridge command wrappers", () => {
     });
     expect(
       await trashWorkspaceEntry({
+        workspaceId: "ws-1",
+        relativePath: "src/renamed.ts",
+      }),
+    ).toEqual({
+      relativePath: "src/renamed.ts",
+      parentDir: "src",
+      kind: "file",
+    });
+    expect(
+      await deleteWorkspaceEntryPermanently({
         workspaceId: "ws-1",
         relativePath: "src/renamed.ts",
       }),
@@ -690,6 +706,14 @@ describe("In-memory desktop bridge command wrappers", () => {
         },
       },
       {
+        command: "agent_delete_workspace_entry_permanently",
+        args: {
+          workspaceId: "ws-1",
+          relativePath: "src/renamed.ts",
+          worktreePath: null,
+        },
+      },
+      {
         command: "agent_git_watch_workspace",
         args: { workspaceId: "ws-1", worktreePath: null },
       },
@@ -752,6 +776,7 @@ describe("In-memory desktop bridge command wrappers", () => {
           reconciledTurns: reconciled,
           uncleanExit: null,
           settingsRecovery: null,
+          vaultError: null,
         }),
         shell_open_log_dir: () => undefined,
         shell_open_provider_docs: () => undefined,
@@ -777,14 +802,15 @@ describe("In-memory desktop bridge command wrappers", () => {
       "docs-2",
     );
     await requestAppExit();
-    await cancelAppExit();
-    await confirmAppExit();
-    await ackExitPrompt();
+    await cancelAppExit(1);
+    await confirmAppExit(1);
+    await ackExitPrompt(1);
     await ackDraftsFlushed();
     expect(await getStartupRecovery()).toEqual({
       reconciledTurns: reconciled,
       uncleanExit: null,
       settingsRecovery: null,
+      vaultError: null,
     });
     await dismissUncleanExit();
     await openLocalLogDir();
@@ -827,9 +853,9 @@ describe("In-memory desktop bridge command wrappers", () => {
         args: { request: mcpImportReq },
       },
       { command: "shell_request_exit", args: undefined },
-      { command: "shell_cancel_exit", args: undefined },
-      { command: "shell_confirm_exit", args: undefined },
-      { command: "shell_ack_exit_prompt", args: undefined },
+      { command: "shell_cancel_exit", args: { promptId: 1 } },
+      { command: "shell_confirm_exit", args: { promptId: 1 } },
+      { command: "shell_ack_exit_prompt", args: { promptId: 1 } },
       { command: "shell_ack_drafts_flushed", args: undefined },
       { command: "shell_startup_recovery", args: undefined },
       { command: "shell_dismiss_unclean_exit", args: undefined },
@@ -976,7 +1002,10 @@ describe("In-memory desktop bridge command wrappers", () => {
     const fake = installFakeTauriBridge({
       handlers: {
         agent_steer_turn: () => ({ steerId: "st-1", turnId: "turn-9" }),
-        agent_regenerate_turn: () => ({ id: "turn-10" }),
+        agent_regenerate_turn: () => ({
+          turn: { id: "turn-10" },
+          skippedAttachmentCount: 1,
+        }),
         agent_git_generate_commit_message: () => ({
           message: "feat: add steer and regen",
         }),
@@ -1007,7 +1036,8 @@ describe("In-memory desktop bridge command wrappers", () => {
         reasoningEffort: "medium",
       },
     });
-    expect(regenRes.id).toBe("turn-10");
+    expect(regenRes.turn.id).toBe("turn-10");
+    expect(regenRes.skippedAttachmentCount).toBe(1);
 
     const commitRes = await generateCommitMessage({
       requestId: "req-commit-1",

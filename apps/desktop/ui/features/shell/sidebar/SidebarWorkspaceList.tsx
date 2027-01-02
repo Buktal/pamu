@@ -1,6 +1,7 @@
 /**
- * Renders the sortable list of workspace groups inside the left sidebar, supporting
- * drag/keyboard workspace reordering, attention-only expansion, pagination controls, and multi-select.
+ * Renders the sortable list of workspace groups and fallback unmatched-threads group inside
+ * the left sidebar, supporting drag/keyboard workspace reordering, attention-only expansion,
+ * pagination controls, and multi-select.
  */
 
 import {
@@ -39,6 +40,8 @@ import {
   type WorkspaceThreadGroup,
 } from "@/features/workspace/workspaceUtils";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
+import { UNMATCHED_THREADS_GROUP_ID } from "@/state";
+import { UnmatchedThreadsSidebarGroup } from "./UnmatchedThreadsSidebarGroup";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
 // Module-level sensor configs keep DndContext sensor options referentially stable across renders.
@@ -54,9 +57,10 @@ const WORKSPACE_KEYBOARD_SENSOR_OPTIONS = {
 const WORKSPACE_DRAG_MODIFIERS = [restrictToVerticalAxis];
 const NOOP_TOGGLE_COLLAPSE = () => {};
 
-// Finds the owning workspace ID for a thread ID across grouped workspaces, or null when absent.
-function findOwningWorkspaceId(
+// Finds the owning sidebar group ID (workspace ID or unmatched fallback ID) for a thread ID.
+export function findOwningSidebarGroupId(
   groups: readonly WorkspaceThreadGroup[],
+  unmatchedThreads: readonly Thread[],
   threadId: string | null,
 ): string | null {
   if (threadId === null) return null;
@@ -64,6 +68,9 @@ function findOwningWorkspaceId(
     if (group.threads.some((thread) => thread.id === threadId)) {
       return group.workspace.id;
     }
+  }
+  if (unmatchedThreads.some((thread) => thread.id === threadId)) {
+    return UNMATCHED_THREADS_GROUP_ID;
   }
   return null;
 }
@@ -75,7 +82,8 @@ function relocateWorkspaceFromSidebar(workspaceId: string): void {
 
 export interface SidebarWorkspaceListProps {
   groups: readonly WorkspaceThreadGroup[];
-  collapsedIds: Readonly<Record<string, boolean>>;
+  unmatchedThreads: Thread[];
+  collapsedIds: Readonly<Record<string, boolean | undefined>>;
   visibleUnpinnedLimits: Readonly<Record<string, number>>;
   attentionOnly: boolean;
   activeWorkspaceId: string | null;
@@ -93,7 +101,7 @@ export interface SidebarWorkspaceListProps {
   onShowMoreThreads: (workspaceId: string) => void;
   onSelectThread: (
     threadId: string,
-    workspaceId: string,
+    workspaceId: string | null,
     event?: MouseEvent<HTMLButtonElement>,
   ) => void;
   onQuickNewThread: (workspace: Workspace) => void;
@@ -111,9 +119,10 @@ export interface SidebarWorkspaceListProps {
   onRequestDeleteThread: (thread: Thread) => void;
 }
 
-// Renders the scrollable list of workspace groups and their threads inside the sidebar.
+// Renders the scrollable list of workspace groups, unmatched fallback group, and their threads.
 export function SidebarWorkspaceList({
   groups,
+  unmatchedThreads,
   collapsedIds,
   visibleUnpinnedLimits,
   attentionOnly,
@@ -145,9 +154,9 @@ export function SidebarWorkspaceList({
     () => groups.map(({ workspace }) => workspace.id),
     [groups],
   );
-  const activeThreadWorkspaceId = useMemo(
-    () => findOwningWorkspaceId(groups, activeThreadId),
-    [activeThreadId, groups],
+  const activeThreadGroupId = useMemo(
+    () => findOwningSidebarGroupId(groups, unmatchedThreads, activeThreadId),
+    [activeThreadId, groups, unmatchedThreads],
   );
   const sensors = useSensors(
     useSensor(MouseSensor, WORKSPACE_MOUSE_SENSOR_OPTIONS),
@@ -213,7 +222,7 @@ export function SidebarWorkspaceList({
               workspace={workspace}
               threads={ownedThreads}
               activeThreadId={
-                activeThreadWorkspaceId === workspace.id ? activeThreadId : null
+                activeThreadGroupId === workspace.id ? activeThreadId : null
               }
               multiSelectedThreadIds={multiSelectedThreadIds}
               isMultiSelectMode={isMultiSelectMode}
@@ -258,6 +267,37 @@ export function SidebarWorkspaceList({
           ))}
         </div>
       </SortableContext>
+      {unmatchedThreads.length > 0 && (
+        <div className="pb-2">
+          <UnmatchedThreadsSidebarGroup
+            threads={unmatchedThreads}
+            activeThreadId={
+              activeThreadGroupId === UNMATCHED_THREADS_GROUP_ID
+                ? activeThreadId
+                : null
+            }
+            isCollapsed={
+              attentionOnly
+                ? false
+                : Boolean(collapsedIds[UNMATCHED_THREADS_GROUP_ID])
+            }
+            locale={locale}
+            platform={platform}
+            logFilePath={logFilePath}
+            hostActionsAvailable={hostActionsAvailable}
+            exportingThreadId={exportingThreadId}
+            onToggleCollapse={
+              attentionOnly ? NOOP_TOGGLE_COLLAPSE : onToggleCollapse
+            }
+            onSelectThread={onSelectThread}
+            onRenameThread={onRenameThread}
+            onTogglePinThread={onTogglePinThread}
+            onArchiveThread={onArchiveThread}
+            onExportThread={onExportThread}
+            onRequestDeleteThread={onRequestDeleteThread}
+          />
+        </div>
+      )}
     </DndContext>
   );
 }

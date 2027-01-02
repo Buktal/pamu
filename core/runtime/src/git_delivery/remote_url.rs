@@ -1,7 +1,12 @@
 //! Git remote URL parsing, hosting forge inference, and browser compare URL construction
 //! shared across local Git push planning and pull-request providers.
 
-use super::types::PullRequestForgeKind;
+use super::{
+    ssh_alias::{
+        fold_canonical_ssh_hostname, lookup_cached_ssh_alias_hostname, resolve_ssh_alias_hostname,
+    },
+    types::PullRequestForgeKind,
+};
 
 /// Normalized hosting coordinates extracted from a Git remote URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +31,8 @@ impl ParsedRemoteRepository {
     }
 }
 
-/// Borrowed `(host, repository_key, head_branch, head_owner, head_repository_key)` coordinate shared across provider PR lookups.
+/// Borrowed `(host, repository_key, head_branch, head_owner, head_repository_key, is_cross_repository)`
+/// coordinate shared across provider PR/MR lookups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PullRequestBranchRef<'a> {
     pub host: &'a str,
@@ -34,10 +40,11 @@ pub struct PullRequestBranchRef<'a> {
     pub head_branch: &'a str,
     pub head_owner: Option<&'a str>,
     pub head_repository_key: Option<&'a str>,
+    pub is_cross_repository: bool,
 }
 
 impl<'a> PullRequestBranchRef<'a> {
-    /// Creates a borrowed pull-request branch reference.
+    /// Creates a borrowed pull-request branch reference (same-repository by default).
     pub const fn new(host: &'a str, repository_key: &'a str, head_branch: &'a str) -> Self {
         Self {
             host,
@@ -45,10 +52,11 @@ impl<'a> PullRequestBranchRef<'a> {
             head_branch,
             head_owner: None,
             head_repository_key: None,
+            is_cross_repository: false,
         }
     }
 
-    /// Attaches an explicit head repository owner for cross-repository fork lookups.
+    /// Attaches an explicit head repository owner for same-repo or cross-repository PR lookups.
     pub const fn with_head_owner(mut self, head_owner: Option<&'a str>) -> Self {
         self.head_owner = head_owner;
         self
@@ -59,27 +67,66 @@ impl<'a> PullRequestBranchRef<'a> {
         self.head_repository_key = head_repository_key;
         self
     }
+
+    /// Marks whether this lookup targets a cross-repository fork PR rather than a same-repo branch.
+    pub const fn with_is_cross_repository(mut self, is_cross_repository: bool) -> Self {
+        self.is_cross_repository = is_cross_repository;
+        self
+    }
 }
 
-/// Parses an HTTPS, HTTP, SSH, `git://`, or SCP-style Git remote URL into `(host, repository_key, forge_kind)`.
+/// Purely parses an HTTPS, HTTP, SSH, `git://`, or SCP-style Git remote URL into
+/// `(host, repository_key, forge_kind)` without performing any subprocess or filesystem I/O.
 /// Returns `None` for local filesystem paths, Windows drive paths, or malformed URLs without `owner/repo`.
 pub fn parse_remote_repository(raw_url: &str) -> Option<ParsedRemoteRepository> {
-    let trimmed = raw_url.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let (raw_host, raw_path, is_ssh) =
-        parse_scheme_remote_url(trimmed).or_else(|| parse_scp_remote_url(trimmed))?;
-
-    let host = normalize_remote_host(&raw_host, is_ssh)?;
-    let repository_key = normalize_repository_path(&raw_path)?;
+    let (raw_host, repository_key, is_ssh) = parse_remote_parts(raw_url)?;
+    let host = normalize_remote_host_pure(&raw_host, is_ssh)?;
     let forge_kind = infer_forge_kind(&host);
     Some(ParsedRemoteRepository {
         host,
         repository_key,
         forge_kind,
     })
+}
+
+/// Parses a Git remote URL and asynchronously resolves unknown SSH host aliases via cached
+/// managed `ssh -G` with a 1-second timeout.
+pub async fn parse_remote_repository_async(raw_url: &str) -> Option<ParsedRemoteRepository> {
+    let (raw_host, repository_key, is_ssh) = parse_remote_parts(raw_url)?;
+    let host = normalize_remote_host_async(&raw_host, is_ssh).await?;
+    let forge_kind = infer_forge_kind(&host);
+    Some(ParsedRemoteRepository {
+        host,
+        repository_key,
+        forge_kind,
+    })
+}
+
+/// Purely parses a Git remote URL applying any already-cached SSH host alias resolution from memory
+/// (zero subprocess I/O), used for synchronous cache invalidation outside `PullRequestCache` locks.
+pub(crate) fn parse_remote_repository_with_cached_alias(
+    raw_url: &str,
+) -> Option<ParsedRemoteRepository> {
+    let (raw_host, repository_key, is_ssh) = parse_remote_parts(raw_url)?;
+    let host = normalize_remote_host_cached_only(&raw_host, is_ssh)?;
+    let forge_kind = infer_forge_kind(&host);
+    Some(ParsedRemoteRepository {
+        host,
+        repository_key,
+        forge_kind,
+    })
+}
+
+/// Extracts `(raw_host, normalized_repository_key, is_ssh)` purely from `raw_url`.
+fn parse_remote_parts(raw_url: &str) -> Option<(String, String, bool)> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (raw_host, raw_path, is_ssh) =
+        parse_scheme_remote_url(trimmed).or_else(|| parse_scp_remote_url(trimmed))?;
+    let repository_key = normalize_repository_path(&raw_path)?;
+    Some((raw_host, repository_key, is_ssh))
 }
 
 /// Builds a browser compare / new-PR URL for `repo` so users on non-GitHub hosts (or without `gh`)
@@ -104,70 +151,76 @@ pub fn build_compare_url_for_head(
     if head.is_empty() || repo.host.is_empty() || repo.repository_key.is_empty() {
         return None;
     }
-    let encoded_head = percent_encode_branch(head);
+    let encoded_path_head = percent_encode_branch_path(head);
+    let encoded_query_head = percent_encode_branch_segment(head);
     let encoded_owner = head_owner
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(percent_encode_branch);
+        .map(percent_encode_branch_segment);
     let github_head = match encoded_owner {
-        Some(owner) => format!("{owner}:{encoded_head}"),
-        None => encoded_head.clone(),
+        Some(owner) => format!("{owner}:{encoded_path_head}"),
+        None => encoded_path_head.clone(),
     };
-    let encoded_base = base_branch
+    let encoded_path_base = base_branch
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(percent_encode_branch);
+        .map(percent_encode_branch_path);
+    let encoded_query_base = base_branch
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(percent_encode_branch_segment);
 
     let url = match repo.forge_kind {
-        PullRequestForgeKind::GitHub | PullRequestForgeKind::GitHubEnterprise => match encoded_base
-        {
-            Some(base) => format!(
-                "https://{}/{}/compare/{}...{}?expand=1",
-                repo.host, repo.repository_key, base, github_head
-            ),
-            None => format!(
-                "https://{}/{}/compare/{}?expand=1",
-                repo.host, repo.repository_key, github_head
-            ),
-        },
-        PullRequestForgeKind::GitLab => match encoded_base {
+        PullRequestForgeKind::GitHub | PullRequestForgeKind::GitHubEnterprise => {
+            match encoded_path_base {
+                Some(base) => format!(
+                    "https://{}/{}/compare/{}...{}?expand=1",
+                    repo.host, repo.repository_key, base, github_head
+                ),
+                None => format!(
+                    "https://{}/{}/compare/{}?expand=1",
+                    repo.host, repo.repository_key, github_head
+                ),
+            }
+        }
+        PullRequestForgeKind::GitLab => match encoded_query_base {
             Some(base) => format!(
                 "https://{}/{}/-/merge_requests/new?merge_request%5Bsource_branch%5D={}&merge_request%5Btarget_branch%5D={}",
-                repo.host, repo.repository_key, encoded_head, base
+                repo.host, repo.repository_key, encoded_query_head, base
             ),
             None => format!(
                 "https://{}/{}/-/merge_requests/new?merge_request%5Bsource_branch%5D={}",
-                repo.host, repo.repository_key, encoded_head
+                repo.host, repo.repository_key, encoded_query_head
             ),
         },
-        PullRequestForgeKind::Gitea => match encoded_base {
+        PullRequestForgeKind::Gitea => match encoded_path_base {
             Some(base) => format!(
                 "https://{}/{}/compare/{}...{}",
-                repo.host, repo.repository_key, base, encoded_head
+                repo.host, repo.repository_key, base, encoded_path_head
             ),
             None => format!(
                 "https://{}/{}/compare/{}",
-                repo.host, repo.repository_key, encoded_head
+                repo.host, repo.repository_key, encoded_path_head
             ),
         },
-        PullRequestForgeKind::Bitbucket => match encoded_base {
+        PullRequestForgeKind::Bitbucket => match encoded_query_base {
             Some(base) => format!(
                 "https://{}/{}/pull-requests/new?source={}&dest={}",
-                repo.host, repo.repository_key, encoded_head, base
+                repo.host, repo.repository_key, encoded_query_head, base
             ),
             None => format!(
                 "https://{}/{}/pull-requests/new?source={}",
-                repo.host, repo.repository_key, encoded_head
+                repo.host, repo.repository_key, encoded_query_head
             ),
         },
-        PullRequestForgeKind::Unknown => match encoded_base {
+        PullRequestForgeKind::Unknown => match encoded_path_base {
             Some(base) => format!(
                 "https://{}/{}/compare/{}...{}",
-                repo.host, repo.repository_key, base, encoded_head
+                repo.host, repo.repository_key, base, encoded_path_head
             ),
             None => format!(
                 "https://{}/{}/compare/{}",
-                repo.host, repo.repository_key, encoded_head
+                repo.host, repo.repository_key, encoded_path_head
             ),
         },
     };
@@ -255,22 +308,65 @@ fn strip_optional_port(host_and_port: &str) -> Option<String> {
     (!bare.is_empty()).then(|| bare.to_ascii_lowercase())
 }
 
-/// Normalizes a remote host, folding single-segment `github.com-<alias>` SSH host aliases back to `github.com`.
-fn normalize_remote_host(raw_host: &str, is_ssh: bool) -> Option<String> {
+/// Normalizes a remote host purely in memory (zero subprocess I/O), folding
+/// `ssh.github.com` and `github.com-<alias>` back to `github.com`.
+fn normalize_remote_host_pure(raw_host: &str, is_ssh: bool) -> Option<String> {
+    let (folded_direct, needs_alias_lookup) = prepare_remote_host(raw_host, is_ssh)?;
+    if !needs_alias_lookup {
+        return Some(folded_direct);
+    }
+    Some(finalize_ssh_host(folded_direct, None))
+}
+
+/// Normalizes a remote host purely from memory while honoring any previously cached SSH alias.
+fn normalize_remote_host_cached_only(raw_host: &str, is_ssh: bool) -> Option<String> {
+    let (folded_direct, needs_alias_lookup) = prepare_remote_host(raw_host, is_ssh)?;
+    if !needs_alias_lookup {
+        return Some(folded_direct);
+    }
+    let resolved = lookup_cached_ssh_alias_hostname(&folded_direct);
+    Some(finalize_ssh_host(folded_direct, resolved))
+}
+
+/// Normalizes a remote host, resolving unknown SSH host aliases asynchronously via cached
+/// managed `ssh -G` before applying the `github.com-<alias>` heuristic fallback.
+async fn normalize_remote_host_async(raw_host: &str, is_ssh: bool) -> Option<String> {
+    let (folded_direct, needs_alias_lookup) = prepare_remote_host(raw_host, is_ssh)?;
+    if !needs_alias_lookup {
+        return Some(folded_direct);
+    }
+    let resolved = resolve_ssh_alias_hostname(&folded_direct).await;
+    Some(finalize_ssh_host(folded_direct, resolved))
+}
+
+/// Validates and lowercases `raw_host`, returning `(folded_host, needs_ssh_alias_lookup)`.
+fn prepare_remote_host(raw_host: &str, is_ssh: bool) -> Option<(String, bool)> {
     let lower = raw_host.trim().to_ascii_lowercase();
     if lower.is_empty() || lower.contains(char::is_whitespace) {
         return None;
     }
-    if is_ssh
-        && let Some(suffix) = lower.strip_prefix("github.com-")
+    if !is_ssh {
+        return Some((lower, false));
+    }
+    let folded_direct = fold_canonical_ssh_hostname(&lower);
+    let needs_lookup = infer_forge_kind(&folded_direct) == PullRequestForgeKind::Unknown;
+    Some((folded_direct, needs_lookup))
+}
+
+/// Applies a resolved SSH alias hostname or falls back to folding `github.com-<alias>` to `github.com`.
+fn finalize_ssh_host(folded_direct: String, resolved_alias: Option<String>) -> String {
+    if let Some(resolved) = resolved_alias {
+        return resolved;
+    }
+    if let Some(suffix) = folded_direct.strip_prefix("github.com-")
         && !suffix.is_empty()
         && suffix
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
     {
-        return Some("github.com".to_string());
+        return "github.com".to_string();
     }
-    Some(lower)
+    folded_direct
 }
 
 /// Normalizes a repository path by removing leading/trailing slashes and optional `.git` suffix.
@@ -313,7 +409,16 @@ const UNRESERVED_BRANCH_ASCII_SET: &percent_encoding::AsciiSet =
         .remove(b'.')
         .remove(b'~');
 
-/// Percent-encodes a Git branch name for safe inclusion inside URL path or query parameters.
-fn percent_encode_branch(branch: &str) -> String {
-    percent_encoding::utf8_percent_encode(branch, UNRESERVED_BRANCH_ASCII_SET).to_string()
+/// Percent-encodes a single URL segment or query value (encoding `/` as `%2F`).
+fn percent_encode_branch_segment(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, UNRESERVED_BRANCH_ASCII_SET).to_string()
+}
+
+/// Percent-encodes each `/`-separated branch path segment independently while preserving `/` separators.
+fn percent_encode_branch_path(branch: &str) -> String {
+    branch
+        .split('/')
+        .map(percent_encode_branch_segment)
+        .collect::<Vec<_>>()
+        .join("/")
 }

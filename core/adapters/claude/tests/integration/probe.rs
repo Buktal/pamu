@@ -547,3 +547,137 @@ async fn refreshes_claude_quota_via_official_get_usage_with_cached_file_fallback
         "hanging Claude usage probe must be cleanly cancellable"
     );
 }
+
+/// Verifies Claude API Key mode preserves native slash commands and known model metadata (effort
+/// levels, vision) while additively merging remote `/v1/models` entries and tolerating HTTP 404.
+#[tokio::test]
+async fn api_key_mode_preserves_native_slash_commands_and_model_capabilities() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = dir.path().join("catalog-bridge.mjs");
+    fs::write(
+        &bridge,
+        r#"
+if (process.argv.includes("--catalog")) {
+  process.stdout.write(JSON.stringify({
+    ok: true,
+    catalog: {
+      models: [{
+        id: "claude-sonnet-4-5",
+        displayName: "Claude Sonnet 4.5",
+        description: "Balanced flagship",
+        supportsVision: true,
+        effortLevels: ["low", "medium", "high"],
+        defaultEffort: "medium",
+        contextWindow: null
+      }],
+      slashCommands: [{
+        name: "review",
+        description: "Review local changes",
+        argumentHint: null,
+        source: "native"
+      }]
+    }
+  }) + "\n");
+}
+"#,
+    )
+    .unwrap();
+    let adapter = ClaudeAdapter::new(bridge);
+    let cli = write_mode_wrapper(dir.path(), "claude-catalog", "authenticated");
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        let body = r#"{"data":[{"id":"claude-sonnet-4-5","context_window":200000},{"id":"deepseek-chat","display_name":"DeepSeek Chat"}]}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    });
+
+    let launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            executable_path: Some(cli.clone()),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("ANTHROPIC_API_KEY".into(), "test-claude-key-fixture".into()),
+                ("ANTHROPIC_BASE_URL".into(), format!("http://{addr}")),
+            ],
+            secret_values: vec!["test-claude-key-fixture".into()],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+
+    let catalog = adapter
+        .list_catalog(dir.path().to_path_buf(), launch)
+        .await
+        .expect("API key catalog merge must succeed");
+    server.join().unwrap();
+
+    assert_eq!(catalog.slash_commands.len(), 1);
+    assert_eq!(catalog.slash_commands[0].name, "review");
+    let sonnet = catalog
+        .models
+        .iter()
+        .find(|m| m.id == "claude-sonnet-4-5")
+        .expect("native model must be preserved");
+    assert!(sonnet.supports_vision);
+    assert_eq!(sonnet.effort_levels, vec!["low", "medium", "high"]);
+    assert_eq!(sonnet.default_effort.as_deref(), Some("medium"));
+    assert_eq!(sonnet.context_window, Some(200_000));
+    assert!(catalog.models.iter().any(|m| m.id == "deepseek-chat"));
+
+    // HTTP 404 on /v1/models reports Unknown auth (not Unauthenticated) and preserves native catalog.
+    let listener_404 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr_404 = listener_404.local_addr().unwrap();
+    let server_404 = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener_404.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp =
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+    let launch_404 = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "claude".into(),
+            executable_path: Some(cli),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext {
+            environment: vec![
+                ("ANTHROPIC_API_KEY".into(), "test-claude-key-fixture".into()),
+                ("ANTHROPIC_BASE_URL".into(), format!("http://{addr_404}")),
+            ],
+            secret_values: vec!["test-claude-key-fixture".into()],
+            ..ResolvedRuntimeContext::default()
+        },
+    };
+    let status_404 = adapter.probe(launch_404.clone()).await;
+    assert!(matches!(
+        status_404,
+        ProviderStatus::Available {
+            auth: ProviderAuthStatus::Unknown { .. },
+            ..
+        }
+    ));
+    let catalog_404 = adapter
+        .list_catalog(dir.path().to_path_buf(), launch_404)
+        .await
+        .expect("404 on /v1/models must preserve native catalog");
+    assert_eq!(catalog_404.slash_commands.len(), 1);
+    assert_eq!(catalog_404.models.len(), 1);
+    server_404.join().unwrap();
+}

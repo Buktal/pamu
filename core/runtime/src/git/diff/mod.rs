@@ -4,7 +4,7 @@
 
 mod branch_diff;
 
-use std::{fs::File, io::Read, path::Path};
+use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 use crate::{
     RuntimeError,
@@ -412,4 +412,91 @@ pub(crate) fn unavailable_reason_to_error(reason: GitUnavailableReason) -> Runti
             RuntimeError::Core(crate::error::RuntimeCoreError::WorkspaceNotFound)
         }
     }
+}
+
+/// Parsed per-file line statistics from `git diff --numstat -z`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NumstatEntry {
+    pub additions: u64,
+    pub deletions: u64,
+    pub is_binary: bool,
+}
+
+/// Runs `git diff [--cached] --numstat -z --find-renames --` and parses per-file line counts.
+pub(crate) fn read_diff_numstat(
+    cli: &GitCli,
+    repo_root: &Path,
+    cached: bool,
+) -> Result<HashMap<String, NumstatEntry>, RuntimeError> {
+    let (args, label): (&[&str], &str) = if cached {
+        (
+            &[
+                "diff",
+                "--cached",
+                "--numstat",
+                "-z",
+                "--find-renames",
+                "--",
+            ],
+            "git diff --cached --numstat",
+        )
+    } else {
+        (
+            &["diff", "--numstat", "-z", "--find-renames", "--"],
+            "git diff --numstat",
+        )
+    };
+    let output = cli.run(repo_root, args, &[], DEFAULT_GIT_METADATA_MAX_BYTES, None)?;
+    if !output.succeeded() {
+        return Err(map_git_command_error(label, &output));
+    }
+    Ok(parse_numstat_z(&output.stdout_lossy()))
+}
+
+/// Parses `git diff --numstat -z` output (including NUL-separated rename entries) into a path map.
+pub(crate) fn parse_numstat_z(stdout: &str) -> HashMap<String, NumstatEntry> {
+    let records: Vec<&str> = stdout.split('\0').collect();
+    let mut stats = HashMap::new();
+    let mut index = 0usize;
+
+    while index < records.len() {
+        let record = records[index];
+        index += 1;
+        if record.is_empty() {
+            continue;
+        }
+        let mut fields = record.splitn(3, '\t');
+        let Some(added_raw) = fields.next() else {
+            continue;
+        };
+        let Some(removed_raw) = fields.next() else {
+            continue;
+        };
+        let Some(path_field) = fields.next() else {
+            continue;
+        };
+
+        let is_binary = added_raw == "-" || removed_raw == "-";
+        let additions = added_raw.parse::<u64>().unwrap_or(0);
+        let deletions = removed_raw.parse::<u64>().unwrap_or(0);
+        let entry = NumstatEntry {
+            additions,
+            deletions,
+            is_binary,
+        };
+
+        if !path_field.is_empty() {
+            stats.insert(normalize_git_posix_path(path_field), entry);
+        } else {
+            // Rename format under `-z`: empty third field followed by `<old>\0<new>\0`.
+            let _old_path = records.get(index).copied().unwrap_or("");
+            let new_path = records.get(index + 1).copied().unwrap_or("");
+            index += 2;
+            if !new_path.is_empty() {
+                stats.insert(normalize_git_posix_path(new_path), entry);
+            }
+        }
+    }
+
+    stats
 }

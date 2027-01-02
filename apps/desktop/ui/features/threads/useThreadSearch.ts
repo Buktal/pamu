@@ -40,6 +40,7 @@ interface UseThreadSearchParams {
   anchorNonce: number;
   hasPendingInteraction: boolean;
   activeTurnInterruptible: boolean;
+  containerRef?: { readonly current: Element | null };
   onInterrupt: () => Promise<void>;
 }
 
@@ -121,6 +122,7 @@ function useThreadSearchShortcuts({
   closeSearch,
   hasPendingInteraction,
   activeTurnInterruptible,
+  containerRef,
   onInterrupt,
 }: {
   searchOpen: boolean;
@@ -128,6 +130,7 @@ function useThreadSearchShortcuts({
   closeSearch: () => void;
   hasPendingInteraction: boolean;
   activeTurnInterruptible: boolean;
+  containerRef?: { readonly current: Element | null };
   onInterrupt: () => Promise<void>;
 }) {
   useShortcut(
@@ -136,7 +139,7 @@ function useThreadSearchShortcuts({
       openSearch();
       return true;
     },
-    { scope: "thread", allowWhenModalOpen: false },
+    { scope: "thread", allowWhenModalOpen: false, containerRef },
   );
 
   useShortcut(
@@ -164,7 +167,7 @@ function useThreadSearchShortcuts({
       }
       return false;
     },
-    { scope: "thread", allowWhenModalOpen: false },
+    { scope: "thread", allowWhenModalOpen: false, containerRef },
   );
 }
 
@@ -259,6 +262,7 @@ export function useThreadSearch({
   anchorNonce,
   hasPendingInteraction,
   activeTurnInterruptible,
+  containerRef,
   onInterrupt,
 }: UseThreadSearchParams) {
   const searchOpen = useNavigationStore((state) => state.searchOpen);
@@ -353,6 +357,7 @@ export function useThreadSearch({
     closeSearch,
     hasPendingInteraction,
     activeTurnInterruptible,
+    containerRef,
     onInterrupt,
   });
 

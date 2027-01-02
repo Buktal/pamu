@@ -36,6 +36,8 @@ pub enum WorkspaceFileError {
     FileTooLarge,
     #[error("Workspace file could not be written")]
     EntryUnwritable,
+    #[error("System trash is unavailable for this workspace path")]
+    TrashUnavailable,
 }
 
 impl WorkspaceFileError {
@@ -52,6 +54,7 @@ impl WorkspaceFileError {
             Self::Conflict => CommandFailureCode::WorkspaceFileConflict,
             Self::FileTooLarge => CommandFailureCode::WorkspaceWriteTooLarge,
             Self::EntryUnwritable => CommandFailureCode::WorkspaceEntryUnwritable,
+            Self::TrashUnavailable => CommandFailureCode::TrashUnavailable,
         }
     }
 
@@ -70,6 +73,7 @@ impl WorkspaceFileError {
             Self::Conflict => "Workspace file was modified on disk since it was last read",
             Self::FileTooLarge => "Workspace file exceeds the 8 MiB inline editing limit",
             Self::EntryUnwritable => "Unable to write workspace file",
+            Self::TrashUnavailable => "System trash is unavailable for this workspace path",
         }
     }
 }

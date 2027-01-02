@@ -13,6 +13,7 @@ use crate::{
         ActiveGitDeliveryEntry, ActiveGitDeliveryRegistry, GitDeliveryKind, LocalPrGitContext,
         ParsedRemoteRepository, PullRequestForgeKind, PushInvalidationTargets,
         build_compare_url_for_head, parse_remote_repository,
+        parse_remote_repository_with_cached_alias,
     },
     model::{ExitBlockerSource, RuntimeExitSummary},
     support::now_epoch_millis,
@@ -61,6 +62,7 @@ struct BranchStatusLookupContext {
     lookup_head: String,
     head_owner: Option<String>,
     head_repository_key: Option<String>,
+    is_cross_repository: bool,
     compare_url: Option<String>,
     thread_id: Option<Uuid>,
     now_ms: i64,
@@ -137,6 +139,7 @@ struct CreateExecutionParams<'a> {
     head_branch: &'a str,
     head_owner: Option<&'a str>,
     head_repository_key: Option<&'a str>,
+    is_cross_repository: bool,
     base_branch: &'a str,
     title: String,
     body: String,
@@ -183,11 +186,8 @@ impl PullRequestService {
         git: GitService,
         provider: Arc<dyn PullRequestProvider>,
     ) -> Self {
-        Self::with_registry(
-            runtime,
-            git,
-            PullRequestProviderRegistry::single_github(provider),
-        )
+        let registry = PullRequestProviderRegistry::single_github(provider);
+        Self::with_registry(runtime, git, registry)
     }
 
     /// Creates a `PullRequestService` backed by a multi-forge `registry` with production cache bounds.
@@ -256,18 +256,30 @@ impl PullRequestService {
     }
 
     /// Returns a weak post-push hook invalidating cached PR snapshots for every pushed remote URL and branch pair.
+    /// Parses remote URLs (including any already-cached SSH host aliases) strictly BEFORE locking `inner.cache`.
     pub(crate) fn weak_push_succeeded_hook(&self) -> PushSucceededHook {
         let weak = Arc::downgrade(&self.inner);
         Arc::new(move |targets: &PushInvalidationTargets| {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
-            let mut cache = inner.cache.lock().expect("lock poisoned");
+            let mut repo_targets = Vec::with_capacity(targets.remote_urls.len());
             for raw_url in &targets.remote_urls {
-                if let Some(repo) = parse_remote_repository(raw_url) {
-                    for branch in &targets.branches {
-                        cache.invalidate(&repo.host, &repo.repository_key, branch);
+                let candidates = [
+                    parse_remote_repository_with_cached_alias(raw_url),
+                    parse_remote_repository(raw_url),
+                ];
+                for repo in candidates.into_iter().flatten() {
+                    let pair = (repo.host, repo.repository_key);
+                    if !repo_targets.contains(&pair) {
+                        repo_targets.push(pair);
                     }
+                }
+            }
+            let mut cache = inner.cache.lock().expect("lock poisoned");
+            for (host, repository_key) in &repo_targets {
+                for branch in &targets.branches {
+                    cache.invalidate(host, repository_key, branch);
                 }
             }
         })
@@ -275,11 +287,8 @@ impl PullRequestService {
 
     /// Invalidates any cached PR snapshot or failure backoff window for `(host, repository_key, branch)`.
     pub fn invalidate_branch_cache(&self, host: &str, repository_key: &str, branch: &str) {
-        self.inner
-            .cache
-            .lock()
-            .expect("lock poisoned")
-            .invalidate(host, repository_key, branch);
+        let mut cache = self.inner.cache.lock().expect("lock poisoned");
+        cache.invalidate(host, repository_key, branch);
     }
 
     /// Inspects the current branch's PR/MR status, review decision, and deduplicated CI checks,
@@ -317,7 +326,7 @@ impl PullRequestService {
                 .await);
         }
 
-        let (branch, remotes, compare_url) = match extract_branch_and_remote(&ctx) {
+        let (branch, remotes, compare_url) = match extract_branch_and_remote(&ctx).await {
             Ok(parts) => parts,
             Err(status) => return Ok(*status),
         };
@@ -339,12 +348,19 @@ impl PullRequestService {
             .clone()
             .unwrap_or_else(|| branch.clone());
         let lookup = BranchStatusLookupContext {
-            key: PullRequestCacheKey::new(&repo.host, &repo.repository_key, &lookup_head),
+            key: PullRequestCacheKey::for_branch(
+                &repo.host,
+                &repo.repository_key,
+                remotes.head_owner.as_deref(),
+                remotes.is_cross_repo_fork,
+                &lookup_head,
+            ),
             repo,
             branch,
             lookup_head,
             head_owner: remotes.head_owner,
             head_repository_key: remotes.head_repository_key,
+            is_cross_repository: remotes.is_cross_repo_fork,
             compare_url,
             thread_id: request.thread_id,
             now_ms: (self.inner.clock)(),
@@ -372,28 +388,7 @@ impl PullRequestService {
         .await
         {
             Ok(resolved) => resolved,
-            Err(error) => {
-                let (reason, message) = map_provider_error(&error);
-                let backoff_ms = self
-                    .inner
-                    .cache
-                    .lock()
-                    .expect("lock poisoned")
-                    .record_failure_with_forge(
-                        lookup.key.clone(),
-                        lookup.repo.forge_kind,
-                        reason,
-                        message.clone(),
-                        lookup.now_ms,
-                    );
-                return lookup.unavailable_status(
-                    lookup.repo.forge_kind,
-                    reason,
-                    message,
-                    false,
-                    Some(backoff_ms),
-                );
-            }
+            Err(error) => return self.record_status_failure(&lookup, &error, lookup.now_ms),
         };
 
         if lookup.repo.forge_kind != resolved.forge_kind {
@@ -405,7 +400,10 @@ impl PullRequestService {
             lookup.compare_url = build_compare_url_for_head(
                 &lookup.repo,
                 base_branch,
-                lookup.head_owner.as_deref(),
+                lookup
+                    .is_cross_repository
+                    .then_some(lookup.head_owner.as_deref())
+                    .flatten(),
                 &lookup.lookup_head,
             );
         }
@@ -477,6 +475,7 @@ impl PullRequestService {
             head_branch: &head_branch,
             head_owner: remotes.head_owner.as_deref(),
             head_repository_key: remotes.head_repository_key.as_deref(),
+            is_cross_repository: remotes.is_cross_repo_fork,
             base_branch: &base_branch,
             title,
             body: request.body,
@@ -641,25 +640,21 @@ impl PullRequestService {
             .repo
             .branch_ref(&lookup.lookup_head)
             .with_head_owner(lookup.head_owner.as_deref())
-            .with_head_repository_key(lookup.head_repository_key.as_deref());
+            .with_head_repository_key(lookup.head_repository_key.as_deref())
+            .with_is_cross_repository(lookup.is_cross_repository);
         match provider.find_branch_pull_request(branch_ref).await {
-            Ok(mut snapshot) => {
-                if let Some(pr) = snapshot.as_mut()
-                    && pr.forge_kind == PullRequestForgeKind::Unknown
-                {
-                    pr.forge_kind = lookup.repo.forge_kind;
-                }
+            Ok(snapshot) => {
+                let snapshot = snapshot.map(|pr| with_fallback_forge(pr, lookup.repo.forge_kind));
                 let completed_ms = (self.inner.clock)();
-                self.inner
-                    .cache
-                    .lock()
-                    .expect("lock poisoned")
-                    .record_success_with_forge(
+                {
+                    let mut cache = self.inner.cache.lock().expect("lock poisoned");
+                    cache.record_success_with_forge(
                         lookup.key.clone(),
                         lookup.repo.forge_kind,
                         snapshot.clone(),
                         completed_ms,
                     );
+                }
                 if let (Some(thread_id), Some(pr)) = (lookup.thread_id, snapshot.as_ref()) {
                     self.sync_thread_link_best_effort(ThreadLinkSync {
                         thread_id,
@@ -671,30 +666,33 @@ impl PullRequestService {
                 }
                 lookup.available_status(lookup.repo.forge_kind, snapshot, false)
             }
-            Err(error) => {
-                let completed_ms = (self.inner.clock)();
-                let (reason, message) = map_provider_error(&error);
-                let backoff_ms = self
-                    .inner
-                    .cache
-                    .lock()
-                    .expect("lock poisoned")
-                    .record_failure_with_forge(
-                        lookup.key.clone(),
-                        lookup.repo.forge_kind,
-                        reason,
-                        message.clone(),
-                        completed_ms,
-                    );
-                lookup.unavailable_status(
-                    lookup.repo.forge_kind,
-                    reason,
-                    message,
-                    false,
-                    Some(backoff_ms),
-                )
-            }
+            Err(error) => self.record_status_failure(&lookup, &error, (self.inner.clock)()),
         }
+    }
+
+    /// Records a failed branch PR lookup in cache backoff and returns the corresponding unavailable status.
+    fn record_status_failure(
+        &self,
+        lookup: &BranchStatusLookupContext,
+        error: &RuntimeError,
+        recorded_at_ms: i64,
+    ) -> BranchPullRequestStatus {
+        let (reason, message) = map_provider_error(error);
+        let mut cache = self.inner.cache.lock().expect("lock poisoned");
+        let backoff_ms = cache.record_failure_with_forge(
+            lookup.key.clone(),
+            lookup.repo.forge_kind,
+            reason,
+            message.clone(),
+            recorded_at_ms,
+        );
+        lookup.unavailable_status(
+            lookup.repo.forge_kind,
+            reason,
+            message,
+            false,
+            Some(backoff_ms),
+        )
     }
 
     /// Resolves and validates the target remote repository and provider for `create_pull_request`.
@@ -707,6 +705,7 @@ impl PullRequestService {
             return Err(RuntimeError::Git(GitError::NoRemote));
         }
         let mut remotes = resolve_pr_remotes(ctx, target_remote_override)
+            .await
             .map_err(|msg| RuntimeError::PullRequest(PullRequestError::CommandFailed(msg)))?
             .ok_or(RuntimeError::PullRequest(PullRequestError::UnsupportedHost))?;
         let resolved = resolve_provider_for_repo(
@@ -726,6 +725,17 @@ impl PullRequestService {
     }
 }
 
+/// Backfills `Unknown` forge kind on a provider snapshot using the resolved repository forge.
+fn with_fallback_forge(
+    mut pr: PullRequestSnapshot,
+    fallback: PullRequestForgeKind,
+) -> PullRequestSnapshot {
+    if pr.forge_kind == PullRequestForgeKind::Unknown {
+        pr.forge_kind = fallback;
+    }
+    pr
+}
+
 /// Checks for an existing open PR/MR before creating a new one, falling back to `opened_existing` on races.
 async fn execute_create_or_reuse(
     params: CreateExecutionParams<'_>,
@@ -734,14 +744,12 @@ async fn execute_create_or_reuse(
         .repo
         .branch_ref(params.head_branch)
         .with_head_owner(params.head_owner)
-        .with_head_repository_key(params.head_repository_key);
-    if let Some(mut existing) = params.provider.find_open_pull_request(branch_ref).await? {
-        if existing.forge_kind == PullRequestForgeKind::Unknown {
-            existing.forge_kind = params.repo.forge_kind;
-        }
+        .with_head_repository_key(params.head_repository_key)
+        .with_is_cross_repository(params.is_cross_repository);
+    if let Some(existing) = params.provider.find_open_pull_request(branch_ref).await? {
         return Ok(CreatePullRequestResult {
             outcome: CreatePullRequestOutcome::OpenedExisting,
-            pull_request: existing,
+            pull_request: with_fallback_forge(existing, params.repo.forge_kind),
         });
     }
 
@@ -757,6 +765,7 @@ async fn execute_create_or_reuse(
             head_branch: params.head_branch.to_string(),
             head_owner: params.head_owner.map(str::to_string),
             head_repository_key: params.head_repository_key.map(str::to_string),
+            is_cross_repository: params.is_cross_repository,
             base_branch: params.base_branch.to_string(),
             title: params.title,
             body: params.body,
@@ -764,23 +773,15 @@ async fn execute_create_or_reuse(
         })
         .await
     {
-        Ok(mut pull_request) => {
-            if pull_request.forge_kind == PullRequestForgeKind::Unknown {
-                pull_request.forge_kind = params.repo.forge_kind;
-            }
-            Ok(CreatePullRequestResult {
-                outcome: CreatePullRequestOutcome::Created,
-                pull_request,
-            })
-        }
+        Ok(pull_request) => Ok(CreatePullRequestResult {
+            outcome: CreatePullRequestOutcome::Created,
+            pull_request: with_fallback_forge(pull_request, params.repo.forge_kind),
+        }),
         Err(error) if is_already_exists_pr_error(&error) => {
-            if let Some(mut existing) = params.provider.find_open_pull_request(branch_ref).await? {
-                if existing.forge_kind == PullRequestForgeKind::Unknown {
-                    existing.forge_kind = params.repo.forge_kind;
-                }
+            if let Some(existing) = params.provider.find_open_pull_request(branch_ref).await? {
                 return Ok(CreatePullRequestResult {
                     outcome: CreatePullRequestOutcome::OpenedExisting,
-                    pull_request: existing,
+                    pull_request: with_fallback_forge(existing, params.repo.forge_kind),
                 });
             }
             Err(error)

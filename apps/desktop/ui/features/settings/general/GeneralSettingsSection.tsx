@@ -21,6 +21,38 @@ import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
 import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 
+// Renders the tray-on-close row, disabling the toggle with an explicit notice when no tray host is available.
+export function CloseToTraySettingRow(props: {
+  closeToTray: boolean;
+  trayAvailable: boolean;
+  highlighted: boolean;
+  onToggle: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsRow
+      testId="close-to-tray-setting-row"
+      label={t("settings.general.closeToTray.label")}
+      description={t(
+        props.trayAvailable
+          ? "settings.general.closeToTray.description"
+          : "settings.general.closeToTray.unavailableDescription",
+      )}
+      controlWidth="auto"
+      highlighted={props.highlighted}
+      control={
+        <ToggleSwitch
+          checked={props.trayAvailable && props.closeToTray}
+          disabled={!props.trayAvailable}
+          onCheckedChange={props.onToggle}
+          ariaLabel={t("settings.general.closeToTray.label")}
+          testId="close-to-tray-toggle"
+        />
+      }
+    />
+  );
+}
+
 // Renders the General settings section (language, default terminal, proxy, startup & tray, worktrees).
 export function GeneralSettingsSection() {
   const { t } = useTranslation();
@@ -34,6 +66,9 @@ export function GeneralSettingsSection() {
   );
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const trayAvailable = useSettingsStore(
+    (state) => state.hostInfo.trayAvailable,
+  );
   const setLanguage = useSettingsStore((state) => state.setLanguage);
   const setLaunchAtLogin = useSettingsStore((state) => state.setLaunchAtLogin);
   const setStartMinimizedToTray = useSettingsStore(
@@ -135,24 +170,15 @@ export function GeneralSettingsSection() {
           />
 
           {platform !== "macos" && (
-            <SettingsRow
-              testId="close-to-tray-setting-row"
-              label={t("settings.general.closeToTray.label")}
-              description={t("settings.general.closeToTray.description")}
-              controlWidth="auto"
+            <CloseToTraySettingRow
+              closeToTray={closeToTray}
+              trayAvailable={trayAvailable}
               highlighted={matchesSettingsRowSearch(settingsSearch, [
                 t("settings.general.closeToTray.label"),
                 "tray",
                 "托盘",
               ])}
-              control={
-                <ToggleSwitch
-                  checked={closeToTray}
-                  onCheckedChange={(checked) => void setCloseToTray(checked)}
-                  ariaLabel={t("settings.general.closeToTray.label")}
-                  testId="close-to-tray-toggle"
-                />
-              }
+              onToggle={(checked) => void setCloseToTray(checked)}
             />
           )}
         </SettingsCard>

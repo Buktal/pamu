@@ -35,6 +35,7 @@ pub struct CreateProviderPullRequestParams {
     pub head_branch: String,
     pub head_owner: Option<String>,
     pub head_repository_key: Option<String>,
+    pub is_cross_repository: bool,
     pub base_branch: String,
     pub title: String,
     pub body: String,

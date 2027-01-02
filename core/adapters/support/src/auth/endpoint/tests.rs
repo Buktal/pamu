@@ -13,11 +13,13 @@ use tokio::{
 };
 
 use super::{
-    ApiEndpointError, ApiProtocol, build_gemini_models_url, build_models_candidate_urls,
-    build_models_endpoint_url, probe_api_endpoint_auth, probe_api_endpoint_connection,
-    probe_api_endpoint_models, probe_api_endpoint_models_with_custom, probe_gemini_api_connection,
-    probe_gemini_api_models, resolve_claude_api_endpoint, resolve_codex_api_endpoint,
-    resolve_gemini_api_endpoint, resolve_multi_provider_api_endpoint, validate_api_base_url,
+    API_ENDPOINT_ENV_PAIRS, ApiEndpointError, ApiProtocol, build_gemini_models_url,
+    build_models_candidate_urls, build_models_endpoint_url, probe_api_endpoint_auth,
+    probe_api_endpoint_connection, probe_api_endpoint_models,
+    probe_api_endpoint_models_with_custom, probe_api_endpoints_auth, probe_api_endpoints_models,
+    probe_gemini_api_connection, probe_gemini_api_models, resolve_claude_api_endpoint,
+    resolve_codex_api_endpoint, resolve_gemini_api_endpoint, resolve_multi_provider_api_endpoints,
+    validate_api_base_url,
 };
 
 /// Parsed HTTP request received by `spawn_routed_mock_server`.
@@ -225,7 +227,11 @@ fn validates_urls_and_builds_protocol_model_endpoints() {
 fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
     assert!(resolve_claude_api_endpoint(&[]).is_none());
     assert!(resolve_codex_api_endpoint(&[]).is_none());
-    assert!(resolve_multi_provider_api_endpoint(&[], false).is_none());
+    assert!(
+        resolve_multi_provider_api_endpoints(&[], false)
+            .unwrap()
+            .is_empty()
+    );
 
     let missing_key = resolve_claude_api_endpoint(&[(
         "ANTHROPIC_BASE_URL".into(),
@@ -255,7 +261,7 @@ fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
     assert!(debug_str.contains("[REDACTED]"));
     assert!(!debug_str.contains("super-secret-fixture-value"));
 
-    let pi = resolve_multi_provider_api_endpoint(
+    let pi = resolve_multi_provider_api_endpoints(
         &[
             ("OPENAI_API_KEY".into(), "test-openai-fixture".into()),
             (
@@ -265,13 +271,13 @@ fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
         ],
         true,
     )
-    .unwrap()
     .unwrap();
-    assert_eq!(pi.protocol, ApiProtocol::OpenAi);
-    assert_eq!(pi.model_prefix, Some("openai"));
+    assert_eq!(pi.len(), 1);
+    assert_eq!(pi[0].protocol, ApiProtocol::OpenAi);
+    assert_eq!(pi[0].model_prefix, Some("openai"));
 
     // OPENAI_BASE_URL must not leak to OpenRouter or DeepSeek endpoints.
-    let openrouter = resolve_multi_provider_api_endpoint(
+    let openrouter = resolve_multi_provider_api_endpoints(
         &[
             (
                 "OPENROUTER_API_KEY".into(),
@@ -284,15 +290,15 @@ fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
         ],
         true,
     )
-    .unwrap()
     .unwrap();
-    assert_eq!(openrouter.model_prefix, Some("openrouter"));
+    assert_eq!(openrouter.len(), 1);
+    assert_eq!(openrouter[0].model_prefix, Some("openrouter"));
     assert_eq!(
-        openrouter.models_url.as_str(),
+        openrouter[0].models_url.as_str(),
         "https://openrouter.ai/api/v1/models"
     );
 
-    let deepseek = resolve_multi_provider_api_endpoint(
+    let deepseek = resolve_multi_provider_api_endpoints(
         &[
             ("DEEPSEEK_API_KEY".into(), "test-deepseek-fixture".into()),
             (
@@ -302,16 +308,16 @@ fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
         ],
         true,
     )
-    .unwrap()
     .unwrap();
-    assert_eq!(deepseek.model_prefix, Some("deepseek"));
+    assert_eq!(deepseek.len(), 1);
+    assert_eq!(deepseek[0].model_prefix, Some("deepseek"));
     assert_eq!(
-        deepseek.models_url.as_str(),
+        deepseek[0].models_url.as_str(),
         "https://api.deepseek.com/v1/models"
     );
 
     // ANTHROPIC_BASE_URL without an Anthropic credential must not shadow OPENAI_API_KEY.
-    let unshadowed = resolve_multi_provider_api_endpoint(
+    let unshadowed = resolve_multi_provider_api_endpoints(
         &[
             (
                 "ANTHROPIC_BASE_URL".into(),
@@ -321,14 +327,48 @@ fn resolves_claude_codex_and_multi_provider_endpoints_and_redacts_debug() {
         ],
         true,
     )
-    .unwrap()
     .unwrap();
-    assert_eq!(unshadowed.protocol, ApiProtocol::OpenAi);
-    assert_eq!(unshadowed.model_prefix, Some("openai"));
+    assert_eq!(unshadowed.len(), 1);
+    assert_eq!(unshadowed[0].protocol, ApiProtocol::OpenAi);
+    assert_eq!(unshadowed[0].model_prefix, Some("openai"));
     assert_eq!(
-        unshadowed.models_url.as_str(),
+        unshadowed[0].models_url.as_str(),
         "https://api.openai.com/v1/models"
     );
+}
+
+#[test]
+fn multi_provider_resolves_all_configured_keys_without_short_circuiting() {
+    let env = vec![
+        ("ANTHROPIC_API_KEY".into(), "sk-ant".into()),
+        ("OPENAI_API_KEY".into(), "sk-oai".into()),
+        ("OPENROUTER_API_KEY".into(), "sk-or".into()),
+        (
+            "OPENROUTER_BASE_URL".into(),
+            "https://or-proxy.example.com/api/v1".into(),
+        ),
+        ("DEEPSEEK_API_KEY".into(), "sk-ds".into()),
+        (
+            "DEEPSEEK_BASE_URL".into(),
+            "https://ds-proxy.example.com/v1".into(),
+        ),
+    ];
+    let endpoints = resolve_multi_provider_api_endpoints(&env, true).unwrap();
+    assert_eq!(endpoints.len(), 4);
+    assert_eq!(endpoints[0].model_prefix, Some("anthropic"));
+    assert_eq!(endpoints[1].model_prefix, Some("openai"));
+    assert_eq!(endpoints[2].model_prefix, Some("openrouter"));
+    assert_eq!(
+        endpoints[2].models_url.as_str(),
+        "https://or-proxy.example.com/api/v1/models"
+    );
+    assert_eq!(endpoints[3].model_prefix, Some("deepseek"));
+    assert_eq!(
+        endpoints[3].models_url.as_str(),
+        "https://ds-proxy.example.com/v1/models"
+    );
+    assert!(API_ENDPOINT_ENV_PAIRS.contains(&("OPENROUTER_API_KEY", "OPENROUTER_BASE_URL")));
+    assert!(API_ENDPOINT_ENV_PAIRS.contains(&("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL")));
 }
 
 #[tokio::test]
@@ -1139,16 +1179,15 @@ async fn discovers_loopback_ollama_models_from_tags_when_v1_models_returns_404()
     })
     .await;
 
-    let ep = resolve_multi_provider_api_endpoint(
+    let endpoints = resolve_multi_provider_api_endpoints(
         &[
             ("OPENAI_API_KEY".into(), "ollama".into()),
             ("OPENAI_BASE_URL".into(), format!("{base_url}/v1")),
         ],
         true,
     )
-    .unwrap()
     .unwrap();
-    let models = probe_api_endpoint_models(&ep, &[]).await.unwrap();
+    let models = probe_api_endpoint_models(&endpoints[0], &[]).await.unwrap();
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].id, "openai/qwen2.5-coder:32b");
     assert_eq!(models[0].context_window, Some(32_768));
@@ -1643,37 +1682,58 @@ async fn resolves_and_probes_loopback_ollama_keyless_without_auth_header_while_r
         assert!(codex_ep.api_key.is_empty());
         assert_eq!(codex_ep.auth_label, "Ollama (Local)");
 
-        let multi_ep = resolve_multi_provider_api_endpoint(
+        let multi_eps = resolve_multi_provider_api_endpoints(
             &[("OPENAI_BASE_URL".into(), loopback_ollama.into())],
             false,
         )
-        .unwrap()
         .expect("multi-provider loopback Ollama must resolve without OPENAI_API_KEY");
-        assert!(multi_ep.api_key.is_empty());
-        assert_eq!(multi_ep.auth_label, "Ollama (Local)");
+        assert_eq!(multi_eps.len(), 1);
+        assert!(multi_eps[0].api_key.is_empty());
+        assert_eq!(multi_eps[0].auth_label, "Ollama (Local)");
     }
+
+    // Non-Ollama loopback endpoints (e.g. llama.cpp / LM Studio on :8080) also permit keyless access
+    // with a generic local label while remaining distinct from `is_loopback_ollama_endpoint`.
+    let generic_loopback = validate_api_base_url("http://127.0.0.1:8080/v1").unwrap();
+    assert!(!super::is_loopback_ollama_endpoint(&generic_loopback));
+    let generic_ep = resolve_codex_api_endpoint(&[(
+        "OPENAI_BASE_URL".into(),
+        "http://127.0.0.1:8080/v1".into(),
+    )])
+    .unwrap()
+    .expect("generic loopback inference server must resolve keyless");
+    assert!(generic_ep.api_key.is_empty());
+    assert_eq!(generic_ep.auth_label, "Local API Endpoint");
+
+    let claude_local = resolve_claude_api_endpoint(&[(
+        "ANTHROPIC_BASE_URL".into(),
+        "http://localhost:11434".into(),
+    )])
+    .unwrap()
+    .unwrap();
+    assert!(claude_local.api_key.is_empty());
+    assert_eq!(claude_local.auth_label, "Ollama (Local)");
 
     for requires_key in [
         "http://192.168.1.10:11434/v1",
         "https://ollama.example.com:11434/v1",
-        "http://127.0.0.1:8080/v1",
         "https://api.openai.com/v1",
     ] {
         let parsed = validate_api_base_url(requires_key).unwrap();
         assert!(
             !super::is_loopback_ollama_endpoint(&parsed),
-            "non-Ollama or non-loopback endpoint must not allow keyless access: {requires_key}"
+            "non-loopback endpoint must not allow keyless access: {requires_key}"
         );
         assert_eq!(
             resolve_codex_api_endpoint(&[("OPENAI_BASE_URL".into(), requires_key.into())]),
             Some(Err(ApiEndpointError::MissingApiKey))
         );
         assert_eq!(
-            resolve_multi_provider_api_endpoint(
+            resolve_multi_provider_api_endpoints(
                 &[("OPENAI_BASE_URL".into(), requires_key.into())],
                 false,
             ),
-            Some(Err(ApiEndpointError::MissingApiKey))
+            Err(ApiEndpointError::MissingApiKey)
         );
     }
 
@@ -1710,9 +1770,8 @@ async fn resolves_and_probes_loopback_ollama_keyless_without_auth_header_while_r
     let auth = probe_api_endpoint_auth(&ep, &[]).await;
     assert_eq!(
         auth,
-        ProviderAuthStatus::Authenticated {
+        ProviderAuthStatus::NotRequired {
             label: Some("Ollama (Local)".into()),
-            account: None,
         }
     );
     let models = probe_api_endpoint_models(&ep, &[]).await.unwrap();
@@ -1723,4 +1782,104 @@ async fn resolves_and_probes_loopback_ollama_keyless_without_auth_header_while_r
         "keyless loopback Ollama probes must not send an Authorization header"
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn prefixes_composite_openrouter_model_ids_without_misrouting() {
+    let (or_url, _) = spawn_mock_http_server(
+        "200 OK",
+        "application/json",
+        r#"{"data":[
+            {"id":"anthropic/claude-3.7-sonnet"},
+            {"id":"openrouter/openai/gpt-4o"},
+            {"id":"deepseek-r1"}
+        ]}"#,
+    )
+    .await;
+    let endpoints = resolve_multi_provider_api_endpoints(
+        &[
+            ("OPENROUTER_API_KEY".into(), "sk-or-test".into()),
+            ("OPENROUTER_BASE_URL".into(), format!("{or_url}/api/v1")),
+        ],
+        true,
+    )
+    .unwrap();
+    let models = probe_api_endpoint_models(&endpoints[0], &[]).await.unwrap();
+    let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "openrouter/anthropic/claude-3.7-sonnet",
+            "openrouter/openai/gpt-4o",
+            "openrouter/deepseek-r1",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn probes_multiple_endpoints_concurrently_for_auth_and_models() {
+    let (ant_url, ant_server) = spawn_routed_mock_server(|req| async move {
+        if req.target == "/v1/models" {
+            MockHttpResponse::json("200 OK", r#"{"data":[{"id":"claude-sonnet-4-5"}]}"#)
+        } else {
+            MockHttpResponse::json("404 Not Found", "{}")
+        }
+    })
+    .await;
+    let (or_url, or_server) = spawn_routed_mock_server(|req| async move {
+        if req.target == "/api/v1/models" {
+            MockHttpResponse::json(
+                "200 OK",
+                r#"{"data":[{"id":"anthropic/claude-3.7-sonnet"}]}"#,
+            )
+        } else {
+            MockHttpResponse::json("404 Not Found", "{}")
+        }
+    })
+    .await;
+    let env = vec![
+        ("ANTHROPIC_API_KEY".into(), "sk-ant".into()),
+        ("ANTHROPIC_BASE_URL".into(), ant_url),
+        ("OPENROUTER_API_KEY".into(), "sk-or".into()),
+        ("OPENROUTER_BASE_URL".into(), format!("{or_url}/api/v1")),
+    ];
+    let endpoints = resolve_multi_provider_api_endpoints(&env, true).unwrap();
+    assert_eq!(endpoints.len(), 2);
+
+    let results = probe_api_endpoints_models(&endpoints, &[]).await;
+    assert_eq!(results.len(), 2);
+    assert_eq!(
+        results[0].as_ref().unwrap()[0].id,
+        "anthropic/claude-sonnet-4-5"
+    );
+    assert_eq!(
+        results[1].as_ref().unwrap()[0].id,
+        "openrouter/anthropic/claude-3.7-sonnet"
+    );
+    ant_server.abort();
+    or_server.abort();
+
+    let (ant_url2, ant_server2) = spawn_routed_mock_server(|req| async move {
+        if req.target == "/v1/models" {
+            MockHttpResponse::json("200 OK", r#"{"data":[{"id":"claude-sonnet-4-5"}]}"#)
+        } else {
+            MockHttpResponse::json("404 Not Found", "{}")
+        }
+    })
+    .await;
+    let (or_url2, or_server2) = spawn_routed_mock_server(|_| async move {
+        MockHttpResponse::json("404 Not Found", "not found")
+    })
+    .await;
+    let env2 = vec![
+        ("ANTHROPIC_API_KEY".into(), "sk-ant".into()),
+        ("ANTHROPIC_BASE_URL".into(), ant_url2),
+        ("OPENROUTER_API_KEY".into(), "sk-or".into()),
+        ("OPENROUTER_BASE_URL".into(), format!("{or_url2}/api/v1")),
+    ];
+    let endpoints2 = resolve_multi_provider_api_endpoints(&env2, true).unwrap();
+    let auth = probe_api_endpoints_auth(&endpoints2, &[]).await;
+    assert!(matches!(auth, ProviderAuthStatus::Authenticated { .. }));
+    ant_server2.abort();
+    or_server2.abort();
 }

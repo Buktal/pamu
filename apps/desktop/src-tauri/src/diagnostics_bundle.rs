@@ -3,7 +3,8 @@
 //! and drops transient secrets immediately after assembly.
 
 use std::{
-    path::PathBuf,
+    fs, io,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -20,7 +21,7 @@ use crate::{
     commands::{HostCommandError, HostResult},
     host::DesktopHost,
     host_store::{
-        secrets::InstanceSecretStore,
+        secrets::{InstanceSecretStore, SECRETS_FILE_NAME},
         settings::{DesktopSettings, LanguagePreference, ThemePreference},
     },
     updater::detect_packaging,
@@ -56,6 +57,8 @@ pub(crate) async fn export_host_diagnostic_bundle(
         .map(|services| services.settings.current())
         .unwrap_or_default();
     let secret_store = host.services().map(|services| services.secrets.clone());
+    let fallback_data_dir = app.path().app_data_dir().ok();
+    let keyring_service = app.config().identifier.clone();
 
     let providers: Vec<DiagnosticProviderSnapshot> = settings_snapshot
         .provider_instances
@@ -105,7 +108,11 @@ pub(crate) async fn export_host_diagnostic_bundle(
     tokio::task::spawn_blocking(move || {
         // Collect keyring secrets on the blocking pool; fail closed if `secrets.enc` exists but
         // cannot be decrypted so unredacted logs are never exported silently.
-        input.known_secrets = collect_known_secrets_for_diagnostics(secret_store.as_deref())?;
+        input.known_secrets = collect_known_secrets_for_diagnostics(
+            secret_store.as_deref(),
+            fallback_data_dir.as_deref(),
+            |dir| InstanceSecretStore::new(dir, &keyring_service),
+        )?;
         DiagnosticBundleBuilder::write_to_file(input, &target_path).map_err(HostCommandError::from)
     })
     .await
@@ -120,13 +127,40 @@ pub(crate) async fn export_host_diagnostic_bundle(
 }
 
 /// Collects transient secrets for diagnostic redaction, failing closed whenever `secrets.enc`
-/// exists on disk but is unreadable (missing master key, corrupt ciphertext, or unavailable keyring).
+/// exists on disk (even before host services initialize) but cannot be decrypted or verified.
 pub(crate) fn collect_known_secrets_for_diagnostics(
     secret_store: Option<&InstanceSecretStore>,
+    fallback_data_dir: Option<&Path>,
+    build_fallback_store: impl FnOnce(&Path) -> InstanceSecretStore,
 ) -> HostResult<Vec<String>> {
-    let Some(store) = secret_store else {
-        return Ok(Vec::new());
+    if let Some(store) = secret_store {
+        return collect_secrets_from_store(store);
+    }
+    let Some(data_dir) = fallback_data_dir else {
+        return Err(HostCommandError::host_with_detail(
+            CommandFailureCode::CredentialVaultUnreadable,
+            stage::DIAGNOSTICS,
+            "无法定位本地数据目录以校验凭据库状态，已拒绝导出诊断包以避免泄露未脱敏凭据",
+            "无法确定本地数据目录",
+        ));
     };
+    match fs::symlink_metadata(data_dir.join(SECRETS_FILE_NAME)) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(HostCommandError::host_with_detail(
+            CommandFailureCode::CredentialVaultUnreadable,
+            stage::DIAGNOSTICS,
+            "无法校验本地凭据库状态，已拒绝导出诊断包以避免泄露未脱敏凭据",
+            "本地凭据库状态不可读",
+        )),
+        Ok(_) => {
+            let fallback_store = build_fallback_store(data_dir);
+            collect_secrets_from_store(&fallback_store)
+        }
+    }
+}
+
+/// Collects all stored secrets from `store`, translating vault errors into fail-closed export rejections.
+fn collect_secrets_from_store(store: &InstanceSecretStore) -> HostResult<Vec<String>> {
     store.try_collect_all_secret_values().map_err(|err| {
         HostCommandError::host_with_detail(
             err.code(),

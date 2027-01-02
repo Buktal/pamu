@@ -66,50 +66,7 @@ export interface FailedWorktreeTurnHandoffParams {
   errorMessage: string;
 }
 
-/** Parameters for launching a new thread inside a newly created managed worktree. */
-export interface ExecuteNewWorktreeLaunchParams {
-  operationId: string;
-  workspace: Workspace;
-  startRef: string | null;
-  branchName: string | null;
-  promptText: string;
-  richDraft: ComposerRichDraftPayload | null;
-  hasDraft: boolean;
-  execution: PendingCreationExecutionSettings;
-  attachments: TurnAttachmentMeta[];
-  references: WorkspaceReference[];
-  onProgress: (record: WorktreeCreationRecord) => void;
-  onPhaseChange: (phase: "running_setup" | "starting_session") => void;
-  onSetupStarted?: (terminalId: string) => void;
-  skipWaitSignal?: Promise<void>;
-  onThreadCreatedAndCleared?: (thread: Thread) => void;
-  onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
-  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
-  queryClient?: QueryClient;
-}
-
-/** Parameters for checking out a PR / MR into a new managed worktree and opening a linked chat. */
-export interface ExecutePullRequestWorktreeLaunchParams {
-  operationId: string;
-  workspace: Workspace;
-  prReference: string;
-  promptText: string;
-  richDraft: ComposerRichDraftPayload | null;
-  hasDraft: boolean;
-  execution: PendingCreationExecutionSettings;
-  attachments: TurnAttachmentMeta[];
-  references: WorkspaceReference[];
-  onProgress: (record: WorktreeCreationRecord) => void;
-  onPhaseChange: (phase: "running_setup" | "starting_session") => void;
-  onSetupStarted?: (terminalId: string) => void;
-  skipWaitSignal?: Promise<void>;
-  onThreadCreatedAndCleared?: (thread: Thread) => void;
-  onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
-  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
-  queryClient?: QueryClient;
-}
-
-/** Parameters for recovering a failed worktree launch by creating the thread in the workspace main root. */
+/** Shared draft, execution, and handoff callbacks for managed worktree and main-workspace launches. */
 export interface ContinueInMainWorkspaceParams {
   workspace: Workspace;
   promptText: string;
@@ -122,6 +79,29 @@ export interface ContinueInMainWorkspaceParams {
   onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient?: QueryClient;
+}
+
+/** Shared progress and setup-terminal callbacks for managed worktree creation flows. */
+interface ManagedWorktreeCreationBaseParams
+  extends ContinueInMainWorkspaceParams {
+  operationId: string;
+  onProgress: (record: WorktreeCreationRecord) => void;
+  onPhaseChange: (phase: "running_setup" | "starting_session") => void;
+  onSetupStarted?: (terminalId: string) => void;
+  skipWaitSignal?: Promise<void>;
+}
+
+/** Parameters for launching a new thread inside a newly created managed worktree. */
+export interface ExecuteNewWorktreeLaunchParams
+  extends ManagedWorktreeCreationBaseParams {
+  startRef: string | null;
+  branchName: string | null;
+}
+
+/** Parameters for checking out a PR / MR into a new managed worktree and opening a linked chat. */
+export interface ExecutePullRequestWorktreeLaunchParams
+  extends ManagedWorktreeCreationBaseParams {
+  prReference: string;
 }
 
 /** Discriminated result returned by new-worktree creation or main-workspace recovery launch. */
@@ -172,6 +152,46 @@ async function invalidateAfterThreadCreation(
   ]);
 }
 
+// Captures the navigation state when a worktree launch starts so completion only auto-selects
+// if the user has not switched threads, views, or workspaces in the meantime.
+function createHomeWaitGuard(): () => boolean {
+  const initial = useNavigationStore.getState();
+  const initialView = initial.activeView;
+  const initialThreadId = initial.activeThreadId;
+  const initialWorkspaceId = initial.activeWorkspaceId;
+  return () => {
+    const nav = useNavigationStore.getState();
+    return (
+      nav.activeView === initialView &&
+      nav.activeThreadId === initialThreadId &&
+      (initialWorkspaceId === null ||
+        nav.activeWorkspaceId === null ||
+        nav.activeWorkspaceId === initialWorkspaceId)
+    );
+  };
+}
+
+// Selects the newly created thread only if the user is still waiting on Home, otherwise notifies quietly.
+function selectCreatedThreadUnlessNavigatedAway(
+  thread: Thread,
+  shouldAutoSelect: () => boolean,
+): void {
+  if (shouldAutoSelect()) {
+    useNavigationStore.getState().selectThread(thread.id, thread.workspaceId);
+    return;
+  }
+  const branch = thread.worktreeBranch?.trim();
+  appToast.info(
+    branch
+      ? String(
+          i18n.t("worktreeFlow.creationReadyInBackgroundBranchNotice", {
+            branch,
+          }),
+        )
+      : String(i18n.t("worktreeFlow.creationReadyInBackgroundNotice")),
+  );
+}
+
 // Dispatches the optional first turn onto a newly created thread, handing off failures cleanly to ThreadView.
 async function finishCreatedThreadHandoff(params: {
   thread: Thread;
@@ -181,6 +201,7 @@ async function finishCreatedThreadHandoff(params: {
   execution: PendingCreationExecutionSettings;
   attachments: TurnAttachmentMeta[];
   references: WorkspaceReference[];
+  shouldAutoSelect: () => boolean;
   onThreadCreatedAndCleared?: (thread: Thread) => void;
   onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
@@ -189,7 +210,7 @@ async function finishCreatedThreadHandoff(params: {
   const { thread, hasDraft, execution, attachments, references } = params;
   await invalidateAfterThreadCreation(params.queryClient);
   useDraftStore.getState().setThreadSendError(thread.id, null);
-  useNavigationStore.getState().selectThread(thread.id, thread.workspaceId);
+  selectCreatedThreadUnlessNavigatedAway(thread, params.shouldAutoSelect);
 
   if (!hasDraft) {
     params.onThreadCreatedAndCleared?.(thread);
@@ -315,6 +336,7 @@ export interface RunWorktreeBootstrapParams {
   worktreePath: string | null;
   bootstrap: WorktreeBootstrapSummary | null;
   queryClient?: QueryClient;
+  shouldOpenTerminalDrawer?: () => boolean;
   onSetupStarted?: (terminalId: string) => void;
   skipWaitSignal?: Promise<void>;
 }
@@ -453,7 +475,9 @@ export async function runWorktreeBootstrap(
         workspaceName,
       },
       session: started.terminal,
-      openDrawer: true,
+      openDrawer: params.shouldOpenTerminalDrawer
+        ? params.shouldOpenTerminalDrawer()
+        : true,
     });
     params.onSetupStarted?.(started.terminal.terminalId);
     return await waitForSetupWithOptionalSkip(
@@ -482,30 +506,24 @@ export async function requestStopWorktreeSetup(
 }
 
 // Runs Setup bootstrap and dispatches the optional first turn for a freshly created managed-worktree thread.
-async function finalizeCreatedWorktreeThread(params: {
-  thread: Thread;
-  workspace: Workspace;
-  worktreeBootstrap: WorktreeBootstrapSummary | null;
-  promptText: string;
-  richDraft: ComposerRichDraftPayload | null;
-  hasDraft: boolean;
-  execution: PendingCreationExecutionSettings;
-  attachments: TurnAttachmentMeta[];
-  references: WorkspaceReference[];
-  onPhaseChange: (phase: "running_setup" | "starting_session") => void;
-  onSetupStarted?: (terminalId: string) => void;
-  skipWaitSignal?: Promise<void>;
-  onThreadCreatedAndCleared?: (thread: Thread) => void;
-  onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
-  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
-  queryClient: QueryClient;
-}): Promise<WorktreeThreadLaunchOutcome> {
+async function finalizeCreatedWorktreeThread(
+  params: Omit<
+    ManagedWorktreeCreationBaseParams,
+    "operationId" | "onProgress" | "queryClient"
+  > & {
+    thread: Thread;
+    worktreeBootstrap: WorktreeBootstrapSummary | null;
+    shouldAutoSelect: () => boolean;
+    queryClient: QueryClient;
+  },
+): Promise<WorktreeThreadLaunchOutcome> {
   const bootstrapOutcome = await runWorktreeBootstrap({
     workspaceId: params.workspace.id,
     workspaceName: params.workspace.name,
     worktreePath: params.thread.worktreePath,
     bootstrap: params.worktreeBootstrap,
     queryClient: params.queryClient,
+    shouldOpenTerminalDrawer: params.shouldAutoSelect,
     onSetupStarted: (terminalId) => {
       params.onPhaseChange("running_setup");
       params.onSetupStarted?.(terminalId);
@@ -538,9 +556,10 @@ async function finalizeCreatedWorktreeThread(params: {
           );
       }
     }
-    useNavigationStore
-      .getState()
-      .selectThread(params.thread.id, params.thread.workspaceId);
+    selectCreatedThreadUnlessNavigatedAway(
+      params.thread,
+      params.shouldAutoSelect,
+    );
     params.onThreadCreatedAndCleared?.(params.thread);
     return { status: "completed", thread: params.thread };
   }
@@ -554,6 +573,7 @@ async function finalizeCreatedWorktreeThread(params: {
     execution: params.execution,
     attachments: params.attachments,
     references: params.references,
+    shouldAutoSelect: params.shouldAutoSelect,
     onThreadCreatedAndCleared: params.onThreadCreatedAndCleared,
     onFirstTurnSucceeded: params.onFirstTurnSucceeded,
     onHandoffFailedSubmission: params.onHandoffFailedSubmission,
@@ -583,6 +603,7 @@ export async function executeNewWorktreeThreadLaunch(
   params: ExecuteNewWorktreeLaunchParams,
 ): Promise<WorktreeThreadLaunchOutcome> {
   const queryClient = params.queryClient ?? appQueryClient;
+  const shouldAutoSelect = createHomeWaitGuard();
   const unlisten = await subscribeWorktreeProgress(
     params.operationId,
     params.onProgress,
@@ -610,6 +631,7 @@ export async function executeNewWorktreeThreadLaunch(
       ...params,
       thread: created.thread,
       worktreeBootstrap: created.worktreeBootstrap,
+      shouldAutoSelect,
       queryClient,
     });
   } finally {
@@ -622,6 +644,7 @@ export async function executePullRequestWorktreeLaunch(
   params: ExecutePullRequestWorktreeLaunchParams,
 ): Promise<WorktreeThreadLaunchOutcome> {
   const queryClient = params.queryClient ?? appQueryClient;
+  const shouldAutoSelect = createHomeWaitGuard();
   const unlisten = await subscribeWorktreeProgress(
     params.operationId,
     params.onProgress,
@@ -663,6 +686,7 @@ export async function executePullRequestWorktreeLaunch(
       ...params,
       thread: result.thread,
       worktreeBootstrap: result.bootstrap,
+      shouldAutoSelect,
       queryClient,
     });
   } catch (error) {
@@ -686,6 +710,7 @@ export async function continuePendingCreationInMainWorkspace(
   params: ContinueInMainWorkspaceParams,
 ): Promise<WorktreeThreadLaunchOutcome> {
   const queryClient = params.queryClient ?? appQueryClient;
+  const shouldAutoSelect = createHomeWaitGuard();
   const created = await createThreadWithStrategy({
     workspace: params.workspace,
     execution: params.execution,
@@ -707,6 +732,7 @@ export async function continuePendingCreationInMainWorkspace(
     execution: params.execution,
     attachments: params.attachments,
     references: params.references,
+    shouldAutoSelect,
     onThreadCreatedAndCleared: params.onThreadCreatedAndCleared,
     onFirstTurnSucceeded: params.onFirstTurnSucceeded,
     onHandoffFailedSubmission: params.onHandoffFailedSubmission,

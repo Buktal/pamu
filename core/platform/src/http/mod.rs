@@ -30,6 +30,12 @@ pub use ca_certs::{
 };
 pub use ssrf::{is_blocked_ssrf_ip, is_blocked_ssrf_ip_allowing_local};
 
+use crate::http_proxy::build_dynamic_system_proxy;
+pub use crate::http_proxy::{
+    SYSTEM_PROXY_REFRESH_TTL, merge_loopback_no_proxy, refresh_system_proxy_cache,
+    resolve_effective_system_proxy_url, upgrade_socks5_to_remote_dns, validate_no_proxy_list,
+};
+
 /// Typed error distinguishing outbound proxy failures from custom CA certificate failures.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProxyConfigError {
@@ -97,7 +103,7 @@ pub struct OutboundProxyConfig {
     pub custom_ca_cert_path: Option<String>,
 }
 
-const PROXY_ENV_KEYS: &[&str] = &[
+pub(crate) const PROXY_ENV_KEYS: &[&str] = &[
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -138,9 +144,6 @@ impl Drop for OutboundProxyCredentials {
     }
 }
 
-/// Default loopback bypass entries always appended in `Custom` proxy mode.
-const DEFAULT_LOOPBACK_NO_PROXY: &[&str] = &["localhost", "127.0.0.1", "::1"];
-
 /// Maximum same-origin HTTP redirects allowed by [`shared_same_origin_redirect_http_client`].
 const MAX_SAME_ORIGIN_REDIRECTS: usize = 3;
 
@@ -170,25 +173,6 @@ pub fn normalize_custom_proxy_url(raw: &str) -> String {
     } else {
         format!("http://{trimmed}")
     }
-}
-
-/// Merges `localhost,127.0.0.1,::1` with any caller-supplied `no_proxy` entries (deduplicated).
-pub fn merge_loopback_no_proxy(raw: Option<&str>) -> String {
-    let mut entries: Vec<String> = DEFAULT_LOOPBACK_NO_PROXY
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    if let Some(list) = raw {
-        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            if !entries
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(item))
-            {
-                entries.push(item.to_string());
-            }
-        }
-    }
-    entries.join(",")
 }
 
 /// Computes `NO_PROXY`/`no_proxy` environment pairs ensuring loopback addresses always bypass
@@ -234,7 +218,7 @@ impl OutboundProxyConfig {
             reject_control_chars("customUrl", url).map_err(ProxyConfigError::Proxy)?;
         }
         if let Some(no_proxy) = self.no_proxy.as_deref() {
-            reject_control_chars("noProxy", no_proxy).map_err(ProxyConfigError::Proxy)?;
+            validate_no_proxy_list(no_proxy).map_err(ProxyConfigError::Proxy)?;
         }
         if let Some(ca_path) = self.custom_ca_cert_path.as_deref() {
             validate_custom_ca_cert_path_syntax(ca_path).map_err(ProxyConfigError::CustomCa)?;
@@ -287,7 +271,8 @@ impl OutboundProxyConfig {
                     "Custom proxy mode requires a non-empty proxy URL".to_string()
                 })?;
                 let normalized = normalize_custom_proxy_url(raw);
-                let mut proxy = Proxy::all(normalized)
+                let proxy_url = upgrade_socks5_to_remote_dns(&normalized);
+                let mut proxy = Proxy::all(proxy_url)
                     .map_err(|_| "Failed to configure custom proxy URL".to_string())?;
                 if let Some(creds) = credentials
                     && (!creds.username.is_empty() || !creds.password.is_empty())
@@ -342,9 +327,17 @@ impl OutboundProxyConfig {
                     } else {
                         normalized
                     };
+                    let all_proxy_url = upgrade_socks5_to_remote_dns(&effective_url);
                     let mut list: Vec<(&'static str, Option<String>)> = PROXY_ENV_KEYS
                         .iter()
-                        .map(|&key| (key, Some(effective_url.clone())))
+                        .map(|&key| {
+                            let value = if key.eq_ignore_ascii_case("ALL_PROXY") {
+                                all_proxy_url.clone()
+                            } else {
+                                effective_url.clone()
+                            };
+                            (key, Some(value))
+                        })
                         .collect();
                     let no_proxy = merge_loopback_no_proxy(self.no_proxy.as_deref());
                     list.push(("NO_PROXY", Some(no_proxy.clone())));
@@ -741,12 +734,15 @@ fn apply_proxy(
     config: &OutboundProxyConfig,
     credentials: Option<&OutboundProxyCredentials>,
 ) -> Result<ClientBuilder, String> {
-    if config.mode == OutboundProxyMode::Direct {
-        return Ok(builder.no_proxy());
-    }
-    match config.build_reqwest_proxy_with_credentials(credentials)? {
-        Some(proxy) => Ok(builder.proxy(proxy)),
-        None => Ok(builder),
+    match config.mode {
+        OutboundProxyMode::Direct => Ok(builder.no_proxy()),
+        OutboundProxyMode::System => Ok(builder.proxy(build_dynamic_system_proxy())),
+        OutboundProxyMode::Custom => {
+            match config.build_reqwest_proxy_with_credentials(credentials)? {
+                Some(proxy) => Ok(builder.proxy(proxy)),
+                None => Ok(builder),
+            }
+        }
     }
 }
 

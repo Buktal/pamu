@@ -4,10 +4,9 @@
  */
 import type { HostPlatform, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { AlertCircle, MessageCirclePlus } from "lucide-react";
-import { lazy, type RefObject, Suspense, useRef, useState } from "react";
+import { MessageCirclePlus } from "lucide-react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { threadProjectionStore } from "@/agent/projection";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
@@ -20,12 +19,9 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { AppSpinner } from "@/components/Spinner";
-import { StatusAlert } from "@/components/StatusAlert";
 import { BrandBadge, WindowControls } from "@/components/shell-chrome";
 import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
 import { useCompactSettingsRail } from "@/features/settings/useCompactSettingsRail";
-import { ThreadExportMenu } from "@/features/threads/export";
 import { useActiveBranchPullRequest } from "@/features/workspace/delivery/executionRootDelivery";
 import { openWorkspaceFileTabInSidePane } from "@/features/workspace/file-preview";
 import {
@@ -34,12 +30,6 @@ import {
   shouldShowComposerGitPill,
   useWorkspaceGitStore,
 } from "@/features/workspace/git";
-import { ThreadPullRequestsPanel } from "@/features/workspace/pull-requests";
-import {
-  relocateWorkspaceWithPicker,
-  restoreWorkspaceThread,
-} from "@/features/workspace/workspaceCommands";
-import { rebuildMissingThreadWorktree } from "@/features/workspace/worktree-creation";
 import type { SimpleTranslateFn } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import {
@@ -55,8 +45,9 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { HomeView } from "./home";
+import { DesktopStageContent } from "./DesktopStageContent";
 import { UncleanExitRecoveryBanner } from "./lifecycle/UncleanExitRecoveryBanner";
+import { VaultRecoveryBanner } from "./lifecycle/VaultRecoveryBanner";
 import { ShellHorizontalCanvas, ShellWorkspaceBody } from "./ShellCanvasLayout";
 import { ShellDialogsHost } from "./ShellDialogsHost";
 import { ResizableSidebarFrame } from "./ShellSidebarFrame";
@@ -79,76 +70,6 @@ import { useAppShellStage } from "./useAppShellStage";
 const NEW_THREAD_SPEC = getShortcutSpec("new-thread");
 const TOGGLE_SIDEBAR_SPEC = getShortcutSpec("toggle-sidebar");
 const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
-
-const ThreadView = lazy(() =>
-  import("@/features/threads/ThreadView").then((m) => ({
-    default: m.ThreadView,
-  })),
-);
-const ThreadTraceView = lazy(() =>
-  import("@/features/threads/trace").then((m) => ({
-    default: m.ThreadTraceView,
-  })),
-);
-const SchedulesStage = lazy(() =>
-  import("./schedules/SchedulesStage").then((m) => ({
-    default: m.SchedulesStage,
-  })),
-);
-
-// Lightweight spinner shown briefly while the lazy ThreadView chunk or archived projection loads.
-function ThreadStageFallback() {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
-      <AppSpinner className="size-5" />
-    </div>
-  );
-}
-
-// Inline recovery surface shown when an active/archived thread snapshot fails to hydrate.
-function ThreadStageError({ error }: { error: string | null }) {
-  const { t } = useTranslation();
-  return (
-    <div
-      data-testid="thread-stage-error"
-      className="flex min-h-0 flex-1 items-center justify-center px-6"
-    >
-      <div className="w-full max-w-md">
-        <StatusAlert
-          tone="destructive"
-          icon={<AlertCircle />}
-          description={
-            error ?? t("errors.codes.subscription_state_unavailable")
-          }
-          action={
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  void threadProjectionStore
-                    .getState()
-                    .retryActiveSubscription()
-                }
-              >
-                {t("common.retry")}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => useNavigationStore.getState().startNewThread()}
-              >
-                {t("common.close")}
-              </Button>
-            </div>
-          }
-        />
-      </div>
-    </div>
-  );
-}
 
 // Resolves trailing header clearance matching the pinned top-right chrome cluster.
 function resolveHeaderRightSlot(
@@ -414,77 +335,6 @@ function openCodeReviewComment(
   });
 }
 
-// Routes between the schedules stage, active thread chat/trace view, and the Home draft composer.
-function DesktopStageContent({
-  stage,
-  composerGitSlot,
-  hasUncommittedChanges,
-  traceSearchInputRef,
-  onBreadcrumbChange,
-  onRequestDeleteThread,
-  onOpenCodeComment,
-}: {
-  stage: ReturnType<typeof useAppShellStage>;
-  composerGitSlot: React.ReactNode;
-  hasUncommittedChanges: boolean;
-  traceSearchInputRef: RefObject<HTMLInputElement | null>;
-  onBreadcrumbChange: (value: readonly TitleBarBreadcrumbItem[] | null) => void;
-  onRequestDeleteThread: (thread: Thread) => void;
-  onOpenCodeComment: (comment: CodeReviewCommentTarget) => void;
-}) {
-  if (stage.activeView === "schedules") {
-    return (
-      <Suspense fallback={<ThreadStageFallback />}>
-        <SchedulesStage onBreadcrumbChange={onBreadcrumbChange} />
-      </Suspense>
-    );
-  }
-  if (!stage.activeThread) {
-    if (stage.stageThreadId !== null) {
-      if (stage.activeThreadProjection?.status === "error") {
-        return <ThreadStageError error={stage.activeThreadProjection.error} />;
-      }
-      return <ThreadStageFallback />;
-    }
-    return <HomeView />;
-  }
-  return (
-    <Suspense fallback={<ThreadStageFallback />}>
-      {stage.threadStageMode === "trace" ? (
-        <ThreadTraceView
-          key={`trace:${stage.activeThread.id}`}
-          thread={stage.projectedActiveThread ?? stage.activeThread}
-          searchInputRef={traceSearchInputRef}
-        />
-      ) : (
-        <ThreadView
-          key={stage.activeThread.id}
-          thread={stage.activeThread}
-          workspace={stage.activeThreadWorkspace}
-          providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
-          onRelocateWorkspace={relocateWorkspaceWithPicker}
-          onRestoreThread={restoreWorkspaceThread}
-          onRequestDeleteThread={onRequestDeleteThread}
-          composerGitSlot={composerGitSlot}
-          threadPullRequestsSlot={
-            <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
-          }
-          onRebuildWorktree={rebuildMissingThreadWorktree}
-          hasUncommittedChanges={hasUncommittedChanges}
-          onOpenCodeComment={onOpenCodeComment}
-          archivedBannerExtraActions={
-            <ThreadExportMenu
-              thread={stage.projectedActiveThread ?? stage.activeThread}
-              buttonVariant="outline"
-              testId="archived-banner-export"
-            />
-          }
-        />
-      )}
-    </Suspense>
-  );
-}
-
 // Composes the full-height sidebar, floating workspace canvas, thread/home stage, and global dialogs.
 export function DesktopShell() {
   const { t } = useTranslation();
@@ -623,6 +473,7 @@ export function DesktopShell() {
             : reservedRightSlot
         }
       />
+      <VaultRecoveryBanner />
       <UncleanExitRecoveryBanner />
       <ShellWorkspaceBody
         activeView={stage.activeView}

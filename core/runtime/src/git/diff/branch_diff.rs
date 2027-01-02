@@ -18,9 +18,7 @@ use crate::{
             resolve_default_branch_from_refs, resolve_primary_remote_from_config,
         },
         service::GitService,
-        status::{
-            GitConfigSnapshot, parse_numstat_z, read_git_config_snapshot, status_char_to_kind,
-        },
+        status::{GitConfigSnapshot, read_git_config_snapshot, status_char_to_kind},
         types::{
             GIT_DIFF_MAX_BYTES, GitBranchDiffFilesResult, GitBranchDiffUnavailableReason,
             GitChangeEntry, GitDiffResult, GitDiffScope, GitUnavailableReason,
@@ -30,8 +28,8 @@ use crate::{
 };
 
 use super::{
-    binary_diff_result, is_git_binary_patch, parse_patch_header_flags, read_git_blob_bounded,
-    resolve_rename_source_from_name_status,
+    binary_diff_result, is_git_binary_patch, parse_numstat_z, parse_patch_header_flags,
+    read_git_blob_bounded, resolve_rename_source_from_name_status,
 };
 
 /// Resolved base-to-HEAD commit range backing `Branch vs Base` diffs.

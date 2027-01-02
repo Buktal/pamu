@@ -167,7 +167,8 @@ pub(crate) fn copy_worktree_included_files_summary(
         return report;
     };
 
-    let Ok(canonical_worktree_root) = dunce::canonicalize(worktree_root) else {
+    let Ok(canonical_worktree_root) = pamu_platform::paths::canonicalize_normalized(worktree_root)
+    else {
         return report;
     };
     let explicit_pruned = collect_explicit_pruned_dirs(&rules);
@@ -258,7 +259,7 @@ pub(crate) fn copy_worktree_included_files_summary(
             report.skipped_count += 1;
             continue;
         }
-        let Ok(canonical_parent) = dunce::canonicalize(parent) else {
+        let Ok(canonical_parent) = pamu_platform::paths::canonicalize_normalized(parent) else {
             report.skipped_count += 1;
             continue;
         };
@@ -373,8 +374,8 @@ pub(crate) fn discover_worktree_setup_hook_detailed(
         );
     }
     let (Ok(canonical_root), Ok(canonical_config)) = (
-        dunce::canonicalize(worktree_root),
-        dunce::canonicalize(&config_path),
+        pamu_platform::paths::canonicalize_normalized(worktree_root),
+        pamu_platform::paths::canonicalize_normalized(&config_path),
     ) else {
         return setup_diag(
             WorktreeSetupDiagnosticCode::ReadFailed,

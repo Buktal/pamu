@@ -881,3 +881,48 @@ test("global default codeWordWrap seeds newly opened file previews and Git diffs
   expect(gitStore.getState().wrapLines).toBe(true);
   expect(gitStore.getState().wrapLinesOverride).toBeNull();
 });
+
+test("refreshExecutionRoot silently compares ready previews without loading flashes and updates in-place on change", async () => {
+  let diskContent = "line 1\nline 2";
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, diskContent),
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "notes.md" });
+
+  const initialTab = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(initialTab?.status.kind).toBe("ready");
+  const initialPreviewRef =
+    initialTab?.status.kind === "ready" ? initialTab.status.preview : null;
+
+  const observedStatuses: string[] = [];
+  const unsubscribe = store.subscribe((state) => {
+    const status = state.byRoot[mainRoot.rootKey]?.tabs[0]?.status.kind;
+    if (status) observedStatuses.push(status);
+  });
+
+  // Unchanged content must neither emit loading nor replace the ready preview reference.
+  await store.getState().refreshExecutionRoot(mainRoot.rootKey, ["notes.md"]);
+  expect(observedStatuses).toEqual([]);
+  const afterSame = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(afterSame?.status.kind).toBe("ready");
+  expect(
+    afterSame?.status.kind === "ready" ? afterSame.status.preview : null,
+  ).toBe(initialPreviewRef);
+
+  // Changed content must transition directly ready -> ready with zero loading flash.
+  diskContent = "line 1\nline 2\nline 3";
+  await store.getState().refreshExecutionRoot(mainRoot.rootKey, ["notes.md"]);
+  unsubscribe();
+
+  expect(observedStatuses).not.toContain("loading");
+  expect(observedStatuses).toEqual(["ready"]);
+  const afterChange = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(afterChange?.status).toMatchObject({
+    kind: "ready",
+    preview: { content: "line 1\nline 2\nline 3" },
+  });
+});

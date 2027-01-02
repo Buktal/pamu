@@ -21,7 +21,7 @@ import {
   Search,
   Star,
 } from "lucide-react";
-import type { KeyboardEvent, RefObject } from "react";
+import { type KeyboardEvent, type RefObject, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
@@ -39,6 +39,12 @@ import {
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { useCountdownNow } from "@/lib/clock";
+import {
+  createImeCompositionGuard,
+  handleImeSafeSearchEscape,
+  type ImeCompositionGuard,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 import { HighQuotaSwitchHint, InstanceQuotaSummary } from "./ModelPickerQuota";
@@ -373,7 +379,7 @@ export function ModelPickerInstanceList({
   );
 }
 
-// Renders the model search filter input group with full CJK IME guard (`isImeComposing`) on ArrowDown focus transfer.
+// Renders the model search filter input group with CJK IME Escape guard and keyboard list focus transfer.
 export function ModelPickerSearchBar({
   searchQuery,
   searchInputRef,
@@ -386,6 +392,7 @@ export function ModelPickerSearchBar({
   onSearchChange: (next: string) => void;
 }) {
   const { t } = useTranslation();
+  const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
   return (
     <div className="px-1 py-1">
       <AppInputGroup className="h-7 w-full rounded-lg border-transparent bg-transparent shadow-none hover:border-border focus-within:border-border focus-within:bg-transparent">
@@ -404,8 +411,19 @@ export function ModelPickerSearchBar({
           aria-label={t("composer.modelPickerSearchPlaceholder")}
           placeholder={t("composer.modelPickerSearchPlaceholder")}
           onChange={(event) => onSearchChange(event.target.value)}
+          onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+          onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
           onKeyDown={(event) => {
-            if (isImeComposing(event.nativeEvent)) return;
+            if (event.key === "Escape" || event.key === "Process") {
+              handleImeSafeSearchEscape(
+                event,
+                searchQuery,
+                () => onSearchChange(""),
+                imeGuardRef.current,
+              );
+              return;
+            }
+            if (shouldSuppressImeKeyEvent(event, imeGuardRef.current)) return;
             if (event.key === "ArrowDown") {
               event.preventDefault();
               listRef.current

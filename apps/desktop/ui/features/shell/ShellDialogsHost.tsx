@@ -1,6 +1,6 @@
 /**
  * Centralized host lazily mounting shell-level modal dialogs only when opened
- * (About, Updater, Diagnostics, Exit, Trust, Command Palette, Git/PR Delivery,
+ * (About, Updater, Diagnostics, Exit, Command Palette, Git/PR Delivery,
  * Managed Worktrees, Session Import, Checkpoint Restore, and banner-triggered Thread Delete).
  */
 import type { DeleteThreadOptions, Thread } from "@pamu/contracts";
@@ -13,7 +13,6 @@ import { useRewindDialogStore } from "@/features/threads/rewind/rewindDialogStor
 import { useGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { usePullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
 import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
-import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import {
@@ -44,11 +43,6 @@ const ExitConfirmDialog = lazy(() =>
 const DeepLinkConfirmDialog = lazy(() =>
   import("./lifecycle/DeepLinkConfirmDialog").then((m) => ({
     default: m.DeepLinkConfirmDialog,
-  })),
-);
-const WorkspaceTrustDialog = lazy(() =>
-  import("@/features/workspace/WorkspaceTrustDialog").then((m) => ({
-    default: m.WorkspaceTrustDialog,
   })),
 );
 const WorktreeSetupConfirmDialog = lazy(() =>
@@ -121,9 +115,6 @@ export function ShellDialogsHost({
   const deepLinkConfirmOpen = useDeepLinkStore(
     (state) => state.pending !== null,
   );
-  const trustDialogOpen = useWorkspaceTrustStore(
-    (state) => state.pending !== null,
-  );
   const worktreeSetupConfirmOpen = useWorktreeSetupConfirmStore(
     (state) => state.pending !== null,
   );
@@ -164,7 +155,6 @@ export function ShellDialogsHost({
       {diagnosticBundleOpen && <DiagnosticBundleDialog />}
       {exitPromptOpen && <ExitConfirmDialog />}
       {deepLinkConfirmOpen && <DeepLinkConfirmDialog />}
-      {trustDialogOpen && <WorkspaceTrustDialog />}
       {worktreeSetupConfirmOpen && <WorktreeSetupConfirmDialog />}
       {commandPaletteOpen && <CommandPaletteDialog />}
       {(gitWorkflowDialogOpen || pullRequestDialogOpen) && (

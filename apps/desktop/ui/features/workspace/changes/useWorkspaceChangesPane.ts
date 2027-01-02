@@ -3,7 +3,11 @@
  * Coordinates Git store subscriptions, discard confirmation state, remote/stash actions,
  * and execution-root path actions while keeping `WorkspaceChangesPane.tsx` focused on layout.
  */
-import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
+import type {
+  GitChangeEntry,
+  GitDiffScope,
+  GitPullStrategy,
+} from "@pamu/contracts";
 import {
   useCallback,
   useEffect,
@@ -23,6 +27,10 @@ import {
   useWorkspaceGitStore,
   workspaceGitStore,
 } from "@/features/workspace/git";
+import {
+  gitWorkflowStore,
+  useGitWorkflowStore,
+} from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { useWideSplitPane } from "@/features/workspace/pane/useWideSplitPane";
 import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
 import {
@@ -61,6 +69,13 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
   const cancellingRemoteSync = useWorkspaceGitStore(
     (state) => state.cancellingRemoteSync,
   );
+  const remoteSyncDiverged = useWorkspaceGitStore(
+    (state) => state.remoteSyncDiverged,
+  );
+  const pushDialogOpen = useGitWorkflowStore((state) => state.pushDialogOpen);
+  const pushing = useGitWorkflowStore((state) => state.pushing);
+  const cancellingPush = useGitWorkflowStore((state) => state.cancellingPush);
+  const backgroundPushing = pushing && !pushDialogOpen;
   const error = useWorkspaceGitStore((state) => state.error);
   const mutationError = useWorkspaceGitStore((state) => state.mutationError);
   const activeSource = useWorkspaceGitStore((state) => state.activeSource);
@@ -101,6 +116,9 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
     mutating,
     remoteSyncing,
     cancellingRemoteSync,
+    remoteSyncDiverged,
+    backgroundPushing,
+    cancellingPush,
     error,
     mutationError,
     activeSource: activeWorkingSource,
@@ -208,19 +226,38 @@ function useChangesGitActions(
       });
   }, [t]);
 
-  const handlePullRemote = useCallback(() => {
-    void workspaceGitStore
-      .getState()
-      .pullRemote()
-      .then((result) => {
-        if (!result) return;
-        if (result.status === "ok") {
-          appToast.info(t("git.pulledRemoteNotice"));
-        } else if (result.status === "cancelled") {
-          appToast.info(t("git.remoteSyncCancelledNotice"));
-        }
-      });
-  }, [t]);
+  const handlePullRemote = useCallback(
+    (strategy?: GitPullStrategy) => {
+      void workspaceGitStore
+        .getState()
+        .pullRemote(strategy)
+        .then((result) => {
+          if (!result) return;
+          if (result.status === "ok") {
+            const noticeKey =
+              strategy === "merge"
+                ? "git.pulledRemoteMergeNotice"
+                : strategy === "rebase"
+                  ? "git.pulledRemoteRebaseNotice"
+                  : "git.pulledRemoteNotice";
+            appToast.info(t(noticeKey));
+          } else if (result.status === "conflict") {
+            onSelectPaneSource("unstaged");
+          } else if (result.status === "cancelled") {
+            appToast.info(t("git.remoteSyncCancelledNotice"));
+          }
+        });
+    },
+    [onSelectPaneSource, t],
+  );
+
+  const handleDismissRemoteSyncDiverged = useCallback(() => {
+    workspaceGitStore.getState().dismissRemoteSyncDiverged();
+  }, []);
+
+  const handleCancelActivePush = useCallback(() => {
+    void gitWorkflowStore.getState().cancelActivePush();
+  }, []);
 
   const handleCancelRemoteSync = useCallback(() => {
     void workspaceGitStore.getState().cancelRemoteSync();
@@ -276,7 +313,9 @@ function useChangesGitActions(
     handleToggleStageEntry,
     handleFetchRemote,
     handlePullRemote,
+    handleDismissRemoteSyncDiverged,
     handleCancelRemoteSync,
+    handleCancelActivePush,
     handleStashPush,
     handleStashPop,
     handleBatchStageAction,

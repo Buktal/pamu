@@ -54,6 +54,7 @@ export {
   type FileSidePaneTab,
   isSettingsViewportCompact,
   MAX_OPEN_FILE_TABS,
+  MAX_PERSISTED_COLLAPSED_WORKSPACES,
   MAX_SIDE_PANE_SIZE,
   MIN_SIDE_PANE_SIZE,
   MIN_SIDEBAR_WIDTH,
@@ -67,6 +68,7 @@ export {
   type SideChatSidePaneTab,
   type SidePaneTab,
   type SubagentSidePaneTab,
+  UNMATCHED_THREADS_GROUP_ID,
   useLayoutStore,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "./layoutStore";

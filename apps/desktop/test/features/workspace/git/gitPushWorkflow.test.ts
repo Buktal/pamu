@@ -261,12 +261,13 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     }
   });
 
-  test("locks push dialog dismissal while pushing, cancels active operationId, and preserves structured failure for retry", async () => {
+  test("allows backgrounding push dialog while pushing, reopens live progress, cancels active operationId, and notifies on background failure", async () => {
     const cancelledIds: string[] = [];
     const deferredPush: {
       resolve: ((result: GitPushBranchResult) => void) | null;
     } = { resolve: null };
     const snapshot = makeSnapshot();
+    const toast = createToastCapture();
 
     installPushTestTransport(() => snapshot, {
       listGitBranches: async () => ({
@@ -300,47 +301,182 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
-    await workflowStore.getState().openPushDialog();
-    const pendingPush = workflowStore.getState().submitPush();
-    expect(workflowStore.getState().pushing).toBe(true);
-    const activeOpId = workflowStore.getState().activePushOperationId;
-    expect(activeOpId).toBeTruthy();
+    try {
+      await workflowStore.getState().openPushDialog();
+      const pendingPush = workflowStore.getState().submitPush();
+      expect(workflowStore.getState().pushing).toBe(true);
+      const activeOpId = workflowStore.getState().activePushOperationId;
+      expect(activeOpId).toBeTruthy();
 
-    // Dismissal MUST be locked while push is in flight.
-    workflowStore.getState().closePushDialog();
-    expect(workflowStore.getState().pushDialogOpen).toBe(true);
+      // Closing the modal hides it into background without aborting or wiping the active push.
+      workflowStore.getState().closePushDialog();
+      expect(workflowStore.getState().pushDialogOpen).toBe(false);
+      expect(workflowStore.getState().pushing).toBe(true);
+      expect(workflowStore.getState().activePushOperationId).toBe(activeOpId);
 
-    // Cancelling invokes cancelGitPush with the active operationId.
-    const cancelOk = await workflowStore.getState().cancelActivePush();
-    expect(cancelOk).toBe(true);
-    expect(cancelledIds).toEqual([activeOpId as string]);
+      // Re-opening brings back the live in-flight modal, and backgrounding again keeps it running.
+      await workflowStore.getState().openPushDialog();
+      expect(workflowStore.getState().pushDialogOpen).toBe(true);
+      expect(workflowStore.getState().activePushOperationId).toBe(activeOpId);
+      workflowStore.getState().closePushDialog();
+      expect(workflowStore.getState().pushDialogOpen).toBe(false);
 
-    // Settle push with structured non_fast_forward failure -> dialog stays open with failure details.
-    deferredPush.resolve?.({
-      ok: false,
-      operationId: activeOpId as string,
-      failureKind: "non_fast_forward",
-      remoteName: "origin",
-      remoteUrl: "https://github.com/Buktal/pamu.git",
-      localBranch: "feat/push",
-      targetBranch: "feat/push",
-      upstreamBranch: "origin/feat/push",
-      setUpstream: false,
-      outputExcerpt: "! [rejected] feat/push -> feat/push (non-fast-forward)",
-      outputTruncated: false,
-      message: "Remote contains work you do not have locally",
-      summary: snapshot.summary,
-    });
-    expect(await pendingPush).toBe(false);
-    expect(workflowStore.getState().pushing).toBe(false);
-    expect(workflowStore.getState().pushFailure?.kind).toBe("non_fast_forward");
-    expect(workflowStore.getState().pushFailure?.outputExcerpt).toContain(
-      "non-fast-forward",
-    );
+      // Cancelling invokes cancelGitPush with the active operationId even while backgrounded.
+      const cancelOk = await workflowStore.getState().cancelActivePush();
+      expect(cancelOk).toBe(true);
+      expect(cancelledIds).toEqual([activeOpId as string]);
+
+      // Settle push with structured non_fast_forward failure while backgrounded -> failure stored and toast emitted.
+      deferredPush.resolve?.({
+        ok: false,
+        operationId: activeOpId as string,
+        failureKind: "non_fast_forward",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/Buktal/pamu.git",
+        localBranch: "feat/push",
+        targetBranch: "feat/push",
+        upstreamBranch: "origin/feat/push",
+        setUpstream: false,
+        outputExcerpt: "! [rejected] feat/push -> feat/push (non-fast-forward)",
+        outputTruncated: false,
+        message: "Remote contains work you do not have locally",
+        summary: snapshot.summary,
+      });
+      expect(await pendingPush).toBe(false);
+      expect(workflowStore.getState().pushing).toBe(false);
+      expect(workflowStore.getState().pushFailure?.kind).toBe(
+        "non_fast_forward",
+      );
+      expect(workflowStore.getState().pushFailure?.outputExcerpt).toContain(
+        "non-fast-forward",
+      );
+      expect(toast.latestError()).toBeTruthy();
+    } finally {
+      toast.dispose();
+    }
 
     // Now closing is permitted.
     workflowStore.getState().closePushDialog();
     expect(workflowStore.getState().pushDialogOpen).toBe(false);
+  });
+
+  test("emits completion and failure toasts when a backgrounded push settles after switching execution roots without mutating the new root", async () => {
+    const deferred: {
+      resolve: ((result: GitPushBranchResult) => void) | null;
+      reject: ((error: Error) => void) | null;
+    } = { resolve: null, reject: null };
+    const snapshot = makeSnapshot();
+    const toast = createToastCapture();
+
+    installPushTestTransport(() => snapshot, {
+      listGitBranches: async () => ({
+        available: true,
+        reason: null,
+        currentBranch: "feat/push",
+        detachedHead: false,
+        branches: [],
+      }),
+      switchGitBranch: async () => {
+        throw new Error("not used");
+      },
+      createGitBranch: async () => {
+        throw new Error("not used");
+      },
+      commitGitChanges: async () => {
+        throw new Error("not used");
+      },
+      previewGitPush: async () => makePreview(),
+      pushGitBranch: () =>
+        new Promise<GitPushBranchResult>((resolve, reject) => {
+          deferred.resolve = resolve;
+          deferred.reject = reject;
+        }),
+      cancelGitPush: async () => true,
+    });
+
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
+
+    const switchRoot = async (workspaceId: string) => {
+      const target = mainRoot(workspaceId);
+      await gitStore.getState().bindExecutionRoot(target);
+      workflowStore.getState().syncWorkspaceGitSnapshot({
+        workspaceId: target.workspaceId,
+        worktreePath: target.worktreePath,
+        rootKey: target.rootKey,
+        revision: gitStore.getState().revision,
+        currentBranch: "feat/push",
+      });
+    };
+
+    try {
+      // 1. Success settling after workspace switch emits success toast without mutating new root's store.
+      await switchRoot("ws-a");
+      await workflowStore.getState().openPushDialog();
+      const pendingOk = workflowStore.getState().submitPush();
+      workflowStore.getState().closePushDialog();
+      await switchRoot("ws-b");
+      deferred.resolve?.({
+        ok: true,
+        operationId: "op-ok",
+        failureKind: null,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/Buktal/pamu.git",
+        localBranch: "feat/push",
+        targetBranch: "feat/push",
+        upstreamBranch: "origin/feat/push",
+        setUpstream: false,
+        outputExcerpt: null,
+        outputTruncated: false,
+        message: null,
+        summary: snapshot.summary,
+      });
+      expect(await pendingOk).toBe(true);
+      expect(toast.latestNotice()).toBe(
+        i18n.t("git.pushSuccessNotice", {
+          branch: "feat/push",
+          remote: "origin",
+        }),
+      );
+      expect(workflowStore.getState().pushResult).toBeNull();
+      expect(workflowStore.getState().pushFailure).toBeNull();
+
+      // 2. Structured failure settling after workspace switch emits error toast without mutating new root's store.
+      await workflowStore.getState().openPushDialog();
+      const pendingFail = workflowStore.getState().submitPush();
+      workflowStore.getState().closePushDialog();
+      await switchRoot("ws-c");
+      deferred.resolve?.({
+        ok: false,
+        operationId: "op-fail",
+        failureKind: "non_fast_forward",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/Buktal/pamu.git",
+        localBranch: "feat/push",
+        targetBranch: "feat/push",
+        upstreamBranch: "origin/feat/push",
+        setUpstream: false,
+        outputExcerpt: "non-fast-forward",
+        outputTruncated: false,
+        message: "Remote diverged",
+        summary: snapshot.summary,
+      });
+      expect(await pendingFail).toBe(false);
+      expect(toast.latestError()).toContain("Remote diverged");
+      expect(workflowStore.getState().pushFailure).toBeNull();
+
+      // 3. Thrown error settling after workspace switch emits error toast without mutating new root's store.
+      await workflowStore.getState().openPushDialog();
+      const pendingThrow = workflowStore.getState().submitPush();
+      workflowStore.getState().closePushDialog();
+      await switchRoot("ws-d");
+      deferred.reject?.(new Error("SSH connection reset"));
+      expect(await pendingThrow).toBe(false);
+      expect(toast.latestError()).toContain("SSH connection reset");
+      expect(workflowStore.getState().pushFailure).toBeNull();
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("Commit & Push redirects default branch commits to GitPushDialog without bypassing confirmation", async () => {

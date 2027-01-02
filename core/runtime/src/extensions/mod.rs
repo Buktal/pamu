@@ -52,7 +52,7 @@ pub use mcp_probe::{
 };
 pub use rules::{
     DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules,
-    discover_project_rules_with_roots,
+    discover_project_rules_with_roots, resolve_verified_user_rule_path_with_roots,
 };
 pub use scrub::scrub_text_with_external_mcp_resolver;
 pub(crate) use session_mcp::PreparedSessionMcps;

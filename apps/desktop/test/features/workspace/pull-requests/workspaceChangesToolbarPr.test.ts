@@ -286,4 +286,51 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     expect(pullRequestStore.getState().statusPopoverOpen).toBe(true);
     expect(pullRequestStore.getState().dialogOpen).toBe(false);
   });
+
+  test("renders diverged pull Merge/Rebase strategy selector, background push banner, and renamed non-default upstream state", async () => {
+    const divergedHtml = await renderToolbar(
+      "en-US",
+      makeToolbarProps({
+        remoteSyncDiverged: true,
+        displayedMutationError: i18n.t("git.remoteSyncDivergedError"),
+        onPullRemote: () => {},
+        onDismissRemoteSyncDiverged: () => {},
+      }),
+    );
+    expect(divergedHtml).toContain(
+      'data-testid="git-remote-sync-diverged-banner"',
+    );
+    expect(divergedHtml).toContain('data-testid="git-pull-strategy-merge"');
+    expect(divergedHtml).toContain('data-testid="git-pull-strategy-rebase"');
+    expect(divergedHtml).not.toContain(
+      'data-testid="git-mutation-error-banner"',
+    );
+
+    const bgPushHtml = await renderToolbar(
+      "zh-CN",
+      makeToolbarProps({
+        backgroundPushing: true,
+        cancellingPush: false,
+        onCancelActivePush: () => {},
+      }),
+    );
+    expect(bgPushHtml).toContain('data-testid="git-push-background-banner"');
+    expect(bgPushHtml).toContain('data-testid="git-push-background-view"');
+    expect(bgPushHtml).toContain('data-testid="git-push-background-cancel"');
+
+    // Renamed non-default upstream with 0 ahead commits is treated as up-to-date (no Publish button).
+    const renamedUpToDateHtml = await renderToolbar(
+      "en-US",
+      makeToolbarProps({
+        aheadCount: 0,
+        currentBranch: "feat/local-alias",
+        upstreamBranch: "origin/team-feature",
+        defaultBranch: "main",
+        remotes: ["origin"],
+      }),
+    );
+    expect(renamedUpToDateHtml).not.toContain(
+      'data-testid="git-changes-push-trigger"',
+    );
+  });
 });

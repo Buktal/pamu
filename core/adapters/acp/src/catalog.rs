@@ -67,6 +67,7 @@ pub(crate) struct AcpConfigCatalog {
     pub current_model_id: Option<String>,
     pub thought_config_id: Option<SessionConfigId>,
     pub current_thought_level: Option<String>,
+    pub available_thought_levels: Vec<String>,
 }
 
 /// Flattens ungrouped or grouped ACP select options into an ordered slice of option records.
@@ -181,6 +182,7 @@ pub(crate) fn extract_catalog_from_config_options(
         current_model_id,
         thought_config_id,
         current_thought_level,
+        available_thought_levels: effort_levels,
     }
 }
 

@@ -26,7 +26,7 @@ use pamu_provider_api::{
 use crate::{
     PERMISSION_MODE_ENV, WORKSPACE_ROOT_ENV, interaction,
     launch_args::{apply_instance_environment, pi_config, resolve_settings_launch_args},
-    locate, materialize_extension,
+    locate_for_launch, materialize_extension,
 };
 
 use pamu_adapter_support::reasoning::{
@@ -78,35 +78,15 @@ pub(crate) fn build_pi_catalog_args(launch_args: &[String], extension_path: &Pat
     args
 }
 
-/// Runs an on-demand ephemeral Pi RPC probe to discover available models and native slash commands.
-pub(crate) async fn run_list_catalog(
-    workspace: PathBuf,
-    launch: ResolvedProviderLaunch,
+/// Queries Pi's ephemeral RPC subprocess for native models and slash commands.
+async fn run_native_catalog_probe(
+    workspace: &Path,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    if let Some(endpoint_result) = pamu_adapter_support::auth::resolve_multi_provider_api_endpoint(
-        &launch.runtime.environment,
-        true,
-    ) {
-        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
-        let custom_models: Vec<pamu_provider_api::CustomModelConfig> = pi_config(&launch.spec)
-            .map(|cfg| cfg.custom_models.clone())
-            .unwrap_or_default();
-        let models = pamu_adapter_support::auth::probe_api_endpoint_models_with_custom(
-            &endpoint,
-            &launch.runtime.secret_values,
-            &custom_models,
-        )
-        .await?;
-        return Ok(ProviderCatalog {
-            models,
-            slash_commands: parse_commands(None),
-        });
-    }
-
     let launch_args =
         resolve_settings_launch_args(&launch.spec).map_err(ProviderError::InvalidConfig)?;
-    let path = locate(&launch.spec)?;
-    let ws_for_prep = workspace.clone();
+    let path = locate_for_launch(launch)?;
+    let ws_for_prep = workspace.to_path_buf();
     let (extension, canonical_workspace) = tokio::task::spawn_blocking(move || {
         let ext = materialize_extension()?;
         let canonical = dunce::canonicalize(&ws_for_prep).unwrap_or(ws_for_prep);
@@ -116,10 +96,15 @@ pub(crate) async fn run_list_catalog(
     .map_err(|err| ProviderError::ConnectionFailed(format!("Pi catalog prep failed: {err}")))?
     .map_err(ProviderError::ConnectionFailed)?;
 
-    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(&path, instance_path)
+        .map_err(ProviderError::ConnectionFailed)?;
     let args = build_pi_catalog_args(&launch_args, &extension);
-    command.args(&args).current_dir(&workspace);
-    apply_instance_environment(&mut command, &launch);
+    command.args(&args).current_dir(workspace);
+    apply_instance_environment(&mut command, launch);
     command
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);
@@ -128,9 +113,6 @@ pub(crate) async fn run_list_catalog(
         JsonProcess::spawn_with_secrets(command, launch.runtime.secret_values.clone())
             .map_err(ProviderError::ConnectionFailed)?,
     );
-    let custom_models: Vec<pamu_provider_api::CustomModelConfig> = pi_config(&launch.spec)
-        .map(|cfg| cfg.custom_models.clone())
-        .unwrap_or_default();
 
     let result = timeout(CATALOG_PROBE_TIMEOUT, async {
         let state = rpc_request(
@@ -157,7 +139,7 @@ pub(crate) async fn run_list_catalog(
         )
         .await
         .ok();
-        let (models, _) = parse_available_models(&models_data, state.as_ref(), &custom_models);
+        let (models, _) = parse_available_models(&models_data, state.as_ref(), &[]);
         let slash_commands = parse_commands(commands_data.as_ref());
         Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
             models,
@@ -174,6 +156,42 @@ pub(crate) async fn run_list_catalog(
             "Pi model and command catalog lookup timed out".into(),
         )),
     }
+}
+
+/// Runs an on-demand Pi catalog probe using native RPC discovery as base and additively enriching
+/// with all configured remote `/v1/models` endpoints in API Key mode.
+pub(crate) async fn run_list_catalog(
+    workspace: PathBuf,
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let custom_models: Vec<pamu_provider_api::CustomModelConfig> = pi_config(&launch.spec)
+        .map(|cfg| cfg.custom_models.clone())
+        .unwrap_or_default();
+    let endpoints = pamu_adapter_support::auth::resolve_multi_provider_api_endpoints(
+        &launch.runtime.environment,
+        true,
+    )
+    .map_err(|err| err.into_provider_error())?;
+
+    if !endpoints.is_empty() {
+        let (native_res, remote_results) = tokio::join!(
+            run_native_catalog_probe(&workspace, &launch),
+            pamu_adapter_support::auth::probe_api_endpoints_models(
+                &endpoints,
+                &launch.runtime.secret_values,
+            ),
+        );
+        return pamu_adapter_support::models::reconcile_api_key_catalog(
+            native_res,
+            remote_results,
+            &custom_models,
+            parse_commands(None),
+        );
+    }
+
+    let mut catalog = run_native_catalog_probe(&workspace, &launch).await?;
+    pamu_adapter_support::models::merge_custom_models(&mut catalog.models, &custom_models);
+    Ok(catalog)
 }
 
 /// Sends one correlated Pi RPC request and waits for its matching `response` frame within

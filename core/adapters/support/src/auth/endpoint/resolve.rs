@@ -38,6 +38,45 @@ const DEFAULT_OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
 /// Default DeepSeek OpenAI-compatible API base URL.
 const DEFAULT_DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 
+/// Canonical `(api_key_env, base_url_env)` pairs supported by Pamu's API Key endpoint resolver.
+/// Verified against `apps/desktop/ui/features/providers/config/providerPresets.ts` in automated tests.
+pub const API_ENDPOINT_ENV_PAIRS: &[(&str, &str)] = &[
+    ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
+    ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"),
+    ("OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    ("OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"),
+    ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
+];
+
+/// Static descriptor for one OpenAI-compatible provider slot in multi-provider instances.
+struct OpenAiSlotSpec {
+    api_key_env: &'static str,
+    base_url_env: &'static str,
+    default_base_url: &'static str,
+    model_prefix: &'static str,
+}
+
+const MULTI_PROVIDER_OPENAI_SLOTS: &[OpenAiSlotSpec] = &[
+    OpenAiSlotSpec {
+        api_key_env: "OPENAI_API_KEY",
+        base_url_env: "OPENAI_BASE_URL",
+        default_base_url: DEFAULT_OPENAI_BASE_URL,
+        model_prefix: "openai",
+    },
+    OpenAiSlotSpec {
+        api_key_env: "OPENROUTER_API_KEY",
+        base_url_env: "OPENROUTER_BASE_URL",
+        default_base_url: DEFAULT_OPENROUTER_BASE_URL,
+        model_prefix: "openrouter",
+    },
+    OpenAiSlotSpec {
+        api_key_env: "DEEPSEEK_API_KEY",
+        base_url_env: "DEEPSEEK_BASE_URL",
+        default_base_url: DEFAULT_DEEPSEEK_BASE_URL,
+        model_prefix: "deepseek",
+    },
+];
+
 /// Default TCP port used by local Ollama servers.
 const OLLAMA_DEFAULT_PORT: u16 = 11434;
 
@@ -51,6 +90,15 @@ pub fn is_loopback_ollama_endpoint(url: &Url) -> bool {
         || url
             .path_segments()
             .is_some_and(|mut segs| segs.any(|seg| seg.eq_ignore_ascii_case("ollama")))
+}
+
+/// Returns the auth label used for a keyless local loopback endpoint.
+fn keyless_loopback_auth_label(url: &Url) -> &'static str {
+    if is_loopback_ollama_endpoint(url) {
+        "Ollama (Local)"
+    } else {
+        "Local API Endpoint"
+    }
 }
 
 /// Builds a validated OpenAI-compatible `ConfiguredApiEndpoint` from a parsed base URL and key.
@@ -350,6 +398,7 @@ fn push_candidate(
 
 /// Resolves a Claude instance's API-key endpoint when `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 /// or `ANTHROPIC_BASE_URL` is configured on the instance; returns `None` in official login mode.
+/// Permits keyless access when `ANTHROPIC_BASE_URL` points to a loopback address (e.g. Ollama).
 pub fn resolve_claude_api_endpoint(
     environment: &[(String, String)],
 ) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
@@ -359,16 +408,27 @@ pub fn resolve_claude_api_endpoint(
     if api_key.is_none() && auth_token.is_none() && base_url_raw.is_none() {
         return None;
     }
-    let (api_key_env, key_value, use_bearer) = match (api_key, auth_token) {
-        (Some(val), _) => ("ANTHROPIC_API_KEY", val, false),
-        (None, Some(val)) => ("ANTHROPIC_AUTH_TOKEN", val, true),
-        (None, None) => return Some(Err(ApiEndpointError::MissingApiKey)),
-    };
     let parsed_base =
         match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_ANTHROPIC_BASE_URL)) {
             Ok(url) => url,
             Err(err) => return Some(Err(err)),
         };
+    let (api_key_env, key_value, use_bearer, auth_label) = match (api_key, auth_token) {
+        (Some(val), _) => ("ANTHROPIC_API_KEY", val.trim(), false, "Anthropic API Key"),
+        (None, Some(val)) => (
+            "ANTHROPIC_AUTH_TOKEN",
+            val.trim(),
+            true,
+            "Anthropic API Key",
+        ),
+        (None, None) if pamu_platform::http::is_loopback_url(&parsed_base) => (
+            "ANTHROPIC_BASE_URL",
+            "",
+            false,
+            keyless_loopback_auth_label(&parsed_base),
+        ),
+        (None, None) => return Some(Err(ApiEndpointError::MissingApiKey)),
+    };
     let models_url = match build_models_endpoint_url(&parsed_base, ApiProtocol::Anthropic) {
         Ok(url) => url,
         Err(err) => return Some(Err(err)),
@@ -376,137 +436,125 @@ pub fn resolve_claude_api_endpoint(
     Some(Ok(ConfiguredApiEndpoint {
         protocol: ApiProtocol::Anthropic,
         api_key_env: api_key_env.to_string(),
-        api_key: key_value.trim().to_string(),
+        api_key: key_value.to_string(),
         base_url: parsed_base,
         models_url,
-        auth_label: "Anthropic API Key".to_string(),
+        auth_label: auth_label.to_string(),
         model_prefix: None,
         use_bearer_for_anthropic: use_bearer,
     }))
 }
 
-/// Resolves a Codex instance's API-key endpoint when `OPENAI_API_KEY` or `OPENAI_BASE_URL`
-/// is configured on the instance; returns `None` in official ChatGPT login mode.
-/// Permits an empty API key strictly for loopback Ollama endpoints (`http://127.0.0.1:11434/v1`).
-pub fn resolve_codex_api_endpoint(
+/// Resolves one OpenAI-compatible provider slot, allowing keyless access for loopback base URLs.
+fn resolve_openai_slot(
     environment: &[(String, String)],
+    api_key_env: &str,
+    base_url_env: &str,
+    default_base_url: &str,
+    auth_label: &str,
+    model_prefix: Option<&'static str>,
 ) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
-    let api_key = lookup_env_non_empty(environment, "OPENAI_API_KEY");
-    let base_url_raw = lookup_env_non_empty(environment, "OPENAI_BASE_URL");
+    let api_key = lookup_env_non_empty(environment, api_key_env);
+    let base_url_raw = lookup_env_non_empty(environment, base_url_env);
     if api_key.is_none() && base_url_raw.is_none() {
         return None;
     }
-    let parsed_base = match validate_api_base_url(base_url_raw.unwrap_or(DEFAULT_OPENAI_BASE_URL)) {
+    let parsed_base = match validate_api_base_url(base_url_raw.unwrap_or(default_base_url)) {
         Ok(url) => url,
         Err(err) => return Some(Err(err)),
     };
-    let (key_value, auth_label) = match api_key {
-        Some(val) => (val.trim().to_string(), "OpenAI API Key".to_string()),
-        None if is_loopback_ollama_endpoint(&parsed_base) => {
-            (String::new(), "Ollama (Local)".to_string())
-        }
-        None => return Some(Err(ApiEndpointError::MissingApiKey)),
-    };
-    Some(build_openai_endpoint(
-        "OPENAI_API_KEY",
-        key_value,
-        parsed_base,
-        auth_label,
-        None,
-    ))
-}
-
-/// Resolves an OpenCode or Pi instance's API-key endpoint when managed API credentials or Base URLs
-/// are configured on the instance; returns `None` when relying on local `auth.json` / CLI defaults.
-/// Permits an empty API key strictly for loopback Ollama endpoints (`http://127.0.0.1:11434/v1`).
-pub fn resolve_multi_provider_api_endpoint(
-    environment: &[(String, String)],
-    prefix_models: bool,
-) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
-    let anthropic_url = lookup_env_non_empty(environment, "ANTHROPIC_BASE_URL");
-    let anthropic_key = lookup_env_non_empty(environment, "ANTHROPIC_API_KEY");
-    let anthropic_token = lookup_env_non_empty(environment, "ANTHROPIC_AUTH_TOKEN");
-    let openai_url = lookup_env_non_empty(environment, "OPENAI_BASE_URL");
-    let openai_key = lookup_env_non_empty(environment, "OPENAI_API_KEY");
-    let openrouter_key = lookup_env_non_empty(environment, "OPENROUTER_API_KEY");
-    let deepseek_key = lookup_env_non_empty(environment, "DEEPSEEK_API_KEY");
-
-    let has_anthropic_cred = anthropic_key.is_some() || anthropic_token.is_some();
-    let has_anthropic = anthropic_url.is_some() || has_anthropic_cred;
-    let has_openai_cred =
-        openai_key.is_some() || openrouter_key.is_some() || deepseek_key.is_some();
-    let has_openai = openai_url.is_some() || has_openai_cred;
-
-    if !has_anthropic && !has_openai {
-        return None;
-    }
-
-    if has_anthropic_cred || (has_anthropic && !has_openai_cred) {
-        return resolve_claude_api_endpoint(environment).map(|res| {
-            res.map(|mut ep| {
-                if prefix_models {
-                    ep.model_prefix = Some("anthropic");
-                }
-                ep
-            })
-        });
-    }
-
-    let (api_key_env, key_value, resolved_base, auth_label, prefix) = if let Some(val) = openai_key
-    {
-        (
-            "OPENAI_API_KEY",
-            val.trim().to_string(),
-            openai_url.unwrap_or(DEFAULT_OPENAI_BASE_URL),
-            "API Key (OPENAI_API_KEY)".to_string(),
-            "openai",
-        )
-    } else if let Some(val) = openrouter_key {
-        (
-            "OPENROUTER_API_KEY",
-            val.trim().to_string(),
-            lookup_env_non_empty(environment, "OPENROUTER_BASE_URL")
-                .unwrap_or(DEFAULT_OPENROUTER_BASE_URL),
-            "API Key (OPENROUTER_API_KEY)".to_string(),
-            "openrouter",
-        )
-    } else if let Some(val) = deepseek_key {
-        (
-            "DEEPSEEK_API_KEY",
-            val.trim().to_string(),
-            lookup_env_non_empty(environment, "DEEPSEEK_BASE_URL")
-                .unwrap_or(DEFAULT_DEEPSEEK_BASE_URL),
-            "API Key (DEEPSEEK_API_KEY)".to_string(),
-            "deepseek",
-        )
-    } else if let Some(url_raw) = openai_url {
-        let parsed_base = match validate_api_base_url(url_raw) {
-            Ok(url) => url,
-            Err(err) => return Some(Err(err)),
-        };
-        if !is_loopback_ollama_endpoint(&parsed_base) {
-            return Some(Err(ApiEndpointError::MissingApiKey));
-        }
-        return Some(build_openai_endpoint(
-            "OPENAI_API_KEY",
+    let (key_value, label) = match api_key {
+        Some(val) => (val.trim().to_string(), auth_label.to_string()),
+        None if pamu_platform::http::is_loopback_url(&parsed_base) => (
             String::new(),
-            parsed_base,
-            "Ollama (Local)".to_string(),
-            prefix_models.then_some("openai"),
-        ));
-    } else {
-        return Some(Err(ApiEndpointError::MissingApiKey));
-    };
-
-    let parsed_base = match validate_api_base_url(resolved_base) {
-        Ok(url) => url,
-        Err(err) => return Some(Err(err)),
+            keyless_loopback_auth_label(&parsed_base).to_string(),
+        ),
+        None => return Some(Err(ApiEndpointError::MissingApiKey)),
     };
     Some(build_openai_endpoint(
         api_key_env,
         key_value,
         parsed_base,
-        auth_label,
-        prefix_models.then_some(prefix),
+        label,
+        model_prefix,
     ))
+}
+
+/// Resolves a Codex instance's API-key endpoint when `OPENAI_API_KEY` or `OPENAI_BASE_URL`
+/// is configured on the instance; returns `None` in official ChatGPT login mode.
+/// Permits an empty API key for local loopback endpoints (e.g. Ollama).
+pub fn resolve_codex_api_endpoint(
+    environment: &[(String, String)],
+) -> Option<Result<ConfiguredApiEndpoint, ApiEndpointError>> {
+    resolve_openai_slot(
+        environment,
+        "OPENAI_API_KEY",
+        "OPENAI_BASE_URL",
+        DEFAULT_OPENAI_BASE_URL,
+        "OpenAI API Key",
+        None,
+    )
+}
+
+/// Resolves all configured API-key or keyless-loopback endpoints for a multi-provider instance
+/// (OpenCode, Pi) without short-circuiting secondary providers. Returns `Ok(vec![])` when relying
+/// strictly on local `auth.json` / CLI defaults.
+pub fn resolve_multi_provider_api_endpoints(
+    environment: &[(String, String)],
+    prefix_models: bool,
+) -> Result<Vec<ConfiguredApiEndpoint>, ApiEndpointError> {
+    let mut resolved = Vec::new();
+    let mut first_invalid_url: Option<ApiEndpointError> = None;
+    let mut saw_missing_key = false;
+
+    if let Some(anthropic_res) = resolve_claude_api_endpoint(environment) {
+        match anthropic_res {
+            Ok(mut ep) => {
+                if prefix_models {
+                    ep.model_prefix = Some("anthropic");
+                }
+                resolved.push(ep);
+            }
+            Err(ApiEndpointError::MissingApiKey) => saw_missing_key = true,
+            Err(err) => {
+                if first_invalid_url.is_none() {
+                    first_invalid_url = Some(err);
+                }
+            }
+        }
+    }
+
+    for slot in MULTI_PROVIDER_OPENAI_SLOTS {
+        let label = format!("API Key ({})", slot.api_key_env);
+        let prefix = prefix_models.then_some(slot.model_prefix);
+        if let Some(res) = resolve_openai_slot(
+            environment,
+            slot.api_key_env,
+            slot.base_url_env,
+            slot.default_base_url,
+            &label,
+            prefix,
+        ) {
+            match res {
+                Ok(ep) => resolved.push(ep),
+                Err(ApiEndpointError::MissingApiKey) => saw_missing_key = true,
+                Err(err) => {
+                    if first_invalid_url.is_none() {
+                        first_invalid_url = Some(err);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(err) = first_invalid_url {
+        return Err(err);
+    }
+    if !resolved.is_empty() {
+        return Ok(resolved);
+    }
+    if saw_missing_key {
+        return Err(ApiEndpointError::MissingApiKey);
+    }
+    Ok(Vec::new())
 }

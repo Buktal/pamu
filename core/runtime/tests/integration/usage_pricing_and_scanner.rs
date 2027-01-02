@@ -1352,3 +1352,160 @@ async fn get_usage_dashboard_refreshes_expired_catalog_for_remote_records_while_
 
     runtime.shutdown().await;
 }
+
+/// Verifies first-party vendor pricing precedence extends across all mainstream model vendors
+/// (DeepSeek, xAI, Mistral, Zhipu, Moonshot, MiniMax, Alibaba/Qwen, Cohere, Perplexity, etc.)
+/// regardless of JSON key order, preventing aggregator/reseller or foreign-prefixed entries from
+/// shadowing canonical first-party rates while preserving aggregator-qualified lookups.
+#[test]
+fn first_party_pricing_precedence_beats_aggregators_for_all_mainstream_vendors() {
+    // Place aggregators and foreign-prefixed resellers BEFORE first-party vendors in JSON order.
+    let raw = r#"{
+        "amazon-bedrock": {
+            "models": {
+                "mistral-large-latest": { "cost": { "input": 88.0, "output": 188.0 } }
+            }
+        },
+        "deepinfra": {
+            "models": {
+                "deepseek-ai/deepseek-r1": { "cost": { "input": 77.0, "output": 177.0 } },
+                "qwen/qwen3-coder-plus": { "cost": { "input": 66.0, "output": 166.0 } }
+            }
+        },
+        "nvidia": {
+            "models": {
+                "deepseek-ai/deepseek-r1": { "cost": { "input": 55.0, "output": 155.0 } },
+                "nemotron-ultra-253b": { "cost": { "input": 0.6, "output": 1.8 } }
+            }
+        },
+        "openrouter": {
+            "models": {
+                "deepseek/deepseek-chat": { "cost": { "input": 99.0, "output": 199.0 } },
+                "x-ai/grok-4": { "cost": { "input": 95.0, "output": 195.0 } },
+                "z-ai/glm-4.5": { "cost": { "input": 91.0, "output": 191.0 } },
+                "moonshotai/kimi-k2": { "cost": { "input": 92.0, "output": 192.0 } },
+                "minimax/minimax-m1": { "cost": { "input": 93.0, "output": 193.0 } },
+                "cohere/command-a": { "cost": { "input": 94.0, "output": 194.0 } },
+                "perplexity/sonar-pro": { "cost": { "input": 96.0, "output": 196.0 } }
+            }
+        },
+        "moonshotai-cn": {
+            "models": {
+                "kimi-k2": { "cost": { "input": 1.2, "output": 3.6 } },
+                "kimi-k2-turbo": { "cost": { "input": 2.4, "output": 7.2 } }
+            }
+        },
+        "togetherai": {
+            "models": {
+                "moonshotai/kimi-k2-turbo": { "cost": { "input": 50.0, "output": 100.0 } }
+            }
+        },
+        "deepseek": {
+            "models": {
+                "deepseek-chat": { "cost": { "input": 0.27, "output": 1.1 } },
+                "deepseek-r1": { "cost": { "input": 0.55, "output": 2.19 } }
+            }
+        },
+        "xai": {
+            "models": {
+                "grok-4": { "cost": { "input": 3.0, "output": 15.0 } }
+            }
+        },
+        "mistral": {
+            "models": {
+                "mistral-large-latest": { "cost": { "input": 2.0, "output": 6.0 } }
+            }
+        },
+        "zhipuai": {
+            "models": {
+                "glm-4.5": { "cost": { "input": 0.6, "output": 2.2 } }
+            }
+        },
+        "moonshotai": {
+            "models": {
+                "kimi-k2": { "cost": { "input": 0.6, "output": 2.5 } }
+            }
+        },
+        "minimax": {
+            "models": {
+                "minimax-m1": { "cost": { "input": 0.4, "output": 2.2 } }
+            }
+        },
+        "alibaba": {
+            "models": {
+                "qwen3-coder-plus": { "cost": { "input": 1.0, "output": 5.0 } }
+            }
+        },
+        "cohere": {
+            "models": {
+                "command-a": { "cost": { "input": 2.5, "output": 10.0 } }
+            }
+        },
+        "perplexity": {
+            "models": {
+                "sonar-pro": { "cost": { "input": 3.0, "output": 15.0 } }
+            }
+        },
+        "fireworks-ai": {
+            "models": {
+                "deepseek/deepseek-chat": { "cost": { "input": 80.0, "output": 180.0 } },
+                "x-ai/grok-4": { "cost": { "input": 81.0, "output": 181.0 } }
+            }
+        }
+    }"#;
+
+    let parsed = parse_models_dev_pricing_json(raw.as_bytes()).expect("parse catalog");
+
+    // Canonical first-party vendors win over preceding AND trailing aggregators/resellers.
+    assert_eq!(
+        parsed["deepseek-chat"].input_nanodollars_per_million,
+        270_000_000
+    );
+    assert_eq!(
+        parsed["deepseek-r1"].input_nanodollars_per_million,
+        550_000_000
+    );
+    assert_eq!(
+        parsed["grok-4"].input_nanodollars_per_million,
+        3_000_000_000
+    );
+    assert_eq!(
+        parsed["mistral-large-latest"].input_nanodollars_per_million,
+        2_000_000_000
+    );
+    assert_eq!(parsed["glm-4.5"].input_nanodollars_per_million, 600_000_000);
+    assert_eq!(parsed["kimi-k2"].input_nanodollars_per_million, 600_000_000);
+    assert_eq!(
+        parsed["minimax-m1"].input_nanodollars_per_million,
+        400_000_000
+    );
+    assert_eq!(
+        parsed["qwen3-coder-plus"].input_nanodollars_per_million,
+        1_000_000_000
+    );
+    assert_eq!(
+        parsed["command-a"].input_nanodollars_per_million,
+        2_500_000_000
+    );
+    assert_eq!(
+        parsed["sonar-pro"].input_nanodollars_per_million,
+        3_000_000_000
+    );
+    assert_eq!(
+        parsed["nemotron-ultra-253b"].input_nanodollars_per_million,
+        600_000_000
+    );
+
+    // Regional first-party variant beats aggregator when canonical vendor does not list the model,
+    // while canonical first-party (`moonshotai`) beats regional (`moonshotai-cn`) for `kimi-k2`.
+    assert_eq!(
+        parsed["kimi-k2-turbo"].input_nanodollars_per_million,
+        2_400_000_000
+    );
+
+    // Explicit aggregator-qualified key remains intact for users routing explicitly via OpenRouter.
+    assert_eq!(
+        parsed["openrouter/deepseek/deepseek-chat"].input_nanodollars_per_million,
+        99_000_000_000
+    );
+}

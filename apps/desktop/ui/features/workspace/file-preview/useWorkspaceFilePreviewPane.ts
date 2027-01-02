@@ -143,6 +143,26 @@ function useQuickEditActions({
   };
 }
 
+// Resolves the localized reason text explaining why inline editing is disabled for `classified`.
+function useEditDisabledReason(
+  classified: ReturnType<typeof classifyWorkspaceFilePreview> | null,
+  canEdit: boolean,
+): string | null {
+  const { t } = useTranslation();
+  if (canEdit) return null;
+  const key = resolvePreviewEditDisabledReason(classified);
+  if (!key) return null;
+  if (
+    key === "files.editDisabledNonUtf8" &&
+    classified &&
+    "encoding" in classified &&
+    classified.encoding
+  ) {
+    return t("files.editDisabledNonUtf8", { encoding: classified.encoding });
+  }
+  return t(key);
+}
+
 // Keeps the requested top-level file tab loaded and selected when shown or restored from LRU eviction.
 function useEnsurePreviewTabLoaded(params: {
   actions: WorkspaceFilePreviewStoreState;
@@ -229,7 +249,6 @@ export function usePreviewPaneModel({
   onNotice,
   onError,
 }: WorkspaceFilePreviewPaneProps) {
-  const { t } = useTranslation();
   const byRoot = previewStore((state) => state.byRoot);
   const actions = previewStore.getState();
   const { rootKey } = executionRoot;
@@ -250,9 +269,7 @@ export function usePreviewPaneModel({
   } | null>(null);
   const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
   const canEdit = isPreviewEditable(preview);
-  const disabledReasonKey = resolvePreviewEditDisabledReason(classified);
-  const editDisabledReason =
-    !canEdit && disabledReasonKey ? t(disabledReasonKey) : null;
+  const editDisabledReason = useEditDisabledReason(classified, canEdit);
   const isDirty = activeTab ? isTabDirty(activeTab) : false;
   const editActions = useQuickEditActions({
     actions,

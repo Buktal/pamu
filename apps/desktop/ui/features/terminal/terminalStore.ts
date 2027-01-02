@@ -24,6 +24,7 @@ import type {
   TerminalCommandLaunchRequest,
   TerminalExecutionRootRef,
 } from "@/state";
+import { disposeTerminalHost } from "./terminalHostRegistry";
 import {
   allocateNextTabLabel,
   applyCreatedTab,
@@ -36,6 +37,7 @@ import {
   DEFAULT_TERMINAL_DRAWER_SIZE,
   EMPTY_ROOT_TERMINAL_STATE,
   type ExecutionRootTerminalState,
+  findTerminalOwningRootKey,
   formatShellDisplayName,
   getExecutionRootTerminalState,
   getVisibleTerminalPanes,
@@ -115,9 +117,12 @@ export interface TerminalStoreState {
     terminalId: string,
   ) => Promise<TerminalSessionInfo | null>;
   clearSession: (rootKey: string, terminalId: string) => Promise<void>;
-  reportWriteError: (rootKey: string, error: unknown) => void;
+  reportWriteError: (terminalId: string, error: unknown) => void;
   applySessionUpdate: (session: TerminalSessionInfo) => void;
-  handleSessionClosed: (rootKey: string, terminalId: string) => void;
+  handleSessionClosed: (
+    terminalId: string,
+    activeRootKey?: string | null,
+  ) => void;
   dismissNotice: (rootKey: string) => void;
   clearCreationError: (rootKey: string) => void;
   pruneExecutionRoot: (rootKey: string) => void;
@@ -142,6 +147,7 @@ interface TerminalStoreContext {
   getSyncGen: (rootKey: string) => number;
   deleteSyncGen: (rootKey: string) => void;
   deleteWorkspaceSyncGens: (workspaceId: string) => void;
+  closingTerminalIds: Set<string>;
 }
 
 // Updates one execution-root slice immutably without disturbing sibling worktrees or workspaces.
@@ -292,9 +298,18 @@ function buildDrawerAndSyncActions(
         }
         const sessions = rawSessions.filter(
           (session) =>
+            !ctx.closingTerminalIds.has(session.terminalId) &&
             buildExecutionRootKey(session.workspaceId, session.worktreePath) ===
-            target.rootKey,
+              target.rootKey,
         );
+        const liveIds = new Set(sessions.map((session) => session.terminalId));
+        const previousTabs =
+          get().byRoot[target.rootKey]?.tabs ?? EMPTY_ROOT_TERMINAL_STATE.tabs;
+        for (const tab of previousTabs) {
+          if (!liveIds.has(tab.terminalId)) {
+            disposeTerminalHost(tab.terminalId);
+          }
+        }
         set((state) => {
           const current =
             state.byRoot[target.rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
@@ -362,17 +377,30 @@ function buildSessionLifecycleActions(
       updateRoot(rootKey, (slice) => applyTabSelection(slice, terminalId));
     },
 
-    // Closes a terminal tab on the host, removing it locally if already gone (`terminal_not_found`).
+    // Optimistically removes the tab from UI immediately and tracks PTY reclamation in the background.
     closeTab: async (rootKey, terminalId) => {
+      if (ctx.closingTerminalIds.has(terminalId)) return;
+      const prevSlice = get().byRoot[rootKey];
+      const closedTab =
+        prevSlice?.tabs.find((tab) => tab.terminalId === terminalId) ?? null;
+      const closeGen = ctx.bumpSyncGen(rootKey);
+      ctx.closingTerminalIds.add(terminalId);
+      disposeTerminalHost(terminalId);
+      get().handleSessionClosed(terminalId, rootKey);
+
       try {
         await closeTerminal(terminalId);
       } catch (error) {
         if (!hasCommandFailureCode(error, "terminal_not_found")) {
+          // Restore the tab only when the root has not been pruned while the close was in flight.
+          if (closedTab && ctx.getSyncGen(rootKey) >= closeGen) {
+            updateRoot(rootKey, (slice) => applyCreatedTab(slice, closedTab));
+          }
           setErrorNotice(rootKey, error);
-          return;
         }
+      } finally {
+        ctx.closingTerminalIds.delete(terminalId);
       }
-      get().handleSessionClosed(rootKey, terminalId);
     },
 
     // Stops a running terminal session while keeping its tab and scrollback open.
@@ -414,9 +442,11 @@ function buildSessionLifecycleActions(
       }
     },
 
-    // Surfaces a viewport write failure (e.g. > 64 KiB paste rejection) as an inline header notice.
-    reportWriteError: (rootKey, error) => {
-      setErrorNotice(rootKey, error);
+    // Surfaces a viewport write failure (e.g. > 64 KiB paste rejection) on the terminal's owning execution root.
+    reportWriteError: (terminalId, error) => {
+      const owningRootKey = findTerminalOwningRootKey(get().byRoot, terminalId);
+      if (!owningRootKey) return;
+      setErrorNotice(owningRootKey, error);
     },
   };
 }
@@ -454,27 +484,32 @@ function buildSessionStateActions(
       });
     },
 
-    // Removes a closed terminal tab, collapses split if down to 1 pane, and collapses drawer when last tab closes.
-    handleSessionClosed: (rootKey, terminalId) => {
-      ctx.bumpSyncGen(rootKey);
+    // Removes a closed terminal tab from its owning root, collapsing drawer only when that root is active.
+    handleSessionClosed: (terminalId, activeRootKey) => {
+      disposeTerminalHost(terminalId);
+      const owningRootKey = findTerminalOwningRootKey(
+        ctx.get().byRoot,
+        terminalId,
+      );
+      if (!owningRootKey) return;
+      ctx.bumpSyncGen(owningRootKey);
       set((state) => {
-        const current = state.byRoot[rootKey];
+        const current = state.byRoot[owningRootKey];
         if (!current) return state;
         const transition = computeClosedTabTransition(current, terminalId);
         if (!transition) return state;
         const nextByRoot = { ...state.byRoot };
         if (isSliceEmptyAndIdle(transition.nextSlice)) {
-          delete nextByRoot[rootKey];
+          delete nextByRoot[owningRootKey];
         } else {
-          nextByRoot[rootKey] = transition.nextSlice;
+          nextByRoot[owningRootKey] = transition.nextSlice;
         }
+        const shouldCollapse =
+          transition.shouldCollapseDrawer &&
+          (activeRootKey === undefined || activeRootKey === owningRootKey);
         return {
-          drawerOpen: transition.shouldCollapseDrawer
-            ? false
-            : state.drawerOpen,
-          commandTargetRoot: transition.shouldCollapseDrawer
-            ? null
-            : state.commandTargetRoot,
+          drawerOpen: shouldCollapse ? false : state.drawerOpen,
+          commandTargetRoot: shouldCollapse ? null : state.commandTargetRoot,
           byRoot: nextByRoot,
         };
       });
@@ -497,6 +532,9 @@ function buildSessionStateActions(
     pruneExecutionRoot: (rootKey) => {
       ctx.deleteSyncGen(rootKey);
       set((state) => {
+        for (const tab of state.byRoot[rootKey]?.tabs ?? []) {
+          disposeTerminalHost(tab.terminalId);
+        }
         const nextByRoot = omitRootsMatching(
           state.byRoot,
           (key) => key === rootKey,
@@ -515,6 +553,13 @@ function buildSessionStateActions(
       ctx.deleteWorkspaceSyncGens(workspaceId);
       const prefix = `${workspaceId}::`;
       set((state) => {
+        for (const [key, slice] of Object.entries(state.byRoot)) {
+          if (key.startsWith(prefix)) {
+            for (const tab of slice.tabs) {
+              disposeTerminalHost(tab.terminalId);
+            }
+          }
+        }
         const nextByRoot = omitRootsMatching(state.byRoot, (key) =>
           key.startsWith(prefix),
         );
@@ -579,6 +624,7 @@ export function createTerminalStore(
             }
           }
         };
+        const closingTerminalIds = new Set<string>();
         const ctx: TerminalStoreContext = {
           get,
           set,
@@ -593,6 +639,7 @@ export function createTerminalStore(
           getSyncGen,
           deleteSyncGen,
           deleteWorkspaceSyncGens,
+          closingTerminalIds,
         };
         return {
           drawerOpen: initialState?.drawerOpen ?? false,
@@ -649,6 +696,6 @@ export async function dispatchPendingTerminalCommand(
       data: `${req.command}\n`,
     });
   } catch (error) {
-    store.reportWriteError(req.root.rootKey, error);
+    store.reportWriteError(tab.terminalId, error);
   }
 }

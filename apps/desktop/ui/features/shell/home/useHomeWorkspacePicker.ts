@@ -5,7 +5,12 @@
 
 import type { Workspace } from "@pamu/contracts";
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
-import { isImeComposing } from "@/lib/shortcuts";
+import {
+  createImeCompositionGuard,
+  handleImeSafeSearchEscape,
+  type ImeCompositionGuard,
+  shouldSuppressImeKeyEvent,
+} from "@/lib/ime";
 
 // Manages open state, query filtering, and keyboard selection for the Home workspace popover.
 export function useHomeWorkspacePicker(params: {
@@ -17,6 +22,7 @@ export function useHomeWorkspacePicker(params: {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
 
   const filteredWorkspaces = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -35,6 +41,7 @@ export function useHomeWorkspacePicker(params: {
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
+    imeGuardRef.current.reset();
     if (nextOpen) {
       setQuery("");
       setActiveIndex(0);
@@ -53,8 +60,28 @@ export function useHomeWorkspacePicker(params: {
     setActiveIndex(0);
   };
 
+  const handleCompositionStart = () => {
+    imeGuardRef.current.onCompositionStart();
+  };
+
+  const handleCompositionEnd = () => {
+    imeGuardRef.current.onCompositionEnd();
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
+    if (event.key === "Escape" || event.key === "Process") {
+      handleImeSafeSearchEscape(
+        event,
+        query,
+        () => {
+          setQuery("");
+          setActiveIndex(0);
+        },
+        imeGuardRef.current,
+      );
+      return;
+    }
+    if (shouldSuppressImeKeyEvent(event, imeGuardRef.current)) return;
     if (event.key === "ArrowDown" && filteredWorkspaces.length > 0) {
       event.preventDefault();
       setActiveIndex((prev) => (prev + 1) % filteredWorkspaces.length);
@@ -72,11 +99,6 @@ export function useHomeWorkspacePicker(params: {
     ) {
       event.preventDefault();
       handleSelect(filteredWorkspaces[clampedIndex].id);
-    } else if (event.key === "Escape" && query.length > 0) {
-      event.preventDefault();
-      event.stopPropagation();
-      setQuery("");
-      setActiveIndex(0);
     }
   };
 
@@ -89,6 +111,8 @@ export function useHomeWorkspacePicker(params: {
     handleOpenChange,
     handleSelect,
     handleSearchChange,
+    handleCompositionStart,
+    handleCompositionEnd,
     handleKeyDown,
     setActiveIndex,
   };

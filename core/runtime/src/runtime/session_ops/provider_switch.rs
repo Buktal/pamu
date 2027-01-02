@@ -86,16 +86,7 @@ fn resolve_source_continuation_identity(runtime: &AgentRuntime, record: &Thread)
         .and_then(|adapter| adapter.continuation_identity(&fallback_launch))
 }
 
-impl State {
-    /// Returns whether `thread_id` currently has any active/queued turn, active/queued compaction,
-    /// queued post-compaction turn, active subagent, or unresolved interactive request that blocks
-    /// fork or provider-switch mutations.
-    pub(in crate::runtime) fn has_blocking_thread_work(&self, thread_id: Uuid) -> bool {
-        self.thread_work_status(thread_id).has_any_blocking_work()
-    }
-}
-
-/// Validates thread mutability/idleness and computes the deterministic 4-state switch plan off-lock.
+/// Computes the deterministic 4-state switch plan off-lock without requiring thread idleness.
 async fn compute_switch_plan(
     runtime: &AgentRuntime,
     thread_id: Uuid,
@@ -103,16 +94,10 @@ async fn compute_switch_plan(
     target_adapter: &Arc<dyn ProviderAdapter>,
     target_model_id: Option<&str>,
     carry_context: bool,
-    check_idle: bool,
 ) -> Result<SwitchPlan, RuntimeError> {
-    if check_idle {
+    {
         let state = runtime.inner.state.lock().await;
-        state.ensure_thread_mutable(thread_id)?;
-        if state.has_blocking_thread_work(thread_id) {
-            return Err(RuntimeError::SessionOps(
-                SessionOpsError::ProviderSwitchActiveTurnBlocked,
-            ));
-        }
+        state.ensure_thread_visible(thread_id)?;
     }
     runtime.flush_committing_turns(thread_id).await?;
     let record = runtime
@@ -384,7 +369,8 @@ impl AgentRuntime {
             .await
     }
 
-    /// Non-destructively previews routing strategy and carried/omitted turn counts before switching providers.
+    /// Non-destructively previews routing strategy and carried/omitted turn counts before switching
+    /// providers without requiring the thread to be idle.
     pub async fn preview_provider_switch(
         &self,
         request: ProviderSwitchPreviewRequest,
@@ -398,7 +384,6 @@ impl AgentRuntime {
             &target_adapter,
             request.target_model_id.as_deref(),
             request.carry_context,
-            true,
         )
         .await?;
         Ok(ProviderSwitchPreview {
@@ -435,7 +420,6 @@ impl AgentRuntime {
             &target_adapter,
             request.target_model_id.as_deref(),
             request.carry_context,
-            false,
         )
         .await?;
         self.inner.ensure_thread_seq(thread_id).await?;

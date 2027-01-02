@@ -464,6 +464,7 @@ export function ComposerGitChangesPopoverBody(
     status.summary.currentBranch,
     status.summary.upstreamBranch,
     status.summary.remotes,
+    status.summary.defaultBranch,
   );
   const openPr = isOpenPullRequest(activeBranchPullRequest)
     ? activeBranchPullRequest

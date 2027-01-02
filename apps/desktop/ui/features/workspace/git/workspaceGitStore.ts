@@ -6,6 +6,7 @@
 
 import type {
   GitDiffScope,
+  GitPullStrategy,
   GitRemoteSyncResult,
   GitStatusSnapshot,
 } from "@pamu/contracts";
@@ -474,9 +475,14 @@ function createGitSelectionAndViewActions(
         return { wrapLines: next, wrapLinesOverride: next };
       }),
 
-    // Dismisses any inline staging/unstaging error alert.
+    // Dismisses any inline staging/unstaging error or diverged-pull prompt.
     dismissMutationError: () => {
-      ctx.set({ mutationError: null });
+      ctx.set({ mutationError: null, remoteSyncDiverged: false });
+    },
+
+    // Dismisses the inline diverged-branch pull strategy banner.
+    dismissRemoteSyncDiverged: () => {
+      ctx.set({ remoteSyncDiverged: false, mutationError: null });
     },
   };
 }
@@ -496,20 +502,27 @@ function createRemoteSyncRunner(
       remoteSyncing: kind,
       cancellingRemoteSync: false,
       activeRemoteSyncOperationId: operationId,
+      remoteSyncDiverged: false,
       mutationError: null,
     });
 
     try {
       const result = await execute(targetRoot, operationId);
       if (ctx.gens.root !== expectedRootGen) return null;
+      const isDiverged = kind === "pull" && result.status === "diverged";
+      const hasConflicts =
+        result.status === "conflict" ||
+        (!result.ok && result.snapshot.summary.conflictedCount > 0);
       ctx.set({
         remoteSyncing: null,
         cancellingRemoteSync: false,
         activeRemoteSyncOperationId: null,
+        remoteSyncDiverged: isDiverged,
         mutationError:
           !result.ok && result.status !== "cancelled"
             ? resolveRemoteSyncErrorMessage(kind, result)
             : null,
+        ...(hasConflicts ? { activeSource: "unstaged" as const } : {}),
       });
       await commitSnapshot(targetRoot, result.snapshot, {
         bumpRevision: true,
@@ -523,6 +536,7 @@ function createRemoteSyncRunner(
         remoteSyncing: null,
         cancellingRemoteSync: false,
         activeRemoteSyncOperationId: null,
+        remoteSyncDiverged: false,
         mutationError: extractErrorMessage(error),
       });
       return null;
@@ -606,13 +620,14 @@ function createGitMutationActions(
         }),
       ),
 
-    // Fast-forward pulls the current branch for the bound execution root without blocking local staging.
-    pullRemote: () =>
+    // Pulls the current branch using the requested integration strategy (`ff_only`, `merge`, or `rebase`).
+    pullRemote: (strategy?: GitPullStrategy) =>
       runRemoteSync("pull", (root, operationId) =>
         pullGitRemote({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
           operationId,
+          ...(strategy ? { strategy } : {}),
         }),
       ),
 

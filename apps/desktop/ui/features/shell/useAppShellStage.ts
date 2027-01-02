@@ -6,7 +6,11 @@
 
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useThreadStructuralProjection } from "@/agent/projection";
+import { useStore } from "zustand";
+import {
+  threadProjectionStore,
+  useThreadStructuralProjection,
+} from "@/agent/projection";
 import {
   isInitialOnboardingProbing,
   shouldShowFirstLaunchOnboarding,
@@ -191,12 +195,20 @@ function useShellExecutionRootEffects(params: {
   return { handleToggleTerminal, gitStatusByPath };
 }
 
-// Resolves the live structural projection and active/archived thread record for the primary stage.
-function useStageActiveThread(
+// Reactively tracks whether `threadId` currently owns an active projection stream slot.
+function useThreadHasActiveStream(threadId: string | null): boolean {
+  return useStore(threadProjectionStore, (state) =>
+    Boolean(threadId && state.activeStreamIds[threadId]),
+  );
+}
+
+// Subscribes to structural thread projection and active stream state for the current stage thread.
+function useShellStageThreadState(
   stageThreadId: string | null,
   threads: readonly Thread[],
 ) {
   const activeThreadProjection = useThreadStructuralProjection(stageThreadId);
+  const activeThreadHasStream = useThreadHasActiveStream(stageThreadId);
   const projectedThread = activeThreadProjection?.snapshot?.thread ?? null;
   const projectedArchivedThreads = useMemo(
     () => (projectedThread ? [projectedThread] : EMPTY_ARCHIVED_THREADS),
@@ -204,11 +216,16 @@ function useStageActiveThread(
   );
   const activeThread = useActiveThread(threads, projectedArchivedThreads);
   const projectedActiveThread = projectedThread ?? activeThread;
-  return { activeThreadProjection, activeThread, projectedActiveThread };
+  return {
+    activeThreadProjection,
+    activeThreadHasStream,
+    activeThread,
+    projectedActiveThread,
+  };
 }
 
-// Resolves active workspace, pane visibility, runtime subscriptions, and SessionStage projection for `App`.
-export function useAppShellStage() {
+// Reads top-level shell settings, navigation, layout, and terminal drawer state slices.
+function useShellStageStoreSelectors() {
   const hydrated = useSettingsStore((state) => state.hydrated);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const onboardingDismissed = useSettingsStore(
@@ -228,6 +245,40 @@ export function useAppShellStage() {
   const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
   const threadSearchOpen = useNavigationStore((state) => state.searchOpen);
   const toggleThreadSearch = useNavigationStore((state) => state.toggleSearch);
+  return {
+    hydrated,
+    platform,
+    onboardingDismissed,
+    activeView,
+    activeWorkspaceId,
+    activeThreadId,
+    threadStageMode,
+    setThreadStageMode,
+    sidebarOpen,
+    sidePaneOpen,
+    terminalDrawerOpen,
+    threadSearchOpen,
+    toggleThreadSearch,
+  };
+}
+
+// Resolves active workspace, pane visibility, runtime subscriptions, and SessionStage projection for `App`.
+export function useAppShellStage() {
+  const {
+    hydrated,
+    platform,
+    onboardingDismissed,
+    activeView,
+    activeWorkspaceId,
+    activeThreadId,
+    threadStageMode,
+    setThreadStageMode,
+    sidebarOpen,
+    sidePaneOpen,
+    terminalDrawerOpen,
+    threadSearchOpen,
+    toggleThreadSearch,
+  } = useShellStageStoreSelectors();
 
   const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
@@ -263,8 +314,12 @@ export function useAppShellStage() {
 
   const stageThreadId =
     activeView === "home" && !showOnboarding ? activeThreadId : null;
-  const { activeThreadProjection, activeThread, projectedActiveThread } =
-    useStageActiveThread(stageThreadId, threads);
+  const {
+    activeThreadProjection,
+    activeThreadHasStream,
+    activeThread,
+    projectedActiveThread,
+  } = useShellStageThreadState(stageThreadId, threads);
   const { activeThreadWorkspace, activeSidePaneWorkspace } =
     resolveStageWorkspaces(
       workspaces,
@@ -308,6 +363,7 @@ export function useAppShellStage() {
     stageThreadId,
     activeThread,
     activeThreadProjection,
+    activeThreadHasStream,
     projectedActiveThread,
     activeThreadWorkspace,
     activeSidePaneWorkspace,

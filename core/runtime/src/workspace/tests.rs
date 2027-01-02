@@ -301,3 +301,51 @@ fn canonical_repo_root_key_is_shared_across_worktrees_and_subdirs() {
     assert_eq!(main_key, worktree_key);
     assert_ne!(main_key, plain_key);
 }
+
+/// Verifies `normalize_identity_key` strips Windows extended prefixes (`\\?\UNC\...` and `\\?\C:\...`)
+/// so WSL2 and local workspaces deduplicate consistently regardless of verbatim prefix form.
+#[test]
+fn normalize_identity_key_unifies_extended_wsl_and_drive_prefixes() {
+    use super::normalize_identity_key;
+
+    assert_eq!(
+        normalize_identity_key(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\repo"),
+        normalize_identity_key(r"\\wsl.localhost\Ubuntu\home\dev\repo")
+    );
+    assert_eq!(
+        normalize_identity_key(r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\repo\"),
+        normalize_identity_key("//wsl.localhost/Ubuntu/home/dev/repo")
+    );
+    assert_eq!(
+        normalize_identity_key(r"\\?\unc\WSL$\Debian\src"),
+        normalize_identity_key(r"\\WSL$\Debian\src")
+    );
+    assert_eq!(
+        normalize_identity_key(r"\\?\C:\Projects\pamu\"),
+        normalize_identity_key(r"C:\Projects\pamu")
+    );
+}
+
+/// Verifies `canonicalize_local_workspace` fails fast with `InvalidPath` on unknown SMB/WebDAV
+/// and spoofed WSL UNC paths without probing the network.
+#[test]
+fn canonicalize_local_workspace_rejects_unknown_smb_unc_paths() {
+    use std::path::Path;
+
+    for blocked in [
+        r"\\server.invalid\share\repo",
+        r"\\wsl.evil.com\Ubuntu\repo",
+        r"\\wsl.localhost\",
+        r"\\.\UNC\wsl.localhost\Ubuntu\repo",
+        r"\\?\GLOBALROOT\Device\Mup\wsl.localhost\Ubuntu\repo",
+    ] {
+        let err = canonicalize_local_workspace(Path::new(blocked)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                crate::RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath)
+            ),
+            "expected InvalidPath for blocked UNC {blocked}, got {err:?}"
+        );
+    }
+}

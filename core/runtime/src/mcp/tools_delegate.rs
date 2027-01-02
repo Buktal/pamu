@@ -20,13 +20,12 @@ use crate::{
             MCP_WAIT_MAX_MS,
         },
         delegate_dispatch::{
-            DelegateDispatchOutcome, check_dispatch_entry_policy, dispatch_delegate_under_lock,
-            prepare_delegate_plan, trim_non_empty,
+            check_dispatch_entry_policy, dispatch_delegate, prepare_delegate_plan, trim_non_empty,
         },
         payload::{ToolResult, fit_json_object_to_budget, tool_err, tool_ok_json},
         schema::{object_schema, string_enum_prop},
         server::McpServerSession,
-        state::IdempotencyRecord,
+        state::{IdempotencyRecord, IdempotencySlot},
         tools_wait::wait_for_single_turn_with_progress,
     },
 };
@@ -256,26 +255,42 @@ fn compute_delegate_fingerprint(input: &ValidatedDelegateInput) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// Looks up a previously executed idempotent call and returns either its deduplicated receipt or a conflict error.
-pub(crate) fn check_idempotency_cache(
+/// Reserves an in-flight idempotency slot before Managed Worktree creation, or returns a cached
+/// deduplicated receipt or conflict error immediately.
+enum IdempotencyClaim {
+    Proceed(Option<crate::mcp::state::IdempotencyInFlightGuard>),
+    EarlyReturn(CallToolResponse),
+}
+
+/// Claims an optional `idempotency_key` slot for `input` scoped to `caller_label`.
+async fn claim_delegate_idempotency(
     session: &McpServerSession,
-    cache_key: &str,
+    input: &ValidatedDelegateInput,
+    caller_label: Option<&str>,
     fingerprint: &str,
-) -> Option<ToolResult<IdempotencyRecord>> {
-    let mut cache = session
+) -> IdempotencyClaim {
+    let Some(raw_key) = input.idempotency_key.as_deref() else {
+        return IdempotencyClaim::Proceed(None);
+    };
+    let idempotency_ns = session
+        .scope
+        .idempotency_namespace(caller_label.unwrap_or("default"));
+    let cache_key = format!("{idempotency_ns}:{raw_key}");
+    match session
         .core
-        .idempotency_cache
-        .lock()
-        .expect("lock poisoned");
-    let existing = cache.get(cache_key)?.clone();
-    if existing.fingerprint != fingerprint {
-        return Some(Err(tool_err(
+        .acquire_idempotency_slot(&cache_key, fingerprint)
+        .await
+    {
+        IdempotencySlot::Claimed(guard) => IdempotencyClaim::Proceed(Some(guard)),
+        IdempotencySlot::Deduplicated(record) => {
+            IdempotencyClaim::EarlyReturn(build_deduplicated_receipt(session, &record).await)
+        }
+        IdempotencySlot::Conflict => IdempotencyClaim::EarlyReturn(*tool_err(
             "idempotency_key_conflict",
             "The supplied idempotency_key was already used with different delegation parameters.",
             None,
-        )));
+        )),
     }
-    Some(Ok(existing))
 }
 
 /// Handles `pamu_delegate` end-to-end across new-thread creation and existing-thread continuation.
@@ -294,44 +309,44 @@ pub(crate) async fn handle_delegate(
         };
 
     let caller_label = session.effective_caller_label(&ctx.request_context);
-    let idempotency_ns = session
-        .scope
-        .idempotency_namespace(caller_label.as_deref().unwrap_or("default"));
     let fingerprint = compute_delegate_fingerprint(&input);
-    let cache_key = input
-        .idempotency_key
-        .as_deref()
-        .map(|key| format!("{idempotency_ns}:{key}"));
-
-    if let Some(ref key) = cache_key
-        && let Some(cached) = check_idempotency_cache(session, key, &fingerprint)
-    {
-        return match cached {
-            Ok(record) => Ok(build_deduplicated_receipt(session, &record).await),
-            Err(conflict) => Ok(*conflict),
+    let idempotency_guard =
+        match claim_delegate_idempotency(session, &input, caller_label.as_deref(), &fingerprint)
+            .await
+        {
+            IdempotencyClaim::Proceed(guard) => guard,
+            IdempotencyClaim::EarlyReturn(resp) => return Ok(resp),
         };
-    }
 
-    let plan = match prepare_delegate_plan(session, &input, &initial_policy).await {
-        Ok(p) => p,
-        Err(resp) => return Ok(*resp),
-    };
-    let dispatched = match dispatch_delegate_under_lock(
-        session,
-        &input,
-        &plan,
-        caller_label,
-        cache_key.as_deref(),
-        &fingerprint,
-    )
-    .await
-    {
-        Ok(DelegateDispatchOutcome::Dispatched(outcome)) => outcome,
-        Ok(DelegateDispatchOutcome::Deduplicated(record)) => {
-            return Ok(build_deduplicated_receipt(session, &record).await);
-        }
-        Err(resp) => {
-            return Ok(*resp);
+    // Hold a lightweight per-thread continuation lock strictly when continuing an existing thread
+    // so unrelated new-thread delegations and worktree creations execute concurrently.
+    let dispatched = {
+        let _continuation_guard = match input.thread_id {
+            Some(target_id) => Some(
+                session
+                    .core
+                    .thread_continuation_lock(target_id)
+                    .lock_owned()
+                    .await,
+            ),
+            None => None,
+        };
+        let plan = match prepare_delegate_plan(session, &input, &initial_policy).await {
+            Ok(p) => p,
+            Err(resp) => return Ok(*resp),
+        };
+        match dispatch_delegate(
+            session,
+            &input,
+            &plan,
+            caller_label,
+            idempotency_guard,
+            &fingerprint,
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(resp) => return Ok(*resp),
         }
     };
 

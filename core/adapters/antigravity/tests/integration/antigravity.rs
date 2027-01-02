@@ -283,10 +283,14 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
     // AutoEdit keeps ACP session mode at "default" (never sends `auto_edit` or `yolo`).
     assert_eq!(p_json["acpMode"].as_str(), Some("default"));
 
-    // OAuth business injects GCP project/location AND writes profile `settings.json`.
+    // OAuth business injects GCP project/location, writes profile `settings.json`,
+    // and does NOT inject synthetic `SSH_CONNECTION`.
     assert_eq!(b_json["gcpProject"].as_str(), Some("acme-prod-123"));
     assert_eq!(b_json["gcpLocation"].as_str(), Some("us-central1"));
     assert_eq!(b_json["customTag"].as_str(), Some("business-tag"));
+    if std::env::var_os("SSH_CONNECTION").is_none() {
+        assert!(b_json["sshConnection"].is_null());
+    }
     assert_eq!(
         b_json["profileSettings"]["gcpProject"].as_str(),
         Some("acme-prod-123")
@@ -298,26 +302,13 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
     // ReadOnly uses advertised `read_only` mode.
     assert_eq!(b_json["acpMode"].as_str(), Some("read_only"));
 
-    // Short per-run temp dirs exist while sessions run and are cleaned up after shutdown.
+    // Live sessions must NOT overwrite host TEMP/TMP/TMPDIR with Pamu's private `antigravity-tmp`.
     let p_temp = PathBuf::from(p_json["tempDir"].as_str().expect("personal tempDir"));
     let b_temp = PathBuf::from(b_json["tempDir"].as_str().expect("business tempDir"));
-    assert!(p_temp.starts_with(data_dir.join("antigravity-tmp")));
-    assert!(b_temp.starts_with(data_dir.join("antigravity-tmp")));
-    assert_ne!(p_temp, b_temp);
+    assert!(!p_temp.starts_with(data_dir.join("antigravity-tmp")));
+    assert!(!b_temp.starts_with(data_dir.join("antigravity-tmp")));
 
     runtime.shutdown().await;
-    // Allow brief window for session drop cleanup.
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(
-        !p_temp.exists(),
-        "personal run temp dir should be cleaned after exit: {}",
-        p_temp.display()
-    );
-    assert!(
-        !b_temp.exists(),
-        "business run temp dir should be cleaned after exit: {}",
-        b_temp.display()
-    );
 }
 
 /// Verifies Antigravity explicit model catalog refresh probes per-model `thought_level` options,

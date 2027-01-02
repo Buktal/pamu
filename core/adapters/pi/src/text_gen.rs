@@ -20,7 +20,7 @@ use crate::{
     catalog::is_valid_thinking_level,
     events::extract_content_text,
     launch_args::{apply_instance_environment, resolve_settings_launch_args},
-    locate,
+    locate_for_launch,
 };
 
 /// Builds CLI arguments for an isolated ephemeral Pi RPC text generation call.
@@ -168,12 +168,17 @@ pub(crate) async fn run_generate_text(
 ) -> Result<TextGenerationResult, ProviderError> {
     let launch_args =
         resolve_settings_launch_args(&launch.spec).map_err(ProviderError::InvalidConfig)?;
-    let path = locate(&launch.spec)?;
+    let path = locate_for_launch(&launch)?;
     let temp_dir = create_ephemeral_temp_dir("pamu-textgen-").map_err(|err| {
         ProviderError::ConnectionFailed(format!("Failed to create temp directory: {err}"))
     })?;
 
-    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    let mut command = process::cli_command_with_path(&path, instance_path)
+        .map_err(ProviderError::ConnectionFailed)?;
     let args = build_pi_text_gen_args(&launch_args);
     command.args(&args).current_dir(temp_dir.path());
     apply_instance_environment(&mut command, &launch);

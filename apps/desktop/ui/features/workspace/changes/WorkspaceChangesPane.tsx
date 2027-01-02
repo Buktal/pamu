@@ -461,7 +461,6 @@ function ChangesDiffSection({
     />
   );
 }
-
 // Mounts the local Git changes list and unified `<CodeView>` diff workbench inside the right sibling sheet.
 export function WorkspaceChangesPane({
   executionRoot,
@@ -588,6 +587,7 @@ export function WorkspaceChangesPane({
         aheadCount={vm.status?.summary.aheadCount ?? 0}
         currentBranch={vm.status?.summary.currentBranch ?? null}
         upstreamBranch={vm.status?.summary.upstreamBranch ?? null}
+        defaultBranch={vm.status?.summary.defaultBranch ?? null}
         remotes={vm.status?.summary.remotes ?? []}
         hasRemotes={(vm.status?.summary.remotes.length ?? 0) > 0}
         detachedHead={Boolean(vm.status?.summary.detachedHead)}
@@ -595,6 +595,9 @@ export function WorkspaceChangesPane({
         mutating={vm.mutating}
         remoteSyncing={vm.remoteSyncing}
         cancellingRemoteSync={vm.cancellingRemoteSync}
+        remoteSyncDiverged={vm.remoteSyncDiverged}
+        backgroundPushing={vm.backgroundPushing}
+        cancellingPush={vm.cancellingPush}
         canCompleteOperation={canCompleteOperation}
         refreshing={vm.refreshing}
         displayedMutationError={displayedMutationError}
@@ -608,7 +611,9 @@ export function WorkspaceChangesPane({
         }
         onFetchRemote={vm.handleFetchRemote}
         onPullRemote={vm.handlePullRemote}
+        onDismissRemoteSyncDiverged={vm.handleDismissRemoteSyncDiverged}
         onCancelRemoteSync={vm.handleCancelRemoteSync}
+        onCancelActivePush={vm.handleCancelActivePush}
         onStashPush={vm.handleStashPush}
         onStashPop={vm.handleStashPop}
         onManualRefresh={vm.handleManualRefresh}

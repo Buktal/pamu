@@ -6,6 +6,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type {
+  ExitPromptDismissedPayload,
+  ExitPromptPayload,
   ProviderAuthChangedEvent,
   RuntimeExitSummary,
   StreamMessage,
@@ -554,13 +556,16 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
     gitWorkflowStore.setState({ commitDialogOpen: true, pushDialogOpen: true });
     pullRequestStore.setState({ dialogOpen: true });
     useLifecycleStore.getState().openExitPrompt({
-      shuttingDown: false,
-      activeTurns: [],
-      pendingInteractions: [],
-      activeGitDeliveries: [],
-      activeCompactions: [],
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
+      promptId: 1,
+      summary: {
+        shuttingDown: false,
+        activeTurns: [],
+        pendingInteractions: [],
+        activeGitDeliveries: [],
+        activeCompactions: [],
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+      },
     });
     expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
     expect(isBlockingModalOpen()).toBe(false);
@@ -736,53 +741,75 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
 });
 
 describe("useLifecycleStore.subscribe disposal safety", () => {
-  test("subscribes to exit prompt & settling events and ignores events after disposal", async () => {
-    const promptChannel = createEventChannel<RuntimeExitSummary>();
+  const emptySummary: RuntimeExitSummary = {
+    shuttingDown: false,
+    activeTurns: [],
+    pendingInteractions: [],
+    activeGitDeliveries: [],
+    activeCompactions: [],
+    activeWorktreeCreations: [],
+    activeCheckpointRestores: [],
+  };
+
+  test("subscribes to exit prompt, dismissal & settling events, guards monotonic promptId races, and ignores events after disposal", async () => {
+    const promptChannel = createEventChannel<ExitPromptPayload>();
+    const dismissedChannel = createEventChannel<ExitPromptDismissedPayload>();
     const settlingChannel = createEventChannel<void>();
+    const ackedIds: number[] = [];
+    const confirmedIds: number[] = [];
     installTestTransports({
       shell: {
         subscribeExitPrompt: promptChannel.subscribe,
+        subscribeExitPromptDismissed: dismissedChannel.subscribe,
         subscribeExitSettling: settlingChannel.subscribe,
-        ackExitPrompt: async () => {},
+        ackExitPrompt: async (promptId) => {
+          ackedIds.push(promptId);
+        },
+        confirmAppExit: async (promptId) => {
+          confirmedIds.push(promptId);
+        },
         ackDraftsFlushed: async () => {},
       },
     });
 
     const dispose = await useLifecycleStore.getState().subscribe();
-    promptChannel.emit({
-      shuttingDown: false,
-      activeTurns: [],
-      pendingInteractions: [],
-      activeGitDeliveries: [],
-      activeCompactions: [],
-
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
-    });
+    promptChannel.emit({ promptId: 1, summary: emptySummary });
     expect(useLifecycleStore.getState().exitPrompt).not.toBeNull();
+    expect(useLifecycleStore.getState().exitPromptId).toBe(1);
+    expect(ackedIds).toEqual([1]);
+
+    // Dismissing prompt #1 closes the modal and ignores late re-delivery of prompt #1.
+    dismissedChannel.emit({ promptId: 1 });
+    expect(useLifecycleStore.getState().exitPrompt).toBeNull();
+    expect(useLifecycleStore.getState().exitPromptId).toBeNull();
+    promptChannel.emit({ promptId: 1, summary: emptySummary });
+    expect(useLifecycleStore.getState().exitPrompt).toBeNull();
+
+    // Newer monotonic prompt #2 opens and confirms with promptId 2.
+    promptChannel.emit({ promptId: 2, summary: emptySummary });
+    expect(useLifecycleStore.getState().exitPromptId).toBe(2);
+    expect(ackedIds).toEqual([1, 2]);
+    await useLifecycleStore.getState().confirmExit();
+    expect(confirmedIds).toEqual([2]);
 
     settlingChannel.emit(undefined);
     expect(useLifecycleStore.getState().exitSettling).toBe(true);
 
     dispose();
-    useLifecycleStore.setState({ exitPrompt: null, exitSettling: false });
-    promptChannel.emit({
-      shuttingDown: false,
-      activeTurns: [],
-      pendingInteractions: [],
-      activeGitDeliveries: [],
-      activeCompactions: [],
-
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
+    useLifecycleStore.setState({
+      exitPrompt: null,
+      exitPromptId: null,
+      exitSettling: false,
     });
+    promptChannel.emit({ promptId: 3, summary: emptySummary });
     settlingChannel.emit(undefined);
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();
     expect(useLifecycleStore.getState().exitSettling).toBe(false);
   });
 
   test("rolls back fulfilled exit-prompt listener and disables active guard when subscribeExitSettling rejects", async () => {
-    const promptChannel = createEventChannel<RuntimeExitSummary>();
+    const promptChannel = createEventChannel<ExitPromptPayload>();
+    const dismissedChannel = createEventChannel<ExitPromptDismissedPayload>();
     let promptUnlistenCalls = 0;
     installTestTransports({
       shell: {
@@ -793,6 +820,7 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
             unlisten();
           };
         },
+        subscribeExitPromptDismissed: dismissedChannel.subscribe,
         subscribeExitSettling: async () => {
           throw new Error("exit settling channel unavailable");
         },
@@ -805,15 +833,7 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
     expect(promptUnlistenCalls).toBe(1);
 
     // Even if a late event fires after rollback, the deactivated listener ignores it.
-    promptChannel.emit({
-      shuttingDown: false,
-      activeTurns: [],
-      pendingInteractions: [],
-      activeGitDeliveries: [],
-      activeCompactions: [],
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
-    });
+    promptChannel.emit({ promptId: 1, summary: emptySummary });
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();
   });
 });

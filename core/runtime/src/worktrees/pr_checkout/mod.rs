@@ -19,7 +19,7 @@ use crate::{
 };
 
 use super::{
-    creation::{WorktreeAddSpec, run_cancellable_worktree_add},
+    creation::{WorktreeAddMode, WorktreeAddSpec, run_cancellable_worktree_add},
     git_ops::{
         BranchCollisionPolicy, SourceRepo, allocate_collision_free_branch_name,
         choose_worktree_branch_name, list_local_branch_names, random_8_hex, set_merge_base_config,
@@ -302,8 +302,13 @@ impl ManagedWorktreeService {
             .await?;
 
         if cancel.is_cancelled() {
-            self.rollback_with_write_lock(&source, &bucket_dir, &worktree_path, Some(&branch_name))
-                .await;
+            self.rollback_creation_cleanly(
+                &source,
+                &bucket_dir,
+                &worktree_path,
+                Some(&branch_name),
+            )
+            .await;
             return Err(RuntimeError::Worktree(WorktreeError::CreateCancelled));
         }
 
@@ -313,7 +318,7 @@ impl ManagedWorktreeService {
         {
             Ok(data) => data,
             Err(err) => {
-                self.rollback_with_write_lock(
+                self.rollback_creation_cleanly(
                     &source,
                     &bucket_dir,
                     &worktree_path,
@@ -405,7 +410,7 @@ impl ManagedWorktreeService {
         {
             Ok(pair) => pair,
             Err((err, created_branch)) => {
-                self.rollback_pr_checkout_with_write_lock(
+                self.rollback_pr_checkout_cleanly(
                     source,
                     bucket_dir,
                     worktree_path,
@@ -417,25 +422,26 @@ impl ManagedWorktreeService {
             }
         };
 
-        let _write_guard = self.write_common_dir(&source.git_common_dir_key).await;
-        match self
-            .configure_pr_worktree_blocking(source, spec, worktree_path, &branch_name, merge_base)
+        let config_result = {
+            let _write_guard = self.write_common_dir(&source.git_common_dir_key).await;
+            self.configure_pr_worktree_blocking(
+                source,
+                spec,
+                worktree_path,
+                &branch_name,
+                merge_base,
+            )
             .await
-        {
+        };
+        match config_result {
             Ok(verified) => Ok((branch_name, renamed, verified)),
             Err(err) => {
-                let cli = Arc::clone(&self.inner.cli);
-                let common_dir = source.git_common_dir.clone();
-                let temp_ref = spec.temp_fetch_ref.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    delete_ref_best_effort(&cli, &common_dir, &temp_ref);
-                })
-                .await;
-                self.rollback_creation_blocking(
+                self.rollback_pr_checkout_cleanly(
                     source,
                     bucket_dir,
                     worktree_path,
                     Some(&branch_name),
+                    &spec.temp_fetch_ref,
                 )
                 .await;
                 Err(err)
@@ -443,7 +449,7 @@ impl ManagedWorktreeService {
         }
     }
 
-    /// Acquires `read_common_dir -> worktree_add -> branch`, chooses a collision-free branch name,
+    /// Acquires `worktree_admin -> read_common_dir -> branch`, chooses a collision-free branch name,
     /// and runs cancellable `git worktree add` for the fetched PR commit, carrying `Some(branch)`
     /// on error only once branch creation has been attempted.
     async fn run_locked_pr_worktree_add(
@@ -455,12 +461,8 @@ impl ManagedWorktreeService {
         start_commit: &str,
         cancel: &CancellationToken,
     ) -> Result<(String, bool), (RuntimeError, Option<String>)> {
+        let worktree_admin = self.lock_worktree_admin(&source.git_common_dir_key).await;
         let common_read = self.read_common_dir(&source.git_common_dir_key).await;
-        let worktree_add_guard = self
-            .inner
-            .git_locks
-            .lock_worktree_add(&source.git_common_dir_key)
-            .await;
 
         let cli_branch = Arc::clone(&self.inner.cli);
         let checkout_root = source.checkout_root.clone();
@@ -489,19 +491,21 @@ impl ManagedWorktreeService {
             cli: &self.inner.cli,
             source,
             operation_id: spec.operation_id,
-            branch_name: &branch_name,
+            mode: WorktreeAddMode::CreateBranch {
+                branch_name: &branch_name,
+                start_commit,
+                no_checkout: false,
+                hooks_dir: None,
+            },
             worktree_path,
-            start_commit,
-            no_checkout: false,
-            hooks_dir: None,
             timeout: self.inner.policy.create_timeout,
             cancel,
             registry: &self.inner.creations,
         })
         .await;
         drop(branch_guard);
-        drop(worktree_add_guard);
         drop(common_read);
+        drop(worktree_admin);
 
         match add_result {
             Ok(()) => Ok((branch_name, renamed)),
@@ -550,8 +554,8 @@ impl ManagedWorktreeService {
         .await;
     }
 
-    /// Acquires exclusive `write_common_dir` to clean both the temporary fetch ref and partial worktree.
-    async fn rollback_pr_checkout_with_write_lock(
+    /// Cleans up the temporary fetch ref and any partial worktree/branch without holding outer locks.
+    async fn rollback_pr_checkout_cleanly(
         &self,
         source: &SourceRepo,
         bucket_dir: &Path,
@@ -559,15 +563,9 @@ impl ManagedWorktreeService {
         created_branch: Option<&str>,
         temp_ref: &str,
     ) {
-        let _write_guard = self.write_common_dir(&source.git_common_dir_key).await;
-        let cli = Arc::clone(&self.inner.cli);
-        let common_dir = source.git_common_dir.clone();
-        let full_ref = temp_ref.to_string();
-        let _ = tokio::task::spawn_blocking(move || {
-            delete_ref_best_effort(&cli, &common_dir, &full_ref);
-        })
-        .await;
-        self.rollback_creation_blocking(source, bucket_dir, worktree_path, created_branch)
+        self.cleanup_temp_ref_with_write_lock(source, temp_ref)
+            .await;
+        self.rollback_creation_cleanly(source, bucket_dir, worktree_path, created_branch)
             .await;
     }
 }

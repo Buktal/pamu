@@ -48,6 +48,24 @@ impl ExecutionRootWatcherControl for CompositeExecutionRootWatcherControl {
                 .clear_timeout_backoff_for_root_key(execution_root_key);
         })
     }
+
+    /// Invalidates `GitCli` repo cache and broadcasts `GitChangedEvent` for the main checkout.
+    fn notify_main_checkout_git_changed(
+        &self,
+        workspace_id: uuid::Uuid,
+        workspace_path: &std::path::Path,
+        repo_root: &std::path::Path,
+        current_branch: Option<String>,
+        detached_head: bool,
+    ) {
+        self.git.notify_main_checkout_changed(
+            workspace_id,
+            workspace_path,
+            repo_root,
+            current_branch,
+            detached_head,
+        );
+    }
 }
 
 /// Configurable policies injected when opening the full `RuntimeServices` sibling bundle.

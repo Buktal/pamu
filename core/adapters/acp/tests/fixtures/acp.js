@@ -21,6 +21,7 @@ const REJECT_MODE = process.argv.includes("--reject-mode");
 const REJECT_MODEL = process.argv.includes("--reject-model");
 const REJECT_THOUGHT = process.argv.includes("--reject-thought");
 const DELAY_MODEL = process.argv.includes("--delay-model");
+const WITH_NON_THINKING = process.argv.includes("--with-non-thinking");
 const ECHO_COMPACT_STATE = process.argv.includes("--echo-compact-state");
 const RECORD_INIT_ARG = process.argv.find((arg) => arg.startsWith("--record-init="));
 const RECORD_INIT_PATH = RECORD_INIT_ARG ? RECORD_INIT_ARG.slice("--record-init=".length) : null;
@@ -43,7 +44,7 @@ let currentModel = "gemini-2.5-pro";
 let currentThought = "medium";
 
 function buildConfigOptions() {
-  return [
+  const options = [
     {
       id: "model",
       name: "Model",
@@ -53,9 +54,14 @@ function buildConfigOptions() {
       options: [
         { value: "gemini-2.5-pro", name: "Gemini 2.5 Pro", description: "High capability model" },
         { value: "gemini-2.5-flash", name: "Gemini 2.5 Flash", description: "Fast multimodal model" },
+        ...(WITH_NON_THINKING
+          ? [{ value: "gemini-2.0-flash-lite", name: "Gemini 2.0 Flash Lite", description: "Non-thinking model" }]
+          : []),
       ],
     },
-    {
+  ];
+  if (currentModel !== "gemini-2.0-flash-lite") {
+    options.push({
       id: "thought_level",
       name: "Thought Level",
       category: "thought_level",
@@ -66,8 +72,9 @@ function buildConfigOptions() {
         { value: "medium", name: "Medium" },
         { value: "high", name: "High" },
       ],
-    },
-  ];
+    });
+  }
+  return options;
 }
 
 function buildSessionSetupPayload(base = {}) {
@@ -598,7 +605,7 @@ if (process.argv.includes("--version")) {
           if (message.params.configId === "model" && DELAY_MODEL) {
             setTimeout(() => {
               result(message.id, { configOptions: buildConfigOptions() });
-            }, 6200);
+            }, 16500);
             break;
           }
           if (message.params.configId === "model" && REJECT_MODEL) {

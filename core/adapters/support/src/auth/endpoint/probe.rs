@@ -172,9 +172,9 @@ pub(super) fn map_transport_error_to_result(
 }
 
 /// Performs a real, bounded-timeout authenticated probe against `endpoint`, returning
-/// `Authenticated` on a valid JSON models response, `Unknown` when `/models` is unsupported
-/// (`404`/`405`) so credentials are not falsely marked verified, and `Unauthenticated` with a
-/// redacted detail otherwise.
+/// `NotRequired` for keyless loopback endpoints, `Authenticated` on a valid JSON models response
+/// with credentials, `Unknown` when `/models` is unsupported (`404`/`405`) so credentials are not
+/// falsely marked verified, and `Unauthenticated` with a redacted detail otherwise.
 pub async fn probe_api_endpoint_auth(
     endpoint: &ConfiguredApiEndpoint,
     secret_values: &[String],
@@ -187,6 +187,11 @@ pub async fn probe_api_endpoint_auth(
     )
     .await
     {
+        EndpointProbeOutcome::Connected { .. } if endpoint.api_key.is_empty() => {
+            ProviderAuthStatus::NotRequired {
+                label: Some(endpoint.auth_label.clone()),
+            }
+        }
         EndpointProbeOutcome::Connected { .. } => ProviderAuthStatus::Authenticated {
             label: Some(endpoint.auth_label.clone()),
             account: None,
@@ -206,6 +211,105 @@ pub async fn probe_api_endpoint_auth(
             ProviderAuthStatus::Unauthenticated { detail }
         }
     }
+}
+
+/// Probes all configured API endpoints concurrently and aggregates their authentication statuses.
+pub async fn probe_api_endpoints_auth(
+    endpoints: &[ConfiguredApiEndpoint],
+    secret_values: &[String],
+) -> ProviderAuthStatus {
+    if endpoints.len() == 1 {
+        return probe_api_endpoint_auth(&endpoints[0], secret_values).await;
+    }
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, ep) in endpoints.iter().cloned().enumerate() {
+        let secrets = secret_values.to_vec();
+        join_set.spawn(async move { (idx, probe_api_endpoint_auth(&ep, &secrets).await) });
+    }
+    let mut statuses: Vec<Option<ProviderAuthStatus>> = vec![None; endpoints.len()];
+    while let Some(Ok((idx, status))) = join_set.join_next().await {
+        statuses[idx] = Some(status);
+    }
+    aggregate_endpoint_auth_statuses(statuses.into_iter().flatten().collect())
+}
+
+/// Combines per-endpoint auth probe results across multi-key provider instances.
+fn aggregate_endpoint_auth_statuses(statuses: Vec<ProviderAuthStatus>) -> ProviderAuthStatus {
+    let mut auth_labels = Vec::new();
+    let mut not_required_label: Option<String> = None;
+    let mut first_unknown: Option<ProviderAuthStatus> = None;
+    let mut first_unauth: Option<ProviderAuthStatus> = None;
+
+    for status in statuses {
+        match status {
+            ProviderAuthStatus::Authenticated { label, .. } => {
+                if let Some(text) = label {
+                    auth_labels.push(text);
+                }
+            }
+            ProviderAuthStatus::NotRequired { label } => {
+                if not_required_label.is_none() {
+                    not_required_label = label;
+                }
+            }
+            status @ ProviderAuthStatus::Unknown { .. } => {
+                if first_unknown.is_none() {
+                    first_unknown = Some(status);
+                }
+            }
+            status @ ProviderAuthStatus::Unauthenticated { .. } => {
+                if first_unauth.is_none() {
+                    first_unauth = Some(status);
+                }
+            }
+        }
+    }
+
+    if !auth_labels.is_empty() {
+        let label = if auth_labels.len() == 1 {
+            auth_labels.pop()
+        } else {
+            Some(crate::auth::format_provider_list(&auth_labels))
+        };
+        return ProviderAuthStatus::Authenticated {
+            label,
+            account: None,
+        };
+    }
+    if not_required_label.is_some() {
+        return ProviderAuthStatus::NotRequired {
+            label: not_required_label,
+        };
+    }
+    if let Some(unknown) = first_unknown
+        && first_unauth.is_none()
+    {
+        return unknown;
+    }
+    first_unauth.unwrap_or(ProviderAuthStatus::Unknown { detail: None })
+}
+
+/// Queries all configured API endpoints concurrently and returns per-endpoint model lists in order.
+pub async fn probe_api_endpoints_models(
+    endpoints: &[ConfiguredApiEndpoint],
+    secret_values: &[String],
+) -> Vec<Result<Vec<ModelInfo>, ApiEndpointError>> {
+    if endpoints.len() == 1 {
+        return vec![probe_api_endpoint_models(&endpoints[0], secret_values).await];
+    }
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, ep) in endpoints.iter().cloned().enumerate() {
+        let secrets = secret_values.to_vec();
+        join_set.spawn(async move { (idx, probe_api_endpoint_models(&ep, &secrets).await) });
+    }
+    let mut out: Vec<Option<Result<Vec<ModelInfo>, ApiEndpointError>>> =
+        vec![None; endpoints.len()];
+    while let Some(Ok((idx, result))) = join_set.join_next().await {
+        out[idx] = Some(result);
+    }
+    out.into_iter()
+        .map(|entry| entry.unwrap_or(Err(ApiEndpointError::ConnectFailed)))
+        .collect()
 }
 
 /// Runs a zero-token dry-run `GET /models` probe measuring TTFB (`latency_ms`) and distinguishing

@@ -28,8 +28,8 @@ pub use crate::git_delivery::{
     parse_remote_repository,
 };
 pub use cache::{
-    PR_FAILURE_BACKOFF_BASE_MS, PR_FAILURE_BACKOFF_MAX_MS, PullRequestCache, PullRequestCacheKey,
-    PullRequestCacheLookup, compute_pr_failure_backoff_ms,
+    PR_CLI_UNAVAILABLE_TTL_MS, PR_FAILURE_BACKOFF_BASE_MS, PR_FAILURE_BACKOFF_MAX_MS,
+    PullRequestCache, PullRequestCacheKey, PullRequestCacheLookup, compute_pr_failure_backoff_ms,
 };
 pub use checks::{
     RawPullRequestCheck, check_group_for_status, dedupe_and_sort_checks, rollup_check_statuses,

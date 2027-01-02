@@ -26,6 +26,8 @@ runtime-primitives = [
     "dep:dirs",
     "dep:dunce",
     "dep:hex",
+    "dep:http",
+    "dep:hyper-util",
     "dep:junction",
     "dep:libc",
     "dep:percent-encoding",
@@ -52,6 +54,8 @@ base64 = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
 dunce = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+hyper-util = { workspace = true, features = ["client-proxy-system"], optional = true }
 percent-encoding = { workspace = true, optional = true }
 process-wrap = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
@@ -62,7 +66,7 @@ serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["io-util", "net", "process", "rt", "sync", "time"], optional = true }
+tokio = { workspace = true, features = ["io-util", "net", "process", "rt", "rt-multi-thread", "sync", "time"], optional = true }
 tokio-util = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }

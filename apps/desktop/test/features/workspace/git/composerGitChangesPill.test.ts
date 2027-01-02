@@ -355,6 +355,22 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
     expect(hasMatchingBranchUpstream("feat/foo", null)).toBe(false);
     expect(hasMatchingBranchUpstream("feat/foo", "feat/foo")).toBe(false);
     expect(
+      hasMatchingBranchUpstream(
+        "feat/local",
+        "origin/team-feature",
+        ["origin"],
+        "main",
+      ),
+    ).toBe(true);
+    expect(
+      hasMatchingBranchUpstream(
+        "feat/local",
+        "origin/trunk",
+        ["origin"],
+        "trunk",
+      ),
+    ).toBe(false);
+    expect(
       hasMatchingBranchUpstream("team/feat/x", "mirror/team/feat/x", [
         "origin",
         "mirror/team",

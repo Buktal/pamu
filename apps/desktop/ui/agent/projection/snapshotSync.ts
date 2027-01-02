@@ -21,10 +21,13 @@ import {
 } from "./historyMerge";
 import { applyStreamMessage, changeAffectsThreadMetadata } from "./reducer";
 import {
+  clearSlotTimers,
   MAX_RECOVERY_BUFFER_FRAMES,
+  nextSlotGeneration,
   type ProjectionStoreSession,
   readThreadGeneration,
   STREAM_RECONNECT_BACKOFF_MS,
+  STREAM_RECONNECT_STABLE_WINDOW_MS,
   type ThreadStreamSlot,
 } from "./slots";
 import {
@@ -47,6 +50,7 @@ export interface ProjectionStreamContext {
   ) => void;
   loadHistoryAroundTurn: (threadId: string, turnId: string) => Promise<boolean>;
   resubscribeSlot: (slot: ThreadStreamSlot) => Promise<void>;
+  evictDeletedThread: (threadId: string) => void;
 }
 
 const MAX_GAP_RECOVERY_ATTEMPTS = 4;
@@ -226,19 +230,17 @@ export async function fetchAndCommitMonotonicSnapshot(
       status: nextStatus(prev),
       error: null,
       pruneForSnapshot: authoritative,
+      loadingOlder: false,
+      loadingNewer: false,
       ...(shouldResetTail
         ? {
             hasNewerHistory: false,
             newerCursor: null,
-            loadingOlder: false,
-            loadingNewer: false,
             historyError: null,
             anchoredTurnId: null,
           }
         : options?.resetToLatest
           ? {
-              loadingOlder: false,
-              loadingNewer: false,
               historyError: null,
             }
           : {}),
@@ -247,14 +249,6 @@ export async function fetchAndCommitMonotonicSnapshot(
   notifyPrunedCheckpointsInSnapshot(ctx.session, threadId, authoritative);
   notifyProjectionMetadata(ctx.session, threadId);
   return authoritative;
-}
-
-// Clears any armed channel-closed reconnect timer on `slot`.
-function clearSlotReconnectTimer(slot: ThreadStreamSlot): void {
-  if (slot.reconnectTimer !== null) {
-    clearTimeout(slot.reconnectTimer);
-    slot.reconnectTimer = null;
-  }
 }
 
 // Replays buffered contiguous events captured during gap recovery on top of `authoritative`.
@@ -473,23 +467,41 @@ function applyImmediateStreamEvent(
   }
 }
 
-// Handles terminal and recoverable `closed` stream frames with bounded exponential backoff.
+// Handles terminal and recoverable `closed` stream frames with monotonic generation guards and bounded backoff.
 function handleStreamClosed(
   ctx: ProjectionStreamContext,
   slot: ThreadStreamSlot,
-  expectedGen: number,
   reason: Extract<StreamMessage, { type: "closed" }>["reason"],
 ): void {
   const { threadId } = slot;
   slot.deltaBatcher.clear();
   slot.recoveryBuffer = [];
-  clearSlotReconnectTimer(slot);
+  clearSlotTimers(slot);
+  slot.connecting = false;
+  const staleHandle = slot.handle;
   slot.handle = null;
+  if (staleHandle) {
+    void Promise.resolve(staleHandle.unsubscribe()).catch(() => {});
+  }
   if (reason === "thread_deleted") {
+    ctx.evictDeletedThread(threadId);
     notifyThreadDeleted(ctx.session, threadId);
+    notifyProjectionMetadata(ctx.session, threadId);
     return;
   }
+  const closedGen = nextSlotGeneration(ctx.session);
+  slot.generation = closedGen;
   if (reason === "shutdown") {
+    if (!ctx.getProjection(threadId)?.snapshot) {
+      ctx.writeProjection(threadId, (prev) =>
+        buildProjectionEntry(threadId, prev, {
+          status: "error",
+          error: String(i18n.t("thread.streamErrorFallback")),
+          loadingOlder: false,
+          loadingNewer: false,
+        }),
+      );
+    }
     return;
   }
   const backoffDelay = STREAM_RECONNECT_BACKOFF_MS[slot.reconnectAttempts];
@@ -498,6 +510,8 @@ function handleStreamClosed(
       buildProjectionEntry(threadId, prev, {
         status: "error",
         error: String(i18n.t("thread.streamErrorFallback")),
+        loadingOlder: false,
+        loadingNewer: false,
       }),
     );
     return;
@@ -511,9 +525,23 @@ function handleStreamClosed(
   );
   slot.reconnectTimer = setTimeout(() => {
     slot.reconnectTimer = null;
-    if (!isSlotCurrent(ctx, slot, expectedGen)) return;
+    if (!isSlotCurrent(ctx, slot, closedGen)) return;
     void ctx.resubscribeSlot(slot);
   }, backoffDelay);
+}
+
+// Arms the stable-survival timer so reconnect backoff resets only after sustained live uptime.
+function armReconnectStableTimer(
+  ctx: ProjectionStreamContext,
+  slot: ThreadStreamSlot,
+  expectedGen: number,
+): void {
+  if (slot.reconnectAttempts <= 0 || slot.stableTimer !== null) return;
+  slot.stableTimer = setTimeout(() => {
+    slot.stableTimer = null;
+    if (!isSlotCurrent(ctx, slot, expectedGen)) return;
+    slot.reconnectAttempts = 0;
+  }, STREAM_RECONNECT_STABLE_WINDOW_MS);
 }
 
 // Handles each incoming stream frame strictly for the slot's current generation.
@@ -527,14 +555,17 @@ export function handleIncomingStreamMessage(
   const { threadId } = slot;
 
   if (message.type === "closed") {
-    handleStreamClosed(ctx, slot, expectedGen, message.reason);
+    handleStreamClosed(ctx, slot, message.reason);
     return;
   }
 
   if (message.type === "snapshot") {
-    slot.reconnectAttempts = 0;
     slot.recoveryBuffer = [];
-    clearSlotReconnectTimer(slot);
+    if (slot.reconnectTimer !== null) {
+      clearTimeout(slot.reconnectTimer);
+      slot.reconnectTimer = null;
+    }
+    armReconnectStableTimer(ctx, slot, expectedGen);
     slot.deltaBatcher.clear();
     const existing = ctx.getProjection(threadId);
     const wasDetached = Boolean(existing?.hasNewerHistory);
@@ -551,6 +582,8 @@ export function handleIncomingStreamMessage(
         snapshot: result.snapshot,
         status: "live",
         error: null,
+        loadingOlder: false,
+        loadingNewer: false,
         ...(wasDetached
           ? {}
           : {

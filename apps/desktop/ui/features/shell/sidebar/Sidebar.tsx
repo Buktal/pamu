@@ -1,7 +1,8 @@
 /**
  * Renders the full-height workspace sidebar on the left edge of the outer shell.
  * Pairs a clean brand header, flat primary actions, "Pending / Unread" filter toggle,
- * workspace/thread tree, floating multi-select batch bar, confirmation dialogs, and compact footer.
+ * workspace/thread tree (including unmatched fallback threads), floating multi-select
+ * batch bar, confirmation dialogs, and compact footer.
  */
 
 import type { HostPlatform, ShortcutBindingOverride } from "@pamu/contracts";
@@ -221,8 +222,8 @@ export function SidebarAttentionEmptyState({
 
 // Renders the scrollable workspace viewport, separating loading, error/retry, empty, and populated states.
 function SidebarScrollBody({
-  hasWorkspaces,
-  hasDisplayedGroups,
+  hasGroups,
+  hasDisplayedItems,
   attentionOnly,
   workspacesLoading,
   threadsLoading,
@@ -233,8 +234,8 @@ function SidebarScrollBody({
   onResetAttentionFilter,
   workspaceList,
 }: {
-  hasWorkspaces: boolean;
-  hasDisplayedGroups: boolean;
+  hasGroups: boolean;
+  hasDisplayedItems: boolean;
   attentionOnly: boolean;
   workspacesLoading: boolean;
   threadsLoading: boolean;
@@ -248,7 +249,7 @@ function SidebarScrollBody({
   const { t } = useTranslation();
   return (
     <ScrollFadeViewport hideScrollbar className="flex min-h-0 flex-1 flex-col">
-      {!hasWorkspaces ? (
+      {!hasGroups ? (
         workspacesError ? (
           <SidebarQueryErrorAlert
             testId="sidebar-workspaces-error"
@@ -272,7 +273,7 @@ function SidebarScrollBody({
               onRetry={onRetryThreads}
             />
           ) : null}
-          {attentionOnly && !hasDisplayedGroups ? (
+          {attentionOnly && !hasDisplayedItems ? (
             <SidebarAttentionEmptyState onReset={onResetAttentionFilter} />
           ) : (
             workspaceList
@@ -367,8 +368,11 @@ export function Sidebar({
         />
 
         <SidebarScrollBody
-          hasWorkspaces={c.hasWorkspaces}
-          hasDisplayedGroups={c.displayedGroups.length > 0}
+          hasGroups={c.hasGroups}
+          hasDisplayedItems={
+            c.displayedGroups.length > 0 ||
+            c.displayedUnmatchedThreads.length > 0
+          }
           attentionOnly={c.attentionOnly}
           workspacesLoading={c.workspacesLoading}
           threadsLoading={c.threadsLoading}
@@ -384,13 +388,14 @@ export function Sidebar({
           workspaceList={
             <SidebarWorkspaceList
               groups={c.displayedGroups}
+              unmatchedThreads={c.displayedUnmatchedThreads}
               collapsedIds={c.collapsedIds}
               visibleUnpinnedLimits={c.visibleUnpinnedLimits}
               attentionOnly={c.attentionOnly}
               activeWorkspaceId={
                 c.activeView === "home" ? c.activeWorkspaceId : null
               }
-              activeThreadId={c.activeView === "home" ? c.activeThreadId : null}
+              activeThreadId={c.effectiveActiveThreadId}
               multiSelectedThreadIds={c.multiSelectedThreadIds}
               isMultiSelectMode={c.batchSummary.count > 0}
               availableInstanceIds={c.availableInstanceIds}

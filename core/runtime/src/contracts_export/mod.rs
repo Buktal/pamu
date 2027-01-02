@@ -3,6 +3,7 @@
 
 mod constants;
 mod git_delivery;
+mod host_and_providers;
 mod skills;
 mod text_gen;
 

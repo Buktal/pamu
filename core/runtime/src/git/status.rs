@@ -12,6 +12,7 @@ use super::{
         DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, detect_operation_in_progress,
         map_git_command_error, normalize_git_posix_path, to_workspace_relative_path,
     },
+    diff::{NumstatEntry, read_diff_numstat},
     remote_status::{LocalRemoteStatus, collect_local_remote_status},
     types::{GitChangeEntry, GitChangeKind, GitStatusSnapshot, GitStatusSummary},
 };
@@ -25,13 +26,8 @@ const MAX_PREPARED_COMMIT_MSG_BYTES: usize = 16 * 1024;
 /// Maximum number of untracked files whose lines are counted per status refresh to keep large trees responsive.
 const UNTRACKED_LINE_COUNT_MAX_FILES: usize = 512;
 
-/// Parsed per-file line statistics from `git diff --numstat -z`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct NumstatEntry {
-    pub additions: u64,
-    pub deletions: u64,
-    pub is_binary: bool,
-}
+/// Maximum cumulative bytes (8 MiB) read across all untracked files during one status refresh.
+const UNTRACKED_LINE_COUNT_MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 
 /// Parsed porcelain v2 status header and raw file records.
 #[derive(Debug, Default)]
@@ -139,35 +135,55 @@ pub(crate) fn collect_status_for_resolved(
     })
 }
 
-/// Runs `git diff [--cached] --numstat -z --find-renames --` and parses per-file line counts.
-fn read_diff_numstat(
-    cli: &GitCli,
-    repo_root: &Path,
-    cached: bool,
-) -> Result<HashMap<String, NumstatEntry>, RuntimeError> {
-    let (args, label): (&[&str], &str) = if cached {
-        (
-            &[
-                "diff",
-                "--cached",
-                "--numstat",
-                "-z",
-                "--find-renames",
-                "--",
-            ],
-            "git diff --cached --numstat",
-        )
-    } else {
-        (
-            &["diff", "--numstat", "-z", "--find-renames", "--"],
-            "git diff --numstat",
-        )
-    };
-    let output = cli.run(repo_root, args, &[], DEFAULT_GIT_METADATA_MAX_BYTES, None)?;
-    if !output.succeeded() {
-        return Err(map_git_command_error(label, &output));
+/// Tracks per-refresh file-count and cumulative read-byte caps for untracked line counting.
+#[derive(Default)]
+struct UntrackedLineBudget {
+    files_counted: usize,
+    bytes_read: usize,
+    exhausted: bool,
+}
+
+impl UntrackedLineBudget {
+    /// Counts lines in `path` if per-refresh file and cumulative byte budgets remain available.
+    fn count_file(&mut self, path: &Path) -> (u64, bool) {
+        let remaining = UNTRACKED_LINE_COUNT_MAX_TOTAL_BYTES.saturating_sub(self.bytes_read);
+        if self.exhausted || self.files_counted >= UNTRACKED_LINE_COUNT_MAX_FILES || remaining == 0
+        {
+            self.exhausted = true;
+            return (0, false);
+        }
+        self.files_counted += 1;
+        let (lines, binary, bytes_read, exhausted) =
+            count_untracked_file_lines_bounded(path, remaining);
+        self.bytes_read = self.bytes_read.saturating_add(bytes_read);
+        if exhausted || self.bytes_read >= UNTRACKED_LINE_COUNT_MAX_TOTAL_BYTES {
+            self.exhausted = true;
+        }
+        (lines, binary)
     }
-    Ok(parse_numstat_z(&output.stdout_lossy()))
+}
+
+/// Builds one `GitChangeEntry` with `conflicted` and `untracked` derived consistently from `kind`.
+fn make_change_entry(
+    path: String,
+    workspace_relative_path: Option<String>,
+    original_path: Option<String>,
+    kind: GitChangeKind,
+    stat: NumstatEntry,
+    staged: bool,
+) -> GitChangeEntry {
+    GitChangeEntry {
+        path,
+        workspace_relative_path,
+        original_path,
+        kind,
+        additions: stat.additions,
+        deletions: stat.deletions,
+        is_binary: stat.is_binary,
+        staged,
+        conflicted: kind == GitChangeKind::Conflicted,
+        untracked: kind == GitChangeKind::Untracked,
+    }
 }
 
 /// Partitions parsed porcelain entries into staged and unstaged lists enriched with line statistics.
@@ -179,7 +195,7 @@ fn classify_porcelain_entries(
 ) -> (Vec<GitChangeEntry>, Vec<GitChangeEntry>, usize) {
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
-    let mut untracked_counted = 0usize;
+    let mut untracked_budget = UntrackedLineBudget::default();
     let mut conflicted_count = 0usize;
 
     for entry in entries {
@@ -187,77 +203,56 @@ fn classify_porcelain_entries(
         if entry.is_conflicted {
             conflicted_count += 1;
             let stat = unstaged_stats.get(&entry.path).copied().unwrap_or_default();
-            unstaged.push(GitChangeEntry {
-                path: entry.path,
-                workspace_relative_path: ws_rel,
-                original_path: entry.original_path,
-                kind: GitChangeKind::Conflicted,
-                additions: stat.additions,
-                deletions: stat.deletions,
-                is_binary: stat.is_binary,
-                staged: false,
-                conflicted: true,
-                untracked: false,
-            });
+            unstaged.push(make_change_entry(
+                entry.path,
+                ws_rel,
+                entry.original_path,
+                GitChangeKind::Conflicted,
+                stat,
+                false,
+            ));
             continue;
         }
-
         if entry.is_untracked {
-            let (additions, is_binary) = if untracked_counted < UNTRACKED_LINE_COUNT_MAX_FILES {
-                untracked_counted += 1;
-                count_untracked_file_lines(&repo.repo_root.join(&entry.path))
-            } else {
-                (0, false)
-            };
-            unstaged.push(GitChangeEntry {
-                path: entry.path,
-                workspace_relative_path: ws_rel,
-                original_path: None,
-                kind: GitChangeKind::Untracked,
+            let (additions, is_binary) =
+                untracked_budget.count_file(&repo.repo_root.join(&entry.path));
+            let stat = NumstatEntry {
                 additions,
                 deletions: 0,
                 is_binary,
-                staged: false,
-                conflicted: false,
-                untracked: true,
-            });
+            };
+            unstaged.push(make_change_entry(
+                entry.path,
+                ws_rel,
+                None,
+                GitChangeKind::Untracked,
+                stat,
+                false,
+            ));
             continue;
         }
-
         if entry.x != '.' && entry.x != ' ' {
             let stat = staged_stats.get(&entry.path).copied().unwrap_or_default();
-            staged.push(GitChangeEntry {
-                path: entry.path.clone(),
-                workspace_relative_path: ws_rel.clone(),
-                original_path: entry.original_path.clone(),
-                kind: status_char_to_kind(entry.x),
-                additions: stat.additions,
-                deletions: stat.deletions,
-                is_binary: stat.is_binary,
-                staged: true,
-                conflicted: false,
-                untracked: false,
-            });
+            staged.push(make_change_entry(
+                entry.path.clone(),
+                ws_rel.clone(),
+                entry.original_path.clone(),
+                status_char_to_kind(entry.x),
+                stat,
+                true,
+            ));
         }
-
         if entry.y != '.' && entry.y != ' ' {
             let stat = unstaged_stats.get(&entry.path).copied().unwrap_or_default();
-            unstaged.push(GitChangeEntry {
-                path: entry.path,
-                workspace_relative_path: ws_rel,
-                original_path: if entry.x == '.' {
-                    entry.original_path
-                } else {
-                    None
-                },
-                kind: status_char_to_kind(entry.y),
-                additions: stat.additions,
-                deletions: stat.deletions,
-                is_binary: stat.is_binary,
-                staged: false,
-                conflicted: false,
-                untracked: false,
-            });
+            let original_path = (entry.x == '.').then_some(entry.original_path).flatten();
+            unstaged.push(make_change_entry(
+                entry.path,
+                ws_rel,
+                original_path,
+                status_char_to_kind(entry.y),
+                stat,
+                false,
+            ));
         }
     }
 
@@ -383,40 +378,26 @@ fn run_porcelain_status(
     cli: &GitCli,
     repo_root: &Path,
 ) -> Result<super::cli::GitOutput, RuntimeError> {
-    let detailed = cli.run(
-        repo_root,
-        &[
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "--untracked-files=all",
-            "-z",
-        ],
-        &[],
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
-    )?;
+    let run = |mode: &str| {
+        cli.run(
+            repo_root,
+            &["status", "--porcelain=v2", "--branch", mode, "-z"],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        )
+    };
+    let detailed = run("--untracked-files=all")?;
     if detailed.succeeded() {
         return Ok(detailed);
     }
     if detailed.truncated {
-        let collapsed = cli.run(
-            repo_root,
-            &[
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "--untracked-files=normal",
-                "-z",
-            ],
-            &[],
-            DEFAULT_GIT_METADATA_MAX_BYTES,
-            None,
-        )?;
-        if collapsed.succeeded() {
-            return Ok(collapsed);
-        }
-        return Err(map_git_command_error("git status", &collapsed));
+        let collapsed = run("--untracked-files=normal")?;
+        return if collapsed.succeeded() {
+            Ok(collapsed)
+        } else {
+            Err(map_git_command_error("git status", &collapsed))
+        };
     }
     Err(map_git_command_error("git status", &detailed))
 }
@@ -685,71 +666,31 @@ pub(super) fn status_char_to_kind(code: char) -> GitChangeKind {
     }
 }
 
-/// Parses `git diff --numstat -z` output (including NUL-separated rename entries) into a path map.
-pub(crate) fn parse_numstat_z(stdout: &str) -> HashMap<String, NumstatEntry> {
-    let records: Vec<&str> = stdout.split('\0').collect();
-    let mut stats = HashMap::new();
-    let mut index = 0usize;
-
-    while index < records.len() {
-        let record = records[index];
-        index += 1;
-        if record.is_empty() {
-            continue;
-        }
-        let mut fields = record.splitn(3, '\t');
-        let Some(added_raw) = fields.next() else {
-            continue;
-        };
-        let Some(removed_raw) = fields.next() else {
-            continue;
-        };
-        let Some(path_field) = fields.next() else {
-            continue;
-        };
-
-        let is_binary = added_raw == "-" || removed_raw == "-";
-        let additions = added_raw.parse::<u64>().unwrap_or(0);
-        let deletions = removed_raw.parse::<u64>().unwrap_or(0);
-        let entry = NumstatEntry {
-            additions,
-            deletions,
-            is_binary,
-        };
-
-        if !path_field.is_empty() {
-            stats.insert(normalize_git_posix_path(path_field), entry);
-        } else {
-            // Rename format under `-z`: empty third field followed by `<old>\0<new>\0`.
-            let _old_path = records.get(index).copied().unwrap_or("");
-            let new_path = records.get(index + 1).copied().unwrap_or("");
-            index += 2;
-            if !new_path.is_empty() {
-                stats.insert(normalize_git_posix_path(new_path), entry);
-            }
-        }
-    }
-
-    stats
-}
-
-/// Counts lines in an untracked file with a 1 MiB streaming cap, returning `(lines, is_binary)`.
-fn count_untracked_file_lines(path: &Path) -> (u64, bool) {
+/// Counts lines in an untracked file under per-file (1 MiB) and remaining cumulative read-byte
+/// budgets, returning `(lines, is_binary, bytes_read, budget_exhausted)`.
+fn count_untracked_file_lines_bounded(
+    path: &Path,
+    remaining_total_bytes: usize,
+) -> (u64, bool, usize, bool) {
     let Ok(metadata) = std::fs::symlink_metadata(path) else {
-        return (0, false);
+        return (0, false, 0, false);
     };
     if !metadata.file_type().is_file() || metadata.len() as usize > UNTRACKED_LINE_COUNT_MAX_BYTES {
-        return (0, false);
+        return (0, false, 0, false);
+    }
+    if metadata.len() as usize > remaining_total_bytes {
+        return (0, false, 0, true);
     }
     let Ok(mut file) = File::open(path) else {
-        return (0, false);
+        return (0, false, 0, false);
     };
+    let max_file_read = UNTRACKED_LINE_COUNT_MAX_BYTES.min(remaining_total_bytes);
     let mut buf = [0u8; 8192];
     let mut total_bytes = 0usize;
     let mut newlines = 0u64;
     let mut last_byte = b'\n';
     loop {
-        let remaining = UNTRACKED_LINE_COUNT_MAX_BYTES + 1 - total_bytes;
+        let remaining = max_file_read + 1 - total_bytes;
         let to_read = buf.len().min(remaining);
         match file.read(&mut buf[..to_read]) {
             Ok(0) => {
@@ -760,16 +701,17 @@ fn count_untracked_file_lines(path: &Path) -> (u64, bool) {
                 } else {
                     newlines + 1
                 };
-                return (lines, false);
+                return (lines, false, total_bytes, false);
             }
             Ok(n) => {
                 total_bytes += n;
-                if total_bytes > UNTRACKED_LINE_COUNT_MAX_BYTES {
-                    return (0, false);
+                if total_bytes > max_file_read {
+                    let exceeded_cumulative = total_bytes > remaining_total_bytes;
+                    return (0, false, total_bytes, exceeded_cumulative);
                 }
                 for &byte in &buf[..n] {
                     if byte == 0 {
-                        return (0, true);
+                        return (0, true, total_bytes, false);
                     }
                     if byte == b'\n' {
                         newlines += 1;
@@ -777,7 +719,7 @@ fn count_untracked_file_lines(path: &Path) -> (u64, bool) {
                 }
                 last_byte = buf[n - 1];
             }
-            Err(_) => return (0, false),
+            Err(_) => return (0, false, total_bytes, false),
         }
     }
 }

@@ -14,6 +14,7 @@ import {
   isModEnterSubmit,
   isShortcutOverridden,
   matchAppShortcut,
+  resolveShortcutSpec,
   shouldBubbleShortcutFromTerminal,
 } from "@/lib/shortcuts";
 
@@ -458,16 +459,24 @@ describe("shortcuts", () => {
       "zoom-reset",
     ]);
 
+    expect([...getTerminalBubbledShortcuts("windows")].sort()).toEqual([
+      "open-settings",
+      "quit-app",
+      "reopen-closed-side-pane-tab",
+      "toggle-side-pane",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+    ]);
+    expect([...getTerminalBubbledShortcuts("linux")].sort()).toEqual([
+      "open-settings",
+      "reopen-closed-side-pane-tab",
+      "toggle-side-pane",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+    ]);
     for (const platform of ["windows", "linux"] as const) {
-      const bubbled = getTerminalBubbledShortcuts(platform);
-      expect([...bubbled].sort()).toEqual([
-        "open-settings",
-        "reopen-closed-side-pane-tab",
-        "toggle-side-pane",
-        "zoom-in",
-        "zoom-out",
-        "zoom-reset",
-      ]);
       expect(shouldBubbleShortcutFromTerminal("toggle-sidebar", platform)).toBe(
         false,
       );
@@ -475,7 +484,7 @@ describe("shortcuts", () => {
         shouldBubbleShortcutFromTerminal("toggle-terminal", platform),
       ).toBe(false);
       expect(shouldBubbleShortcutFromTerminal("quit-app", platform)).toBe(
-        false,
+        platform === "windows",
       );
       expect(shouldBubbleShortcutFromTerminal("open-settings", platform)).toBe(
         true,
@@ -493,26 +502,35 @@ describe("shortcuts", () => {
 
     // Every platform-safe non-TTY chord still bubbles cleanly through terminalInputHelpers.
     for (const id of getTerminalBubbledShortcuts("windows")) {
-      const spec = getShortcutSpec(id);
+      const winSpec = resolveShortcutSpec(
+        getShortcutSpec(id),
+        undefined,
+        "windows",
+      );
       expect(
         evaluateTerminalKeyEvent({
           event: keyEvent({
             type: "keydown",
-            key: spec.key,
-            ctrlKey: spec.requiresMod,
-            shiftKey: Boolean(spec.requiresShift),
+            key: winSpec.key,
+            ctrlKey: winSpec.requiresMod,
+            shiftKey: Boolean(winSpec.requiresShift),
           }),
           platform: "windows",
           hasSelection: false,
         }).action,
       ).toBe("bubble-app-shortcut");
+      const macSpec = resolveShortcutSpec(
+        getShortcutSpec(id),
+        undefined,
+        "macos",
+      );
       expect(
         evaluateTerminalKeyEvent({
           event: keyEvent({
             type: "keydown",
-            key: spec.key,
-            metaKey: spec.requiresMod,
-            shiftKey: Boolean(spec.requiresShift),
+            key: macSpec.key,
+            metaKey: macSpec.requiresMod,
+            shiftKey: Boolean(macSpec.requiresShift),
           }),
           platform: "macos",
           hasSelection: false,
@@ -717,6 +735,74 @@ describe("shortcuts", () => {
       ),
     ).toEqual({ status: "error", reason: "missing-modifier" });
 
+    // Spacebar normalizes `" "` (and macOS Option+Space NBSP) to canonical `"Space"` for capture, matching, and labels.
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: " ", code: "Space", ctrlKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "Space",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "\u00a0", code: "Space", metaKey: true, altKey: true }),
+        "macos",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "Space",
+        requiresMod: true,
+        requiresAlt: true,
+        requiresShift: false,
+      },
+    });
+    const spaceOverride = {
+      "search-threads": {
+        key: "Space",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    };
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: " ", ctrlKey: true }),
+        "windows",
+        spaceOverride,
+      ),
+    ).toBe("search-threads");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: " ", metaKey: true }),
+        "macos",
+        spaceOverride,
+      ),
+    ).toBe("search-threads");
+    expect(
+      formatShortcutKeys(
+        getShortcutSpec("search-threads"),
+        "windows",
+        spaceOverride,
+      ),
+    ).toEqual(["Ctrl", "Space"]);
+    expect(
+      formatShortcutLabel(
+        getShortcutSpec("search-threads"),
+        "macos",
+        spaceOverride,
+      ),
+    ).toBe("⌘Space");
+
     expect(
       findShortcutConflict(
         "search-threads",
@@ -879,5 +965,283 @@ describe("shortcuts", () => {
         altOverride,
       ),
     ).toBeNull();
+  });
+
+  test("skips handlers owned by containers inside an inert ancestor so full-view side pane Escape never kills hidden main thread", () => {
+    const registry = createShortcutRegistry();
+    const calls: string[] = [];
+
+    let inertActive = true;
+    const containerEl = {
+      closest(selector: string) {
+        return selector.includes("inert") && inertActive ? containerEl : null;
+      },
+    } as unknown as Element;
+
+    registry.register(
+      "close-view",
+      () => {
+        calls.push("hidden-main-thread-stop");
+        return true;
+      },
+      {
+        scope: "thread",
+        containerRef: { current: containerEl },
+      },
+    );
+    registry.register(
+      "close-view",
+      () => {
+        calls.push("global-fallback");
+        return true;
+      },
+      { scope: "global" },
+    );
+
+    const hiddenEvent = keyEvent({ key: "Escape" });
+    expect(
+      registry.dispatch(hiddenEvent, { platform: "windows", modalOpen: false }),
+    ).toBe("close-view");
+    expect(calls).toEqual(["global-fallback"]);
+
+    // Once the container is no longer inert, the thread-scoped handler runs first again.
+    calls.length = 0;
+    inertActive = false;
+    const activeEvent = keyEvent({ key: "Escape" });
+    expect(
+      registry.dispatch(activeEvent, { platform: "windows", modalOpen: false }),
+    ).toBe("close-view");
+    expect(calls).toEqual(["hidden-main-thread-stop"]);
+  });
+
+  test("uses physical event.code fallback to capture and match macOS Cmd+Option+<letter> and dead-key chords", () => {
+    const capturedK = captureShortcutFromKeyboardEvent(
+      keyEvent({ key: "˚", code: "KeyK", metaKey: true, altKey: true }),
+      "macos",
+      "search-threads",
+    );
+    expect(capturedK).toEqual({
+      status: "captured",
+      binding: {
+        key: "k",
+        requiresMod: true,
+        requiresAlt: true,
+        requiresShift: false,
+      },
+    });
+
+    const capturedDeadN = captureShortcutFromKeyboardEvent(
+      keyEvent({ key: "Dead", code: "KeyN", metaKey: true, altKey: true }),
+      "macos",
+      "new-thread",
+    );
+    expect(capturedDeadN).toEqual({
+      status: "captured",
+      binding: {
+        key: "n",
+        requiresMod: true,
+        requiresAlt: true,
+        requiresShift: false,
+      },
+    });
+
+    const overrides = {
+      "search-threads": {
+        key: "k",
+        requiresMod: true,
+        requiresAlt: true,
+        requiresShift: false,
+      },
+      "new-thread": {
+        key: "n",
+        requiresMod: true,
+        requiresAlt: true,
+        requiresShift: false,
+      },
+    };
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "˚", code: "KeyK", metaKey: true, altKey: true }),
+        "macos",
+        overrides,
+      ),
+    ).toBe("search-threads");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "Dead", code: "KeyN", metaKey: true, altKey: true }),
+        "macos",
+        overrides,
+      ),
+    ).toBe("new-thread");
+  });
+
+  test("reserves Mod+C/V/X/A/Z/W while preserving F1-F12 (except Alt+F4)", () => {
+    for (const key of ["c", "v", "x", "a", "z", "w"]) {
+      expect(
+        captureShortcutFromKeyboardEvent(
+          keyEvent({ key, metaKey: true }),
+          "macos",
+          "search-threads",
+        ),
+      ).toEqual({ status: "error", reason: "reserved" });
+      expect(
+        captureShortcutFromKeyboardEvent(
+          keyEvent({ key, ctrlKey: true }),
+          "windows",
+          "quit-app",
+        ),
+      ).toEqual({ status: "error", reason: "reserved" });
+    }
+    // Mod+Shift+C remains bindable and standalone F1-F12 remain supported.
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "C", ctrlKey: true, shiftKey: true }),
+        "windows",
+        "search-threads",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "c",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: true,
+      },
+    });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "F12" }),
+        "windows",
+        "toggle-terminal",
+      ),
+    ).toEqual({
+      status: "captured",
+      binding: {
+        key: "F12",
+        requiresMod: false,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    });
+    expect(
+      captureShortcutFromKeyboardEvent(
+        keyEvent({ key: "F4", altKey: true }),
+        "windows",
+        "toggle-terminal",
+      ),
+    ).toEqual({ status: "error", reason: "reserved" });
+  });
+
+  test("determines terminal bubbling by effective resolved chord instead of static shortcut ID", () => {
+    // Rebinding toggle-sidebar on Windows/Linux to Ctrl+Shift+B makes it safe to bubble from TTY.
+    const safeOverrides = {
+      "toggle-sidebar": {
+        key: "b",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: true,
+      },
+    };
+    expect(
+      shouldBubbleShortcutFromTerminal(
+        "toggle-sidebar",
+        "windows",
+        safeOverrides,
+      ),
+    ).toBe(true);
+    expect(
+      getTerminalBubbledShortcuts("linux", safeOverrides).has("toggle-sidebar"),
+    ).toBe(true);
+
+    // Rebinding toggle-side-pane on Windows/Linux to Ctrl+L or F12 stops bubbling to protect TTY apps.
+    const ttyConflictOverrides = {
+      "toggle-side-pane": {
+        key: "l",
+        requiresMod: true,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+      "open-settings": {
+        key: "F12",
+        requiresMod: false,
+        requiresAlt: false,
+        requiresShift: false,
+      },
+    };
+    expect(
+      shouldBubbleShortcutFromTerminal(
+        "toggle-side-pane",
+        "linux",
+        ttyConflictOverrides,
+      ),
+    ).toBe(false);
+    expect(
+      shouldBubbleShortcutFromTerminal(
+        "open-settings",
+        "windows",
+        ttyConflictOverrides,
+      ),
+    ).toBe(false);
+    expect(
+      getTerminalBubbledShortcuts("windows", ttyConflictOverrides).has(
+        "toggle-side-pane",
+      ),
+    ).toBe(false);
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({
+          type: "keydown",
+          key: "b",
+          ctrlKey: true,
+          shiftKey: true,
+        }),
+        platform: "windows",
+        hasSelection: false,
+        shortcutOverrides: safeOverrides,
+      }).action,
+    ).toBe("bubble-app-shortcut");
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({ type: "keydown", key: "l", ctrlKey: true }),
+        platform: "linux",
+        hasSelection: false,
+        shortcutOverrides: ttyConflictOverrides,
+      }).action,
+    ).toBe("none");
+  });
+
+  test("exposes Windows explicit Ctrl+Shift+Q quit-app shortcut while leaving Ctrl+Q unassigned", () => {
+    expect(
+      matchAppShortcut(keyEvent({ key: "q", ctrlKey: true }), "windows"),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "Q", ctrlKey: true, shiftKey: true }),
+        "windows",
+      ),
+    ).toBe("quit-app");
+    expect(formatShortcutKeys(getShortcutSpec("quit-app"), "windows")).toEqual([
+      "Ctrl",
+      "Shift",
+      "Q",
+    ]);
+    expect(formatShortcutLabel(getShortcutSpec("quit-app"), "windows")).toBe(
+      "Ctrl+Shift+Q",
+    );
+    expect(shouldBubbleShortcutFromTerminal("quit-app", "windows")).toBe(true);
+    expect(shouldBubbleShortcutFromTerminal("quit-app", "linux")).toBe(false);
+    expect(
+      findShortcutConflict(
+        "search-threads",
+        {
+          key: "q",
+          requiresMod: true,
+          requiresAlt: false,
+          requiresShift: true,
+        },
+        "windows",
+        {},
+      ),
+    ).toBe("quit-app");
   });
 });

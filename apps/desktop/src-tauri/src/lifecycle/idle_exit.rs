@@ -215,7 +215,8 @@ async fn sample_host_activity(app: &AppHandle) -> (bool, bool) {
     let scheduled_tasks = services.scheduled_tasks.clone();
     let settings_http =
         is_external_http_enabled_in_settings(&services.settings.current().local_mcp);
-    let has_active_tasks = runtime.exit_summary().await.has_pending_work()
+    let has_active_tasks = host.exit.is_data_action_active()
+        || runtime.exit_summary().await.has_pending_work()
         || scheduled_tasks.active_pre_turn_count() > 0;
     (has_active_tasks, flag_http || settings_http)
 }

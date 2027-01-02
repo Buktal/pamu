@@ -18,9 +18,12 @@ use tauri::State;
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
     host::{DesktopHost, OpenedHostServices},
-    host_store::local_mcp::{
-        LocalMcpStoreError, apply_local_mcp_settings_patch, mask_http_auth_token,
-        read_local_mcp_http_token, regenerate_local_mcp_http_token,
+    host_store::{
+        local_mcp::{
+            LocalMcpStoreError, apply_local_mcp_settings_patch, mask_http_auth_token,
+            read_local_mcp_http_token, regenerate_local_mcp_http_token,
+        },
+        transaction::run_serialized_host_mutation,
     },
     mcp_host::{
         ExternalHttpError,
@@ -114,7 +117,8 @@ pub async fn shell_update_local_mcp_settings(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    run_blocking_command(
+    run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::SettingsIoError,
         stage::HOST,
         "更新本地 MCP 服务设置失败",
@@ -191,7 +195,8 @@ pub async fn shell_regenerate_local_mcp_http_token(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    run_blocking_command(
+    run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::IoError,
         stage::STORAGE,
         "重生成本地 MCP 访问令牌失败",

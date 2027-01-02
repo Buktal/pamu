@@ -12,8 +12,10 @@ use super::{
         normalize_git_posix_path, to_workspace_relative_path,
     },
     commit::resolve_head_oid,
-    diff::{is_git_binary_patch, read_git_blob_bounded, unavailable_reason_to_error},
-    status::{parse_numstat_z, status_char_to_kind},
+    diff::{
+        is_git_binary_patch, parse_numstat_z, read_git_blob_bounded, unavailable_reason_to_error,
+    },
+    status::status_char_to_kind,
     types::{
         GIT_DIFF_MAX_BYTES, GitCommitDiffResult, GitCommitFileEntry, GitCommitFilesResult,
         GitCommitSummary, GitLogPage,

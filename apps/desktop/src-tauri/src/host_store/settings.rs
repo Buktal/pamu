@@ -223,6 +223,7 @@ impl PendingSettings {
             recovery_notice: Mutex::new(recovery_notice),
             write_lock: Mutex::new(()),
             mutation_lock: Mutex::new(()),
+            async_mutation_lock: Arc::new(tokio::sync::Mutex::new(())),
         };
         (store, PendingSettingsCommit { quarantine, repair })
     }
@@ -236,6 +237,7 @@ pub struct SettingsStore {
     recovery_notice: Mutex<Option<SettingsRecoveryNotice>>,
     write_lock: Mutex<()>,
     mutation_lock: Mutex<()>,
+    async_mutation_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SettingsStore {
@@ -246,6 +248,13 @@ impl SettingsStore {
             .expect("recovery notice lock poisoned")
             .clone()
     }
+
+    /// Returns the async mutation gate serializing concurrent IPC writes before entering
+    /// Tokio's blocking pool so waiting writes never park multiple blocking worker threads.
+    pub(crate) fn async_mutation_lock(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.async_mutation_lock)
+    }
+
     /// Serializes multi-step config and vault mutations across external MCP, settings, and provider instances.
     /// Callers must acquire locks strictly via `host_store::transaction` helpers.
     pub(super) fn lock_mutation(&self) -> std::sync::MutexGuard<'_, ()> {

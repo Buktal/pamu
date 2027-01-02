@@ -192,7 +192,7 @@ export function GitCommitMessageField({
         data-testid="git-commit-message-input"
         autoFocus
         value={message}
-        disabled={busy || generatingMessage}
+        disabled={busy}
         placeholder={t("git.commitMessagePlaceholder")}
         onKeyDown={onTextareaKeyDown}
         onChange={(event) => onMessageChange(event.target.value)}

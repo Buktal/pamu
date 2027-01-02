@@ -147,6 +147,88 @@ where
     "/bin/sh".to_string()
 }
 
+/// Returns default interactive launch arguments for `shell` on the given OS family.
+/// Only allowlisted POSIX shells on Unix receive `-l` so GUI-launched sessions load login profiles
+/// without breaking Windows shells (including Git Bash `cwd`) or non-POSIX/custom executables.
+pub(crate) fn interactive_shell_args(shell: &str, is_windows: bool) -> Vec<String> {
+    if is_windows {
+        return Vec::new();
+    }
+    let file_name = shell
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(shell)
+        .to_ascii_lowercase();
+    let stem = file_name.strip_suffix(".exe").unwrap_or(&file_name);
+    match stem {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => vec!["-l".to_string()],
+        _ => Vec::new(),
+    }
+}
+
+/// Returns whether a locale environment value already selects a UTF-8 encoding.
+fn is_utf8_locale(value: &str) -> bool {
+    let lower = value.trim().to_ascii_lowercase();
+    lower.contains("utf-8") || lower.contains("utf8")
+}
+
+/// Returns whether a locale environment value is unset, blank, or bare `C`/`POSIX`.
+fn is_missing_or_posix_c_locale(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        None | Some("") => true,
+        Some(v) => v.eq_ignore_ascii_case("c") || v.eq_ignore_ascii_case("posix"),
+    }
+}
+
+/// Returns whether a locale environment value is explicitly bare `C` or `POSIX`.
+fn is_explicit_posix_c_locale(value: Option<&str>) -> bool {
+    value
+        .map(str::trim)
+        .is_some_and(|v| v.eq_ignore_ascii_case("c") || v.eq_ignore_ascii_case("posix"))
+}
+
+/// Safely injects UTF-8 locale defaults for Unix PTYs without clobbering existing UTF-8 or custom locales.
+pub(crate) fn apply_utf8_terminal_env_with<FEnv>(
+    cmd: &mut portable_pty::CommandBuilder,
+    get_env: FEnv,
+    target_os: &str,
+) where
+    FEnv: Fn(&str) -> Option<String>,
+{
+    if target_os == "windows" {
+        return;
+    }
+    let lc_all = get_env("LC_ALL");
+    if let Some(value) = lc_all.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        if is_utf8_locale(value) {
+            return;
+        }
+        if is_explicit_posix_c_locale(Some(value)) {
+            cmd.env_remove("LC_ALL");
+        } else {
+            return;
+        }
+    }
+    let lang = get_env("LANG");
+    let lc_ctype = get_env("LC_CTYPE");
+    if target_os == "macos" {
+        if is_missing_or_posix_c_locale(lang.as_deref()) {
+            cmd.env("LANG", "en_US.UTF-8");
+        }
+        if is_missing_or_posix_c_locale(lc_ctype.as_deref()) {
+            cmd.env("LC_CTYPE", "UTF-8");
+        }
+    } else {
+        if is_missing_or_posix_c_locale(lang.as_deref()) {
+            cmd.env("LANG", "C.UTF-8");
+        }
+        if is_explicit_posix_c_locale(lc_ctype.as_deref()) {
+            cmd.env("LC_CTYPE", "C.UTF-8");
+        }
+    }
+}
+
 /// Applies clean interactive terminal environment defaults and the global outbound proxy policy
 /// to a `portable-pty` command while preserving the user's inherited `PATH`.
 pub(crate) fn apply_clean_terminal_env(cmd: &mut portable_pty::CommandBuilder) {
@@ -164,22 +246,5 @@ pub(crate) fn apply_clean_terminal_env(cmd: &mut portable_pty::CommandBuilder) {
         }
     }
 
-    #[cfg(unix)]
-    {
-        let lang_missing = env::var("LANG")
-            .map(|value| value.trim().is_empty())
-            .unwrap_or(true);
-        if lang_missing {
-            cmd.env("LANG", "en_US.UTF-8");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let lc_ctype_missing = env::var("LC_CTYPE")
-            .map(|value| value.trim().is_empty())
-            .unwrap_or(true);
-        if lc_ctype_missing {
-            cmd.env("LC_CTYPE", "UTF-8");
-        }
-    }
+    apply_utf8_terminal_env_with(cmd, |key| env::var(key).ok(), std::env::consts::OS);
 }

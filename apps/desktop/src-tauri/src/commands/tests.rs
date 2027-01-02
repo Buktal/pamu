@@ -291,7 +291,7 @@ mod shell_tests {
     use super::super::shell::{
         external_editor::{
             build_external_editor_args, is_macos_app_bundle,
-            resolve_allowlisted_user_extension_path, resolve_external_editor,
+            resolve_allowlisted_user_extension_path_with_roots, resolve_external_editor,
             resolve_macos_app_bundle_cli,
         },
         system_ops::{allowlisted_provider_docs_url, validate_external_url},
@@ -516,10 +516,17 @@ mod shell_tests {
         }
     }
 
-    /// Verifies user-global external editor opening strictly allowlists known rule files and skill roots.
+    /// Verifies user-global external editor opening allows default roots, safe local symlinked
+    /// skills/rules, and custom `ProviderConfigRoots` while blocking traversal and non-allowlisted files.
     #[test]
     fn allowlists_only_known_user_global_rule_and_skill_paths() {
+        use pamu_agent_runtime::extensions::ProviderConfigRoots;
+
         let home = tempfile::tempdir().unwrap();
+        let home_roots = [ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            ..Default::default()
+        }];
         let claude_rule = home.path().join(".claude").join("CLAUDE.md");
         std::fs::create_dir_all(claude_rule.parent().unwrap()).unwrap();
         std::fs::write(&claude_rule, "# Global rule\n").unwrap();
@@ -546,31 +553,106 @@ mod shell_tests {
         std::fs::write(&non_skill_file, "#!/bin/sh\necho secret\n").unwrap();
 
         assert!(
-            resolve_allowlisted_user_extension_path(home.path(), "~/.claude/CLAUDE.md").is_ok()
+            resolve_allowlisted_user_extension_path_with_roots(&home_roots, "~/.claude/CLAUDE.md")
+                .is_ok()
         );
         assert!(
-            resolve_allowlisted_user_extension_path(
-                home.path(),
+            resolve_allowlisted_user_extension_path_with_roots(
+                &home_roots,
                 "~/.claude/skills/refactor/SKILL.md"
             )
             .is_ok()
         );
         assert!(
-            resolve_allowlisted_user_extension_path(
-                home.path(),
+            resolve_allowlisted_user_extension_path_with_roots(
+                &home_roots,
                 "~/.claude/skills/refactor/secret.sh"
             )
             .is_err()
         );
-        assert!(resolve_allowlisted_user_extension_path(home.path(), "~/.ssh/id_rsa").is_err());
         assert!(
-            resolve_allowlisted_user_extension_path(
-                home.path(),
+            resolve_allowlisted_user_extension_path_with_roots(&home_roots, "~/.ssh/id_rsa")
+                .is_err()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &home_roots,
                 "~/.claude/skills/../../.ssh/id_rsa"
             )
             .is_err()
         );
-        assert!(resolve_allowlisted_user_extension_path(home.path(), "/etc/passwd").is_err());
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(&home_roots, "/etc/passwd").is_err()
+        );
+
+        // Safe local symlinked/junctioned skill directory under `~/.claude/skills` is permitted.
+        let external_skill_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            external_skill_dir.path().join("SKILL.md"),
+            "---\nname: linked\n---\n",
+        )
+        .unwrap();
+        let linked_skill = home.path().join(".claude").join("skills").join("linked");
+        #[cfg(windows)]
+        let linked_ok = std::os::windows::fs::symlink_dir(external_skill_dir.path(), &linked_skill)
+            .is_ok()
+            || pamu_platform::process::create_windows_junction(
+                &linked_skill,
+                external_skill_dir.path(),
+            )
+            .is_ok();
+        #[cfg(unix)]
+        let linked_ok =
+            std::os::unix::fs::symlink(external_skill_dir.path(), &linked_skill).is_ok();
+        if linked_ok {
+            assert!(
+                resolve_allowlisted_user_extension_path_with_roots(
+                    &home_roots,
+                    "~/.claude/skills/linked/SKILL.md",
+                )
+                .is_ok(),
+                "local symlinked/junctioned skill directory must be allowed"
+            );
+        }
+
+        // Custom `ProviderConfigRoots` (`CLAUDE_CONFIG_DIR`) rule and skill absolute paths are allowed.
+        let custom_claude = tempfile::tempdir().unwrap();
+        let custom_rule = custom_claude.path().join("CLAUDE.md");
+        std::fs::write(&custom_rule, "# Custom Claude rule\n").unwrap();
+        let custom_skill = custom_claude
+            .path()
+            .join("skills")
+            .join("custom-s")
+            .join("SKILL.md");
+        std::fs::create_dir_all(custom_skill.parent().unwrap()).unwrap();
+        std::fs::write(&custom_skill, "---\nname: custom-s\n---\n").unwrap();
+
+        let custom_roots = [ProviderConfigRoots {
+            home_dir: Some(home.path().to_path_buf()),
+            claude_config_dir: Some(custom_claude.path().to_path_buf()),
+            ..Default::default()
+        }];
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &custom_roots,
+                &custom_rule.to_string_lossy(),
+            )
+            .is_ok()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &custom_roots,
+                &custom_skill.to_string_lossy(),
+            )
+            .is_ok()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path_with_roots(
+                &custom_roots,
+                &ssh_key.to_string_lossy(),
+            )
+            .is_err()
+        );
     }
 
     /// Verifies external provider documentation lookup allows only static official URLs.
@@ -765,12 +847,52 @@ mod shell_tests {
             cred_err.envelope().code,
             CommandFailureCode::InvalidSettings
         );
-        assert!(cred_err.envelope().detail.is_none());
+        let cred_detail = cred_err.envelope().detail.unwrap_or_default();
+        assert!(
+            !cred_detail.contains("alice")
+                && !cred_detail.contains("supersecret")
+                && !cred_detail.contains(cred_url),
+            "proxy error detail must never echo embedded credentials: {cred_detail}"
+        );
         assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
         assert_eq!(
             store.current().theme,
             crate::host_store::settings::ThemePreference::Light
         );
+
+        // 1b. Invalid NO_PROXY entry surfaces concrete validation detail without modifying settings.
+        let bad_no_proxy_err: HostCommandError = commit_desktop_settings_patch(
+            &store,
+            &secrets,
+            DesktopSettingsPatch {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some("http://127.0.0.1:7890".into()),
+                    no_proxy: Some("corp.local;http://bad.example".into()),
+                    username: None,
+                    password: None,
+                    custom_ca_cert_path: None,
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("invalid NO_PROXY scheme must fail")
+        .into();
+        assert_eq!(
+            bad_no_proxy_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert!(
+            bad_no_proxy_err
+                .envelope()
+                .detail
+                .as_deref()
+                .is_some_and(|d| d.contains("NO_PROXY")),
+            "invalid NO_PROXY must surface concrete validation detail: {:?}",
+            bad_no_proxy_err.envelope().detail
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
 
         // 2. Simulated HTTP client builder failure aborts BEFORE modifying settings.json or memory.
         let build_err: HostCommandError = commit_desktop_settings_patch_with_proxy(
@@ -1450,21 +1572,36 @@ mod ipc_glue_and_state_injection_tests {
         use crate::host::DesktopHost;
 
         fn check_sync<Args, F: Fn(MainWindow) -> HostResult<Args>>(_f: F) {}
-        fn check_sync_1<A, R, F: Fn(MainWindow, A) -> HostResult<R>>(_f: F) {}
-        fn check_sync_state_0<
+        fn check_sync_state_1<
             'a,
             S: Send + Sync + 'static,
+            A,
             R,
-            F: Fn(MainWindow, State<'a, S>) -> HostResult<R>,
+            F: Fn(MainWindow, State<'a, S>, A) -> HostResult<R>,
         >(
             _f: F,
         ) {
         }
+        fn check_sync_1<A, R, F: Fn(MainWindow, A) -> HostResult<R>>(_f: F) {}
         fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
             _f: F,
         ) {
         }
         fn check_async_0<R, Fut: Future<Output = HostResult<R>>, F: Fn(MainWindow) -> Fut>(_f: F) {}
+        fn check_async_1<A, R, Fut: Future<Output = HostResult<R>>, F: Fn(MainWindow, A) -> Fut>(
+            _f: F,
+        ) {
+        }
+        fn check_async_state_0<
+            'a,
+            S: Send + Sync + 'static,
+            R,
+            Fut: Future<Output = HostResult<R>>,
+            F: Fn(MainWindow, State<'a, S>) -> Fut,
+        >(
+            _f: F,
+        ) {
+        }
         fn check_async_state_1<
             'a,
             S: Send + Sync + 'static,
@@ -1490,15 +1627,16 @@ mod ipc_glue_and_state_injection_tests {
         }
 
         check_sync::<(), _>(shell_request_exit);
-        check_sync_state_0::<DesktopHost, (), _>(shell_cancel_exit);
-        check_sync::<(), _>(shell_confirm_exit);
-        check_sync_state_0::<
+        check_sync_state_1::<DesktopHost, u64, (), _>(shell_cancel_exit);
+        check_sync_state_1::<DesktopHost, u64, (), _>(shell_confirm_exit);
+        check_async_state_0::<
             DesktopHost,
             pamu_agent_runtime::host_contracts::StartupRecoveryState,
             _,
+            _,
         >(shell_startup_recovery);
-        check_sync_state_0::<DesktopHost, (), _>(shell_open_log_dir);
-        check_sync_1::<String, (), _>(shell_open_provider_docs);
+        check_async_state_0::<DesktopHost, (), _, _>(shell_open_log_dir);
+        check_async_1::<String, (), _, _>(shell_open_provider_docs);
         check_async_state_1::<DesktopHost, Option<String>, DesktopSettings, _, _>(
             shell_set_default_provider_instance,
         );
@@ -1588,13 +1726,15 @@ mod ipc_glue_and_state_injection_tests {
             CommandFailureCode::HostOpenFailed
         );
 
-        // Exit prompt -> cancel -> re-prompt -> begin_shutdown matches `shell_{request,cancel,confirm}_exit`.
+        // Exit prompt -> cancel -> re-prompt -> try_confirm_prompt matches `shell_{request,cancel,confirm}_exit`.
         let coordinator = ExitCoordinator::default();
-        assert!(coordinator.begin_prompt());
-        assert!(!coordinator.begin_prompt());
-        assert!(coordinator.cancel_prompt());
-        assert!(coordinator.begin_prompt());
-        assert!(coordinator.begin_shutdown());
+        let first_id = coordinator.begin_prompt().expect("first prompt");
+        assert!(coordinator.begin_prompt().is_none());
+        assert!(coordinator.cancel_prompt_for(first_id));
+        let second_id = coordinator.begin_prompt().expect("second prompt");
+        assert_eq!(second_id, first_id + 1);
+        assert!(!coordinator.try_confirm_prompt(first_id));
+        assert!(coordinator.try_confirm_prompt(second_id));
         assert!(coordinator.is_shutting_down());
     }
 
@@ -1951,5 +2091,104 @@ mod ipc_glue_and_state_injection_tests {
             transparent_count > 60,
             "expected transparent margin, got {transparent_count}"
         );
+    }
+
+    /// Verifies `write_validated_thread_export` rejects targets inside `<data_dir>` (including
+    /// nested paths and directories), rejects symlink targets, and atomically writes valid paths.
+    #[test]
+    fn thread_export_rejects_data_dir_and_writes_atomically_outside() {
+        use super::super::runtime::threads::{
+            validate_thread_export_target, write_validated_thread_export,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("pamu-data");
+        let export_dir = root.path().join("exports");
+        std::fs::create_dir_all(data_dir.join("logs")).unwrap();
+        std::fs::create_dir_all(&export_dir).unwrap();
+
+        // Reject direct file inside `<data_dir>`, nested path inside `<data_dir>`, and directory target.
+        for forbidden in [
+            data_dir.join("thread.md"),
+            data_dir.join("logs").join("nested.json"),
+            data_dir.join("..").join("pamu-data").join("sneaky.md"),
+            export_dir.clone(),
+        ] {
+            let err = validate_thread_export_target(&forbidden, &data_dir)
+                .expect_err("target inside data_dir or directory must be rejected");
+            assert_eq!(err.envelope().code, CommandFailureCode::InvalidPath);
+        }
+
+        // Valid path outside `<data_dir>` writes atomically and preserves exact payload.
+        let ok_path = export_dir.join("chat-export.md");
+        write_validated_thread_export(&ok_path, &data_dir, b"# Hello\n\nExported thread.\n")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ok_path).unwrap(),
+            "# Hello\n\nExported thread.\n"
+        );
+    }
+
+    /// Verifies `WorktreeProbeCoordinator` cancels superseded probes strictly for the same
+    /// `workspace_id`, leaves sibling workspaces untouched, respects host shutdown, and guards
+    /// `finish_probe` against clearing a newer probe generation.
+    #[test]
+    fn worktree_probe_coordinator_cancels_only_superseded_workspace_probes() {
+        use super::super::workspace::worktrees::WorktreeProbeCoordinator;
+        use tokio_util::sync::CancellationToken;
+
+        let coordinator = WorktreeProbeCoordinator::default();
+        let shutdown = CancellationToken::new();
+        let ws_a = Uuid::new_v4();
+        let ws_b = Uuid::new_v4();
+
+        let (gen_a1, tok_a1) = coordinator.begin_probe(ws_a, &shutdown);
+        let (gen_b1, tok_b1) = coordinator.begin_probe(ws_b, &shutdown);
+        assert!(!tok_a1.is_cancelled());
+        assert!(!tok_b1.is_cancelled());
+
+        // Starting a newer probe for `ws_a` immediately cancels `tok_a1` without touching `ws_b`.
+        let (gen_a2, tok_a2) = coordinator.begin_probe(ws_a, &shutdown);
+        assert!(tok_a1.is_cancelled());
+        assert!(!tok_a2.is_cancelled());
+        assert!(!tok_b1.is_cancelled());
+
+        // Finishing stale `gen_a1` must not evict `gen_a2`.
+        coordinator.finish_probe(ws_a, gen_a1);
+        coordinator.cancel_workspace(ws_a);
+        assert!(tok_a2.is_cancelled());
+        assert!(!tok_b1.is_cancelled());
+
+        // Host shutdown cancels all remaining child probe tokens.
+        shutdown.cancel();
+        assert!(tok_b1.is_cancelled());
+        coordinator.finish_probe(ws_a, gen_a2);
+        coordinator.finish_probe(ws_b, gen_b1);
+    }
+
+    /// Verifies `collect_startup_recovery` exposes `StartupVaultError` with `KeyringUnavailable`
+    /// and clears it automatically once `host.startup.clear_vault_error()` runs.
+    #[test]
+    fn collect_startup_recovery_exposes_and_clears_vault_error() {
+        use crate::{
+            commands::host::lifecycle::collect_startup_recovery, host::DesktopHost,
+            host_store::secrets::SecretStoreError,
+        };
+
+        let host = DesktopHost::default();
+        assert!(collect_startup_recovery(&host).vault_error.is_none());
+
+        let err_id = Uuid::new_v4();
+        host.startup
+            .record_vault_error(&SecretStoreError::KeyringUnavailable, err_id);
+        let recovery = collect_startup_recovery(&host);
+        let vault_err = recovery
+            .vault_error
+            .expect("vault error must be surfaced in StartupRecoveryState");
+        assert_eq!(vault_err.code, CommandFailureCode::KeyringUnavailable);
+        assert_eq!(vault_err.error_id, err_id.to_string());
+
+        host.startup.clear_vault_error();
+        assert!(collect_startup_recovery(&host).vault_error.is_none());
     }
 }

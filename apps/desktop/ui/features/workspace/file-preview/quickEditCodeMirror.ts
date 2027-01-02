@@ -2,7 +2,12 @@
  * CodeMirror 6 theme and extension factory for the workspace file quick editor.
  * Binds typography, colors, gutters, and active-line highlights strictly to App.css tokens.
  */
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  simplifySelection,
+} from "@codemirror/commands";
 import { indentUnit } from "@codemirror/language";
 import {
   Annotation,
@@ -148,6 +153,7 @@ export function createQuickEditorState(params: {
   return EditorState.create({
     doc: initialDoc,
     extensions: [
+      EditorState.allowMultipleSelections.of(true),
       lineNumbers(),
       history(),
       drawSelection(),
@@ -176,6 +182,9 @@ export function createQuickEditorState(params: {
           run: (view) => {
             if (view.composing || callbacks.isImeComposingOrRecentlyEnded?.()) {
               return false;
+            }
+            if (simplifySelection(view)) {
+              return true;
             }
             if (!callbacks.getSaving()) callbacks.onRequestCancel();
             return true;

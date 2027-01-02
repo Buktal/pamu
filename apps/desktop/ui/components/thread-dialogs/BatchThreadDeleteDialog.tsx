@@ -20,12 +20,31 @@ export interface BatchDeleteTarget {
 
 export type BatchDeleteScope = "archived" | "active";
 
+export interface BatchThreadDeleteDialogBodyProps {
+  target: BatchDeleteTarget;
+  scope?: BatchDeleteScope;
+  preview: BatchThreadDeletePreview | null;
+  loadingPreview: boolean;
+  previewError: string | null;
+  sessionCount?: number;
+  onRetryPreview?: () => void;
+}
+
 interface BatchThreadDeleteDialogProps {
   target: BatchDeleteTarget | null;
   scope?: BatchDeleteScope;
   onInspectImpact: (threadIds: string[]) => Promise<BatchThreadDeletePreview>;
   onConfirmDelete: (threadIds: string[]) => Promise<boolean>;
   onClose: () => void;
+}
+
+// Returns whether the batch delete confirmation CTA must stay disabled.
+export function isBatchThreadDeleteConfirmDisabled(params: {
+  deleting: boolean;
+  loadingPreview: boolean;
+  sessionCount: number;
+}): boolean {
+  return params.deleting || params.loadingPreview || params.sessionCount === 0;
 }
 
 // Pure dialog body shared between BatchThreadDeleteDialog and static-markup unit tests.
@@ -35,17 +54,12 @@ export function BatchThreadDeleteDialogBody({
   preview,
   loadingPreview,
   previewError,
+  sessionCount,
   onRetryPreview,
-}: {
-  target: BatchDeleteTarget;
-  scope?: BatchDeleteScope;
-  preview: BatchThreadDeletePreview | null;
-  loadingPreview: boolean;
-  previewError: string | null;
-  onRetryPreview?: () => void;
-}) {
+}: BatchThreadDeleteDialogBodyProps) {
   const { t } = useTranslation();
-  const sessionCount = preview?.threadCount ?? target.threadIds.length;
+  const resolvedSessionCount =
+    sessionCount ?? preview?.threadCount ?? target.threadIds.length;
   const isActiveScope = scope === "active";
   const hasLiveWork =
     preview !== null &&
@@ -64,29 +78,37 @@ export function BatchThreadDeleteDialogBody({
             <span>{t("deleteThreadDialog.loading")}</span>
           </div>
         ) : previewError ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
-              {previewError}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
+                {previewError}
+              </p>
+              {onRetryPreview && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={onRetryPreview}
+                >
+                  {t("common.retry")}
+                </Button>
+              )}
+            </div>
+            <p
+              data-testid="batch-delete-preview-fallback-note"
+              className="text-xs text-muted-foreground"
+            >
+              {t("batchDeleteDialog.previewFallbackNotice")}
             </p>
-            {onRetryPreview && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={onRetryPreview}
-              >
-                {t("common.retry")}
-              </Button>
-            )}
           </div>
         ) : preview ? (
           <span className="text-sm text-muted-foreground">
             {isActiveScope
               ? t("batchDeleteDialog.activeChatsCount", {
-                  count: sessionCount,
+                  count: resolvedSessionCount,
                 })
               : t("batchDeleteDialog.archivedChatsCount", {
-                  count: sessionCount,
+                  count: resolvedSessionCount,
                 })}{" "}
             ·{" "}
             {t("batchDeleteDialog.summaryTurnsCount", {
@@ -94,7 +116,6 @@ export function BatchThreadDeleteDialogBody({
             })}
           </span>
         ) : null}
-
         {hasLiveWork && preview && (
           <div
             data-testid="batch-delete-live-work-warning"
@@ -191,9 +212,20 @@ export function BatchThreadDeleteDialog({
     }
   };
 
+  const sessionCount = preview?.threadCount ?? target?.threadIds.length ?? 0;
+
   // Executes confirmed batch deletion and closes the dialog once complete.
   const handleConfirm = async () => {
-    if (!target || deleting || loadingPreview) return;
+    if (
+      !target ||
+      isBatchThreadDeleteConfirmDisabled({
+        deleting,
+        loadingPreview,
+        sessionCount,
+      })
+    ) {
+      return;
+    }
     setDeleting(true);
     try {
       const ok = await onConfirmDelete(target.threadIds);
@@ -207,7 +239,6 @@ export function BatchThreadDeleteDialog({
     }
   };
 
-  const sessionCount = preview?.threadCount ?? target?.threadIds.length ?? 0;
   const isActiveScope = scope === "active";
 
   return (
@@ -241,12 +272,11 @@ export function BatchThreadDeleteDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={
-              deleting ||
-              loadingPreview ||
-              previewError !== null ||
-              sessionCount === 0
-            }
+            disabled={isBatchThreadDeleteConfirmDisabled({
+              deleting,
+              loadingPreview,
+              sessionCount,
+            })}
             onClick={() => void handleConfirm()}
           >
             {deleting ? (
@@ -256,7 +286,11 @@ export function BatchThreadDeleteDialog({
               </>
             ) : (
               <span>
-                {t("batchDeleteDialog.confirm", { count: sessionCount })}
+                {previewError !== null
+                  ? t("batchDeleteDialog.confirmRecordOnly", {
+                      count: sessionCount,
+                    })
+                  : t("batchDeleteDialog.confirm", { count: sessionCount })}
               </span>
             )}
           </Button>
@@ -270,6 +304,7 @@ export function BatchThreadDeleteDialog({
           preview={preview}
           loadingPreview={loadingPreview}
           previewError={previewError}
+          sessionCount={sessionCount}
           onRetryPreview={() => loadPreview(target)}
         />
       )}

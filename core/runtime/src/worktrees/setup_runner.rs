@@ -100,7 +100,8 @@ impl ManagedWorktreeService {
         let shell_for_script = effective_shell.clone();
         let (worktree_toplevel, command, launch) =
             run_git_blocking("worktree setup script prepare failed", move || {
-                let candidate = dunce::canonicalize(&candidate_raw).unwrap_or(candidate_raw);
+                let candidate = pamu_platform::paths::canonicalize_normalized(&candidate_raw)
+                    .unwrap_or(candidate_raw);
                 let Some((bucket, _)) = extract_managed_worktree_parts(&candidate, &managed_roots)
                 else {
                     return Err(RuntimeError::Worktree(WorktreeError::NotManaged));

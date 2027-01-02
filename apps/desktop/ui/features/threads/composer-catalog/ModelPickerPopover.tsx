@@ -401,6 +401,7 @@ export function ModelPickerPopover({
       scope: "composer",
       enabled: shortcutEnabled && !disabled,
       allowWhenModalOpen: false,
+      containerRef: triggerRef,
     },
   );
   useShortcut(
@@ -422,6 +423,7 @@ export function ModelPickerPopover({
       scope: "composer",
       enabled: shortcutEnabled && !disabled && !modelCatalogDisabled,
       allowWhenModalOpen: false,
+      containerRef: triggerRef,
     },
   );
 

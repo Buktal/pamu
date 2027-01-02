@@ -1,7 +1,7 @@
 //! Orchestrates two-phase desktop startup (`install_host_services` + lazy `ensure_main_window`),
 //! foreground activation, headless dialog suppression, UI readiness verification, and run events.
 
-use std::time::Duration;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     CommandFailureCode,
@@ -48,10 +48,8 @@ use super::{
 };
 
 const UI_TIMEOUT: Duration = Duration::from_secs(20);
-
 /// Notification `extra` payload key identifying the clicked thread UUID.
 pub(crate) const NOTIFICATION_THREAD_ID_KEY: &str = "threadId";
-
 /// Notification `extra` payload key identifying the optional workspace UUID of the clicked thread.
 pub(crate) const NOTIFICATION_WORKSPACE_ID_KEY: &str = "workspaceId";
 
@@ -59,7 +57,7 @@ pub(crate) const NOTIFICATION_WORKSPACE_ID_KEY: &str = "workspaceId";
 pub fn initialize(
     app: &AppHandle,
     mode: DesktopLaunchMode,
-    initial_workspace: Option<std::path::PathBuf>,
+    initial_workspace: Option<PathBuf>,
     initial_deep_link: Option<DeepLinkArg>,
 ) {
     let run_id = Uuid::new_v4();
@@ -95,17 +93,15 @@ pub fn initialize(
     }
     #[cfg(unix)]
     host.exit.track_background_task(async {
-        if pamu_platform::login_shell_env::hydrate_login_shell_env()
+        let msg = if pamu_platform::login_shell_env::hydrate_login_shell_env()
             .await
             .is_some()
         {
-            diagnostics::info(stage::HOST, "已完成登录 Shell 环境变量快照采集");
+            "已完成登录 Shell 环境变量快照采集"
         } else {
-            diagnostics::info(
-                stage::HOST,
-                "登录 Shell 环境变量采集超时或未命中，沿用默认环境",
-            );
-        }
+            "登录 Shell 环境变量采集超时或未命中，沿用默认环境"
+        };
+        diagnostics::info(stage::HOST, msg);
     });
     host.set_updater(crate::updater::UpdateManager::new(app.clone()));
     diagnostics::info(
@@ -196,7 +192,7 @@ fn finish_storage_phase(app: &AppHandle, result: Result<OpenedStorageBundle, Sta
 /// Records controlled storage errors silently in headless mode or shows the native recovery dialog.
 fn handle_background_or_foreground_storage_failure(
     app: &AppHandle,
-    database_path: std::path::PathBuf,
+    database_path: PathBuf,
     failure: crate::lifecycle::native_failure::StartupStorageFailure,
 ) {
     let host = app.state::<DesktopHost>();
@@ -235,20 +231,21 @@ fn handle_background_or_foreground_fatal_failure(app: &AppHandle, notice: Failur
 /// Phase 1: Installs storage, runtime services, background workers, menu, tray, and notifications
 /// without creating a WebView or arming the 20-second UI readiness timeout.
 fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
+    let host = app.state::<DesktopHost>();
+    let initial = bundle.settings.current();
+    spawn_runtime_event_forwarders(app, &host.exit, &bundle.services);
+    let mcp_host = initialize_local_mcp_host(app, &host, &bundle);
     let OpenedStorageBundle {
         settings,
         secrets,
         resolver,
-        external_mcp_resolver,
         services,
         run_marker,
         vault_error,
+        ..
     } = bundle;
-    let initial = settings.current();
-    let host = app.state::<DesktopHost>();
     host.startup.set_vault_error(vault_error);
-
-    spawn_runtime_event_forwarders(app, &host.exit, &services);
+    attach_vault_healthy_hook(app, &secrets);
     let codex_auth_watcher =
         CodexAuthWatcher::start(app.clone(), settings.clone(), services.runtime.clone());
     let auto_archive = auto_archive::AutoArchiveScheduler::start(
@@ -256,16 +253,12 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
         settings.clone(),
         services.runtime.clone(),
     );
-    let update_settings = settings.clone();
-    let runtime_for_keep_awake = services.runtime.clone();
-    let scheduled_for_keep_awake = services.scheduled_tasks.clone();
-    let scheduled_for_runner = services.scheduled_tasks.clone();
-    let runtime_for_hydration = services.runtime.clone();
-    let mcp_host = initialize_local_mcp_host(app, &host, &services, &settings, &secrets);
-    let oauth_for_status = std::sync::Arc::clone(mcp_host.oauth_manager());
-    external_mcp_resolver.attach_oauth_status_hook(std::sync::Arc::new(move |server_id| {
-        oauth_for_status.oauth_status(server_id)
-    }));
+    let (update_settings, runtime, scheduled, worktrees) = (
+        settings.clone(),
+        services.runtime.clone(),
+        services.scheduled_tasks.clone(),
+        services.worktrees.clone(),
+    );
 
     if !host.install_services(OpenedHostServices {
         settings,
@@ -283,6 +276,7 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
         scheduled_tasks: services.scheduled_tasks,
         thread_subscriptions: ThreadSubscriptions::for_threads(),
         terminal_subscriptions: TerminalSubscriptions::for_terminals(),
+        worktree_probes: crate::commands::worktrees::WorktreeProbeCoordinator::default(),
         codex_auth_watcher,
         auto_archive,
         mcp_host: mcp_host.clone(),
@@ -292,9 +286,8 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
     }
     host.startup.mark_services_installed();
     if initial.local_mcp.enabled && initial.local_mcp.http_enabled {
-        let external_mcp_host = mcp_host.clone();
         host.exit.track_background_task(async move {
-            if external_mcp_host.sync_external_http().await.is_err() {
+            if mcp_host.sync_external_http().await.is_err() {
                 diagnostics::failure(stage::HOST, "启动本地 MCP 外部 HTTP 监听失败");
             }
         });
@@ -304,18 +297,15 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
     if let Some(updater) = host.updater() {
         updater.start_background_checks(update_settings, host_wake_monitor.subscribe());
     }
-    keep_awake::spawn_keep_awake_monitor(app, runtime_for_keep_awake, scheduled_for_keep_awake);
-    scheduled_tasks::spawn_scheduled_task_runner(
-        app,
-        scheduled_for_runner,
-        host_wake_monitor.clone(),
-    );
+    keep_awake::spawn_keep_awake_monitor(app, runtime.clone(), scheduled.clone());
+    scheduled_tasks::spawn_scheduled_task_runner(app, scheduled, host_wake_monitor.clone());
     host_wake_monitor.spawn(app);
     spawn_ctrl_c_shutdown_listener(app, &host.exit);
     host.exit.track_background_task(async move {
-        runtime_for_hydration
-            .hydrate_cached_provider_catalogs()
-            .await;
+        tokio::join!(
+            runtime.hydrate_cached_provider_catalogs(),
+            worktrees.sweep_stale_trash_dirs(),
+        );
     });
 
     #[cfg(target_os = "macos")]
@@ -327,43 +317,83 @@ fn install_host_services(app: &AppHandle, bundle: OpenedStorageBundle) {
         initial.start_minimized_to_tray,
         host.startup.has_pending_activation(),
     ) {
-        tray::install_system_tray(app);
+        install_startup_tray(app, &host);
     }
     install_notification_action_listener(app);
 }
 
-/// Constructs `LocalMcpHost` and binds its same-user local IPC listener inside the Tauri Tokio runtime.
+/// Registers the secret-vault healthy callback clearing any startup `vault_error` banner automatically.
+fn attach_vault_healthy_hook(
+    app: &AppHandle,
+    secrets: &crate::host_store::secrets::InstanceSecretStore,
+) {
+    let app_for_vault_healthy = app.clone();
+    secrets.attach_on_healthy_hook(Arc::new(move || {
+        if let Some(desktop) = app_for_vault_healthy.try_state::<DesktopHost>() {
+            desktop.startup.clear_vault_error();
+        }
+    }));
+}
+
+/// Installs the native system tray during startup, offloading Linux D-Bus probing off the main thread.
+fn install_startup_tray(app: &AppHandle, host: &DesktopHost) {
+    #[cfg(target_os = "linux")]
+    {
+        let tray_app = app.clone();
+        host.exit.track_background_task(async move {
+            let _ = tray::ensure_system_tray_async(tray_app).await;
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = host;
+        tray::install_system_tray(app);
+    }
+}
+
+/// Constructs `LocalMcpHost`, attaches external MCP OAuth hooks, and binds its local IPC listener.
 fn initialize_local_mcp_host(
     app: &AppHandle,
     host: &DesktopHost,
-    services: &pamu_agent_runtime::RuntimeServices,
-    settings: &std::sync::Arc<crate::host_store::settings::SettingsStore>,
-    secrets: &std::sync::Arc<crate::host_store::secrets::InstanceSecretStore>,
-) -> std::sync::Arc<crate::mcp_host::LocalMcpHost> {
+    bundle: &OpenedStorageBundle,
+) -> Arc<crate::mcp_host::LocalMcpHost> {
     let tauri::async_runtime::RuntimeHandle::Tokio(rt_handle) = tauri::async_runtime::handle();
     let _enter = rt_handle.enter();
-    let data_dir = settings.data_directory();
+    let data_dir = bundle.settings.data_directory();
     let host_toolkit =
         crate::browser_preview::DesktopHostToolkitProvider::new(host.browser_preview.clone());
     let mcp_host = crate::mcp_host::LocalMcpHost::new_with_toolkit(
-        services.clone(),
+        bundle.services.clone(),
         data_dir.clone(),
-        std::sync::Arc::clone(settings),
-        std::sync::Arc::clone(secrets),
+        Arc::clone(&bundle.settings),
+        Arc::clone(&bundle.secrets),
         host_toolkit,
         Some(host.startup.local_ipc_tracker()),
         host.exit.shutdown_token(),
     );
-    let _ = services
+    let oauth_for_status = Arc::clone(mcp_host.oauth_manager());
+    bundle
+        .external_mcp_resolver
+        .attach_oauth_status_hook(Arc::new(move |server_id| {
+            oauth_for_status.oauth_status(server_id)
+        }));
+    let mcp_host_for_secrets = Arc::clone(&mcp_host);
+    bundle
+        .external_mcp_resolver
+        .attach_extra_secrets_hook(Arc::new(move || {
+            mcp_host_for_secrets.collect_active_oauth_gateway_secrets()
+        }));
+    let _ = bundle
+        .services
         .runtime
         .attach_internal_mcp_bridge(mcp_host.weak_internal_bridge());
-    match crate::mcp_host::resolve_local_ipc_endpoint(&app.config().identifier, &data_dir)
+    if crate::mcp_host::resolve_local_ipc_endpoint(&app.config().identifier, &data_dir)
         .and_then(|endpoint| mcp_host.start_local_pipe(endpoint))
+        .is_ok()
     {
-        Ok(()) => diagnostics::info(stage::HOST, "已启动本地 MCP 安全管道监听"),
-        Err(_) => {
-            let _ = diagnostics::failure(stage::HOST, "无法绑定本地 MCP 安全管道");
-        }
+        diagnostics::info(stage::HOST, "已启动本地 MCP 安全管道监听");
+    } else {
+        diagnostics::failure(stage::HOST, "无法绑定本地 MCP 安全管道");
     }
     mcp_host
 }
@@ -569,7 +599,7 @@ pub fn activate(app: &AppHandle) {
 
 /// Focuses or lazily creates the primary window and delivers a validated CLI workspace launch
 /// (`pamu .` / `pamu <dir>`) to the frontend once its listener is attached.
-pub fn open_workspace_from_cli(app: &AppHandle, workspace_path: std::path::PathBuf) {
+pub fn open_workspace_from_cli(app: &AppHandle, workspace_path: PathBuf) {
     let path = workspace_path.to_string_lossy().into_owned();
     let host = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -647,54 +677,53 @@ pub(crate) fn focus_main_window(app: &AppHandle) {
     if let Some(desktop) = app.try_state::<DesktopHost>() {
         desktop.startup.set_pending_fullscreen_hide(false);
     }
-    if let Some(window) = app.get_window(MAIN_WINDOW) {
-        if window
-            .unminimize()
-            .and_then(|()| window.show())
-            .and_then(|()| window.set_focus())
-            .is_ok()
-        {
-            diagnostics::info(stage::ACTIVATION, "已唤起已有主窗口");
-        } else {
-            diagnostics::failure(stage::ACTIVATION, "无法唤起已有主窗口");
-        }
+    let Some(window) = app.get_window(MAIN_WINDOW) else {
+        return;
+    };
+    if window
+        .unminimize()
+        .and_then(|()| window.show())
+        .and_then(|()| window.set_focus())
+        .is_ok()
+    {
+        diagnostics::info(stage::ACTIVATION, "已唤起已有主窗口");
+    } else {
+        diagnostics::failure(stage::ACTIVATION, "无法唤起已有主窗口");
     }
 }
 
-/// Completes the first-render readiness handshake, flushes pending activation and notification
-/// clicks, and warns if diagnostic file logs degraded.
+/// Completes first-render readiness, flushes pending activation/notification clicks, and warns on degraded logs.
 pub(crate) fn handle_main_window_ready(app: &AppHandle) -> HostResult<()> {
     let host = app.state::<DesktopHost>();
-    if host.startup.mark_ready().map_err(|summary| {
-        HostCommandError::host(
-            CommandFailureCode::HostCommandFailed,
-            stage::STARTUP,
-            summary,
-        )
-    })? {
-        diagnostics::info(stage::READY, "首屏已就绪");
-        if host.startup.take_pending_activation() {
-            focus_main_window(app);
-        }
-        if let Some(payload) = host.startup.take_pending_notification_click() {
-            let _ = NotificationClickedPushEvent(payload).emit_to(app, MAIN_WINDOW);
-        }
-        if let Some(id) = host.local_logs().and_then(|logs| logs.log_failure_id) {
-            show_issue(
-                app,
-                TITLE_LOGS_UNAVAILABLE,
-                &FailureNotice {
-                    stage: stage::LOGGING,
-                    phase: LocalizedText::new("本地日志", "Local Logs"),
-                    summary: LocalizedText::new(
-                        "无法写入本地日志",
-                        "Could not write to local diagnostic log files.",
-                    ),
-                },
-                id,
-                IssueSeverity::Warning,
-            );
-        }
+    let became_ready = host.startup.mark_ready().map_err(|s| {
+        HostCommandError::host(CommandFailureCode::HostCommandFailed, stage::STARTUP, s)
+    })?;
+    if !became_ready {
+        return Ok(());
+    }
+    diagnostics::info(stage::READY, "首屏已就绪");
+    if host.startup.take_pending_activation() {
+        focus_main_window(app);
+    }
+    if let Some(payload) = host.startup.take_pending_notification_click() {
+        let _ = NotificationClickedPushEvent(payload).emit_to(app, MAIN_WINDOW);
+    }
+    if let Some(id) = host.local_logs().and_then(|logs| logs.log_failure_id) {
+        let notice = FailureNotice {
+            stage: stage::LOGGING,
+            phase: LocalizedText::new("本地日志", "Local Logs"),
+            summary: LocalizedText::new(
+                "无法写入本地日志",
+                "Could not write to local diagnostic log files.",
+            ),
+        };
+        show_issue(
+            app,
+            TITLE_LOGS_UNAVAILABLE,
+            &notice,
+            id,
+            IssueSeverity::Warning,
+        );
     }
     Ok(())
 }
@@ -707,24 +736,23 @@ pub(crate) fn handle_report_ui_failure(app: &AppHandle, kind: UiFailure) -> Host
         UiFailure::Script => "Pamu 界面脚本发生异常",
         UiFailure::UnhandledRejection => "Pamu 界面异步操作发生异常",
     };
+    let startup = &app.state::<DesktopHost>().startup;
+    if matches!(kind, UiFailure::Render) && startup.phase() == WAITING {
+        let notice = FailureNotice {
+            stage: stage::UI,
+            phase: LocalizedText::new("界面渲染", "UI Rendering"),
+            summary: LocalizedText::new(summary, "Pamu failed to render its user interface."),
+        };
+        return fail_startup(app, notice).ok_or_else(|| {
+            HostCommandError::host(
+                CommandFailureCode::HostCommandFailed,
+                stage::UI,
+                "Pamu 已报告界面失败",
+            )
+        });
+    }
     if matches!(kind, UiFailure::Render | UiFailure::Recoverable) {
-        let phase = app.state::<DesktopHost>().startup.phase();
-        if matches!(kind, UiFailure::Render) && phase == WAITING {
-            let notice = FailureNotice {
-                stage: stage::UI,
-                phase: LocalizedText::new("界面渲染", "UI Rendering"),
-                summary: LocalizedText::new(summary, "Pamu failed to render its user interface."),
-            };
-            return fail_startup(app, notice).ok_or_else(|| {
-                HostCommandError::host(
-                    CommandFailureCode::HostCommandFailed,
-                    stage::UI,
-                    "Pamu 已报告界面失败",
-                )
-            });
-        }
-        let _ = app.state::<DesktopHost>().startup.mark_fallback();
-        return Ok(diagnostics::failure(stage::UI, summary));
+        let _ = startup.mark_fallback();
     }
     Ok(diagnostics::failure(stage::UI, summary))
 }

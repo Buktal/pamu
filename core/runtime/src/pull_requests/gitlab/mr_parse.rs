@@ -248,6 +248,10 @@ pub fn build_gitlab_snapshot(
         is_draft: is_draft || state == PullRequestState::Draft,
         head_branch: mr.source_branch.clone(),
         head_owner,
+        is_cross_repository: mr
+            .source_project_id
+            .zip(mr.target_project_id)
+            .map(|(source, target)| source != target),
         base_branch: mr.target_branch.clone(),
         author_login: mr
             .author

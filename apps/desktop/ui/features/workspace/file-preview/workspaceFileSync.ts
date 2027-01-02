@@ -11,6 +11,7 @@ import {
   onWorkspaceDirectoriesChanged,
   watchWorkspaceDirectories,
 } from "@/agent/client";
+import { invalidateWorkspaceMarkdownImages } from "@/components/markdown";
 import {
   computeTabsToRefreshOnWatchEvent,
   getWatchedWorkspaceDirs,
@@ -80,12 +81,13 @@ export function setWorkspaceFileTreeExpandedDirs(
     workspaceFileSyncStore.setState({ tree: { ...tree, expandedDirs } });
 }
 
-// Publishes a scoped directory or full refresh observed by the tree and active preview binding.
+// Publishes a scoped directory or full refresh observed by the tree, preview tabs, and local Markdown images.
 export function refreshWorkspaceFiles(
   rootKey: string,
   relativeDirs: readonly string[] | null = null,
   refreshPreviews = true,
 ): void {
+  invalidateWorkspaceMarkdownImages(rootKey, relativeDirs);
   workspaceFileSyncStore.setState((state) => ({
     refresh: {
       rootKey,

@@ -4,7 +4,10 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::ReconciledTurn;
+use crate::{
+    host_contracts::CommandFailureCode,
+    model::{ReconciledTurn, RuntimeExitSummary},
+};
 
 /// Metadata describing an unclean previous host exit detected from a leftover `RunMarker`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -31,9 +34,17 @@ pub struct SettingsRecoveryNotice {
     pub backup_file: Option<String>,
 }
 
+/// Controlled credential-vault or OS keyring failure captured at startup until credentials recover or reset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupVaultError {
+    pub code: CommandFailureCode,
+    pub error_id: String,
+}
+
 /// Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
-/// during SQLite open, any unclean previous exit detected from the host `RunMarker`, and any
-/// tolerant `settings.json` recovery notice.
+/// during SQLite open, any unclean previous exit detected from the host `RunMarker`, any
+/// tolerant `settings.json` recovery notice, and any active startup credential-vault error.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupRecoveryState {
@@ -41,6 +52,8 @@ pub struct StartupRecoveryState {
     pub unclean_exit: Option<UncleanExitInfo>,
     #[serde(default)]
     pub settings_recovery: Option<SettingsRecoveryNotice>,
+    #[serde(default)]
+    pub vault_error: Option<StartupVaultError>,
 }
 
 /// Lightweight activity phase of a thread emitted globally without message bodies or secrets.
@@ -188,6 +201,27 @@ pub struct HostInfo {
     pub version: String,
     pub platform: HostPlatform,
     pub log_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub windows_build_number: Option<u32>,
+    pub tray_available: bool,
+}
+
+/// Event payload emitted on `pamu://exit-requested` pairing a monotonic prompt ID
+/// with the live runtime exit-blocker summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExitPromptPayload {
+    pub prompt_id: u64,
+    pub summary: RuntimeExitSummary,
+}
+
+/// Event payload emitted on `pamu://exit-prompt-dismissed` dismissing a stale or superseded
+/// WebView exit confirmation prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExitPromptDismissedPayload {
+    pub prompt_id: u64,
 }
 
 /// Native macOS menu bar actions emitted to the main window on `pamu://menu-action`.

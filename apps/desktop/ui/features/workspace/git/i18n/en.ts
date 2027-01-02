@@ -65,13 +65,17 @@ export const gitEn = {
   stashPopAction: "Pop latest stash",
   fetchedRemoteNotice: "Fetched remote updates",
   pulledRemoteNotice: "Pulled fast-forward updates",
+  pulledRemoteMergeNotice: "Pulled remote updates with merge",
+  pulledRemoteRebaseNotice: "Pulled remote updates with rebase",
   fetchingRemoteBanner: "Fetching remote updates…",
   pullingRemoteBanner: "Pulling remote updates…",
   cancelRemoteSyncAction: "Cancel",
   cancellingRemoteSyncAction: "Cancelling…",
   remoteSyncCancelledNotice: "Remote sync cancelled.",
   remoteSyncDivergedError:
-    "Local and remote branches have diverged and cannot fast-forward. Merge or rebase in your terminal first.",
+    "Local and remote branches have diverged and cannot fast-forward. Choose Merge or Rebase to continue.",
+  pullStrategyMergeAction: "Merge",
+  pullStrategyRebaseAction: "Rebase",
   remoteSyncConflictError:
     "Pull produced merge conflicts. Resolve conflicts before continuing.",
   remoteSyncTimeoutError:
@@ -278,6 +282,10 @@ export const gitEn = {
     "Running controlled non-force push (up to 5 minutes). Slow pre-push hooks or local credential prompts may take a moment.",
   pushCancelActiveAction: "Cancel push",
   pushCancellingAction: "Cancelling…",
+  pushRunInBackgroundAction: "Run in background",
+  pushBackgroundBanner: "Pushing branch in background…",
+  pushBackgroundViewAction: "View",
+  pushBackgroundFailedNotice: "Background push failed: {{reason}}",
   pushConfirmAction: "Push",
   pushPublishConfirmAction: "Publish & push",
   pushRetryAction: "Retry push",
@@ -397,6 +405,8 @@ export const gitEn = {
     "Open or select an active chat before sending conflicts to the agent.",
   conflictAgentDisabledWrongWorkspace:
     "Switch to a chat in this workspace first.",
+  conflictAgentDisabledWorktreeThread:
+    "Switch to a chat in the main workspace folder (not a worktree copy) first.",
   conflictAgentDisabledBusy:
     "The active chat is busy or awaiting approval. Wait until it is idle.",
   conflictAgentDisabledReadOnly:

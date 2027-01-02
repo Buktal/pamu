@@ -47,7 +47,7 @@ pub(crate) enum SettingsPatchError {
     Settings(SettingsError),
     SecretStore(SecretStoreError),
     ProviderInstanceNotFound(String),
-    ProxyApplyFailed,
+    ProxyApplyFailed(String),
     CustomCaApplyFailed(String),
 }
 
@@ -66,7 +66,7 @@ impl From<SecretStoreError> for SettingsPatchError {
 impl From<ProxyConfigError> for SettingsPatchError {
     fn from(error: ProxyConfigError) -> Self {
         match error {
-            ProxyConfigError::Proxy(_) => Self::ProxyApplyFailed,
+            ProxyConfigError::Proxy(detail) => Self::ProxyApplyFailed(detail),
             ProxyConfigError::CustomCa(detail) => Self::CustomCaApplyFailed(detail),
         }
     }

@@ -36,6 +36,8 @@ struct GhPullRequestJson {
     #[serde(default)]
     head_repository_owner: Option<GhActorJson>,
     #[serde(default)]
+    is_cross_repository: Option<bool>,
+    #[serde(default)]
     author: Option<GhActorJson>,
     #[serde(default)]
     review_decision: Option<String>,
@@ -183,6 +185,7 @@ fn convert_gh_pr_json(
             .and_then(|owner| owner.login)
             .map(|login| login.trim().to_string())
             .filter(|login| !login.is_empty()),
+        is_cross_repository: raw.is_cross_repository,
         base_branch: raw.base_ref_name,
         author_login: raw.author.and_then(|actor| actor.login),
         review_decision,

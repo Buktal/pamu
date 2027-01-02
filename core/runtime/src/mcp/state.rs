@@ -1,19 +1,21 @@
 //! Shared host-independent `McpCore` state owning `RuntimeServices`, live policy resolution,
-//! monotonic task-transition cursor tracking, bounded `idempotency_key` deduplication LRU,
-//! ephemeral managed worktree auto-reclamation, and the under-lock TOCTOU policy dispatch gate.
+//! monotonic task-transition cursor tracking, bounded `idempotency_key` deduplication LRU with
+//! pre-worktree `InFlight` reservation, per-thread continuation locks, and ephemeral managed
+//! worktree auto-reclamation.
 
 use std::{
+    collections::HashMap,
     num::NonZeroUsize,
     path::PathBuf,
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
 
 use lru::LruCache;
 use pamu_provider_api::{PermissionMode, TurnStatus};
-use tokio::sync::{Mutex as TokioMutex, Semaphore, watch};
+use tokio::sync::{Mutex as TokioMutex, Notify, Semaphore, watch};
 use uuid::Uuid;
 
 use crate::{
@@ -106,6 +108,69 @@ impl CursorTracker {
     }
 }
 
+/// Active in-flight `idempotency_key` reservation preventing concurrent duplicate worktree creation.
+struct IdempotencyInFlight {
+    fingerprint: String,
+    notify: Arc<Notify>,
+}
+
+/// Synchronized idempotency state holding both completed receipts (bounded LRU) and active reservations.
+pub(crate) struct IdempotencyTable {
+    completed: LruCache<String, IdempotencyRecord>,
+    inflight: HashMap<String, IdempotencyInFlight>,
+}
+
+impl IdempotencyTable {
+    /// Initializes a bounded LRU of completed records paired with an empty in-flight map.
+    fn new(capacity: NonZeroUsize) -> Self {
+        Self {
+            completed: LruCache::new(capacity),
+            inflight: HashMap::new(),
+        }
+    }
+}
+
+/// Outcome returned by [`McpCore::acquire_idempotency_slot`].
+pub(crate) enum IdempotencySlot {
+    Claimed(IdempotencyInFlightGuard),
+    Deduplicated(IdempotencyRecord),
+    Conflict,
+}
+
+/// RAII guard owning an in-flight `idempotency_key` slot until committed or aborted on drop.
+pub(crate) struct IdempotencyInFlightGuard {
+    table: Arc<StdMutex<IdempotencyTable>>,
+    key: String,
+    notify: Arc<Notify>,
+    committed: bool,
+}
+
+impl IdempotencyInFlightGuard {
+    /// Stores the completed `record`, removes the in-flight entry, and wakes all waiting duplicates.
+    pub(crate) fn commit(mut self, record: IdempotencyRecord) {
+        {
+            let mut table = self.table.lock().expect("lock poisoned");
+            table.completed.put(self.key.clone(), record);
+            table.inflight.remove(&self.key);
+        }
+        self.committed = true;
+        self.notify.notify_waiters();
+    }
+}
+
+impl Drop for IdempotencyInFlightGuard {
+    /// Releases an uncommitted in-flight reservation and wakes waiting callers to retry.
+    fn drop(&mut self) {
+        if !self.committed {
+            {
+                let mut table = self.table.lock().expect("lock poisoned");
+                table.inflight.remove(&self.key);
+            }
+            self.notify.notify_waiters();
+        }
+    }
+}
+
 /// Shared host-independent Pamu MCP protocol engine mounted behind local pipes, HTTP listeners,
 /// and in-memory test transports via `McpCore::session_for_scope`.
 pub struct McpCore {
@@ -114,10 +179,10 @@ pub struct McpCore {
     pub(crate) policy_provider: Arc<dyn LocalMcpPolicyProvider>,
     pub(crate) host_toolkit: Arc<dyn HostToolkitProvider>,
     pub(crate) timing: McpCoreTiming,
-    /// Serializes policy TOCTOU rechecks immediately prior to thread/turn dispatch.
-    pub(crate) policy_dispatch_lock: TokioMutex<()>,
-    /// Bounded LRU deduplicating retried `pamu_delegate` calls carrying `idempotency_key`.
-    pub(crate) idempotency_cache: StdMutex<LruCache<String, IdempotencyRecord>>,
+    /// Bounded LRU + in-flight reservation table deduplicating `pamu_delegate` calls before worktree creation.
+    pub(crate) idempotency: Arc<StdMutex<IdempotencyTable>>,
+    /// Lightweight per-thread continuation locks serializing concurrent delegates onto one existing thread.
+    thread_continuation_locks: StdMutex<HashMap<Uuid, Weak<TokioMutex<()>>>>,
     /// Bounded LRU tracking ephemeral MCP worktrees eligible for clean auto-reclamation.
     pub(crate) ephemeral_worktrees: StdMutex<LruCache<Uuid, EphemeralWorktreeState>>,
     cursors: CursorTracker,
@@ -190,8 +255,8 @@ impl McpCore {
             policy_provider,
             host_toolkit,
             timing,
-            policy_dispatch_lock: TokioMutex::new(()),
-            idempotency_cache: StdMutex::new(LruCache::new(idempotency_cap)),
+            idempotency: Arc::new(StdMutex::new(IdempotencyTable::new(idempotency_cap))),
+            thread_continuation_locks: StdMutex::new(HashMap::new()),
             ephemeral_worktrees: StdMutex::new(LruCache::new(worktree_cap)),
             cursors: CursorTracker::new(),
         });
@@ -207,6 +272,70 @@ impl McpCore {
     /// Returns the shared `Semaphore(2)` guarding SQLite's 4-connection read pool during heavy reads.
     pub fn history_read_semaphore(&self) -> Arc<Semaphore> {
         self.services.runtime.heavy_history_read_semaphore()
+    }
+
+    /// Claims an in-flight `idempotency_key` slot before Managed Worktree creation, awaiting any
+    /// matching concurrent in-flight caller or rejecting mismatched parameters immediately.
+    pub(crate) async fn acquire_idempotency_slot(
+        &self,
+        cache_key: &str,
+        fingerprint: &str,
+    ) -> IdempotencySlot {
+        loop {
+            let waiter = {
+                let mut table = self.idempotency.lock().expect("lock poisoned");
+                if let Some(existing) = table.completed.get(cache_key) {
+                    return if existing.fingerprint == fingerprint {
+                        IdempotencySlot::Deduplicated(existing.clone())
+                    } else {
+                        IdempotencySlot::Conflict
+                    };
+                }
+                if let Some(inflight) = table.inflight.get(cache_key) {
+                    if inflight.fingerprint != fingerprint {
+                        return IdempotencySlot::Conflict;
+                    }
+                    // Register on the `Notify` waiter queue BEFORE releasing the table lock to
+                    // guarantee zero lost wakeups if the owner finishes concurrently.
+                    let mut notified = Box::pin(Arc::clone(&inflight.notify).notified_owned());
+                    notified.as_mut().enable();
+                    notified
+                } else {
+                    let notify = Arc::new(Notify::new());
+                    table.inflight.insert(
+                        cache_key.to_string(),
+                        IdempotencyInFlight {
+                            fingerprint: fingerprint.to_string(),
+                            notify: Arc::clone(&notify),
+                        },
+                    );
+                    return IdempotencySlot::Claimed(IdempotencyInFlightGuard {
+                        table: Arc::clone(&self.idempotency),
+                        key: cache_key.to_string(),
+                        notify,
+                        committed: false,
+                    });
+                }
+            };
+            waiter.await;
+        }
+    }
+
+    /// Returns a lightweight per-thread continuation mutex for `thread_id`, pruning dead weak entries.
+    pub(crate) fn thread_continuation_lock(&self, thread_id: Uuid) -> Arc<TokioMutex<()>> {
+        let mut map = self
+            .thread_continuation_locks
+            .lock()
+            .expect("lock poisoned");
+        if map.len() > 64 {
+            map.retain(|_, weak| weak.strong_count() > 0);
+        }
+        if let Some(existing) = map.get(&thread_id).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let lock = Arc::new(TokioMutex::new(()));
+        map.insert(thread_id, Arc::downgrade(&lock));
+        lock
     }
 
     /// Returns the current global monotonic transition cursor.

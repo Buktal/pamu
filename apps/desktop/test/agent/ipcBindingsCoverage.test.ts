@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_AUTH_EVENT,
   BROWSER_PREVIEW_EVENT,
   DEEP_LINK_RECEIVED_EVENT,
+  EXIT_PROMPT_DISMISSED_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
@@ -161,6 +162,7 @@ import {
   reloadBrowserPreview,
   resetLocalData,
   restoreDatabaseSnapshot,
+  setShortcutRecording,
   setUnreadBadge,
   setWindowTitle,
   startBrowserElementPicker,
@@ -197,6 +199,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     await resetLocalData();
     await getDesktopSettings();
     await updateDesktopSettings({ theme: "dark" });
+    await setShortcutRecording(true);
     await getTerminalShellInfo();
     await getWorktreesDirectoryInfo();
     await getCliPathStatus();
@@ -306,6 +309,7 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_reset_local_data",
         "shell_get_settings",
         "shell_update_settings",
+        "shell_set_shortcut_recording",
         "shell_get_terminal_shell_info",
         "shell_get_worktrees_directory_info",
         "shell_get_cli_path_status",
@@ -731,7 +735,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 18 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 19 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -751,7 +755,11 @@ describe("generated IPC bindings dispatch coverage", () => {
           route: { kind: "thread", threadId: "t-1" },
         },
       },
-      { name: EXIT_PROMPT_EVENT, payload: { activeTurns: [] } },
+      {
+        name: EXIT_PROMPT_EVENT,
+        payload: { promptId: 1, summary: { activeTurns: [] } },
+      },
+      { name: EXIT_PROMPT_DISMISSED_EVENT, payload: { promptId: 1 } },
       { name: EXIT_SETTLING_EVENT, payload: null },
       {
         name: GIT_CHANGED_EVENT,
