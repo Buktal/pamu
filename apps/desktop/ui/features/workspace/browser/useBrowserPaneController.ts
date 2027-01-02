@@ -44,6 +44,7 @@ import {
   dispatchBrowserMoreMenuAction,
 } from "./browserMoreMenu";
 import {
+  clearBrowserTabNavInFlight,
   clearCommittedBrowserNavSeq,
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
@@ -352,10 +353,12 @@ function useBrowserNavigationEffect(params: {
 
   useEffect(() => {
     void recreateNonce;
-    if (getCommittedBrowserNavSeq(tab.tabId) === tab.navigationSeq) return;
+    const seq = tab.navigationSeq;
+    if (getCommittedBrowserNavSeq(tab.tabId) === seq) return;
     const latest = latestRef.current;
     if (latest.url === DEFAULT_BROWSER_URL) {
-      setCommittedBrowserNavSeq(tab.tabId, tab.navigationSeq);
+      setCommittedBrowserNavSeq(tab.tabId, seq);
+      clearBrowserTabNavInFlight(tab.tabId);
       latest.onError(null);
       void cancelBrowserElementPicker(tab.tabId).catch(() => {});
       void navigateBrowserPreview({
@@ -365,12 +368,13 @@ function useBrowserNavigationEffect(params: {
       }).catch(() => {});
       return;
     }
-    setCommittedBrowserNavSeq(tab.tabId, tab.navigationSeq);
-    setBrowserTabNavInFlight(tab.tabId, true);
+    if (!canRenderNative) return;
+    setCommittedBrowserNavSeq(tab.tabId, seq);
+    setBrowserTabNavInFlight(tab.tabId, seq);
     latest.onError(null);
     const bounds = measureClippedViewportBounds(
       latest.viewportRef.current,
-      latest.canRenderNative,
+      canRenderNative,
       latest.zoomFactor,
     );
     void navigateBrowserPreview({
@@ -379,15 +383,18 @@ function useBrowserNavigationEffect(params: {
       bounds,
     })
       .then(() => {
-        setBrowserTabNavInFlight(tab.tabId, false);
+        clearBrowserTabNavInFlight(tab.tabId, seq);
+        if (getCommittedBrowserNavSeq(tab.tabId) !== seq) return;
       })
       .catch(() => {
+        clearBrowserTabNavInFlight(tab.tabId, seq);
+        if (getCommittedBrowserNavSeq(tab.tabId) !== seq) return;
         clearCommittedBrowserNavSeq(tab.tabId);
         latestRef.current.onError(
           latestRef.current.t("browserPreview.errorNavigationFailed"),
         );
       });
-  }, [recreateNonce, tab.navigationSeq, tab.tabId]);
+  }, [canRenderNative, recreateNonce, tab.navigationSeq, tab.tabId]);
 }
 
 // Routes native popup-menu selections targeting `tabId` to the active toolbar handlers.

@@ -11,10 +11,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import {
-  findOwningSidebarGroupId,
-  Sidebar,
-} from "@/features/shell/sidebar/Sidebar";
+import { Sidebar } from "@/features/shell/sidebar/Sidebar";
+import { findOwningSidebarGroupId } from "@/features/shell/sidebar/SidebarWorkspaceList";
 import i18n from "@/i18n";
 import {
   THREADS_QUERY_KEY,

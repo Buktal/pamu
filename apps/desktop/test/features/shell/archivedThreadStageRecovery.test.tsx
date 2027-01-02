@@ -4,14 +4,19 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { createRef } from "react";
+import { act, createElement, createRef } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { useStore } from "zustand";
 import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { threadProjectionStore } from "@/agent/projection";
+import {
+  MAX_CONCURRENT_PROJECTION_STREAMS,
+  threadProjectionStore,
+} from "@/agent/projection";
 import {
   DesktopStageContent,
   type DesktopStageSlice,
@@ -59,6 +64,20 @@ function renderStage(stage: DesktopStageSlice): string {
       />
     </I18nextProvider>,
   );
+}
+
+function StreamProbe({
+  threadId,
+  onObserved,
+}: {
+  threadId: string;
+  onObserved: (value: boolean) => void;
+}) {
+  const hasStream = useStore(threadProjectionStore, (state) =>
+    Boolean(state.activeStreamIds[threadId]),
+  );
+  onObserved(hasStream);
+  return null;
 }
 
 describe("Archived thread missing-slot stage recovery", () => {
@@ -214,5 +233,132 @@ describe("Archived thread missing-slot stage recovery", () => {
       threadProjectionStore.getState().projections["archived-missing-slot"]
         ?.snapshot?.thread.archivedAt,
     ).toBe(1_700_000_000_000);
+  });
+
+  test("notifies Zustand activeStreamIds subscribers immediately on slot removal and LRU eviction without snapshot changes", async () => {
+    installTestTransports({
+      agent: {
+        subscribeThread: async (threadId) => ({
+          subscriptionId: `sub-${threadId}`,
+          unsubscribe: async () => {},
+        }),
+      },
+    });
+
+    const observed: boolean[] = [];
+    const recordObserved = (value: boolean) => {
+      observed.push(value);
+    };
+
+    const originalWindow = globalThis.window;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        document: { activeElement: null },
+        HTMLIFrameElement: class FakeIFrame {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const host = {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument: {
+        nodeType: 9,
+        defaultView: null,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      childNodes: [],
+      firstChild: null,
+      lastChild: null,
+      textContent: "",
+      appendChild() {},
+      removeChild() {},
+      insertBefore() {},
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as HTMLElement;
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(StreamProbe, {
+            threadId: "slot-reactive-1",
+            onObserved: recordObserved,
+          }),
+        );
+      });
+      expect(observed[observed.length - 1]).toBe(false);
+
+      // Acquiring a lease creates the slot and flips activeStreamIds reactively.
+      let releaseFirst: () => void = () => {};
+      await act(async () => {
+        releaseFirst = threadProjectionStore
+          .getState()
+          .retainThreadLease("slot-reactive-1");
+      });
+      expect(observed[observed.length - 1]).toBe(true);
+      const projectionBeforeRelease =
+        threadProjectionStore.getState().projections["slot-reactive-1"];
+
+      // Releasing the lease calls detachAndCloseSlot WITHOUT altering projections[id], yet must re-render false.
+      await act(async () => {
+        releaseFirst();
+      });
+      expect(
+        threadProjectionStore.getState().projections["slot-reactive-1"],
+      ).toBe(projectionBeforeRelease);
+      expect(observed[observed.length - 1]).toBe(false);
+
+      // Re-acquiring and triggering LRU eviction via MAX_CONCURRENT_PROJECTION_STREAMS also flips false reactively.
+      const disposers: Array<() => void> = [];
+      await act(async () => {
+        disposers.push(
+          threadProjectionStore.getState().retainThreadLease("slot-reactive-1"),
+        );
+      });
+      expect(observed[observed.length - 1]).toBe(true);
+
+      await act(async () => {
+        for (let i = 0; i < MAX_CONCURRENT_PROJECTION_STREAMS; i += 1) {
+          disposers.push(
+            threadProjectionStore
+              .getState()
+              .retainThreadLease(`slot-filler-${i}`),
+          );
+        }
+      });
+      expect(
+        threadProjectionStore.getState().hasActiveStream("slot-reactive-1"),
+      ).toBe(false);
+      expect(observed[observed.length - 1]).toBe(false);
+
+      for (const dispose of disposers) dispose();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
   });
 });

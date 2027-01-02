@@ -96,9 +96,10 @@ export function DocumentPreviewSurface({
     );
   }
 
+  const documentKey = relativePath ?? fileName;
   const resetKeys = buildDocumentPreviewResetKeys(
     documentKind,
-    relativePath ?? fileName,
+    documentKey,
     decoded.bytes,
   );
 
@@ -121,13 +122,26 @@ export function DocumentPreviewSurface({
         }
       >
         {documentKind === "pdf" ? (
-          <PdfDocumentViewer bytes={decoded.bytes} fileName={fileName} />
+          <PdfDocumentViewer
+            key={documentKey}
+            bytes={decoded.bytes}
+            fileName={fileName}
+          />
         ) : documentKind === "docx" ? (
-          <DocxDocumentViewer bytes={decoded.bytes} fileName={fileName} />
+          <DocxDocumentViewer
+            key={documentKey}
+            bytes={decoded.bytes}
+            fileName={fileName}
+          />
         ) : documentKind === "xlsx" ? (
-          <XlsxDocumentViewer bytes={decoded.bytes} fileName={fileName} />
+          <XlsxDocumentViewer
+            key={documentKey}
+            bytes={decoded.bytes}
+            fileName={fileName}
+          />
         ) : (
           <PptxDocumentViewer
+            key={documentKey}
             bytes={decoded.bytes}
             fileName={fileName}
             relativePath={relativePath}

@@ -5,14 +5,8 @@
  */
 
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useStore } from "zustand";
 import {
   threadProjectionStore,
   useThreadStructuralProjection,
@@ -183,18 +177,9 @@ function useShellExecutionRootEffects(params: {
 
 // Reactively tracks whether `threadId` currently owns an active projection stream slot.
 function useThreadHasActiveStream(threadId: string | null): boolean {
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      threadProjectionStore.subscribe(onStoreChange),
-    [],
+  return useStore(threadProjectionStore, (state) =>
+    Boolean(threadId && state.activeStreamIds[threadId]),
   );
-  const getSnapshot = useCallback(
-    () =>
-      threadId !== null &&
-      threadProjectionStore.getState().hasActiveStream(threadId),
-    [threadId],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 // Subscribes to structural thread projection and active stream state for the current stage thread.

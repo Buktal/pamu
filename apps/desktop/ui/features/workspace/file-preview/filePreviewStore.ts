@@ -12,10 +12,7 @@ import { CommandFailure, hasCommandFailureCode } from "@/agent/errors";
 import { invalidateWorkspaceMarkdownImages } from "@/components/markdown";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
-import {
-  type ExecutionRootTarget,
-  getParentRelativeDir,
-} from "@/lib/executionRoot";
+import type { ExecutionRootTarget } from "@/lib/executionRoot";
 import { buildFileSidePaneTabId, useLayoutStore } from "@/state";
 import {
   type PreviewViewMode,
@@ -562,9 +559,7 @@ class FilePreviewActions {
               ),
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...nextState, byRoot }) });
-      invalidateWorkspaceMarkdownImages(rootKey, [
-        getParentRelativeDir(relativePath),
-      ]);
+      invalidateWorkspaceMarkdownImages(rootKey, [relativePath]);
       return { ok: true };
     } catch (error) {
       const isConflict =

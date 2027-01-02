@@ -427,8 +427,9 @@ describe("terminalStore lifecycle & workspace isolation", () => {
       code: "terminal_write_too_large",
       message: "单次终端输入超过 64 KiB 上限",
     });
+    if (!first) throw new Error("Expected first tab");
     expect(classifyTerminalError(writeErr).kind).toBe("writeTooLarge");
-    store.getState().reportWriteError(root.rootKey, writeErr);
+    store.getState().reportWriteError(first.terminalId, writeErr);
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, root.rootKey)
         .notice?.kind,

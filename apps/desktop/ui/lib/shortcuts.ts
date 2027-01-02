@@ -417,6 +417,7 @@ const PHYSICAL_PUNCTUATION_CODES: Readonly<Record<string, string>> = {
 // Maps physical DOM `KeyboardEvent.code` tokens back to canonical ASCII keys for Option/AltGr dead-key fallbacks.
 function resolvePhysicalCodeKey(code: string | undefined): string | null {
   if (!code) return null;
+  if (code === "Space") return "Space";
   if (/^Key[A-Z]$/.test(code)) return code[3].toLowerCase();
   if (/^Digit[0-9]$/.test(code)) return code[5];
   return PHYSICAL_PUNCTUATION_CODES[code] ?? null;
@@ -428,6 +429,7 @@ function resolveEventShortcutKey(
   platform: HostPlatform,
 ): string {
   const rawKey = event.key;
+  if (rawKey === " ") return "Space";
   if (
     event.altKey &&
     ((platform === "macos" && (rawKey === "Dead" || rawKey.length === 1)) ||

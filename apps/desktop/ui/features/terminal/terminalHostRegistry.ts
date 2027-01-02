@@ -61,7 +61,7 @@ export interface TerminalHostBindings {
         detail?: { droppedBytes?: number; errorMessage?: string },
       ) => void;
       onClosed: (terminalId: string) => void;
-      onWriteError?: (error: unknown) => void;
+      onWriteError?: (terminalId: string, error: unknown) => void;
       onSelectionStateChange?: (hasSelection: boolean) => void;
       onEscapeFocus?: () => void;
     };
@@ -197,7 +197,6 @@ export function attachTerminalKeyboardPolicy(
     | "paste"
     | "blur"
   >,
-  _controller: Pick<TerminalViewportController, "writeInput">,
   platformRef: { current: HostPlatform },
   handlers: {
     onOpenFind: () => void;
@@ -326,7 +325,7 @@ function openXtermWithAddons(
 
 // Creates one live xterm host instance wired to controller, keyboard policy, theme/typography, and focus hooks.
 function createLiveXtermHostInstance(
-  _terminalId: string,
+  terminalId: string,
   host: HTMLDivElement,
   getBindings: () => TerminalHostBindings,
   hooks: HostInstanceHooks,
@@ -345,12 +344,11 @@ function createLiveXtermHostInstance(
       hooks.onConnectionChange(state, detail),
     onClosed: (closedId) => hooks.onClosed(closedId),
     onWriteError: (error) =>
-      getBindings().callbacksRef.current.onWriteError?.(error),
+      getBindings().callbacksRef.current.onWriteError?.(terminalId, error),
   });
 
   attachTerminalKeyboardPolicy(
     term,
-    controller,
     {
       get current() {
         return getBindings().platformRef.current;
@@ -473,6 +471,42 @@ function syncEntryWindowsPty(entry: RegistryEntry): void {
   ) {
     entry.instance.term.options.windowsPty = nextPty;
   }
+}
+
+const NOOP = () => {};
+
+// Replaces live viewport refs with a detached snapshot keeping only store lifecycle callbacks.
+function detachStashedBindings(
+  bindings: TerminalHostBindings,
+): TerminalHostBindings {
+  const { onSessionChange, onClosed, onWriteError } =
+    bindings.callbacksRef.current;
+  return {
+    executionRootRef: { current: bindings.executionRootRef.current },
+    platformRef: { current: bindings.platformRef.current },
+    windowsBuildNumberRef: {
+      current: bindings.windowsBuildNumberRef.current,
+    },
+    isResizingRef: { current: false },
+    allowEscapeFocusInModalRef: { current: false },
+    callbacksRef: {
+      current: {
+        onSessionChange,
+        onConnectionStateChange: NOOP,
+        onClosed,
+        onWriteError,
+      },
+    },
+    searchCallbacksRef: {
+      current: {
+        openSearchBar: NOOP,
+        refreshThemeDecorations: NOOP,
+        handleResultsChange: NOOP,
+      },
+    },
+    onHoverPathLinkChange: NOOP,
+    onTerminalFocusChange: NOOP,
+  };
 }
 
 // Re-attaches an existing registry entry into `slotEl`, resuming ResizeObserver and requesting a fit.
@@ -653,6 +687,7 @@ export function createTerminalHostRegistry(
       entry.slotEl = null;
       entry.bindings.onHoverPathLinkChange(false);
       entry.bindings.onTerminalFocusChange(false);
+      entry.bindings = detachStashedBindings(entry.bindings);
       const stashContainer = getStashContainer();
       if (stashContainer) {
         stashContainer.appendChild(entry.instance.hostEl);

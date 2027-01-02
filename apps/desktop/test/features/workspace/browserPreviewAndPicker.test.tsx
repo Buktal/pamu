@@ -32,7 +32,9 @@ import {
   clipViewportRectToContainer,
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
+  getCommittedBrowserNavSeq,
   HIDDEN_BROWSER_BOUNDS,
+  isBrowserTabNavInFlight,
   measureClippedViewportBounds,
   type OverlayRectNode,
   subscribeBrowserWindowVisibilitySync,
@@ -1000,12 +1002,15 @@ function createBrowserHookHost(): HTMLElement {
 function BrowserControllerHarness({
   activeTab,
   viewport,
+  onController,
 }: {
   activeTab: import("@/state").BrowserSidePaneTab;
   viewport: HTMLDivElement;
+  onController?: (ctrl: ReturnType<typeof useBrowserPaneController>) => void;
 }) {
   const ctrl = useBrowserPaneController(activeTab);
   ctrl.viewportRef.current = viewport;
+  onController?.(ctrl);
   return null;
 }
 
@@ -1183,6 +1188,245 @@ describe("browser keep-alive, LRU eviction rebuild, and validated new-window rou
       });
       expect(navigatedCalls).toHaveLength(3);
     } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      if (originalDocument === undefined) {
+        Reflect.deleteProperty(globalThis, "document");
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          value: originalDocument,
+          configurable: true,
+          writable: true,
+        });
+      }
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        value: originalRaf,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "cancelAnimationFrame", {
+        value: originalCancelRaf,
+        configurable: true,
+        writable: true,
+      });
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
+
+  test("guards stale concurrent navigation settlement by seq and defers eviction recreation while hidden", async () => {
+    const deferredNavs: Array<{
+      url: string;
+      resolve: (url: string) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    const events =
+      createEventChannel<
+        Parameters<
+          Parameters<
+            typeof import("@/agent/shell").subscribeBrowserPreviewEvents
+          >[0]
+        >[0]
+      >();
+
+    installTestTransports({
+      shell: {
+        navigateBrowserPreview: ({ url }) =>
+          new Promise<string>((resolve, reject) => {
+            deferredNavs.push({ url, resolve, reject });
+          }),
+        syncBrowserPreviewBounds: async () => true,
+        cancelBrowserElementPicker: async () => {},
+        subscribeBrowserPreviewEvents: events.subscribe,
+      },
+    });
+
+    const tabId = useLayoutStore.getState().openBrowserTab({
+      url: "http://localhost:5173/first",
+      title: "First",
+    });
+    const readTab = () => {
+      const found = useLayoutStore
+        .getState()
+        .browserTabs.find((item) => item.tabId === tabId);
+      if (!found) throw new Error("Expected browser tab");
+      return found;
+    };
+
+    const originalWindow = globalThis.window;
+    const originalDocument = globalThis.document;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        hidden: false,
+        activeElement: null,
+        documentElement: null,
+        querySelector: () => null,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        innerWidth: 1200,
+        innerHeight: 800,
+        document: globalThis.document,
+        HTMLIFrameElement: class FakeIFrame {},
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: () => 1,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      value: () => {},
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const fakeViewport = {
+      getBoundingClientRect: () => ({
+        left: 700,
+        top: 88,
+        right: 1180,
+        bottom: 760,
+        width: 480,
+        height: 672,
+        x: 700,
+        y: 88,
+        toJSON: () => ({}),
+      }),
+      closest: () => null,
+    } as unknown as HTMLDivElement;
+
+    const latestCtrlRef: {
+      current: ReturnType<typeof useBrowserPaneController> | null;
+    } = { current: null };
+    const root = createRoot(createBrowserHookHost());
+    try {
+      // 1. Start Nav1, then supersede with Nav2 before Nav1 settles.
+      const tab1 = readTab();
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab1,
+            viewport: fakeViewport,
+            onController: (ctrl) => {
+              latestCtrlRef.current = ctrl;
+            },
+          }),
+        );
+      });
+      expect(deferredNavs).toHaveLength(1);
+      expect(isBrowserTabNavInFlight(tabId)).toBe(true);
+
+      const seq2 = tab1.navigationSeq + 1;
+      useLayoutStore.getState().updateBrowserTabState(tabId, {
+        url: "http://localhost:5173/second",
+        navigationSeq: seq2,
+      });
+      const tab2 = readTab();
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab2,
+            viewport: fakeViewport,
+            onController: (ctrl) => {
+              latestCtrlRef.current = ctrl;
+            },
+          }),
+        );
+      });
+      expect(deferredNavs).toHaveLength(2);
+      expect(getCommittedBrowserNavSeq(tabId)).toBe(seq2);
+
+      // Older Nav1 rejecting must NOT clear Nav2's committed seq, in-flight flag, or set errorMessage.
+      await act(async () => {
+        deferredNavs[0]?.reject(new Error("stale nav aborted"));
+      });
+      expect(getCommittedBrowserNavSeq(tabId)).toBe(seq2);
+      expect(isBrowserTabNavInFlight(tabId)).toBe(true);
+      expect(latestCtrlRef.current?.errorMessage).toBeNull();
+
+      // Supersede with Nav3 while Nav2 is still in flight; Nav2 resolving must NOT clear Nav3's in-flight flag.
+      const seq3 = seq2 + 1;
+      useLayoutStore.getState().updateBrowserTabState(tabId, {
+        url: "http://localhost:5173/third",
+        navigationSeq: seq3,
+      });
+      const tab3 = readTab();
+      await act(async () => {
+        root.render(
+          createElement(BrowserControllerHarness, {
+            activeTab: tab3,
+            viewport: fakeViewport,
+            onController: (ctrl) => {
+              latestCtrlRef.current = ctrl;
+            },
+          }),
+        );
+      });
+      expect(deferredNavs).toHaveLength(3);
+      await act(async () => {
+        deferredNavs[1]?.resolve("http://localhost:5173/second");
+      });
+      expect(isBrowserTabNavInFlight(tabId)).toBe(true);
+      expect(getCommittedBrowserNavSeq(tabId)).toBe(seq3);
+
+      // Settling latest Nav3 clears in-flight state cleanly.
+      await act(async () => {
+        deferredNavs[2]?.resolve("http://localhost:5173/third");
+      });
+      expect(isBrowserTabNavInFlight(tabId)).toBe(false);
+      expect(latestCtrlRef.current?.errorMessage).toBeNull();
+
+      // 2. Eviction while occluded/hidden (`!canRenderNative`) must defer recreation until visible again.
+      await act(async () => {
+        useDialogStore.getState().enterModalScope("test-hide-browser");
+      });
+      await act(async () => {
+        events.emit({ type: "evicted", tabId });
+      });
+      expect(deferredNavs).toHaveLength(3);
+
+      // Leaving modal restores `canRenderNative === true` and triggers deferred recreation once.
+      await act(async () => {
+        useDialogStore.getState().leaveModalScope("test-hide-browser");
+      });
+      expect(deferredNavs).toHaveLength(4);
+      expect(deferredNavs[3]?.url).toBe("http://localhost:5173/third");
+      await act(async () => {
+        deferredNavs[3]?.resolve("http://localhost:5173/third");
+      });
+      expect(isBrowserTabNavInFlight(tabId)).toBe(false);
+    } finally {
+      useDialogStore.getState().leaveModalScope("test-hide-browser");
       await act(async () => {
         root.unmount();
       });

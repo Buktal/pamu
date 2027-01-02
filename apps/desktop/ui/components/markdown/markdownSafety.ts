@@ -194,6 +194,14 @@ function matchSafeWhitelistedTag(
   return null;
 }
 
+// Returns the exclusive end index of an HTML comment starting at `openIdx`, or `raw.length` if unclosed.
+function findHtmlCommentEnd(raw: string, openIdx: number): number {
+  if (raw.startsWith("<!-->", openIdx)) return openIdx + 5;
+  if (raw.startsWith("<!--->", openIdx)) return openIdx + 6;
+  const closeIdx = raw.indexOf("-->", openIdx + 4);
+  return closeIdx === -1 ? raw.length : closeIdx + 3;
+}
+
 // Rewrites one mdast html payload so only exact whitelisted tags remain raw while all other `<` escape to text.
 function sanitizeHtmlFragment(
   raw: string,
@@ -210,6 +218,13 @@ function sanitizeHtmlFragment(
       break;
     }
     out += raw.slice(cursor, openIdx);
+
+    if (raw.startsWith("<!--", openIdx)) {
+      const commentEnd = findHtmlCommentEnd(raw, openIdx);
+      out += raw.slice(openIdx, commentEnd).replaceAll("<", "&lt;");
+      cursor = commentEnd;
+      continue;
+    }
 
     const closeIdx = raw.indexOf(">", openIdx + 1);
     const nextOpenIdx = raw.indexOf("<", openIdx + 1);

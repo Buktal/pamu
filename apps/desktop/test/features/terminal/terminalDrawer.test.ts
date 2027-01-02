@@ -428,7 +428,6 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           blurCount += 1;
         },
       },
-      { writeInput: async () => {} },
       platformRef,
       {
         onOpenFind: () => {},
@@ -498,7 +497,6 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
             drawerBlurs += 1;
           },
         },
-        { writeInput: async () => {} },
         platformRef,
         {
           onOpenFind: () => {},
@@ -552,7 +550,6 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
             modalBlurs += 1;
           },
         },
-        { writeInput: async () => {} },
         platformRef,
         {
           onOpenFind: () => {},
@@ -702,7 +699,7 @@ describe("scripted transport end-to-end terminal store + viewport controller flo
       onClosed: (closedId) =>
         useTerminalStore
           .getState()
-          .handleSessionClosed(SAMPLE_ROOT.rootKey, closedId),
+          .handleSessionClosed(closedId, SAMPLE_ROOT.rootKey),
     });
 
     await controller.attach(terminalId);

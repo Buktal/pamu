@@ -373,12 +373,16 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
         ? state.confirmDefaultBranch
         : false,
     });
-    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    if (ctx.getWorkspaceGen() !== expectedWsGen) {
+      return notifyStaleWorkspacePushOutcome(result, localBranch, targetRemote);
+    }
 
     await ctx.gitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: false });
-    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    if (ctx.getWorkspaceGen() !== expectedWsGen) {
+      return notifyStaleWorkspacePushOutcome(result, localBranch, targetRemote);
+    }
 
     if (!result.ok) {
       const failure = failureFromPushResult(result);
@@ -410,8 +414,11 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
     });
     return true;
   } catch (error) {
-    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
     const failure = failureFromUnknownError(error);
+    if (ctx.getWorkspaceGen() !== expectedWsGen) {
+      notifyBackgroundPushFailure(failure);
+      return false;
+    }
     const wasBackgrounded = !ctx.get().pushDialogOpen;
     ctx.set({
       pushing: false,
@@ -425,6 +432,24 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
     }
     return false;
   }
+}
+
+// Emits a completion or failure toast when a backgrounded push settles after switching execution roots.
+function notifyStaleWorkspacePushOutcome(
+  result: GitPushBranchResult,
+  localBranch: string,
+  targetRemote: string | null,
+): boolean {
+  if (result.ok) {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.pushSuccessNotice", {
+      branch: result.localBranch ?? localBranch,
+      remote: result.remoteName ?? targetRemote ?? "",
+    });
+    return true;
+  }
+  notifyBackgroundPushFailure(failureFromPushResult(result));
+  return false;
 }
 
 // Emits a toast when a backgrounded push settles unsuccessfully so the outcome is never silent.

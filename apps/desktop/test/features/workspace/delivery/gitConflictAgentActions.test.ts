@@ -182,6 +182,18 @@ describe("gitConflictAgentActions", () => {
       resolveConflictAgentDispatchAvailability({
         activeThreadId: "t-1",
         activeThreadBusy: false,
+        threadWritable: undefined,
+        activeThreadWorkspaceId: null,
+        targetWorkspaceId: "ws-a",
+        activeThreadWorktreePath: undefined,
+        requireMainWorkspaceRoot: true,
+      }),
+    ).toEqual({ disabled: false, reasonKey: null });
+
+    expect(
+      resolveConflictAgentDispatchAvailability({
+        activeThreadId: "t-1",
+        activeThreadBusy: false,
         threadWritable: false,
       }),
     ).toEqual({

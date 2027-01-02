@@ -234,7 +234,7 @@ interface TerminalDrawerPaneProps {
   ) => void;
   onSessionChange: (session: TerminalSessionInfo) => void;
   onClosed: (terminalId: string) => void;
-  onWriteError: (error: unknown) => void;
+  onWriteError: (terminalId: string, error: unknown) => void;
   onClearSession: (rootKey: string, terminalId: string) => Promise<void>;
   onStopSession: (
     rootKey: string,
@@ -569,6 +569,14 @@ export function TerminalDrawer({
   const workspaceId = executionRoot?.workspaceId ?? null;
   const worktreePath = executionRoot?.worktreePath ?? null;
   const rootKey = executionRoot?.rootKey ?? null;
+  const activeRootKeyRef = useRef<string | null>(rootKey);
+  activeRootKeyRef.current = rootKey;
+  useEffect(
+    () => () => {
+      activeRootKeyRef.current = null;
+    },
+    [],
+  );
   const slice = getExecutionRootTerminalState(byRoot, rootKey);
   const splitLayout = reconcileSplitLayout(slice.tabs, slice.splitLayout);
   const visiblePanes = getVisibleTerminalPanes(slice);
@@ -651,16 +659,9 @@ export function TerminalDrawer({
 
   const handleClosed = useCallback(
     (closedTerminalId: string) => {
-      if (rootKey) handleSessionClosed(rootKey, closedTerminalId);
+      handleSessionClosed(closedTerminalId, activeRootKeyRef.current);
     },
-    [handleSessionClosed, rootKey],
-  );
-
-  const handleWriteError = useCallback(
-    (error: unknown) => {
-      if (rootKey) reportWriteError(rootKey, error);
-    },
-    [reportWriteError, rootKey],
+    [handleSessionClosed],
   );
 
   const handleCreateTab = useCallback(() => {
@@ -784,7 +785,7 @@ export function TerminalDrawer({
             onConnectionChange: handlePaneConnectionChange,
             onSessionChange: applySessionUpdate,
             onClosed: handleClosed,
-            onWriteError: handleWriteError,
+            onWriteError: reportWriteError,
             onClearSession: clearSession,
             onStopSession: stopSession,
             onRestartSession: restartSession,
