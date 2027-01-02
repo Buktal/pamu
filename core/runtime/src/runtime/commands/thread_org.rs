@@ -2,6 +2,7 @@
 //! execution settings updates, manual rename with title lock, pin/unpin, archive/restore,
 //! and archived thread queries. All SQLite I/O executes strictly outside `Mutex<State>`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use pamu_provider_api::PermissionMode;
@@ -11,11 +12,14 @@ use crate::{
     RuntimeError,
     host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS,
     model::{
-        ArchivedThreadsPage, ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord,
-        UpsertThreadDraftInput,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchArchiveThreadsResult, Thread, ThreadChange,
+        ThreadDraftRecord, UpdateThreadsTagsInput, UpsertThreadDraftInput,
     },
     runtime::{AgentRuntime, work_status::ThreadSlotGuard},
-    storage::{PendingStoreWrite, normalize_and_validate_title},
+    storage::{
+        PendingStoreWrite, normalize_and_validate_title, normalize_remove_tag_keys,
+        normalize_tag_list,
+    },
     support::now_epoch_millis,
 };
 
@@ -354,6 +358,93 @@ impl AgentRuntime {
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ))
+    }
+
+    /// Archives a batch of active threads while skipping any thread that is already archived,
+    /// missing, deleting, or currently has an active turn or pending interaction.
+    pub async fn archive_threads(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchArchiveThreadsResult, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let mut seen = HashSet::new();
+        let unique_ids: Vec<Uuid> = thread_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let mut archived_thread_ids = Vec::new();
+        let mut skipped_thread_ids = Vec::new();
+
+        for thread_id in unique_ids {
+            let is_active = self
+                .inner
+                .store
+                .read(move |store| {
+                    Ok(store
+                        .thread(thread_id)
+                        .ok()
+                        .is_some_and(|thread| thread.archived_at.is_none()))
+                })
+                .await?;
+            if !is_active {
+                skipped_thread_ids.push(thread_id);
+                continue;
+            }
+            match self.archive_thread(thread_id).await {
+                Ok(_) => archived_thread_ids.push(thread_id),
+                Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ActiveTurnCannotArchive
+                    | crate::error::RuntimeCoreError::ThreadNotFound,
+                )) => skipped_thread_ids.push(thread_id),
+                Err(err) => return Err(err),
+            }
+        }
+
+        Ok(BatchArchiveThreadsResult {
+            archived_thread_ids,
+            skipped_thread_ids,
+        })
+    }
+
+    /// Adds and/or removes custom tags across one or more threads in one SQLite transaction.
+    pub async fn update_threads_tags(
+        &self,
+        input: UpdateThreadsTagsInput,
+    ) -> Result<Vec<Thread>, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let add_tags = normalize_tag_list(&input.add_tags)?;
+        let remove_keys = normalize_remove_tag_keys(&input.remove_tags);
+        let mut seen = HashSet::new();
+        let target_ids: Vec<Uuid> = {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+            input
+                .thread_ids
+                .into_iter()
+                .filter(|id| seen.insert(*id) && !state.deleting_threads.contains(id))
+                .collect()
+        };
+        if target_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now_ms = now_epoch_millis();
+        let mut updated = self
+            .inner
+            .store
+            .write(move |store| {
+                store.update_threads_tags(&target_ids, &add_tags, &remove_keys, now_ms)
+            })
+            .await?;
+        for thread in &mut updated {
+            self.annotate_thread_instance_status(thread).await;
+        }
+        Ok(updated)
     }
 
     /// Restores an archived thread back to its workspace's active list and broadcasts updated metadata.

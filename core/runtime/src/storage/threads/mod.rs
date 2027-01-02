@@ -3,6 +3,7 @@
 
 pub(crate) mod lifecycle;
 mod records;
+mod tags;
 
 pub use self::lifecycle::MAX_THREAD_TITLE_CHARS;
 pub(crate) use self::lifecycle::normalize_and_validate_title;
@@ -12,3 +13,4 @@ pub(in crate::storage) use self::lifecycle::{
 };
 pub(crate) use self::records::{THREAD_SELECT, compute_worktree_identity_key, read_thread};
 pub(in crate::storage) use self::records::{normalize_stored_title, trim_non_empty};
+pub(crate) use self::tags::{normalize_remove_tag_keys, normalize_tag_list};

@@ -12,6 +12,7 @@ export {
   type ThreadMenuPrimitives,
 } from "./ThreadActionMenu";
 export {
+  archiveThreadsWithUndoToast,
   archiveThreadWithUndoToast,
   buildSharedThreadMenuCallbacks,
   isThreadArchiveBlocked,

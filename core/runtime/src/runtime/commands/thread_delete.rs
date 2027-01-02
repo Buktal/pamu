@@ -167,46 +167,83 @@ impl AgentRuntime {
         &self,
         thread_ids: Vec<Uuid>,
     ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
-        {
-            let state = self.inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-        }
+        self.delete_threads_inner(thread_ids, true).await
+    }
+
+    /// Permanently deletes a batch of active or archived threads in one transaction off-lock,
+    /// stopping any live turns and pending interactions before calling `delete_threads_batch`.
+    pub async fn delete_threads(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
+        self.delete_threads_inner(thread_ids, false).await
+    }
+
+    /// Collects eligible thread IDs and marks them in `deleting_threads` under the runtime state lock.
+    async fn collect_batch_delete_candidates(
+        &self,
+        thread_ids: Vec<Uuid>,
+        archived_only: bool,
+    ) -> Result<(Vec<Uuid>, Vec<Uuid>, std::collections::HashMap<Uuid, Option<Uuid>>), RuntimeError>
+    {
         let mut seen = HashSet::new();
         let unique_ids: Vec<Uuid> = thread_ids
             .into_iter()
             .filter(|id| seen.insert(*id))
             .collect();
-        let archived_flags = self
+        let candidate_rows = self
             .inner
             .store
             .read(move |store| {
                 let mut rows = Vec::with_capacity(unique_ids.len());
                 for thread_id in unique_ids {
-                    let is_archived = store
-                        .thread(thread_id)
-                        .ok()
-                        .is_some_and(|thread| thread.archived_at.is_some());
-                    rows.push((thread_id, is_archived));
+                    let eligible_workspace = store.thread(thread_id).ok().and_then(|thread| {
+                        if archived_only && thread.archived_at.is_none() {
+                            None
+                        } else {
+                            Some(thread.workspace_id)
+                        }
+                    });
+                    rows.push((thread_id, eligible_workspace));
                 }
                 Ok(rows)
             })
             .await?;
 
-        let (target_ids, skipped_ids) = {
-            let mut state = self.inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-            let mut targets = Vec::new();
-            let mut skipped = Vec::new();
-            for (thread_id, is_archived) in archived_flags {
-                if !is_archived || state.deleting_threads.contains(&thread_id) {
-                    skipped.push(thread_id);
-                    continue;
-                }
-                state.deleting_threads.insert(thread_id);
-                targets.push(thread_id);
+        let mut state = self.inner.state.lock().await;
+        state.ensure_not_shutting_down()?;
+        let mut targets = Vec::new();
+        let mut skipped = Vec::new();
+        let mut workspaces = std::collections::HashMap::new();
+        for (thread_id, eligible_workspace) in candidate_rows {
+            let Some(workspace_id) = eligible_workspace else {
+                skipped.push(thread_id);
+                continue;
+            };
+            if state.deleting_threads.contains(&thread_id) {
+                skipped.push(thread_id);
+                continue;
             }
-            (targets, skipped)
-        };
+            state.deleting_threads.insert(thread_id);
+            workspaces.insert(thread_id, workspace_id);
+            targets.push(thread_id);
+        }
+        Ok((targets, skipped, workspaces))
+    }
+
+    /// Shared batch hard-deletion helper supporting either archived-only or arbitrary thread IDs.
+    async fn delete_threads_inner(
+        &self,
+        thread_ids: Vec<Uuid>,
+        archived_only: bool,
+    ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let (target_ids, skipped_ids, workspace_by_id) = self
+            .collect_batch_delete_candidates(thread_ids, archived_only)
+            .await?;
         let mut parent_guard =
             DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), target_ids.clone());
 
@@ -228,7 +265,7 @@ impl AgentRuntime {
             self.cascade_interrupt_mcp_children(id).await;
         }
         let detached_connections = self
-            .detach_connections_for_delete(&mut parent_guard, &cascade_ids)
+            .detach_connections_for_delete(&mut parent_guard, &cascade_ids, &workspace_by_id)
             .await;
 
         let delete_guard =
@@ -325,6 +362,7 @@ impl AgentRuntime {
         &self,
         parent_guard: &mut DeletingThreadsGuard,
         cascade_ids: &[Uuid],
+        workspace_by_id: &std::collections::HashMap<Uuid, Option<Uuid>>,
     ) -> Vec<(
         Option<crate::runtime::state::ActiveTurn>,
         tokio::sync::mpsc::Sender<pamu_provider_api::ProviderCommand>,
@@ -338,7 +376,24 @@ impl AgentRuntime {
             state.live_turns.remove(&id);
             state.pre_dispatch_turns.remove(&id);
             clear_transient_thread_state_for_delete(&mut state, id);
+            if let Some(&workspace_id) = workspace_by_id.get(&id) {
+                state.emit_thread_activity(
+                    id,
+                    crate::runtime::activity::WorkspaceHint::Known(workspace_id),
+                    None,
+                    ThreadActivityStatus::Idle,
+                    None,
+                );
+            }
             if let Some(connection) = state.connections.remove(&id) {
+                for request in &connection.requests {
+                    state.broadcast_change(
+                        id,
+                        ThreadChange::InteractionClosed {
+                            request_id: request.id,
+                        },
+                    );
+                }
                 connections.push((connection.turn, connection.commands, connection.closed));
             }
         }

@@ -10,8 +10,8 @@ mod trace;
 
 pub use archive::{
     ArchivedThreadSort, ArchivedThreadsPage, ArchivedThreadsQuery, ArchivedWorkspaceCount,
-    BatchDeleteThreadsResult, BatchThreadDeletePreview, DEFAULT_ARCHIVED_THREADS_PAGE_SIZE,
-    MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
+    BatchArchiveThreadsResult, BatchDeleteThreadsResult, BatchThreadDeletePreview,
+    DEFAULT_ARCHIVED_THREADS_PAGE_SIZE, MAX_ARCHIVED_BATCH_IDS, MAX_ARCHIVED_THREADS_PAGE_SIZE,
 };
 pub use exit::{
     ActiveTurnSummary, ExitBlockerSource, PendingInteractionKind, PendingInteractionSummary,
@@ -182,6 +182,23 @@ pub struct WorkspaceRemovePreview {
 /// Maximum character length allowed for an optional MCP caller label stored on a thread.
 pub const MAX_MCP_CALLER_LABEL_CHARS: usize = 128;
 
+/// Maximum Unicode scalar character count allowed for a single custom thread tag.
+pub const MAX_THREAD_TAG_CHARS: usize = 32;
+
+/// Maximum distinct custom tags persisted on a single thread.
+pub const MAX_TAGS_PER_THREAD: usize = 16;
+
+/// Request payload adding and/or removing custom tags across one or more threads.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateThreadsTagsInput {
+    pub thread_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub add_tags: Vec<String>,
+    #[serde(default)]
+    pub remove_tags: Vec<String>,
+}
+
 /// Provenance indicating how a persisted thread was created.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -269,6 +286,9 @@ pub struct Thread {
     pub reasoning_effort: Option<String>,
     pub pinned_at: Option<i64>,
     pub archived_at: Option<i64>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub tags: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }

@@ -315,6 +315,7 @@ pub(super) fn build_child_thread_record(spec: ChildThreadSpec<'_>) -> Thread {
             .flatten(),
         pinned_at: None,
         archived_at: None,
+        tags: Vec::new(),
         created_at: spec.now_ms,
         updated_at: spec.now_ms,
     }

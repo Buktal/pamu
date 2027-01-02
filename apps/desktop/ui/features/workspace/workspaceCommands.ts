@@ -6,6 +6,7 @@
  */
 
 import type {
+  BatchArchiveThreadsResult,
   BatchDeleteThreadsResult,
   DeleteThreadOptions,
   DeleteThreadResult,
@@ -14,6 +15,7 @@ import type {
   RemoveManagedWorktreeResult,
   Thread,
   ThreadWorktreeStrategy,
+  UpdateThreadsTagsInput,
   Workspace,
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
@@ -21,9 +23,11 @@ import { Mutex } from "es-toolkit";
 import { create } from "zustand";
 import {
   archiveThread,
+  archiveThreads,
   createThread,
   deleteArchivedThreads,
   deleteThread,
+  deleteThreads,
   registerWorkspace,
   relocateWorkspace,
   removeWorkspace,
@@ -31,6 +35,7 @@ import {
   reorderWorkspaces,
   restoreThread,
   setThreadPinned,
+  updateThreadsTags,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import { pickWorkspaceDirectory } from "@/agent/shell";
@@ -439,6 +444,44 @@ export async function archiveWorkspaceThread(
   });
 }
 
+// Archives a batch of idle threads, purges their renderer caches, and resets active selection if archived.
+export async function archiveWorkspaceThreads(
+  threadIds: string[],
+  deps?: WorkspaceCommandOptions,
+): Promise<BatchArchiveThreadsResult | null> {
+  const queryClient = resolveQueryClient(deps);
+  return runWorkspaceCommand("errors.archiveThreadFailed", async () => {
+    const result = await archiveThreads(threadIds);
+    const archivedSet = new Set(result.archivedThreadIds);
+    for (const id of result.archivedThreadIds) {
+      await purgeThreadRendererState(id);
+    }
+    const nav = useNavigationStore.getState();
+    if (nav.activeThreadId !== null && archivedSet.has(nav.activeThreadId)) {
+      nav.startNewThread(nav.activeWorkspaceId);
+    }
+    await invalidateWorkspaceThreadQueries(queryClient);
+    return result;
+  });
+}
+
+// Adds and/or removes custom tags across one or more threads and refreshes the thread list cache.
+export async function updateThreadsTagsInList(
+  input: UpdateThreadsTagsInput,
+  deps?: WorkspaceCommandOptions,
+): Promise<Thread[] | null> {
+  const queryClient = resolveQueryClient(deps);
+  return runWorkspaceCommand("errors.renameThreadFailed", async () => {
+    const updated = await updateThreadsTags(input);
+    const updatedById = new Map(updated.map((thread) => [thread.id, thread]));
+    queryClient.setQueryData<Thread[]>(THREADS_QUERY_KEY, (current) =>
+      current?.map((thread) => updatedById.get(thread.id) ?? thread),
+    );
+    await invalidateWorkspaceThreadQueries(queryClient);
+    return updated;
+  });
+}
+
 // Restores an archived thread back to its workspace's active thread list and syncs its snapshot if open.
 export async function restoreWorkspaceThread(
   threadId: string,
@@ -451,6 +494,22 @@ export async function restoreWorkspaceThread(
     if (useNavigationStore.getState().activeThreadId === restored.id) {
       await threadProjectionStore.getState().syncActiveThreadSnapshot();
     }
+    return restored;
+  });
+}
+
+// Restores a batch of archived threads (e.g., from an Undo bulk-archive toast) and refreshes queries.
+export async function restoreWorkspaceThreads(
+  threadIds: string[],
+  deps?: WorkspaceCommandOptions,
+): Promise<Thread[] | null> {
+  const queryClient = resolveQueryClient(deps);
+  return runWorkspaceCommand("errors.restoreThreadFailed", async () => {
+    const restored: Thread[] = [];
+    for (const threadId of threadIds) {
+      restored.push(await restoreThread(threadId));
+    }
+    await invalidateWorkspaceThreadQueries(queryClient);
     return restored;
   });
 }
@@ -526,6 +585,27 @@ export async function deleteArchivedWorkspaceThreads(
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
     const result = await deleteArchivedThreads(threadIds);
+    const deletedSet = new Set(result.deletedThreadIds);
+    for (const id of result.deletedThreadIds) {
+      await purgeThreadRendererState(id);
+    }
+    const nav = useNavigationStore.getState();
+    if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
+      nav.startNewThread(nav.activeWorkspaceId);
+    }
+    await invalidateWorkspaceThreadQueries(queryClient);
+    return result;
+  });
+}
+
+// Permanently deletes a batch of active or archived threads, cleans up renderer caches, and resets active view if deleted.
+export async function deleteWorkspaceThreads(
+  threadIds: string[],
+  deps?: WorkspaceCommandOptions,
+): Promise<BatchDeleteThreadsResult | null> {
+  const queryClient = resolveQueryClient(deps);
+  return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
+    const result = await deleteThreads(threadIds);
     const deletedSet = new Set(result.deletedThreadIds);
     for (const id of result.deletedThreadIds) {
       await purgeThreadRendererState(id);

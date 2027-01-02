@@ -17,6 +17,7 @@ import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
+import { AppCheckbox } from "@/components/FormField";
 import {
   AppTooltipContent,
   Tooltip,
@@ -79,6 +80,8 @@ interface SidebarThreadRowProps {
   thread: Thread;
   workspace?: Workspace;
   isSelected: boolean;
+  selectionMode?: boolean;
+  isMultiSelected?: boolean;
   liveStatus?: ThreadLiveStatus;
   platform?: HostPlatform;
   logFilePath?: string | null;
@@ -95,7 +98,9 @@ interface SidebarThreadRowProps {
   locale: string;
   nowMs?: number;
   onSelect: (thread: Thread) => void;
+  onToggleMultiSelect?: (thread: Thread, shiftKey: boolean) => void;
   onRename: (thread: Thread, title: string) => Promise<boolean>;
+  onEditTags?: (thread: Thread) => void;
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchive: (thread: Thread) => Promise<void>;
@@ -364,6 +369,7 @@ interface SidebarThreadRowContextMenuProps {
   isExporting: boolean;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onBeginRename: () => void;
+  onEditTags?: (thread: Thread) => void;
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onArchive: (thread: Thread) => Promise<void>;
   onExport?: (thread: Thread, format: ThreadExportFormat) => void;
@@ -387,6 +393,7 @@ function SidebarThreadRowContextMenu({
   isExporting,
   onTogglePin,
   onBeginRename,
+  onEditTags,
   onFork,
   onArchive,
   onExport,
@@ -421,6 +428,7 @@ function SidebarThreadRowContextMenu({
       isExporting={isExporting}
       onTogglePin={onTogglePin}
       onBeginRename={onBeginRename}
+      onEditTags={onEditTags}
       onFork={onFork}
       onArchive={onArchive}
       {...sharedMenuCallbacks}
@@ -431,11 +439,41 @@ function SidebarThreadRowContextMenu({
   );
 }
 
+// Renders up to two compact inline tag chips (plus a +N overflow badge) on tagged sidebar rows.
+function SidebarThreadTagChips({ tags }: { tags: readonly string[] }) {
+  if (tags.length === 0) return null;
+  const visible = tags.slice(0, 2);
+  const overflowCount = tags.length - visible.length;
+
+  return (
+    <div
+      data-testid="sidebar-thread-tags"
+      className="flex min-w-0 flex-wrap items-center gap-1 pb-1.5 pl-8.5 pr-2"
+    >
+      {visible.map((tag) => (
+        <span
+          key={tag}
+          className="inline-flex h-4 max-w-24 items-center truncate rounded bg-sidebar-accent/80 px-1.5 text-[10px] font-medium text-muted-foreground"
+        >
+          #{tag}
+        </span>
+      ))}
+      {overflowCount > 0 && (
+        <span className="inline-flex h-4 items-center rounded bg-sidebar-accent/60 px-1 text-[10px] font-medium tabular-nums text-subtle-foreground">
+          +{overflowCount}
+        </span>
+      )}
+    </div>
+  );
+}
+
 // Displays a single sidebar session item with inline rename, hover Archive, and lazily mounted context menu.
 export const SidebarThreadRow = memo(function SidebarThreadRow({
   thread,
   workspace,
   isSelected,
+  selectionMode = false,
+  isMultiSelected = false,
   liveStatus: liveStatusOverride,
   platform = "windows",
   logFilePath = null,
@@ -449,7 +487,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
   locale,
   nowMs,
   onSelect,
+  onToggleMultiSelect,
   onRename,
+  onEditTags,
   onFork,
   onTogglePin,
   onArchive,
@@ -489,49 +529,97 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
     );
   }
 
+  const tags = thread.tags ?? [];
+  const rowHighlighted = selectionMode ? isMultiSelected : isSelected;
+
   const rowContent = (
     <div
+      data-testid={`sidebar-thread-row-${thread.id}`}
       className={cn(
-        "group/thread relative flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-foreground transition-colors",
-        isSelected
+        "group/thread relative flex w-full flex-col rounded-lg text-foreground transition-colors",
+        rowHighlighted
           ? "bg-selected"
           : contextMenuOpen
             ? "bg-sidebar-accent"
             : "hover:bg-sidebar-accent",
       )}
     >
-      <Pressable
-        type="button"
-        onClick={(event) => {
-          if (event.detail > 1) return;
-          onSelect(thread);
-        }}
-        onDoubleClick={rename.beginRename}
-        title={displayTitle}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <SidebarThreadLeadingIcon
-            liveStatus={liveStatus}
-            isPinned={isPinned}
+      <div className="flex h-8 w-full items-center gap-2 pr-1.5 pl-2.5">
+        {selectionMode && (
+          <AppCheckbox
+            data-testid={`sidebar-thread-checkbox-${thread.id}`}
+            checked={isMultiSelected}
+            aria-label={t("sidebar.selectThreadAria", { title: displayTitle })}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleMultiSelect?.(thread, event.shiftKey);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === " ") {
+                event.preventDefault();
+                event.stopPropagation();
+                onToggleMultiSelect?.(thread, event.shiftKey);
+              }
+            }}
+            className="size-3.5 shrink-0"
           />
-        </span>
-        <span className="pamu-sidebar-fade-mask min-w-0 flex-1 overflow-hidden text-base font-normal whitespace-nowrap text-foreground">
-          {displayTitle}
-        </span>
-      </Pressable>
+        )}
+        <Pressable
+          type="button"
+          onClick={(event) => {
+            if (selectionMode) {
+              onToggleMultiSelect?.(thread, event.shiftKey);
+              return;
+            }
+            if (event.detail > 1) return;
+            onSelect(thread);
+          }}
+          onKeyDown={(event) => {
+            if (selectionMode && event.key === " ") {
+              event.preventDefault();
+              onToggleMultiSelect?.(thread, event.shiftKey);
+            }
+          }}
+          onDoubleClick={selectionMode ? undefined : rename.beginRename}
+          title={displayTitle}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            <SidebarThreadLeadingIcon
+              liveStatus={liveStatus}
+              isPinned={isPinned}
+            />
+          </span>
+          <span className="pamu-sidebar-fade-mask min-w-0 flex-1 overflow-hidden text-base font-normal whitespace-nowrap text-foreground">
+            {displayTitle}
+          </span>
+        </Pressable>
 
-      <SidebarThreadMcpSourceIndicator thread={thread} />
-      <SidebarWorktreeIndicator thread={thread} />
+        <SidebarThreadMcpSourceIndicator thread={thread} />
+        <SidebarWorktreeIndicator thread={thread} />
 
-      <SidebarThreadTrailingSlot
-        updatedAt={thread.updatedAt}
-        liveStatus={liveStatus}
-        locale={locale}
-        nowMs={nowMs}
-        archiveBlocked={archiveBlocked}
-        onArchive={() => void onArchive(thread)}
-      />
+        {selectionMode ? (
+          <div className="flex min-w-7 shrink-0 items-center justify-end">
+            <SidebarThreadTimestamp
+              updatedAt={thread.updatedAt}
+              liveStatus={liveStatus}
+              locale={locale}
+              nowMs={nowMs}
+            />
+          </div>
+        ) : (
+          <SidebarThreadTrailingSlot
+            updatedAt={thread.updatedAt}
+            liveStatus={liveStatus}
+            locale={locale}
+            nowMs={nowMs}
+            archiveBlocked={archiveBlocked}
+            onArchive={() => void onArchive(thread)}
+          />
+        )}
+      </div>
+
+      <SidebarThreadTagChips tags={tags} />
     </div>
   );
 
@@ -554,6 +642,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({
           isExporting={isExporting}
           onTogglePin={onTogglePin}
           onBeginRename={rename.beginRename}
+          onEditTags={onEditTags}
           onFork={onFork}
           onArchive={onArchive}
           onExport={onExport}

@@ -113,13 +113,23 @@ export function validateThreadTitleInput(
   return { ok: true, title: normalized };
 }
 
-// Groups active (non-archived) threads under their owning workspace, preserving pinned-first order and search filtering.
+export interface GroupThreadsFilterOptions {
+  /** Optional status/tag predicate applied to every active thread before grouping. */
+  threadPredicate?: (thread: Thread) => boolean;
+  /** When true, workspaces with zero matching threads are omitted even if rawFilter is empty. */
+  hasActiveFilter?: boolean;
+}
+
+// Groups active (non-archived) threads under their owning workspace, preserving pinned-first order and search/status/tag filtering.
 export function groupThreadsByWorkspace(
   workspaces: readonly Workspace[],
   threads: readonly Thread[],
   rawFilter: string,
+  options?: GroupThreadsFilterOptions,
 ): GroupedWorkspaceView {
   const query = rawFilter.trim().toLowerCase();
+  const threadPredicate = options?.threadPredicate;
+  const hasActiveFilter = options?.hasActiveFilter ?? false;
   const threadsByWorkspaceId = new Map<string, Thread[]>();
   const workspaceIdByPath = new Map<string, string>();
   for (const workspace of workspaces) {
@@ -133,6 +143,7 @@ export function groupThreadsByWorkspace(
   const unmatchedThreads: Thread[] = [];
   for (const thread of threads) {
     if (thread.archivedAt !== null) continue;
+    if (threadPredicate && !threadPredicate(thread)) continue;
     const ownerId =
       (thread.workspaceId && threadsByWorkspaceId.has(thread.workspaceId)
         ? thread.workspaceId
@@ -150,15 +161,21 @@ export function groupThreadsByWorkspace(
     const owned = sortWorkspaceThreads(
       threadsByWorkspaceId.get(workspace.id) ?? [],
     );
-    if (!query) {
+    if (!query && !hasActiveFilter) {
       groups.push({ workspace, threads: owned });
+      continue;
+    }
+    if (!query && hasActiveFilter) {
+      if (owned.length > 0) {
+        groups.push({ workspace, threads: owned });
+      }
       continue;
     }
     const workspaceMatches = workspaceMatchesQuery(workspace, query);
     const matchingThreads = workspaceMatches
       ? owned
       : owned.filter((thread) => threadMatchesQuery(thread, query));
-    if (workspaceMatches || matchingThreads.length > 0) {
+    if ((workspaceMatches && !hasActiveFilter) || matchingThreads.length > 0) {
       groups.push({ workspace, threads: matchingThreads });
     }
   }
@@ -177,10 +194,11 @@ function workspaceMatchesQuery(workspace: Workspace, query: string): boolean {
   );
 }
 
-// Checks whether a thread's title, provider, or workspace path matches the search query.
+// Checks whether a thread's title, provider, tags, or workspace path matches the search query.
 function threadMatchesQuery(thread: Thread, query: string): boolean {
+  const tagText = thread.tags?.join(" ") ?? "";
   return fuzzyMatchText(
-    `${thread.title ?? ""} ${thread.provider.provider} ${providerDisplayLabel(thread.provider.provider)} ${thread.workspace}`,
+    `${thread.title ?? ""} ${tagText} ${thread.provider.provider} ${providerDisplayLabel(thread.provider.provider)} ${thread.workspace}`,
     query,
   );
 }

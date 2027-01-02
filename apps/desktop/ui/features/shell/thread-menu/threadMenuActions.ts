@@ -7,13 +7,19 @@
  * `pamu.log` in `apps/desktop/src-tauri/src/lifecycle/local_logs.rs`.
  */
 
-import type { Thread, ThreadSnapshot } from "@pamu/contracts";
+import type {
+  BatchArchiveThreadsResult,
+  Thread,
+  ThreadSnapshot,
+} from "@pamu/contracts";
 import { fetchThreadSnapshot } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import { revealWorkspacePath } from "@/agent/shell";
 import {
   archiveWorkspaceThread,
+  archiveWorkspaceThreads,
   restoreWorkspaceThread,
+  restoreWorkspaceThreads,
 } from "@/features/workspace/workspaceCommands";
 import i18n from "@/i18n";
 import { writeClipboardText } from "@/lib/clipboard";
@@ -71,6 +77,39 @@ export async function archiveThreadWithUndoToast(
     });
   }
   return archived;
+}
+
+// Batch-archives idle threads, reporting skipped running threads and offering a one-click Undo restore toast.
+export async function archiveThreadsWithUndoToast(
+  threadIds: string[],
+): Promise<BatchArchiveThreadsResult | null> {
+  const result = await archiveWorkspaceThreads(threadIds);
+  if (!result) return null;
+  const archivedCount = result.archivedThreadIds.length;
+  const skippedCount = result.skippedThreadIds.length;
+
+  if (archivedCount > 0) {
+    const message =
+      skippedCount > 0
+        ? i18n.t("sidebar.bulkArchivedWithSkippedToast", {
+            archived: archivedCount,
+            skipped: skippedCount,
+          })
+        : i18n.t("sidebar.bulkArchivedToast", { count: archivedCount });
+    appToast.info(message, {
+      action: {
+        label: i18n.t("sidebar.undoArchiveAction"),
+        onClick: () => {
+          void restoreWorkspaceThreads(result.archivedThreadIds);
+        },
+      },
+    });
+  } else if (skippedCount > 0) {
+    appToast.info(
+      i18n.t("sidebar.bulkArchiveAllSkippedToast", { count: skippedCount }),
+    );
+  }
+  return result;
 }
 
 // Reveals a thread's validated execution root directory inside the operating system file manager.

@@ -20,7 +20,7 @@ use super::{
     },
     schema::{
         CURRENT_SCHEMA_VERSION, initialize_and_reconcile, read_schema_version,
-        verify_required_tables,
+        verify_required_tables, verify_v1_required_tables,
     },
 };
 
@@ -131,6 +131,8 @@ impl Store {
             connection
                 .execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
                 .map_err(classify_storage_open_error)?;
+        } else if version == 1 {
+            verify_v1_required_tables(&connection).map_err(classify_storage_open_error)?;
         } else {
             verify_required_tables(&connection).map_err(classify_storage_open_error)?;
         }
@@ -159,7 +161,7 @@ impl Store {
         let reconciled = {
             let tx = store.write_tx().map_err(classify_storage_open_error)?;
             let reconciled =
-                initialize_and_reconcile(&tx, version == 0).map_err(classify_storage_open_error)?;
+                initialize_and_reconcile(&tx, version).map_err(classify_storage_open_error)?;
             tx.commit().map_err(classify_storage_open_error)?;
             reconciled
         };

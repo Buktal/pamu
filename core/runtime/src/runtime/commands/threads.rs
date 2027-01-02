@@ -197,6 +197,7 @@ fn build_initial_thread_record(
         reasoning_effort: normalize_optional_non_empty(input.reasoning_effort.as_deref()),
         pinned_at: None,
         archived_at: None,
+        tags: Vec::new(),
         created_at: now_ms,
         updated_at: now_ms,
     }

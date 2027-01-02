@@ -6,9 +6,10 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
-        ArchivedThreadsPage, ArchivedThreadsQuery, BatchDeleteThreadsResult,
-        BatchThreadDeletePreview, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
-        ThreadDraftRecord, UpsertThreadDraftInput,
+        ArchivedThreadsPage, ArchivedThreadsQuery, BatchArchiveThreadsResult,
+        BatchDeleteThreadsResult, BatchThreadDeletePreview, CreateThread, DeleteThreadResult,
+        Thread, ThreadDeletePreview, ThreadDraftRecord, UpdateThreadsTagsInput,
+        UpsertThreadDraftInput,
     },
     worktrees::{CreateThreadResult, DeleteThreadOptions},
 };
@@ -164,6 +165,34 @@ pub async fn agent_archive_thread(
         .map_err(HostCommandError::from)
 }
 
+/// Archives a batch of active threads while skipping running, already-archived, or missing threads.
+#[tauri::command]
+pub async fn agent_archive_threads(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+) -> HostResult<BatchArchiveThreadsResult> {
+    host.require_services()?
+        .runtime
+        .archive_threads(thread_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Adds and/or removes custom tags across one or more threads in one SQLite transaction.
+#[tauri::command]
+pub async fn agent_update_threads_tags(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    input: UpdateThreadsTagsInput,
+) -> HostResult<Vec<Thread>> {
+    host.require_services()?
+        .runtime
+        .update_threads_tags(input)
+        .await
+        .map_err(HostCommandError::from)
+}
+
 /// Restores an archived thread back to its workspace's active thread list.
 #[tauri::command]
 pub async fn agent_restore_thread(
@@ -230,6 +259,20 @@ pub async fn agent_delete_archived_threads(
     host.require_services()?
         .runtime
         .delete_archived_threads(thread_ids)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Permanently deletes a batch of active or archived threads in one transaction and reclaims SQLite pages.
+#[tauri::command]
+pub async fn agent_delete_threads(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_ids: Vec<Uuid>,
+) -> HostResult<BatchDeleteThreadsResult> {
+    host.require_services()?
+        .runtime
+        .delete_threads(thread_ids)
         .await
         .map_err(HostCommandError::from)
 }

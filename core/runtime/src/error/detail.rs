@@ -96,6 +96,7 @@ impl RuntimeCoreError {
             | Self::TextGenerationCancelled
             | Self::EmptyThreadTitle
             | Self::ThreadTitleTooLong
+            | Self::InvalidThreadTag
             | Self::ArchivedThreadCannotPin
             | Self::ActiveTurnCannotArchive
             | Self::ArchivedThreadReadOnly

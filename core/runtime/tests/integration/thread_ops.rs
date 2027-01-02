@@ -1179,3 +1179,114 @@ async fn list_archived_threads_paginates_runtime_pages_and_resolves_full_id_set(
     assert_eq!(alpha_ids.len(), 3);
     runtime.shutdown().await;
 }
+
+/// Verifies custom thread tags persist across queries with case-insensitive deduplication,
+/// bulk archive skips running threads while archiving idle ones, and active-thread batch delete
+/// removes active and archived threads in one transaction via `delete_threads_batch`.
+#[tokio::test]
+async fn thread_tags_batch_archive_and_active_batch_delete_work_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("tags-bulk-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let adapter = Arc::new(OrgFixtureAdapter::new("org-tags"));
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        db_path,
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .unwrap();
+
+    let t1 = new_thread(&runtime, &ws, "org-tags").await;
+    let t2 = new_thread(&runtime, &ws, "org-tags").await;
+    let t3 = new_thread(&runtime, &ws, "org-tags").await;
+
+    // Bulk assign tags across t1 and t2 with trimming & case-insensitive dedupe.
+    let updated = runtime
+        .update_threads_tags(pamu_agent_runtime::model::UpdateThreadsTagsInput {
+            thread_ids: vec![t1, t2],
+            add_tags: vec![" bugfix ".into(), "BugFix".into(), "release".into()],
+            remove_tags: vec![],
+        })
+        .await
+        .unwrap();
+    assert_eq!(updated.len(), 2);
+    assert_eq!(updated[0].tags, vec!["bugfix", "release"]);
+    assert_eq!(updated[1].tags, vec!["bugfix", "release"]);
+
+    // Reject tags exceeding 32 characters.
+    let too_long = "a".repeat(33);
+    let err = runtime
+        .update_threads_tags(pamu_agent_runtime::model::UpdateThreadsTagsInput {
+            thread_ids: vec![t1],
+            add_tags: vec![too_long],
+            remove_tags: vec![],
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        pamu_agent_runtime::RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::InvalidThreadTag)
+    ));
+
+    // Remove one tag case-insensitively on t1 only.
+    let removed = runtime
+        .update_threads_tags(pamu_agent_runtime::model::UpdateThreadsTagsInput {
+            thread_ids: vec![t1],
+            add_tags: vec![],
+            remove_tags: vec!["RELEASE".into()],
+        })
+        .await
+        .unwrap();
+    assert_eq!(removed[0].tags, vec!["bugfix"]);
+
+    // Verify tags are returned by `threads()`.
+    let listed = runtime.threads().await.unwrap();
+    let t1_listed = listed.iter().find(|t| t.id == t1).unwrap();
+    let t2_listed = listed.iter().find(|t| t.id == t2).unwrap();
+    assert_eq!(t1_listed.tags, vec!["bugfix"]);
+    assert_eq!(t2_listed.tags, vec!["bugfix", "release"]);
+
+    // Start an active turn on t3 so batch archive skips it while archiving idle t1.
+    let mut sub_t3 = runtime.subscribe(t3).await.unwrap();
+    let active_turn_id = Uuid::new_v4();
+    runtime
+        .send(t3, active_turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    loop {
+        if matches!(
+            recv_event(&mut sub_t3).await.change,
+            ThreadChange::InteractionOpened { .. }
+        ) {
+            break;
+        }
+    }
+
+    let missing_id = Uuid::new_v4();
+    let archive_res = runtime
+        .archive_threads(vec![t1, t3, missing_id])
+        .await
+        .unwrap();
+    assert_eq!(archive_res.archived_thread_ids, vec![t1]);
+    assert_eq!(archive_res.skipped_thread_ids, vec![t3, missing_id]);
+
+    // Preview reports t3's active turn & pending interaction; batch delete tears it down and removes all 3 threads.
+    let preview = runtime
+        .preview_batch_thread_delete(vec![t1, t2, t3])
+        .await
+        .unwrap();
+    assert_eq!(preview.thread_count, 3);
+    assert_eq!(preview.active_turn_count, 1);
+    assert_eq!(preview.pending_interaction_count, 1);
+
+    let delete_res = runtime
+        .delete_threads(vec![t1, t2, t3, missing_id])
+        .await
+        .unwrap();
+    assert_eq!(delete_res.deleted_thread_ids, vec![t1, t2, t3]);
+    assert_eq!(delete_res.skipped_thread_ids, vec![missing_id]);
+    assert!(runtime.threads().await.unwrap().is_empty());
+
+    runtime.shutdown().await;
+}

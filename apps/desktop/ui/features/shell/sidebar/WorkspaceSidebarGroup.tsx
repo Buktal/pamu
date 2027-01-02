@@ -68,12 +68,16 @@ export interface WorkspaceSidebarGroupProps {
   activeThreadId: string | null;
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
+  showAllThreads?: boolean;
+  selectionMode?: boolean;
+  selectedThreadIds?: ReadonlySet<string>;
   locale: string;
   platform?: HostPlatform;
   logFilePath?: string | null;
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
   onSelectThread: (thread: Thread, workspaceId: string) => void;
+  onToggleMultiSelectThread?: (thread: Thread, shiftKey: boolean) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onManageWorktrees?: (workspaceId: string) => void;
   canMoveUp?: boolean;
@@ -83,6 +87,7 @@ export interface WorkspaceSidebarGroupProps {
   onRelocate: (workspaceId: string) => void;
   onRequestRemove: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
+  onEditThreadTags?: (thread: Thread) => void;
   onForkThread?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   resolveForkAvailability?: (
     thread: Thread,
@@ -538,6 +543,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
+  onToggleMultiSelectThread,
   onQuickNewThread,
   onManageWorktrees,
   canMoveUp = false,
@@ -547,6 +553,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   onRelocate,
   onRequestRemove,
   onRenameThread,
+  onEditThreadTags,
   onForkThread,
   resolveForkAvailability,
   forkingThreadId = null,
@@ -555,6 +562,9 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   onArchiveThread,
   onExportThread,
   onRequestDeleteThread,
+  showAllThreads = false,
+  selectionMode = false,
+  selectedThreadIds,
 }: WorkspaceSidebarGroupProps) {
   const { t } = useTranslation();
   const [visibleUnpinnedLimit, setVisibleUnpinnedLimit] = useState(
@@ -570,7 +580,7 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
   const { visible, remainingCount } = sliceVisibleWorkspaceThreads(
     threads,
     visibleUnpinnedLimit,
-    false,
+    showAllThreads,
   );
   const flags: WorkspaceActionFlags = {
     showManageWorktrees:
@@ -669,6 +679,8 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   thread={thread}
                   workspace={workspace}
                   isSelected={activeThreadId === thread.id}
+                  selectionMode={selectionMode}
+                  isMultiSelected={selectedThreadIds?.has(thread.id) ?? false}
                   platform={platform}
                   logFilePath={logFilePath}
                   hostActionsAvailable={hostActionsAvailable}
@@ -681,7 +693,9 @@ export const WorkspaceSidebarGroup = memo(function WorkspaceSidebarGroup({
                   isExporting={exportingThreadId === thread.id}
                   locale={locale}
                   onSelect={handleSelectRow}
+                  onToggleMultiSelect={onToggleMultiSelectThread}
                   onRename={onRenameThread}
+                  onEditTags={onEditThreadTags}
                   onFork={onForkThread}
                   onTogglePin={onTogglePinThread}
                   onArchive={onArchiveThread}

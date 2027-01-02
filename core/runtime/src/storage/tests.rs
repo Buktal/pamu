@@ -214,6 +214,7 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         reasoning_effort: None,
         pinned_at: None,
         archived_at: None,
+        tags: Vec::new(),
         created_at: 1000,
         updated_at: 1000,
     }
@@ -227,7 +228,7 @@ fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
     let path = dir.path().join("agent.sqlite3");
     let (store, reconciled) = Store::open(&path).unwrap();
     assert!(reconciled.is_empty());
-    assert_eq!(CURRENT_SCHEMA_VERSION, 1);
+    assert_eq!(CURRENT_SCHEMA_VERSION, 2);
     assert_eq!(
         read_schema_version(&store.connection).unwrap(),
         CURRENT_SCHEMA_VERSION
@@ -301,6 +302,7 @@ fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
         "thread_search_docs",
         "thread_search_fts",
         "thread_session_cursors",
+        "thread_tags",
         "threads",
         "turn_checkpoints",
         "turn_items",
@@ -3620,6 +3622,7 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
             reasoning_effort: None,
             pinned_at: None,
             archived_at: None,
+            tags: Vec::new(),
             created_at: idx as i64,
             updated_at: idx as i64,
         };
@@ -5703,4 +5706,76 @@ fn threads_mcp_columns_round_trip_and_parent_delete_sets_null_without_cascade() 
             .unwrap();
     }
     assert!(super::schema::verify_required_tables(&legacy_conn).is_err());
+}
+
+/// Verifies an existing `user_version = 1` SQLite database upgrades safely to `user_version = 2`
+/// with `thread_tags` created, existing threads preserved, case-insensitive tag deduplication,
+/// and foreign-key cascade when a thread is deleted.
+#[test]
+fn v1_database_migrates_forward_to_v2_and_cascades_thread_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy-v1.sqlite3");
+
+    // Seed a database with a real workspace and thread, then roll back to v1 shape (`user_version = 1`, no `thread_tags`).
+    let thread_id = {
+        let (mut store, _) = Store::open(&db_path).unwrap();
+        let ws = CanonicalWorkspace {
+            path: PathBuf::from("/tmp/v1-ws"),
+            path_str: "/tmp/v1-ws".into(),
+            identity_key: "/tmp/v1-ws".into(),
+            name: "v1-ws".into(),
+        };
+        let mut thread = sample_thread(ws.path.clone(), "claude");
+        thread.title = Some("Existing v1 thread".into());
+        store
+            .insert_thread_with_workspace(Some(&ws), &mut thread, 1_000)
+            .unwrap();
+        let id = thread.id;
+        store
+            .connection
+            .execute_batch("DROP TABLE thread_tags; PRAGMA user_version = 1;")
+            .unwrap();
+        id
+    };
+
+    // Re-opening via `Store::open` must migrate v1 -> v2 without losing existing threads.
+    let (mut store, _) = Store::open(&db_path).unwrap();
+    assert_eq!(read_schema_version(&store.connection).unwrap(), 2);
+    let loaded = store.thread(thread_id).unwrap();
+    assert_eq!(loaded.title.as_deref(), Some("Existing v1 thread"));
+    assert!(loaded.tags.is_empty());
+
+    // Add tags with case-insensitive deduplication and verify persistence across queries.
+    let add_tags = super::threads::normalize_tag_list(&[
+        "  bugfix  ".into(),
+        "BugFix".into(),
+        "Release".into(),
+    ])
+    .unwrap();
+    assert_eq!(add_tags.len(), 2);
+    let updated = store
+        .update_threads_tags(&[thread_id], &add_tags, &[], 2_000)
+        .unwrap();
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].tags, vec!["bugfix", "Release"]);
+
+    // Adding a duplicate with different casing is a no-op; removing matches case-insensitively.
+    let dup = super::threads::normalize_tag_list(&["RELEASE".into()]).unwrap();
+    let rm = super::threads::normalize_remove_tag_keys(&["BUGFIX".into()]);
+    let updated = store
+        .update_threads_tags(&[thread_id], &dup, &rm, 3_000)
+        .unwrap();
+    assert_eq!(updated[0].tags, vec!["Release"]);
+
+    // Deleting the thread must cascade its `thread_tags` rows.
+    store.delete_thread(thread_id).unwrap();
+    let remaining: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_tags WHERE thread_id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
 }
