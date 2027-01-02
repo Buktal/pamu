@@ -23,13 +23,15 @@ import {
 } from "@/features/terminal/terminalStore";
 import { THREADS_QUERY_KEY } from "@/features/workspace/workspaceCommands";
 import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
-import { applyLanguagePreference } from "@/i18n";
+import i18n, { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
+  appToast,
   isBlockingModalOpen,
+  MAX_OPEN_FILE_TABS,
   PROVIDER_CATALOG_QUERY_PREFIX,
   providerProbeQueryKey,
   subscribeSettingsThemeSync,
@@ -157,6 +159,17 @@ export function registerGlobalShellShortcuts(
     }),
     registry.register("toggle-side-pane", () => {
       useLayoutStore.getState().toggleSidePane();
+    }),
+    registry.register("reopen-closed-side-pane-tab", () => {
+      if (useNavigationStore.getState().activeView !== "home") return false;
+      const outcome = useLayoutStore.getState().reopenLastClosedSidePaneTab();
+      if (outcome === "missing") return false;
+      if (outcome === "limit_reached") {
+        appToast.error(
+          i18n.t("files.dirtyTabLimitReached", { max: MAX_OPEN_FILE_TABS }),
+        );
+      }
+      return undefined;
     }),
     registry.register("toggle-terminal", () => {
       if (!params.canShowTerminal()) return false;

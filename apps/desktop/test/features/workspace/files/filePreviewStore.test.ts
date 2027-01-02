@@ -19,10 +19,14 @@ import {
   externalSyncAnnotation,
   serializeQuickEditorDoc,
 } from "@/features/workspace/file-preview/quickEditCodeMirror";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
+import { useSettingsStore } from "@/state";
+import { DEFAULT_DESKTOP_SETTINGS } from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();
+  useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
 });
 
 const mainRoot = createExecutionRootTarget({
@@ -789,4 +793,91 @@ test("closeTabsForPath closes trashed files and directory descendants and picks 
   const root = store.getState().byRoot[mainRoot.rootKey];
   expect(root?.tabs.map((item) => item.relativePath)).toEqual(["README.md"]);
   expect(root?.activeTabPath).toBe("README.md");
+});
+
+test("global default codeWordWrap seeds newly opened file previews and Git diffs while preserving per-view temporary toggles", async () => {
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "very long line"),
+      getGitStatus: async (workspaceId, worktreePath) => ({
+        workspaceId,
+        worktreePath: worktreePath ?? null,
+        executionRootKey: worktreePath ?? "/workspace",
+        summary: {
+          available: true,
+          reason: null,
+          repoRoot: "/workspace",
+          workspacePrefix: null,
+          currentBranch: "main",
+          detachedHead: false,
+          headOid: "abc123",
+          upstreamBranch: null,
+          aheadCount: 0,
+          behindCount: 0,
+          defaultBranch: "main",
+          remotes: [],
+          dirty: false,
+          unstagedCount: 0,
+          stagedCount: 0,
+          conflictedCount: 0,
+          totalAdditions: 0,
+          totalDeletions: 0,
+          userName: null,
+          userEmail: null,
+          operationInProgress: null,
+          preparedCommitMessage: null,
+          headCommitMessage: "init",
+        },
+        staged: [],
+        unstaged: [],
+      }),
+    },
+  });
+
+  // Enable global default code word wrap.
+  useSettingsStore.setState({
+    settings: { ...DEFAULT_DESKTOP_SETTINGS, codeWordWrap: true },
+  });
+
+  const previewStore = createWorkspaceFilePreviewStore();
+  await previewStore
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "src/wrapped.ts" });
+  expect(
+    previewStore.getState().byRoot[mainRoot.rootKey]?.tabs[0]?.wrapLines,
+  ).toBe(true);
+
+  // Per-tab temporary toggle flips only this tab without mutating global default.
+  previewStore
+    .getState()
+    .toggleTabWrapLines(mainRoot.rootKey, "src/wrapped.ts");
+  expect(
+    previewStore.getState().byRoot[mainRoot.rootKey]?.tabs[0]?.wrapLines,
+  ).toBe(false);
+  expect(useSettingsStore.getState().settings.codeWordWrap).toBe(true);
+
+  // Newly opened second tab still inherits global default `true`.
+  await previewStore
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "src/second.ts" });
+  expect(
+    previewStore.getState().byRoot[mainRoot.rootKey]?.tabs[1]?.wrapLines,
+  ).toBe(true);
+
+  // Git Changes store initializes from global default on bind, supports per-view toggle, and resets on root switch.
+  const gitStore = createWorkspaceGitStore();
+  await gitStore.getState().bindExecutionRoot(mainRoot);
+  expect(gitStore.getState().wrapLines).toBe(true);
+  expect(gitStore.getState().wrapLinesOverride).toBeNull();
+
+  gitStore.getState().toggleWrapLines();
+  expect(gitStore.getState().wrapLines).toBe(false);
+  expect(gitStore.getState().wrapLinesOverride).toBe(false);
+  expect(useSettingsStore.getState().settings.codeWordWrap).toBe(true);
+
+  // Switching to another execution root resets per-view override back to global default.
+  await gitStore.getState().bindExecutionRoot(worktreeRoot);
+  expect(gitStore.getState().wrapLines).toBe(true);
+  expect(gitStore.getState().wrapLinesOverride).toBeNull();
 });

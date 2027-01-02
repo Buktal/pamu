@@ -19,10 +19,11 @@ pub use pamu_agent_runtime::host_contracts::{
     AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
     LanguagePreference, MAX_CODE_FONT_SIZE, MAX_COMMAND_RULE_PATTERN_CHARS,
     MAX_COMMAND_RULES_PER_WORKSPACE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
-    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_COMMAND_RULE_SCOPES,
-    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE,
-    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, SettingsRecoveryKind,
-    SettingsRecoveryNotice, ThemePreference, WindowState, WorkspaceCommandRule,
+    MAX_TERMINAL_FONT_SIZE, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+    MAX_WORKSPACE_COMMAND_RULE_SCOPES, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+    MAX_WORKSPACE_RULE_KEY_CHARS, MIN_CODE_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, MIN_UI_FONT_SIZE,
+    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, SettingsRecoveryKind, SettingsRecoveryNotice,
+    ThemePreference, WindowState, WorkspaceCommandRule, is_valid_font_family,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -491,14 +492,24 @@ pub(crate) fn resolve_is_english_with_locale(
     }
 }
 
-/// Validates zoom and dual-track UI/code font size bounds.
+/// Validates zoom, independent UI/code/terminal font sizes, and custom font-family allowlists.
 fn validate_appearance_bounds(settings: &DesktopSettings) -> Result<(), SettingsError> {
     let valid_zoom =
         (MIN_UI_ZOOM_PERCENT..=MAX_UI_ZOOM_PERCENT).contains(&settings.ui_zoom_percent);
     let valid_ui_font = (MIN_UI_FONT_SIZE..=MAX_UI_FONT_SIZE).contains(&settings.ui_font_size);
     let valid_code_font =
         (MIN_CODE_FONT_SIZE..=MAX_CODE_FONT_SIZE).contains(&settings.code_font_size);
-    if !valid_zoom || !valid_ui_font || !valid_code_font {
+    let valid_terminal_font =
+        (MIN_TERMINAL_FONT_SIZE..=MAX_TERMINAL_FONT_SIZE).contains(&settings.terminal_font_size);
+    let valid_families = [
+        settings.ui_font_family.as_deref(),
+        settings.code_font_family.as_deref(),
+        settings.terminal_font_family.as_deref(),
+    ]
+    .into_iter()
+    .all(|family| family.is_none_or(is_valid_font_family));
+    if !valid_zoom || !valid_ui_font || !valid_code_font || !valid_terminal_font || !valid_families
+    {
         return Err(SettingsError::InvalidSettings);
     }
     Ok(())

@@ -9,8 +9,8 @@ export const CODE_VIEW_UNSAFE_CSS = `
 [data-file],
 [data-error-wrapper],
 [data-virtualizer-buffer] {
-  --diffs-header-font-family: var(--font-sans) !important;
-  --diffs-font-family: var(--font-mono) !important;
+  --diffs-header-font-family: var(--ui-font-family) !important;
+  --diffs-font-family: var(--code-font-family) !important;
   --diffs-font-size: var(--code-font-size) !important;
   --diffs-line-height: var(--code-line-height) !important;
   --diffs-bg: var(--code-background) !important;
@@ -56,7 +56,7 @@ export const CODE_VIEW_UNSAFE_CSS = `
   background-color: var(--code-background) !important;
   border-bottom: 1px solid var(--code-border) !important;
   align-items: center !important;
-  font-family: var(--font-sans) !important;
+  font-family: var(--ui-font-family) !important;
   font-size: var(--code-header-font-size) !important;
   line-height: 1.25 !important;
   height: auto !important;
@@ -75,7 +75,7 @@ export const CODE_VIEW_UNSAFE_CSS = `
 
 :is([data-separator="line-info"], [data-separator="line-info-basic"]) [data-separator-content] {
   color: var(--muted-foreground) !important;
-  font-family: var(--font-sans) !important;
+  font-family: var(--ui-font-family) !important;
   font-size: var(--code-separator-font-size) !important;
   text-decoration: none !important;
 }

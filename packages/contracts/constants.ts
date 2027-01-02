@@ -16,6 +16,10 @@ export const MAX_UI_FONT_SIZE = 36;
 export const DEFAULT_CODE_FONT_SIZE = 13;
 export const MIN_CODE_FONT_SIZE = 10;
 export const MAX_CODE_FONT_SIZE = 36;
+export const DEFAULT_TERMINAL_FONT_SIZE = 13;
+export const MIN_TERMINAL_FONT_SIZE = 10;
+export const MAX_TERMINAL_FONT_SIZE = 36;
+export const MAX_FONT_FAMILY_CHARS = 128;
 export const MAX_IPC_ERROR_DETAIL_BYTES = 1024;
 export const MAX_DISABLED_USER_SKILLS = 256;
 export const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES = 256;
@@ -240,7 +244,9 @@ export const DESKTOP_SETTINGS_KEYS = [
   "autoCheckUpdates",
   "autoDownloadUpdates",
   "closeToTray",
+  "codeFontFamily",
   "codeFontSize",
+  "codeWordWrap",
   "composerSendKey",
   "defaultProviderInstanceId",
   "disabledUserSkills",
@@ -255,8 +261,11 @@ export const DESKTOP_SETTINGS_KEYS = [
   "providerInstances",
   "shortcutOverrides",
   "startMinimizedToTray",
+  "terminalFontFamily",
+  "terminalFontSize",
   "terminalShell",
   "theme",
+  "uiFontFamily",
   "uiFontSize",
   "uiZoomPercent",
   "version",

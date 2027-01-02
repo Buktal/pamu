@@ -441,7 +441,12 @@ mod settings_tests {
             "startMinimizedToTray",
             "uiZoomPercent",
             "uiFontSize",
+            "uiFontFamily",
             "codeFontSize",
+            "codeFontFamily",
+            "codeWordWrap",
+            "terminalFontSize",
+            "terminalFontFamily",
             "outboundProxy",
             "disabledUserSkills",
             "workspaceReasoningEfforts",
@@ -777,19 +782,38 @@ mod settings_tests {
             assert_eq!(err, SettingsError::InvalidSettings);
         }
 
-        // UI and code font sizes persist independently within 10–36px and reject out-of-range values.
+        // UI, code, and terminal font sizes persist independently within 10–36px and reject out-of-range values.
         let sized = store
             .update(|settings| {
                 settings.ui_font_size = MIN_UI_FONT_SIZE;
                 settings.code_font_size = MAX_CODE_FONT_SIZE;
+                settings.terminal_font_size = 18;
+                settings.ui_font_family = Some("Inter, 微软雅黑".to_string());
+                settings.code_font_family = Some("Fira Code".to_string());
+                settings.terminal_font_family = Some("JetBrainsMono Nerd Font".to_string());
+                settings.code_word_wrap = true;
             })
             .unwrap();
         assert_eq!(sized.ui_font_size, MIN_UI_FONT_SIZE);
         assert_eq!(sized.code_font_size, MAX_CODE_FONT_SIZE);
+        assert_eq!(sized.terminal_font_size, 18);
+        assert_eq!(sized.ui_font_family.as_deref(), Some("Inter, 微软雅黑"));
+        assert_eq!(sized.code_font_family.as_deref(), Some("Fira Code"));
+        assert_eq!(
+            sized.terminal_font_family.as_deref(),
+            Some("JetBrainsMono Nerd Font")
+        );
+        assert!(sized.code_word_wrap);
         assert_eq!(sized.ui_zoom_percent, MAX_UI_ZOOM_PERCENT);
         let reloaded_sizes = SettingsStore::load(dir.path()).unwrap();
         assert_eq!(reloaded_sizes.current().ui_font_size, MIN_UI_FONT_SIZE);
         assert_eq!(reloaded_sizes.current().code_font_size, MAX_CODE_FONT_SIZE);
+        assert_eq!(reloaded_sizes.current().terminal_font_size, 18);
+        assert_eq!(
+            reloaded_sizes.current().terminal_font_family.as_deref(),
+            Some("JetBrainsMono Nerd Font")
+        );
+        assert!(reloaded_sizes.current().code_word_wrap);
 
         for bad_ui_font in [MIN_UI_FONT_SIZE - 1, MAX_UI_FONT_SIZE + 1] {
             let err = store
@@ -800,6 +824,28 @@ mod settings_tests {
         for bad_code_font in [MIN_CODE_FONT_SIZE - 1, MAX_CODE_FONT_SIZE + 1] {
             let err = store
                 .update(|settings| settings.code_font_size = bad_code_font)
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+        for bad_terminal_font in [
+            pamu_agent_runtime::host_contracts::MIN_TERMINAL_FONT_SIZE - 1,
+            pamu_agent_runtime::host_contracts::MAX_TERMINAL_FONT_SIZE + 1,
+        ] {
+            let err = store
+                .update(|settings| settings.terminal_font_size = bad_terminal_font)
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+        for bad_family in [
+            "",
+            "   ",
+            "Inter'; alert(1);",
+            "Mono</script>",
+            "Font\nBad",
+            &"A".repeat(pamu_agent_runtime::host_contracts::MAX_FONT_FAMILY_CHARS + 1),
+        ] {
+            let err = store
+                .update(|settings| settings.terminal_font_family = Some(bad_family.to_string()))
                 .unwrap_err();
             assert_eq!(err, SettingsError::InvalidSettings);
         }
@@ -2481,6 +2527,15 @@ mod external_mcp_store_tests {
                 requires_shift: false,
             },
         );
+        valid_overrides.insert(
+            "reopen-closed-side-pane-tab".to_string(),
+            ShortcutBindingOverride {
+                key: "r".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            },
+        );
         let saved = store
             .update(|settings| {
                 apply_desktop_settings_patch(
@@ -2525,12 +2580,22 @@ mod external_mcp_store_tests {
             })
         );
 
+        assert_eq!(
+            saved.shortcut_overrides.get("reopen-closed-side-pane-tab"),
+            Some(&ShortcutBindingOverride {
+                key: "r".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: true,
+            })
+        );
+
         let reloaded = SettingsStore::load(dir.path()).unwrap();
         assert_eq!(
             reloaded.current().composer_send_key,
             ComposerSendKey::ModEnter
         );
-        assert_eq!(reloaded.current().shortcut_overrides.len(), 3);
+        assert_eq!(reloaded.current().shortcut_overrides.len(), 4);
 
         // Reject locked `close-view`, unknown IDs, bare printable keys, bare Alt chords, and reserved Mod+Q.
         let invalid_cases = [
@@ -2816,5 +2881,117 @@ mod external_mcp_store_tests {
                 ..
             }
         ));
+    }
+
+    /// Verifies typography patches normalize/clear custom fonts, reject malicious inputs, and
+    /// tolerant startup recovery clamps `terminalFontSize` and drops invalid font names.
+    #[test]
+    fn typography_patch_and_tolerant_recovery_enforce_strict_validation() {
+        use super::super::{
+            settings::{
+                DesktopSettings, MAX_TERMINAL_FONT_SIZE, PendingSettings, SETTINGS_FILE_NAME,
+                SettingsError, SettingsRecoveryKind, SettingsStore,
+            },
+            settings_patch::{SettingsPatchError, apply_desktop_settings_patch},
+        };
+        use pamu_agent_runtime::host_contracts::DesktopSettingsPatch;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+
+        // Patch normalizes valid custom font families and persists independent terminal size & word wrap.
+        let updated = store
+            .update(|settings| {
+                apply_desktop_settings_patch(
+                    settings,
+                    DesktopSettingsPatch {
+                        ui_font_family: Some(Some("  Inter ,  微软雅黑  ".to_string())),
+                        code_font_family: Some(Some("  Fira Code  ".to_string())),
+                        code_word_wrap: Some(true),
+                        terminal_font_size: Some(17),
+                        terminal_font_family: Some(Some("  MesloLGS NF  ".to_string())),
+                        ..DesktopSettingsPatch::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        assert_eq!(updated.ui_font_family.as_deref(), Some("Inter, 微软雅黑"));
+        assert_eq!(updated.code_font_family.as_deref(), Some("Fira Code"));
+        assert!(updated.code_word_wrap);
+        assert_eq!(updated.terminal_font_size, 17);
+        assert_eq!(updated.terminal_font_family.as_deref(), Some("MesloLGS NF"));
+
+        // Blank string or explicit null resets custom font back to default (`None`).
+        let cleared = store
+            .update(|settings| {
+                apply_desktop_settings_patch(
+                    settings,
+                    DesktopSettingsPatch {
+                        ui_font_family: Some(Some("   ".to_string())),
+                        terminal_font_family: Some(None),
+                        ..DesktopSettingsPatch::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            })
+            .unwrap();
+        assert_eq!(cleared.ui_font_family, None);
+        assert_eq!(cleared.terminal_font_family, None);
+        assert_eq!(cleared.code_font_family.as_deref(), Some("Fira Code"));
+
+        // Malicious characters fail patch validation immediately.
+        let mut candidate = cleared.clone();
+        let patch_err = apply_desktop_settings_patch(
+            &mut candidate,
+            DesktopSettingsPatch {
+                code_font_family: Some(Some("Fira'; alert(1)".to_string())),
+                ..DesktopSettingsPatch::default()
+            },
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            patch_err,
+            SettingsPatchError::Settings(SettingsError::InvalidSettings)
+        ));
+
+        // Startup tolerant recovery clamps out-of-range `terminalFontSize` and drops hostile font names.
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        let mut raw = serde_json::to_value(DesktopSettings::default()).unwrap();
+        raw["terminalFontSize"] = serde_json::json!(99);
+        raw["uiFontFamily"] = serde_json::json!("Inter</script>");
+        raw["codeFontFamily"] = serde_json::json!("Fira Code");
+        raw["terminalFontFamily"] = serde_json::json!("MesloLGS NF; color: red");
+        raw["codeWordWrap"] = serde_json::json!(true);
+        fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+
+        let pending = PendingSettings::inspect(dir.path()).unwrap();
+        let (recovered_store, commit) = pending.into_uncommitted_store();
+        commit.commit().unwrap();
+        let recovered = recovered_store.current();
+        assert_eq!(recovered.terminal_font_size, MAX_TERMINAL_FONT_SIZE);
+        assert_eq!(recovered.ui_font_family, None);
+        assert_eq!(recovered.code_font_family.as_deref(), Some("Fira Code"));
+        assert_eq!(recovered.terminal_font_family, None);
+        assert!(recovered.code_word_wrap);
+        let notice = recovered_store.recovery_notice().unwrap();
+        assert_eq!(notice.kind, SettingsRecoveryKind::RepairedPartial);
+        assert!(
+            notice
+                .dropped_keys
+                .contains(&"terminalFontSize".to_string())
+        );
+        assert!(notice.dropped_keys.contains(&"uiFontFamily".to_string()));
+        assert!(
+            notice
+                .dropped_keys
+                .contains(&"terminalFontFamily".to_string())
+        );
     }
 }

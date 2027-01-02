@@ -452,7 +452,15 @@ fn build_static_payloads(
         start_minimized_to_tray: input.settings.start_minimized_to_tray,
         ui_zoom_percent: input.settings.ui_zoom_percent,
         ui_font_size: input.settings.ui_font_size,
+        ui_font_family: redactor
+            .redact_optional_text(input.settings.ui_font_family.as_deref(), counters),
         code_font_size: input.settings.code_font_size,
+        code_font_family: redactor
+            .redact_optional_text(input.settings.code_font_family.as_deref(), counters),
+        code_word_wrap: input.settings.code_word_wrap,
+        terminal_font_size: input.settings.terminal_font_size,
+        terminal_font_family: redactor
+            .redact_optional_text(input.settings.terminal_font_family.as_deref(), counters),
         preferred_external_editor: redactor.redact_optional_text(
             input.settings.preferred_external_editor.as_deref(),
             counters,

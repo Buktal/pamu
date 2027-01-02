@@ -6,28 +6,30 @@
 
 ### 设置、界面与实例
 
-| 常量                                                                      | 值                     |
-| ------------------------------------------------------------------------- | ---------------------- |
-| `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
-| `MAX_PROVIDER_INSTANCES` / `MAX_ENV_VARS_PER_INSTANCE`                    | `64` / `64`            |
-| `PROVIDER_CONNECTION_SLOW_LATENCY_MS`                                     | `6,000 ms`             |
-| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`       | `64` / `8`             |
-| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                      | `256`                  |
-| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `50` / `250` % |
-| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`          | `14` / `10` / `36` px  |
-| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`    | `13` / `10` / `36` px  |
-| `MAX_IPC_ERROR_DETAIL_BYTES`                                              | `1024` B               |
-| `MAX_DISABLED_USER_SKILLS`                                                | `256`                  |
-| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                  | `256`                  |
-| `MAX_WORKSPACE_COMMAND_RULE_SCOPES` / `MAX_COMMAND_RULES_PER_WORKSPACE`   | `128` / `128`          |
-| `MAX_COMMAND_RULE_PATTERN_CHARS` / `MAX_WORKSPACE_RULE_KEY_CHARS`         | `512` / `1024` 字符    |
-| `MAX_SHORTCUT_KEY_CHARS`（`host_store/settings_shortcuts.rs`）            | `16` 字符              |
-| `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
-| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
-| `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
-| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS`                                         | `30` 天                |
-| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`         | `10 s` / `5 min`       |
-| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                          | `256`                  |
+| 常量                                                                               | 值                     |
+| ---------------------------------------------------------------------------------- | ---------------------- |
+| `CURRENT_SETTINGS_VERSION`                                                         | `1`                    |
+| `MAX_PROVIDER_INSTANCES` / `MAX_ENV_VARS_PER_INSTANCE`                             | `64` / `64`            |
+| `PROVIDER_CONNECTION_SLOW_LATENCY_MS`                                              | `6,000 ms`             |
+| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`                | `64` / `8`             |
+| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                               | `256`                  |
+| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT`          | `100` / `50` / `250` % |
+| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`                   | `14` / `10` / `36` px  |
+| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`             | `13` / `10` / `36` px  |
+| `DEFAULT_TERMINAL_FONT_SIZE` / `MIN_TERMINAL_FONT_SIZE` / `MAX_TERMINAL_FONT_SIZE` | `13` / `10` / `36` px  |
+| `MAX_FONT_FAMILY_CHARS`                                                            | `128` 字符             |
+| `MAX_IPC_ERROR_DETAIL_BYTES`                                                       | `1024` B               |
+| `MAX_DISABLED_USER_SKILLS`                                                         | `256`                  |
+| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                           | `256`                  |
+| `MAX_WORKSPACE_COMMAND_RULE_SCOPES` / `MAX_COMMAND_RULES_PER_WORKSPACE`            | `128` / `128`          |
+| `MAX_COMMAND_RULE_PATTERN_CHARS` / `MAX_WORKSPACE_RULE_KEY_CHARS`                  | `512` / `1024` 字符    |
+| `MAX_SHORTCUT_KEY_CHARS`（`host_store/settings_shortcuts.rs`）                     | `16` 字符              |
+| `MAX_EXTERNAL_EDITOR_CHARS`                                                        | `512` 字符             |
+| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`                        | `1024` / `1024` 字符   |
+| `MAX_CONNECTION_NOTICES`                                                           | `16`                   |
+| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS`                                                  | `30` 天                |
+| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`                  | `10 s` / `5 min`       |
+| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                                   | `256`                  |
 
 ### 线程、历史分页、检索与草稿
 

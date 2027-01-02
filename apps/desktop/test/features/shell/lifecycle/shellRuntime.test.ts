@@ -426,6 +426,118 @@ describe("registerGlobalShellShortcuts", () => {
       activateSpy.mockRestore();
     }
   });
+
+  test("Mod+Shift+T consecutively restores recently closed right-pane tabs in LIFO order and gates on view/empty stack", () => {
+    const registry = createShortcutRegistry();
+    const dispose = registerGlobalShellShortcuts({
+      registry,
+      canShowTerminal: () => false,
+      getActiveExecutionRoot: () => null,
+    });
+
+    try {
+      useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+      useLayoutStore.setState(useLayoutStore.getInitialState(), true);
+
+      // Empty recent-closed stack declines the shortcut cleanly without opening the side pane.
+      const emptyEvent = keyEvent({ key: "t", ctrlKey: true, shiftKey: true });
+      expect(
+        registry.dispatch(emptyEvent, {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBeNull();
+      expect(emptyEvent.prevented).toBe(false);
+      expect(useLayoutStore.getState().sidePaneOpen).toBe(false);
+
+      // Open and close a file tab, a diff tab, and a browser preview tab (LIFO close order: file -> diff -> browser).
+      const layout = useLayoutStore.getState();
+      const fileTabId = layout.openFileTab({
+        rootKey: "ws-1:main",
+        workspaceId: "ws-1",
+        worktreePath: null,
+        relativePath: "src/app.ts",
+      });
+      const diffTabId = layout.openDiffTab({
+        threadId: "thread-1",
+        turnId: "turn-1",
+        file: {
+          path: "src/diff.ts",
+          oldPath: null,
+          kind: "modified",
+          isBinary: false,
+          additions: 3,
+          deletions: 1,
+          beforeBlob: null,
+          afterBlob: null,
+        },
+      });
+      const browserTabId = layout.openBrowserTab({
+        url: "http://localhost:5173",
+        title: "Preview",
+      });
+      if (!fileTabId) {
+        throw new Error("expected fileTabId");
+      }
+      useLayoutStore.getState().closeSidePaneTab(fileTabId);
+      useLayoutStore.getState().closeSidePaneTab(diffTabId);
+      useLayoutStore.getState().closeSidePaneTab(browserTabId);
+      useLayoutStore.getState().setSidePaneOpen(false);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(3);
+
+      // Settings view declines Mod+Shift+T without popping the stack.
+      useNavigationStore.getState().setActiveView("settings");
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "T", metaKey: true, shiftKey: true }),
+          { platform: "macos", modalOpen: false },
+        ),
+      ).toBeNull();
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(3);
+
+      // Returning to workspace view reopens browser -> diff -> file consecutively and opens the side pane.
+      useNavigationStore.getState().setActiveView("home");
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "T", metaKey: true, shiftKey: true }),
+          { platform: "macos", modalOpen: false },
+        ),
+      ).toBe("reopen-closed-side-pane-tab");
+      expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+      expect(useLayoutStore.getState().browserTabs).toHaveLength(1);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(2);
+
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+          { platform: "windows", modalOpen: false },
+        ),
+      ).toBe("reopen-closed-side-pane-tab");
+      expect(useLayoutStore.getState().diffTabs).toHaveLength(1);
+      expect(useLayoutStore.getState().activeSidePaneTabId).toBe(diffTabId);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(1);
+
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+          { platform: "linux", modalOpen: false },
+        ),
+      ).toBe("reopen-closed-side-pane-tab");
+      expect(useLayoutStore.getState().fileTabs).toHaveLength(1);
+      expect(useLayoutStore.getState().activeSidePaneTabId).toBe(fileTabId);
+      expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(0);
+
+      // Once exhausted, the next Mod+Shift+T declines cleanly.
+      expect(
+        registry.dispatch(
+          keyEvent({ key: "t", ctrlKey: true, shiftKey: true }),
+          { platform: "windows", modalOpen: false },
+        ),
+      ).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
 });
 
 describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuActions", () => {

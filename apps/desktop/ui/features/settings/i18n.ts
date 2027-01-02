@@ -137,12 +137,32 @@ export const settingsLocale = defineLocaleBundle({
       themeSystem: "跟随系统",
       themeLight: "浅色",
       themeDark: "深色",
+      uiFontFamilyLabel: "界面字体",
+      uiFontFamilyHint: "留空使用系统默认无衬线字体；按回车或失焦后生效。",
+      uiFontFamilyPlaceholder: "系统默认字体",
       uiFontSizeLabel: "界面字号",
       uiFontSizeHint:
         "调整界面文字大小，图标与布局尺寸不受影响（10–36px，默认 14px）。",
+      codeFontFamilyLabel: "代码字体",
+      codeFontFamilyHint:
+        "用于代码块、文件预览与差异视图；不可用时自动回退默认等宽栈。",
+      codeFontFamilyPlaceholder: "默认等宽字体",
       codeFontSizeLabel: "代码字号",
       codeFontSizeHint:
-        "调整代码块、差异视图与内置终端的默认字号（默认 13px）。",
+        "调整代码块、文件预览与差异视图的默认字号（10–36px，默认 13px）。",
+      codeWordWrapLabel: "默认代码自动换行",
+      codeWordWrapHint:
+        "新建代码预览、代码块与差异视图默认开启自动换行，单视图仍可临时切换。",
+      terminalFontFamilyLabel: "终端字体",
+      terminalFontFamilyHint:
+        "独立设置内置终端字体（支持 Nerd Fonts 等）；按回车或失焦后生效。",
+      terminalFontFamilyPlaceholder: "默认等宽字体",
+      terminalFontSizeLabel: "终端字号",
+      terminalFontSizeHint:
+        "独立调整内置终端字号，不影响代码与差异视图（10–36px，默认 13px）。",
+      fontFamilyErrorTooLong: "字体名称不能超过 {{max}} 个字符。",
+      fontFamilyErrorInvalidChars:
+        "仅支持字母、数字、中文、空格、-、_、.、+ 与逗号分隔的字体名。",
       codePreviewLight: "浅色",
       codePreviewDark: "深色",
       codePreviewActive: "当前生效",
@@ -182,6 +202,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutNavigateThreadForward: "前进到下一访问对话",
       shortcutToggleSidebar: "显示或隐藏侧栏",
       shortcutToggleSidePane: "显示或隐藏右侧面板",
+      shortcutReopenClosedSidePaneTab: "恢复最近关闭的右侧标签页",
       shortcutToggleTerminal: "显示或隐藏终端",
       shortcutFindInThread: "在当前对话中查找",
       shortcutOpenModelPicker: "选择模型",
@@ -401,12 +422,33 @@ export const settingsLocale = defineLocaleBundle({
       themeSystem: "System",
       themeLight: "Light",
       themeDark: "Dark",
+      uiFontFamilyLabel: "UI font",
+      uiFontFamilyHint:
+        "Leave empty to use the system default sans stack; commits on Enter or blur.",
+      uiFontFamilyPlaceholder: "System default",
       uiFontSizeLabel: "UI font size",
       uiFontSizeHint:
         "Adjust interface text size without affecting icons or layout (10–36px, default 14px).",
+      codeFontFamilyLabel: "Code font",
+      codeFontFamilyHint:
+        "Used for code blocks, file previews, and diffs; falls back to the default monospace stack if unavailable.",
+      codeFontFamilyPlaceholder: "Default monospace",
       codeFontSizeLabel: "Code font size",
       codeFontSizeHint:
-        "Adjust default font size for code blocks, diffs, and terminals (default 13px).",
+        "Adjust default font size for code blocks, file previews, and diffs (10–36px, default 13px).",
+      codeWordWrapLabel: "Default code word wrap",
+      codeWordWrapHint:
+        "Wrap lines by default in newly opened code previews, code blocks, and diffs; each view can still toggle temporarily.",
+      terminalFontFamilyLabel: "Terminal font",
+      terminalFontFamilyHint:
+        "Independent font for the integrated terminal (supports Nerd Fonts); commits on Enter or blur.",
+      terminalFontFamilyPlaceholder: "Default monospace",
+      terminalFontSizeLabel: "Terminal font size",
+      terminalFontSizeHint:
+        "Independent font size for the integrated terminal (10–36px, default 13px).",
+      fontFamilyErrorTooLong: "Font name cannot exceed {{max}} characters.",
+      fontFamilyErrorInvalidChars:
+        "Use only letters, numbers, spaces, -, _, ., +, and comma-separated family names.",
       codePreviewLight: "Light",
       codePreviewDark: "Dark",
       codePreviewActive: "Active",
@@ -446,6 +488,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutNavigateThreadForward: "Navigate chat forward",
       shortcutToggleSidebar: "Show or hide sidebar",
       shortcutToggleSidePane: "Show or hide right panel",
+      shortcutReopenClosedSidePaneTab: "Reopen closed right-pane tab",
       shortcutToggleTerminal: "Show or hide terminal",
       shortcutFindInThread: "Find in chat",
       shortcutOpenModelPicker: "Choose model",

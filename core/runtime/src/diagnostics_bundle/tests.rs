@@ -99,7 +99,12 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             start_minimized_to_tray: true,
             ui_zoom_percent: 110,
             ui_font_size: 14,
+            ui_font_family: None,
             code_font_size: 13,
+            code_font_family: None,
+            code_word_wrap: false,
+            terminal_font_size: 13,
+            terminal_font_family: None,
             preferred_external_editor: Some(r"C:\Users\Alice\Editors\code.cmd".to_string()),
             outbound_proxy_mode: crate::host_contracts::OutboundProxyMode::Custom,
             outbound_proxy_custom_url: Some(

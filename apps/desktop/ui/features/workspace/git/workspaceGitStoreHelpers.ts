@@ -35,6 +35,7 @@ export interface WorkspaceGitDataState {
   selectedScope: GitDiffScope;
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
+  wrapLinesOverride: boolean | null;
   diffLoading: boolean;
   diffError: string | null;
   activeDiff: GitDiffResult | null;
@@ -96,6 +97,7 @@ export const INITIAL_WORKSPACE_GIT_STATE: WorkspaceGitDataState = {
   selectedScope: "unstaged",
   diffStyle: "unified",
   wrapLines: false,
+  wrapLinesOverride: null,
   diffLoading: false,
   diffError: null,
   activeDiff: null,

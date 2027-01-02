@@ -24,7 +24,12 @@ import {
   usePullRequestStore,
 } from "@/features/workspace/pull-requests";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { appToast, useLayoutStore, useWorkbenchSyncStore } from "@/state";
+import {
+  appToast,
+  useLayoutStore,
+  useSettingsStore,
+  useWorkbenchSyncStore,
+} from "@/state";
 import {
   filterChangeEntries,
   useWorkspaceChangesPrefsStore,
@@ -50,7 +55,13 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
   const activeSource = useWorkspaceGitStore((state) => state.activeSource);
   const selectedPath = useWorkspaceGitStore((state) => state.selectedPath);
   const diffStyle = useWorkspaceGitStore((state) => state.diffStyle);
-  const wrapLines = useWorkspaceGitStore((state) => state.wrapLines);
+  const wrapLinesOverride = useWorkspaceGitStore(
+    (state) => state.wrapLinesOverride,
+  );
+  const defaultCodeWordWrap = useSettingsStore(
+    (state) => state.settings.codeWordWrap,
+  );
+  const wrapLines = wrapLinesOverride ?? defaultCodeWordWrap;
   const diffLoading = useWorkspaceGitStore((state) => state.diffLoading);
   const diffError = useWorkspaceGitStore((state) => state.diffError);
   const activeDiff = useWorkspaceGitStore((state) => state.activeDiff);
