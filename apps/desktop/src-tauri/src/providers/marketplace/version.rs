@@ -148,7 +148,9 @@ pub async fn probe_local_cli_version_within(
 ) -> LocalVersionProbe {
     if builtin == Some(BuiltinProvider::Antigravity) {
         return match pamu_adapters::antigravity::probe_antigravity_executable_version(
-            executable, data_dir,
+            executable,
+            data_dir,
+            instance_path_env,
         )
         .await
         {

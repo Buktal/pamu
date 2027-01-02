@@ -5,17 +5,22 @@
 use std::{
     future::Future,
     io,
+    pin::Pin,
     sync::{Arc, RwLock},
     time::Duration,
 };
 
+use futures_util::StreamExt;
 use pamu_agent_runtime::extensions::is_same_origin;
 use pamu_platform::http::read_bounded_response;
 use pamu_provider_api::redaction::redact_secrets;
+use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{Mutex as TokioMutex, OwnedSemaphorePermit, Semaphore, mpsc},
 };
+
+use crate::mcp_host::bridge::JSONRPC_DISCONNECTED_CODE;
 
 /// Maximum NDJSON line or SSE event payload accepted by local MCP stdio bridges and shims (8 MiB).
 pub const MAX_BRIDGE_LINE_BYTES: usize = 8 * 1024 * 1024;
@@ -470,4 +475,297 @@ impl HttpSessionRecoveryState {
         snap.generation = snap.generation.wrapping_add(1);
         Ok(())
     }
+}
+
+/// Pluggable Streamable HTTP POST transport and optional outbound frame transform driving
+/// [`run_streamable_http_ndjson_pump`] for both the loopback bridge and Antigravity compat shim.
+pub(crate) trait StreamableHttpPumpTransport: Send + Sync + 'static {
+    /// Human-readable error prefix inserted into JSON-RPC `-32000` error frames.
+    fn error_prefix(&self) -> &'static str;
+
+    /// Dispatches one JSON-RPC HTTP POST with an explicit optional `Mcp-Session-Id` header.
+    fn send_post(
+        &self,
+        session_id: Option<String>,
+        body: String,
+    ) -> Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send + '_>>;
+
+    /// Optional outbound frame transform applied to every emitted JSON or SSE `data:` frame.
+    fn transform_outbound_frame(&self, frame: String) -> String {
+        frame
+    }
+
+    /// Optional diagnostic hook invoked when an inbound NDJSON line is not valid JSON.
+    fn on_invalid_inbound_json(&self, _err: &serde_json::Error) {}
+}
+
+/// Shared state passed into each bounded concurrent Streamable HTTP pump forward task.
+struct PumpForwardContext<T> {
+    transport: Arc<T>,
+    session: Arc<HttpSessionRecoveryState>,
+    out_tx: mpsc::Sender<String>,
+}
+
+/// Pumps NDJSON JSON-RPC lines from `reader` over bounded concurrent Streamable HTTP POSTs with
+/// inline handshake barriers, single-flight HTTP 404 session recovery, and incremental SSE/JSON
+/// output streaming onto `writer`.
+pub(crate) async fn run_streamable_http_ndjson_pump<R, W, T>(
+    reader: R,
+    mut writer: W,
+    transport: Arc<T>,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+    T: StreamableHttpPumpTransport,
+{
+    let mut buf_reader = BufReader::new(reader);
+    let mut scratch = Vec::new();
+    let session = Arc::new(HttpSessionRecoveryState::new());
+    let permits = Arc::new(Semaphore::new(MAX_INFLIGHT_PROXY_REQUESTS));
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(PROXY_OUTBOUND_CHANNEL_CAPACITY);
+
+    loop {
+        tokio::select! {
+            biased;
+            maybe_out = out_rx.recv() => {
+                if let Some(frame) = maybe_out {
+                    write_ndjson_line(&mut writer, &frame).await?;
+                }
+            }
+            inbound = read_bounded_ndjson_line(&mut buf_reader, &mut scratch, MAX_BRIDGE_LINE_BYTES) => {
+                let Some(raw_line) = inbound? else {
+                    break;
+                };
+                let trimmed = raw_line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let parsed = match serde_json::from_str::<Value>(trimmed) {
+                    Ok(val) => val,
+                    Err(err) => {
+                        transport.on_invalid_inbound_json(&err);
+                        continue;
+                    }
+                };
+                let method = parsed.get("method").and_then(Value::as_str).map(str::to_string);
+                let is_handshake_barrier = matches!(
+                    method.as_deref(),
+                    Some("initialize" | "notifications/initialized")
+                );
+                if let Some(ref m) = method
+                    && is_handshake_barrier
+                {
+                    session.record_client_handshake(m, trimmed);
+                }
+                let request_id = parsed
+                    .as_object()
+                    .and_then(|map| map.get("id"))
+                    .filter(|id| !id.is_null())
+                    .cloned();
+                let ctx = PumpForwardContext {
+                    transport: Arc::clone(&transport),
+                    session: Arc::clone(&session),
+                    out_tx: out_tx.clone(),
+                };
+                if is_handshake_barrier {
+                    let _permit =
+                        acquire_permit_draining(&permits, &mut out_rx, &mut writer).await?;
+                    run_handshake_barrier(ctx, trimmed.to_string(), method, request_id, &mut out_rx, &mut writer).await?;
+                } else {
+                    let permit =
+                        acquire_permit_draining(&permits, &mut out_rx, &mut writer).await?;
+                    let body = trimmed.to_string();
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        forward_pump_frame(ctx, body, method, request_id).await;
+                    });
+                }
+            }
+        }
+    }
+
+    drop(out_tx);
+    while let Some(frame) = out_rx.recv().await {
+        write_ndjson_line(&mut writer, &frame).await?;
+    }
+    Ok(())
+}
+
+/// Runs one `initialize` or `notifications/initialized` frame inline while continuing to drain
+/// outbound frames so session creation finishes strictly before subsequent requests dispatch.
+async fn run_handshake_barrier<W, T>(
+    ctx: PumpForwardContext<T>,
+    body: String,
+    method: Option<String>,
+    request_id: Option<Value>,
+    out_rx: &mut mpsc::Receiver<String>,
+    writer: &mut W,
+) -> io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+    T: StreamableHttpPumpTransport,
+{
+    let barrier_fut = forward_pump_frame(ctx, body, method, request_id);
+    tokio::pin!(barrier_fut);
+    loop {
+        tokio::select! {
+            biased;
+            maybe_out = out_rx.recv() => {
+                if let Some(frame) = maybe_out {
+                    write_ndjson_line(writer, &frame).await?;
+                }
+            }
+            () = &mut barrier_fut => break,
+        }
+    }
+    while let Ok(frame) = out_rx.try_recv() {
+        write_ndjson_line(writer, &frame).await?;
+    }
+    Ok(())
+}
+
+/// Forwards one JSON-RPC frame and emits a JSON-RPC `-32000` error frame on failure when `request_id` is present.
+async fn forward_pump_frame<T: StreamableHttpPumpTransport>(
+    ctx: PumpForwardContext<T>,
+    body: String,
+    method: Option<String>,
+    request_id: Option<Value>,
+) {
+    if let Err(err) = stream_pump_http_post(&ctx, &body, method.as_deref()).await
+        && let Some(id) = request_id
+    {
+        let frame = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": JSONRPC_DISCONNECTED_CODE,
+                "message": format!("{}: {err}", ctx.transport.error_prefix())
+            }
+        });
+        if let Ok(encoded) = serde_json::to_string(&frame) {
+            let _ = ctx.out_tx.send(encoded).await;
+        }
+    }
+}
+
+/// Extracts a non-empty `Mcp-Session-Id` response header if present.
+pub(crate) fn extract_mcp_session_id(resp: &reqwest::Response) -> Option<String> {
+    resp.headers()
+        .get("mcp-session-id")
+        .and_then(|val| val.to_str().ok())
+        .map(str::trim)
+        .filter(|val| !val.is_empty())
+        .map(str::to_string)
+}
+
+/// Replays one cached handshake frame during single-flight HTTP 404 session recovery.
+async fn replay_pump_handshake_frame<T: StreamableHttpPumpTransport>(
+    ctx: &PumpForwardContext<T>,
+    session_id: Option<String>,
+    body: String,
+) -> Result<Option<String>, String> {
+    let resp = ctx.transport.send_post(session_id, body).await?;
+    let status = resp.status();
+    let next_sid = extract_mcp_session_id(&resp);
+    let body_text = read_bounded_http_text(resp, MAX_BRIDGE_LINE_BYTES)
+        .await
+        .unwrap_or_default();
+    if !status.is_success() {
+        return Err(format_scrubbed_http_error(status, &body_text));
+    }
+    Ok(next_sid)
+}
+
+/// Sends one JSON-RPC POST with single-flight HTTP 404 recovery (replaying strictly read-only
+/// methods, never side-effecting tool calls) and streams transformed response frames to `ctx.out_tx`.
+async fn stream_pump_http_post<T: StreamableHttpPumpTransport>(
+    ctx: &PumpForwardContext<T>,
+    body: &str,
+    method: Option<&str>,
+) -> Result<(), String> {
+    let mut retried_readonly = false;
+    loop {
+        let (current_sid, current_gen) = ctx.session.current_session();
+        let send_sid = if method == Some("initialize") {
+            None
+        } else {
+            current_sid
+        };
+        let had_session = send_sid.is_some();
+        let resp = ctx.transport.send_post(send_sid, body.to_string()).await?;
+        let status = resp.status();
+        let next_sid = extract_mcp_session_id(&resp);
+
+        if status == reqwest::StatusCode::NOT_FOUND
+            && had_session
+            && method != Some("initialize")
+            && !retried_readonly
+        {
+            drop(resp);
+            ctx.session
+                .reinitialize_on_404(current_gen, |sid, frame| {
+                    replay_pump_handshake_frame(ctx, sid, frame)
+                })
+                .await
+                .map_err(|err| format!("HTTP 404 session re-handshake failed: {err}"))?;
+            if is_read_only_mcp_method(method) {
+                retried_readonly = true;
+                continue;
+            }
+            return Err(
+                "HTTP 404: MCP session expired and was re-initialized; verify side effects before retrying"
+                    .to_string(),
+            );
+        }
+
+        ctx.session.adopt_session_id(next_sid, current_gen);
+        return stream_pump_response_body(ctx, resp).await;
+    }
+}
+
+/// Streams a non-404 JSON or SSE HTTP response body onto `ctx.out_tx` after optional frame transforms.
+async fn stream_pump_response_body<T: StreamableHttpPumpTransport>(
+    ctx: &PumpForwardContext<T>,
+    resp: reqwest::Response,
+) -> Result<(), String> {
+    let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|val| val.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !status.is_success() {
+        let err_body = read_bounded_http_text(resp, MAX_BRIDGE_LINE_BYTES)
+            .await
+            .unwrap_or_default();
+        return Err(format_scrubbed_http_error(status, &err_body));
+    }
+    if content_type.contains("text/event-stream") {
+        let mut parser = BoundedSseEventParser::new(MAX_BRIDGE_LINE_BYTES);
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|err| err.to_string())?;
+            let events = parser.push_chunk(&bytes).map_err(str::to_string)?;
+            for ev in events {
+                let out = ctx.transport.transform_outbound_frame(ev.data);
+                if ctx.out_tx.send(out).await.is_err() {
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(ev) = parser.finish().map_err(str::to_string)? {
+            let out = ctx.transport.transform_outbound_frame(ev.data);
+            let _ = ctx.out_tx.send(out).await;
+        }
+        return Ok(());
+    }
+    let text = read_bounded_http_text(resp, MAX_BRIDGE_LINE_BYTES).await?;
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        let out = ctx.transport.transform_outbound_frame(trimmed.to_string());
+        let _ = ctx.out_tx.send(out).await;
+    }
+    Ok(())
 }

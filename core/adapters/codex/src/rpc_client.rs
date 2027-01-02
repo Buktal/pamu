@@ -16,16 +16,9 @@ use pamu_adapter_support::{
     stdio::JsonProcess,
 };
 use pamu_platform::process::{self, KnownCli};
-use pamu_provider_api::{ProviderLaunchSpec, ResolvedProviderLaunch};
+use pamu_provider_api::ResolvedProviderLaunch;
 
 use crate::home;
-
-/// Resolves the Codex CLI executable via the platform discovery table (without instance `PATH`).
-pub(crate) fn locate(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
-    let configured = home::configured_binary_path(spec);
-    process::resolve_known_cli(KnownCli::Codex, configured.as_deref(), None)
-        .map_err(CliProbeError::from)
-}
 
 /// Resolves the Codex CLI executable via the platform discovery table, honoring instance `PATH`.
 pub(crate) fn locate_for_launch(launch: &ResolvedProviderLaunch) -> Result<PathBuf, CliProbeError> {

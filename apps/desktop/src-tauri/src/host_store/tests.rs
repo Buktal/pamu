@@ -1413,6 +1413,82 @@ mod secrets_tests {
             );
         }
     }
+
+    /// Verifies `resolve_master_key(true)` fails closed with `MissingMasterKey` when `reset_vault()`
+    /// bumps cache generation concurrently with a cold keyring key-generation/store, preventing
+    /// `secrets.enc` from being written with an orphaned key that `reset_vault()` just deleted.
+    #[test]
+    fn resolve_master_key_fails_closed_when_reset_vault_races_cold_init_write() {
+        use std::sync::mpsc;
+
+        struct RacingStoreProvider {
+            inner: Arc<InMemoryMasterKeyProvider>,
+            store_entered: Mutex<Option<mpsc::Sender<()>>>,
+            allow_store_finish: Mutex<Option<mpsc::Receiver<()>>>,
+        }
+
+        impl MasterKeyProvider for RacingStoreProvider {
+            fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+                self.inner.load_key()
+            }
+
+            fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+                self.inner.store_key(key)?;
+                if let Some(tx) = self.store_entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.allow_store_finish.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+                Ok(())
+            }
+
+            fn delete_key(&self) -> Result<(), SecretStoreError> {
+                self.inner.delete_key()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let inner = InMemoryMasterKeyProvider::new_arc();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let provider: Arc<dyn MasterKeyProvider> = Arc::new(RacingStoreProvider {
+            inner: Arc::clone(&inner),
+            store_entered: Mutex::new(Some(entered_tx)),
+            allow_store_finish: Mutex::new(Some(resume_rx)),
+        });
+        let store = Arc::new(InstanceSecretStore::with_key_provider(dir.path(), provider));
+
+        let writer_store = Arc::clone(&store);
+        let writer = std::thread::spawn(move || {
+            let mut batch = SecretBatchPatch::default();
+            let minted = batch.stage_put("should-not-orphan").unwrap();
+            writer_store.apply_batch(batch).map(|_| minted)
+        });
+
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("writer must enter store_key");
+        store
+            .reset_vault()
+            .expect("reset_vault must succeed concurrently while keyring store is in flight");
+        resume_tx.send(()).unwrap();
+
+        let write_result = writer.join().expect("writer thread joined");
+        assert_eq!(
+            write_result,
+            Err(SecretStoreError::MissingMasterKey),
+            "cold init write racing reset_vault must fail closed instead of returning orphaned key"
+        );
+        assert!(
+            !dir.path().join("secrets.enc").exists(),
+            "orphaned secrets.enc must not be written after concurrent reset_vault"
+        );
+        assert!(
+            inner.load_key().unwrap().is_none(),
+            "reset_vault must have cleared the keyring entry"
+        );
+    }
 }
 
 pub(crate) use self::secrets_tests::{CountingMasterKeyProvider, InMemoryMasterKeyProvider};
@@ -2764,6 +2840,69 @@ mod external_mcp_store_tests {
             None,
         )
         .expect("atomic swap and Mod+Shift+C must be accepted");
+
+        // Normalize `Mod+" "` and `Mod+"Space"` to canonical `"Space"`, rejecting bare Space and multi-space.
+        for input_key in [" ", "Space", "space"] {
+            let mut space_overrides = BTreeMap::new();
+            space_overrides.insert(
+                "search-threads".to_string(),
+                ShortcutBindingOverride {
+                    key: input_key.to_string(),
+                    requires_mod: true,
+                    requires_alt: false,
+                    requires_shift: false,
+                },
+            );
+            let mut space_candidate = store.current();
+            apply_desktop_settings_patch(
+                &mut space_candidate,
+                DesktopSettingsPatch {
+                    shortcut_overrides: Some(space_overrides),
+                    ..DesktopSettingsPatch::default()
+                },
+                None,
+                None,
+            )
+            .expect("Mod+Space must be accepted and normalized");
+            assert_eq!(
+                space_candidate
+                    .shortcut_overrides
+                    .get("search-threads")
+                    .map(|b| b.key.as_str()),
+                Some("Space"),
+                "expected canonical Space for input '{input_key}'"
+            );
+        }
+        for bad_space in [
+            ShortcutBindingOverride {
+                key: " ".to_string(),
+                requires_mod: false,
+                requires_alt: false,
+                requires_shift: false,
+            },
+            ShortcutBindingOverride {
+                key: "   ".to_string(),
+                requires_mod: true,
+                requires_alt: false,
+                requires_shift: false,
+            },
+        ] {
+            let mut bad_overrides = BTreeMap::new();
+            bad_overrides.insert("search-threads".to_string(), bad_space);
+            let mut bad_candidate = store.current();
+            assert!(matches!(
+                apply_desktop_settings_patch(
+                    &mut bad_candidate,
+                    DesktopSettingsPatch {
+                        shortcut_overrides: Some(bad_overrides),
+                        ..DesktopSettingsPatch::default()
+                    },
+                    None,
+                    None,
+                ),
+                Err(SettingsPatchError::Settings(SettingsError::InvalidSettings))
+            ));
+        }
     }
 
     /// Verifies `validate_settings` and startup recovery enforce 1:1 `sec_*` ownership for

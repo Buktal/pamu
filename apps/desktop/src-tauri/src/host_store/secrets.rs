@@ -591,7 +591,8 @@ impl InstanceSecretStore {
     }
 
     /// Returns the cached master key or loads it once from `MasterKeyProvider` under `keyring_lock`.
-    /// When `init_if_missing` is false, fails closed with `MissingMasterKey` if absent or reset-raced.
+    /// Fails closed with `MissingMasterKey` if absent (when `init_if_missing` is false) or if
+    /// `reset_vault()` incremented the cache generation while loading or storing the key.
     fn resolve_master_key(
         &self,
         init_if_missing: bool,
@@ -621,11 +622,7 @@ impl InstanceSecretStore {
         };
         let mut cache = self.key_cache.write().expect("key cache lock poisoned");
         if cache.generation != gen_before {
-            return if init_if_missing {
-                Ok((loaded, cache.generation))
-            } else {
-                Err(SecretStoreError::MissingMasterKey)
-            };
+            return Err(SecretStoreError::MissingMasterKey);
         }
         cache.key = Some(loaded.clone());
         Ok((loaded, cache.generation))

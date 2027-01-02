@@ -323,8 +323,12 @@ async fn probe_usage_windows(
     let profile_dir = resolve_profile_dir(launch);
     let (env_remove, env_set) =
         env::build_antigravity_env(launch, &profile_dir, Some(temp_guard.path()));
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
     let result = async {
-        let mut command = process::cli_command(&executable).ok()?;
+        let mut command = process::cli_command_with_path(&executable, instance_path).ok()?;
         command
             .args(["usage", "--json", "--gemini-dir"])
             .arg(&profile_dir);
@@ -440,10 +444,11 @@ fn catalog_cache_target(
 }
 
 /// Probes `agy --version` using the fingerprint cache, short isolated temp directory,
-/// scrubbed environment, and 12-second cold-unpack budget.
+/// scrubbed environment, optional instance `PATH`, and 12-second cold-unpack budget.
 pub async fn probe_antigravity_executable_version(
     executable: &Path,
     data_dir: Option<&Path>,
+    instance_path_env: Option<&std::ffi::OsStr>,
 ) -> Result<String, CliProbeError> {
     let exe_owned = executable.to_path_buf();
     let resolved_exe = tokio::task::spawn_blocking(move || {
@@ -459,6 +464,14 @@ pub async fn probe_antigravity_executable_version(
         provider_config: None,
     });
     launch.runtime.data_dir = data_dir.map(Path::to_path_buf);
+    if let Some(path_env) = instance_path_env.and_then(std::ffi::OsStr::to_str)
+        && !path_env.trim().is_empty()
+    {
+        launch
+            .runtime
+            .environment
+            .push(("PATH".into(), path_env.to_string()));
+    }
     probe_version_with_cache(&resolved_exe, &launch).await
 }
 

@@ -91,7 +91,11 @@ pub(super) fn normalize_and_validate_shortcut_overrides(
         {
             return Err(SettingsError::InvalidSettings);
         }
-        let trimmed_key = binding.key.trim();
+        let trimmed_key = if binding.key == " " {
+            "Space"
+        } else {
+            binding.key.trim()
+        };
         let key_chars = trimmed_key.chars().count();
         if trimmed_key.is_empty()
             || key_chars > MAX_SHORTCUT_KEY_CHARS
@@ -102,6 +106,8 @@ pub(super) fn normalize_and_validate_shortcut_overrides(
         }
         let canonical_key = if key_chars == 1 {
             trimmed_key.to_lowercase()
+        } else if trimmed_key.eq_ignore_ascii_case("space") {
+            "Space".to_string()
         } else {
             trimmed_key.to_string()
         };
