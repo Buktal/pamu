@@ -74,15 +74,17 @@ pub(super) struct PullRequestGenerationContext {
     pub pr_template: Option<String>,
 }
 
-/// Truncates `text` cleanly on a UTF-8 boundary at `max_bytes`, appending a truncation marker when cut.
+/// Shared suffix appended whenever Git context text or stdout is clamped to a byte cap.
+const TRUNCATION_MARKER: &str = "\n[truncated]";
+
+/// Truncates `text` cleanly on a UTF-8 boundary at `max_bytes`, appending `TRUNCATION_MARKER` when cut.
 pub(super) fn truncate_with_marker(text: &str, max_bytes: usize) -> String {
-    const MARKER: &str = "\n[...truncated]";
     if text.len() <= max_bytes {
         return text.to_string();
     }
-    let budget = max_bytes.saturating_sub(MARKER.len());
+    let budget = max_bytes.saturating_sub(TRUNCATION_MARKER.len());
     let end = text.floor_char_boundary(budget);
-    format!("{}{MARKER}", &text[..end])
+    format!("{}{TRUNCATION_MARKER}", &text[..end])
 }
 
 /// Maps `GitUnavailableReason` into a typed `RuntimeError::Git`.
@@ -95,18 +97,17 @@ fn map_unavailable(reason: GitUnavailableReason) -> RuntimeError {
     }
 }
 
-/// Decodes a truncated stdout prefix on a valid UTF-8 boundary and appends `\n[truncated]`
+/// Decodes a truncated stdout prefix on a valid UTF-8 boundary and appends `TRUNCATION_MARKER`
 /// within `max_bytes` so downstream clamping preserves the truncation marker.
 fn decode_truncated_git_output(bytes: &[u8], max_bytes: usize) -> String {
-    const MARKER: &str = "\n[truncated]";
     let decoded = decode_utf8_prefix_tolerant(bytes);
     let trimmed = decoded.trim_end();
     if trimmed.is_empty() {
         return String::new();
     }
-    let budget = max_bytes.saturating_sub(MARKER.len());
+    let budget = max_bytes.saturating_sub(TRUNCATION_MARKER.len());
     let end = trimmed.floor_char_boundary(budget.min(trimmed.len()));
-    format!("{}{MARKER}", &trimmed[..end])
+    format!("{}{TRUNCATION_MARKER}", &trimmed[..end])
 }
 
 /// Decodes a NUL-delimited truncated stdout prefix, dropping any partial trailing record.

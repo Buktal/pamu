@@ -1,6 +1,6 @@
 //! Per-workspace command allow/deny rule evaluation engine and live provider trait.
-//! Enforces strict precedence (`ReadOnly` -> `deny` -> `ask` -> `allow`), strict shell
-//! parsing, and typed allow-once / deny option selection with tightened fallbacks.
+//! Enforces strict precedence (`deny` -> `ReadOnly` / external MCP `ask` -> unsafe `ask` -> `allow`),
+//! strict shell parsing, and typed allow-once / deny option selection with tightened fallbacks.
 //! Note: `shlex` and POSIX-only AST crates are intentionally not reused here because they strip
 //! `#` comments, drop quote provenance for literal wildcards, lack Windows `cmd`/`powershell`
 //! and backslash semantics, and can fail open on partial parses; Pamu enforces a cross-platform
@@ -242,6 +242,28 @@ fn detect_outer_shell(candidate: &CommandCandidate) -> ExplicitShellKind {
     }
 }
 
+/// Returns whether an outer raw shell command string cannot be split, expanded, or
+/// quote-inverted by Windows `cmd.exe` or PowerShell escape rules.
+fn is_cmd_exe_quote_safe_outer_shell(cmd: &str) -> bool {
+    let mut in_double_quote = false;
+    let mut prev = '\0';
+    for ch in cmd.chars() {
+        if matches!(ch, '\r' | '\n' | '\0' | '`' | '%' | '!') {
+            return false;
+        }
+        if prev == '\\' && matches!(ch, '"' | '\'') {
+            return false;
+        }
+        if ch == '"' {
+            in_double_quote = !in_double_quote;
+        } else if !in_double_quote && matches!(ch, '&' | '|' | '<' | '>' | '^' | '(' | ')' | '\\') {
+            return false;
+        }
+        prev = ch;
+    }
+    !in_double_quote
+}
+
 /// Evaluates one deny candidate across primary POSIX and platform/shell-scoped Windows deny views.
 fn evaluate_deny_candidate(
     candidate: &CommandCandidate,
@@ -255,13 +277,13 @@ fn evaluate_deny_candidate(
         CommandCandidate::Shell(deny_cmd) => parse_shell_command(deny_cmd),
         CommandCandidate::Argv(tokens) => parse_argv_command_for_deny(tokens),
     };
-    let has_outer_quote_escape = match candidate {
-        CommandCandidate::Shell(cmd) => cmd.contains(r#"\""#) || cmd.contains(r#"\'"#),
-        CommandCandidate::Argv(_) => false,
+    let outer_safe_for_windows_suppression = match candidate {
+        CommandCandidate::Argv(_) => true,
+        CommandCandidate::Shell(cmd) => is_cmd_exe_quote_safe_outer_shell(cmd),
     };
     let is_unwrapped_posix = outer_shell == ExplicitShellKind::Posix
         && posix_view.unwrapped_single_posix_wrapper
-        && !has_outer_quote_escape;
+        && outer_safe_for_windows_suppression;
     let allow_win_literal = match outer_shell {
         ExplicitShellKind::WindowsCmd | ExplicitShellKind::WindowsPowerShell => true,
         ExplicitShellKind::Posix | ExplicitShellKind::None => {

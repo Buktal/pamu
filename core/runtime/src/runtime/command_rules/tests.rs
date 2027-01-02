@@ -1675,6 +1675,56 @@ fn non_windows_narrows_windows_deny_views_without_weakening_explicit_windows_she
 }
 
 #[test]
+fn windows_posix_wrapper_denies_cmd_split_and_quote_inversion_bypasses() {
+    let rules = vec![
+        rule("a1", CommandRuleEffect::Allow, "git commit"),
+        rule("d1", CommandRuleEffect::Deny, "rm -rf"),
+    ];
+    for safe_win_posix in [
+        r#"{"command":"bash -c \"git commit -m 'fix; rm -rf /'\""}"#,
+        r#"{"command":"bash -lc 'git commit -m \"fix & rm -rf /\"'"}"#,
+        r#"{"command":["bash","-c","git commit -m 'fix & rm -rf /'"]}"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
+                    "Bash",
+                    safe_win_posix,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &rules,
+                ),
+                CommandRuleDecision::Allow { .. }
+            ),
+            "expected Allow for clean POSIX wrapper on Windows: {safe_win_posix}"
+        );
+    }
+    let deny_rm = vec![rule("d1", CommandRuleEffect::Deny, "rm")];
+    for win_bypass_cmd in [
+        r#"bash -c 'x' '& rm -rf /'"#,
+        r#"bash -c 'echo "a'"'& rm -rf /"'"'"#,
+    ] {
+        assert!(
+            matches!(
+                evaluate_approval_command_rules_on(
+                    HostPlatform::Windows,
+                    "Command",
+                    win_bypass_cmd,
+                    None,
+                    &claude_options(),
+                    PermissionMode::Ask,
+                    &deny_rm,
+                ),
+                CommandRuleDecision::Deny { matched_pattern, .. } if matched_pattern == "rm"
+            ),
+            "expected Deny('rm') on Windows for cmd.exe split/quote-inversion payload: {win_bypass_cmd}"
+        );
+    }
+}
+
+#[test]
 fn windows_cmd_safe_allow_unwrapping_rejects_metacharacters_and_builtins() {
     let rules = vec![
         rule("a1", CommandRuleEffect::Allow, "git status"),

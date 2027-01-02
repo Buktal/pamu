@@ -301,7 +301,8 @@ impl GitCli {
 
     /// Invalidates cached repository geometries matching `repo_root` so subsequent status checks refresh cleanly.
     pub(crate) fn invalidate_repo_cache(&self, repo_root: &Path) {
-        let canonical = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
+        let canonical = pamu_platform::paths::canonicalize_normalized(repo_root)
+            .unwrap_or_else(|_| repo_root.to_path_buf());
         let mut cache = self.repo_cache.lock().expect("lock poisoned");
         let matching_keys: Vec<PathBuf> = cache
             .entries
@@ -388,7 +389,7 @@ impl GitCli {
         if self.resolve_binary().is_none() {
             return Err(GitUnavailableReason::GitUnavailable);
         }
-        dunce::canonicalize(workspace_path)
+        pamu_platform::paths::canonicalize_normalized(workspace_path)
             .ok()
             .filter(|path| path.is_dir())
             .ok_or(GitUnavailableReason::WorkspaceUnavailable)
@@ -551,9 +552,14 @@ impl GitCli {
                 let _ = pipe.shutdown().await;
             }))
         });
+        // Hold `stdout_pipe` inside the task result until `wait_managed_child` completes so
+        // overflowing children are terminated via `kill_tree()` rather than hitting Windows EPIPE (141).
         let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
-            read_bounded_stdout_async(stdout_pipe, max_bytes, truncate_prefix, overflow_signal)
-                .await
+            let mut pipe = stdout_pipe;
+            let res =
+                read_bounded_stdout_async(&mut pipe, max_bytes, truncate_prefix, overflow_signal)
+                    .await;
+            (res, pipe)
         }));
         let stderr_task = AbortOnDropHandle::new(tokio::spawn(async move {
             read_bounded_utf8_lossy(Some(stderr_pipe), MAX_STDERR_BYTES).await
@@ -573,7 +579,7 @@ impl GitCli {
             (Vec::new(), false, 0)
         } else {
             match drain_pipe_task(stdout_task).await {
-                Some(res) => {
+                Some((res, _stdout_pipe)) => {
                     res.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
                 }
                 None => {
