@@ -72,8 +72,18 @@ export function buildFallbackLocalMcpState(
   };
 }
 
+// Formats a LAN-mode endpoint template using the active or configured TCP port.
+export function formatLocalMcpLanEndpointTemplate(
+  state: LocalMcpStateSnapshot,
+): string | null {
+  const port = state.httpBoundPort ?? state.settings.httpPort;
+  if (port === null) return null;
+  return `http://<this-device-ip>:${port}/mcp`;
+}
+
 export interface LocalMcpSettingsController {
   state: LocalMcpStateSnapshot;
+  stateLoading: boolean;
   loadError: string | null;
   retryLoad: () => void;
   selectedClient: LocalMcpClientTarget;
@@ -145,10 +155,11 @@ function useLocalMcpClientConfig(
       setWriteError(null);
     },
     clientPreview: previewQuery.data ?? null,
-    previewLoading: previewQuery.isPending,
+    previewLoading:
+      previewQuery.isPending || (previewQuery.isFetching && !previewQuery.data),
     previewError: previewQuery.isError
       ? (extractErrorMessage(previewQuery.error) ??
-        t("localMcp.loadFailedDescription"))
+        t("localMcp.previewErrorDescription"))
       : null,
     retryPreview: () => void previewQuery.refetch(),
     writingConfig,
@@ -241,6 +252,7 @@ export function useLocalMcpSettings(): LocalMcpSettingsController {
 
   return {
     state: effectiveState,
+    stateLoading: stateQuery.isPending,
     loadError: stateQuery.isError
       ? (extractErrorMessage(stateQuery.error) ??
         t("localMcp.loadFailedDescription"))
