@@ -3,14 +3,17 @@
  * `WebLinksAddon`), displaying the official host-resolved command, exposing Stop / Retry / Close
  * controls, and automatically rechecking provider readiness when the setup command exits.
  */
-import type {
-  HostPlatform,
-  SetupTerminalAction,
-  TerminalSessionInfo,
+import {
+  type HostPlatform,
+  type SetupTerminalAction,
+  TERMINAL_MIN_COLS,
+  TERMINAL_MIN_ROWS,
+  type TerminalSessionInfo,
 } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 import type { TFunction } from "i18next";
 import { AlertCircle, RotateCcw, Square, Terminal } from "lucide-react";
-import { useCallback, useRef } from "react";
+import { type RefObject, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -32,11 +35,89 @@ import {
   useSetupTerminalStore,
 } from "@/state";
 import { TerminalViewport } from "./TerminalViewport";
-import type { TerminalConnectionState } from "./terminalViewportController";
+import {
+  readTerminalTypography,
+  type TerminalTypographyMetrics,
+} from "./terminalTheme";
+import type {
+  TerminalConnectionState,
+  TerminalDimensions,
+} from "./terminalViewportController";
 import {
   type SetupTerminalSessionSnapshot,
   useSetupTerminalSession,
 } from "./useSetupTerminalSession";
+
+const XTERM_HORIZONTAL_PADDING_PX = 20;
+const XTERM_VERTICAL_PADDING_PX = 12;
+const TERMINAL_MAX_COLS = 1_000;
+const TERMINAL_MAX_ROWS = 500;
+
+// Blocks accidental backdrop and Escape dismissal while a setup command PTY is actively running.
+export function shouldAllowSetupTerminalDialogClose(
+  isRunning: boolean,
+  reason?: string,
+): boolean {
+  if (!isRunning) return true;
+  return (
+    reason !== "outside-press" &&
+    reason !== "escape-key" &&
+    reason !== "close-watcher"
+  );
+}
+
+// Estimates monospace character width in pixels using 2D canvas metrics when available.
+function measureMonospaceCellWidth(
+  typography: TerminalTypographyMetrics,
+): number {
+  const fallback = Math.max(6, typography.fontSize * 0.6);
+  if (typeof document === "undefined") return fallback;
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return fallback;
+    ctx.font = `${typography.fontSize}px ${typography.fontFamily}`;
+    const width = ctx.measureText("W").width;
+    return Number.isFinite(width) && width > 2 ? width : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// Computes valid initial `{ cols, rows }` from a laid-out setup terminal container before spawning PTY.
+export function measureSetupTerminalDimensions(
+  container: { clientWidth: number; clientHeight: number } | null,
+  typography: TerminalTypographyMetrics = readTerminalTypography(),
+): TerminalDimensions | null {
+  if (!container || container.clientWidth <= 0 || container.clientHeight <= 0) {
+    return null;
+  }
+  const usableWidth = Math.max(
+    0,
+    container.clientWidth - XTERM_HORIZONTAL_PADDING_PX,
+  );
+  const usableHeight = Math.max(
+    0,
+    container.clientHeight - XTERM_VERTICAL_PADDING_PX,
+  );
+  if (usableWidth <= 0 || usableHeight <= 0) return null;
+  const cellWidth = measureMonospaceCellWidth(typography);
+  const cellHeight = Math.max(
+    10,
+    Math.ceil(typography.fontSize * typography.lineHeight),
+  );
+  const cols = clamp(
+    Math.floor(usableWidth / cellWidth),
+    TERMINAL_MIN_COLS,
+    TERMINAL_MAX_COLS,
+  );
+  const rows = clamp(
+    Math.floor(usableHeight / cellHeight),
+    TERMINAL_MIN_ROWS,
+    TERMINAL_MAX_ROWS,
+  );
+  return { cols, rows };
+}
 
 export interface SetupTerminalModalProps {
   request: SetupTerminalRequest | null;
@@ -114,6 +195,7 @@ export interface SetupTerminalModalPanelProps {
   request: SetupTerminalRequest;
   platform: HostPlatform;
   snapshot: SetupTerminalSessionSnapshot;
+  viewportContainerRef?: RefObject<HTMLDivElement | null>;
   onSessionChange: (updated: TerminalSessionInfo) => void;
   onConnectionStateChange: (state: TerminalConnectionState) => void;
   onClosed: (terminalId: string) => void;
@@ -128,6 +210,7 @@ export function SetupTerminalModalPanel({
   request,
   platform,
   snapshot,
+  viewportContainerRef,
   onSessionChange,
   onConnectionStateChange,
   onClosed,
@@ -190,13 +273,17 @@ export function SetupTerminalModalPanel({
           </code>
         </div>
 
-        <div className="relative flex h-[min(22rem,48dvh)] min-h-48 w-full flex-col overflow-hidden rounded-lg bg-terminal-background">
+        <div
+          ref={viewportContainerRef}
+          className="relative flex h-[min(22rem,48dvh)] min-h-48 w-full flex-col overflow-hidden rounded-lg bg-terminal-background"
+        >
           {session ? (
             <TerminalViewport
               key={session.terminalId}
               terminalId={session.terminalId}
               session={session}
               platform={platform}
+              keepAlive={false}
               autoFocus
               allowEscapeFocusInModal
               onEscapeFocus={onEscapeFocus}
@@ -316,6 +403,11 @@ export function SetupTerminalModal({
   onClose,
 }: SetupTerminalModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const viewportContainerRef = useRef<HTMLDivElement | null>(null);
+  const measureViewport = useCallback(
+    () => measureSetupTerminalDimensions(viewportContainerRef.current),
+    [],
+  );
   const {
     session,
     spawning,
@@ -329,7 +421,7 @@ export function SetupTerminalModal({
     handleClosed,
     handleStop,
     handleRetry,
-  } = useSetupTerminalSession(request);
+  } = useSetupTerminalSession(request, measureViewport);
 
   const handleEscapeTerminalFocus = useCallback(() => {
     focusSetupTerminalControl(dialogRef.current);
@@ -337,11 +429,29 @@ export function SetupTerminalModal({
 
   if (!request) return null;
 
+  const isRunning =
+    spawning ||
+    stopping ||
+    (session !== null &&
+      (session.status === "running" || session.status === "starting"));
+
   return (
     <Dialog
       open={request !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      disablePointerDismissal={isRunning}
+      onOpenChange={(open, eventDetails) => {
+        if (!open) {
+          if (
+            !shouldAllowSetupTerminalDialogClose(
+              isRunning,
+              eventDetails?.reason,
+            )
+          ) {
+            eventDetails?.cancel();
+            return;
+          }
+          onClose();
+        }
       }}
     >
       <AppDialogContent
@@ -352,6 +462,7 @@ export function SetupTerminalModal({
         <SetupTerminalModalPanel
           request={request}
           platform={platform}
+          viewportContainerRef={viewportContainerRef}
           snapshot={{
             session,
             spawning,

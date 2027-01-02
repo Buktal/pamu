@@ -66,6 +66,7 @@ export const settingsLocale = defineLocaleBundle({
           description:
             "选择内置终端使用的 Shell，默认自动检测，新建终端时生效。",
           presetAuto: "自动检测",
+          browseAction: "选择路径",
           envOverrideTitle: "已由环境变量 PAMU_TERMINAL_SHELL 指定",
           envOverrideDescription: "当前使用 {{shell}}，此项配置暂不生效。",
           savedNotice: "已保存，新建终端时生效。",
@@ -316,6 +317,7 @@ export const settingsLocale = defineLocaleBundle({
           description:
             "Shell used by the built-in terminal. Auto-detects by default and applies to new terminals.",
           presetAuto: "Auto-detect",
+          browseAction: "Browse",
           envOverrideTitle:
             "Set by the PAMU_TERMINAL_SHELL environment variable",
           envOverrideDescription:

@@ -15,6 +15,7 @@ import {
   useUpdaterStore,
 } from "@/features/settings/updater/updaterStore";
 import { bootShellLifecycle } from "@/features/shell/lifecycle";
+import { disposeAllTerminalHosts } from "@/features/terminal/terminalHostRegistry";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
 import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
@@ -86,6 +87,7 @@ export function stopShellLifecycleForTests(): void {
 
 // Restores the singleton integrated terminal store to its clean default in-memory state for tests.
 export function resetTerminalStoreForTests(): void {
+  disposeAllTerminalHosts();
   useTerminalStore.setState({
     drawerOpen: false,
     drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,

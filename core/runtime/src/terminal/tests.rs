@@ -214,6 +214,75 @@ mod backpressure {
         ));
         assert!(matches!(ev3, TerminalStreamEvent::Cleared { seq: 4, .. }));
     }
+
+    /// Verifies `SubscriberQueue` stays latched after popping `ResyncRequired`, dropping all subsequent
+    /// dirty output chunks and staying excluded from reader throttling until replaced by a fresh subscription.
+    #[tokio::test]
+    async fn latches_resync_required_after_pop_and_drops_dirty_output_until_replaced() {
+        let terminal_id = Uuid::new_v4();
+        let hub = SubscriberHub::new(256, 128, 32, Duration::from_millis(10));
+        let gate = hub.reader_backpressure();
+        let mut slow_sub = hub.subscribe(sample_snapshot(terminal_id));
+
+        // Trigger overflow and consume the emitted ResyncRequired frame.
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 1,
+            data: "a".repeat(200),
+        });
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 2,
+            data: "b".repeat(100),
+        });
+        let first = slow_sub.recv().await.unwrap();
+        assert!(matches!(
+            first,
+            TerminalStreamEvent::ResyncRequired {
+                seq: 2,
+                dropped_bytes: 300,
+                ..
+            }
+        ));
+        assert!(!gate.is_throttled());
+
+        // Subsequent output on the overflowed subscription MUST be dropped without re-throttling or pushing dirty frames.
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 3,
+            data: "dirty-chunk-1".into(),
+        });
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 4,
+            data: "c".repeat(200),
+        });
+        assert!(!gate.is_throttled());
+
+        // Control frames (such as Closed) still pass while dirty output never appears.
+        hub.publish(TerminalStreamEvent::Closed {
+            terminal_id,
+            seq: 5,
+        });
+        let next = slow_sub.recv().await.unwrap();
+        assert!(
+            matches!(next, TerminalStreamEvent::Closed { seq: 5, .. }),
+            "expected latched queue to drop dirty output and deliver Closed directly, got {next:?}"
+        );
+        assert!(slow_sub.recv().await.is_none());
+
+        // A freshly attached replacement subscription receives clean output normally.
+        let mut replacement = hub.subscribe(sample_snapshot(terminal_id));
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 6,
+            data: "clean-after-resync".into(),
+        });
+        assert!(matches!(
+            replacement.recv().await,
+            Some(TerminalStreamEvent::Output { seq: 6, data, .. }) if data == "clean-after-resync"
+        ));
+    }
 }
 
 mod live_pty {
@@ -286,19 +355,67 @@ mod live_pty {
         );
     }
 
-    /// Verifies `ConptyInitialDsrFilter` strips `\x1b[6n` once across split reads and flushes partial
-    /// trailing escape prefixes cleanly on EOF.
+    /// Verifies `ConptyInitialDsrFilter` strips `\x1b[6n` once across startup VT sequences and split
+    /// reads, flushes partial trailing escape prefixes cleanly on EOF, and permanently disarms after
+    /// the first normal printable output or short startup timeout so later TUI queries pass through.
     #[test]
-    fn conpty_initial_dsr_filter_strips_split_probe_once_and_flushes_eof() {
-        let mut filter = ConptyInitialDsrFilter::default();
-        assert_eq!(filter.feed(b"ready\x1b["), (b"ready".to_vec(), false));
-        assert_eq!(filter.feed(b"6nok"), (b"ok".to_vec(), true));
-        assert_eq!(filter.feed(b"\x1b[6n"), (b"\x1b[6n".to_vec(), false));
+    fn conpty_initial_dsr_filter_strips_split_probe_once_and_disarms_on_printable_or_timeout() {
+        use std::time::{Duration, Instant};
+
+        let t0 = Instant::now();
+        let mut filter = ConptyInitialDsrFilter::new_at(t0, CONPTY_INITIAL_DSR_TIMEOUT);
+        // Startup CSI/OSC sequences and whitespace keep the filter armed until initial DSR arrives.
+        assert_eq!(
+            filter.feed_at(b"\x1b[?25l\x1b]0;pwsh\x07 \x1b[", t0),
+            (b"\x1b[?25l\x1b]0;pwsh\x07 ".to_vec(), false)
+        );
+        assert_eq!(
+            filter.feed_at(b"6nok", t0 + Duration::from_millis(10)),
+            (b"ok".to_vec(), true)
+        );
+        // Subsequent TUI DSR query passes straight through untouched.
+        assert_eq!(
+            filter.feed_at(b"\x1b[6n", t0 + Duration::from_millis(20)),
+            (b"\x1b[6n".to_vec(), false)
+        );
         assert!(filter.flush().is_empty());
 
-        let mut eof_filter = ConptyInitialDsrFilter::default();
-        assert_eq!(eof_filter.feed(b"tail\x1b["), (b"tail".to_vec(), false));
+        // Partial trailing prefix flushes cleanly on EOF while still armed.
+        let mut eof_filter = ConptyInitialDsrFilter::new_at(t0, CONPTY_INITIAL_DSR_TIMEOUT);
+        assert_eq!(
+            eof_filter.feed_at(b"\x1b[?25l\x1b[", t0),
+            (b"\x1b[?25l".to_vec(), false)
+        );
         assert_eq!(eof_filter.flush(), b"\x1b[");
+
+        // First normal printable output permanently disarms before any DSR arrives.
+        let mut printable_filter = ConptyInitialDsrFilter::new_at(t0, CONPTY_INITIAL_DSR_TIMEOUT);
+        assert_eq!(
+            printable_filter.feed_at(b"\x1b[?25lPS C:\\> ", t0),
+            (b"\x1b[?25lPS C:\\> ".to_vec(), false)
+        );
+        assert_eq!(
+            printable_filter.feed_at(b"\x1b[6n", t0 + Duration::from_millis(5)),
+            (b"\x1b[6n".to_vec(), false)
+        );
+
+        // Printable text followed by a TUI DSR inside the same read never swallows the TUI DSR.
+        let mut same_chunk_filter = ConptyInitialDsrFilter::new_at(t0, CONPTY_INITIAL_DSR_TIMEOUT);
+        assert_eq!(
+            same_chunk_filter.feed_at(b"ready\x1b[6n", t0),
+            (b"ready\x1b[6n".to_vec(), false)
+        );
+
+        // Short startup timeout permanently disarms and flushes any held partial prefix untouched.
+        let mut timeout_filter = ConptyInitialDsrFilter::new_at(t0, Duration::from_millis(500));
+        assert_eq!(
+            timeout_filter.feed_at(b"\x1b[?25l\x1b[", t0 + Duration::from_millis(100)),
+            (b"\x1b[?25l".to_vec(), false)
+        );
+        assert_eq!(
+            timeout_filter.feed_at(b"6n", t0 + Duration::from_millis(600)),
+            (b"\x1b[6n".to_vec(), false)
+        );
     }
 }
 
@@ -455,6 +572,50 @@ mod manager {
 
         manager.shutdown_all().await;
         assert!(manager.list(None).is_empty());
+    }
+
+    /// Verifies `SessionRegistry` hides closing sessions from `sessions` immediately while counting
+    /// active in-flight closing sessions against the global active PTY cap until `finish_close`.
+    #[test]
+    fn session_registry_counts_in_flight_closing_active_ptys_toward_global_cap() {
+        use super::super::pty_session::{SessionHandle, SessionSpawnSpec};
+        use super::super::registry::SessionRegistry;
+
+        let mut registry = SessionRegistry::default();
+        let id = Uuid::new_v4();
+        let session = SessionHandle::new(SessionSpawnSpec {
+            terminal_id: id,
+            workspace_id: Uuid::new_v4(),
+            worktree_path: None,
+            execution_root_key: "root".into(),
+            cwd: "/tmp".into(),
+            relative_cwd: None,
+            shell: "sh".into(),
+            explicit_shell: None,
+            label: "term".into(),
+            cols: 80,
+            rows: 24,
+            policy: TerminalPolicy::default(),
+        });
+        registry.sessions.insert(id, session);
+        assert_eq!(registry.active_pty_count(), 1);
+        assert!(registry.check_global_active_cap(1).is_err());
+
+        // Moving into `closing` removes it from open `sessions` while still counting its active slot.
+        let _closing = registry.begin_close(id).unwrap();
+        assert!(!registry.sessions.contains_key(&id));
+        assert_eq!(registry.active_pty_count(), 1);
+        assert!(matches!(
+            registry.check_global_active_cap(1),
+            Err(RuntimeError::Terminal(
+                crate::error::TerminalError::GlobalLimitReached
+            ))
+        ));
+
+        // Finishing reclamation frees the global active slot immediately.
+        registry.finish_close(id);
+        assert_eq!(registry.active_pty_count(), 0);
+        assert!(registry.check_global_active_cap(1).is_ok());
     }
 }
 
@@ -717,6 +878,93 @@ mod shell {
             cmd.get_env("NO_PROXY"),
             Some(OsStr::new("localhost,127.0.0.1,::1"))
         );
+    }
+
+    /// Verifies login args are added strictly for allowlisted POSIX shells on Unix and never on Windows or custom shells.
+    #[test]
+    fn interactive_shell_args_allowlists_posix_shells_on_unix_only() {
+        for allowed in ["/bin/zsh", "/bin/bash", "/bin/sh", "/usr/bin/dash", "ksh"] {
+            assert_eq!(
+                interactive_shell_args(allowed, false),
+                vec!["-l".to_string()],
+                "expected -l for Unix POSIX shell {allowed}"
+            );
+        }
+        for disallowed in [
+            "/usr/bin/fish",
+            "/usr/local/bin/nu",
+            "pwsh",
+            "/opt/custom/my-shell",
+            "elvish",
+            "tcsh",
+        ] {
+            assert!(
+                interactive_shell_args(disallowed, false).is_empty(),
+                "expected no login args for non-POSIX/custom shell {disallowed}"
+            );
+        }
+        for win_shell in [
+            "pwsh.exe",
+            "powershell.exe",
+            "cmd.exe",
+            r"C:\Program Files\Git\bin\bash.exe",
+        ] {
+            assert!(
+                interactive_shell_args(win_shell, true).is_empty(),
+                "expected no login args on Windows for {win_shell}"
+            );
+        }
+    }
+
+    /// Verifies safe UTF-8 locale injection preserves user UTF-8 locales, avoids missing-locale warnings
+    /// on Linux via `C.UTF-8`, uses `en_US.UTF-8` + `LC_CTYPE=UTF-8` on macOS, and neutralizes `LC_ALL=C`.
+    #[test]
+    fn apply_utf8_terminal_env_injects_platform_safe_fallbacks_without_clobbering_user_locales() {
+        use std::ffi::OsStr;
+
+        // Linux with missing locale -> C.UTF-8.
+        let mut linux_empty = portable_pty::CommandBuilder::new("sh");
+        apply_utf8_terminal_env_with(&mut linux_empty, |_| None, "linux");
+        assert_eq!(linux_empty.get_env("LANG"), Some(OsStr::new("C.UTF-8")));
+
+        // Linux with LC_ALL=C and LANG=POSIX -> removes LC_ALL and injects C.UTF-8.
+        let mut linux_c = portable_pty::CommandBuilder::new("sh");
+        linux_c.env("LC_ALL", "C");
+        apply_utf8_terminal_env_with(
+            &mut linux_c,
+            |key| match key {
+                "LC_ALL" => Some("C".into()),
+                "LANG" => Some("POSIX".into()),
+                "LC_CTYPE" => Some("C".into()),
+                _ => None,
+            },
+            "linux",
+        );
+        assert_eq!(linux_c.get_env("LC_ALL"), None);
+        assert_eq!(linux_c.get_env("LANG"), Some(OsStr::new("C.UTF-8")));
+        assert_eq!(linux_c.get_env("LC_CTYPE"), Some(OsStr::new("C.UTF-8")));
+
+        // Existing UTF-8 locale is preserved untouched.
+        let mut linux_zh = portable_pty::CommandBuilder::new("sh");
+        linux_zh.env("LANG", "zh_CN.UTF-8");
+        apply_utf8_terminal_env_with(
+            &mut linux_zh,
+            |key| (key == "LANG").then(|| "zh_CN.UTF-8".into()),
+            "linux",
+        );
+        assert_eq!(linux_zh.get_env("LANG"), Some(OsStr::new("zh_CN.UTF-8")));
+
+        // macOS with missing locale -> LANG=en_US.UTF-8 and LC_CTYPE=UTF-8.
+        let mut mac_empty = portable_pty::CommandBuilder::new("zsh");
+        apply_utf8_terminal_env_with(&mut mac_empty, |_| None, "macos");
+        assert_eq!(mac_empty.get_env("LANG"), Some(OsStr::new("en_US.UTF-8")));
+        assert_eq!(mac_empty.get_env("LC_CTYPE"), Some(OsStr::new("UTF-8")));
+
+        // Windows leaves POSIX LANG/LC_* untouched.
+        let mut win = portable_pty::CommandBuilder::new("cmd.exe");
+        win.env_remove("LANG");
+        apply_utf8_terminal_env_with(&mut win, |_| None, "windows");
+        assert_eq!(win.get_env("LANG"), None);
     }
 
     /// Verifies closing a terminal session whose PTY already settled never flips `cancelled` to `true`.

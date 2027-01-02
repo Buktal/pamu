@@ -2098,6 +2098,7 @@ export type HostInfo = {
 	version: string,
 	platform: HostPlatform,
 	logDir: string | null,
+	windowsBuildNumber?: number | null,
 };
 
 /**

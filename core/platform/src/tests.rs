@@ -1559,4 +1559,20 @@ SET "TARGET=%NPX_CLI_JS%"
         assert!(utf8.ends_with(&tail));
         assert!(!tail.is_empty());
     }
+
+    /// Verifies `windows_build_number` reports the true Windows OS build on Windows and `None` on Unix.
+    #[test]
+    fn windows_build_number_matches_platform() {
+        let build = crate::host::windows_build_number();
+        #[cfg(windows)]
+        {
+            let value = build.expect("Windows host must report a positive OS build number");
+            assert!(
+                value >= 10_000,
+                "expected Windows 10/11 build number >= 10000, got {value}"
+            );
+        }
+        #[cfg(not(windows))]
+        assert_eq!(build, None);
+    }
 }

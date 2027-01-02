@@ -121,6 +121,7 @@ pub fn shell_host_info(main: MainWindow, host: State<'_, DesktopHost>) -> HostRe
         version: app.package_info().version.to_string(),
         platform: HostPlatform::current(),
         log_dir,
+        windows_build_number: pamu_platform::host::windows_build_number(),
     })
 }
 

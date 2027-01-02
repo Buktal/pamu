@@ -149,6 +149,9 @@ pub struct HostInfo {
     pub version: String,
     pub platform: HostPlatform,
     pub log_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub windows_build_number: Option<u32>,
 }
 
 /// Native macOS menu bar actions emitted to the main window on `pamu://menu-action`.
