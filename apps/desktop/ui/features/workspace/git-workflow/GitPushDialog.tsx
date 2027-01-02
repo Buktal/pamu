@@ -136,6 +136,14 @@ function GitPushDialogFooter({
       >
         <Button
           type="button"
+          variant="outline"
+          data-testid="git-push-background"
+          onClick={onClose}
+        >
+          {t("git.pushRunInBackgroundAction")}
+        </Button>
+        <Button
+          type="button"
           variant="destructive-outline"
           data-testid="git-push-cancel-active"
           disabled={cancellingPush}
@@ -505,14 +513,14 @@ export function GitPushDialog() {
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !pushing) {
+        if (!nextOpen) {
           gitWorkflowStore.getState().closePushDialog();
         }
       }}
     >
       <AppDialogContent
         data-testid="git-push-dialog"
-        showCloseButton={!pushing}
+        showCloseButton
         className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
         <GitPushDialogBody

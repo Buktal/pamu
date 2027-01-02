@@ -134,6 +134,8 @@ function HomeWorkspacePopover({
               onChange={(event) =>
                 picker.handleSearchChange(event.target.value)
               }
+              onCompositionStart={picker.handleCompositionStart}
+              onCompositionEnd={picker.handleCompositionEnd}
               onKeyDown={picker.handleKeyDown}
               className="text-sm"
             />

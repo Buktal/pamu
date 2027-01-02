@@ -6,36 +6,36 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use pamu_agent_runtime::extensions::mcp_probe::env_expand::expand_user_remote_url;
-use pamu_platform::http::is_loopback_url;
 use pamu_provider_api::{ExternalMcpAuthConfig, ExternalMcpTransportConfig, McpOAuthStatus};
-use rmcp::transport::auth::{
-    AuthError, AuthorizationManager, CredentialStore, OAuthAddressPolicy, OAuthClientConfig,
-};
+use rmcp::transport::auth::{AuthError, AuthorizationManager, CredentialStore, OAuthClientConfig};
 use tokio::{net::TcpListener, sync::Mutex as TokioMutex};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
 
+pub(super) use super::http_client::validate_oauth_authorization_url;
 use super::{
     callback::await_loopback_oauth_callback,
-    credential_store::{RevocationEpochGuard, VaultOAuthCredentialStore, oauth_credentials_ref},
+    credential_store::{
+        DiscoveryMetadataCache, RevocationEpochGuard, VaultOAuthCredentialStore,
+        extract_access_token, extract_fresh_cached_access_token, load_oauth_client_secret_blocking,
+        oauth_credentials_ref,
+    },
     http_client::SharedPoolOAuthHttpClient,
 };
 
 /// Maximum duration waiting for the user to complete OAuth browser sign-in on the loopback callback.
 pub(super) const OAUTH_INTERACTIVE_LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-
-/// Proactive refresh buffer before cached access-token expiry (60 s).
-const OAUTH_PROACTIVE_REFRESH_BUFFER_SECS: u64 = 60;
 
 /// Placeholder redirect URI used when configuring a confidential client strictly for token refresh.
 const REFRESH_ONLY_REDIRECT_URI: &str = "http://127.0.0.1/callback";
@@ -92,6 +92,7 @@ pub struct OutboundOAuthManager {
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
     server_states: StdMutex<HashMap<String, ServerOAuthSyncState>>,
+    discovery_cache: DiscoveryMetadataCache,
     login_seq: AtomicU64,
     active_logins: StdMutex<HashMap<String, (u64, CancellationToken)>>,
     expired_servers: StdMutex<HashSet<String>>,
@@ -106,6 +107,7 @@ impl OutboundOAuthManager {
             settings,
             secrets,
             server_states: StdMutex::new(HashMap::new()),
+            discovery_cache: DiscoveryMetadataCache::default(),
             login_seq: AtomicU64::new(1),
             active_logins: StdMutex::new(HashMap::new()),
             expired_servers: StdMutex::new(HashSet::new()),
@@ -161,7 +163,7 @@ impl OutboundOAuthManager {
         open_browser: F,
     ) -> Result<McpOAuthStatus, OAuthManagerError>
     where
-        F: FnOnce(&str) -> Result<(), String>,
+        F: FnOnce(&str) -> Result<(), String> + Send + 'static,
     {
         let snapshot = self.load_oauth_snapshot(server_id)?;
         let (login_id, login_cancel) = self.begin_login_slot(server_id);
@@ -194,10 +196,12 @@ impl OutboundOAuthManager {
     }
 
     /// Signs out `server_id`: cancels any active login, wipes stored OAuth credentials from
-    /// `settings.json` + `secrets.enc`, and immediately severs all live `/mcp/up/<id>` streams.
+    /// `settings.json` + `secrets.enc`, and immediately severs all live `/mcp/up/<id>` streams
+    /// without expanding `${env:VAR}` templates in the server URL.
     pub fn sign_out(&self, server_id: &str) -> Result<(), OAuthManagerError> {
-        let _ = self.load_oauth_snapshot(server_id)?;
+        let _ = self.read_oauth_server_config(server_id, false)?;
         let _ = self.cancel_login(server_id);
+        self.discovery_cache.remove(server_id);
         self.expired_servers
             .lock()
             .expect("lock poisoned")
@@ -219,10 +223,11 @@ impl OutboundOAuthManager {
             .insert(server_id.to_string());
     }
 
-    /// Synchronously clears in-memory login/expired state and severs live gateway streams for `server_id`.
+    /// Synchronously clears in-memory login/expired/discovery state and severs live gateway streams for `server_id`.
     pub fn notify_server_changed(&self, server_id: &str) {
         self.bump_server_epoch(server_id, true);
         let _ = self.cancel_login(server_id);
+        self.discovery_cache.remove(server_id);
         self.expired_servers
             .lock()
             .expect("lock poisoned")
@@ -242,8 +247,8 @@ impl OutboundOAuthManager {
         self.fire_revokers(None);
     }
 
-    /// Synchronously cancels all active logins, clears expired state, and aborts all live OAuth
-    /// gateway streams when `reset_credentials_vault_with_hook` wipes `secrets.enc`.
+    /// Synchronously cancels all active logins, clears expired/discovery state, and aborts all live
+    /// OAuth gateway streams when `reset_credentials_vault_with_hook` wipes `secrets.enc`.
     pub fn on_vault_reset(&self) {
         self.vault_reset_epoch.fetch_add(1, Ordering::AcqRel);
         {
@@ -252,6 +257,7 @@ impl OutboundOAuthManager {
                 ct.cancel();
             }
         }
+        self.discovery_cache.clear();
         self.expired_servers.lock().expect("lock poisoned").clear();
         let drained: Vec<ServerOAuthSyncState> = self
             .server_states
@@ -298,6 +304,17 @@ impl OutboundOAuthManager {
         }
 
         let mut manager = self.build_auth_manager(server_id, &snapshot).await?;
+        if let Some(cached) = self.discovery_cache.get(server_id, &snapshot.url) {
+            manager.set_metadata(cached);
+        } else {
+            let resolution = manager
+                .resolve_metadata()
+                .await
+                .map_err(|err| classify_auth_error(server_id, self, err))?;
+            self.discovery_cache
+                .put(server_id, &snapshot.url, resolution.metadata.clone());
+            manager.set_metadata(resolution.metadata);
+        }
         let has_stored = manager
             .initialize_from_store()
             .await
@@ -317,7 +334,10 @@ impl OutboundOAuthManager {
                     .remove(server_id);
                 Ok(Zeroizing::new(token))
             }
-            Err(err) => Err(classify_auth_error(server_id, self, err)),
+            Err(err) => {
+                self.discovery_cache.remove(server_id);
+                Err(classify_auth_error(server_id, self, err))
+            }
         }
     }
 
@@ -363,11 +383,19 @@ impl OutboundOAuthManager {
                 self.caller_locked_credential_store(server_id),
             )
             .await?;
-        let resolution = manager
-            .resolve_metadata_from_challenge(www_authenticate)
-            .await
-            .map_err(|err| classify_auth_error(server_id, self, err))?;
-        manager.set_metadata(resolution.metadata);
+        if www_authenticate.is_none()
+            && let Some(cached) = self.discovery_cache.get(server_id, &snapshot.url)
+        {
+            manager.set_metadata(cached);
+        } else {
+            let resolution = manager
+                .resolve_metadata_from_challenge(www_authenticate)
+                .await
+                .map_err(|err| classify_auth_error(server_id, self, err))?;
+            self.discovery_cache
+                .put(server_id, &snapshot.url, resolution.metadata.clone());
+            manager.set_metadata(resolution.metadata);
+        }
         let has_stored = manager
             .initialize_from_store()
             .await
@@ -396,11 +424,15 @@ impl OutboundOAuthManager {
                     .remove(server_id);
                 Ok(Zeroizing::new(token))
             }
-            Err(err) => Err(classify_auth_error(server_id, self, err)),
+            Err(err) => {
+                self.discovery_cache.remove(server_id);
+                Err(classify_auth_error(server_id, self, err))
+            }
         }
     }
 
-    /// Executes the interactive PKCE authorization flow against a single-shot loopback callback listener.
+    /// Executes the interactive PKCE authorization flow against a single-shot loopback callback
+    /// listener, honoring `cancel` promptly across discovery, registration, callback, and token exchange.
     async fn run_interactive_login_inner<F>(
         &self,
         server_id: &str,
@@ -409,8 +441,11 @@ impl OutboundOAuthManager {
         cancel: CancellationToken,
     ) -> Result<McpOAuthStatus, OAuthManagerError>
     where
-        F: FnOnce(&str) -> Result<(), String>,
+        F: FnOnce(&str) -> Result<(), String> + Send + 'static,
     {
+        if cancel.is_cancelled() {
+            return Err(OAuthManagerError::Cancelled);
+        }
         let callback_listener = TcpListener::bind(("127.0.0.1", 0))
             .await
             .map_err(|err| OAuthManagerError::AuthFailed(format!("Loopback bind failed: {err}")))?;
@@ -420,31 +455,43 @@ impl OutboundOAuthManager {
             .port();
         let redirect_uri = format!("http://127.0.0.1:{callback_port}/callback");
 
-        let mut manager = self
-            .build_auth_manager(server_id, snapshot)
-            .await
-            .map_err(|err| OAuthManagerError::AuthFailed(format!("{err:?}")))?;
-        let resolution = manager
-            .resolve_metadata()
-            .await
-            .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
+        let mut manager = await_cancellable(&cancel, async {
+            self.build_auth_manager(server_id, snapshot)
+                .await
+                .map_err(|err| OAuthManagerError::AuthFailed(format!("{err:?}")))
+        })
+        .await?;
+        let resolution = await_cancellable(&cancel, async {
+            manager
+                .resolve_metadata()
+                .await
+                .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))
+        })
+        .await?;
+        self.discovery_cache
+            .put(server_id, &snapshot.url, resolution.metadata.clone());
         manager.set_metadata(resolution.metadata);
 
         let scope_refs: Vec<&str> = snapshot.scopes.iter().map(String::as_str).collect();
         if let Some(client_id) = snapshot.client_id.as_deref() {
             let mut client_cfg = OAuthClientConfig::new(client_id, &redirect_uri)
                 .with_scopes(snapshot.scopes.clone());
-            if let Some(secret) = self.hydrate_client_secret(snapshot).await? {
+            if let Some(secret) =
+                await_cancellable(&cancel, self.hydrate_client_secret(snapshot)).await?
+            {
                 client_cfg = client_cfg.with_client_secret((*secret).clone());
             }
             manager
                 .configure_client(client_cfg)
                 .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
         } else {
-            let registered = manager
-                .register_client("Pamu", &redirect_uri, &scope_refs)
-                .await
-                .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
+            let registered = await_cancellable(&cancel, async {
+                manager
+                    .register_client("Pamu", &redirect_uri, &scope_refs)
+                    .await
+                    .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))
+            })
+            .await?;
             manager
                 .configure_client(registered)
                 .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
@@ -452,22 +499,35 @@ impl OutboundOAuthManager {
 
         let base_url = reqwest::Url::parse(&snapshot.url)
             .map_err(|err| OAuthManagerError::AuthFailed(format!("Invalid MCP URL: {err}")))?;
-        let auth_url = manager
-            .get_authorization_url(&scope_refs)
-            .await
-            .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
+        let auth_url = await_cancellable(&cancel, async {
+            manager
+                .get_authorization_url(&scope_refs)
+                .await
+                .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))
+        })
+        .await?;
         let auth_url = validate_oauth_authorization_url(&auth_url, &base_url)?;
-        open_browser(&auth_url).map_err(OAuthManagerError::BrowserOpenFailed)?;
-
-        let callback = await_loopback_oauth_callback(callback_listener, cancel).await?;
-        manager
-            .exchange_code_for_token_with_issuer(
-                &callback.code,
-                &callback.state,
-                callback.iss.as_deref(),
-            )
+        if cancel.is_cancelled() {
+            return Err(OAuthManagerError::Cancelled);
+        }
+        let browser_url = auth_url.clone();
+        tokio::task::spawn_blocking(move || open_browser(&browser_url))
             .await
-            .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))?;
+            .map_err(|err| OAuthManagerError::BrowserOpenFailed(err.to_string()))?
+            .map_err(OAuthManagerError::BrowserOpenFailed)?;
+
+        let callback = await_loopback_oauth_callback(callback_listener, cancel.clone()).await?;
+        await_cancellable(&cancel, async {
+            manager
+                .exchange_code_for_token_with_issuer(
+                    &callback.code,
+                    &callback.state,
+                    callback.iss.as_deref(),
+                )
+                .await
+                .map_err(|err| OAuthManagerError::AuthFailed(err.to_string()))
+        })
+        .await?;
 
         Ok(McpOAuthStatus::SignedIn)
     }
@@ -511,9 +571,9 @@ impl OutboundOAuthManager {
         let Some(client_id) = snapshot.client_id.as_deref() else {
             return Ok(());
         };
-        let Some(secret) = self
-            .load_client_secret_blocking(snapshot.client_secret_ref.as_deref())
-            .await?
+        let Some(secret) =
+            load_oauth_client_secret_blocking(&self.secrets, snapshot.client_secret_ref.as_deref())
+                .await?
         else {
             return Ok(());
         };
@@ -530,7 +590,7 @@ impl OutboundOAuthManager {
         &self,
         snapshot: &OAuthServerSnapshot,
     ) -> Result<Option<Zeroizing<String>>, OAuthManagerError> {
-        self.load_client_secret_blocking(snapshot.client_secret_ref.as_deref())
+        load_oauth_client_secret_blocking(&self.secrets, snapshot.client_secret_ref.as_deref())
             .await
             .map_err(|err| match err {
                 OAuthAccessError::ReauthRequired(msg) | OAuthAccessError::Transient(msg) => {
@@ -542,36 +602,12 @@ impl OutboundOAuthManager {
             })
     }
 
-    /// Reads an optional `client_secret` from `secrets.enc` via `spawn_blocking`.
-    async fn load_client_secret_blocking(
-        &self,
-        secret_ref: Option<&str>,
-    ) -> Result<Option<Zeroizing<String>>, OAuthAccessError> {
-        let Some(secret_ref) = secret_ref.map(str::to_string) else {
-            return Ok(None);
-        };
-        let secrets = Arc::clone(&self.secrets);
-        let secret = tokio::task::spawn_blocking(move || {
-            let map = secrets
-                .get_many(std::slice::from_ref(&secret_ref))
-                .map_err(|err| OAuthAccessError::Transient(err.summary().to_string()))?;
-            let Some(value) = map.get(&secret_ref) else {
-                return Err(OAuthAccessError::ReauthRequired(
-                    "OAuth client secret is missing from credential vault".to_string(),
-                ));
-            };
-            Ok(value.clone())
-        })
-        .await
-        .map_err(|err| OAuthAccessError::Transient(err.to_string()))??;
-        Ok(Some(secret))
-    }
-
-    /// Loads an OAuth server's non-secret snapshot strictly from Streamable HTTP `UserPamu` settings
-    /// and expands `${env:VAR}` templates in its endpoint URL.
-    fn load_oauth_snapshot(
+    /// Loads an OAuth server's non-secret snapshot strictly from Streamable HTTP `UserPamu` settings,
+    /// optionally expanding `${env:VAR}` templates in its endpoint URL (`false` for `sign_out`).
+    fn read_oauth_server_config(
         &self,
         server_id: &str,
+        expand_url: bool,
     ) -> Result<OAuthServerSnapshot, OAuthManagerError> {
         self.settings.with_current(|cfg| {
             let server = cfg
@@ -586,13 +622,17 @@ impl OutboundOAuthManager {
                         scopes,
                         ..
                     } => {
-                        let expanded_url = expand_user_remote_url(&remote.url).map_err(|err| {
-                            OAuthManagerError::AuthFailed(format!(
-                                "Failed to expand OAuth MCP endpoint URL: {err:?}"
-                            ))
-                        })?;
+                        let url = if expand_url {
+                            expand_user_remote_url(&remote.url).map_err(|err| {
+                                OAuthManagerError::AuthFailed(format!(
+                                    "Failed to expand OAuth MCP endpoint URL: {err:?}"
+                                ))
+                            })?
+                        } else {
+                            remote.url.clone()
+                        };
                         Ok(OAuthServerSnapshot {
-                            url: expanded_url,
+                            url,
                             client_id: client_id.clone(),
                             client_secret_ref: client_secret_ref.clone(),
                             scopes: scopes.clone(),
@@ -605,6 +645,14 @@ impl OutboundOAuthManager {
                 }
             }
         })
+    }
+
+    /// Loads an OAuth server snapshot with `${env:VAR}` expanded in its endpoint URL.
+    fn load_oauth_snapshot(
+        &self,
+        server_id: &str,
+    ) -> Result<OAuthServerSnapshot, OAuthManagerError> {
+        self.read_oauth_server_config(server_id, true)
     }
 
     /// Returns a `VaultOAuthCredentialStore` bound to `server_id`, its single-flight refresh mutex,
@@ -707,30 +755,16 @@ impl OutboundOAuthManager {
     }
 }
 
-/// Returns a cached access token directly when non-empty and not within the 60 s refresh buffer.
-fn extract_fresh_cached_access_token(
-    stored: &rmcp::transport::auth::StoredCredentials,
-) -> Option<Zeroizing<String>> {
-    let resp = stored.token_response.as_ref()?;
-    let val = serde_json::to_value(resp).ok()?;
-    let obj = val.as_object()?;
-    let token = obj.get("access_token")?.as_str()?.trim();
-    if token.is_empty() {
-        return None;
+/// Awaits `fut` while aborting immediately with `OAuthManagerError::Cancelled` if `cancel` fires.
+async fn await_cancellable<T, F>(cancel: &CancellationToken, fut: F) -> Result<T, OAuthManagerError>
+where
+    F: Future<Output = Result<T, OAuthManagerError>>,
+{
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(OAuthManagerError::Cancelled),
+        res = fut => res,
     }
-    if let Some(expires_in) = obj.get("expires_in").and_then(serde_json::Value::as_u64) {
-        let received_at = stored.token_received_at?;
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        if received_at.saturating_add(expires_in)
-            <= now_secs.saturating_add(OAUTH_PROACTIVE_REFRESH_BUFFER_SECS)
-        {
-            return None;
-        }
-    }
-    Some(Zeroizing::new(token.to_string()))
 }
 
 /// Classifies `rmcp::transport::auth::AuthError` into reauth-required vs transient failure.
@@ -751,42 +785,4 @@ fn classify_auth_error(
         }
         other => OAuthAccessError::Transient(other.to_string()),
     }
-}
-
-/// Extracts the `access_token` string from an `rmcp` OAuth token response without requiring a direct `oauth2` dependency.
-fn extract_access_token(resp: &rmcp::transport::auth::OAuthTokenResponse) -> Option<String> {
-    serde_json::to_value(resp)
-        .ok()
-        .and_then(|val| val.get("access_token")?.as_str().map(str::to_string))
-}
-
-/// Validates an OAuth authorization URL before invoking the OS browser opener.
-pub(super) fn validate_oauth_authorization_url(
-    raw: &str,
-    base_url: &reqwest::Url,
-) -> Result<String, OAuthManagerError> {
-    let fail = |msg: &str| OAuthManagerError::AuthFailed(msg.to_string());
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || raw.chars().any(char::is_control) {
-        return Err(fail(
-            "OAuth authorization URL is empty or has control chars",
-        ));
-    }
-    let parsed = reqwest::Url::parse(trimmed)
-        .map_err(|err| fail(&format!("Invalid OAuth authorization URL: {err}")))?;
-    if !parsed.has_host() {
-        return Err(fail("OAuth authorization URL must include a valid host"));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(fail("OAuth authorization URL must not contain userinfo"));
-    }
-    match parsed.scheme() {
-        "https" => {}
-        "http" if is_loopback_url(&parsed) => {}
-        scheme => return Err(fail(&format!("OAuth URL scheme '{scheme}' is not allowed"))),
-    }
-    if !OAuthAddressPolicy::new(base_url).allows_url(&parsed) {
-        return Err(fail("OAuth authorization URL host is blocked by policy"));
-    }
-    Ok(parsed.into())
 }

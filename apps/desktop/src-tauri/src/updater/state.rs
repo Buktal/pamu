@@ -239,6 +239,11 @@ impl UpdaterData {
         self.set_error(status, ctx, code, msg, id, retry);
     }
 
+    pub(crate) fn apply_install_prepare(&mut self) {
+        self.state.status = Status::Preparing;
+        self.clear_error(false);
+    }
+
     pub(crate) fn apply_install_failure(
         &mut self,
         code: UpdaterMessageCode,

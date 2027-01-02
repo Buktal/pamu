@@ -3,7 +3,8 @@
 use std::{fs, io};
 
 use super::{
-    clear_readonly_if_needed, remove_file_clearing_readonly,
+    fs_removal::clear_readonly_if_needed,
+    remove_file_clearing_readonly,
     time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp},
     unlink_symlink_or_junction,
 };

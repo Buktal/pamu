@@ -47,7 +47,8 @@ use super::policy::{
     compute_download_progress, detect_packaging, evaluate_pre_install_reverify,
     format_install_failure_dialog, is_disabled_env_value, now_utc_iso8601,
     resolve_auto_update_followup, resolve_endpoint_from_raw, sanitize_updater_error,
-    should_emit_progress, validate_https_url,
+    should_emit_progress, should_enable_background_checks, should_run_background_check,
+    validate_https_url,
 };
 pub(crate) use super::state::{DiscoveredRelease, DownloadBudget, UpdaterData};
 
@@ -58,6 +59,25 @@ const DISABLE_AUTO_UPDATE_ENV_VAR: &str = "PAMU_DISABLE_AUTO_UPDATE";
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const PRE_INSTALL_REVERIFY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Attempts to acquire the updater single-flight lock without blocking, returning the current
+/// state snapshot immediately if another updater operation already holds the lock.
+pub(super) fn try_lock_action_or_snapshot<'a>(
+    action_lock: &'a AsyncMutex<()>,
+    inner: &Mutex<UpdaterData>,
+) -> Result<tokio::sync::MutexGuard<'a, ()>, Box<DesktopUpdateState>> {
+    action_lock
+        .try_lock()
+        .map_err(|_| Box::new(inner.lock().expect("lock poisoned").state.clone()))
+}
+
+/// Reports whether an update check must return immediately without mutating state or touching the network.
+pub(super) fn should_skip_update_check(status: Status, background: bool) -> bool {
+    matches!(
+        status,
+        Status::Disabled | Status::Downloading | Status::Preparing | Status::Installing
+    ) || (background && status == Status::Downloaded)
+}
 
 /// Managed Tauri host service wrapping `tauri-plugin-updater` with single-flight orchestration.
 #[derive(Clone)]
@@ -103,26 +123,43 @@ impl UpdateManager {
     }
 
     /// Starts the host-owned startup delay (15s) and 6-hour periodic background update check loop.
+    /// Skips background checks entirely on `Dev` builds or when no valid endpoint is configured.
     pub fn start_background_checks(&self, settings: Arc<SettingsStore>) {
-        if self.endpoint.is_none() {
+        if !should_enable_background_checks(
+            self.endpoint.is_some(),
+            self.get_state().packaging_kind,
+        ) {
             return;
         }
         let host = self.app.state::<DesktopHost>();
-        let (startup_settings, startup_mgr, check_mgr) =
-            (Arc::clone(&settings), self.clone(), self.clone());
+        let (startup_settings, startup_mgr, periodic_mgr, check_mgr) = (
+            Arc::clone(&settings),
+            self.clone(),
+            self.clone(),
+            self.clone(),
+        );
         host.exit.track_background_task(run_periodic_check_loop(
             Duration::from_millis(AUTO_UPDATE_STARTUP_DELAY_MS),
             Duration::from_millis(AUTO_UPDATE_CHECK_INTERVAL_MS),
             host.exit.shutdown_token(),
             move || {
-                startup_settings.current().auto_check_updates
-                    && startup_mgr.get_state().checked_at.is_none()
+                let state = startup_mgr.get_state();
+                state.checked_at.is_none()
+                    && should_run_background_check(
+                        startup_settings.current().auto_check_updates,
+                        state.status,
+                    )
             },
-            move || settings.current().auto_check_updates,
+            move || {
+                should_run_background_check(
+                    settings.current().auto_check_updates,
+                    periodic_mgr.get_state().status,
+                )
+            },
             move || {
                 let mgr = check_mgr.clone();
                 async move {
-                    let _ = mgr.check_for_updates().await;
+                    let _ = mgr.check_for_updates_background().await;
                 }
             },
         ));
@@ -170,17 +207,26 @@ impl UpdateManager {
             .unwrap_or((false, false))
     }
 
-    /// Runs a serialized HTTPS update manifest check via `tauri-plugin-updater`.
+    /// Runs a non-blocking single-flight HTTPS update manifest check via `tauri-plugin-updater`.
     pub async fn check_for_updates(&self) -> DesktopUpdateState {
-        let guard = self.action_lock.lock().await;
+        self.check_for_updates_with_mode(false).await
+    }
+
+    /// Runs a background update check that preserves an already-downloaded verified package.
+    pub(super) async fn check_for_updates_background(&self) -> DesktopUpdateState {
+        self.check_for_updates_with_mode(true).await
+    }
+
+    async fn check_for_updates_with_mode(&self, background: bool) -> DesktopUpdateState {
+        let guard = match try_lock_action_or_snapshot(&self.action_lock, &self.inner) {
+            Ok(guard) => guard,
+            Err(snapshot) => return *snapshot,
+        };
         let Some(endpoint) = self.endpoint.clone() else {
             return self.get_state();
         };
         let current = self.get_state();
-        if matches!(
-            current.status,
-            Status::Disabled | Status::Downloading | Status::Preparing | Status::Installing
-        ) {
+        if should_skip_update_check(current.status, background) {
             return current;
         }
         self.commit_state(|d| d.apply_check_start(now_utc_iso8601()));
@@ -214,7 +260,10 @@ impl UpdateManager {
 
     /// Downloads the discovered update artifact within the 512 MiB ceiling and verifies Ed25519.
     pub async fn download_update(&self) -> DesktopUpdateState {
-        let _guard = self.action_lock.lock().await;
+        let _guard = match try_lock_action_or_snapshot(&self.action_lock, &self.inner) {
+            Ok(guard) => guard,
+            Err(snapshot) => return *snapshot,
+        };
         let Some(endpoint) = self.endpoint.clone() else {
             return self.get_state();
         };
@@ -310,16 +359,16 @@ impl UpdateManager {
             return InstallOutcome::Failed { state };
         };
 
+        // Transition immediately after acquiring the data-action guard so the UI reflects
+        // preparation before the bounded 5-second remote manifest re-verification begins.
+        self.commit_state(UpdaterData::apply_install_prepare);
+
         if let Some(aborted_state) = self.reverify_before_install(&update.version).await {
             return InstallOutcome::Failed {
                 state: aborted_state,
             };
         }
 
-        self.commit_state(|d| {
-            d.state.status = Status::Preparing;
-            d.clear_error(false);
-        });
         diagnostics::info(stage::UPDATER, "开始执行更新前安全退出结算");
         if let Err(code) = self.prepare_safe_exit().await {
             let state = self.fail_and_commit(

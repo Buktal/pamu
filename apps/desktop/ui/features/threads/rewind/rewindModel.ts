@@ -20,6 +20,7 @@ import {
   isRestorableCheckpointStatus,
 } from "@/features/threads/checkpoints/checkpointRestoreModel";
 import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
+import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 
 export type RewindMode =
   "conversation_and_files" | "conversation_only" | "files_only";
@@ -134,9 +135,20 @@ export function findFirstRestorableCheckpointFromTurn(
   return null;
 }
 
+// Reports whether a turn has reached a terminal standard state eligible for historical rewind.
+function isTerminalStandardTurn(turn: Turn): boolean {
+  return (
+    turn.kind !== "compaction" &&
+    (turn.status === "completed" ||
+      turn.status === "failed" ||
+      turn.status === "interrupted")
+  );
+}
+
 // Evaluates whether conversation rewind is available for the target turn and returns the first blocking reason.
 function evaluateConversationAvailability(params: {
   thread: Thread;
+  targetTurn: Turn | null;
   precedingTurn: Turn | null;
   liveCapabilities: ProviderCapabilities | null;
   hasActiveWork: boolean;
@@ -146,6 +158,7 @@ function evaluateConversationAvailability(params: {
 }): RewindConversationUnavailableReason | null {
   const {
     thread,
+    targetTurn,
     precedingTurn,
     liveCapabilities,
     hasActiveWork,
@@ -153,28 +166,44 @@ function evaluateConversationAvailability(params: {
     hasPendingInteraction,
     availableInstanceIds,
   } = params;
-  if (hasActiveWork) return "active_turn";
   if (hasActiveCompaction) return "active_compaction";
   if (hasPendingInteraction) return "pending_interaction";
+  // Completed historical turns remain rewindable while a later standard turn streams;
+  // only non-terminal target turns (or unresolved targets during active work) are blocked.
+  if (targetTurn ? !isTerminalStandardTurn(targetTurn) : hasActiveWork) {
+    return "active_turn";
+  }
+  const targetInstanceId =
+    (precedingTurn ? precedingTurn.instanceId : targetTurn?.instanceId) ??
+    thread.instanceId;
   if (
-    availableInstanceIds &&
-    thread.instanceId &&
-    !availableInstanceIds.has(thread.instanceId)
+    (availableInstanceIds &&
+      targetInstanceId &&
+      !availableInstanceIds.has(targetInstanceId)) ||
+    (targetInstanceId === thread.instanceId && thread.instanceDeleted)
   ) {
     return "missing_provider_instance";
   }
-  if (liveCapabilities && !liveCapabilities.forkAtTurn) {
+  // Turn-1 rewind spawns a clean zero-turn child thread without invoking native session fork.
+  if (!precedingTurn) {
+    return null;
+  }
+  const targetProviderId = precedingTurn.provider ?? thread.provider.provider;
+  const isLiveCaps =
+    liveCapabilities !== null && targetProviderId === thread.provider.provider;
+  const effectiveCapabilities = isLiveCaps
+    ? liveCapabilities
+    : getDefaultProviderCapabilities(targetProviderId);
+  if (
+    !effectiveCapabilities.forkAtTurn ||
+    (!effectiveCapabilities.forkSession &&
+      !(effectiveCapabilities.dynamicCapabilities && !isLiveCaps))
+  ) {
     return "unsupported_provider";
   }
-  if (precedingTurn) {
-    if (!thread.nativeSessionId) return "missing_native_session";
-    if (
-      precedingTurn.status !== "completed" &&
-      precedingTurn.status !== "interrupted" &&
-      precedingTurn.status !== "failed"
-    ) {
-      return "incomplete_preceding_turn";
-    }
+  if (!thread.nativeSessionId) return "missing_native_session";
+  if (!isTerminalStandardTurn(precedingTurn)) {
+    return "incomplete_preceding_turn";
   }
   return null;
 }
@@ -200,6 +229,8 @@ export function evaluateRewindAvailability(
   params: EvaluateRewindAvailabilityParams,
 ): RewindAvailability {
   const isGitRepo = Boolean(params.workspace?.isGitRepo);
+  const targetTurn =
+    params.turns.find((turn) => turn.id === params.targetTurnId) ?? null;
   const precedingTurn = findPrecedingStandardTurn(
     params.turns,
     params.targetTurnId,
@@ -213,6 +244,7 @@ export function evaluateRewindAvailability(
 
   const conversationUnavailableReason = evaluateConversationAvailability({
     thread: params.thread,
+    targetTurn,
     precedingTurn,
     liveCapabilities: params.liveCapabilities,
     hasActiveWork: params.hasActiveWork,
@@ -261,6 +293,19 @@ export function evaluateRewindAvailability(
     conversationAndFilesAllowed,
     defaultMode,
   };
+}
+
+// Reports whether turn-level edit-and-resend should skip the rewind dialog and load directly into the composer.
+export function shouldSkipRewindDialogForTurn(
+  availability: RewindAvailability,
+  composerEditable: boolean,
+): boolean {
+  return (
+    composerEditable &&
+    !availability.conversationAllowed &&
+    !availability.filesAllowed &&
+    !availability.conversationAndFilesAllowed
+  );
 }
 
 // Reports whether the unified rewind dialog primary CTA can be submitted in the current mode.

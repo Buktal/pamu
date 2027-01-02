@@ -98,6 +98,19 @@ export function getExecutionRootTerminalState(
   return byRoot[rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
 }
 
+// Finds the execution-root key currently owning `terminalId`, if present.
+export function findTerminalOwningRootKey(
+  byRoot: Record<string, ExecutionRootTerminalState>,
+  terminalId: string,
+): string | null {
+  for (const [rootKey, slice] of Object.entries(byRoot)) {
+    if (slice.tabs.some((tab) => tab.terminalId === terminalId)) {
+      return rootKey;
+    }
+  }
+  return null;
+}
+
 // Filters a split layout down to unique existing tabs and collapses to null when fewer than 2 panes remain.
 export function reconcileSplitLayout(
   tabs: readonly TerminalSessionInfo[],

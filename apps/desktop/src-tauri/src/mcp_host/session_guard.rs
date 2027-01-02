@@ -76,11 +76,19 @@ impl SessionAuthGuardConfig {
     }
 }
 
+/// Distinguishes active POST requests from passive GET SSE notification streams inside a session.
+#[derive(Clone, Copy)]
+enum SessionActivityKind {
+    Post,
+    GetStream,
+}
+
 /// Bookkeeping for one active stateful MCP HTTP session inside [`GuardState`].
 struct TrackedSession {
     credential_id: String,
     last_activity: Instant,
-    active_streams: usize,
+    active_posts: usize,
+    active_get_streams: usize,
     cancel: CancellationToken,
 }
 
@@ -108,19 +116,27 @@ impl Default for GuardState {
     }
 }
 
-/// RAII guard decrementing `active_streams` and stamping `last_activity` when a session stream ends.
+/// RAII guard decrementing `active_posts` or `active_get_streams` when a session stream ends.
 struct SessionActivityGuard {
     state: Arc<StdMutex<GuardState>>,
     session_id: SessionId,
+    kind: SessionActivityKind,
 }
 
 impl Drop for SessionActivityGuard {
-    /// Marks one stream on `session_id` finished and updates its idle timestamp.
+    /// Marks one stream on `session_id` finished and updates `last_activity` for completed POSTs.
     fn drop(&mut self) {
         let mut guard = self.state.lock().expect("lock poisoned");
         if let Some(session) = guard.sessions.get_mut(&self.session_id) {
-            session.active_streams = session.active_streams.saturating_sub(1);
-            session.last_activity = Instant::now();
+            match self.kind {
+                SessionActivityKind::Post => {
+                    session.active_posts = session.active_posts.saturating_sub(1);
+                    session.last_activity = Instant::now();
+                }
+                SessionActivityKind::GetStream => {
+                    session.active_get_streams = session.active_get_streams.saturating_sub(1);
+                }
+            }
         }
     }
 }
@@ -222,6 +238,11 @@ where
     /// Returns the count of currently tracked stateful sessions.
     pub fn active_session_count(&self) -> usize {
         self.state.lock().expect("lock poisoned").sessions.len()
+    }
+
+    /// Returns the configured idle session eviction timeout.
+    pub const fn idle_timeout(&self) -> Duration {
+        self.config.idle_timeout
     }
 
     /// Synchronously revokes all stateful sessions and cancels all in-flight stateless calls
@@ -358,7 +379,7 @@ where
             .await
     }
 
-    /// Validates route path, Host allowlist, Origin rejection, Bearer auth, shutdown, and session binding.
+    /// Validates route path, Origin rejection, Bearer auth, Host allowlist, shutdown, and session binding.
     fn check_preflight<B>(
         &self,
         request: &Request<B>,
@@ -366,13 +387,26 @@ where
         if request.uri().path() != EXTERNAL_MCP_PATH {
             return Err(text_response(StatusCode::NOT_FOUND, "Not Found"));
         }
-        validate_host_header(self.config.host_policy, request.headers(), request.uri())?;
         validate_origin_rejected(request.headers())?;
         let bearer = extract_bearer_token(request.headers())?;
-        let credential_id = self
-            .verifier
-            .verify(bearer)
-            .ok_or_else(unauthorized_response)?;
+        let credential_id = match self.config.host_policy {
+            HostAllowlistPolicy::Loopback { .. } => {
+                validate_host_header(self.config.host_policy, request.headers(), request.uri())?;
+                self.verifier
+                    .verify(bearer)
+                    .ok_or_else(unauthorized_response)?
+            }
+            HostAllowlistPolicy::Lan { .. } => {
+                // Strong-auth LAN mode enforces high-entropy Bearer auth before permitting
+                // CGNAT and restricted LAN hostnames.
+                let cred_id = self
+                    .verifier
+                    .verify(bearer)
+                    .ok_or_else(unauthorized_response)?;
+                validate_host_header(self.config.host_policy, request.headers(), request.uri())?;
+                cred_id
+            }
+        };
         if self.shutdown.is_cancelled() {
             return Err(service_unavailable_response(
                 "Local MCP HTTP server is shutting down",
@@ -430,11 +464,23 @@ where
             }
             return response;
         }
+        let kind = if method == Method::POST {
+            SessionActivityKind::Post
+        } else {
+            SessionActivityKind::GetStream
+        };
         let tracked = {
             let mut guard = self.state.lock().expect("lock poisoned");
             guard.sessions.get_mut(&session_id).map(|session| {
-                session.active_streams += 1;
-                session.last_activity = Instant::now();
+                match kind {
+                    SessionActivityKind::Post => {
+                        session.active_posts += 1;
+                        session.last_activity = Instant::now();
+                    }
+                    SessionActivityKind::GetStream => {
+                        session.active_get_streams += 1;
+                    }
+                }
                 session.cancel.clone()
             })
         };
@@ -444,6 +490,7 @@ where
         let activity_guard = SessionActivityGuard {
             state: Arc::clone(&self.state),
             session_id,
+            kind,
         };
         let response = tokio::select! {
             biased;
@@ -500,7 +547,8 @@ where
                     TrackedSession {
                         credential_id,
                         last_activity: Instant::now(),
-                        active_streams: 1,
+                        active_posts: 1,
+                        active_get_streams: 0,
                         cancel: session_ct.clone(),
                     },
                 );
@@ -515,6 +563,7 @@ where
         let activity_guard = SessionActivityGuard {
             state: Arc::clone(&self.state),
             session_id,
+            kind: SessionActivityKind::Post,
         };
         wrap_response_body(
             response,
@@ -566,7 +615,9 @@ where
                 let oldest_idle = guard
                     .sessions
                     .iter()
-                    .filter(|(_, session)| session.active_streams == 0)
+                    .filter(|(_, session)| {
+                        session.active_posts == 0 && session.active_get_streams == 0
+                    })
                     .min_by_key(|(_, session)| session.last_activity)
                     .map(|(id, _)| id.clone());
                 match oldest_idle {
@@ -592,14 +643,15 @@ where
         }
     }
 
-    /// Removes idle sessions exceeding `config.idle_timeout` synchronously and cancels their tokens.
+    /// Removes idle sessions exceeding `config.idle_timeout` with zero active POSTs synchronously
+    /// and cancels their tokens (allowing passive idle GET SSE streams to be evicted cleanly).
     fn remove_expired_idle_sessions(&self, now: Instant) -> Vec<SessionId> {
         let mut guard = self.state.lock().expect("lock poisoned");
         let expired: Vec<SessionId> = guard
             .sessions
             .iter()
             .filter(|(_, session)| {
-                session.active_streams == 0
+                session.active_posts == 0
                     && now.saturating_duration_since(session.last_activity)
                         >= self.config.idle_timeout
             })

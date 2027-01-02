@@ -137,7 +137,8 @@ impl WorktreeRemovalGate {
 
 /// Canonicalizes `path` when present on disk and normalizes separators/casing into a stable key.
 fn canonical_or_normalized_key(path: &Path) -> String {
-    let resolved = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolved =
+        pamu_platform::paths::canonicalize_normalized(path).unwrap_or_else(|_| path.to_path_buf());
     normalize_identity_key(&resolved.to_string_lossy().replace('\\', "/"))
 }
 

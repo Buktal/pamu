@@ -115,8 +115,7 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
         let secret_map = if secret_refs.is_empty() {
             std::collections::HashMap::new()
         } else {
-            self.secrets
-                .get_many(&secret_refs)
+            crate::host_store::secrets::run_blocking_inline(|| self.secrets.get_many(&secret_refs))
                 .map_err(|err| InstanceResolveError::Invalid(err.summary().to_string()))?
         };
         let hydrated = Self::hydrate_instance_secrets(instance, &secret_map)
@@ -148,8 +147,9 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             provider_config: Some(instance.config.without_secret_refs()),
         };
 
-        let acp_registry_launch =
-            resolve_acp_registry_launch_hint(&self.data_dir, &instance.config);
+        let acp_registry_launch = crate::host_store::secrets::run_blocking_inline(|| {
+            resolve_acp_registry_launch_hint(&self.data_dir, &instance.config)
+        });
 
         let runtime_launch = ResolvedProviderLaunch {
             spec: ProviderLaunchSpec {

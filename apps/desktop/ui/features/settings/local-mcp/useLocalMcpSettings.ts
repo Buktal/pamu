@@ -18,9 +18,6 @@ import {
   getLocalMcpState,
   previewLocalMcpClientConfig,
   readLocalMcpHttpToken,
-  rebindLocalMcpHttpPort,
-  regenerateLocalMcpHttpToken,
-  updateLocalMcpSettings,
   writeLocalMcpClientConfig,
 } from "@/agent/shell";
 import { extractErrorMessage } from "@/i18n";
@@ -194,16 +191,15 @@ export function useLocalMcpSettings(): LocalMcpSettingsController {
   }, [activePortText]);
 
   const runMutation = useCallback(
-    async (task: () => Promise<LocalMcpStateSnapshot>) => {
+    async (task: () => Promise<LocalMcpStateSnapshot | null>) => {
       if (busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
       try {
         const snapshot = await task();
-        queryClient.setQueryData(LOCAL_MCP_STATE_QUERY_KEY, snapshot);
-        useSettingsStore.getState().syncLocalMcpSettings(snapshot.settings);
-      } catch (error) {
-        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        if (snapshot !== null) {
+          queryClient.setQueryData(LOCAL_MCP_STATE_QUERY_KEY, snapshot);
+        }
       } finally {
         busyRef.current = false;
         setBusy(false);
@@ -214,7 +210,9 @@ export function useLocalMcpSettings(): LocalMcpSettingsController {
 
   const onPatchSettings = useCallback(
     (patch: LocalMcpSettingsPatch) =>
-      runMutation(() => updateLocalMcpSettings(patch)),
+      runMutation(() =>
+        useSettingsStore.getState().updateLocalMcpSettings(patch),
+      ),
     [runMutation],
   );
 
@@ -259,12 +257,17 @@ export function useLocalMcpSettings(): LocalMcpSettingsController {
     },
     onCommitPort,
     onPatchSettings,
-    onRebindFreePort: () => runMutation(() => rebindLocalMcpHttpPort()),
+    onRebindFreePort: () =>
+      runMutation(() => useSettingsStore.getState().rebindLocalMcpHttpPort()),
     onCopyHttpToken,
     onRegenerateHttpToken: () =>
       runMutation(async () => {
-        const next = await regenerateLocalMcpHttpToken();
-        appToast.success(t("localMcp.tokenRegeneratedToast"));
+        const next = await useSettingsStore
+          .getState()
+          .regenerateLocalMcpHttpToken();
+        if (next !== null) {
+          appToast.success(t("localMcp.tokenRegeneratedToast"));
+        }
         return next;
       }),
   };

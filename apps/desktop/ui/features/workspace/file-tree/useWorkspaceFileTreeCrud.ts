@@ -9,9 +9,11 @@ import type { StoreApi, UseBoundStore } from "zustand";
 import {
   createWorkspaceDirectory,
   createWorkspaceFile,
+  deleteWorkspaceEntryPermanently,
   renameWorkspaceEntry,
   trashWorkspaceEntry,
 } from "@/agent/client";
+import { hasCommandFailureCode } from "@/agent/errors";
 import {
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
@@ -23,6 +25,7 @@ import {
 import { extractErrorMessage } from "@/i18n";
 import {
   type ExecutionRootContext,
+  type ExecutionRootTarget,
   extractPathBasename,
   getAncestorDirs,
   getParentRelativeDir,
@@ -38,11 +41,19 @@ import {
 } from "./fileTreeModel";
 import type { UseWorkspaceFileTreeResult } from "./useWorkspaceFileTree";
 
+export type WorkspaceFileDeleteMode = "trash" | "permanent";
+
+export type TrashConfirmationOutcome =
+  | { kind: "deleted"; mode: WorkspaceFileDeleteMode }
+  | { kind: "require_permanent_confirmation" }
+  | { kind: "error"; error: unknown };
+
 export interface UseWorkspaceFileTreeCrudResult {
   editSession: InlineTreeEditSession | null;
   inlineError: string | null;
   submitting: boolean;
   pendingTrashTarget: WorkspaceDirectoryEntry | null;
+  pendingTrashMode: WorkspaceFileDeleteMode;
   pendingTrashDirtyCount: number;
   trashing: boolean;
   clearInlineError: () => void;
@@ -148,30 +159,48 @@ async function executeRenameMutation(params: {
   tree.selectPath(result.relativePath);
 }
 
-// Executes an OS trash IPC call, closes affected preview/layout tabs, and refreshes the parent folder.
-async function executeTrashMutation(params: {
-  executionRoot: ExecutionRootContext;
+// Executes an OS trash or confirmed permanent delete IPC call, closes affected preview/layout tabs,
+// refreshes the parent folder, or signals permanent-delete escalation strictly on `trash_unavailable`.
+export async function executeWorkspaceEntryDeleteAction(params: {
+  executionRoot: ExecutionRootTarget;
   target: WorkspaceDirectoryEntry;
+  mode: WorkspaceFileDeleteMode;
   nextFocusPath: string | null;
-  tree: UseWorkspaceFileTreeResult;
+  tree: Pick<UseWorkspaceFileTreeResult, "refreshDirectories" | "selectPath">;
   previewStore: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
-}): Promise<void> {
-  const { executionRoot, target, nextFocusPath, tree, previewStore } = params;
-  const result = await trashWorkspaceEntry({
-    workspaceId: executionRoot.workspaceId,
-    relativePath: target.relativePath,
-    worktreePath: executionRoot.worktreePath,
-  });
-  previewStore
-    .getState()
-    .closeTabsForPath(executionRoot.rootKey, result.relativePath);
-  if (previewStore === useWorkspaceFilePreviewStore) {
-    useLayoutStore
+}): Promise<TrashConfirmationOutcome> {
+  const { executionRoot, target, mode, nextFocusPath, tree, previewStore } =
+    params;
+  try {
+    const result =
+      mode === "permanent"
+        ? await deleteWorkspaceEntryPermanently({
+            workspaceId: executionRoot.workspaceId,
+            relativePath: target.relativePath,
+            worktreePath: executionRoot.worktreePath,
+          })
+        : await trashWorkspaceEntry({
+            workspaceId: executionRoot.workspaceId,
+            relativePath: target.relativePath,
+            worktreePath: executionRoot.worktreePath,
+          });
+    previewStore
       .getState()
-      .closeFileTabsForPath(executionRoot.rootKey, result.relativePath);
+      .closeTabsForPath(executionRoot.rootKey, result.relativePath);
+    if (previewStore === useWorkspaceFilePreviewStore) {
+      useLayoutStore
+        .getState()
+        .closeFileTabsForPath(executionRoot.rootKey, result.relativePath);
+    }
+    await tree.refreshDirectories([result.parentDir], true);
+    if (nextFocusPath) tree.selectPath(nextFocusPath);
+    return { kind: "deleted", mode };
+  } catch (error) {
+    if (mode === "trash" && hasCommandFailureCode(error, "trash_unavailable")) {
+      return { kind: "require_permanent_confirmation" };
+    }
+    return { kind: "error", error };
   }
-  await tree.refreshDirectories([result.parentDir], true);
-  if (nextFocusPath) tree.selectPath(nextFocusPath);
 }
 
 // Counts dirty open preview tabs matching `target` or its descendants in `rootKey`.
@@ -340,7 +369,8 @@ function useInlineTreeEdit({
   };
 }
 
-// Manages OS trash confirmation state, dirty-tab counts, and post-trash focus restoration.
+// Manages OS trash confirmation state, `trash_unavailable` permanent-delete escalation,
+// dirty-tab counts, and post-delete focus restoration.
 function useTrashTreeEntry({
   executionRoot,
   tree,
@@ -350,6 +380,8 @@ function useTrashTreeEntry({
   const { t } = useTranslation();
   const [pendingTrashTarget, setPendingTrashTarget] =
     useState<WorkspaceDirectoryEntry | null>(null);
+  const [pendingTrashMode, setPendingTrashMode] =
+    useState<WorkspaceFileDeleteMode>("trash");
   const [trashing, setTrashing] = useState(false);
   const byRoot = previewStore((state) => state.byRoot);
   const rootKey = executionRoot?.rootKey ?? null;
@@ -359,6 +391,7 @@ function useTrashTreeEntry({
     if (prevRootKeyRef.current === rootKey) return;
     prevRootKeyRef.current = rootKey;
     setPendingTrashTarget(null);
+    setPendingTrashMode("trash");
   }, [rootKey]);
 
   const pendingTrashDirtyCount = useMemo(
@@ -371,14 +404,15 @@ function useTrashTreeEntry({
     [byRoot, executionRoot?.rootKey, pendingTrashTarget],
   );
 
-  const requestTrash = useCallback(
-    (entry: WorkspaceDirectoryEntry) => setPendingTrashTarget(entry),
-    [],
-  );
+  const requestTrash = useCallback((entry: WorkspaceDirectoryEntry) => {
+    setPendingTrashMode("trash");
+    setPendingTrashTarget(entry);
+  }, []);
 
   const cancelTrash = useCallback(() => {
     if (!trashing) {
       setPendingTrashTarget(null);
+      setPendingTrashMode("trash");
       onRestoreTreeFocus?.();
     }
   }, [onRestoreTreeFocus, trashing]);
@@ -386,30 +420,49 @@ function useTrashTreeEntry({
   const confirmTrash = useCallback(async () => {
     if (!executionRoot || !pendingTrashTarget || trashing) return;
     const target = pendingTrashTarget;
+    const mode = pendingTrashMode;
     const nextFocusPath = resolveNextFocusPathAfterTrash(
       flattenVisibleTreeRows(tree.nodes),
       target.relativePath,
     );
     setTrashing(true);
     try {
-      await executeTrashMutation({
+      const outcome = await executeWorkspaceEntryDeleteAction({
         executionRoot,
         target,
+        mode,
         nextFocusPath,
         tree,
         previewStore,
       });
+      if (outcome.kind === "require_permanent_confirmation") {
+        setPendingTrashMode("permanent");
+        return;
+      }
+      if (outcome.kind === "error") {
+        appToast.error(
+          extractErrorMessage(outcome.error) ?? String(outcome.error),
+        );
+        return;
+      }
       setPendingTrashTarget(null);
+      setPendingTrashMode("trash");
       onRestoreTreeFocus?.();
-      appToast.info(t("files.trashedNotice", { name: target.name }));
-    } catch (error) {
-      appToast.error(extractErrorMessage(error) ?? String(error));
+      appToast.info(
+        t(
+          outcome.mode === "permanent"
+            ? "files.deletedPermanentlyNotice"
+            : "files.trashedNotice",
+          { name: target.name },
+        ),
+      );
     } finally {
       setTrashing(false);
     }
   }, [
     executionRoot,
     onRestoreTreeFocus,
+    pendingTrashMode,
     pendingTrashTarget,
     previewStore,
     t,
@@ -419,6 +472,7 @@ function useTrashTreeEntry({
 
   return {
     pendingTrashTarget,
+    pendingTrashMode,
     pendingTrashDirtyCount,
     trashing,
     requestTrash,

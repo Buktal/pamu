@@ -63,7 +63,7 @@ impl PullRequestService {
         let (suggested_title, suggested_body) =
             build_suggested_pr_fields(&head_branch, &ctx.commits_since_base);
 
-        let remotes = match resolve_pr_remotes(&ctx, request.target_remote.as_deref()) {
+        let remotes = match resolve_pr_remotes(&ctx, request.target_remote.as_deref()).await {
             Ok(Some(resolved)) => resolved,
             Ok(None) => {
                 return Ok(build_no_remote_prepare_result(
@@ -89,7 +89,7 @@ impl PullRequestService {
         let compare_url = build_compare_url_for_head(
             &remotes.target_repo,
             default_base.as_deref(),
-            remotes.head_owner.as_deref(),
+            remotes.compare_head_owner(),
             lookup_head,
         );
         let base = PreparedBaseFields {
@@ -148,7 +148,9 @@ impl PullRequestService {
                 base.compare_url = build_compare_url_for_head(
                     &base.repo,
                     base.default_base.as_deref(),
-                    base.head_owner.as_deref(),
+                    base.is_cross_repo_fork
+                        .then_some(base.head_owner.as_deref())
+                        .flatten(),
                     base.pushed_remote_branch
                         .as_deref()
                         .unwrap_or(&base.head_branch),
@@ -194,7 +196,8 @@ impl PullRequestService {
             .find_open_pull_request(
                 base.repo
                     .branch_ref(lookup_head)
-                    .with_head_owner(base.head_owner.as_deref()),
+                    .with_head_owner(base.head_owner.as_deref())
+                    .with_is_cross_repository(base.is_cross_repo_fork),
             )
             .await
         {
@@ -215,8 +218,13 @@ impl PullRequestService {
 
         let now_ms = (self.inner.clock)();
         if let Some(pr) = existing_pr.as_ref() {
-            let key =
-                PullRequestCacheKey::new(&base.repo.host, &base.repo.repository_key, lookup_head);
+            let key = PullRequestCacheKey::for_branch(
+                &base.repo.host,
+                &base.repo.repository_key,
+                base.head_owner.as_deref(),
+                base.is_cross_repo_fork,
+                lookup_head,
+            );
             self.inner
                 .cache
                 .lock()

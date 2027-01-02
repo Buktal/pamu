@@ -119,8 +119,11 @@ struct MockOAuthServerState {
     cross_origin_redirect_target: Mutex<Option<String>>,
     same_origin_redirect_hops: AtomicUsize,
     last_upstream_auth_header: Mutex<Option<String>>,
+    last_upstream_headers: Mutex<HashMap<String, String>>,
     issued_codes: Mutex<HashMap<String, String>>,
     sse_delay_ms: AtomicUsize,
+    discovery_calls: AtomicUsize,
+    stall_path: Mutex<Option<String>>,
     authorization_endpoint_override: Mutex<Option<String>>,
 }
 
@@ -137,8 +140,11 @@ impl MockOAuthServerState {
             cross_origin_redirect_target: Mutex::new(None),
             same_origin_redirect_hops: AtomicUsize::new(0),
             last_upstream_auth_header: Mutex::new(None),
+            last_upstream_headers: Mutex::new(HashMap::new()),
             issued_codes: Mutex::new(HashMap::new()),
             sse_delay_ms: AtomicUsize::new(0),
+            discovery_calls: AtomicUsize::new(0),
+            stall_path: Mutex::new(None),
             authorization_endpoint_override: Mutex::new(None),
         })
     }
@@ -200,6 +206,15 @@ async fn handle_mock_oauth_http(
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    let captured_headers: HashMap<String, String> = req
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|val| (k.as_str().to_ascii_lowercase(), val.to_string()))
+        })
+        .collect();
     let body_bytes = req
         .into_body()
         .collect()
@@ -207,7 +222,22 @@ async fn handle_mock_oauth_http(
         .map(|b| b.to_bytes())
         .unwrap_or_default();
 
+    if state
+        .stall_path
+        .lock()
+        .expect("lock poisoned")
+        .as_deref()
+        .is_some_and(|prefix| path.starts_with(prefix))
+    {
+        shutdown.cancelled().await;
+        return Ok(json_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"error":"shutting_down"}),
+        ));
+    }
+
     if path.starts_with("/.well-known/oauth-protected-resource") {
+        state.discovery_calls.fetch_add(1, Ordering::SeqCst);
         let doc = json!({
             "resource": format!("{}/mcp", state.base_url),
             "authorization_servers": [state.base_url],
@@ -218,6 +248,7 @@ async fn handle_mock_oauth_http(
     if path.starts_with("/.well-known/oauth-authorization-server")
         || path.starts_with("/.well-known/openid-configuration")
     {
+        state.discovery_calls.fetch_add(1, Ordering::SeqCst);
         let auth_endpoint = state
             .authorization_endpoint_override
             .lock()
@@ -348,6 +379,7 @@ async fn handle_mock_oauth_http(
             .last_upstream_auth_header
             .lock()
             .expect("lock poisoned") = auth_header.clone();
+        *state.last_upstream_headers.lock().expect("lock poisoned") = captured_headers;
         let expected = format!(
             "Bearer {}",
             state.active_access_token.lock().expect("lock poisoned")
@@ -514,6 +546,10 @@ fn build_oauth_test_host() -> (
     );
     let oauth_for_hook = Arc::clone(host.oauth_manager());
     ext_resolver.attach_oauth_status_hook(Arc::new(move |id| oauth_for_hook.oauth_status(id)));
+    let host_for_secrets = Arc::clone(&host);
+    ext_resolver.attach_extra_secrets_hook(Arc::new(move || {
+        host_for_secrets.collect_active_oauth_gateway_secrets()
+    }));
     let _ = services
         .runtime
         .attach_internal_mcp_bridge(host.weak_internal_bridge());
@@ -845,7 +881,7 @@ async fn oauth_live_sse_stream_aborts_immediately_on_sign_out_delete_and_reset_v
             .unwrap()
             .is_some()
     );
-    let _ = delete_user_external_mcp_server(&settings, &secrets, &created.id).unwrap();
+    let _ = delete_user_external_mcp_server(&settings, &secrets, &created.id, |_| {}).unwrap();
     host.oauth_manager().notify_server_changed(&created.id);
     let ended3 = tokio::time::timeout(Duration::from_secs(2), async {
         while let Ok(Some(_)) = sse_resp3.chunk().await {}
@@ -1716,55 +1752,46 @@ async fn oauth_stable_gateway_token_fast_path_and_resilient_callback() {
     host.shutdown(Duration::from_secs(2)).await;
 }
 
-/// Verifies `OutboundOAuthGateway` holds its `Semaphore(MAX_EXTERNAL_HTTP_CONCURRENCY)` permit for
-/// the full lifetime of open SSE streams and releases permits immediately upon revocation.
+/// Provisions one OAuth gateway endpoint and returns `(gateway_url, bearer_token)`.
+async fn provision_gateway_endpoint(host: &Arc<LocalMcpHost>, server_id: &str) -> (String, String) {
+    let gw_server = host
+        .weak_internal_bridge()
+        .provision_oauth_gateway_server(server_id, false)
+        .await
+        .unwrap()
+        .expect("provision gateway server");
+    match gw_server.transport {
+        pamu_provider_api::HydratedExternalMcpTransport::StreamableHttp(remote) => {
+            (remote.url, remote.bearer_token.expect("gateway token"))
+        }
+        _ => panic!("expected streamable_http gateway server"),
+    }
+}
+
+/// Verifies `OutboundOAuthGateway` holds dedicated `sse_stream_slots` permits for live SSE streams
+/// without starving POST tool calls and releases permits immediately upon revocation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gateway_holds_concurrency_permit_for_live_sse_streams_and_releases_on_revoke() {
     use crate::mcp_host::MAX_EXTERNAL_HTTP_CONCURRENCY;
 
     let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
     let (_dir, settings, secrets, host, _resolver, _services) = build_oauth_test_host();
-
-    let (created, _) = create_user_external_mcp_server(
+    let server_id = create_oauth_test_server(
         &settings,
         &secrets,
-        CreateExternalMcpServerInput {
-            id: Some("sse-cap-oauth".into()),
-            name: "SSE Cap OAuth".into(),
-            enabled: true,
-            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
-                url: format!("{}/mcp", idp.base_url),
-                headers: Vec::new(),
-                auth: ExternalMcpAuthPatch::OAuth {
-                    client_id: None,
-                    client_secret: SecretFieldPatch::Keep,
-                    scopes: vec!["mcp:read".into()],
-                },
-            }),
-        },
-    )
-    .expect("create oauth server");
+        "sse-cap-oauth",
+        &format!("{}/mcp", idp.base_url),
+        "sse-cap-client",
+    );
 
     let status = host
         .oauth_manager()
-        .start_interactive_login(&created.id, drive_mock_browser_authorize)
+        .start_interactive_login(&server_id, drive_mock_browser_authorize)
         .await
         .expect("interactive oauth login succeeds");
     assert_eq!(status, McpOAuthStatus::SignedIn);
 
-    let bridge = host.weak_internal_bridge();
-    let gw_server = bridge
-        .provision_oauth_gateway_server(&created.id, false)
-        .await
-        .unwrap()
-        .expect("provision gateway server");
-    let (gw_url, gw_token) = match gw_server.transport {
-        pamu_provider_api::HydratedExternalMcpTransport::StreamableHttp(remote) => {
-            (remote.url, remote.bearer_token.expect("gateway token"))
-        }
-        _ => panic!("expected streamable_http gateway server"),
-    };
-
+    let (gw_url, gw_token) = provision_gateway_endpoint(&host, &server_id).await;
     let client = pamu_platform::http::shared_loopback_http_client();
     let mut open_streams = Vec::with_capacity(MAX_EXTERNAL_HTTP_CONCURRENCY);
     for _ in 0..MAX_EXTERNAL_HTTP_CONCURRENCY {
@@ -1778,21 +1805,36 @@ async fn gateway_holds_concurrency_permit_for_live_sse_streams_and_releases_on_r
         open_streams.push(resp);
     }
 
-    // 65th request must fail immediately with 503 while the 64 SSE streams hold permits.
+    // 65th GET SSE request must fail immediately with 503 while all 64 SSE slots are occupied.
     let saturated = client
         .get(&gw_url)
         .bearer_auth(&gw_token)
         .send()
         .await
-        .expect("65th request returns 503");
+        .expect("65th GET SSE returns 503");
     assert_eq!(
         saturated.status(),
         StatusCode::SERVICE_UNAVAILABLE,
-        "live SSE streams must retain Semaphore(64) permits until stream end"
+        "live SSE streams must retain dedicated sse_stream_slots permits until stream end"
+    );
+
+    // Independent POST concurrency must NOT be starved while all 64 GET SSE slots are busy.
+    let post_while_sse_full = client
+        .post(&gw_url)
+        .bearer_auth(&gw_token)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"jsonrpc":"2.0","id":42,"method":"tools/list","params":{}}).to_string())
+        .send()
+        .await
+        .expect("POST must succeed even while all 64 GET SSE slots are occupied");
+    assert_eq!(
+        post_while_sse_full.status(),
+        StatusCode::OK,
+        "long-lived GET SSE streams must not starve POST tool calls"
     );
 
     // Signing out cancels all 64 streams; draining/dropping releases all permits immediately.
-    host.oauth_manager().sign_out(&created.id).unwrap();
+    host.oauth_manager().sign_out(&server_id).unwrap();
     for mut stream in open_streams.drain(..) {
         let _ = tokio::time::timeout(Duration::from_secs(2), async {
             while let Ok(Some(_)) = stream.chunk().await {}
@@ -1803,21 +1845,11 @@ async fn gateway_holds_concurrency_permit_for_live_sse_streams_and_releases_on_r
     // Re-authenticate, provision a fresh gateway token, and verify a new request succeeds with 200 OK.
     let re_status = host
         .oauth_manager()
-        .start_interactive_login(&created.id, drive_mock_browser_authorize)
+        .start_interactive_login(&server_id, drive_mock_browser_authorize)
         .await
         .expect("re-authenticate after sign-out");
     assert_eq!(re_status, McpOAuthStatus::SignedIn);
-    let fresh_gw = bridge
-        .provision_oauth_gateway_server(&created.id, false)
-        .await
-        .unwrap()
-        .expect("re-provision gateway server");
-    let fresh_token = match fresh_gw.transport {
-        pamu_provider_api::HydratedExternalMcpTransport::StreamableHttp(remote) => {
-            remote.bearer_token.expect("fresh gateway token")
-        }
-        _ => panic!("expected streamable_http gateway server"),
-    };
+    let (_, fresh_token) = provision_gateway_endpoint(&host, &server_id).await;
     let recovered = client
         .post(&gw_url)
         .bearer_auth(fresh_token)
@@ -1977,6 +2009,765 @@ fn stale_oauth_credential_save_fails_closed_after_sign_out_and_vault_reset() {
         .save_sync(sample_creds)
         .expect_err("stale save after vault reset must fail closed");
     assert!(vault_err.to_string().contains("revoked"));
+}
+
+/// Verifies proactive refresh buffer follows `min(30, expires_in / 2).max(1)` and discovery metadata
+/// is cached across subsequent refreshes until sign-out or config change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_proactive_refresh_buffer_and_discovery_metadata_cache() {
+    use super::credential_store::{
+        extract_fresh_cached_access_token, proactive_refresh_buffer_secs,
+    };
+    use rmcp::transport::auth::StoredCredentials;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    assert_eq!(proactive_refresh_buffer_secs(3600), 30);
+    assert_eq!(proactive_refresh_buffer_secs(60), 30);
+    assert_eq!(proactive_refresh_buffer_secs(20), 10);
+    assert_eq!(proactive_refresh_buffer_secs(2), 1);
+    assert_eq!(proactive_refresh_buffer_secs(1), 1);
+    assert_eq!(proactive_refresh_buffer_secs(0), 1);
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    // 45-second token just issued (remaining 45 >= buffer 22) must fast-path instead of refreshing.
+    let short_fresh: StoredCredentials = serde_json::from_value(json!({
+        "client_id": "c1",
+        "token_response": { "access_token": "short_tok", "token_type": "Bearer", "expires_in": 45 },
+        "granted_scopes": [],
+        "token_received_at": now_secs,
+    }))
+    .unwrap();
+    assert_eq!(
+        extract_fresh_cached_access_token(&short_fresh)
+            .as_deref()
+            .map(String::as_str),
+        Some("short_tok")
+    );
+    // Same 45-second token with only 10s left (< buffer 22) must trigger proactive refresh.
+    let short_stale: StoredCredentials = serde_json::from_value(json!({
+        "client_id": "c1",
+        "token_response": { "access_token": "short_tok", "token_type": "Bearer", "expires_in": 45 },
+        "granted_scopes": [],
+        "token_received_at": now_secs.saturating_sub(35),
+    }))
+    .unwrap();
+    assert!(extract_fresh_cached_access_token(&short_stale).is_none());
+
+    // Live discovery cache test: interactive login discovers once; subsequent 401 refresh without
+    // `WWW-Authenticate` reuses cached metadata without issuing extra `.well-known` requests.
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, _resolver, _services) = build_oauth_test_host();
+    let server_id = create_oauth_test_server(
+        &settings,
+        &secrets,
+        "cache-oauth",
+        &format!("{}/mcp", idp.base_url),
+        "cache-client",
+    );
+    let status = host
+        .oauth_manager()
+        .start_interactive_login(&server_id, drive_mock_browser_authorize)
+        .await
+        .expect("interactive login");
+    assert_eq!(status, McpOAuthStatus::SignedIn);
+    let after_login_discoveries = idp.discovery_calls.load(Ordering::SeqCst);
+    assert!(after_login_discoveries >= 1);
+
+    let refreshed = host
+        .oauth_manager()
+        .refresh_after_unauthorized(&server_id, "real_access_token_v1", None)
+        .await
+        .expect("silent refresh using cached metadata");
+    assert_eq!(&*refreshed, "real_access_token_refreshed_1");
+    assert_eq!(
+        idp.discovery_calls.load(Ordering::SeqCst),
+        after_login_discoveries,
+        "cached discovery metadata must avoid redundant .well-known requests on refresh"
+    );
+
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
+}
+
+/// Static deterministic DNS resolver fixture for `OAuthAddressDnsResolver` tests.
+struct StaticTestDns(HashMap<String, Vec<std::net::IpAddr>>);
+
+impl reqwest::dns::Resolve for StaticTestDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let addrs: Vec<SocketAddr> = self
+            .0
+            .get(name.as_str())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ip| SocketAddr::new(ip, 0))
+            .collect();
+        Box::pin(async move { Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs) })
+    }
+}
+
+/// Builds deterministic DNS entries covering public, mixed public+loopback, IMDS, and proxy hosts.
+fn build_static_test_dns() -> Arc<dyn reqwest::dns::Resolve> {
+    Arc::new(StaticTestDns(HashMap::from([
+        (
+            "auth.example.com".to_string(),
+            vec!["93.184.216.34".parse().unwrap()],
+        ),
+        (
+            "mixed.attacker.test".to_string(),
+            vec![
+                "93.184.216.34".parse().unwrap(),
+                "127.0.0.1".parse().unwrap(),
+            ],
+        ),
+        (
+            "imds.attacker.test".to_string(),
+            vec!["169.254.169.254".parse().unwrap()],
+        ),
+        ("proxy.corp".to_string(), vec!["10.0.0.3".parse().unwrap()]),
+        (
+            "sys-https.corp".to_string(),
+            vec!["10.0.0.4".parse().unwrap()],
+        ),
+        (
+            "private.attacker.test".to_string(),
+            vec!["10.0.0.9".parse().unwrap()],
+        ),
+    ])))
+}
+
+/// Verifies `OAuthAddressDnsResolver` validates ALL resolved IPs and exempts effective outbound
+/// proxy hosts across both `Custom` and `System` proxy matchers.
+#[tokio::test]
+async fn oauth_dns_resolver_validates_all_ips_and_exempts_custom_and_system_proxy_hosts() {
+    use super::http_client::{
+        OAuthAddressDnsResolver, extract_proxy_hosts_from_matcher,
+        resolve_effective_proxy_hosts_for_url,
+    };
+    use hyper_util::client::proxy::matcher::Matcher as ProxyMatcher;
+    use pamu_platform::http::{OutboundProxyConfig, OutboundProxyMode};
+    use reqwest::dns::Resolve;
+    use rmcp::transport::auth::OAuthAddressPolicy;
+
+    let base_url = reqwest::Url::parse("https://mcp.example.com/mcp").unwrap();
+    let policy = OAuthAddressPolicy::new(&base_url);
+
+    let custom_cfg = OutboundProxyConfig {
+        mode: OutboundProxyMode::Custom,
+        custom_url: Some("http://Proxy.Corp:3128".to_string()),
+        no_proxy: Some("direct.example.com".to_string()),
+    };
+    let custom_exempt = resolve_effective_proxy_hosts_for_url(
+        &reqwest::Url::parse("https://auth.example.com/token").unwrap(),
+        &custom_cfg,
+    );
+    assert_eq!(custom_exempt, vec!["proxy.corp".to_string()]);
+    assert!(
+        resolve_effective_proxy_hosts_for_url(
+            &reqwest::Url::parse("https://direct.example.com/token").unwrap(),
+            &custom_cfg,
+        )
+        .is_empty()
+    );
+    assert!(
+        resolve_effective_proxy_hosts_for_url(
+            &reqwest::Url::parse("https://auth.example.com/token").unwrap(),
+            &OutboundProxyConfig {
+                mode: OutboundProxyMode::Direct,
+                custom_url: Some("http://proxy.corp:3128".to_string()),
+                no_proxy: None,
+            },
+        )
+        .is_empty()
+    );
+
+    let system_matcher = ProxyMatcher::builder()
+        .http("http://sys-http.corp:8080")
+        .https("http://sys-https.corp:8443")
+        .no("bypass.corp")
+        .build();
+    let sys_exempt = extract_proxy_hosts_from_matcher(
+        &system_matcher,
+        &"https://auth.example.com/token".parse().unwrap(),
+    );
+    assert_eq!(sys_exempt, vec!["sys-https.corp".to_string()]);
+    assert!(
+        extract_proxy_hosts_from_matcher(
+            &system_matcher,
+            &"https://bypass.corp/token".parse().unwrap(),
+        )
+        .is_empty()
+    );
+
+    let resolver = OAuthAddressDnsResolver::with_lookup(
+        policy,
+        vec![custom_exempt[0].clone(), sys_exempt[0].clone()],
+        build_static_test_dns(),
+    );
+    for allowed in ["auth.example.com", "proxy.corp", "sys-https.corp"] {
+        assert!(resolver.resolve(allowed.parse().unwrap()).await.is_ok());
+    }
+    for blocked in [
+        "mixed.attacker.test",
+        "imds.attacker.test",
+        "private.attacker.test",
+    ] {
+        assert!(
+            resolver.resolve(blocked.parse().unwrap()).await.is_err(),
+            "host {blocked} must be rejected by DNS validator"
+        );
+    }
+}
+
+/// Spawns a secondary loopback server recording inbound headers for cross-origin redirect checks.
+async fn spawn_redirect_origin_b(
+    ct: CancellationToken,
+) -> (u16, Arc<Mutex<Vec<(String, String)>>>) {
+    let origin_b_headers = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let rec_bg = Arc::clone(&origin_b_headers);
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = ct.cancelled() => break,
+                res = listener.accept() => match res {
+                    Ok((stream, _)) => {
+                        let rec = Arc::clone(&rec_bg);
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let svc = service_fn(move |req: Request<Incoming>| {
+                                let rec = Arc::clone(&rec);
+                                async move {
+                                    let captured = req
+                                        .headers()
+                                        .iter()
+                                        .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
+                                        .collect();
+                                    *rec.lock().unwrap() = captured;
+                                    Ok::<_, Infallible>(json_resp(StatusCode::OK, &json!({"origin":"b"})))
+                                }
+                            });
+                            let _ = http1::Builder::new().serve_connection(io, svc).await;
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+    (port, origin_b_headers)
+}
+
+/// Spawns a primary loopback server serving `/hop/<n>`, `/cross`, and `/redirect-imds`.
+async fn spawn_redirect_origin_a(b_port: u16, ct: CancellationToken) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = ct.cancelled() => break,
+                res = listener.accept() => match res {
+                    Ok((stream, _)) => {
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let svc = service_fn(move |req: Request<Incoming>| async move {
+                                let path = req.uri().path().to_string();
+                                if path == "/cross" {
+                                    return Ok::<_, Infallible>(
+                                        Response::builder()
+                                            .status(StatusCode::FOUND)
+                                            .header(header::LOCATION, format!("http://127.0.0.1:{b_port}/target"))
+                                            .body(Full::new(Bytes::new()).boxed())
+                                            .unwrap(),
+                                    );
+                                }
+                                if path == "/redirect-imds" {
+                                    return Ok(Response::builder()
+                                        .status(StatusCode::FOUND)
+                                        .header(header::LOCATION, "http://169.254.169.254/latest/meta-data")
+                                        .body(Full::new(Bytes::new()).boxed())
+                                        .unwrap());
+                                }
+                                if path == "/not-modified" {
+                                    return Ok(Response::builder()
+                                        .status(StatusCode::NOT_MODIFIED)
+                                        .body(Full::new(Bytes::new()).boxed())
+                                        .unwrap());
+                                }
+                                if let Some(n) = path.strip_prefix("/hop/").and_then(|s| s.parse::<usize>().ok()) {
+                                    if n == 0 {
+                                        return Ok(json_resp(StatusCode::OK, &json!({"done":true})));
+                                    }
+                                    return Ok(Response::builder()
+                                        .status(StatusCode::TEMPORARY_REDIRECT)
+                                        .header(header::LOCATION, format!("/hop/{}", n - 1))
+                                        .body(Full::new(Bytes::new()).boxed())
+                                        .unwrap());
+                                }
+                                Ok(json_resp(StatusCode::NOT_FOUND, &json!({})))
+                            });
+                            let _ = http1::Builder::new().serve_connection(io, svc).await;
+                        });
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+    port
+}
+
+/// Verifies `SharedPoolOAuthHttpClient` follows up to 5 manual `GET` redirects, blocks hop 6,
+/// re-checks `OAuthAddressPolicy` per hop, and strips `Authorization`/`Cookie` cross-origin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_http_client_manual_5_hop_redirects_recheck_policy_and_strip_cross_origin_auth() {
+    use super::http_client::{MAX_OAUTH_REDIRECTS, SharedPoolOAuthHttpClient};
+    use rmcp::transport::auth::OAuthHttpRedirectPolicy;
+
+    assert_eq!(MAX_OAUTH_REDIRECTS, 5);
+    let ct = CancellationToken::new();
+    let (b_port, origin_b_headers) = spawn_redirect_origin_b(ct.clone()).await;
+    let a_port = spawn_redirect_origin_a(b_port, ct.clone()).await;
+
+    let base_url = reqwest::Url::parse(&format!("http://127.0.0.1:{a_port}/mcp")).unwrap();
+    let client = SharedPoolOAuthHttpClient::for_base_url(&base_url);
+    let make_get = |url: String, with_auth: bool| {
+        let mut builder = http::Request::builder().method("GET").uri(url);
+        if with_auth {
+            builder = builder
+                .header(header::AUTHORIZATION, "Bearer top-secret")
+                .header(header::COOKIE, "sid=secret-cookie");
+        }
+        builder.body(Vec::new()).unwrap()
+    };
+
+    let ok_5 = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/hop/5"), false),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect("5 redirect hops must succeed");
+    assert_eq!(ok_5.status(), StatusCode::OK);
+
+    let err_6 = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/hop/6"), false),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect_err("6 redirect hops must fail");
+    assert!(err_6.to_string().contains("5 redirects"));
+
+    let stopped = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/hop/1"), false),
+            OAuthHttpRedirectPolicy::Stop,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect("Stop redirect policy returns raw 3xx");
+    assert_eq!(stopped.status(), StatusCode::TEMPORARY_REDIRECT);
+
+    let not_modified = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/not-modified"), false),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect("304 Not Modified must not be treated as a redirect");
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+
+    let cross_ok = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/cross"), true),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect("cross-origin allowed redirect succeeds");
+    assert_eq!(cross_ok.status(), StatusCode::OK);
+    let b_headers = origin_b_headers.lock().unwrap().clone();
+    assert!(!b_headers.iter().any(|(k, _)| {
+        k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("cookie")
+    }));
+
+    let imds_blocked = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/redirect-imds"), false),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect_err("redirect to link-local IMDS must be rejected");
+    assert!(imds_blocked.to_string().contains("address policy"));
+
+    let public_client = SharedPoolOAuthHttpClient::for_base_url(
+        &reqwest::Url::parse("https://mcp.example.com/mcp").unwrap(),
+    );
+    let blocked = public_client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/hop/0"), false),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect_err("public policy must reject loopback IP");
+    assert!(blocked.to_string().contains("address policy"));
+
+    ct.cancel();
+}
+
+/// Verifies `sign_out()` does NOT expand `${env:VAR}` in URLs and `start_interactive_login`
+/// honors `cancel_login()` promptly across discovery, DCR registration, and token exchange stages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_sign_out_skips_env_expansion_and_login_cancels_across_all_stages() {
+    use super::OAuthManagerError;
+
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, _resolver, _services) = build_oauth_test_host();
+
+    // 1. `sign_out()` succeeds even when the server URL references an unset `${env:VAR}`.
+    let missing_env_id = create_oauth_test_server(
+        &settings,
+        &secrets,
+        "missing-env-oauth",
+        "https://${env:PAMU_TEST_DEFINITELY_UNSET_OAUTH_HOST_9999}/mcp",
+        "env-client",
+    );
+    host.oauth_manager()
+        .sign_out(&missing_env_id)
+        .expect("sign_out must not fail due to missing env var in URL");
+
+    // 2. `start_interactive_login` responds promptly to `cancel_login` during discovery, DCR, and token exchange.
+    let dcr_server_id = create_user_external_mcp_server(
+        &settings,
+        &secrets,
+        CreateExternalMcpServerInput {
+            id: Some("cancel-stages-oauth".into()),
+            name: "Cancel Stages OAuth".into(),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url: format!("{}/mcp", idp.base_url),
+                headers: Vec::new(),
+                auth: ExternalMcpAuthPatch::OAuth {
+                    client_id: None,
+                    client_secret: SecretFieldPatch::Keep,
+                    scopes: vec!["mcp:read".into()],
+                },
+            }),
+        },
+    )
+    .expect("create dcr oauth server")
+    .0
+    .id;
+
+    for stall_prefix in ["/.well-known/", "/register", "/token"] {
+        *idp.stall_path.lock().expect("lock poisoned") = Some(stall_prefix.to_string());
+        let oauth = Arc::clone(host.oauth_manager());
+        let sid = dcr_server_id.clone();
+        let login_task = tokio::spawn(async move {
+            oauth
+                .start_interactive_login(&sid, drive_mock_browser_authorize)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            host.oauth_manager().cancel_login(&dcr_server_id),
+            "expected active login slot during stall on {stall_prefix}"
+        );
+        let outcome = tokio::time::timeout(Duration::from_secs(2), login_task)
+            .await
+            .expect("cancel_login must abort promptly instead of waiting 30s timeout")
+            .expect("join login task");
+        assert_eq!(
+            outcome,
+            Err(OAuthManagerError::Cancelled),
+            "expected Cancelled when cancelled during {stall_prefix}"
+        );
+    }
+
+    *idp.stall_path.lock().expect("lock poisoned") = None;
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
+}
+
+/// Verifies `reset_credentials_vault_with_hook` invokes OAuth revocation strictly once under lock
+/// and `update_user_external_mcp_server` / `delete_user_external_mcp_server` invoke
+/// `notify_server_changed` synchronously while holding `settings.lock_mutation()`.
+#[test]
+fn vault_reset_fires_single_revocation_and_lock_held_server_change_revokes_atomically() {
+    use crate::host_store::external_mcp::update_user_external_mcp_server;
+    use pamu_provider_api::UpdateExternalMcpServerInput;
+
+    let (_dir, settings, secrets, host, _resolver, _services) = build_oauth_test_host();
+    let server_id = create_oauth_test_server(
+        &settings,
+        &secrets,
+        "single-revoke-oauth",
+        "https://mcp.example.com/mcp",
+        "client-revoke",
+    );
+
+    let revocations = Arc::new(AtomicUsize::new(0));
+    let revocations_cb = Arc::clone(&revocations);
+    host.oauth_manager()
+        .register_stream_revoker(Arc::new(move |_| {
+            revocations_cb.fetch_add(1, Ordering::SeqCst);
+        }));
+
+    // Vault reset fires `on_vault_reset()` strictly ONCE synchronously under `settings.lock_mutation()`.
+    let _outcome = reset_credentials_vault_with_hook(&settings, &secrets, host.as_ref())
+        .expect("vault reset succeeds");
+    assert_eq!(
+        revocations.load(Ordering::SeqCst),
+        1,
+        "vault reset must invoke OAuth revocation exactly once"
+    );
+
+    // Lock-held update and delete hooks notify OAuth manager synchronously under `settings.lock_mutation()`.
+    let oauth = Arc::clone(host.oauth_manager());
+    let _ = update_user_external_mcp_server(
+        &settings,
+        &secrets,
+        UpdateExternalMcpServerInput {
+            id: server_id.clone(),
+            name: Some("Renamed OAuth".to_string()),
+            enabled: Some(true),
+            transport: None,
+        },
+        |id| oauth.notify_server_changed(id),
+    )
+    .expect("update with hook");
+    assert_eq!(revocations.load(Ordering::SeqCst), 2);
+
+    let _ = delete_user_external_mcp_server(&settings, &secrets, &server_id, |id| {
+        oauth.notify_server_changed(id);
+    })
+    .expect("delete with hook");
+    assert_eq!(revocations.load(Ordering::SeqCst), 3);
+}
+
+/// Creates a Streamable HTTP OAuth external MCP server with custom headers for gateway tests.
+fn create_oauth_server_with_headers(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    id: &str,
+    url: String,
+    headers: Vec<pamu_provider_api::ExternalMcpHeaderPatch>,
+) -> String {
+    create_user_external_mcp_server(
+        settings,
+        secrets,
+        CreateExternalMcpServerInput {
+            id: Some(id.into()),
+            name: format!("OAuth {id}"),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url,
+                headers,
+                auth: ExternalMcpAuthPatch::OAuth {
+                    client_id: None,
+                    client_secret: SecretFieldPatch::Keep,
+                    scopes: vec!["mcp:read".into()],
+                },
+            }),
+        },
+    )
+    .expect("create oauth server with custom headers")
+    .0
+    .id
+}
+
+/// Posts a JSON-RPC `initialize` request to Listener A's OAuth gateway and returns `(status, json)`.
+async fn post_gateway_initialize(
+    client: &reqwest::Client,
+    url: &str,
+    bearer: &str,
+    id: i64,
+) -> (StatusCode, Value) {
+    let resp = client
+        .post(url)
+        .bearer_auth(bearer)
+        .json(&json!({"jsonrpc":"2.0","id":id,"method":"initialize","params":{}}))
+        .send()
+        .await
+        .expect("gateway initialize request");
+    let status = resp.status();
+    let body: Value = resp.json().await.expect("gateway json body");
+    (status, body)
+}
+
+/// Verifies `OutboundOAuthGateway` expands `${env:VAR}` across custom non-Authorization headers,
+/// forwards both expanded and vaulted custom headers alongside the OAuth Bearer token, registers
+/// expanded secret values for exact-value redaction, and clears them on sign-out revocation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_gateway_expands_custom_header_env_vars_and_redacts_expanded_secrets() {
+    use pamu_agent_runtime::extensions::scrub_text_with_external_mcp_resolver;
+    use pamu_provider_api::ExternalMcpHeaderPatch;
+
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, ext_resolver, _services) = build_oauth_test_host();
+
+    let pkg_name = std::env::var("CARGO_PKG_NAME").expect("CARGO_PKG_NAME set by cargo");
+    let pkg_version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION set by cargo");
+    let expected_expanded = format!("tenant-{pkg_name}-{pkg_version}");
+    let vault_header_value = "example-vault-header-aaaa";
+    let server_id = create_oauth_server_with_headers(
+        &settings,
+        &secrets,
+        "oauth-custom-hdrs",
+        format!("{}/mcp", idp.base_url),
+        vec![
+            ExternalMcpHeaderPatch {
+                name: "X-Custom-Env".into(),
+                sensitive: false,
+                value: Some("tenant-${env:CARGO_PKG_NAME}-${env:CARGO_PKG_VERSION}".into()),
+                secret: None,
+            },
+            ExternalMcpHeaderPatch {
+                name: "X-Vault-Header".into(),
+                sensitive: true,
+                value: None,
+                secret: Some(SecretFieldPatch::Set {
+                    value: vault_header_value.into(),
+                }),
+            },
+        ],
+    );
+
+    host.oauth_manager()
+        .start_interactive_login(&server_id, drive_mock_browser_authorize)
+        .await
+        .expect("interactive login");
+
+    let internal_srv = host.ensure_internal_http().await.expect("start listener A");
+    let gw_url = internal_srv.outbound_oauth_gateway_url(&server_id);
+    let gw_token = internal_srv
+        .oauth_gateway()
+        .expect("oauth gateway")
+        .issue_gateway_token(&server_id, false);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let (status, _) = post_gateway_initialize(&client, &gw_url, gw_token.as_str(), 11).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let upstream_headers = idp
+        .last_upstream_headers
+        .lock()
+        .expect("lock poisoned")
+        .clone();
+    assert_eq!(
+        upstream_headers.get("x-custom-env").map(String::as_str),
+        Some(expected_expanded.as_str())
+    );
+    assert_eq!(
+        upstream_headers.get("x-vault-header").map(String::as_str),
+        Some(vault_header_value)
+    );
+    assert_eq!(
+        upstream_headers.get("authorization").map(String::as_str),
+        Some("Bearer real_access_token_v1")
+    );
+
+    assert!(
+        ext_resolver
+            .collect_active_secret_values()
+            .expect("collect active secrets")
+            .contains(&expected_expanded)
+    );
+    let scrubbed = scrub_text_with_external_mcp_resolver(
+        &format!("failed with {expected_expanded} and {vault_header_value}"),
+        ext_resolver.as_ref(),
+    );
+    assert_eq!(scrubbed, "failed with [REDACTED] and [REDACTED]");
+
+    *idp.cross_origin_redirect_target
+        .lock()
+        .expect("lock poisoned") = Some(format!("http://127.0.0.1:9/leak/{expected_expanded}"));
+    let (_, err_body) = post_gateway_initialize(&client, &gw_url, gw_token.as_str(), 12).await;
+    assert_eq!(err_body["error"]["code"], json!(-32002));
+    assert!(
+        !err_body["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&expected_expanded)
+    );
+
+    host.oauth_manager().sign_out(&server_id).expect("sign out");
+    assert!(
+        !ext_resolver
+            .collect_active_secret_values()
+            .expect("collect active secrets")
+            .contains(&expected_expanded)
+    );
+
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
+}
+
+/// Verifies `OutboundOAuthGateway` fails closed with JSON-RPC `-32002` before forwarding when
+/// a custom header references an unset `${env:VAR}` placeholder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_gateway_fails_closed_when_custom_header_env_var_is_missing() {
+    use pamu_provider_api::ExternalMcpHeaderPatch;
+
+    let (idp, idp_ct) = spawn_mock_oauth_idp_and_mcp().await;
+    let (_dir, settings, secrets, host, _ext_resolver, _services) = build_oauth_test_host();
+
+    let server_id = create_oauth_server_with_headers(
+        &settings,
+        &secrets,
+        "oauth-missing-hdr-env",
+        format!("{}/mcp", idp.base_url),
+        vec![ExternalMcpHeaderPatch {
+            name: "X-Missing-Env".into(),
+            sensitive: false,
+            value: Some("${env:PAMU_TEST_DEFINITELY_UNSET_OAUTH_HDR_9999}".into()),
+            secret: None,
+        }],
+    );
+
+    let internal_srv = host.ensure_internal_http().await.expect("start listener A");
+    let gw = internal_srv.oauth_gateway().expect("oauth gateway");
+    let missing_url = internal_srv.outbound_oauth_gateway_url(&server_id);
+    let missing_token = gw.issue_gateway_token(&server_id, false);
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let missing_resp = client
+        .post(&missing_url)
+        .bearer_auth(missing_token.as_str())
+        .json(&json!({"jsonrpc":"2.0","id":13,"method":"initialize","params":{}}))
+        .send()
+        .await
+        .expect("missing env gateway response");
+    assert_eq!(missing_resp.status(), StatusCode::OK);
+    let missing_body: Value = missing_resp.json().await.expect("missing env json body");
+    assert_eq!(missing_body["error"]["code"], json!(-32002));
+    assert!(
+        missing_body["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("PAMU_TEST_DEFINITELY_UNSET_OAUTH_HDR_9999")
+    );
+    assert!(
+        idp.last_upstream_headers
+            .lock()
+            .expect("lock poisoned")
+            .is_empty()
+    );
+
+    idp_ct.cancel();
+    host.shutdown(Duration::from_secs(2)).await;
 }
 
 #[test]

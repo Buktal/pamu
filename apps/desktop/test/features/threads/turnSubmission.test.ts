@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type {
+  Turn,
   TurnAttachmentMeta,
   WorkspaceReference,
   WorkspaceReferenceValidation,
@@ -31,7 +32,7 @@ import {
   TurnSubmitGuard,
   threadSubmitRegistry,
 } from "@/features/threads/submission/turnSubmitGuard";
-import { useDraftStore, useSettingsStore } from "@/state";
+import { appToast, useDraftStore, useSettingsStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
@@ -60,6 +61,30 @@ const SAMPLE_REFERENCE: WorkspaceReference = {
   label: "main.rs",
   kind: "file",
 };
+
+function makeReplayedTurn(id: string): Turn {
+  return {
+    id,
+    kind: "standard",
+    ordinal: 2,
+    instanceId: "claude",
+    provider: "claude",
+    modelId: DEFAULT_EXECUTION.modelId,
+    prompt: "Replayed prompt",
+    response: "",
+    status: "starting",
+    permissionMode: DEFAULT_EXECUTION.permissionMode,
+    attachments: [SAMPLE_ATTACHMENT],
+    references: [SAMPLE_REFERENCE],
+    skills: [],
+    error: null,
+    items: [],
+    failure: null,
+    checkpoint: null,
+    startedAt: 1_000,
+    completedAt: null,
+  };
+}
 
 afterEach(() => {
   resetTestTransports();
@@ -128,7 +153,6 @@ describe("submitComposerTurn", () => {
       guard,
       threadId: "thread-1",
       failedTurnId: "failed-0",
-      failedPrompt: "Retry while validating",
       execution: DEFAULT_EXECUTION,
       pendingRecoveryTurnId: null,
       onSubmittingChange: () => {},
@@ -505,48 +529,141 @@ describe("submitComposerTurn", () => {
 });
 
 describe("submitRetryTurn & submitRecoveryContinuation", () => {
-  test("latches retried failed turn, persists execution defaults, and dismisses pending recovery", async () => {
+  test("replays failed turn via regenerateTurn, surfaces skipped attachments, latches retried turn, persists execution defaults, and dismisses pending recovery", async () => {
     const guard = new TurnSubmitGuard(() => "retry-turn-2");
     const latched: string[] = [];
     const dismissed: string[] = [];
     let persistedCount = 0;
+    const regenCalls: Array<{
+      threadId: string;
+      sourceTurnId: string;
+      permissionMode: string | null | undefined;
+      modelId: string | null | undefined;
+      reasoningEffort: string | null | undefined;
+    }> = [];
+    let sendTurnCalls = 0;
+    const infoSpy = spyOn(appToast, "info").mockImplementation(() => "");
 
-    installTestTransports({
-      agent: {
-        sendTurn: async ({ input, turnId }) => {
-          expect(input.prompt).toBe("Retry me");
-          expect(turnId).toBe("retry-turn-2");
+    try {
+      installTestTransports({
+        agent: {
+          sendTurn: async () => {
+            sendTurnCalls += 1;
+          },
+          regenerateTurn: async ({ threadId, input }) => {
+            regenCalls.push({
+              threadId,
+              sourceTurnId: input.sourceTurnId,
+              permissionMode: input.permissionMode,
+              modelId: input.modelId,
+              reasoningEffort: input.reasoningEffort,
+            });
+            return {
+              turn: makeReplayedTurn("replayed-turn-1"),
+              skippedAttachmentCount: 2,
+            };
+          },
         },
-      },
-      shell: {
-        updateDesktopSettings: async (patch) => {
-          persistedCount += 1;
-          return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+        shell: {
+          updateDesktopSettings: async (patch) => {
+            persistedCount += 1;
+            return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+          },
         },
-      },
-    });
+      });
 
-    const ok = await submitRetryTurn({
-      canRetry: true,
-      guard,
-      threadId: "thread-r",
-      failedTurnId: "failed-1",
-      failedPrompt: "Retry me",
-      execution: DEFAULT_EXECUTION,
-      pendingRecoveryTurnId: "rec-1",
-      onSubmittingChange: () => {},
-      onBeforeSend: () => {},
-      onLatchRetriedTurn: (id) => latched.push(id),
-      onDismissRecovery: (id) => dismissed.push(id),
-      onFailure: () => {},
-      fallbackError: "send failed",
-    });
+      const ok = await submitRetryTurn({
+        canRetry: true,
+        guard,
+        threadId: "thread-r",
+        failedTurnId: "failed-1",
+        execution: DEFAULT_EXECUTION,
+        pendingRecoveryTurnId: "rec-1",
+        onSubmittingChange: () => {},
+        onBeforeSend: () => {},
+        onLatchRetriedTurn: (id) => latched.push(id),
+        onDismissRecovery: (id) => dismissed.push(id),
+        onFailure: () => {},
+        fallbackError: "send failed",
+      });
 
-    expect(ok).toBe(true);
-    expect(latched).toEqual(["failed-1"]);
-    expect(dismissed).toEqual(["rec-1"]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(persistedCount).toBe(1);
+      expect(ok).toBe(true);
+      expect(sendTurnCalls).toBe(0);
+      expect(regenCalls).toEqual([
+        {
+          threadId: "thread-r",
+          sourceTurnId: "failed-1",
+          permissionMode: DEFAULT_EXECUTION.permissionMode,
+          modelId: DEFAULT_EXECUTION.modelId,
+          reasoningEffort: DEFAULT_EXECUTION.reasoningEffort,
+        },
+      ]);
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(latched).toEqual(["failed-1"]);
+      expect(dismissed).toEqual(["rec-1"]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(persistedCount).toBe(1);
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
+  test("replays unstarted interrupted recovery via regenerateTurn to preserve attachments, references, and skills", async () => {
+    const guard = new TurnSubmitGuard(() => "recovery-unstarted-1");
+    const dismissed: string[] = [];
+    const regenCalls: Array<{ threadId: string; sourceTurnId: string }> = [];
+    let sendTurnCalls = 0;
+    const infoSpy = spyOn(appToast, "info").mockImplementation(() => "");
+
+    try {
+      installTestTransports({
+        agent: {
+          sendTurn: async () => {
+            sendTurnCalls += 1;
+          },
+          regenerateTurn: async ({ threadId, input }) => {
+            regenCalls.push({ threadId, sourceTurnId: input.sourceTurnId });
+            return {
+              turn: makeReplayedTurn("resent-turn-1"),
+              skippedAttachmentCount: 1,
+            };
+          },
+        },
+        shell: {
+          updateDesktopSettings: async (patch) =>
+            applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch),
+        },
+      });
+
+      const ok = await submitRecoveryContinuation({
+        canConfirm: true,
+        guard,
+        threadId: "thread-rec-unstarted",
+        pendingRecovery: {
+          turnId: "unstarted-1",
+          previousStatus: "starting",
+          wasNeverStarted: true,
+          resumePrompt: "Original prompt with attachment",
+          reason: "interrupted_unstarted_by_restart",
+        },
+        execution: DEFAULT_EXECUTION,
+        onConfirmingChange: () => {},
+        onBeforeSend: () => {},
+        onDismissRecovery: (id) => dismissed.push(id),
+        onFailure: () => {},
+        fallbackError: "fallback",
+      });
+
+      expect(ok).toBe(true);
+      expect(sendTurnCalls).toBe(0);
+      expect(regenCalls).toEqual([
+        { threadId: "thread-rec-unstarted", sourceTurnId: "unstarted-1" },
+      ]);
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(dismissed).toEqual(["unstarted-1"]);
+    } finally {
+      infoSpy.mockRestore();
+    }
   });
 
   test("submits recovery continuation on latest tail, enforces synchronous double-submit lock, and reports failure without dismissing banner", async () => {

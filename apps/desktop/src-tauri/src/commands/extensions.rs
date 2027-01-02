@@ -20,21 +20,27 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
+    commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
-    host_store::external_mcp::{
-        ExternalMcpStoreError, clone_user_external_mcp_server, create_user_external_mcp_server,
-        delete_user_external_mcp_server, import_user_external_mcp_server,
-        list_user_external_mcp_servers, update_user_external_mcp_server,
+    host_store::{
+        external_mcp::{
+            ExternalMcpStoreError, clone_user_external_mcp_server, create_user_external_mcp_server,
+            delete_user_external_mcp_server, import_user_external_mcp_server,
+            list_user_external_mcp_servers, update_user_external_mcp_server,
+        },
+        settings::SettingsStore,
+        transaction::run_serialized_host_mutation,
     },
 };
 
-/// Runs a blocking external MCP store mutation on Tokio's blocking pool and maps failures uniformly.
+/// Runs a serialized blocking external MCP store mutation on Tokio's blocking pool and maps failures uniformly.
 async fn run_blocking_external_mcp_op<T: Send + 'static>(
+    settings: &Arc<SettingsStore>,
     summary: &'static str,
     op: impl FnOnce() -> Result<T, ExternalMcpStoreError> + Send + 'static,
 ) -> HostResult<T> {
-    run_blocking_command(
+    run_serialized_host_mutation(
+        settings,
         CommandFailureCode::IoError,
         stage::STORAGE,
         summary,
@@ -68,11 +74,12 @@ pub async fn shell_create_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (created, effects) =
-        run_blocking_external_mcp_op("创建外部 MCP 服务失败", move || {
-            create_user_external_mcp_server(&settings, &secrets, input)
-        })
-        .await?;
+    let (created, effects) = run_blocking_external_mcp_op(
+        &services.settings,
+        "创建外部 MCP 服务失败",
+        move || create_user_external_mcp_server(&settings, &secrets, input),
+    )
+    .await?;
     effects.apply(services).await;
     Ok(created)
 }
@@ -88,11 +95,17 @@ pub async fn shell_update_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (updated, effects) =
-        run_blocking_external_mcp_op("更新外部 MCP 服务失败", move || {
-            update_user_external_mcp_server(&settings, &secrets, input)
-        })
-        .await?;
+    let oauth = Arc::clone(services.mcp_host.oauth_manager());
+    let (updated, effects) = run_blocking_external_mcp_op(
+        &services.settings,
+        "更新外部 MCP 服务失败",
+        move || {
+            update_user_external_mcp_server(&settings, &secrets, input, |id| {
+                oauth.notify_server_changed(id);
+            })
+        },
+    )
+    .await?;
     effects.apply(services).await;
     Ok(updated)
 }
@@ -108,11 +121,12 @@ pub async fn shell_clone_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (cloned, effects) =
-        run_blocking_external_mcp_op("克隆外部 MCP 服务失败", move || {
-            clone_user_external_mcp_server(&settings, &secrets, &server_id, new_name)
-        })
-        .await?;
+    let (cloned, effects) = run_blocking_external_mcp_op(
+        &services.settings,
+        "克隆外部 MCP 服务失败",
+        move || clone_user_external_mcp_server(&settings, &secrets, &server_id, new_name),
+    )
+    .await?;
     effects.apply(services).await;
     Ok(cloned)
 }
@@ -128,9 +142,16 @@ pub async fn shell_delete_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let effects = run_blocking_external_mcp_op("删除外部 MCP 服务失败", move || {
-        delete_user_external_mcp_server(&settings, &secrets, &server_id)
-    })
+    let oauth = Arc::clone(services.mcp_host.oauth_manager());
+    let effects = run_blocking_external_mcp_op(
+        &services.settings,
+        "删除外部 MCP 服务失败",
+        move || {
+            delete_user_external_mcp_server(&settings, &secrets, &server_id, |id| {
+                oauth.notify_server_changed(id);
+            })
+        },
+    )
     .await?;
     effects.apply(services).await;
     Ok(())
@@ -153,11 +174,23 @@ pub async fn shell_import_native_mcp_server(
         .map_err(HostCommandError::from)?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (server, overwritten_existing, effects) =
-        run_blocking_external_mcp_op("导入原生外部 MCP 服务失败", move || {
-            import_user_external_mcp_server(&settings, &secrets, prepared_input, conflict_strategy)
-        })
-        .await?;
+    let oauth = Arc::clone(services.mcp_host.oauth_manager());
+    let (server, overwritten_existing, effects) = run_blocking_external_mcp_op(
+        &services.settings,
+        "导入原生外部 MCP 服务失败",
+        move || {
+            import_user_external_mcp_server(
+                &settings,
+                &secrets,
+                prepared_input,
+                conflict_strategy,
+                |id| {
+                    oauth.notify_server_changed(id);
+                },
+            )
+        },
+    )
+    .await?;
     effects.apply(services).await;
     Ok(ImportNativeMcpServerResult {
         server,
@@ -257,7 +290,8 @@ pub async fn shell_sign_out_external_mcp_oauth(
     let services = host.require_services()?;
     let oauth = Arc::clone(services.mcp_host.oauth_manager());
     let id_for_blocking = server_id.clone();
-    run_blocking_command(
+    run_serialized_host_mutation(
+        &services.settings,
         CommandFailureCode::HostCommandFailed,
         stage::STORAGE,
         "退出外部 MCP OAuth 登录失败",

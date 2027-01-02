@@ -156,6 +156,7 @@ async fn runtime_search_workspace_files_excludes_ignored_and_rescans_on_zero_hit
     let workspace = dir.path().join("repo");
     fs::create_dir_all(workspace.join(".git")).unwrap();
     fs::write(workspace.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(workspace.join(".gitignore"), "node_modules/\n").unwrap();
     fs::create_dir_all(workspace.join("node_modules/dep")).unwrap();
     fs::write(workspace.join("node_modules/dep/index.js"), "").unwrap();
     fs::create_dir_all(workspace.join("src")).unwrap();
@@ -173,7 +174,8 @@ async fn runtime_search_workspace_files_excludes_ignored_and_rescans_on_zero_hit
         .map(|entry| entry.relative_path.as_str())
         .collect();
     assert!(paths.contains(&"src/app.ts"));
-    assert!(!paths.iter().any(|p| p.contains(".git")));
+    assert!(paths.contains(&".gitignore"));
+    assert!(!paths.iter().any(|p| *p == ".git" || p.starts_with(".git/")));
     assert!(!paths.iter().any(|p| p.contains("node_modules")));
 
     // Create a file after caching; a non-empty zero-hit query must trigger one automatic forced rescan.

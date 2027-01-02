@@ -21,10 +21,12 @@ use super::{
     guidance::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance, registry_has_cli_command,
     },
+    service::builtin_discovery_target,
     terminal_auth::validate_terminal_auth_argv,
     version::{
-        CachedAgentProbe, LocalVersionProbe, MarketplaceProbeCoordinator, evaluate_version_state,
-        extract_version_token, parse_comparable_semver, probe_local_cli_version,
+        CachedAgentProbe, LocalVersionProbe, MARKETPLACE_BROKEN_PROBE_CACHE_TTL_MS,
+        MarketplaceProbeCoordinator, evaluate_version_state, extract_version_token,
+        parse_comparable_semver, probe_local_cli_version, probe_local_cli_version_within,
     },
 };
 
@@ -332,7 +334,7 @@ fn version_comparison_classifies_semver_states_honestly() {
 /// and enforces the 256-entry upper bound by evicting the oldest entry.
 #[test]
 fn probe_cache_keys_on_binary_path_and_enforces_entry_cap() {
-    let coordinator = MarketplaceProbeCoordinator::new(60_000, 6);
+    let coordinator = MarketplaceProbeCoordinator::with_broken_ttl(60_000, 10_000, 6);
     coordinator.insert(
         "claude".into(),
         CachedAgentProbe {
@@ -521,7 +523,7 @@ process.stderr.write("y".repeat(96 * 1024));
         );
     }
     let loud_started = std::time::Instant::now();
-    let loud_res = probe_local_cli_version(&loud_cli, None, None).await;
+    let loud_res = probe_local_cli_version(&loud_cli, None, None, None).await;
     assert_eq!(
         loud_res,
         LocalVersionProbe::FoundSemver("2.4.6".into()),
@@ -545,18 +547,19 @@ function writeAtomic(target, value) {{
   fs.writeFileSync(tmp, String(value));
   fs.renameSync(tmp, target);
 }}
-const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 15000);"], {{ stdio: "ignore" }});
+const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 20000);"], {{ stdio: "ignore" }});
 writeAtomic({child_pid_json}, process.pid);
 writeAtomic({grand_pid_json}, grand.pid);
-setTimeout(() => process.exit(0), 15000);
+setTimeout(() => process.exit(0), 20000);
 "#
     );
     let hang_cli = write_node_wrapper_cli(dir.path(), "hang-version", &hang_script);
-    let probe_task =
-        tokio::spawn(async move { probe_local_cli_version(&hang_cli, None, None).await });
+    let probe_timeout = std::time::Duration::from_secs(3);
+    let probe_task = tokio::spawn(async move {
+        probe_local_cli_version_within(&hang_cli, None, None, None, probe_timeout).await
+    });
 
-    let wait_pids = tokio::time::Instant::now()
-        + std::time::Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS);
+    let wait_pids = tokio::time::Instant::now() + probe_timeout;
     while (!child_pid_path.exists() || !grand_pid_path.exists())
         && !probe_task.is_finished()
         && tokio::time::Instant::now() < wait_pids
@@ -753,4 +756,79 @@ fn resolve_builtin_setup_command_matches_official_guidance_and_login_rules() {
     )
     .unwrap();
     assert_eq!(linux_claude_install.shell_kind, SetupShellKind::PosixSh);
+}
+
+/// Verifies broken probe entries expire after the short broken TTL instead of the 10-minute healthy
+/// cache, built-in discovery targets match the platform CLI table, and `probe_local_cli_version`
+/// injects `MISE_OFFLINE=1` with a 15-second default timeout.
+#[tokio::test]
+async fn broken_probe_uses_short_ttl_and_local_probe_sets_mise_offline() {
+    assert_eq!(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS, 15_000);
+    assert_eq!(MARKETPLACE_BROKEN_PROBE_CACHE_TTL_MS, 10_000);
+
+    let agy_target = builtin_discovery_target(BuiltinProvider::Antigravity);
+    assert_eq!(agy_target.binary_names, vec!["agy", "antigravity"]);
+
+    let coordinator = MarketplaceProbeCoordinator::with_broken_ttl(600_000, 10_000, 6);
+    coordinator.insert(
+        "broken-cli".into(),
+        CachedAgentProbe {
+            probed_at_ms: 1_000,
+            binary_path: Some("/bin/broken-cli".into()),
+            local_probe: LocalVersionProbe::InstalledButBroken("timeout".into()),
+            latest_version: Some("1.0.0".into()),
+        },
+    );
+    coordinator.insert(
+        "healthy-cli".into(),
+        CachedAgentProbe {
+            probed_at_ms: 1_000,
+            binary_path: Some("/bin/healthy-cli".into()),
+            local_probe: LocalVersionProbe::FoundSemver("1.0.0".into()),
+            latest_version: Some("1.0.0".into()),
+        },
+    );
+
+    // Within 10s broken TTL -> still cached.
+    assert!(
+        coordinator
+            .get_fresh("broken-cli", Some("/bin/broken-cli"), false, 9_999)
+            .is_some()
+    );
+    // Past 10s broken TTL -> expired even though healthy entry stays cached for 10 min.
+    assert!(
+        coordinator
+            .get_fresh("broken-cli", Some("/bin/broken-cli"), false, 11_000)
+            .is_none(),
+        "InstalledButBroken must expire after short TTL instead of 10-minute cache"
+    );
+    assert!(
+        coordinator
+            .get_fresh("healthy-cli", Some("/bin/healthy-cli"), false, 11_000)
+            .is_some()
+    );
+
+    // Verify `probe_local_cli_version` sets `MISE_OFFLINE=1` when running the CLI probe.
+    if pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .is_ok()
+    {
+        let dir = tempdir().unwrap();
+        let cli = write_node_wrapper_cli(
+            dir.path(),
+            "check-mise-offline",
+            r#"
+if (process.env.MISE_OFFLINE !== "1") {
+  process.stderr.write("missing MISE_OFFLINE=1\n");
+  process.exit(2);
+}
+process.stdout.write("cli v3.1.4\n");
+"#,
+        );
+        let probed = probe_local_cli_version(&cli, None, None, None).await;
+        assert_eq!(probed, LocalVersionProbe::FoundSemver("3.1.4".into()));
+    }
 }

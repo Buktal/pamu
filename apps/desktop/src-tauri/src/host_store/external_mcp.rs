@@ -86,6 +86,9 @@ impl From<SecretPatchError> for ExternalMcpStoreError {
 /// Passive OAuth 2.1 status callback registered once `LocalMcpHost` initializes.
 pub type OAuthStatusHook = Arc<dyn Fn(&str) -> Option<McpOAuthStatus> + Send + Sync>;
 
+/// Callback returning active expanded secret values owned by runtime gateways for redaction.
+pub type ExtraSecretsHook = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// Host implementation of `ExternalMcpResolver` backed by `SettingsStore` and `InstanceSecretStore`.
 /// Hydrates plaintext secrets strictly in memory inside `resolve_for_connection` and feeds active
 /// secret values into global redaction via `collect_active_secret_values`.
@@ -93,6 +96,7 @@ pub struct DesktopExternalMcpResolver {
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
     oauth_status_hook: OnceLock<OAuthStatusHook>,
+    extra_secrets_hook: OnceLock<ExtraSecretsHook>,
 }
 
 impl DesktopExternalMcpResolver {
@@ -102,12 +106,18 @@ impl DesktopExternalMcpResolver {
             settings,
             secrets,
             oauth_status_hook: OnceLock::new(),
+            extra_secrets_hook: OnceLock::new(),
         }
     }
 
     /// Attaches a passive OAuth status lookup hook once `LocalMcpHost` is initialized.
     pub fn attach_oauth_status_hook(&self, hook: OAuthStatusHook) {
         let _ = self.oauth_status_hook.set(hook);
+    }
+
+    /// Attaches a gateway expanded-secret lookup hook once `LocalMcpHost` is initialized.
+    pub fn attach_extra_secrets_hook(&self, hook: ExtraSecretsHook) {
+        let _ = self.extra_secrets_hook.set(hook);
     }
 }
 
@@ -131,7 +141,8 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
 
     /// Collects all non-empty secret values owned by persisted user external MCP configs for scrubbing,
     /// extracting individual `access_token` / `refresh_token` / `client_secret` tokens from OAuth blobs.
-    fn collect_active_secret_values(&self) -> Vec<String> {
+    /// Propagates vault read errors so log/stderr scrubbers fail closed instead of leaking unredacted text.
+    fn collect_active_secret_values(&self) -> Result<Vec<String>, ExternalMcpResolveError> {
         let current = self.settings.current();
         let mut oauth_cred_refs = std::collections::HashSet::new();
         for server in current.external_mcp_servers.values() {
@@ -150,11 +161,11 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
             .values()
             .flat_map(ExternalMcpServerConfig::owned_secret_refs)
             .collect();
-        let Ok(secret_map) = self.secrets.get_many(&all_refs) else {
-            return Vec::new();
-        };
         let mut values = Vec::new();
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
+        let secret_map =
+            super::secrets::run_blocking_inline(|| self.secrets.get_many(&all_refs))
+                .map_err(|err| ExternalMcpResolveError::InvalidConfig(err.summary().to_string()))?;
         for (secret_ref, value) in secret_map {
             if oauth_cred_refs.contains(&secret_ref) {
                 extract_oauth_blob_secret_tokens(&value, &mut seen, &mut values);
@@ -162,7 +173,12 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
                 push_unique_secret(&mut seen, &mut values, value);
             }
         }
-        values
+        if let Some(hook) = self.extra_secrets_hook.get() {
+            for extra in hook() {
+                push_unique_secret(&mut seen, &mut values, Zeroizing::new(extra));
+            }
+        }
+        Ok(values)
     }
 
     /// Returns passive OAuth 2.1 sign-in status for user-managed OAuth external MCP servers.
@@ -269,15 +285,20 @@ fn create_user_external_mcp_server_locked(
     Ok((saved, effects))
 }
 
-/// Updates an existing user-level external MCP server with 3-state secret patch semantics.
-/// Rolls back newly minted `sec_*` entries on failure and deletes obsolete ones only after commit.
+/// Updates an existing user-level external MCP server with 3-state secret patch semantics and
+/// invokes `on_committed` synchronously while holding `settings.lock_mutation()` so OAuth
+/// revocation cannot race stale saves.
 pub fn update_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: UpdateExternalMcpServerInput,
+    on_committed: impl FnOnce(&str),
 ) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
     run_locked_host_mutation(settings, |mutation_guard| {
-        update_user_external_mcp_server_locked(mutation_guard, settings, secrets, input)
+        let (saved, effects) =
+            update_user_external_mcp_server_locked(mutation_guard, settings, secrets, input)?;
+        on_committed(&saved.id);
+        Ok((saved, effects))
     })
 }
 
@@ -347,12 +368,13 @@ fn update_user_external_mcp_server_locked(
 }
 
 /// Imports a prepared native MCP server into user-level external MCP storage atomically under
-/// the host transaction lock, handling same-name conflicts via `FailOnConflict` or `OverwriteExisting`.
+/// `settings.lock_mutation()`, invoking `on_committed` synchronously when overwriting an existing entry.
 pub fn import_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateExternalMcpServerInput,
     conflict_strategy: NativeMcpImportConflictStrategy,
+    on_committed: impl FnOnce(&str),
 ) -> Result<(ExternalMcpServerConfig, bool, HostConfigEffects), ExternalMcpStoreError> {
     run_locked_host_mutation(settings, |mutation_guard| {
         let target_name = input.name.trim().to_string();
@@ -381,6 +403,7 @@ pub fn import_user_external_mcp_server(
                             transport: Some(input.transport),
                         },
                     )?;
+                    on_committed(&updated.id);
                     Ok((updated, true, effects))
                 }
             },
@@ -464,11 +487,13 @@ pub fn clone_user_external_mcp_server(
     Ok((saved, effects))
 }
 
-/// Deletes a user-level external MCP server and removes all `sec_*` vault entries it owned.
+/// Deletes a user-level external MCP server, removes all owned `sec_*` vault entries, and invokes
+/// `on_committed` synchronously while holding `settings.lock_mutation()`.
 pub fn delete_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     server_id: &str,
+    on_committed: impl FnOnce(&str),
 ) -> Result<HostConfigEffects, ExternalMcpStoreError> {
     execute_locked_settings_mutation(settings, || {
         let (_, owned_refs) =
@@ -482,6 +507,7 @@ pub fn delete_user_external_mcp_server(
                 Ok(existing.owned_secret_refs())
             })?;
         let _ = secrets.delete_many(&owned_refs);
+        on_committed(server_id);
         Ok(HostConfigEffects::default().notify_external_mcp(server_id))
     })
 }
@@ -491,8 +517,8 @@ fn hydrate_server_config(
     config: &ExternalMcpServerConfig,
     secrets: &InstanceSecretStore,
 ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
-    let secret_map = secrets
-        .get_many(&config.owned_secret_refs())
+    let owned_refs = config.owned_secret_refs();
+    let secret_map = super::secrets::run_blocking_inline(|| secrets.get_many(&owned_refs))
         .map_err(|err| ExternalMcpResolveError::InvalidConfig(err.summary().to_string()))?;
     let mut hydrator = SecretHydrator::new(&secret_map);
     let transport = match &config.transport {

@@ -54,6 +54,8 @@ export const threadsLocale = defineLocaleBundle({
       steerStatusAccepted: "已实时引导",
       steerStatusRejected: "引导未生效",
       regenerateReplyAction: "重新生成回复",
+      replaySkippedAttachmentsNotice:
+        "原消息中有 {{count}} 个附件在本地已缺失，本次重试已跳过。",
       queuedFollowupsPausedStopped: "当前回复已停止，队列已暂停",
       queuedFollowupsPausedFailed: "上条回复未完成，队列已暂停",
       queuedFollowupsPausedRestarted: "重启后队列已暂停，点击继续后发送",
@@ -429,6 +431,8 @@ export const threadsLocale = defineLocaleBundle({
       steerStatusAccepted: "Steered",
       steerStatusRejected: "Steer not applied",
       regenerateReplyAction: "Regenerate reply",
+      replaySkippedAttachmentsNotice:
+        "{{count}} attachment(s) from the original message are no longer on disk and were skipped.",
       queuedFollowupsPausedStopped: "Reply stopped — queue paused",
       queuedFollowupsPausedFailed: "Previous reply failed — queue paused",
       queuedFollowupsPausedRestarted:

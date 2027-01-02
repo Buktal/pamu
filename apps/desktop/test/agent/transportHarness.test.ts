@@ -48,6 +48,7 @@ describe("scoped test transport injection seam", () => {
           version: "0.2.0",
           platform: "windows",
           logDir: "C:\\logs",
+          trayAvailable: true,
         }),
         getMarketplaceCommandGuidance: async ({ agentId, action }) => ({
           targetId: agentId,
@@ -106,6 +107,7 @@ describe("scoped test transport injection seam", () => {
           version: "1.0.0",
           platform: "linux",
           logDir: null,
+          trayAvailable: true,
         }),
       },
     });
@@ -116,6 +118,7 @@ describe("scoped test transport injection seam", () => {
           version: "2.0.0",
           platform: "macos",
           logDir: null,
+          trayAvailable: false,
         }),
       },
     });

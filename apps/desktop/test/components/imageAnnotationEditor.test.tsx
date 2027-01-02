@@ -11,7 +11,8 @@ import {
   MAX_IMAGE_ANNOTATIONS,
   MAX_TURN_ATTACHMENTS,
 } from "@pamu/contracts";
-import { createRef } from "react";
+import { act, createElement, createRef } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import { resetAppStateForTests } from "#test/support/resetAppState";
@@ -35,6 +36,7 @@ import {
 } from "@/components/image-preview/annotationGeometry";
 import { ImageAnnotationSvgOverlay } from "@/components/image-preview/ImageAnnotationSvgOverlay";
 import { ImageAnnotationToolbar } from "@/components/image-preview/ImageAnnotationToolbar";
+import { useLightboxImageDimensions } from "@/components/image-preview/useImageZoomPan";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AttachmentStrip } from "@/features/threads/composer-attachments/AttachmentStrip";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
@@ -245,6 +247,21 @@ describe("imageComposerTargetStore synchronous capture & isolation", () => {
   });
 });
 
+function LightboxDimsHarness({
+  open,
+  src,
+  imgRef,
+  onState,
+}: {
+  open: boolean;
+  src: string | null;
+  imgRef: { current: HTMLImageElement | null };
+  onState: (state: ReturnType<typeof useLightboxImageDimensions>) => void;
+}) {
+  onState(useLightboxImageDimensions(open, src, imgRef));
+  return null;
+}
+
 describe("annotation SVG overlay, toolbar, and preview triggers", () => {
   test("renders all 5 SVG annotation primitives and selection highlight box", () => {
     const svgRef = createRef<SVGSVGElement | null>();
@@ -395,5 +412,117 @@ describe("annotation SVG overlay, toolbar, and preview triggers", () => {
       </TooltipProvider>,
     );
     expect(stripHtml).toContain('data-testid="attachment-preview-att-1"');
+  });
+
+  test("resolves cached complete image dimensions on lightbox mount without requiring a fresh onLoad event", async () => {
+    const ownerDocument = {
+      nodeType: 9,
+      defaultView: null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const container = {
+      nodeType: 1,
+      tagName: "DIV",
+      nodeName: "DIV",
+      ownerDocument,
+      childNodes: [],
+      firstChild: null,
+      lastChild: null,
+      textContent: "",
+      appendChild() {},
+      removeChild() {},
+      insertBefore() {},
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as HTMLElement;
+    const originalWindow = globalThis.window;
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        event: undefined,
+        document: { activeElement: null },
+        HTMLIFrameElement: class FakeIFrame {},
+      },
+      configurable: true,
+      writable: true,
+    });
+    (
+      globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = true;
+    const root = createRoot(container);
+    const imgRef = {
+      current: {
+        complete: true,
+        naturalWidth: 640,
+        naturalHeight: 480,
+      } as HTMLImageElement,
+    };
+    const latest: {
+      current: ReturnType<typeof useLightboxImageDimensions> | null;
+    } = { current: null };
+    const onState = (state: ReturnType<typeof useLightboxImageDimensions>) => {
+      latest.current = state;
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(LightboxDimsHarness, {
+            open: true,
+            src: "data:image/png;base64,AAAA",
+            imgRef,
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.dims).toEqual({ width: 640, height: 480 });
+
+      // Switching to an image that has not yet finished loading clears stale dimensions.
+      imgRef.current = {
+        complete: false,
+        naturalWidth: 0,
+        naturalHeight: 0,
+      } as HTMLImageElement;
+      await act(async () => {
+        root.render(
+          createElement(LightboxDimsHarness, {
+            open: true,
+            src: "data:image/png;base64,BBBB",
+            imgRef,
+            onState,
+          }),
+        );
+      });
+      expect(latest.current?.dims).toBeNull();
+
+      // Reopening with a cached image attached via callback ref populates dimensions immediately.
+      const cachedNode = {
+        complete: true,
+        naturalWidth: 800,
+        naturalHeight: 600,
+      } as HTMLImageElement;
+      await act(async () => {
+        latest.current?.bindImageRef(cachedNode);
+      });
+      expect(latest.current?.dims).toEqual({ width: 800, height: 600 });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      if (originalWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      }
+      (
+        globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      ).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
   });
 });

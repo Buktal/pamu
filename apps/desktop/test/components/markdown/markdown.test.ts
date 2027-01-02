@@ -82,13 +82,20 @@ describe("markdownSafety", () => {
     }
   });
 
-  test("classifies external http(s) images as placeholder cards and blocks SVG/HTML/file sources", () => {
+  test("classifies https images for inline rendering, keeps http as link cards, and blocks unsafe sources", () => {
     expect(
       classifyMarkdownImageSource("https://cdn.example.com/assets/diagram.png"),
     ).toEqual({
-      kind: "external",
+      kind: "external-https",
       url: "https://cdn.example.com/assets/diagram.png",
       hostLabel: "cdn.example.com",
+    });
+    expect(
+      classifyMarkdownImageSource("http://insecure.example.com/diagram.png"),
+    ).toEqual({
+      kind: "external",
+      url: "http://insecure.example.com/diagram.png",
+      hostLabel: "insecure.example.com",
     });
     expect(
       classifyMarkdownImageSource(
@@ -105,6 +112,8 @@ describe("markdownSafety", () => {
     });
 
     for (const blocked of [
+      "https://tauri.localhost/secret.png",
+      "https://sub.tauri.localhost/secret.png",
       "data:image/svg+xml,<svg onload=alert(1)>",
       "data:text/html,<script>alert(1)</script>",
       "javascript:alert(1)",
@@ -393,8 +402,8 @@ describe("MarkdownContent end-to-end rendering and security", () => {
     expect(html).toContain("值 1");
   });
 
-  test("neutralizes raw HTML, javascript links, and external http(s) images without external img tags", () => {
-    const malicious = [
+  test("neutralizes raw HTML and javascript links, renders https images inline with no-referrer/lazy, and keeps http as cards", () => {
+    const sample = [
       '<script>alert("xss")</script>',
       "",
       '<img src="https://evil.example/tracker.png" onerror="alert(1)">',
@@ -404,20 +413,41 @@ describe("MarkdownContent end-to-end rendering and security", () => {
       "[Bad JS](javascript:alert(1)) and [Bad File](file:///etc/passwd) and [Good](https://docs.example.com/safe)",
       "",
       "![Architecture Diagram](https://cdn.example.com/arch.png)",
+      "",
+      "![Plain HTTP Image](http://insecure.example.com/pic.png)",
     ].join("\n");
 
-    const html = renderMarkdown(malicious, false);
+    const html = renderMarkdown(sample, false);
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<iframe");
-    expect(html).not.toContain("<img");
+    expect(html).not.toContain('src="https://evil.example/tracker.png"');
     expect(html).not.toContain("javascript:alert");
     expect(html).toContain("&lt;script&gt;");
+    expect(html).toContain(
+      "&lt;img src=&quot;https://evil.example/tracker.png&quot;",
+    );
     expect(html).toContain("data-markdown-blocked-link");
     expect(html).toContain('data-markdown-external-link=""');
     expect(html).toContain('href="https://docs.example.com/safe"');
+    expect(html).toContain('src="https://cdn.example.com/arch.png"');
+    expect(html).toContain('loading="lazy"');
+    expect(html.toLowerCase()).toContain('referrerpolicy="no-referrer"');
     expect(html).toContain('data-markdown-external-image=""');
-    expect(html).toContain('data-image-host="cdn.example.com"');
-    expect(html).toContain("Architecture Diagram");
+    expect(html).toContain('data-image-host="insecure.example.com"');
+    expect(html).toContain("Plain HTTP Image");
+
+    // Verify ExternalHttpsImage wires `onError` to fall back to the external link card.
+    const cardSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../ui/components/markdown/MarkdownExternalImageCard.tsx",
+      ),
+      "utf8",
+    );
+    expect(cardSource).toContain('referrerPolicy="no-referrer"');
+    expect(cardSource).toContain('loading="lazy"');
+    expect(cardSource).toContain("onError={() => setLoadFailed(true)}");
+    expect(cardSource).toContain("loadFailed");
   });
 
   test("marks unclosed streaming code fences as incomplete, activates closed fences mid-stream, and renders Mermaid as a code block", () => {
@@ -449,6 +479,97 @@ describe("MarkdownContent end-to-end rendering and security", () => {
     expect(html).toContain("~10ms to ~20ms");
     expect(html).toContain("<del>legacy</del>");
     expect(html).not.toContain("<del>10ms");
+  });
+
+  test("renders exact safe HTML whitelist (<details>, <summary>, <br>, <kbd>) while escaping non-whitelisted tags as visible text", () => {
+    const safeSample = [
+      "<details open>",
+      "<summary>Release notes</summary>",
+      "",
+      "Press <kbd>Ctrl</kbd>+<kbd>K</kbd> to search.<br>Next line with <foo>kept</foo> and <T> generic.",
+      "",
+      "| Key | Action |",
+      "| --- | --- |",
+      "| <kbd>Esc</kbd> | Line 1<br/>Line 2 |",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>Compact block</summary>",
+      "Plain line<br>second line with <script>alert(1)</script> and <div>kept</div>",
+      "</details>",
+    ].join("\n");
+
+    const safeHtml = renderMarkdown(safeSample, false);
+    expect(safeHtml).toContain("<details");
+    expect(safeHtml).toContain("open");
+    expect(safeHtml).toContain("<summary");
+    expect(safeHtml).toContain("Release notes</summary>");
+    expect(safeHtml).toContain("<kbd");
+    expect(safeHtml).toContain("pamu-kbd");
+    expect(safeHtml).toContain(">Ctrl</kbd>");
+    expect(safeHtml).toContain(">Esc</kbd>");
+    expect(safeHtml).toContain("<br/>");
+    // Non-whitelisted tags inside or outside <details> must remain visible escaped text, never silently stripped.
+    expect(safeHtml).toContain("&lt;foo&gt;kept&lt;/foo&gt;");
+    expect(safeHtml).toContain("&lt;T&gt;");
+    expect(safeHtml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(safeHtml).toContain("&lt;div&gt;kept&lt;/div&gt;");
+    expect(safeHtml).not.toContain("<foo");
+    expect(safeHtml).not.toContain("<script");
+    expect(safeHtml).not.toContain("<div>kept</div>");
+
+    // Whitelisted tags with disallowed attributes or invalid nesting must be escaped as visible text, not stripped or executed.
+    const hostileSample = [
+      '<details onclick="alert(1)"><summary>Bad</summary>body</details>',
+      "",
+      '<kbd onclick="alert(1)">X</kbd> and <br onload="alert(1)"> and <summary>Orphan</summary> and </details>',
+      "",
+      '<details style="position:fixed"><summary>Styled</summary>hi</details>',
+    ].join("\n");
+    const hostileHtml = renderMarkdown(hostileSample, false);
+    expect(hostileHtml).not.toContain('onclick="');
+    expect(hostileHtml).not.toContain('onload="');
+    expect(hostileHtml).not.toContain("<details");
+    expect(hostileHtml).not.toContain("<summary");
+    expect(hostileHtml).not.toContain("<kbd");
+    expect(hostileHtml).not.toContain("<br");
+    expect(hostileHtml).toContain(
+      "&lt;details onclick=&quot;alert(1)&quot;&gt;",
+    );
+    expect(hostileHtml).toContain("&lt;kbd onclick=&quot;alert(1)&quot;&gt;");
+    expect(hostileHtml).toContain("&lt;br onload=&quot;alert(1)&quot;&gt;");
+    expect(hostileHtml).toContain("&lt;summary&gt;Orphan&lt;/summary&gt;");
+    expect(hostileHtml).toContain("&lt;/details&gt;");
+
+    // HTML comments must be treated as opaque literal text so inner tags never activate or corrupt nesting.
+    const commentSample = [
+      "<!-- <details> -->",
+      "",
+      "<summary>Still orphan</summary>",
+      "",
+      "<br><!-- <details><kbd>Hidden</kbd> -->",
+      "",
+      "<details>",
+      "<summary>Visible</summary>",
+      "<!-- </details> <br> <kbd>InsideComment</kbd> -->",
+      "Real body",
+      "</details>",
+      "",
+      "<!-- <details><kbd>UnclosedComment</kbd>",
+    ].join("\n");
+    const commentHtml = renderMarkdown(commentSample, false);
+    expect(commentHtml).toContain("&lt;!-- &lt;details&gt; --&gt;");
+    expect(commentHtml).toContain(
+      "&lt;summary&gt;Still orphan&lt;/summary&gt;",
+    );
+    expect(commentHtml).not.toContain(">Hidden</kbd>");
+    expect(commentHtml).not.toContain(">InsideComment</kbd>");
+    expect(commentHtml).not.toContain(">UnclosedComment</kbd>");
+    expect(commentHtml).toContain("<summary");
+    expect(commentHtml).toContain("Visible</summary>");
+    expect(commentHtml).toContain("Real body");
+    expect((commentHtml.match(/<details\b/g) ?? []).length).toBe(1);
   });
 });
 

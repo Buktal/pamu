@@ -3,19 +3,29 @@
 //! and a per-server single-flight `tokio::sync::Mutex` refresh guard.
 
 use std::{
+    collections::HashMap,
     future::Future,
     pin::Pin,
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use pamu_provider_api::{ExternalMcpAuthConfig, ExternalMcpTransportConfig};
 use rmcp::transport::auth::{
-    AuthError, CredentialRefreshGuard, CredentialStore, StoredCredentials,
+    AuthError, AuthorizationMetadata, CredentialRefreshGuard, CredentialStore, OAuthTokenResponse,
+    StoredCredentials,
 };
 use tokio::sync::Mutex as TokioMutex;
+use zeroize::Zeroizing;
+
+/// Upper bound on the proactive refresh buffer before cached access-token expiry (30 s, matching SDK).
+pub(super) const OAUTH_PROACTIVE_REFRESH_BUFFER_SECS: u64 = 30;
+
+/// Maximum lifetime of cached per-server OAuth discovery metadata before re-discovery (15 min).
+const OAUTH_DISCOVERY_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 
 use crate::host_store::{
     secrets::{InstanceSecretStore, SecretBatchPatch, SecretStoreError},
@@ -288,6 +298,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
+            let _async_guard = this.settings.async_mutation_lock().lock_owned().await;
             tokio::task::spawn_blocking(move || this.save_sync(credentials))
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?
@@ -304,6 +315,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
+            let _async_guard = this.settings.async_mutation_lock().lock_owned().await;
             tokio::task::spawn_blocking(move || this.clear_sync())
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?
@@ -323,6 +335,7 @@ impl CredentialStore for VaultOAuthCredentialStore {
     {
         let this = self.clone();
         Box::pin(async move {
+            let _async_guard = this.settings.async_mutation_lock().lock_owned().await;
             tokio::task::spawn_blocking(move || this.clear_if_not_revoked_sync())
                 .await
                 .map_err(|err| AuthError::CredentialStoreError(err.to_string()))?
@@ -383,4 +396,126 @@ fn oauth_credentials_ref_mut(
         },
         ExternalMcpTransportConfig::Stdio { .. } => None,
     }
+}
+
+/// Cached OAuth discovery metadata bound to one server's expanded endpoint URL.
+#[derive(Clone)]
+struct CachedDiscoveryMetadata {
+    endpoint_url: String,
+    metadata: AuthorizationMetadata,
+    cached_at: Instant,
+}
+
+/// Per-server in-memory cache of discovered OAuth authorization server metadata with TTL expiry.
+#[derive(Default)]
+pub(super) struct DiscoveryMetadataCache {
+    entries: StdMutex<HashMap<String, CachedDiscoveryMetadata>>,
+}
+
+impl DiscoveryMetadataCache {
+    /// Returns cached discovery metadata for `(server_id, url)` if fresh within `OAUTH_DISCOVERY_CACHE_TTL`.
+    pub(super) fn get(&self, server_id: &str, url: &str) -> Option<AuthorizationMetadata> {
+        let mut cache = self.entries.lock().expect("lock poisoned");
+        let entry = cache.get(server_id)?;
+        if entry.endpoint_url == url && entry.cached_at.elapsed() < OAUTH_DISCOVERY_CACHE_TTL {
+            return Some(entry.metadata.clone());
+        }
+        cache.remove(server_id);
+        None
+    }
+
+    /// Stores discovered OAuth metadata for `(server_id, url)`.
+    pub(super) fn put(&self, server_id: &str, url: &str, metadata: AuthorizationMetadata) {
+        self.entries.lock().expect("lock poisoned").insert(
+            server_id.to_string(),
+            CachedDiscoveryMetadata {
+                endpoint_url: url.to_string(),
+                metadata,
+                cached_at: Instant::now(),
+            },
+        );
+    }
+
+    /// Evicts any cached discovery metadata for `server_id`.
+    pub(super) fn remove(&self, server_id: &str) {
+        self.entries
+            .lock()
+            .expect("lock poisoned")
+            .remove(server_id);
+    }
+
+    /// Clears all cached discovery metadata across every server.
+    pub(super) fn clear(&self) {
+        self.entries.lock().expect("lock poisoned").clear();
+    }
+}
+
+/// Computes the proactive refresh buffer `min(30, expires_in / 2).max(1)` matching the OAuth SDK.
+pub(super) const fn proactive_refresh_buffer_secs(expires_in: u64) -> u64 {
+    let half = expires_in / 2;
+    let clamped = if half < OAUTH_PROACTIVE_REFRESH_BUFFER_SECS {
+        half
+    } else {
+        OAUTH_PROACTIVE_REFRESH_BUFFER_SECS
+    };
+    if clamped < 1 { 1 } else { clamped }
+}
+
+/// Returns a cached access token directly when non-empty and outside `min(30, expires_in/2).max(1)`.
+pub(super) fn extract_fresh_cached_access_token(
+    stored: &StoredCredentials,
+) -> Option<Zeroizing<String>> {
+    let resp = stored.token_response.as_ref()?;
+    let val = serde_json::to_value(resp).ok()?;
+    let obj = val.as_object()?;
+    let token = obj.get("access_token")?.as_str()?.trim();
+    if token.is_empty() {
+        return None;
+    }
+    if let Some(expires_in) = obj.get("expires_in").and_then(serde_json::Value::as_u64) {
+        let received_at = stored.token_received_at?;
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let elapsed = now_secs.saturating_sub(received_at);
+        let remaining = expires_in.saturating_sub(elapsed);
+        if remaining < proactive_refresh_buffer_secs(expires_in) {
+            return None;
+        }
+    }
+    Some(Zeroizing::new(token.to_string()))
+}
+
+/// Extracts the `access_token` string from an `rmcp` OAuth token response without a direct `oauth2` dep.
+pub(super) fn extract_access_token(resp: &OAuthTokenResponse) -> Option<String> {
+    serde_json::to_value(resp)
+        .ok()
+        .and_then(|val| val.get("access_token")?.as_str().map(str::to_string))
+}
+
+/// Loads an optional pre-registered OAuth `client_secret` from `secrets.enc` off the async worker.
+pub(super) async fn load_oauth_client_secret_blocking(
+    secrets: &Arc<InstanceSecretStore>,
+    secret_ref: Option<&str>,
+) -> Result<Option<Zeroizing<String>>, super::manager::OAuthAccessError> {
+    use super::manager::OAuthAccessError;
+    let Some(secret_ref) = secret_ref.map(str::to_string) else {
+        return Ok(None);
+    };
+    let secrets = Arc::clone(secrets);
+    let secret = tokio::task::spawn_blocking(move || {
+        let map = secrets
+            .get_many(std::slice::from_ref(&secret_ref))
+            .map_err(|err| OAuthAccessError::Transient(err.summary().to_string()))?;
+        let Some(value) = map.get(&secret_ref) else {
+            return Err(OAuthAccessError::ReauthRequired(
+                "OAuth client secret is missing from credential vault".to_string(),
+            ));
+        };
+        Ok(value.clone())
+    })
+    .await
+    .map_err(|err| OAuthAccessError::Transient(err.to_string()))??;
+    Ok(Some(secret))
 }

@@ -15,7 +15,9 @@ import type { TerminalAttachmentHandle } from "@/agent/transport";
 import { extractErrorMessage } from "@/i18n";
 import {
   evaluateTerminalKeyEvent,
+  isResyncPassthroughControl,
   openTerminalWebLink,
+  TerminalInputWriteQueue,
 } from "./terminalInputHelpers";
 
 export { evaluateTerminalKeyEvent, openTerminalWebLink };
@@ -32,6 +34,7 @@ export interface TerminalDimensions {
 
 export interface XtermLike {
   write(data: string, callback?: () => void): void;
+  paste?(data: string): void;
   reset(): void;
   clear(): void;
   focus(): void;
@@ -84,6 +87,7 @@ export class TerminalViewportController {
   private readonly timers: TerminalTimerDriver;
 
   private readonly dataDisposable: { dispose(): void };
+  private readonly writeQueue: TerminalInputWriteQueue;
   private disposed = false;
   private activeTerminalId: string | null = null;
   private currentSession: TerminalSessionInfo | null = null;
@@ -111,6 +115,16 @@ export class TerminalViewportController {
     this.resizeThrottleMs =
       options.resizeThrottleMs ?? TERMINAL_RESIZE_THROTTLE_MS;
     this.timers = options.timers ?? defaultTimers;
+    this.writeQueue = new TerminalInputWriteQueue(
+      (chunk) => {
+        const terminalId = this.activeTerminalId;
+        if (!terminalId || this.disposed) return Promise.resolve();
+        return writeTerminal({ terminalId, data: chunk });
+      },
+      (error) => {
+        this.onWriteError?.(error);
+      },
+    );
 
     this.dataDisposable = this.term.onData((data) => {
       this.handleTerminalInput(data);
@@ -136,6 +150,7 @@ export class TerminalViewportController {
 
     const generation = ++this.attachGeneration;
     this.clearTimers();
+    this.writeQueue.reset();
     this.lastSentDims = null;
     this.pendingResizeDims = null;
     this.bufferedOutputDuringReplay = [];
@@ -188,6 +203,7 @@ export class TerminalViewportController {
   public async detach(): Promise<void> {
     this.attachGeneration += 1;
     this.clearTimers();
+    this.writeQueue.reset();
     this.activeTerminalId = null;
     this.currentSession = null;
     this.replayingSnapshot = false;
@@ -198,17 +214,11 @@ export class TerminalViewportController {
     this.onConnectionStateChange?.("idle");
   }
 
-  // Writes explicit user text (e.g. clipboard paste) to the active running session.
+  // Writes explicit user text via the serialized UTF-8/ESC-safe chunked writer when the session accepts input.
   public async writeInput(data: string): Promise<void> {
     if (this.disposed || !data) return;
-    if (!this.canSendInput()) return;
-    const terminalId = this.activeTerminalId;
-    if (!terminalId) return;
-    try {
-      await writeTerminal({ terminalId, data });
-    } catch (error) {
-      this.onWriteError?.(error);
-    }
+    if (!this.canSendInput(data)) return;
+    this.writeQueue.enqueue(data);
   }
 
   // Runs `fit()` and resizes the PTY immediately outside drag, or throttles both `fit()` and PTY resize during drag.
@@ -299,6 +309,7 @@ export class TerminalViewportController {
     this.disposed = true;
     this.attachGeneration += 1;
     this.clearTimers();
+    this.writeQueue.reset();
     this.dataDisposable.dispose();
     void this.detachCurrentHandle();
   }
@@ -312,25 +323,23 @@ export class TerminalViewportController {
     }
   }
 
-  // Checks whether the currently attached terminal accepts live stdin writes.
-  private canSendInput(): boolean {
-    if (!this.activeTerminalId || this.replayingSnapshot) return false;
+  // Checks whether `data` may be forwarded to PTY stdin, allowing interrupt controls during snapshot replay.
+  private canSendInput(data: string): boolean {
+    if (!this.activeTerminalId) return false;
     const status = this.currentSession?.status;
-    return status === "running" || status === "starting";
+    if (status !== "running" && status !== "starting") return false;
+    if (this.replayingSnapshot) {
+      return isResyncPassthroughControl(data);
+    }
+    return true;
   }
 
-  // Forwards xterm `onData` payloads only outside snapshot replay and while the PTY is active.
+  // Forwards xterm `onData` payloads through the serialized chunked writer while filtering replay noise.
   private handleTerminalInput(data: string): void {
-    if (!this.canSendInput()) {
+    if (!data || !this.canSendInput(data)) {
       return;
     }
-    const terminalId = this.activeTerminalId;
-    if (!terminalId || !data) {
-      return;
-    }
-    void writeTerminal({ terminalId, data }).catch((error) => {
-      this.onWriteError?.(error);
-    });
+    this.writeQueue.enqueue(data);
   }
 
   // Applies one bounded snapshot while suppressing `onData` forwarding until xterm finishes parsing it.

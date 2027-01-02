@@ -15,6 +15,7 @@ import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { Dialog } from "@/components/ui/dialog";
 import {
+  buildCreateExternalMcpInput,
   buildUpdateExternalMcpInput,
   createEmptyExternalMcpDraft,
   draftFromExternalMcpConfig,
@@ -1026,6 +1027,424 @@ describe("External MCP OAuth inline sign-in/sign-out & zero healthy-state noise"
           clientId: "my-oauth-client",
         },
       });
+    }
+  });
+
+  test("allows custom non-Authorization headers on OAuth and none remote MCP across UI, submit, JSON, and CLI --client-id + -H", () => {
+    // 1. UI renders the custom headers editor for both `oauth` and `none` auth modes.
+    for (const authKind of ["oauth", "none"] as const) {
+      const html = renderHtml(
+        <Dialog open>
+          <ExternalMcpFormDialogBody
+            mode="create"
+            initialDraft={{
+              ...createEmptyExternalMcpDraft(),
+              name: `srv-${authKind}`,
+              transportKind: "streamable_http",
+              url: "https://mcp.example.com/mcp",
+              authKind,
+              headerRows: [
+                {
+                  rowId: "hdr-1",
+                  name: "X-Tenant",
+                  sensitive: false,
+                  value: "acme",
+                  hasStoredSecret: false,
+                  secretAction: "set",
+                },
+              ],
+            }}
+            onCancel={() => {}}
+          />
+        </Dialog>,
+      );
+      expect(html).toContain('data-testid="mcp-header-row-X-Tenant"');
+    }
+
+    // 2. Submit builders preserve custom headers for both `oauth` and `none`.
+    const oauthInput = buildCreateExternalMcpInput({
+      ...createEmptyExternalMcpDraft(),
+      name: "oauth-with-headers",
+      transportKind: "streamable_http",
+      url: "https://mcp.example.com/mcp",
+      authKind: "oauth",
+      oauthClientId: "cid-1",
+      headerRows: [
+        {
+          rowId: "h1",
+          name: "X-Tenant",
+          sensitive: false,
+          value: "acme",
+          hasStoredSecret: false,
+          secretAction: "set",
+        },
+        {
+          rowId: "h2",
+          name: "X-Tenant-Secret",
+          sensitive: true,
+          value: "top-secret-header",
+          hasStoredSecret: false,
+          secretAction: "set",
+        },
+      ],
+    });
+    expect(oauthInput.transport.type).toBe("streamable_http");
+    if (oauthInput.transport.type === "streamable_http") {
+      expect(oauthInput.transport.auth).toMatchObject({
+        kind: "oauth",
+        clientId: "cid-1",
+      });
+      expect(oauthInput.transport.headers).toEqual([
+        {
+          name: "X-Tenant",
+          sensitive: false,
+          value: "acme",
+          secret: { action: "clear" },
+        },
+        {
+          name: "X-Tenant-Secret",
+          sensitive: true,
+          value: null,
+          secret: { action: "set", value: "top-secret-header" },
+        },
+      ]);
+    }
+
+    const noneInput = buildCreateExternalMcpInput({
+      ...createEmptyExternalMcpDraft(),
+      name: "none-with-headers",
+      transportKind: "streamable_http",
+      url: "https://mcp.example.com/mcp",
+      authKind: "none",
+      headerRows: [
+        {
+          rowId: "h1",
+          name: "X-Region",
+          sensitive: false,
+          value: "us-east",
+          hasStoredSecret: false,
+          secretAction: "set",
+        },
+      ],
+    });
+    expect(noneInput.transport.type).toBe("streamable_http");
+    if (noneInput.transport.type === "streamable_http") {
+      expect(noneInput.transport.auth).toEqual({ kind: "none" });
+      expect(noneInput.transport.headers).toEqual([
+        {
+          name: "X-Region",
+          sensitive: false,
+          value: "us-east",
+          secret: { action: "clear" },
+        },
+      ]);
+    }
+
+    // 3. JSON parse of OAuth + custom headers keeps non-Authorization headers and counts all sensitive fields.
+    const oauthJsonParsed = parseMcpJsonSnippet(
+      JSON.stringify({
+        mcpServers: {
+          linear: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            auth: { kind: "oauth", clientId: "cid", clientSecret: "sec-123" },
+            headers: {
+              "X-Tenant": "acme",
+              "X-Api-Key": "hdr-secret-999",
+            },
+          },
+        },
+      }),
+    );
+    expect(oauthJsonParsed.ok).toBe(true);
+    if (oauthJsonParsed.ok) {
+      expect(oauthJsonParsed.servers[0]?.sensitiveFieldCount).toBe(2);
+      expect(oauthJsonParsed.servers[0]?.input.transport).toEqual({
+        type: "streamable_http",
+        url: "https://mcp.linear.app/mcp",
+        auth: {
+          kind: "oauth",
+          clientId: "cid",
+          clientSecret: { action: "set", value: "sec-123" },
+          scopes: [],
+        },
+        headers: [
+          { name: "X-Tenant", sensitive: false, value: "acme", secret: null },
+          {
+            name: "X-Api-Key",
+            sensitive: true,
+            value: null,
+            secret: { action: "set", value: "hdr-secret-999" },
+          },
+        ],
+      });
+    }
+
+    // 4. Form <-> JSON round-trip preserves `oauth` + `none` auth modes AND custom headers.
+    const oauthDraft = draftFromExternalMcpConfig({
+      id: "oauth-hdr-1",
+      name: "OAuth Custom",
+      enabled: true,
+      transport: {
+        type: "streamable_http",
+        url: "https://mcp.example.com/mcp",
+        auth: {
+          kind: "oauth",
+          clientId: "cid-rt",
+          clientSecretRef: "sec_oauth_rt",
+          scopes: ["read"],
+          credentialsSecretRef: null,
+        },
+        headers: [
+          {
+            name: "X-Tenant",
+            sensitive: false,
+            value: "acme",
+            secretRef: null,
+          },
+          {
+            name: "X-Secret-Tag",
+            sensitive: true,
+            value: null,
+            secretRef: "sec_hdr_rt",
+          },
+        ],
+      },
+    });
+    const oauthSerialized = serializeMcpDraftToMaskedJson(oauthDraft);
+    expect(oauthSerialized.json).toContain('"X-Tenant": "acme"');
+    expect(oauthSerialized.json).toContain(
+      `"X-Secret-Tag": "${MCP_MASKED_SECRET_SENTINEL}"`,
+    );
+    const oauthRestored = parseMaskedMcpSnippetToDraft({
+      rawInput: oauthSerialized.json,
+      snapshot: oauthSerialized.snapshot,
+      defaultEnabled: true,
+      singleServerOnly: true,
+    });
+    expect(oauthRestored.ok).toBe(true);
+    if (oauthRestored.ok) {
+      expect(oauthRestored.draft.authKind).toBe("oauth");
+      expect(oauthRestored.draft.headerRows).toMatchObject([
+        { name: "X-Tenant", sensitive: false, value: "acme" },
+        {
+          name: "X-Secret-Tag",
+          sensitive: true,
+          hasStoredSecret: true,
+          secretAction: "keep",
+        },
+      ]);
+    }
+
+    const noneDraft = draftFromExternalMcpConfig({
+      id: "none-hdr-1",
+      name: "None Custom",
+      enabled: true,
+      transport: {
+        type: "streamable_http",
+        url: "https://mcp.example.com/mcp",
+        auth: { kind: "none" },
+        headers: [
+          {
+            name: "X-Auth-Region",
+            sensitive: false,
+            value: "eu-west",
+            secretRef: null,
+          },
+        ],
+      },
+    });
+    const noneSerialized = serializeMcpDraftToMaskedJson(noneDraft);
+    const noneRestored = parseMaskedMcpSnippetToDraft({
+      rawInput: noneSerialized.json,
+      snapshot: noneSerialized.snapshot,
+      defaultEnabled: true,
+      singleServerOnly: true,
+    });
+    expect(noneRestored.ok).toBe(true);
+    if (noneRestored.ok) {
+      expect(noneRestored.draft.authKind).toBe("none");
+      expect(noneRestored.draft.headerRows).toMatchObject([
+        { name: "X-Auth-Region", sensitive: false, value: "eu-west" },
+      ]);
+    }
+
+    // 5. CLI paste with both `--client-id` and `-H` preserves OAuth auth mode AND custom headers.
+    const cliCoexist = parseMcpJsonSnippet(
+      'claude mcp add --transport http --client-id my-oauth-client -H "X-Tenant: acme" -H "X-Api-Key: example-key-aaaa" linear https://mcp.linear.app/mcp',
+    );
+    expect(cliCoexist.ok).toBe(true);
+    if (cliCoexist.ok) {
+      expect(cliCoexist.servers[0]?.sensitiveFieldCount).toBe(1);
+      expect(cliCoexist.servers[0]?.input.transport).toEqual({
+        type: "streamable_http",
+        url: "https://mcp.linear.app/mcp",
+        auth: {
+          kind: "oauth",
+          clientId: "my-oauth-client",
+          clientSecret: { action: "clear" },
+          scopes: [],
+        },
+        headers: [
+          { name: "X-Tenant", sensitive: false, value: "acme", secret: null },
+          {
+            name: "X-Api-Key",
+            sensitive: true,
+            value: null,
+            secret: { action: "set", value: "example-key-aaaa" },
+          },
+        ],
+      });
+    }
+  });
+
+  test("preserves explicit non-sensitive overrides, empty sensitive rows, cleared stored secrets, and verbatim stdio args across Form <-> JSON", () => {
+    // 1. Stdio: manual non-sensitive override on secret-looking env key + empty sensitive row + cleared stored secret + verbatim args.
+    const stdioDraft = {
+      ...createEmptyExternalMcpDraft(),
+      name: "verbatim-stdio",
+      transportKind: "stdio" as const,
+      command: "node",
+      args: ["", "  padded  ", "--prefix", "", "tail "],
+      envRows: [
+        {
+          rowId: "e1",
+          name: "API_TOKEN",
+          sensitive: false,
+          value: "public-label",
+          hasStoredSecret: false,
+          secretAction: "set" as const,
+        },
+        {
+          rowId: "e2",
+          name: "PENDING_SECRET",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: false,
+          secretAction: "set" as const,
+        },
+        {
+          rowId: "e3",
+          name: "CLEARED_SECRET",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: true,
+          secretAction: "clear" as const,
+        },
+      ],
+    };
+
+    const directStdioInput = buildCreateExternalMcpInput(stdioDraft);
+    expect(directStdioInput.transport.type).toBe("stdio");
+    if (directStdioInput.transport.type === "stdio") {
+      expect(directStdioInput.transport.args).toEqual([
+        "",
+        "  padded  ",
+        "--prefix",
+        "",
+        "tail ",
+      ]);
+    }
+
+    const stdioSer = serializeMcpDraftToMaskedJson(stdioDraft);
+    expect(stdioSer.json).toContain('"API_TOKEN": "public-label"');
+    expect(stdioSer.json).toContain('"PENDING_SECRET": ""');
+    expect(stdioSer.json).toContain('"CLEARED_SECRET": ""');
+
+    const stdioRt = parseMaskedMcpSnippetToDraft({
+      rawInput: stdioSer.json,
+      snapshot: stdioSer.snapshot,
+      defaultEnabled: true,
+      singleServerOnly: true,
+    });
+    expect(stdioRt.ok).toBe(true);
+    if (stdioRt.ok) {
+      expect(stdioRt.draft.args).toEqual([
+        "",
+        "  padded  ",
+        "--prefix",
+        "",
+        "tail ",
+      ]);
+      expect(stdioRt.draft.envRows).toMatchObject([
+        { name: "API_TOKEN", sensitive: false, value: "public-label" },
+        {
+          name: "PENDING_SECRET",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: false,
+          secretAction: "set",
+        },
+        {
+          name: "CLEARED_SECRET",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: true,
+          secretAction: "clear",
+        },
+      ]);
+    }
+
+    // 2. Remote headers: manual non-sensitive override on secret-looking header + empty sensitive header + cleared stored header.
+    const remoteDraft = {
+      ...createEmptyExternalMcpDraft(),
+      name: "header-meta",
+      transportKind: "streamable_http" as const,
+      url: "https://mcp.example.com/mcp",
+      authKind: "custom_headers" as const,
+      headerRows: [
+        {
+          rowId: "h1",
+          name: "X-Auth-Mode",
+          sensitive: false,
+          value: "tenant-public",
+          hasStoredSecret: false,
+          secretAction: "set" as const,
+        },
+        {
+          rowId: "h2",
+          name: "X-Empty-Secret",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: false,
+          secretAction: "set" as const,
+        },
+        {
+          rowId: "h3",
+          name: "X-Cleared-Key",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: true,
+          secretAction: "clear" as const,
+        },
+      ],
+    };
+    const remoteSer = serializeMcpDraftToMaskedJson(remoteDraft);
+    const remoteRt = parseMaskedMcpSnippetToDraft({
+      rawInput: remoteSer.json,
+      snapshot: remoteSer.snapshot,
+      defaultEnabled: true,
+      singleServerOnly: true,
+    });
+    expect(remoteRt.ok).toBe(true);
+    if (remoteRt.ok) {
+      expect(remoteRt.draft.headerRows).toMatchObject([
+        { name: "X-Auth-Mode", sensitive: false, value: "tenant-public" },
+        {
+          name: "X-Empty-Secret",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: false,
+          secretAction: "set",
+        },
+        {
+          name: "X-Cleared-Key",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: true,
+          secretAction: "clear",
+        },
+      ]);
     }
   });
 });

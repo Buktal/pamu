@@ -112,3 +112,48 @@ fn local_mcp_settings_enforces_bounds_lan_token_and_secret_ref_clearing() {
     assert!(!lan_valid.http_enabled);
     assert!(lan_valid.normalize_and_validate().is_ok());
 }
+
+/// Verifies `OutboundProxySettingsPatch` requires explicit `mode` (no silent default to `system`),
+/// full-replaces omitted non-secret fields to `None`, and preserves 3-state `password` semantics.
+#[test]
+fn outbound_proxy_patch_requires_mode_and_preserves_three_state_password() {
+    use super::settings::{OutboundProxyMode, OutboundProxySettingsPatch};
+
+    // Omitting `mode` must be rejected rather than silently defaulting to `system`.
+    assert!(
+        serde_json::from_value::<OutboundProxySettingsPatch>(serde_json::json!({
+            "customUrl": "http://127.0.0.1:7890"
+        }))
+        .is_err()
+    );
+
+    // Explicit `mode` with omitted `password` -> `None` (keep existing vault secret).
+    let keep: OutboundProxySettingsPatch = serde_json::from_value(serde_json::json!({
+        "mode": "custom",
+        "customUrl": "http://127.0.0.1:7890"
+    }))
+    .unwrap();
+    assert_eq!(keep.mode, OutboundProxyMode::Custom);
+    assert_eq!(keep.custom_url.as_deref(), Some("http://127.0.0.1:7890"));
+    assert_eq!(keep.no_proxy, None);
+    assert_eq!(keep.username, None);
+    assert_eq!(keep.password, None);
+
+    // Explicit `password: null` -> `Some(None)` (clear stored secret).
+    let clear: OutboundProxySettingsPatch = serde_json::from_value(serde_json::json!({
+        "mode": "custom",
+        "customUrl": "http://127.0.0.1:7890",
+        "password": null
+    }))
+    .unwrap();
+    assert_eq!(clear.password, Some(None));
+
+    // Explicit `password: "secret"` -> `Some(Some("secret"))` (replace stored secret).
+    let replace: OutboundProxySettingsPatch = serde_json::from_value(serde_json::json!({
+        "mode": "direct",
+        "password": "secret"
+    }))
+    .unwrap();
+    assert_eq!(replace.mode, OutboundProxyMode::Direct);
+    assert_eq!(replace.password, Some(Some("secret".to_string())));
+}
