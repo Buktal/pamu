@@ -96,6 +96,30 @@ export async function refreshUsageDashboard({
   await invalidateDashboard();
 }
 
+// Forces a remote model pricing catalog sync on user Retry and invalidates dashboard usage queries.
+export async function retryModelPricingSync({
+  queryClient,
+  pricingSyncInFlight,
+  syncPricing = syncModelPricing,
+}: {
+  queryClient: QueryClient;
+  pricingSyncInFlight: { current: boolean };
+  syncPricing?: () => Promise<PricingSyncStatus>;
+}): Promise<void> {
+  if (pricingSyncInFlight.current) return;
+  pricingSyncInFlight.current = true;
+  try {
+    await syncPricing();
+  } catch {
+    // Backend records structured error in `pricingStatus.lastError`; refresh dashboard to display it.
+  } finally {
+    pricingSyncInFlight.current = false;
+    await queryClient.invalidateQueries({
+      queryKey: usageQueryKey({ kind: "dashboard" }),
+    });
+  }
+}
+
 // Renders the bare page heading and optional workspace filter (shown only with > 1 workspace).
 function UsageStatsHeader({
   workspaces,
@@ -157,6 +181,7 @@ export function UsageStatsSection() {
   const [dateRange, setDateRange] = useState<UsageDateRange>("7d");
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [retryingPricing, setRetryingPricing] = useState(false);
   const pricingSyncInFlightRef = useRef(false);
 
   const effectiveWorkspaceId = resolveExistingWorkspaceId(
@@ -205,6 +230,19 @@ export function UsageStatsSection() {
       });
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  // Retries remote pricing catalog sync explicitly from the pricing warning banner.
+  const handleRetryPricingSync = async () => {
+    setRetryingPricing(true);
+    try {
+      await retryModelPricingSync({
+        queryClient,
+        pricingSyncInFlight: pricingSyncInFlightRef,
+      });
+    } finally {
+      setRetryingPricing(false);
     }
   };
 
@@ -259,6 +297,8 @@ export function UsageStatsSection() {
           onDateRangeChange={setDateRange}
           refreshing={refreshing}
           onRefresh={() => void handleRefresh()}
+          retryingPricing={retryingPricing}
+          onRetryPricingSync={() => void handleRetryPricingSync()}
         />
       ) : null}
     </div>

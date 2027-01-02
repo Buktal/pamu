@@ -98,6 +98,10 @@ pub enum WorkspaceFilePreview {
         content_sha256: Option<String>,
         modified_unix_ms: Option<u64>,
         editable: bool,
+        /// Detected non-UTF-8 encoding label (e.g. `"GBK"`, `"windows-1252"`), or `None` for UTF-8.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[specta(optional)]
+        encoding: Option<String>,
     },
     Image {
         relative_path: String,

@@ -116,6 +116,7 @@ function buildThreadFollowupQueueControls(params: {
       void steerActiveTurnFromComposer({
         ...dispatchContext,
         editorHandle: composerEditorRef.current,
+        onCompact,
         messages,
       });
     },

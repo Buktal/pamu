@@ -13,7 +13,7 @@ use crate::{
             DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs,
             decode_utf8_prefix_tolerant,
         },
-        status::parse_numstat_z,
+        diff::parse_numstat_z,
     },
 };
 

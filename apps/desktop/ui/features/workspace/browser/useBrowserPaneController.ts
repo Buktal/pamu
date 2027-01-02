@@ -44,30 +44,45 @@ import {
   dispatchBrowserMoreMenuAction,
 } from "./browserMoreMenu";
 import {
+  clearBrowserTabNavInFlight,
+  clearCommittedBrowserNavSeq,
   createBrowserBoundsPump,
   doesFloatingOverlayOccludeRect,
+  getCommittedBrowserNavSeq,
   HIDDEN_BROWSER_BOUNDS,
+  isBrowserTabNavInFlight,
   measureClippedCssViewportRect,
   measureClippedViewportBounds,
+  setBrowserTabNavInFlight,
+  setCommittedBrowserNavSeq,
   subscribeBrowserWindowVisibilitySync,
 } from "./browserViewportSync";
 
 let explicitNavCounter = 1;
 
-// Tracks host picker events and manages element-picker active state for one browser tab.
+// Tracks host picker and eviction events for one mounted browser tab.
 function useBrowserPickerState(
   tabId: string,
   canInteract: boolean,
   onError: (message: string) => void,
+  onEvicted: () => void,
 ) {
   const { t } = useTranslation();
   const [isPickingElement, setIsPickingElement] = useState(false);
+  const onEvictedRef = useRef(onEvicted);
+  onEvictedRef.current = onEvicted;
 
   useEffect(
     () =>
       attachAsyncSubscription((isActive) =>
         subscribeBrowserPreviewEvents((event) => {
           if (!isActive() || event.tabId !== tabId) return;
+          if (event.type === "evicted") {
+            setIsPickingElement(false);
+            clearCommittedBrowserNavSeq(tabId);
+            onEvictedRef.current();
+            return;
+          }
           if (
             event.type === "element_picked" ||
             event.type === "picker_cancelled" ||
@@ -182,6 +197,7 @@ function useBrowserViewportSync(
   viewportRef: RefObject<HTMLDivElement | null>,
   canRenderNative: boolean,
   zoomFactor: number,
+  onHostMissing: () => void,
 ) {
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
@@ -190,8 +206,8 @@ function useBrowserViewportSync(
   const isShellResizing = useLayoutStore(
     (state) => state.sidebarResizing || state.sidePaneResizing,
   );
-  const stateRef = useRef({ canRenderNative, zoomFactor });
-  stateRef.current = { canRenderNative, zoomFactor };
+  const stateRef = useRef({ canRenderNative, zoomFactor, onHostMissing });
+  stateRef.current = { canRenderNative, zoomFactor, onHostMissing };
   const pumpRef = useRef<ReturnType<typeof createBrowserBoundsPump> | null>(
     null,
   );
@@ -205,6 +221,16 @@ function useBrowserViewportSync(
           stateRef.current.zoomFactor,
         ),
       send: (bounds) => syncBrowserPreviewBounds({ tabId, bounds }),
+      onHostMissing: () => {
+        if (
+          !stateRef.current.canRenderNative ||
+          isBrowserTabNavInFlight(tabId)
+        ) {
+          return;
+        }
+        clearCommittedBrowserNavSeq(tabId);
+        stateRef.current.onHostMissing();
+      },
     });
     pumpRef.current = pump;
     pump.syncNow();
@@ -289,23 +315,51 @@ function useBrowserViewportSync(
   }, [canRenderNative, isShellResizing]);
 }
 
-// Drives explicit host navigation requests strictly on `navigationSeq` increments (never redirects).
+// Drives explicit host navigation on `navigationSeq` changes and recreates LRU-evicted tabs without reloading live ones.
 function useBrowserNavigationEffect(params: {
   tab: BrowserSidePaneTab;
   viewportRef: RefObject<HTMLDivElement | null>;
   canRenderNative: boolean;
   zoomFactor: number;
+  recreateNonce: number;
   onError: (message: string | null) => void;
 }) {
   const { t } = useTranslation();
-  const lastHandledSeqRef = useRef<number | null>(null);
-  const { tab, viewportRef, canRenderNative, zoomFactor, onError } = params;
+  const {
+    tab,
+    viewportRef,
+    canRenderNative,
+    zoomFactor,
+    recreateNonce,
+    onError,
+  } = params;
+
+  const latestRef = useRef({
+    url: tab.url,
+    viewportRef,
+    canRenderNative,
+    zoomFactor,
+    onError,
+    t,
+  });
+  latestRef.current = {
+    url: tab.url,
+    viewportRef,
+    canRenderNative,
+    zoomFactor,
+    onError,
+    t,
+  };
 
   useEffect(() => {
-    if (lastHandledSeqRef.current === tab.navigationSeq) return;
-    lastHandledSeqRef.current = tab.navigationSeq;
-    onError(null);
-    if (tab.url === DEFAULT_BROWSER_URL) {
+    void recreateNonce;
+    const seq = tab.navigationSeq;
+    if (getCommittedBrowserNavSeq(tab.tabId) === seq) return;
+    const latest = latestRef.current;
+    if (latest.url === DEFAULT_BROWSER_URL) {
+      setCommittedBrowserNavSeq(tab.tabId, seq);
+      clearBrowserTabNavInFlight(tab.tabId);
+      latest.onError(null);
       void cancelBrowserElementPicker(tab.tabId).catch(() => {});
       void navigateBrowserPreview({
         tabId: tab.tabId,
@@ -314,29 +368,32 @@ function useBrowserNavigationEffect(params: {
       }).catch(() => {});
       return;
     }
+    if (!canRenderNative) return;
+    setCommittedBrowserNavSeq(tab.tabId, seq);
+    setBrowserTabNavInFlight(tab.tabId, seq);
+    latest.onError(null);
     const bounds = measureClippedViewportBounds(
-      viewportRef.current,
+      latest.viewportRef.current,
       canRenderNative,
-      zoomFactor,
+      latest.zoomFactor,
     );
     void navigateBrowserPreview({
       tabId: tab.tabId,
-      url: tab.url,
+      url: latest.url,
       bounds,
-    }).catch(() => {
-      lastHandledSeqRef.current = null;
-      onError(t("browserPreview.errorNavigationFailed"));
-    });
-  }, [
-    canRenderNative,
-    onError,
-    t,
-    tab.navigationSeq,
-    tab.tabId,
-    tab.url,
-    viewportRef,
-    zoomFactor,
-  ]);
+    })
+      .then(() => {
+        clearBrowserTabNavInFlight(tab.tabId, seq);
+      })
+      .catch(() => {
+        clearBrowserTabNavInFlight(tab.tabId, seq);
+        if (getCommittedBrowserNavSeq(tab.tabId) !== seq) return;
+        clearCommittedBrowserNavSeq(tab.tabId);
+        latestRef.current.onError(
+          latestRef.current.t("browserPreview.errorNavigationFailed"),
+        );
+      });
+  }, [canRenderNative, recreateNonce, tab.navigationSeq, tab.tabId]);
 }
 
 // Routes native popup-menu selections targeting `tabId` to the active toolbar handlers.
@@ -398,17 +455,79 @@ function useBrowserMoreMenuController(
   return { openCurrentExternal, openNativeMoreMenu };
 }
 
+// Manages address bar draft editing, validation toasts, and explicit navigation submissions for one tab.
+function useBrowserAddressBar(params: {
+  tabId: string;
+  tabUrl: string;
+  onClearError: () => void;
+  onCancelPicker: () => void;
+}) {
+  const { t } = useTranslation();
+  const { tabId, tabUrl, onClearError, onCancelPicker } = params;
+  const [addressDraft, setAddressDraft] = useState(
+    tabUrl === DEFAULT_BROWSER_URL ? "" : tabUrl,
+  );
+  const [addressError, setAddressError] = useState(false);
+
+  useEffect(() => {
+    setAddressDraft(tabUrl === DEFAULT_BROWSER_URL ? "" : tabUrl);
+    setAddressError(false);
+  }, [tabUrl]);
+
+  const navigateToRaw = useCallback(
+    (raw: string) => {
+      const normalized = normalizeBrowserAddressInput(raw);
+      if (!normalized.ok) {
+        const key =
+          normalized.reason === "empty"
+            ? "browserPreview.errorEmptyUrl"
+            : normalized.reason === "unsupported_protocol"
+              ? "browserPreview.errorUnsupportedProtocol"
+              : "browserPreview.errorInvalidUrl";
+        // Surface typos non-destructively so an active native WebView keeps rendering.
+        setAddressError(true);
+        appToast.error(t(key));
+        return;
+      }
+      explicitNavCounter += 1;
+      setAddressError(false);
+      onClearError();
+      onCancelPicker();
+      setAddressDraft(
+        normalized.url === DEFAULT_BROWSER_URL ? "" : normalized.url,
+      );
+      useLayoutStore.getState().updateBrowserTabState(tabId, {
+        url: normalized.url,
+        ...(normalized.url !== tabUrl ? { sourceFile: null } : {}),
+        navigationSeq: Date.now() * 1000 + (explicitNavCounter % 1000),
+      });
+    },
+    [onCancelPicker, onClearError, t, tabId, tabUrl],
+  );
+
+  return {
+    addressDraft,
+    addressError,
+    setAddressDraft: (value: string) => {
+      setAddressDraft(value);
+      if (addressError) setAddressError(false);
+    },
+    submitAddress: () => navigateToRaw(addressDraft),
+    resetAddress: () => {
+      setAddressDraft(tabUrl === DEFAULT_BROWSER_URL ? "" : tabUrl);
+      setAddressError(false);
+    },
+    retry: () => navigateToRaw(addressDraft || tabUrl),
+  };
+}
+
 // Manages native child WebView bounds sync, navigation commands, and picker state for one tab.
 export function useBrowserPaneController(
   tab: BrowserSidePaneTab,
   fileHandlers?: Pick<BrowserMoreMenuHandlers, "onViewSource" | "onRevealFile">,
 ) {
-  const { t } = useTranslation();
-  const [addressDraft, setAddressDraft] = useState(
-    tab.url === DEFAULT_BROWSER_URL ? "" : tab.url,
-  );
-  const [addressError, setAddressError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [recreateNonce, setRecreateNonce] = useState(0);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const activeView = useNavigationStore((state) => state.activeView);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
@@ -437,75 +556,52 @@ export function useBrowserPaneController(
   const canRenderNative =
     isTabVisible && tab.url !== DEFAULT_BROWSER_URL && errorMessage === null;
 
+  const requestHostRecreate = useCallback(() => {
+    setRecreateNonce((n) => n + 1);
+  }, []);
+  const clearError = useCallback(() => setErrorMessage(null), []);
+
   const picker = useBrowserPickerState(
     tab.tabId,
     tab.url !== DEFAULT_BROWSER_URL && errorMessage === null,
     setErrorMessage,
+    requestHostRecreate,
   );
-  useBrowserViewportSync(tab.tabId, viewportRef, canRenderNative, zoomFactor);
+  const cancelPickerState = useCallback(
+    () => picker.setIsPickingElement(false),
+    [picker.setIsPickingElement],
+  );
+  // Dispatch navigation before bounds sync so newly opened tabs mark in-flight creation first.
   useBrowserNavigationEffect({
     tab,
     viewportRef,
     canRenderNative,
     zoomFactor,
+    recreateNonce,
     onError: setErrorMessage,
   });
-
-  useEffect(() => {
-    setAddressDraft(tab.url === DEFAULT_BROWSER_URL ? "" : tab.url);
-    setAddressError(false);
-  }, [tab.url]);
-
-  const navigateToRaw = useCallback(
-    (raw: string) => {
-      const normalized = normalizeBrowserAddressInput(raw);
-      if (!normalized.ok) {
-        const key =
-          normalized.reason === "empty"
-            ? "browserPreview.errorEmptyUrl"
-            : normalized.reason === "unsupported_protocol"
-              ? "browserPreview.errorUnsupportedProtocol"
-              : "browserPreview.errorInvalidUrl";
-        // Surface typos non-destructively so an active native WebView keeps rendering.
-        setAddressError(true);
-        appToast.error(t(key));
-        return;
-      }
-      explicitNavCounter += 1;
-      setAddressError(false);
-      setErrorMessage(null);
-      picker.setIsPickingElement(false);
-      setAddressDraft(
-        normalized.url === DEFAULT_BROWSER_URL ? "" : normalized.url,
-      );
-      useLayoutStore.getState().updateBrowserTabState(tab.tabId, {
-        url: normalized.url,
-        ...(normalized.url !== tab.url ? { sourceFile: null } : {}),
-        navigationSeq: Date.now() * 1000 + (explicitNavCounter % 1000),
-      });
-    },
-    [picker.setIsPickingElement, t, tab.tabId, tab.url],
+  useBrowserViewportSync(
+    tab.tabId,
+    viewportRef,
+    canRenderNative,
+    zoomFactor,
+    requestHostRecreate,
   );
 
+  const addressBar = useBrowserAddressBar({
+    tabId: tab.tabId,
+    tabUrl: tab.url,
+    onClearError: clearError,
+    onCancelPicker: cancelPickerState,
+  });
   const { openCurrentExternal, openNativeMoreMenu } =
     useBrowserMoreMenuController(tab.tabId, tab.url, fileHandlers);
 
   return {
     viewportRef,
-    addressDraft,
-    addressError,
-    setAddressDraft: (value: string) => {
-      setAddressDraft(value);
-      if (addressError) setAddressError(false);
-    },
+    ...addressBar,
     errorMessage,
     isPickingElement: picker.isPickingElement,
-    submitAddress: () => navigateToRaw(addressDraft),
-    resetAddress: () => {
-      setAddressDraft(tab.url === DEFAULT_BROWSER_URL ? "" : tab.url);
-      setAddressError(false);
-    },
-    retry: () => navigateToRaw(addressDraft || tab.url),
     goBack: () => void browserPreviewGoBack(tab.tabId).catch(() => {}),
     goForward: () => void browserPreviewGoForward(tab.tabId).catch(() => {}),
     reload: () => {

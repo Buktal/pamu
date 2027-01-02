@@ -433,28 +433,19 @@ impl Store {
         Ok(restored)
     }
 
-    /// Loads per-thread `(thread_id, count, paused)` summaries for non-empty follow-up queues.
-    pub(crate) fn load_followup_queue_summaries(
-        &self,
-    ) -> Result<Vec<(Uuid, usize, bool)>, RuntimeError> {
+    /// Loads per-thread `(thread_id, count)` occupancy counts for non-empty follow-up queues.
+    /// Pause state is always read authoritatively from `threads.followup_pause_reason` in SQLite.
+    pub(crate) fn load_followup_queue_counts(&self) -> Result<Vec<(Uuid, usize)>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT q.thread_id, COUNT(*), t.followup_pause_reason, t.archived_at
-             FROM thread_queued_followups q
-             INNER JOIN threads t ON t.id = q.thread_id
-             GROUP BY q.thread_id",
+            "SELECT thread_id, COUNT(*)
+             FROM thread_queued_followups
+             GROUP BY thread_id",
         )?;
         let rows = stmt
             .query_map([], |row| {
                 let thread_id: Uuid = row.get(0)?;
                 let count: i64 = row.get(1)?;
-                let pause_raw: Option<String> = row.get(2)?;
-                let archived_at: Option<i64> = row.get(3)?;
-                let paused = archived_at.is_some()
-                    || pause_raw
-                        .as_deref()
-                        .and_then(FollowupQueuePauseReason::parse)
-                        .is_some();
-                Ok((thread_id, count.max(0) as usize, paused))
+                Ok((thread_id, count.max(0) as usize))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)

@@ -20,7 +20,7 @@ use pamu_provider_api::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::models_dev_parser::parse_models_dev_pricing_json;
+use super::models_dev_parser::{PRIMARY_VENDOR_IDS, parse_models_dev_pricing_json};
 use crate::{
     support::time::now_epoch_millis,
     usage::{PricingResolver, PricingSyncStatus, ResolvedRecordCost, UsageTokenBuckets},
@@ -404,27 +404,34 @@ fn lookup_model_pricing(
     if let Some(&entry) = models.get(stripped) {
         return Some(entry);
     }
-    let vendor_prefixes: &[&str] = match provider.to_ascii_lowercase().as_str() {
-        "claude" => &["anthropic/", "claude/"],
-        "codex" => &["openai/"],
-        "antigravity" => &["gemini/", "google/", "vertex_ai/"],
-        _ => &["anthropic/", "openai/", "gemini/", "google/"],
-    };
-    for prefix in vendor_prefixes {
-        let candidate = format!("{prefix}{stripped}");
-        if let Some(&entry) = models.get(&candidate) {
+    let lookup_with_vendors = |model: &str, vendors: &[&str], include_gemini_alias: bool| {
+        if include_gemini_alias && let Some(&entry) = models.get(&format!("gemini/{model}")) {
             return Some(entry);
         }
+        for vendor in vendors {
+            let candidate = format!("{vendor}/{model}");
+            if let Some(&entry) = models.get(&candidate) {
+                return Some(entry);
+            }
+        }
+        None
+    };
+    let (vendors, include_gemini_alias): (&[&str], bool) =
+        match provider.to_ascii_lowercase().as_str() {
+            "claude" => (&["anthropic", "claude"], false),
+            "codex" => (&["openai"], false),
+            "antigravity" => (&["gemini", "google", "vertex_ai"], false),
+            _ => (PRIMARY_VENDOR_IDS, true),
+        };
+    if let Some(entry) = lookup_with_vendors(stripped, vendors, include_gemini_alias) {
+        return Some(entry);
     }
     if let Some(base) = strip_model_version_suffix(stripped) {
         if let Some(&entry) = models.get(base) {
             return Some(entry);
         }
-        for prefix in vendor_prefixes {
-            let candidate = format!("{prefix}{base}");
-            if let Some(&entry) = models.get(&candidate) {
-                return Some(entry);
-            }
+        if let Some(entry) = lookup_with_vendors(base, vendors, include_gemini_alias) {
+            return Some(entry);
         }
     }
     None

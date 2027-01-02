@@ -12,7 +12,8 @@ import {
   type DesktopSettingsPatch,
   type HostInfo,
   type LanguagePreference,
-  type LocalMcpSettings,
+  type LocalMcpSettingsPatch,
+  type LocalMcpStateSnapshot,
   MAX_UI_ZOOM_PERCENT,
   MIN_UI_ZOOM_PERCENT,
   type OutboundProxySettingsPatch,
@@ -31,8 +32,11 @@ import {
   getDesktopSettings,
   getHostInfo,
   openLocalLogDir,
+  rebindLocalMcpHttpPort as rebindHostLocalMcpHttpPort,
+  regenerateLocalMcpHttpToken as regenerateHostLocalMcpHttpToken,
   setDefaultProviderInstance as setHostDefaultProviderInstance,
   updateDesktopSettings,
+  updateLocalMcpSettings as updateHostLocalMcpSettings,
   updateProviderInstance as updateHostProviderInstance,
 } from "@/agent/shell";
 import {
@@ -42,6 +46,7 @@ import {
   normalizeUiFontSize,
   watchSystemTheme,
 } from "@/lib/theme";
+import { useLifecycleStore } from "@/state/lifecycleStore";
 import { useNavigationStore } from "@/state/navigationStore";
 import { appToast } from "@/state/toast";
 import {
@@ -56,7 +61,11 @@ export interface SettingsStoreState {
   hostInfo: HostInfo;
   bootstrap: () => Promise<void>;
   reloadSettings: () => Promise<void>;
-  syncLocalMcpSettings: (localMcp: LocalMcpSettings) => void;
+  updateLocalMcpSettings: (
+    patch: LocalMcpSettingsPatch,
+  ) => Promise<LocalMcpStateSnapshot | null>;
+  rebindLocalMcpHttpPort: () => Promise<LocalMcpStateSnapshot | null>;
+  regenerateLocalMcpHttpToken: () => Promise<LocalMcpStateSnapshot | null>;
   setTheme: (theme: ThemePreference) => Promise<void>;
   cycleTheme: () => Promise<void>;
   setLanguage: (language: LanguagePreference) => Promise<void>;
@@ -128,6 +137,7 @@ export const INITIAL_HOST_INFO: HostInfo = {
   version: "0.1.0",
   platform: "windows",
   logDir: null,
+  trayAvailable: true,
 };
 
 const THEME_CYCLE: readonly ThemePreference[] = ["system", "light", "dark"];
@@ -177,6 +187,9 @@ async function runSettingsPatch(
     applyThemePreference(saved.theme);
     applyTypographyPreferences(saved);
     set({ settings: saved });
+    if (patch.outboundProxy !== undefined) {
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
+    }
     return true;
   } catch (error) {
     applyThemePreference(previous.theme);
@@ -354,6 +367,7 @@ function commitCreateProviderInstance(
         },
       }));
       useNavigationStore.getState().setSelectedSettingsInstanceId(created.id);
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return created;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -379,6 +393,7 @@ function commitUpdateProviderInstance(
           },
         },
       }));
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return updated;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -418,6 +433,7 @@ function commitDeleteProviderInstance(
       useNavigationStore
         .getState()
         .reconcileDeletedInstance(instanceId, remainingIds);
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
       return true;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -444,6 +460,26 @@ function commitShortcutOverride(
   });
 }
 
+// Runs one Local MCP host mutation inside the global settings mutex and syncs returned settings into store state.
+function commitLocalMcpMutation(
+  set: SettingsStoreSet,
+  task: () => Promise<LocalMcpStateSnapshot>,
+): Promise<LocalMcpStateSnapshot | null> {
+  return enqueueSettingsMutation(async () => {
+    try {
+      const snapshot = await task();
+      set((state) => ({
+        settings: { ...state.settings, localMcp: snapshot.settings },
+      }));
+      void useLifecycleStore.getState().refreshVaultRecoveryIfNeeded();
+      return snapshot;
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+      return null;
+    }
+  });
+}
+
 // Requests the desktop host to open the writable local log directory.
 async function openSettingsLogDir(): Promise<void> {
   try {
@@ -451,6 +487,25 @@ async function openSettingsLogDir(): Promise<void> {
   } catch (error) {
     appToast.errorFromUnknown(error, "errors.openLogDirFailed");
   }
+}
+
+// Creates serialized local MCP settings mutations routed through the global settings mutex.
+function createLocalMcpSettingsActions(
+  set: SettingsStoreSet,
+): Pick<
+  SettingsStoreState,
+  | "updateLocalMcpSettings"
+  | "rebindLocalMcpHttpPort"
+  | "regenerateLocalMcpHttpToken"
+> {
+  return {
+    updateLocalMcpSettings: (patch) =>
+      commitLocalMcpMutation(set, () => updateHostLocalMcpSettings(patch)),
+    rebindLocalMcpHttpPort: () =>
+      commitLocalMcpMutation(set, () => rebindHostLocalMcpHttpPort()),
+    regenerateLocalMcpHttpToken: () =>
+      commitLocalMcpMutation(set, () => regenerateHostLocalMcpHttpToken()),
+  };
 }
 
 // Zustand store managing desktop host settings, optimistic persistence, and Provider instance CRUD.
@@ -461,10 +516,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
 
   bootstrap: () => bootstrapHostSettings(get, set),
   reloadSettings: () => reloadHostSettings(set),
-  syncLocalMcpSettings: (localMcp) =>
-    set((state) => ({
-      settings: { ...state.settings, localMcp },
-    })),
+  ...createLocalMcpSettingsActions(set),
   setTheme: async (theme) => {
     await commitSettingsPatch(get, set, { theme });
   },

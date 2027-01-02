@@ -1,6 +1,8 @@
 /**
  * First-class API Key, Base URL, and curated endpoint preset definitions mapped cleanly
  * onto encrypted per-instance `EnvVarDraftRow` entries for Claude, Codex, OpenCode, and Pi.
+ * Env var pairings and loopback detection mirror `core/adapters/support/src/auth/endpoint.rs`
+ * and `core/platform/src/http.rs` (`is_loopback_url`).
  */
 
 import type { ProviderKind } from "@pamu/contracts";
@@ -111,7 +113,7 @@ export const PROVIDER_API_CREDENTIAL_BINDINGS: Readonly<
         id: "opencode-openrouter",
         label: "OpenRouter",
         apiKeyEnvName: "OPENROUTER_API_KEY",
-        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrlEnvName: "OPENROUTER_BASE_URL",
         baseUrl: "https://openrouter.ai/api/v1",
       },
       {
@@ -132,7 +134,7 @@ export const PROVIDER_API_CREDENTIAL_BINDINGS: Readonly<
         id: "opencode-deepseek",
         label: "DeepSeek",
         apiKeyEnvName: "DEEPSEEK_API_KEY",
-        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrlEnvName: "DEEPSEEK_BASE_URL",
         baseUrl: "https://api.deepseek.com/v1",
       },
       {
@@ -167,7 +169,7 @@ export const PROVIDER_API_CREDENTIAL_BINDINGS: Readonly<
         id: "pi-openrouter",
         label: "OpenRouter",
         apiKeyEnvName: "OPENROUTER_API_KEY",
-        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrlEnvName: "OPENROUTER_BASE_URL",
         baseUrl: "https://openrouter.ai/api/v1",
       },
       {
@@ -599,6 +601,26 @@ export function isValidApiBaseUrl(raw: string): boolean {
   }
 }
 
+// Returns whether a valid http/https Base URL targets a loopback host (`localhost`, `127.0.0.0/8`, or `::1`).
+function isLoopbackApiBaseUrl(raw: string): boolean {
+  if (!isValidApiBaseUrl(raw)) return false;
+  try {
+    const host = new URL(raw.trim()).hostname.toLowerCase();
+    if (host === "localhost" || host === "[::1]" || host === "::1") {
+      return true;
+    }
+    const octets = host.split(".");
+    if (octets.length === 4 && octets[0] === "127") {
+      return octets.every(
+        (part) => /^\d{1,3}$/.test(part) && Number(part) <= 255,
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 // Validates the active API key and optional Base URL draft rows before saving or testing connection.
 export function validateApiCredentialsDraft(
   providerKind: ProviderKind,
@@ -611,17 +633,17 @@ export function validateApiCredentialsDraft(
   const { activeApiKeyEnv, activeBaseUrlEnv } =
     resolveActiveApiCredentialEnvNames(providerKind, rows, options);
 
+  const baseUrl = readPlainEnvVar(rows, activeBaseUrlEnv).trim();
+  if (baseUrl.length > 0 && !isValidApiBaseUrl(baseUrl)) {
+    return "invalid_base_url";
+  }
+
   const secretDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
   const hasApiKey =
     (secretDraft.mode === "keep" && secretDraft.hasStoredSecret) ||
     (secretDraft.mode === "set" && secretDraft.inputValue.trim().length > 0);
-  if (!hasApiKey) {
+  if (!hasApiKey && !isLoopbackApiBaseUrl(baseUrl)) {
     return "missing_api_key";
-  }
-
-  const baseUrl = readPlainEnvVar(rows, activeBaseUrlEnv).trim();
-  if (baseUrl.length > 0 && !isValidApiBaseUrl(baseUrl)) {
-    return "invalid_base_url";
   }
 
   return null;

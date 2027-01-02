@@ -146,7 +146,8 @@ pub(crate) fn switch_workspace_branch(
     })
 }
 
-/// Creates a new local branch and switches to it via `git switch --no-guess -c <branch_name> [-- <start_point>]`.
+/// Creates a new local branch and switches to it via `git switch --no-guess -c <branch_name> [-- <start_point>]`,
+/// falling back to `git checkout -b <branch_name>` on unborn (0-commit) repositories so staged files are preserved.
 pub(crate) fn create_workspace_branch(
     cli: &GitCli,
     workspace_id: Uuid,
@@ -176,12 +177,22 @@ pub(crate) fn create_workspace_branch(
     }
 
     let normalized_start = start_point.map(str::trim).filter(|s| !s.is_empty());
-    let mut args = vec![
-        "switch".to_string(),
-        "--no-guess".to_string(),
-        "-c".to_string(),
-        trimmed.to_string(),
-    ];
+    let unborn_head = normalized_start.is_none()
+        && super::commit::resolve_head_oid(cli, &repo.repo_root).is_none();
+    let mut args = if unborn_head {
+        vec![
+            "checkout".to_string(),
+            "-b".to_string(),
+            trimmed.to_string(),
+        ]
+    } else {
+        vec![
+            "switch".to_string(),
+            "--no-guess".to_string(),
+            "-c".to_string(),
+            trimmed.to_string(),
+        ]
+    };
     if let Some(sp) = normalized_start {
         // Terminate option parsing before `start_point` to prevent flag injection.
         args.push("--".to_string());
@@ -421,6 +432,16 @@ pub(crate) fn unescape_git_c_quoted_path(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Extracts normalized POSIX paths from Git's "untracked working tree files would be overwritten"
+/// stderr block (shared by branch switching and worktree merge-back diagnostics).
+pub(crate) fn extract_untracked_overwrite_paths(stderr: &str) -> Vec<String> {
+    let lines: Vec<&str> = stderr.lines().collect();
+    extract_indented_paths(
+        &lines,
+        "the following untracked working tree files would be overwritten by ",
+    )
+}
+
 /// Extracts indented file paths immediately following a Git overwrite-conflict header line.
 fn extract_indented_paths(lines: &[&str], header_needle: &str) -> Vec<String> {
     let Some(header_idx) = lines
@@ -507,12 +528,13 @@ fn mutation_failure(
 }
 
 impl super::service::GitService {
-    /// Executes a branch mutation under the required lock tier and syncs worktree branch state on change.
+    /// Executes a branch mutation under strict `read_common_dir -> branch -> git_dir` ordering
+    /// and syncs worktree branch state on change.
     async fn run_branch_write<F>(
         &self,
         target: crate::workspace::ExecutionRoot,
+        branch_name: &str,
         task_label: &'static str,
-        lock_common_dir: bool,
         operation: F,
     ) -> Result<GitBranchMutationResult, RuntimeError>
     where
@@ -521,17 +543,11 @@ impl super::service::GitService {
             + 'static,
     {
         let wt_path = target.worktree_path.clone();
-        let result = if lock_common_dir {
-            self.run_common_and_dir_write(target, task_label, move |cli, root| {
+        let result = self
+            .run_branch_scoped_dir_write(target, branch_name, task_label, move |cli, root| {
                 operation(&cli, root.workspace_id, &root.execution_path)
             })
-            .await?
-        } else {
-            self.run_common_read_and_dir_write(target, task_label, move |cli, root| {
-                operation(&cli, root.workspace_id, &root.execution_path)
-            })
-            .await?
-        };
+            .await?;
         if result.ok
             && result.did_change
             && let Some(wt) = wt_path
@@ -546,7 +562,7 @@ impl super::service::GitService {
         Ok(result)
     }
 
-    /// Switches branches in `target`, serialized under `read_common_dir -> git_dir`.
+    /// Switches branches in `target`, serialized under `read_common_dir -> branch -> git_dir`.
     pub async fn switch_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
@@ -555,14 +571,14 @@ impl super::service::GitService {
         let name_for_op = branch_name.clone();
         self.run_branch_write(
             target,
+            &branch_name,
             "git switch branch task failed",
-            false,
             move |cli, id, root| switch_workspace_branch(cli, id, root, &name_for_op),
         )
         .await
     }
 
-    /// Creates and switches to a local branch in `target`, serialized under `common_dir -> git_dir`.
+    /// Creates and switches to a local branch in `target`, serialized under `read_common_dir -> branch -> git_dir`.
     pub async fn create_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
@@ -572,8 +588,8 @@ impl super::service::GitService {
         let name_for_op = branch_name.clone();
         self.run_branch_write(
             target,
+            &branch_name,
             "git create branch task failed",
-            true,
             move |cli, id, root| {
                 create_workspace_branch(cli, id, root, &name_for_op, start_point.as_deref())
             },
@@ -582,24 +598,30 @@ impl super::service::GitService {
     }
 
     /// Deletes a local branch in `target` (`git branch -d`, or `-D` when `force` is true),
-    /// serialized under `common_dir -> git_dir`, and broadcasts `GitChangedEvent` on success.
+    /// serialized under `read_common_dir -> branch -> git_dir`, and broadcasts `GitChangedEvent` on success.
     pub async fn delete_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
         branch_name: String,
         force: bool,
     ) -> Result<GitBranchMutationResult, RuntimeError> {
+        let lock_branch = branch_name.clone();
         let (result, resolved_root) = self
-            .run_common_and_dir_write(target, "git delete branch task failed", move |cli, root| {
-                let result = delete_workspace_branch(
-                    &cli,
-                    root.workspace_id,
-                    &root.execution_path,
-                    &branch_name,
-                    force,
-                )?;
-                Ok((result, root))
-            })
+            .run_branch_scoped_dir_write(
+                target,
+                &lock_branch,
+                "git delete branch task failed",
+                move |cli, root| {
+                    let result = delete_workspace_branch(
+                        &cli,
+                        root.workspace_id,
+                        &root.execution_path,
+                        &branch_name,
+                        force,
+                    )?;
+                    Ok((result, root))
+                },
+            )
             .await?;
         if result.ok && result.did_change {
             let repo_root = result.summary.repo_root.clone().unwrap_or_default();

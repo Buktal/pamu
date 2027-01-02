@@ -973,4 +973,80 @@ describe("worktreeCreationFlow", () => {
       restore();
     }
   });
+
+  test("never hijacks the active thread or view when the user navigates away before worktree creation finishes", async () => {
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const gate: { release: (() => void) | null; entered: (() => void) | null } =
+      { release: null, entered: null };
+    const createEntered = new Promise<void>((resolve) => {
+      gate.entered = resolve;
+    });
+    const sentPrompts: string[] = [];
+    const createdThread = makeThread({
+      id: "thread-wt-bg",
+      worktreeBranch: "feat/bg-worktree",
+    });
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
+        createThread: async () => {
+          gate.entered?.();
+          await new Promise<void>((resolve) => {
+            gate.release = resolve;
+          });
+          return { thread: createdThread, worktreeBootstrap: null };
+        },
+        sendTurn: async (params) => {
+          sentPrompts.push(params.input.prompt);
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => ({ ...patch }) as never,
+      },
+    });
+
+    // User begins worktree creation from Home on ws-1.
+    useNavigationStore.getState().selectWorkspace("ws-1");
+    useNavigationStore.getState().selectThread(null, "ws-1");
+    const launchPromise = executeNewWorktreeThreadLaunch({
+      operationId: "op-bg-1",
+      workspace: makeWorkspace(),
+      startRef: "main",
+      branchName: "feat/bg-worktree",
+      promptText: "Background worktree task",
+      richDraft: null,
+      hasDraft: true,
+      execution: {
+        instanceId: "claude",
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
+      attachments: [],
+      references: [],
+      onProgress: () => {},
+      onPhaseChange: () => {},
+      queryClient: new QueryClient(),
+    });
+
+    // While creation is still running, user switches to another active thread.
+    await createEntered;
+    useNavigationStore.getState().selectThread("thread-existing-42", "ws-1");
+    gate.release?.();
+
+    try {
+      const outcome = await launchPromise;
+      expect(outcome.status).toBe("completed");
+      // First turn is still dispatched onto the new thread, but activeThreadId is NEVER hijacked.
+      expect(sentPrompts).toEqual(["Background worktree task"]);
+      expect(useNavigationStore.getState().activeThreadId).toBe(
+        "thread-existing-42",
+      );
+      expect(useNavigationStore.getState().activeView).toBe("home");
+    } finally {
+      restore();
+    }
+  });
 });

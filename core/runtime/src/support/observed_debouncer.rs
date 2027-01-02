@@ -169,6 +169,13 @@ impl PendingBatch {
     }
 }
 
+/// Builds the backend `notify::Config` with core event filtering and symlink traversal disabled.
+pub(crate) fn build_watcher_notify_config() -> notify::Config {
+    notify::Config::default()
+        .with_event_kinds(notify::EventKindMask::CORE)
+        .with_follow_symlinks(false)
+}
+
 /// Configuration for `BatchingDebouncer`.
 pub(crate) struct BatchingDebouncerConfig {
     pub debounce: Duration,
@@ -216,7 +223,9 @@ impl BatchingDebouncer {
         let batch_wake = Arc::clone(&wake);
         let failure_label = config.failure_label;
         let debouncer = new_debouncer_opt::<_, RecommendedWatcher, BoundedFileIds>(
-            DebounceConfig::default().with_timeout(config.debounce),
+            DebounceConfig::default()
+                .with_timeout(config.debounce)
+                .with_notify_config(build_watcher_notify_config()),
             move |result: DebounceEventResult| match result {
                 Ok(events) => {
                     let relevant = observe_batch(&events);

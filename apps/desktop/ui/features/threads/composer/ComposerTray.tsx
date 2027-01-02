@@ -12,7 +12,7 @@ import type {
   SkillReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { X } from "lucide-react";
+import { ShieldAlert, X } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
@@ -48,6 +48,26 @@ const COMPOSER_TRAY_EXTRA_NODES = [SlashCommandNode] as const;
 const EMPTY_ATTACHMENTS: readonly ComposerAttachmentItem[] = [];
 const EMPTY_WARNINGS: readonly ProviderAttachmentWarning[] = [];
 const NOOP = () => {};
+
+// Renders a persistent destructive alert whenever `full_access` bypasses approvals and workspace command rules.
+function FullAccessWarningBanner({
+  permissionMode,
+}: {
+  permissionMode: PermissionMode;
+}) {
+  const { t } = useTranslation();
+  if (permissionMode !== "full_access") return null;
+  return (
+    <StatusAlert
+      tone="destructive"
+      density="compact"
+      icon={<ShieldAlert />}
+      data-testid="full-access-warning-banner"
+      description={t("permission.fullAccessActiveBanner")}
+      className="rounded-lg border-destructive/35 px-3 py-1.5"
+    />
+  );
+}
 
 /** Cohesive attachment slice passed from `useComposerAttachments` directly into `ComposerTray`. */
 export interface ComposerTrayAttachments {
@@ -254,6 +274,8 @@ export function ComposerTray({
       />
 
       {topNotices}
+
+      <FullAccessWarningBanner permissionMode={permissionMode} />
 
       {errorMessage && (
         <StatusAlert

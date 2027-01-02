@@ -179,7 +179,11 @@ function useTraceKeyboardNav(params: {
       input.select();
       return true;
     },
-    { scope: "thread", allowWhenModalOpen: false },
+    {
+      scope: "thread",
+      allowWhenModalOpen: false,
+      containerRef: searchInputRef,
+    },
   );
 
   const focusNode = useCallback(

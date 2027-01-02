@@ -31,7 +31,7 @@ pub const CHECKPOINT_AUTHOR_NAME: &str = "Pamu Checkpoint";
 /// Fixed Git author and committer email recorded on every hidden checkpoint commit.
 pub const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@pamu.local";
 
-/// Maximum number of untracked directory candidates inspected when recovering from uncommitted nested repos.
+/// Maximum number of untracked nested Git repository candidates inspected when recovering from uncommitted nested repos.
 pub const CHECKPOINT_NESTED_REPO_MAX_CANDIDATES: usize = 64;
 
 /// Wall-clock budget (5 seconds) for scanning and excluding uncommitted nested Git repositories during capture.

@@ -4175,6 +4175,103 @@ fn thread_draft_skills_round_trip_strip_paths_and_survive_rich_overflow() {
     assert_eq!(reloaded.rich_prompt_json, None);
 }
 
+/// Verifies oversized (>256 KiB) drafts reserve bounded metadata budget for workspace references
+/// and skills before truncating body text, clearing `rich_prompt_json` whenever body is truncated.
+#[test]
+fn thread_draft_reserves_bounded_metadata_budget_before_body_truncation() {
+    use pamu_provider_api::{SkillReference, WorkspaceReference, WorkspaceReferenceKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("draft-meta-reserve.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/draft-meta-ws"),
+        path_str: "/tmp/draft-meta-ws".into(),
+        identity_key: "/tmp/draft-meta-ws".into(),
+        name: "draft-meta-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let refs = vec![WorkspaceReference {
+        relative_path: "src/main.rs".into(),
+        label: "main.rs".into(),
+        kind: WorkspaceReferenceKind::File,
+    }];
+    let skills = vec![SkillReference {
+        name: "tdd".into(),
+        path: Some(".agents/skills/tdd/SKILL.md".into()),
+        resolved_path: Some("/abs/tdd/SKILL.md".into()),
+        user_invocation_only: false,
+    }];
+    let huge_body = "中".repeat(MAX_THREAD_DRAFT_BYTES / 3 + 200);
+    let saved = store
+        .upsert_thread_draft(
+            thread.id,
+            &huge_body,
+            Some(r#"{"root":{"children":[]}}"#),
+            &refs,
+            &skills,
+            200,
+        )
+        .unwrap();
+
+    let expected_skills = vec![SkillReference {
+        name: "tdd".into(),
+        path: Some(".agents/skills/tdd/SKILL.md".into()),
+        resolved_path: None,
+        user_invocation_only: false,
+    }];
+    let refs_bytes = serde_json::to_string(&refs).unwrap().len();
+    let skills_bytes = serde_json::to_string(&expected_skills).unwrap().len();
+    assert!(saved.is_truncated);
+    assert_eq!(saved.rich_prompt_json, None);
+    assert_eq!(saved.references, refs);
+    assert_eq!(saved.skills, expected_skills);
+    assert!(saved.prompt.len() + refs_bytes + skills_bytes <= MAX_THREAD_DRAFT_BYTES);
+    assert!(saved.prompt.len() > MAX_THREAD_DRAFT_BYTES - refs_bytes - skills_bytes - 4);
+
+    let reloaded = store.get_thread_draft(thread.id).unwrap().unwrap();
+    assert_eq!(reloaded, saved);
+
+    // Pathological >64 KiB references alongside an oversized body must remain bounded at <=64 KiB
+    // so body retains >=192 KiB and total payload stays <=256 KiB.
+    let huge_refs: Vec<WorkspaceReference> = (0..400)
+        .map(|idx| WorkspaceReference {
+            relative_path: format!("dir/{}file-{idx}.rs", "segment/".repeat(25)),
+            label: format!("file-{idx}.rs"),
+            kind: WorkspaceReferenceKind::File,
+        })
+        .collect();
+    let bounded = store
+        .upsert_thread_draft(
+            thread.id,
+            &huge_body,
+            Some(r#"{"root":{}}"#),
+            &huge_refs,
+            &skills,
+            300,
+        )
+        .unwrap();
+    let kept_refs_bytes = if bounded.references.is_empty() {
+        0
+    } else {
+        serde_json::to_string(&bounded.references).unwrap().len()
+    };
+    let kept_skills_bytes = if bounded.skills.is_empty() {
+        0
+    } else {
+        serde_json::to_string(&bounded.skills).unwrap().len()
+    };
+    assert!(bounded.is_truncated);
+    assert_eq!(bounded.rich_prompt_json, None);
+    assert!(!bounded.references.is_empty());
+    assert!(kept_refs_bytes + kept_skills_bytes <= 64 * 1024);
+    assert!(bounded.prompt.len() >= 192 * 1024 - 4);
+    assert!(bounded.prompt.len() + kept_refs_bytes + kept_skills_bytes <= MAX_THREAD_DRAFT_BYTES);
+}
+
 /// Verifies `thread_queued_followups` 64-item bound, reorder, cold-restart pause reconciliation,
 /// atomic `insert_turn_and_delete_followup`, and cascade deletion.
 #[test]
@@ -5208,6 +5305,146 @@ fn list_scheduled_tasks_keeps_stable_order_across_enable_toggles() {
     assert_eq!(after_pause_ws, expected_order);
 }
 
+/// Verifies due scheduled-task queries exclude `'running'` and in-memory excluded IDs while
+/// keeping never-run (`last_run_status IS NULL`) and previously settled tasks eligible.
+#[test]
+fn due_scheduled_task_queries_exclude_running_and_keep_never_run_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let (mut store, _) = Store::open(&db_path).unwrap();
+
+    let ws_dir = dir.path().join("ws-due");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let canonical = CanonicalWorkspace {
+        path: ws_dir.clone(),
+        path_str: ws_dir.to_string_lossy().into_owned(),
+        identity_key: ws_dir.to_string_lossy().into_owned(),
+        name: "ws-due".into(),
+    };
+    let mut seed_thread = sample_thread(canonical.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut seed_thread, 100)
+        .unwrap();
+    let ws_id = seed_thread.workspace_id.unwrap();
+
+    let policy = crate::scheduled_tasks::ScheduledTaskPolicy::default();
+    let running_id = Uuid::new_v4();
+    let never_run_id = Uuid::new_v4();
+    let settled_id = Uuid::new_v4();
+
+    for (id, title, next_run_at) in [
+        (running_id, "Running", Some(10_000)),
+        (never_run_id, "Never run", Some(20_000)),
+        (settled_id, "Settled", Some(30_000)),
+    ] {
+        store
+            .insert_scheduled_task(
+                &crate::storage::InsertScheduledTaskRow {
+                    id,
+                    workspace_id: ws_id,
+                    title: title.into(),
+                    prompt: "check".into(),
+                    rich_prompt_json: None,
+                    references: Vec::new(),
+                    enabled: true,
+                    lifecycle_status: crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Active,
+                    schedule: crate::scheduled_tasks::TaskSchedule::Interval {
+                        every_ms: 60_000,
+                        anchor_ms: 1_000,
+                    },
+                    destination_mode:
+                        crate::scheduled_tasks::ScheduledTaskDestinationMode::FreshSession,
+                    bound_thread_id: None,
+                    worktree_config:
+                        crate::scheduled_tasks::ScheduledTaskWorktreeConfig::WorkspaceRoot,
+                    provider: "codex".into(),
+                    instance_id: "codex-default".into(),
+                    model_id: None,
+                    reasoning_effort: None,
+                    permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+                    gate_command: None,
+                    next_run_at,
+                    now_ms: 1_000,
+                },
+                policy,
+            )
+            .unwrap();
+    }
+
+    // Mark `running_id` as running and `settled_id` as succeeded; leave `never_run_id` with NULL status.
+    store
+        .insert_scheduled_task_run_and_prune(
+            &crate::storage::InsertScheduledTaskRunRow {
+                id: Uuid::new_v4(),
+                task_id: running_id,
+                trigger_kind: crate::scheduled_tasks::ScheduledTaskRunTrigger::Manual,
+                scheduled_for_ms: None,
+                status: crate::scheduled_tasks::ScheduledTaskRunStatus::Running,
+                skip_reason: None,
+                gate_exit_code: None,
+                gate_output: None,
+                error_message: None,
+                thread_id: None,
+                turn_id: None,
+                started_at: 5_000,
+                completed_at: None,
+                next_run_at_update: None,
+                lifecycle_update: None,
+            },
+            policy,
+        )
+        .unwrap();
+    store
+        .insert_scheduled_task_run_and_prune(
+            &crate::storage::InsertScheduledTaskRunRow {
+                id: Uuid::new_v4(),
+                task_id: settled_id,
+                trigger_kind: crate::scheduled_tasks::ScheduledTaskRunTrigger::Manual,
+                scheduled_for_ms: None,
+                status: crate::scheduled_tasks::ScheduledTaskRunStatus::Succeeded,
+                skip_reason: None,
+                gate_exit_code: None,
+                gate_output: None,
+                error_message: None,
+                thread_id: None,
+                turn_id: None,
+                started_at: 5_000,
+                completed_at: Some(6_000),
+                next_run_at_update: None,
+                lifecycle_update: None,
+            },
+            policy,
+        )
+        .unwrap();
+
+    // Never-run task (last_run_status IS NULL) is returned as earliest due; running task is excluded.
+    assert_eq!(
+        store.earliest_scheduled_task_due_at_excluding(&[]).unwrap(),
+        Some(20_000)
+    );
+    // In-memory exclusion skips never_run_id and falls through to settled_id.
+    assert_eq!(
+        store
+            .earliest_scheduled_task_due_at_excluding(&[never_run_id])
+            .unwrap(),
+        Some(30_000)
+    );
+    assert_eq!(
+        store
+            .earliest_scheduled_task_due_at_excluding(&[never_run_id, settled_id])
+            .unwrap(),
+        None
+    );
+
+    let due_ids: Vec<Uuid> = store
+        .list_due_scheduled_tasks(50_000)
+        .unwrap()
+        .into_iter()
+        .map(|task| task.id)
+        .collect();
+    assert_eq!(due_ids, vec![never_run_id, settled_id]);
+}
+
 /// Verifies paginated archive listing across 2,000 rows uses partial archive indexes,
 /// returns bounded slices with accurate workspace counts, and skips `instance_config_json` decoding.
 #[test]
@@ -5600,6 +5837,237 @@ fn list_archived_thread_ids_filters_unassigned_and_enforces_batch_cap() {
         .list_archived_thread_ids(&ArchivedThreadsQuery::default())
         .unwrap();
     assert_eq!(capped.len(), MAX_ARCHIVED_BATCH_IDS);
+}
+
+/// Verifies archive queries and batch ID resolution normalize Windows path case, separators,
+/// and trailing slashes on `unassigned_execution_root` and include path-matched orphan threads
+/// (`workspace_id IS NULL`) when filtering by a registered workspace.
+#[test]
+fn list_archived_threads_and_ids_normalize_windows_roots_and_include_path_matched_orphans() {
+    use crate::model::ArchivedThreadsQuery;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("archive-norm.sqlite3")).unwrap();
+    let ws_id = Uuid::new_v4();
+    let t_bound = Uuid::new_v4();
+    let t_orphan_ws_slash = Uuid::new_v4();
+    let t_orphan_ws_upper = Uuid::new_v4();
+    let t_unassigned_win = Uuid::new_v4();
+    let t_unassigned_slash = Uuid::new_v4();
+    let t_unassigned_mixed = Uuid::new_v4();
+    let t_unassigned_other = Uuid::new_v4();
+    {
+        let tx = store.connection.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1000, 1000, 1000)",
+            params![ws_id, r"C:\Repos\Alpha", "c:/repos/alpha", "Custom Alpha Name"],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, 'codex', 'codex', ?4, 'read_only', ?5, ?5, ?5)",
+            )
+            .unwrap();
+        insert
+            .execute(params![
+                t_bound,
+                Some(ws_id),
+                r"C:\Repos\Alpha",
+                "Bound Alpha",
+                9000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_orphan_ws_slash,
+                Option::<Uuid>::None,
+                "c:/repos/alpha/",
+                "Orphan Alpha Slash",
+                8000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_orphan_ws_upper,
+                Option::<Uuid>::None,
+                r"C:\REPOS\ALPHA\",
+                "Orphan Alpha Upper",
+                7000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_win,
+                Option::<Uuid>::None,
+                r"C:\Repos\LegacyApp",
+                "Legacy Win",
+                6000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_slash,
+                Option::<Uuid>::None,
+                "c:/repos/legacyapp/",
+                "Legacy Slash",
+                5000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_mixed,
+                Option::<Uuid>::None,
+                r"C:/Repos/LegacyApp\",
+                "Legacy Mixed",
+                4000_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_unassigned_other,
+                Option::<Uuid>::None,
+                r"C:\Repos\OtherApp",
+                "Other Orphan",
+                3000_i64
+            ])
+            .unwrap();
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    // Registered workspace filter hits bound + all Windows-variant orphan threads for that path.
+    let ws_query = ArchivedThreadsQuery {
+        workspace_id: Some(ws_id),
+        ..Default::default()
+    };
+    let ws_page = store.list_archived_threads(&ws_query).unwrap();
+    let ws_page_ids: Vec<Uuid> = ws_page.items.iter().map(|t| t.id).collect();
+    assert_eq!(ws_page.total_count, 3);
+    assert_eq!(
+        ws_page_ids,
+        vec![t_bound, t_orphan_ws_slash, t_orphan_ws_upper]
+    );
+    assert_eq!(
+        store.list_archived_thread_ids(&ws_query).unwrap(),
+        vec![t_bound, t_orphan_ws_slash, t_orphan_ws_upper]
+    );
+
+    // Workspace-scoped keyword search on the registered workspace name also hits its orphan threads.
+    let ws_name_query = ArchivedThreadsQuery {
+        workspace_id: Some(ws_id),
+        query: Some("Custom Alpha Name".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_archived_thread_ids(&ws_name_query).unwrap(),
+        vec![t_bound, t_orphan_ws_slash, t_orphan_ws_upper]
+    );
+
+    // Unassigned root filter matches Windows case, slash, and trailing-separator variants together.
+    let unassigned_query = ArchivedThreadsQuery {
+        unassigned_execution_root: Some(r"c:\REPOS\legacyapp\".into()),
+        ..Default::default()
+    };
+    let unassigned_page = store.list_archived_threads(&unassigned_query).unwrap();
+    let unassigned_page_ids: Vec<Uuid> = unassigned_page.items.iter().map(|t| t.id).collect();
+    assert_eq!(unassigned_page.total_count, 3);
+    assert_eq!(
+        unassigned_page_ids,
+        vec![t_unassigned_win, t_unassigned_slash, t_unassigned_mixed]
+    );
+    assert_eq!(
+        store.list_archived_thread_ids(&unassigned_query).unwrap(),
+        vec![t_unassigned_win, t_unassigned_slash, t_unassigned_mixed]
+    );
+
+    // WSL2 UNC casing and Windows verbatim prefixes collapse to the same archive root key.
+    let wsl_ws_id = Uuid::new_v4();
+    let t_wsl_bound = Uuid::new_v4();
+    let t_wsl_verbatim = Uuid::new_v4();
+    let t_wsl_case = Uuid::new_v4();
+    let t_verbatim_drive = Uuid::new_v4();
+    {
+        let tx = store.connection.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1000, 1000, 1000)",
+            params![
+                wsl_ws_id,
+                r"\\wsl.localhost\Ubuntu\home\dev\Repo",
+                "//wsl.localhost/ubuntu/home/dev/repo",
+                "WSL Repo"
+            ],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO threads (
+                     id, workspace_id, execution_root_path, provider_id, instance_id,
+                     title, permission_mode, archived_at, created_at, updated_at
+                 ) VALUES (?1, ?2, ?3, 'codex', 'codex', ?4, 'read_only', ?5, ?5, ?5)",
+            )
+            .unwrap();
+        insert
+            .execute(params![
+                t_wsl_bound,
+                Some(wsl_ws_id),
+                r"\\wsl.localhost\Ubuntu\home\dev\Repo",
+                "WSL Bound",
+                9500_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_wsl_verbatim,
+                None::<Uuid>,
+                r"\\?\UNC\wsl.localhost\Ubuntu\home\dev\Repo\",
+                "WSL Verbatim Orphan",
+                9400_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_wsl_case,
+                None::<Uuid>,
+                r"\\wsl.localhost\ubuntu\home\dev\repo",
+                "WSL Case Orphan",
+                9300_i64
+            ])
+            .unwrap();
+        insert
+            .execute(params![
+                t_verbatim_drive,
+                None::<Uuid>,
+                r"\\?\C:\Repos\Alpha",
+                "Verbatim Drive Orphan",
+                8950_i64
+            ])
+            .unwrap();
+        drop(insert);
+        tx.commit().unwrap();
+    }
+
+    let wsl_query = ArchivedThreadsQuery {
+        workspace_id: Some(wsl_ws_id),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.list_archived_thread_ids(&wsl_query).unwrap(),
+        vec![t_wsl_bound, t_wsl_verbatim, t_wsl_case]
+    );
+    assert_eq!(
+        store.list_archived_thread_ids(&ws_query).unwrap(),
+        vec![
+            t_bound,
+            t_verbatim_drive,
+            t_orphan_ws_slash,
+            t_orphan_ws_upper
+        ]
+    );
 }
 
 /// Verifies `threads` baseline v1 exposes `origin`, `mcp_caller_label`, and `mcp_parent_thread_id`

@@ -1,16 +1,16 @@
 //! Safe bulk cleanup workflow on `ManagedWorktreeService`.
 //! Removes clean merged worktrees, clean unlinked (orphan) worktrees, and unlocked missing/prunable
-//! records in one pass while acquiring `WorktreeRemovalGate` leases and the `git_common_dir` write
-//! lock for every touched entry, never force-removing dirty, locked, submodule-containing, or busy worktrees.
+//! records in one pass while acquiring `WorktreeRemovalGate` leases and executing lock-free staged
+//! trash removal + brief `worktree_admin` metadata cleanup, never force-removing dirty, locked,
+//! submodule-containing, or busy worktrees.
 
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use crate::{RuntimeError, workspace::normalize_identity_key};
 
 use super::{
-    branch_merge_proof::{BranchMergeProofOutcome, try_delete_merged_branch},
-    git_ops::{SourceRepo, prune_worktrees},
-    removal::{execute_safe_worktree_removal, inspect_linked_worktree_for_removal},
+    git_ops::SourceRepo,
+    removal::inspect_linked_worktree_for_removal,
     service::ManagedWorktreeService,
     types::{
         BulkCleanupManagedWorktreesRequest, BulkCleanupManagedWorktreesResult,
@@ -122,7 +122,8 @@ impl ManagedWorktreeService {
         }
 
         let wt_path = PathBuf::from(&worktree.path);
-        let canonical_wt = dunce::canonicalize(&wt_path).unwrap_or(wt_path);
+        let canonical_wt =
+            pamu_platform::paths::canonicalize_normalized(&wt_path).unwrap_or(wt_path);
         let Some(_lease_guard) = self.inner.removal_gate.try_acquire(&canonical_wt) else {
             return BulkItemOutcome::Skipped(skipped_item(
                 worktree,
@@ -136,8 +137,6 @@ impl ManagedWorktreeService {
         if !blockers.is_empty() {
             return BulkItemOutcome::Skipped(skipped_item(worktree, BulkCleanupSkipReason::Busy));
         }
-
-        let _common_guard = self.write_common_dir(&source.git_common_dir_key).await;
 
         if is_missing || !canonical_wt.exists() {
             return self
@@ -171,34 +170,22 @@ impl ManagedWorktreeService {
         exec_key: &str,
         delete_merged_branches: bool,
     ) -> BulkItemOutcome {
-        self.inner
-            .terminals
-            .close_for_execution_root(worktree.workspace_id, exec_key)
-            .await;
-
-        let cli = Arc::clone(&self.inner.cli);
-        let checkout_root = source.checkout_root.clone();
-        let common_dir = source.git_common_dir.clone();
-        let wt_clone = canonical_wt.to_path_buf();
-        let branch_candidate = worktree.branch.clone();
+        let branch_if_delete = delete_merged_branches
+            .then_some(worktree.branch.as_deref())
+            .flatten();
         match self
-            .run_blocking("bulk cleanup prune missing failed", move || {
-                prune_worktrees(&cli, &common_dir)?;
-                if let Some(bucket_dir) = wt_clone.parent() {
-                    let _ = fs::remove_dir(bucket_dir);
-                }
-                let deleted = maybe_delete_merged_branch(
-                    &cli,
-                    &checkout_root,
-                    &common_dir,
-                    branch_candidate.as_deref(),
-                    delete_merged_branches,
-                );
-                Ok(deleted)
-            })
+            .execute_missing_worktree_cleanup(
+                worktree.workspace_id,
+                exec_key,
+                source,
+                canonical_wt,
+                false,
+                false,
+                branch_if_delete,
+            )
             .await
         {
-            Ok(deleted_branch) => BulkItemOutcome::Pruned { deleted_branch },
+            Ok((deleted_branch, _)) => BulkItemOutcome::Pruned { deleted_branch },
             Err(err) => BulkItemOutcome::Skipped(BulkCleanupSkippedItem {
                 path: worktree.path.clone(),
                 branch: worktree.branch.clone(),
@@ -208,7 +195,8 @@ impl ManagedWorktreeService {
         }
     }
 
-    /// Re-verifies safety under the write lock, tears down handles, and safely removes one clean on-disk worktree.
+    /// Re-verifies safety under brief `read_common_dir` and safely removes one clean on-disk worktree
+    /// through lock-free trash staging and brief `worktree_admin` metadata cleanup.
     async fn remove_on_disk_bulk_candidate(
         &self,
         workspace_path: &std::path::Path,
@@ -218,15 +206,17 @@ impl ManagedWorktreeService {
         exec_key: &str,
         delete_merged_branches: bool,
     ) -> BulkItemOutcome {
-        let safety = match self
-            .run_blocking("bulk cleanup safety inspect failed", {
+        let safety_res = {
+            let _common_read = self.read_common_dir(&source.git_common_dir_key).await;
+            self.run_blocking("bulk cleanup safety inspect failed", {
                 let cli = Arc::clone(&self.inner.cli);
                 let ws_path = workspace_path.to_path_buf();
                 let wt_clone = canonical_wt.to_path_buf();
                 move || inspect_linked_worktree_for_removal(&cli, &ws_path, &wt_clone)
             })
             .await
-        {
+        };
+        let safety = match safety_res {
             Ok(safety) => safety,
             Err(err) => {
                 return BulkItemOutcome::Skipped(BulkCleanupSkippedItem {
@@ -251,29 +241,22 @@ impl ManagedWorktreeService {
             return BulkItemOutcome::Skipped(skipped_item(worktree, BulkCleanupSkipReason::Dirty));
         }
 
-        self.teardown_execution_root_handles(worktree.workspace_id, exec_key)
-            .await;
-
-        let cli = Arc::clone(&self.inner.cli);
-        let checkout_root = source.checkout_root.clone();
-        let wt_toplevel = safety.worktree_toplevel.clone();
-        let common_dir = safety.git_common_dir.clone();
-        let branch_candidate = worktree.branch.clone();
+        let branch_if_delete = delete_merged_branches
+            .then_some(worktree.branch.as_deref())
+            .flatten();
         match self
-            .run_blocking("bulk cleanup safe removal failed", move || {
-                execute_safe_worktree_removal(&cli, &wt_toplevel, &common_dir, false, false)?;
-                let deleted = maybe_delete_merged_branch(
-                    &cli,
-                    &checkout_root,
-                    &common_dir,
-                    branch_candidate.as_deref(),
-                    delete_merged_branches,
-                );
-                Ok(deleted)
-            })
+            .execute_staged_worktree_removal(
+                worktree.workspace_id,
+                exec_key,
+                source,
+                &safety.worktree_toplevel,
+                false,
+                false,
+                branch_if_delete,
+            )
             .await
         {
-            Ok(deleted_branch) => BulkItemOutcome::Removed { deleted_branch },
+            Ok((deleted_branch, _)) => BulkItemOutcome::Removed { deleted_branch },
             Err(err) => BulkItemOutcome::Skipped(BulkCleanupSkippedItem {
                 path: worktree.path.clone(),
                 branch: worktree.branch.clone(),
@@ -295,24 +278,6 @@ fn is_bulk_cleanup_candidate(worktree: &ManagedWorktreeInfo) -> bool {
         || worktree.health == ManagedWorktreeHealth::Orphan
         || worktree.health == ManagedWorktreeHealth::Missing
         || worktree.prunable
-}
-
-/// Optionally proves and deletes `branch` after worktree removal when `delete_merged_branches` is enabled.
-fn maybe_delete_merged_branch(
-    cli: &crate::git::cli::GitCli,
-    checkout_root: &std::path::Path,
-    common_dir: &std::path::Path,
-    branch: Option<&str>,
-    delete_merged_branches: bool,
-) -> Option<String> {
-    if !delete_merged_branches {
-        return None;
-    }
-    let branch_name = branch?;
-    match try_delete_merged_branch(cli, checkout_root, common_dir, branch_name) {
-        BranchMergeProofOutcome::Deleted(name) => Some(name),
-        BranchMergeProofOutcome::Retained(_) => None,
-    }
 }
 
 /// Builds a `BulkCleanupSkippedItem` with no error message.

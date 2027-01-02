@@ -309,6 +309,50 @@ function convertArrayProperty(
   };
 }
 
+type SupportedPropertyType =
+  "string" | "boolean" | "integer" | "number" | "array";
+
+// Checks whether a JSON-Schema type name is one of the supported elicitation scalar/array types.
+function isSupportedPropertyType(
+  value: string,
+): value is SupportedPropertyType {
+  return (
+    value === "string" ||
+    value === "boolean" ||
+    value === "integer" ||
+    value === "number" ||
+    value === "array"
+  );
+}
+
+// Resolves a JSON-Schema `type` string or single-scalar/array + `"null"` union into its base type and nullability.
+function resolvePropertyType(
+  rawType: unknown,
+): { propType: SupportedPropertyType; allowsNull: boolean } | null {
+  if (typeof rawType === "string") {
+    return isSupportedPropertyType(rawType)
+      ? { propType: rawType, allowsNull: false }
+      : null;
+  }
+  if (!Array.isArray(rawType)) return null;
+  let baseType: SupportedPropertyType | null = null;
+  let allowsNull = false;
+  for (const entry of rawType) {
+    if (typeof entry !== "string") return null;
+    if (entry === "null") {
+      allowsNull = true;
+    } else if (isSupportedPropertyType(entry)) {
+      if (baseType !== null && baseType !== entry) return null;
+      baseType = entry;
+    } else {
+      return null;
+    }
+  }
+  return allowsNull && baseType !== null
+    ? { propType: baseType, allowsNull: true }
+    : null;
+}
+
 // Converts one JSON-Schema property object into a Pamu `Question` and typed field spec.
 function convertProperty(
   key: string,
@@ -316,15 +360,23 @@ function convertProperty(
   intro: string | undefined,
   required: boolean,
 ): { question: Question; spec: ElicitationFieldSpec } | null {
-  const propType = prop.type;
-  if (typeof propType !== "string") return null;
+  const resolved = resolvePropertyType(prop.type);
+  if (!resolved) return null;
+  const { propType, allowsNull } = resolved;
+  const effectiveRequired = required && !allowsNull;
   const title = readTrimmedString(prop, "title");
   const description = readTrimmedString(prop, "description");
   const sensitive = isRecord(prop._meta) && prop._meta.sensitive === true;
 
   if (propType === "string") {
     const prompt = formatFieldPrompt(key, title, description, intro, undefined);
-    return convertStringProperty(key, prop, prompt, sensitive, required);
+    return convertStringProperty(
+      key,
+      prop,
+      prompt,
+      sensitive,
+      effectiveRequired,
+    );
   }
   if (propType === "boolean") {
     const prompt = formatFieldPrompt(key, title, description, intro, undefined);
@@ -339,9 +391,13 @@ function convertProperty(
         multiple: false,
         allowsText: false,
         sensitive: false,
-        required,
+        required: effectiveRequired,
       },
-      spec: { id: key, kind: { type: "boolean" }, required },
+      spec: {
+        id: key,
+        kind: { type: "boolean" },
+        required: effectiveRequired,
+      },
     };
   }
   if (propType === "integer" || propType === "number") {
@@ -352,11 +408,18 @@ function convertProperty(
       title,
       description,
       intro,
-      required,
+      effectiveRequired,
     );
   }
   if (propType === "array") {
-    return convertArrayProperty(key, prop, title, description, intro, required);
+    return convertArrayProperty(
+      key,
+      prop,
+      title,
+      description,
+      intro,
+      effectiveRequired,
+    );
   }
   return null;
 }

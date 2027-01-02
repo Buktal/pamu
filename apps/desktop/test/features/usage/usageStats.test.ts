@@ -27,6 +27,7 @@ import { UsageDashboardBody } from "@/features/usage/UsageDashboardBody";
 import { UsageDistributionChartSlot } from "@/features/usage/UsageDistributionChartSlot";
 import {
   refreshUsageDashboard,
+  retryModelPricingSync,
   shouldSyncModelPricingOnRefresh,
 } from "@/features/usage/UsageStatsSection";
 import { UsageTrendChartSlot } from "@/features/usage/UsageTrendChartSlot";
@@ -1110,5 +1111,101 @@ describe("UsageStatsSection non-blocking refresh orchestration", () => {
     expect(pricingCalls).toBe(1);
     expect(pricingSyncInFlight.current).toBe(false);
     expect(invalidatedKeys).toHaveLength(2);
+  });
+
+  test("renders lightweight pricing sync error banner with Retry button only when pricingStatus.lastError is present", async () => {
+    // Healthy state: zero pricing diagnostics rendered.
+    const healthyHtml = await renderInLocale(
+      "en-US",
+      createElement(UsageDashboardBody, {
+        snapshot: makeDashboard(),
+        dateRange: "7d",
+        onDateRangeChange: () => {},
+        onRetryPricingSync: () => {},
+      }),
+    );
+    expect(healthyHtml).not.toContain(
+      'data-testid="usage-pricing-error-banner"',
+    );
+    expect(healthyHtml).not.toContain(
+      'data-testid="usage-pricing-retry-button"',
+    );
+
+    // Failed without cached fallback (en-US & zh-CN).
+    const uncachedErrorSnap = makeDashboard({
+      pricingStatus: {
+        syncedAtMs: null,
+        modelCount: 0,
+        sourceUrl: "https://models.dev/api.json",
+        usingCachedFallback: false,
+        cooldownUntilMs: 1_765_000_060_000,
+        lastError: "Pricing catalog fetch timed out after 15s",
+      },
+    });
+    const enErrorHtml = await renderInLocale(
+      "en-US",
+      createElement(UsageDashboardBody, {
+        snapshot: uncachedErrorSnap,
+        dateRange: "7d",
+        onDateRangeChange: () => {},
+        onRetryPricingSync: () => {},
+      }),
+    );
+    expect(enErrorHtml).toContain('data-testid="usage-pricing-error-banner"');
+    expect(enErrorHtml).toContain('data-testid="usage-pricing-retry-button"');
+    expect(enErrorHtml).toContain("Pricing catalog fetch timed out after 15s");
+    expect(enErrorHtml).toContain(">Retry<");
+
+    const zhCachedErrorSnap = makeDashboard({
+      pricingStatus: {
+        ...uncachedErrorSnap.pricingStatus,
+        syncedAtMs: 1_764_900_000_000,
+        modelCount: 300,
+        usingCachedFallback: true,
+      },
+    });
+    const zhCachedHtml = await renderInLocale(
+      "zh-CN",
+      createElement(UsageDashboardBody, {
+        snapshot: zhCachedErrorSnap,
+        dateRange: "7d",
+        onDateRangeChange: () => {},
+        onRetryPricingSync: () => {},
+      }),
+    );
+    expect(zhCachedHtml).toContain('data-testid="usage-pricing-error-banner"');
+    expect(zhCachedHtml).toContain("缓存");
+    expect(zhCachedHtml).toContain(">重试<");
+  });
+
+  test("retryModelPricingSync forces pricing catalog sync and invalidates dashboard queries once", async () => {
+    const queryClient = new QueryClient();
+    const invalidatedKeys: unknown[] = [];
+    queryClient.invalidateQueries = (async (filters?: {
+      queryKey?: unknown;
+    }) => {
+      invalidatedKeys.push(filters?.queryKey);
+    }) as typeof queryClient.invalidateQueries;
+
+    let syncCalls = 0;
+    const pricingSyncInFlight = { current: false };
+    await retryModelPricingSync({
+      queryClient,
+      pricingSyncInFlight,
+      syncPricing: async () => {
+        syncCalls += 1;
+        return {
+          syncedAtMs: 1_765_000_200_000,
+          modelCount: 500,
+          sourceUrl: "https://models.dev/api.json",
+          usingCachedFallback: false,
+          cooldownUntilMs: null,
+          lastError: null,
+        };
+      },
+    });
+    expect(syncCalls).toBe(1);
+    expect(pricingSyncInFlight.current).toBe(false);
+    expect(invalidatedKeys).toEqual([usageQueryKey({ kind: "dashboard" })]);
   });
 });

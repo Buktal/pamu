@@ -10,7 +10,7 @@ use crate::{
     RuntimeError,
     host_contracts::ThreadActivityStatus,
     model::{Thread, ThreadChange, Turn},
-    runtime::state::{PreDispatchState, State, TurnStatusUpdate},
+    runtime::state::{State, TurnStatusUpdate},
     storage::TurnFlushBatch,
     support::now_epoch_millis,
     turn::live::LiveTurnState,
@@ -20,18 +20,19 @@ use crate::runtime::{
     AgentRuntime,
     commands::pre_dispatch::{
         PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
-        ensure_no_active_restore, enter_local_worktree_guard,
+        ensure_no_active_restore, enter_local_worktree_guard, register_pre_dispatch,
+        wait_for_pre_dispatch_convergence,
     },
-    compaction::QueuedPostCompactionTurn,
     connection::{stop_watchdog, stop_watchdog_after},
     work_status::ThreadSlotGuard,
 };
 
 use super::turn_skills::{normalize_and_strip_turn_skills, resolve_turn_skills_off_lock};
 use super::turn_staging::{
-    SendTurnStoreSnapshot, TurnPlacement, build_standard_turn, check_snapshot_idempotency,
-    commit_claimed_off_lock, load_send_turn_snapshot, rollback_claimed_off_lock,
-    stage_turn_placement, validate_turn_can_stage, validate_turn_execution_inputs_off_lock,
+    SendTurnRoute, SendTurnStoreSnapshot, build_standard_turn, check_snapshot_idempotency,
+    classify_send_turn_route, commit_claimed_off_lock, load_send_turn_snapshot,
+    persist_turn_behind_compaction, rollback_claimed_off_lock, validate_immediate_turn_can_stage,
+    validate_turn_execution_inputs_off_lock,
 };
 
 impl AgentRuntime {
@@ -120,17 +121,15 @@ impl AgentRuntime {
         Ok(Some((claimed_batch, fresh_snapshot)))
     }
 
-    /// Publishes an already-persisted turn into live runtime state, returning whether immediate
-    /// dispatch is needed along with the sequence/status sync payload to persist off-lock.
+    /// Publishes an already-persisted turn into live runtime state, returning an armed
+    /// `PreDispatchTurnGuard` along with the sequence watermark.
     fn publish_persisted_turn(
         &self,
         state: &mut State,
         thread_id: Uuid,
         turn: &Turn,
         record: &Thread,
-        input: &TurnInput,
-        placement: TurnPlacement,
-    ) -> (bool, i64) {
+    ) -> (PreDispatchTurnGuard, i64) {
         let turn_id = turn.id;
         let next_seq =
             state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() });
@@ -141,36 +140,13 @@ impl AgentRuntime {
             ThreadActivityStatus::Running,
             None,
         );
-        let should_dispatch = match placement {
-            TurnPlacement::PostCompaction => {
-                state
-                    .compactions
-                    .post_compaction_turns
-                    .entry(thread_id)
-                    .or_default()
-                    .push_back(QueuedPostCompactionTurn {
-                        turn_id,
-                        input: input.clone(),
-                    });
-                false
-            }
-            TurnPlacement::Immediate => {
-                state.live_turns.insert(thread_id, LiveTurnState::new(turn));
-                state.pre_dispatch_turns.insert(
-                    thread_id,
-                    PreDispatchState {
-                        turn_id,
-                        interrupt_requested: false,
-                    },
-                );
-                true
-            }
-        };
-        (should_dispatch, next_seq)
+        state.live_turns.insert(thread_id, LiveTurnState::new(turn));
+        let pre_dispatch_guard = register_pre_dispatch(state, &self.inner, thread_id, turn_id);
+        (pre_dispatch_guard, next_seq)
     }
 
     /// Persists the turn row and commits claimed attachments off-lock before atomically
-    /// publishing into live state or the post-compaction queue under a single `State` lock.
+    /// publishing into live state under a single `State` lock.
     async fn persist_and_publish_turn(
         &self,
         thread_id: Uuid,
@@ -179,13 +155,13 @@ impl AgentRuntime {
         input: &TurnInput,
         claimed_batch: crate::attachments::ClaimedBatch,
         starting_guard: &mut ThreadSlotGuard,
-    ) -> Result<Option<PreDispatchTurnGuard>, RuntimeError> {
+    ) -> Result<PreDispatchTurnGuard, RuntimeError> {
         let now_ms = now_epoch_millis();
         let insert_write = {
             let mut state = self.inner.state.lock().await;
             state.seed_thread_seq(thread_id, fresh_snapshot.db_seq);
             state.cache_thread_meta(&fresh_snapshot.record);
-            if let Err(error) = validate_turn_can_stage(&state, thread_id)
+            if let Err(error) = validate_immediate_turn_can_stage(&state, thread_id)
                 .and_then(|()| ensure_no_active_restore(&self.inner, &fresh_snapshot.record))
             {
                 drop(state);
@@ -221,64 +197,37 @@ impl AgentRuntime {
         }
 
         let mut state = self.inner.state.lock().await;
-        let (turn, placement) = match ensure_no_active_restore(&self.inner, &fresh_snapshot.record)
-            .and_then(|()| {
-                stage_turn_placement(
-                    &mut state,
-                    thread_id,
-                    turn_id,
-                    &fresh_snapshot.record,
-                    fresh_snapshot.next_ordinal,
-                    input,
-                    now_ms,
-                )
-            }) {
-            Ok(staged) => staged,
-            Err(error) => {
-                self.abort_unstarted_turn_publish(
-                    state,
-                    thread_id,
-                    turn_id,
-                    claimed_batch,
-                    starting_guard,
-                )
-                .await;
-                return Err(error);
-            }
-        };
+        if let Err(error) = ensure_no_active_restore(&self.inner, &fresh_snapshot.record)
+            .and_then(|()| validate_immediate_turn_can_stage(&state, thread_id))
+        {
+            self.abort_unstarted_turn_publish(
+                state,
+                thread_id,
+                turn_id,
+                claimed_batch,
+                starting_guard,
+            )
+            .await;
+            return Err(error);
+        }
+        let turn = build_standard_turn(
+            turn_id,
+            fresh_snapshot.next_ordinal,
+            &fresh_snapshot.record,
+            input,
+            TurnStatus::Starting,
+            now_ms,
+        );
         state.starting_send_turns.remove(&thread_id);
         starting_guard.clear_turn_persisted();
         starting_guard.disarm();
-        let (should_dispatch, next_seq) = self.publish_persisted_turn(
-            &mut state,
-            thread_id,
-            &turn,
-            &fresh_snapshot.record,
-            input,
-            placement,
-        );
+        let (pre_dispatch_guard, next_seq) =
+            self.publish_persisted_turn(&mut state, thread_id, &turn, &fresh_snapshot.record);
         let final_status = turn.status;
         let started_at = turn.started_at;
-        // Arm `PreDispatchTurnGuard` before dropping `state` so cancelling `send_turn` while
-        // off-lock persistence or `commit_claimed_off_lock` awaits still settles the turn cleanly.
-        let pre_dispatch_guard = should_dispatch.then(|| {
-            PreDispatchTurnGuard::new(
-                Arc::downgrade(&self.inner),
-                thread_id,
-                turn_id,
-                self.inner.checkpoint_hook(),
-            )
-        });
         drop(state);
-        self.sync_published_turn_state(
-            thread_id,
-            turn_id,
-            final_status,
-            started_at,
-            next_seq,
-            should_dispatch,
-        )
-        .await;
+        self.sync_published_turn_state(thread_id, turn_id, final_status, started_at, next_seq)
+            .await;
         commit_claimed_off_lock(&self.inner, claimed_batch).await;
         Ok(pre_dispatch_guard)
     }
@@ -306,8 +255,7 @@ impl AgentRuntime {
         starting_guard.disarm();
     }
 
-    /// Persists either the initial turn checkpoint (for immediate dispatch) or the coalesced sequence
-    /// watermark (for turns queued behind compaction).
+    /// Persists the initial turn checkpoint and sequence watermark for immediate dispatch.
     async fn sync_published_turn_state(
         &self,
         thread_id: Uuid,
@@ -315,32 +263,23 @@ impl AgentRuntime {
         final_status: TurnStatus,
         started_at: i64,
         next_seq: i64,
-        should_dispatch: bool,
     ) {
-        if should_dispatch {
-            let _ = self
-                .inner
-                .store
-                .write(move |store| {
-                    let checkpoint = TurnFlushBatch {
-                        turn_id,
-                        status: final_status,
-                        error: None,
-                        failure: None,
-                        completed_at: None,
-                        items: &[],
-                        plan: None,
-                    };
-                    store.persist_turn_checkpoint(thread_id, &checkpoint, next_seq, started_at)
-                })
-                .await;
-        } else {
-            let _ = self
-                .inner
-                .store
-                .advance_thread_seq_coalesced(thread_id, next_seq)
-                .await;
-        }
+        let _ = self
+            .inner
+            .store
+            .write(move |store| {
+                let checkpoint = TurnFlushBatch {
+                    turn_id,
+                    status: final_status,
+                    error: None,
+                    failure: None,
+                    completed_at: None,
+                    items: &[],
+                    plan: None,
+                };
+                store.persist_turn_checkpoint(thread_id, &checkpoint, next_seq, started_at)
+            })
+            .await;
     }
 
     /// Validates that a turn carries prompt text, attachments, references, or skills.
@@ -357,8 +296,44 @@ impl AgentRuntime {
         Ok(())
     }
 
+    /// Routes a `send_turn` payload into persisted `thread_queued_followups` behind compaction
+    /// and triggers promotion if compaction settled concurrently.
+    async fn enqueue_turn_behind_compaction(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        binding: pamu_provider_api::WorkspaceBinding,
+        record: &Thread,
+        input: TurnInput,
+    ) -> Result<(), RuntimeError> {
+        validate_turn_execution_inputs_off_lock(binding, record).await?;
+        if let Some((items, pause_reason)) =
+            persist_turn_behind_compaction(&self.inner, thread_id, turn_id, input).await?
+        {
+            let _ = self
+                .publish_followup_queue_update(thread_id, items, pause_reason)
+                .await;
+            let mut state = self.inner.state.lock().await;
+            state.try_promote_followup_when_idle(thread_id);
+        }
+        Ok(())
+    }
+
+    /// Dispatches a published turn's off-lock pre-dispatch pipeline on the tracked Tokio pool
+    /// (falling back inline only when no Tokio runtime handle exists).
+    async fn launch_prepared_turn(&self, prepared: PreparedTurnDispatch) {
+        if let Some(handle) = self.inner.resolve_tokio_handle() {
+            self.inner.task_tracker.spawn_on(
+                dispatch_prepared_turn(Arc::clone(&self.inner), prepared),
+                &handle,
+            );
+        } else {
+            dispatch_prepared_turn(Arc::clone(&self.inner), prepared).await;
+        }
+    }
+
     /// Submits one idempotent structured turn input with off-lock validation, attachment claiming,
-    /// and unified off-lock pre-dispatch.
+    /// and asynchronous off-lock pre-dispatch.
     pub async fn send_turn(
         &self,
         thread_id: Uuid,
@@ -381,20 +356,36 @@ impl AgentRuntime {
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let binding = provider.workspace_binding(&runtime_launch.spec);
         let is_local_binding = binding == pamu_provider_api::WorkspaceBinding::Local;
-        let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
+        let removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
         ensure_no_active_restore(&self.inner, &record)?;
 
-        let effective_caps = {
+        let route_caps = {
             let mut state = self.inner.state.lock().await;
-            validate_turn_can_stage(&state, thread_id)?;
-            if !state.starting_send_turns.insert(thread_id) {
-                return Err(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::TurnInProgress,
-                ));
-            }
+            let route = classify_send_turn_route(&state, thread_id)?;
             state.seed_thread_seq(thread_id, initial_snapshot.db_seq);
             state.cache_thread_meta(&record);
-            self.effective_thread_capabilities(&state, thread_id, &runtime_launch, &*provider)
+            match route {
+                SendTurnRoute::QueueBehindCompaction => None,
+                SendTurnRoute::Immediate => {
+                    if !state.starting_send_turns.insert(thread_id) {
+                        return Err(RuntimeError::Core(
+                            crate::error::RuntimeCoreError::TurnInProgress,
+                        ));
+                    }
+                    Some(self.effective_thread_capabilities(
+                        &state,
+                        thread_id,
+                        &runtime_launch,
+                        &*provider,
+                    ))
+                }
+            }
+        };
+        let Some(effective_caps) = route_caps else {
+            drop(removal_guard);
+            return self
+                .enqueue_turn_behind_compaction(thread_id, turn_id, binding, &record, input)
+                .await;
         };
         let mut starting_guard =
             ThreadSlotGuard::starting_send(Arc::downgrade(&self.inner), thread_id);
@@ -434,28 +425,24 @@ impl AgentRuntime {
             )
             .await?;
 
-        if let Some(guard) = pre_dispatch_guard {
-            dispatch_prepared_turn(
-                Arc::clone(&self.inner),
-                PreparedTurnDispatch {
-                    thread_id,
-                    turn_id,
-                    record: fresh_snapshot.record,
-                    input,
-                    launch: PreDispatchLaunch {
-                        runtime_launch: Box::new(runtime_launch),
-                        provider,
-                    },
-                    pre_armed_guard: Some(guard),
-                },
-            )
-            .await;
-        }
+        self.launch_prepared_turn(PreparedTurnDispatch {
+            thread_id,
+            turn_id,
+            record: fresh_snapshot.record,
+            input,
+            launch: PreDispatchLaunch {
+                runtime_launch: Box::new(runtime_launch),
+                provider,
+            },
+            removal_guard,
+            pre_armed_guard: pre_dispatch_guard,
+        })
+        .await;
         Ok(())
     }
 
-    /// Requests cancellation of an active or post-compaction pending turn and cascades active
-    /// cancellation to any running MCP child threads while preserving completed child results.
+    /// Requests cancellation of an active or pre-dispatch turn and cascades active cancellation
+    /// to any running MCP child threads while preserving completed child results.
     /// Pre-dispatch `Starting` turns running `capture_before` settle once pre-dispatch cleanup finishes.
     pub async fn interrupt(&self, thread_id: Uuid, turn_id: Uuid) -> Result<(), RuntimeError> {
         let result = self.interrupt_single_turn(thread_id, turn_id).await;
@@ -472,15 +459,15 @@ impl AgentRuntime {
         turn_id: Uuid,
     ) -> Result<(), RuntimeError> {
         let _ = self.inner.ensure_thread_seq(thread_id).await;
-        let persist = {
+        let (persist, pre_dispatch_waiter) = {
             let mut state = self.inner.state.lock().await;
-            if state.remove_queued_post_compaction_turn(thread_id, turn_id) {
-                state.take_persist_batch()
-            } else if let Some(entry) = state
+            if let Some(entry) = state
                 .pre_dispatch_turns
                 .get_mut(&thread_id)
                 .filter(|entry| entry.turn_id == turn_id)
             {
+                entry.cancel.cancel();
+                let waiter = entry.finished.clone();
                 if !entry.interrupt_requested {
                     entry.interrupt_requested = true;
                     state.set_status(
@@ -494,17 +481,24 @@ impl AgentRuntime {
                         },
                     );
                 }
-                state.take_persist_batch()
+                (state.take_persist_batch(), Some(waiter))
             } else {
-                self.interrupt_connected_turn(&mut state, thread_id, turn_id)?
+                (
+                    self.interrupt_connected_turn(&mut state, thread_id, turn_id)?,
+                    None,
+                )
             }
         };
-        if persist.has_committed_turns() {
+        let persist_result = if persist.has_committed_turns() {
             persist.finish(&self.inner).await
         } else {
             persist.detach_with_logging(&self.inner);
             Ok(())
+        };
+        if let Some(waiter) = pre_dispatch_waiter {
+            wait_for_pre_dispatch_convergence(vec![waiter]).await;
         }
+        persist_result
     }
 
     /// Cascades active turn interruption to all direct and transitive MCP child threads of

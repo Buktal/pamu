@@ -346,7 +346,6 @@ function runSideChatRetry(params: {
     guard: params.guard,
     threadId: actions.tab.childThreadId,
     failedTurnId: params.turnId,
-    failedPrompt: params.prompt,
     execution: {
       instanceId:
         actions.parentThread.instanceId ??

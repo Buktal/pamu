@@ -220,7 +220,23 @@ impl ProviderAdapter for ScheduleMockAdapter {
                                 barrier.wait().await;
                             }
                             if hold_turns.load(Ordering::SeqCst) {
-                                tokio::time::sleep(Duration::from_secs(10)).await;
+                                while let Some(next_cmd) = cmd_rx.recv().await {
+                                    match next_cmd {
+                                        ProviderCommand::Interrupt { turn_id: int_id } => {
+                                            let _ = ev_tx
+                                                .send(ProviderEvent::TurnFinished {
+                                                    turn_id: int_id,
+                                                    status: TurnStatus::Interrupted,
+                                                    error: None,
+                                                    failure: None,
+                                                })
+                                                .await;
+                                            break;
+                                        }
+                                        ProviderCommand::Shutdown => return,
+                                        _ => {}
+                                    }
+                                }
                                 continue;
                             }
                             let _ = ev_tx
@@ -871,4 +887,344 @@ async fn pre_turn_gate_command_skips_exit_barrier_and_reaps_on_shutdown() {
         );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+
+#[tokio::test]
+async fn due_queries_exclude_running_tasks_while_preserving_never_run_tasks() {
+    let (_dir, _ws_dir, ws_id, services, adapter, _received) = open_fixture().await;
+    let now_ms = chrono_now_ms();
+
+    // Task A is never run (last_run_status IS NULL) and due at now + 10s.
+    let mut input_a = base_input(ws_id, "Task A running");
+    input_a.schedule = TaskSchedule::Once {
+        run_at_ms: now_ms + 10_000,
+    };
+    let task_a = services.scheduled_tasks.create(input_a).await.unwrap();
+
+    // Task B is never run (last_run_status IS NULL) and due later at now + 60s.
+    let mut input_b = base_input(ws_id, "Task B never run");
+    input_b.schedule = TaskSchedule::Once {
+        run_at_ms: now_ms + 60_000,
+    };
+    let task_b = services.scheduled_tasks.create(input_b).await.unwrap();
+
+    // Both tasks are never-run (`last_run_status IS NULL`); earliest due must be Task A.
+    assert_eq!(
+        services.scheduled_tasks.earliest_due_at().await.unwrap(),
+        task_a.next_run_at
+    );
+
+    // Hold Task A in a running manual execution while its scheduled slot becomes overdue.
+    adapter.hold_turns.store(true, Ordering::SeqCst);
+    let _run_id = services.scheduled_tasks.run_now(task_a.id).await.unwrap();
+
+    // While Task A is running, earliest_due_at must skip Task A and return Task B's slot.
+    assert_eq!(
+        services.scheduled_tasks.earliest_due_at().await.unwrap(),
+        task_b.next_run_at
+    );
+
+    // Even if tick is called past Task A's misfire window, Task A must NOT be skipped or re-dispatched.
+    services
+        .scheduled_tasks
+        .tick(task_a.next_run_at.unwrap() + 1_000_000)
+        .await
+        .unwrap();
+    let runs_a = services.scheduled_tasks.list_runs(task_a.id).await.unwrap();
+    assert_eq!(runs_a.len(), 1);
+    assert_eq!(runs_a[0].status, ScheduledTaskRunStatus::Running);
+
+    // Task B (never-run) WAS due at that timestamp and must be skipped cleanly as MissedWindow.
+    let runs_b = services.scheduled_tasks.list_runs(task_b.id).await.unwrap();
+    assert_eq!(runs_b.len(), 1);
+    assert_eq!(
+        runs_b[0].skip_reason,
+        Some(ScheduledTaskSkipReason::MissedWindow)
+    );
+
+    // With Task B completed and Task A still running, earliest_due_at must be None (zero busy spin).
+    assert_eq!(
+        services.scheduled_tasks.earliest_due_at().await.unwrap(),
+        None
+    );
+
+    // Interrupt Task A's held turn so it settles cleanly; its pending Once slot becomes visible again.
+    adapter.hold_turns.store(false, Ordering::SeqCst);
+    let _ = services.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn worktree_setup_hook_uses_independent_timeout_executes_multiline_and_preserves_failure_output()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_dir = dir.path().join("repo");
+    let managed_root = dir.path().join("worktrees");
+    fs::create_dir_all(&managed_root).unwrap();
+    crate::common::clone_template_git_repo(&ws_dir);
+    fs::create_dir_all(ws_dir.join(".pamu")).unwrap();
+
+    // Multiline hook that sleeps ~450ms (longer than gate_timeout=150ms) and writes two files.
+    let multiline_pass = if cfg!(windows) {
+        "echo first > first.txt\npowershell -NoProfile -Command \"Start-Sleep -Milliseconds 450\"\necho second > second.txt"
+    } else {
+        "echo first > first.txt\nsleep 0.45\necho second > second.txt"
+    };
+    fs::write(
+        ws_dir.join(".pamu").join("worktree-setup.json"),
+        serde_json::to_string(&serde_json::json!({ "setupCommand": multiline_pass })).unwrap(),
+    )
+    .unwrap();
+    crate::common::run_git(&ws_dir, &["add", ".pamu/worktree-setup.json"]);
+    crate::common::run_git(&ws_dir, &["commit", "-m", "add multiline setup hook"]);
+
+    let (adapter, _received) = ScheduleMockAdapter::new();
+    let resolver = TestInstanceResolver::new(dir.path().to_path_buf());
+    let mut options = pamu_agent_runtime::RuntimeServicesOptions::default();
+    options.scheduled_task.gate_timeout = Duration::from_millis(150);
+    options.scheduled_task.worktree_setup_timeout = Duration::from_secs(15);
+
+    let services = RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(resolver)
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([managed_root])))
+    .services_options(options)
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(ws_dir.clone())
+        .await
+        .unwrap();
+    services
+        .runtime
+        .set_workspace_auto_run_worktree_setup(ws.id, true)
+        .await
+        .unwrap();
+
+    let mut input = base_input(ws.id, "Multiline worktree setup");
+    input.destination_mode = ScheduledTaskDestinationMode::ContinueThread;
+    input.worktree_config = ScheduledTaskWorktreeConfig::NewWorktree {
+        start_ref: None,
+        branch_name: None,
+    };
+    let task = services.scheduled_tasks.create(input).await.unwrap();
+
+    let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
+    let pass_run = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(
+        pass_run.status,
+        ScheduledTaskRunStatus::Succeeded,
+        "multiline setup hook exceeding gate_timeout must succeed under independent worktree_setup_timeout: {pass_run:?}"
+    );
+    let thread_id = pass_run.thread_id.unwrap();
+    let snap = services.runtime.snapshot(thread_id).await.unwrap();
+    let wt_path = snap
+        .thread
+        .worktree_path
+        .expect("dirty ephemeral worktree must stay attached");
+    assert_eq!(
+        fs::read_to_string(wt_path.join("first.txt"))
+            .unwrap()
+            .trim(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(wt_path.join("second.txt"))
+            .unwrap()
+            .trim(),
+        "second"
+    );
+
+    // Multiline failing setup hook must preserve exit code and scrubbed output.
+    let multiline_fail = if cfg!(windows) {
+        "echo setup-step-1\necho api_key=synthetic-setup-secret 1>&2\nexit /b 17"
+    } else {
+        "echo setup-step-1\necho api_key=synthetic-setup-secret >&2\nexit 17"
+    };
+    fs::write(
+        ws_dir.join(".pamu").join("worktree-setup.json"),
+        serde_json::to_string(&serde_json::json!({ "setupCommand": multiline_fail })).unwrap(),
+    )
+    .unwrap();
+    crate::common::run_git(&ws_dir, &["add", ".pamu/worktree-setup.json"]);
+    crate::common::run_git(&ws_dir, &["commit", "-m", "add failing setup hook"]);
+
+    let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
+    let fail_run = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(fail_run.status, ScheduledTaskRunStatus::Failed);
+    assert_eq!(fail_run.gate_exit_code, Some(17));
+    assert!(
+        fail_run
+            .error_message
+            .as_deref()
+            .is_some_and(|msg| msg.contains("17")),
+        "expected exit code 17 in error_message: {:?}",
+        fail_run.error_message
+    );
+    let output = fail_run
+        .gate_output
+        .expect("failed setup hook must retain scrubbed output");
+    assert!(output.contains("setup-step-1"), "output was: {output}");
+    assert!(
+        !output.contains("synthetic-setup-secret"),
+        "secret must be scrubbed from setup output: {output}"
+    );
+}
+
+#[tokio::test]
+async fn delete_cancels_in_flight_gate_and_interrupts_active_turn() {
+    let (_dir, ws_dir, ws_id, services, adapter, received) = open_fixture().await;
+    let pid_file = ws_dir.join("delete-gate.pid");
+    let pid_path = pid_file.to_string_lossy().into_owned();
+    let gate_cmd = if cfg!(windows) {
+        let escaped = pid_path.replace('\'', "''");
+        format!(
+            "powershell -NoProfile -Command \"Set-Content -Path '{escaped}' -Value $PID -NoNewline; Start-Sleep -Seconds 30\""
+        )
+    } else {
+        let escaped = pid_path.replace('\'', "'\\''");
+        format!("echo $$ > '{escaped}'; exec sleep 30")
+    };
+
+    let mut gate_input = base_input(ws_id, "Delete during gate");
+    gate_input.gate_command = Some(gate_cmd);
+    let gate_task = services.scheduled_tasks.create(gate_input).await.unwrap();
+    let _run_id = services
+        .scheduled_tasks
+        .run_now(gate_task.id)
+        .await
+        .unwrap();
+
+    let pid_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let gate_pid: u32 = loop {
+        if let Ok(raw) = fs::read_to_string(&pid_file)
+            && let Ok(pid) = raw.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < pid_deadline,
+            "timed out waiting for gate_command subprocess PID"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert!(pamu_platform::process::is_process_alive(gate_pid));
+
+    // Deleting the running task must immediately cancel the gate subprocess without dispatching a turn.
+    assert!(services.scheduled_tasks.delete(gate_task.id).await.unwrap());
+    let reap_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while pamu_platform::process::is_process_alive(gate_pid) {
+        assert!(
+            tokio::time::Instant::now() < reap_deadline,
+            "gate_command subprocess PID {gate_pid} was not reaped after task deletion"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let pre_turn_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while services.scheduled_tasks.active_pre_turn_count() > 0 {
+        assert!(
+            tokio::time::Instant::now() < pre_turn_deadline,
+            "active_pre_turn_count did not settle to 0 after task deletion"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(received.lock().unwrap().is_empty());
+
+    // Deleting a task while its agent turn is actively running must interrupt the turn promptly.
+    adapter.hold_turns.store(true, Ordering::SeqCst);
+    let turn_task = services
+        .scheduled_tasks
+        .create(base_input(ws_id, "Delete during turn"))
+        .await
+        .unwrap();
+    let _run_id2 = services
+        .scheduled_tasks
+        .run_now(turn_task.id)
+        .await
+        .unwrap();
+    let started_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while received.lock().unwrap().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < started_deadline,
+            "timed out waiting for scheduled turn to start"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let threads = services.runtime.threads().await.unwrap();
+    let thread_id = threads[0].id;
+
+    assert!(services.scheduled_tasks.delete(turn_task.id).await.unwrap());
+    let interrupt_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let snap = services.runtime.snapshot(thread_id).await.unwrap();
+        if snap
+            .turns
+            .first()
+            .is_some_and(|t| t.status == TurnStatus::Interrupted)
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < interrupt_deadline,
+            "deleting a scheduled task with an active turn must interrupt the turn: {:?}",
+            snap.turns.first().map(|t| t.status)
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    adapter.hold_turns.store(false, Ordering::SeqCst);
+}
+
+#[tokio::test]
+async fn run_now_returns_error_when_run_persistence_fails_and_releases_claim() {
+    let (dir, _ws_dir, ws_id, services, _adapter, received) = open_fixture().await;
+    let task = services
+        .scheduled_tasks
+        .create(base_input(ws_id, "Persistence failure"))
+        .await
+        .unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_sched_run_insert
+             BEFORE INSERT ON scheduled_task_runs
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated persistence failure');
+             END;",
+        )
+        .unwrap();
+    }
+
+    let err = services.scheduled_tasks.run_now(task.id).await.expect_err(
+        "run_now must propagate persistence errors instead of returning an unpersisted run ID",
+    );
+    assert!(
+        !matches!(
+            err,
+            RuntimeError::ScheduledTask(ScheduledTaskError::AlreadyRunning)
+        ),
+        "unexpected AlreadyRunning error: {err:?}"
+    );
+    assert!(received.lock().unwrap().is_empty());
+    assert!(
+        services
+            .scheduled_tasks
+            .list_runs(task.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Once storage recovers, the failed claim must have been released so run_now succeeds cleanly.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch("DROP TRIGGER fail_sched_run_insert;")
+            .unwrap();
+    }
+    let _run_id = services.scheduled_tasks.run_now(task.id).await.unwrap();
+    let settled = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(settled.status, ScheduledTaskRunStatus::Succeeded);
 }

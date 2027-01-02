@@ -257,6 +257,24 @@ function patchWorkspaceCommandRules(
   return nextMap;
 }
 
+// Applies a full-replace outbound proxy patch while preserving three-state password semantics.
+function applyOutboundProxyPatch(
+  current: DesktopSettings["outboundProxy"],
+  patch: DesktopSettingsPatch["outboundProxy"],
+): DesktopSettings["outboundProxy"] {
+  if (!patch) return current;
+  return {
+    mode: patch.mode,
+    customUrl: patch.customUrl?.trim() || null,
+    noProxy: patch.noProxy?.trim() || null,
+    username: patch.username?.trim() || null,
+    passwordSecretRef:
+      patch.password === null || patch.password === ""
+        ? null
+        : current.passwordSecretRef,
+  };
+}
+
 // Applies a DesktopSettingsPatch consistently with apps/desktop/src-tauri/src/commands/shell.rs for optimistic UI updates.
 export function applySettingsPatch(
   current: DesktopSettings,
@@ -342,18 +360,10 @@ export function applySettingsPatch(
           ? normalizePathInput(patch.preferredExternalEditor)
           : null
         : current.preferredExternalEditor,
-    outboundProxy: patch.outboundProxy
-      ? {
-          mode: patch.outboundProxy.mode ?? current.outboundProxy.mode,
-          customUrl: patch.outboundProxy.customUrl?.trim() || null,
-          noProxy: patch.outboundProxy.noProxy?.trim() || null,
-          username: patch.outboundProxy.username?.trim() || null,
-          passwordSecretRef:
-            patch.outboundProxy.password === null
-              ? null
-              : current.outboundProxy.passwordSecretRef,
-        }
-      : current.outboundProxy,
+    outboundProxy: applyOutboundProxyPatch(
+      current.outboundProxy,
+      patch.outboundProxy,
+    ),
     disabledUserSkills:
       patch.disabledUserSkills !== undefined &&
       patch.disabledUserSkills !== null

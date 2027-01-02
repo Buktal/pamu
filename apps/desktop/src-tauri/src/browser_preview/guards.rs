@@ -4,12 +4,13 @@ use std::sync::{Arc, Mutex};
 
 use super::{BrowserPreviewState, BrowserTabEntry};
 
-/// Evicts least-recently-used tabs other than `keep_tab_id` until `guard.tabs.len() <= max_tabs`.
+/// Evicts least-recently-used tabs other than `keep_tab_id` until `guard.tabs.len() <= max_tabs`,
+/// returning `(tab_id, entry)` pairs so callers can dispose WebViews and notify the frontend.
 pub(super) fn pop_excess_lru_tabs_to(
     guard: &mut BrowserPreviewState,
     keep_tab_id: &str,
     max_tabs: usize,
-) -> Vec<BrowserTabEntry> {
+) -> Vec<(String, BrowserTabEntry)> {
     let mut evicted = Vec::new();
     while guard.tabs.len() > max_tabs {
         let Some(victim_key) = guard
@@ -22,7 +23,7 @@ pub(super) fn pop_excess_lru_tabs_to(
             break;
         };
         if let Some(entry) = guard.tabs.remove(&victim_key) {
-            evicted.push(entry);
+            evicted.push((victim_key, entry));
         }
     }
     evicted

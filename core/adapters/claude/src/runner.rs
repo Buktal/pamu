@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use pamu_adapter_support::{failure::CliProbeError, session, stdio::JsonProcess};
-use pamu_platform::{paths as platform_paths, process};
+use pamu_platform::process::{self, KnownCli};
 use pamu_provider_api::{
     ProviderCatalog, ProviderCommand, ProviderError, ProviderEvent, ProviderSession,
     ResolvedProviderLaunch, SessionContext,
@@ -87,31 +87,13 @@ pub(crate) const MAX_NODE_VERSION_CACHE_ENTRIES: usize = 16;
 /// Bounded catalog probe timeout kept above the bridge's internal 20 s timeout.
 const CLAUDE_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// Discovers Claude models from the configured Anthropic API endpoint in API Key mode,
-/// or runs the Claude SDK bridge in standalone `--catalog` mode in official login mode.
-pub(crate) async fn run_catalog_probe(
+/// Runs the Claude SDK bridge in standalone `--catalog` mode to obtain native models and slash commands.
+async fn run_native_catalog_probe(
     bridge: &Path,
-    workspace: PathBuf,
-    launch: ResolvedProviderLaunch,
+    workspace: &Path,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    if let Some(endpoint_result) =
-        pamu_adapter_support::auth::resolve_claude_api_endpoint(&launch.runtime.environment)
-    {
-        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
-        let mut models = pamu_adapter_support::auth::probe_api_endpoint_models(
-            &endpoint,
-            &launch.runtime.secret_values,
-        )
-        .await
-        .map_err(|err| err.into_provider_error())?;
-        pamu_adapter_support::models::merge_custom_models(&mut models, env::custom_models(&launch));
-        return Ok(ProviderCatalog {
-            models,
-            slash_commands: Vec::new(),
-        });
-    }
-
-    let command = sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &launch)
+    let command = sessions::build_bridge_command(bridge, "--catalog", Some(workspace), launch)
         .await
         .map_err(|err| ProviderError::ConnectionFailed(err.to_string()))?;
     let parsed = sessions::run_bridge_json_command_with_timeout(
@@ -123,36 +105,61 @@ pub(crate) async fn run_catalog_probe(
     )
     .await
     .map_err(|err| ProviderError::Protocol(err.to_string()))?;
-    let mut catalog = match parsed.get("catalog") {
+    match parsed.get("catalog") {
         Some(catalog_value) if !catalog_value.is_null() => {
             serde_json::from_value::<ProviderCatalog>(catalog_value.clone()).map_err(|_| {
                 ProviderError::Protocol(
                     "Claude catalog probe returned an unparseable catalog payload".into(),
                 )
-            })?
+            })
         }
-        _ => ProviderCatalog::default(),
-    };
-    pamu_adapter_support::models::merge_custom_models(
-        &mut catalog.models,
-        env::custom_models(&launch),
-    );
+        _ => Ok(ProviderCatalog::default()),
+    }
+}
+
+/// Discovers Claude models and native slash commands using the native CLI catalog as base and
+/// additively enriching with remote `/v1/models` results when API Key mode is configured.
+pub(crate) async fn run_catalog_probe(
+    bridge: &Path,
+    workspace: PathBuf,
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let custom_models = env::custom_models(&launch);
+    if let Some(endpoint_result) =
+        pamu_adapter_support::auth::resolve_claude_api_endpoint(&launch.runtime.environment)
+    {
+        let endpoint = endpoint_result.map_err(|err| err.into_provider_error())?;
+        let (native_res, remote_res) = tokio::join!(
+            run_native_catalog_probe(bridge, &workspace, &launch),
+            pamu_adapter_support::auth::probe_api_endpoint_models(
+                &endpoint,
+                &launch.runtime.secret_values,
+            ),
+        );
+        return pamu_adapter_support::models::reconcile_api_key_catalog(
+            native_res,
+            vec![remote_res],
+            custom_models,
+            Vec::new(),
+        );
+    }
+
+    let mut catalog = run_native_catalog_probe(bridge, &workspace, &launch).await?;
+    pamu_adapter_support::models::merge_custom_models(&mut catalog.models, custom_models);
     Ok(catalog)
 }
 
-/// Resolves the Claude CLI executable path from typed config, fallback `executable_path`, `PATH`, or `~/.local/bin`.
+/// Resolves the Claude CLI executable path via the platform discovery table, honoring instance `PATH`.
 pub(crate) fn resolve_claude_binary(
     launch: &ResolvedProviderLaunch,
 ) -> Result<PathBuf, CliProbeError> {
     let configured = env::configured_binary_path(launch);
-    let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
-    process::resolve_executable_with_fallbacks(
-        "claude",
-        configured.as_deref(),
-        &fallbacks,
-        claude_entry,
-    )
-    .map_err(CliProbeError::from)
+    let instance_path = launch
+        .runtime
+        .env_value_non_empty("PATH")
+        .map(std::ffi::OsStr::new);
+    process::resolve_known_cli(KnownCli::Claude, configured.as_deref(), instance_path)
+        .map_err(CliProbeError::from)
 }
 
 /// Returns whether a parsed Node.js version string satisfies the Claude SDK `>= 18.14` floor.
@@ -322,37 +329,6 @@ pub(crate) async fn locate(
     check_bridge_file(bridge)
         .map_err(|err| ProviderError::ExecutableNotFound(err.message().to_string()))?;
     Ok(Paths { claude, node })
-}
-
-/// Resolves a candidate Claude CLI path across Node scripts, Windows shims, npm/winget layouts, and native executables.
-fn claude_entry(path: &Path) -> Option<PathBuf> {
-    if let Some(script) = process::node_script_entry(path) {
-        return Some(script);
-    }
-    if let Some(shim_target) = process::cmd_shim_entry(path) {
-        return Some(shim_target);
-    }
-    #[cfg(windows)]
-    if path.is_file()
-        && path.extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("ps1")
-        })
-    {
-        let directory = path.parent()?;
-        let npm = directory.join("node_modules/@anthropic-ai/claude-code");
-        let winget = directory
-            .join("../Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe");
-        return [
-            npm.join("bin/claude.exe"),
-            npm.join("cli.js"),
-            winget.join("claude.exe"),
-        ]
-        .into_iter()
-        .find_map(|candidate| {
-            process::native_entry(&candidate).or_else(|| process::node_script_entry(&candidate))
-        });
-    }
-    process::native_entry(path)
 }
 
 /// Drives the live bidirectional command/event loop over the spawned Claude SDK bridge subprocess.

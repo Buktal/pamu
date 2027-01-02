@@ -56,7 +56,7 @@ async fn acquire_text_gen_endpoint(
         return Ok((api, None));
     }
 
-    let executable = local_server::locate(&launch.spec).map_err(ProbeError::from_cli_error)?;
+    let executable = local_server::locate(launch).map_err(ProbeError::from_cli_error)?;
     let env_fingerprint = local_server::compute_env_fingerprint(&launch.runtime.environment);
     let temp_root = std::env::temp_dir();
     let canonical_temp = dunce::canonicalize(&temp_root).unwrap_or_else(|_| temp_root.clone());

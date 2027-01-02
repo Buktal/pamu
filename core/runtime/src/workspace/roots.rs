@@ -103,7 +103,7 @@ pub(crate) fn resolve_validated_execution_root(
     is_known_thread_worktree: bool,
 ) -> Result<ResolvedExecutionRoot, RuntimeError> {
     let Some(raw_wt) = worktree_path else {
-        let canonical_main = dunce::canonicalize(&workspace_main_path)
+        let canonical_main = pamu_platform::paths::canonicalize_normalized(&workspace_main_path)
             .ok()
             .filter(|path| path.is_dir())
             .unwrap_or_else(|| workspace_main_path.clone());
