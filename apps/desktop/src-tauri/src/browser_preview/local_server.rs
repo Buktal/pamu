@@ -1,8 +1,11 @@
 //! Ephemeral loopback read-only HTTP/1.1 static server for workspace `.html`/`.htm` previews.
-//! Isolates local HTML assets on a `127.0.0.1` origin with random 128-bit token scoping, strict
-//! canonical-root containment, symlink-escape rejection, bounded concurrency, and a 32 MiB asset cap.
+//! Isolates local HTML assets on a `127.0.0.1` origin with random 128-bit token scoping, narrowed
+//! HTML-directory roots, sensitive dotfile/secret/private-key blocking, strict canonical-root
+//! containment, symlink-escape rejection, trailing-slash directory redirects, and a 32 MiB cap.
 
 use std::{
+    fs,
+    io::ErrorKind,
     num::NonZeroUsize,
     path::{Component, Path, PathBuf},
     sync::{
@@ -16,9 +19,12 @@ use lru::LruCache;
 use pamu_agent_runtime::{
     host_contracts::MAX_BROWSER_LOCAL_ASSET_BYTES, workspace_files::parse_safe_relative_path,
 };
-use pamu_platform::fs_atomic::{
-    ContainedFileReadError, inspect_regular_file_metadata_contained,
-    read_bounded_regular_file_contained,
+use pamu_platform::{
+    fs_atomic::{
+        ContainedFileReadError, has_symlink_or_reparse_ancestor,
+        inspect_regular_file_metadata_contained, read_bounded_regular_file_contained,
+    },
+    paths::is_within_canonical_root,
 };
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use tokio::{
@@ -32,7 +38,40 @@ use uuid::Uuid;
 const MAX_TOKEN_ROOTS: usize = 32;
 const MAX_LOCAL_CONNECTIONS: usize = 32;
 const MAX_REQUEST_HEADER_BYTES: usize = 8_192;
-const LOCAL_PREVIEW_CSP: &str = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const LOCAL_PREVIEW_CSP: &str = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' data: blob: https:; img-src 'self' data: blob: https:; font-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+const DIRECTORY_INDEX_CANDIDATES: [&str; 2] = ["index.html", "index.htm"];
+const BLOCKED_SECRET_EXTENSIONS: [&str; 12] = [
+    "env", "pem", "key", "p12", "pfx", "jks", "keystore", "kdbx", "ppk", "pkcs8", "pkcs12", "ovpn",
+];
+const BLOCKED_SECRET_FILENAMES: [&str; 19] = [
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "id_ecdsa_sk",
+    "id_ed25519_sk",
+    "authorized_keys",
+    "known_hosts",
+    "credentials",
+    "credentials.json",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "service-account.json",
+    "kubeconfig",
+    "_netrc",
+    "npmrc",
+    "pypirc",
+    "htpasswd",
+];
+const BLOCKED_KEY_PREFIXES: [&str; 6] = [
+    "id_rsa.",
+    "id_ed25519.",
+    "id_ecdsa.",
+    "id_dsa.",
+    "id_ecdsa_sk.",
+    "id_ed25519_sk.",
+];
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RESPONSE_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const SEGMENT_ENCODE_SET: &AsciiSet = &CONTROLS
@@ -77,15 +116,21 @@ impl Default for LocalPreviewServer {
 }
 
 impl LocalPreviewServer {
-    /// Registers a canonical workspace root and returns an isolated loopback preview URL for `relative_path`.
+    /// Registers a narrowed HTML-directory serve root and returns an isolated loopback preview URL.
     pub(crate) async fn register_workspace_file(
         &self,
         canonical_root: PathBuf,
         relative_path: &Path,
     ) -> Result<String, &'static str> {
+        let relative_owned = relative_path.to_path_buf();
+        let (serve_root, entry_rel) = tokio::task::spawn_blocking(move || {
+            resolve_narrowed_serve_root(&canonical_root, &relative_owned)
+        })
+        .await
+        .map_err(|_| "Failed to resolve local HTML preview directory")??;
         let port = self.ensure_started().await?;
-        let token = self.get_or_insert_token(canonical_root);
-        build_workspace_preview_url(port, &token, relative_path)
+        let token = self.get_or_insert_token(serve_root);
+        build_workspace_preview_url(port, &token, &entry_rel)
     }
 
     /// Stops the accept loop unconditionally (even mid-bind) and clears all workspace tokens.
@@ -149,12 +194,81 @@ impl LocalPreviewServer {
     }
 }
 
-/// Percent-encodes a normalized workspace-relative file path under the loopback server token prefix.
-pub(crate) fn build_workspace_preview_url(
-    port: u16,
-    token: &str,
+/// Narrows the serve root to the target HTML file's verified parent directory within `canonical_root`.
+fn resolve_narrowed_serve_root(
+    canonical_root: &Path,
     relative_path: &Path,
-) -> Result<String, &'static str> {
+) -> Result<(PathBuf, PathBuf), &'static str> {
+    let mut segments = Vec::new();
+    for component in relative_path.components() {
+        match component {
+            Component::Normal(segment) => segments.push(segment.to_os_string()),
+            Component::CurDir => {}
+            _ => return Err("Preview path must remain relative to the workspace root"),
+        }
+    }
+    if segments.is_empty() {
+        return Err("Preview path cannot be empty");
+    }
+    let normalized_rel: PathBuf = segments.iter().collect();
+    if is_blocked_sensitive_path(&normalized_rel) {
+        return Err("Preview entry file is blocked by local server security policy");
+    }
+    let file_name = segments.pop().expect("non-empty preview segments");
+    let entry_rel = PathBuf::from(&file_name);
+    if segments.is_empty() {
+        return Ok((canonical_root.to_path_buf(), entry_rel));
+    }
+    let parent_rel: PathBuf = segments.iter().collect();
+    if has_symlink_or_reparse_ancestor(canonical_root, &parent_rel) {
+        return Err("Preview directory must remain strictly contained inside the workspace");
+    }
+    let candidate_dir = canonical_root.join(&parent_rel);
+    let canonical_dir = dunce::canonicalize(&candidate_dir)
+        .map_err(|_| "Preview directory could not be resolved")?;
+    if !is_within_canonical_root(canonical_root, &canonical_dir) || !canonical_dir.is_dir() {
+        return Err("Preview directory must remain strictly contained inside the workspace");
+    }
+    Ok((canonical_dir, entry_rel))
+}
+
+/// Returns `true` when any segment targets dotfiles, dot-directories, private keys, or credentials.
+pub(super) fn is_blocked_sensitive_path(relative_path: &Path) -> bool {
+    let mut last_name: Option<String> = None;
+    for component in relative_path.components() {
+        let Component::Normal(part) = component else {
+            return true;
+        };
+        let Some(text) = part.to_str() else {
+            return true;
+        };
+        let base = text.split(':').next().unwrap_or(text);
+        let cleaned = base.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+        if cleaned.is_empty() || cleaned.starts_with('.') || cleaned == "git~1" {
+            return true;
+        }
+        last_name = Some(cleaned);
+    }
+    let Some(file_name) = last_name else {
+        return true;
+    };
+    if BLOCKED_SECRET_FILENAMES.contains(&file_name.as_str())
+        || BLOCKED_KEY_PREFIXES
+            .iter()
+            .any(|prefix| file_name.starts_with(prefix))
+    {
+        return true;
+    }
+    if let Some((_, ext)) = file_name.rsplit_once('.')
+        && BLOCKED_SECRET_EXTENSIONS.contains(&ext)
+    {
+        return true;
+    }
+    false
+}
+
+/// Encodes a safe relative path into slash-separated URL path segments.
+fn encode_relative_url_segments(relative_path: &Path) -> Result<String, &'static str> {
     let mut encoded_segments = Vec::new();
     for component in relative_path.components() {
         match component {
@@ -171,10 +285,17 @@ pub(crate) fn build_workspace_preview_url(
     if encoded_segments.is_empty() {
         return Err("Preview path cannot be empty");
     }
-    Ok(format!(
-        "http://127.0.0.1:{port}/{token}/{}",
-        encoded_segments.join("/")
-    ))
+    Ok(encoded_segments.join("/"))
+}
+
+/// Percent-encodes a normalized workspace-relative file path under the loopback server token prefix.
+pub(crate) fn build_workspace_preview_url(
+    port: u16,
+    token: &str,
+    relative_path: &Path,
+) -> Result<String, &'static str> {
+    let encoded = encode_relative_url_segments(relative_path)?;
+    Ok(format!("http://127.0.0.1:{port}/{token}/{encoded}"))
 }
 
 /// Accepts incoming loopback HTTP connections with bounded concurrency until `shutdown` fires.
@@ -262,21 +383,32 @@ async fn read_request_line(stream: &mut TcpStream) -> std::io::Result<Option<Str
     read_result.unwrap_or(Ok(None))
 }
 
-/// Validates token + traversal + containment and streams the target file under a hard byte cap.
+/// Splits a request target into `(path_without_leading_slash, optional_query)` while rejecting control bytes.
+fn parse_request_target(target: &str) -> Option<(&str, Option<&str>)> {
+    let before_hash = target.split('#').next().unwrap_or_default();
+    let (raw_path, query) = match before_hash.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (before_hash, None),
+    };
+    if query.is_some_and(|q| q.bytes().any(|b| b < 0x20 || b == 0x7f)) {
+        return None;
+    }
+    Some((raw_path.strip_prefix('/')?, query))
+}
+
+/// Validates token, sensitive-path denylist, containment, directory redirects, and streams bounded assets.
 async fn serve_target(
     stream: &mut TcpStream,
     tokens: &Mutex<LruCache<String, PathBuf>>,
     target: &str,
     is_head: bool,
 ) -> std::io::Result<()> {
-    let path_only = target
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .strip_prefix('/')
-        .unwrap_or_default();
-    let Some((token, raw_rel)) = path_only.split_once('/') else {
-        return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
+    let Some((path_only, query)) = parse_request_target(target) else {
+        return write_status_response(stream, 400, "Bad Request", b"Bad Request", is_head).await;
+    };
+    let (token, maybe_raw_rel) = match path_only.split_once('/') {
+        Some((token, rest)) => (token, Some(rest)),
+        None => (path_only, None),
     };
     if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
@@ -291,39 +423,185 @@ async fn serve_target(
     let Some(root) = maybe_root else {
         return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
     };
-    let Some(rel_path) = decode_safe_relative_path(raw_rel) else {
+    let Some(raw_rel) = maybe_raw_rel else {
+        return write_redirect_response(stream, &format!("/{token}/"), query).await;
+    };
+    if raw_rel.is_empty() {
+        return serve_directory_index(stream, root, PathBuf::new(), is_head).await;
+    }
+    let has_trailing_slash = raw_rel.ends_with('/');
+    let trimmed_rel = raw_rel.strip_suffix('/').unwrap_or(raw_rel);
+    let Some(safe_rel) = decode_safe_relative_path(trimmed_rel)
+        .and_then(|rel_path| parse_safe_relative_path(&rel_path))
+        .filter(|rel| !is_blocked_sensitive_path(rel))
+    else {
         return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
     };
-    let Some(safe_rel) = parse_safe_relative_path(&rel_path) else {
-        return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
-    };
-    let content_type = resolve_asset_content_type(&safe_rel);
-    let (content_len, body) = match read_bounded_asset(root, safe_rel, is_head).await {
-        Ok((len, bytes)) => (len, bytes),
+    if has_trailing_slash {
+        return serve_directory_index(stream, root, safe_rel, is_head).await;
+    }
+    serve_file_or_directory_redirect(stream, root, token, safe_rel, query, is_head).await
+}
+
+/// Serves a regular file inside `root` or redirects with a trailing slash when `safe_rel` is a directory.
+async fn serve_file_or_directory_redirect(
+    stream: &mut TcpStream,
+    root: PathBuf,
+    token: &str,
+    safe_rel: PathBuf,
+    query: Option<&str>,
+    is_head: bool,
+) -> std::io::Result<()> {
+    match read_bounded_asset(root.clone(), safe_rel.clone(), is_head).await {
+        Ok((content_len, body)) => {
+            let content_type = resolve_asset_content_type(&safe_rel);
+            write_ok_asset_response(stream, &content_type, content_len, &body, is_head).await
+        }
         Err(ContainedFileReadError::NotFound) => {
-            return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
+            write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await
         }
         Err(ContainedFileReadError::TooLarge) => {
-            return write_status_response(
+            write_status_response(
                 stream,
                 413,
                 "Payload Too Large",
                 b"Payload Too Large",
                 is_head,
             )
-            .await;
+            .await
         }
-        Err(ContainedFileReadError::InvalidPath | ContainedFileReadError::NotRegularFile) => {
-            return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await;
+        Err(ContainedFileReadError::InvalidPath) => {
+            write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await
         }
-        Err(ContainedFileReadError::Io(_)) => {
-            return write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await;
+        Err(err @ (ContainedFileReadError::NotRegularFile | ContainedFileReadError::Io(_))) => {
+            match is_contained_directory(root, safe_rel.clone()).await {
+                Ok(true) => match encode_relative_url_segments(&safe_rel) {
+                    Ok(encoded) => {
+                        write_redirect_response(stream, &format!("/{token}/{encoded}/"), query)
+                            .await
+                    }
+                    Err(_) => {
+                        write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await
+                    }
+                },
+                Err(ContainedFileReadError::InvalidPath) => {
+                    write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await
+                }
+                _ => match err {
+                    ContainedFileReadError::NotRegularFile => {
+                        write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head).await
+                    }
+                    _ => {
+                        write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await
+                    }
+                },
+            }
         }
-    };
+    }
+}
+
+/// Resolves and serves `index.html` or `index.htm` under a verified directory inside `root`.
+async fn serve_directory_index(
+    stream: &mut TcpStream,
+    root: PathBuf,
+    dir_rel: PathBuf,
+    is_head: bool,
+) -> std::io::Result<()> {
+    for index_name in DIRECTORY_INDEX_CANDIDATES {
+        let candidate = if dir_rel.as_os_str().is_empty() {
+            PathBuf::from(index_name)
+        } else {
+            dir_rel.join(index_name)
+        };
+        match read_bounded_asset(root.clone(), candidate.clone(), is_head).await {
+            Ok((content_len, body)) => {
+                let content_type = resolve_asset_content_type(&candidate);
+                return write_ok_asset_response(stream, &content_type, content_len, &body, is_head)
+                    .await;
+            }
+            Err(ContainedFileReadError::NotFound) => continue,
+            Err(ContainedFileReadError::TooLarge) => {
+                return write_status_response(
+                    stream,
+                    413,
+                    "Payload Too Large",
+                    b"Payload Too Large",
+                    is_head,
+                )
+                .await;
+            }
+            Err(ContainedFileReadError::InvalidPath | ContainedFileReadError::NotRegularFile) => {
+                return write_status_response(stream, 403, "Forbidden", b"Forbidden", is_head)
+                    .await;
+            }
+            Err(ContainedFileReadError::Io(_)) => {
+                return write_status_response(stream, 404, "Not Found", b"Not Found", is_head)
+                    .await;
+            }
+        }
+    }
+    write_status_response(stream, 404, "Not Found", b"Not Found", is_head).await
+}
+
+/// Returns `Ok(true)` when `safe_rel` is a non-symlink directory strictly contained inside `root`.
+async fn is_contained_directory(
+    root: PathBuf,
+    safe_rel: PathBuf,
+) -> Result<bool, ContainedFileReadError> {
+    tokio::task::spawn_blocking(move || {
+        if has_symlink_or_reparse_ancestor(&root, &safe_rel) {
+            return Err(ContainedFileReadError::InvalidPath);
+        }
+        let candidate = root.join(&safe_rel);
+        let meta = match fs::symlink_metadata(&candidate) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(ContainedFileReadError::Io(err)),
+        };
+        if meta.file_type().is_symlink() {
+            return Err(ContainedFileReadError::InvalidPath);
+        }
+        if !meta.is_dir() {
+            return Ok(false);
+        }
+        let canonical = dunce::canonicalize(&candidate).map_err(ContainedFileReadError::Io)?;
+        if !is_within_canonical_root(&root, &canonical) {
+            return Err(ContainedFileReadError::InvalidPath);
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|err| ContainedFileReadError::Io(std::io::Error::other(err)))?
+}
+
+/// Writes an HTTP/1.1 200 OK asset response carrying strict security headers and `LOCAL_PREVIEW_CSP`.
+async fn write_ok_asset_response(
+    stream: &mut TcpStream,
+    content_type: &str,
+    content_len: u64,
+    body: &[u8],
+    is_head: bool,
+) -> std::io::Result<()> {
     let header = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {content_len}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {LOCAL_PREVIEW_CSP}\r\nConnection: close\r\n\r\n"
     );
-    write_timed_response(stream, header.as_bytes(), if is_head { &[] } else { &body }).await
+    write_timed_response(stream, header.as_bytes(), if is_head { &[] } else { body }).await
+}
+
+/// Writes a 308 Permanent Redirect to add a canonical trailing slash for directory index resolution.
+async fn write_redirect_response(
+    stream: &mut TcpStream,
+    location_path: &str,
+    query: Option<&str>,
+) -> std::io::Result<()> {
+    let location = match query {
+        Some(q) => format!("{location_path}?{q}"),
+        None => location_path.to_string(),
+    };
+    let header = format!(
+        "HTTP/1.1 308 Permanent Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
+    );
+    write_timed_response(stream, header.as_bytes(), &[]).await
 }
 
 /// Reads `safe_rel` inside `root` with pinned ancestor directories and a hard byte cap.

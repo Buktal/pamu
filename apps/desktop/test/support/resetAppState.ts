@@ -28,6 +28,7 @@ import { clearEditAndResendValidation } from "@/features/threads/submission/edit
 import { threadSubmitRegistry } from "@/features/threads/submission/turnSubmitGuard";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowHeightCache";
+import { clearAllBrowserSessionState } from "@/features/workspace/browser/browserViewportSync";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
@@ -205,6 +206,7 @@ export function resetAppStateForTests(): void {
   clearTurnAttachmentPreviewCache();
   clearDocumentAttachmentPreviewCache();
   clearCodeHighlightCache();
+  clearAllBrowserSessionState();
   disposeDiffWorkerPool();
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
   useQuestionDraftStore.setState(useQuestionDraftStore.getInitialState(), true);

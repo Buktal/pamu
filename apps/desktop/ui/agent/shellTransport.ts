@@ -249,7 +249,7 @@ export interface ShellTransport {
   syncBrowserPreviewBounds(params: {
     tabId: string;
     bounds: BrowserViewportBounds;
-  }): Promise<void>;
+  }): Promise<boolean>;
   reloadBrowserPreview(tabId: string): Promise<void>;
   browserPreviewGoBack(tabId: string): Promise<void>;
   browserPreviewGoForward(tabId: string): Promise<void>;
