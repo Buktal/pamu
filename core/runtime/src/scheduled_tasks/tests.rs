@@ -384,3 +384,43 @@ async fn stale_run_cleanup_cannot_evict_subsequent_active_claim_or_cancel_token(
     assert!(service.inner.release_claim(task_id, run_id_2));
     assert!(!service.is_task_active(task_id));
 }
+
+/// Verifies `cancel_and_drain_workspace_tasks` enables its `Notify` waiter before checking
+/// `active_tasks` so an immediate post-cancel `release_claim` never causes a lost wakeup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_and_drain_workspace_tasks_never_loses_wakeup_on_immediate_settle() {
+    use std::time::{Duration, Instant};
+
+    use uuid::Uuid;
+
+    use crate::RuntimeBuilder;
+
+    let dir = tempfile::tempdir().unwrap();
+    let services = RuntimeBuilder::new(dir.path().join("aba.sqlite3"), Vec::new())
+        .build_services()
+        .unwrap();
+    let service = services.scheduled_tasks;
+    let workspace_id = Uuid::new_v4();
+
+    for _ in 0..25 {
+        let task_id = Uuid::new_v4();
+        let run_id = Uuid::new_v4();
+        let cancel = service
+            .try_claim_task(task_id, workspace_id, run_id)
+            .expect("claim must succeed");
+        let inner = std::sync::Arc::clone(&service.inner);
+        let worker = tokio::spawn(async move {
+            cancel.cancelled().await;
+            inner.release_claim(task_id, run_id);
+        });
+
+        let started = Instant::now();
+        super::service::cancel_and_drain_workspace_tasks(&service.inner, workspace_id).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "workspace task drain lost wakeup and stalled toward timeout"
+        );
+        worker.await.unwrap();
+        assert!(!service.is_task_active(task_id));
+    }
+}

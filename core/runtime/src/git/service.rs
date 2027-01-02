@@ -481,14 +481,11 @@ impl GitService {
                 request.worktree_path,
             ))
             .await?;
-        let execution_path = root.execution_path;
-        let remote_override = request.remote_override;
-        self.run_blocking("git preview push task failed", move |cli| {
-            let repo = cli
-                .resolve_repository(&execution_path)
-                .map_err(diff::unavailable_reason_to_error)?;
-            remote::preview_workspace_push(&cli, &repo.repo_root, remote_override.as_deref())
-        })
+        remote::preview_workspace_push_async(
+            Arc::clone(&self.inner.cli),
+            root.execution_path,
+            request.remote_override,
+        )
         .await
     }
 
@@ -570,20 +567,12 @@ impl GitService {
             .workspace_roots
             .resolve_execution_root(target)
             .await?;
-        let execution_path = root.execution_path.clone();
-        let context = self
-            .run_blocking("git pr context task failed", move |cli| {
-                let repo = match cli.resolve_repository(&execution_path) {
-                    Ok(repo) => repo,
-                    Err(reason) => return Ok(Err(reason)),
-                };
-                Ok(Ok(remote::collect_local_pr_git_context(
-                    &cli,
-                    &repo.repo_root,
-                    target_remote_override.as_deref(),
-                )?))
-            })
-            .await?;
+        let context = remote::collect_local_pr_git_context_async(
+            Arc::clone(&self.inner.cli),
+            root.execution_path.clone(),
+            target_remote_override,
+        )
+        .await?;
         Ok((root, context))
     }
 

@@ -122,7 +122,8 @@ impl ManagedWorktreeService {
         }
 
         let wt_path = PathBuf::from(&worktree.path);
-        let canonical_wt = dunce::canonicalize(&wt_path).unwrap_or(wt_path);
+        let canonical_wt =
+            pamu_platform::paths::canonicalize_normalized(&wt_path).unwrap_or(wt_path);
         let Some(_lease_guard) = self.inner.removal_gate.try_acquire(&canonical_wt) else {
             return BulkItemOutcome::Skipped(skipped_item(
                 worktree,

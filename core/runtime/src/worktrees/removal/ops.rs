@@ -140,7 +140,7 @@ impl ManagedWorktreeService {
         force: bool,
         branch_to_delete_if_merged: Option<&str>,
     ) -> Result<(Option<String>, Option<WorktreeBranchRetentionReason>), RuntimeError> {
-        let canonical_wt = dunce::canonicalize(worktree_toplevel)
+        let canonical_wt = pamu_platform::paths::canonicalize_normalized(worktree_toplevel)
             .unwrap_or_else(|_| worktree_toplevel.to_path_buf());
 
         // (a) Lock-free teardown of terminals, idle providers, and watchers.
@@ -326,7 +326,8 @@ impl ManagedWorktreeService {
         let source = self.resolve_source_repo_blocking(&workspace_path).await?;
 
         let raw_path = PathBuf::from(worktree_path.trim());
-        let candidate_path = dunce::canonicalize(&raw_path).unwrap_or(raw_path);
+        let candidate_path =
+            pamu_platform::paths::canonicalize_normalized(&raw_path).unwrap_or(raw_path);
         if extract_managed_worktree_parts(&candidate_path, &managed_roots).is_none() {
             return Err(RuntimeError::Worktree(WorktreeError::NotManaged));
         }
@@ -335,8 +336,8 @@ impl ManagedWorktreeService {
             .await?
             .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
 
-        let canonical_wt =
-            dunce::canonicalize(&porcelain.path).unwrap_or_else(|_| porcelain.path.clone());
+        let canonical_wt = pamu_platform::paths::canonicalize_normalized(&porcelain.path)
+            .unwrap_or_else(|_| porcelain.path.clone());
         let wt_str = canonical_wt.to_string_lossy().into_owned();
         let execution_path = match source.relative_subdir.as_deref() {
             Some(subdir) => canonical_wt.join(subdir),
@@ -609,7 +610,8 @@ impl ManagedWorktreeService {
         request: &RemoveManagedWorktreeRequest,
     ) -> Option<RemoveManagedWorktreeResult> {
         let raw_path = PathBuf::from(request.worktree_path.trim());
-        let candidate_path = dunce::canonicalize(&raw_path).unwrap_or(raw_path);
+        let candidate_path =
+            pamu_platform::paths::canonicalize_normalized(&raw_path).unwrap_or(raw_path);
         let creating: Vec<_> = self
             .inner
             .creations

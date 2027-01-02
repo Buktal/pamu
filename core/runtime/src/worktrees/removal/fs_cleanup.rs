@@ -70,10 +70,11 @@ pub(crate) fn inspect_linked_worktree_for_removal(
     let actual_parent = verified
         .git_dir
         .parent()
-        .and_then(|p| dunce::canonicalize(p).ok())
+        .and_then(|p| pamu_platform::paths::canonicalize_normalized(p).ok())
         .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
     let canonical_expected_parent =
-        dunce::canonicalize(&expected_worktrees_parent).unwrap_or(expected_worktrees_parent);
+        pamu_platform::paths::canonicalize_normalized(&expected_worktrees_parent)
+            .unwrap_or(expected_worktrees_parent);
     if normalize_identity_key(&actual_parent.to_string_lossy())
         != normalize_identity_key(&canonical_expected_parent.to_string_lossy())
     {
@@ -183,7 +184,8 @@ pub(crate) fn sweep_stale_worktree_trash_dirs_blocking(managed_roots: &[PathBuf]
     let mut seen_roots = HashSet::new();
     let mut swept = 0usize;
     for root in managed_roots {
-        let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.clone());
+        let canonical_root =
+            pamu_platform::paths::canonicalize_normalized(root).unwrap_or_else(|_| root.clone());
         if !seen_roots.insert(normalize_identity_key(&canonical_root.to_string_lossy())) {
             continue;
         }

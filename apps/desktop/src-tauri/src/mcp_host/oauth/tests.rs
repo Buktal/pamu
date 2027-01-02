@@ -2286,6 +2286,12 @@ async fn spawn_redirect_origin_a(b_port: u16, ct: CancellationToken) -> u16 {
                                         .body(Full::new(Bytes::new()).boxed())
                                         .unwrap());
                                 }
+                                if path == "/not-modified" {
+                                    return Ok(Response::builder()
+                                        .status(StatusCode::NOT_MODIFIED)
+                                        .body(Full::new(Bytes::new()).boxed())
+                                        .unwrap());
+                                }
                                 if let Some(n) = path.strip_prefix("/hop/").and_then(|s| s.parse::<usize>().ok()) {
                                     if n == 0 {
                                         return Ok(json_resp(StatusCode::OK, &json!({"done":true})));
@@ -2362,6 +2368,16 @@ async fn oauth_http_client_manual_5_hop_redirects_recheck_policy_and_strip_cross
         .await
         .expect("Stop redirect policy returns raw 3xx");
     assert_eq!(stopped.status(), StatusCode::TEMPORARY_REDIRECT);
+
+    let not_modified = client
+        .execute_request(
+            make_get(format!("http://127.0.0.1:{a_port}/not-modified"), false),
+            OAuthHttpRedirectPolicy::Follow,
+            Some(Duration::from_secs(5)),
+        )
+        .await
+        .expect("304 Not Modified must not be treated as a redirect");
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
 
     let cross_ok = client
         .execute_request(

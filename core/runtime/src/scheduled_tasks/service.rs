@@ -738,7 +738,10 @@ struct TaskWriteFields {
 }
 
 /// Cancels every active scheduled run belonging to `workspace_id` and waits up to 5 s for unwind.
-async fn cancel_and_drain_workspace_tasks(inner: &Arc<ScheduledTaskInner>, workspace_id: Uuid) {
+pub(super) async fn cancel_and_drain_workspace_tasks(
+    inner: &Arc<ScheduledTaskInner>,
+    workspace_id: Uuid,
+) {
     let tokens: Vec<CancellationToken> = inner
         .active_tasks
         .lock()
@@ -756,6 +759,8 @@ async fn cancel_and_drain_workspace_tasks(inner: &Arc<ScheduledTaskInner>, works
     let _ = tokio::time::timeout(SCHEDULED_TASK_SHUTDOWN_DRAIN_TIMEOUT, async {
         loop {
             let notified = inner.task_settled.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let remaining = inner
                 .active_tasks
                 .lock()

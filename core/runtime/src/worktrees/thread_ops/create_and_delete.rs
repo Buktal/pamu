@@ -280,7 +280,8 @@ impl ManagedWorktreeService {
         fallback_branch: Option<String>,
     ) -> Result<Option<ExclusiveWorktreeDeletePreview>, RuntimeError> {
         let managed_roots = self.inner.runtime.managed_worktree_roots();
-        let canonical_wt = dunce::canonicalize(wt_path).unwrap_or_else(|_| wt_path.to_path_buf());
+        let canonical_wt = pamu_platform::paths::canonicalize_normalized(wt_path)
+            .unwrap_or_else(|_| wt_path.to_path_buf());
         if extract_managed_worktree_parts(&canonical_wt, &managed_roots).is_none() {
             return Ok(None);
         }

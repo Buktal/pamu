@@ -361,9 +361,12 @@ class SseMcpClient {
   ensureInitialized(externalSignal) {
     if (this.initialized && this.messageEndpoint) return Promise.resolve();
     if (!this.initPromise) {
-      this.initPromise = this.initialize(externalSignal).finally(() => {
-        this.initPromise = null;
+      const promise = this.initialize(externalSignal).finally(() => {
+        if (this.initPromise === promise) {
+          this.initPromise = null;
+        }
       });
+      this.initPromise = promise;
     }
     return this.initPromise;
   }
@@ -567,9 +570,12 @@ class StdioMcpClient {
       return Promise.resolve();
     }
     if (!this.initPromise) {
-      this.initPromise = this.initialize(externalSignal).finally(() => {
-        this.initPromise = null;
+      const promise = this.initialize(externalSignal).finally(() => {
+        if (this.initPromise === promise) {
+          this.initPromise = null;
+        }
       });
+      this.initPromise = promise;
     }
     return this.initPromise;
   }

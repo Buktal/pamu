@@ -273,7 +273,7 @@ impl ActiveCreationRegistry {
     /// Returns whether any active (`Creating`) creation targets `worktree_path`.
     pub(crate) fn active_for_path(&self, worktree_path: &Path) -> Vec<WorktreeCreationRecord> {
         let wanted_key = normalize_identity_key(&worktree_path.to_string_lossy());
-        let canonical_key = dunce::canonicalize(worktree_path)
+        let canonical_key = pamu_platform::paths::canonicalize_normalized(worktree_path)
             .ok()
             .map(|path| normalize_identity_key(&path.to_string_lossy()));
         self.active_records(None)
@@ -316,7 +316,7 @@ pub(crate) fn ensure_active_managed_root(active_root: &Path) -> Result<PathBuf, 
             let _ = fs::write(&marker, b"");
         }
     }
-    Ok(dunce::canonicalize(active_root)?)
+    Ok(pamu_platform::paths::canonicalize_normalized(active_root)?)
 }
 
 /// Atomically reserves a unique `<8-hex>` bucket directory directly inside `real_active_root`

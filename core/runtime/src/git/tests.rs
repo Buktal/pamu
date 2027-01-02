@@ -3519,4 +3519,206 @@ mod git_v1_1_tests {
             &make_modify(r"\\wsl.localhost\Ubuntu\repo\src\main.rs"),
         ));
     }
+
+    /// Verifies PR target-remote matching and push preview forge inference resolve custom
+    /// `~/.ssh/config` host aliases asynchronously instead of falling back to `origin`/`Unknown`.
+    #[tokio::test]
+    async fn pr_context_and_push_preview_resolve_ssh_host_aliases_async() {
+        use std::sync::Arc;
+
+        use crate::git_delivery::{
+            GitPushPreviewRequest, ParsedRemoteRepository, PullRequestForgeKind,
+            parse_remote_repository,
+        };
+        use crate::workspace::ExecutionRoot;
+
+        use super::super::{
+            remote::{preview_workspace_push, resolve_push_preview_forge_kind_with},
+            remote_status::{
+                finish_local_pr_git_context, prepare_local_pr_git_context,
+                resolve_pr_target_remote_with,
+            },
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("alias-fork");
+        fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init", "-b", "main"]);
+        run_git(&repo, &["config", "user.name", "Pamu Tester"]);
+        run_git(&repo, &["config", "user.email", "tester@pamu.local"]);
+        fs::write(repo.join("README.md"), "base\n").unwrap();
+        run_git(&repo, &["add", "README.md"]);
+        run_git(&repo, &["commit", "-m", "initial commit"]);
+        run_git(&repo, &["update-ref", "refs/remotes/upstream/main", "HEAD"]);
+        run_git(
+            &repo,
+            &["remote", "add", "origin", "git@work-gh:fork/pamu.git"],
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "upstream",
+                "https://github.com/org/pamu.git",
+            ],
+        );
+        run_git(&repo, &["checkout", "-b", "feat/ssh-alias"]);
+        fs::write(repo.join("feature.txt"), "hello\n").unwrap();
+        run_git(&repo, &["add", "feature.txt"]);
+        run_git(&repo, &["commit", "-m", "feat: add ssh alias test"]);
+
+        let cli = Arc::new(GitCli::default());
+        let resolve_with_ssh_alias = |url: String| async move {
+            if let Some(rest) = url.strip_prefix("git@work-gh:") {
+                return parse_remote_repository(&format!("git@github.com:{rest}"));
+            }
+            if let Some(rest) = url.strip_prefix("git@work-gl:") {
+                return parse_remote_repository(&format!("git@gitlab.com:{rest}"));
+            }
+            parse_remote_repository(&url)
+        };
+
+        // Confirm sync parsing alone cannot match `work-gh` against `github.com`.
+        let cli_a = Arc::clone(&cli);
+        let repo_a = repo.clone();
+        let prelim_sync = tokio::task::spawn_blocking(move || {
+            prepare_local_pr_git_context(&cli_a, repo_a, None).unwrap()
+        })
+        .await
+        .unwrap();
+        let target_without_alias = resolve_pr_target_remote_with(&prelim_sync, |url| async move {
+            let parsed: Option<ParsedRemoteRepository> = parse_remote_repository(&url);
+            parsed
+        })
+        .await;
+        assert_eq!(target_without_alias.as_deref(), Some("origin"));
+
+        // With async SSH alias resolution, `origin` (`work-gh` -> `github.com`) matches `upstream`.
+        let cli_b = Arc::clone(&cli);
+        let repo_b = repo.clone();
+        let prelim_async = tokio::task::spawn_blocking(move || {
+            prepare_local_pr_git_context(&cli_b, repo_b, None).unwrap()
+        })
+        .await
+        .unwrap();
+        let target_with_alias =
+            resolve_pr_target_remote_with(&prelim_async, resolve_with_ssh_alias).await;
+        assert_eq!(target_with_alias.as_deref(), Some("upstream"));
+        let cli_c = Arc::clone(&cli);
+        let ctx = tokio::task::spawn_blocking(move || {
+            finish_local_pr_git_context(&cli_c, prelim_async, target_with_alias)
+        })
+        .await
+        .unwrap();
+        assert_eq!(ctx.pr_target_remote.as_deref(), Some("upstream"));
+        assert_eq!(
+            ctx.pr_target_remote_url.as_deref(),
+            Some("https://github.com/org/pamu.git")
+        );
+        assert_eq!(ctx.commits_since_base.len(), 1);
+
+        // Push preview draft carries raw URLs and resolves `work-gh` -> `GitHub` asynchronously.
+        let cli_d = Arc::clone(&cli);
+        let repo_d = repo.clone();
+        let draft = tokio::task::spawn_blocking(move || {
+            preview_workspace_push(&cli_d, &repo_d, None).unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(draft.preview.available);
+        assert_eq!(draft.preview.forge_kind, PullRequestForgeKind::Unknown);
+        assert_eq!(
+            draft.raw_remote_url.as_deref(),
+            Some("git@work-gh:fork/pamu.git")
+        );
+        let resolved_forge = resolve_push_preview_forge_kind_with(
+            draft.raw_remote_url.as_deref(),
+            draft.raw_fetch_url.as_deref(),
+            draft.preview.forge_kind,
+            resolve_with_ssh_alias,
+        )
+        .await;
+        assert_eq!(resolved_forge, PullRequestForgeKind::GitHub);
+
+        // When push URL is unmapped but fetch URL uses an SSH alias, fall back to fetch URL.
+        run_git(
+            &repo,
+            &["remote", "set-url", "origin", "git@work-gl:team/pamu.git"],
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "--push",
+                "origin",
+                "git@unmapped-push:team/pamu.git",
+            ],
+        );
+        let cli_e = Arc::clone(&cli);
+        let repo_e = repo.clone();
+        let fallback_draft = tokio::task::spawn_blocking(move || {
+            preview_workspace_push(&cli_e, &repo_e, None).unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            fallback_draft.raw_remote_url.as_deref(),
+            Some("git@unmapped-push:team/pamu.git")
+        );
+        assert_eq!(
+            fallback_draft.raw_fetch_url.as_deref(),
+            Some("git@work-gl:team/pamu.git")
+        );
+        let fallback_forge = resolve_push_preview_forge_kind_with(
+            fallback_draft.raw_remote_url.as_deref(),
+            fallback_draft.raw_fetch_url.as_deref(),
+            fallback_draft.preview.forge_kind,
+            resolve_with_ssh_alias,
+        )
+        .await;
+        assert_eq!(fallback_forge, PullRequestForgeKind::GitLab);
+
+        // End-to-end async `GitService::preview_git_push` and `collect_pr_git_context` succeed on SSH remotes.
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "--delete",
+                "--push",
+                "origin",
+                "git@unmapped-push:team/pamu.git",
+            ],
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "git@github.com-work:fork/pamu.git",
+            ],
+        );
+        let (services, ws_id) = open_services_with_workspace(root.path(), &repo).await;
+        let preview = services
+            .git
+            .preview_git_push(GitPushPreviewRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                remote_override: None,
+            })
+            .await
+            .unwrap();
+        assert!(preview.available);
+        assert_eq!(preview.forge_kind, PullRequestForgeKind::GitHub);
+        let (_, pr_ctx_res) = services
+            .git
+            .collect_pr_git_context(ExecutionRoot::new(ws_id, None), None)
+            .await
+            .unwrap();
+        let pr_ctx = pr_ctx_res.unwrap();
+        assert_eq!(pr_ctx.pr_target_remote.as_deref(), Some("upstream"));
+    }
 }
