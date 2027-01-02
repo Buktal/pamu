@@ -57,7 +57,7 @@ export function ProviderConfigForm({
   });
   const managedKeys = getManagedApiCredentialEnvKeys(providerKind);
   const customEnvRows = draft.environment.filter(
-    (row) => !managedKeys.has(row.name.trim()),
+    (row) => !managedKeys.has(row.name.trim().toUpperCase()),
   );
 
   const hasRemoteOpenCode =
@@ -184,15 +184,22 @@ export function ProviderConfigForm({
             rows={customEnvRows}
             disabled={saving}
             onChange={(nextCustomRows) =>
-              onDraftChange((prev) => ({
-                ...prev,
-                environment: [
-                  ...prev.environment.filter((row) =>
-                    managedKeys.has(row.name.trim()),
-                  ),
-                  ...nextCustomRows,
-                ],
-              }))
+              onDraftChange((prev) => {
+                const managedRows = prev.environment.filter((row) =>
+                  managedKeys.has(row.name.trim().toUpperCase()),
+                );
+                const managedNames = new Set(
+                  managedRows.map((row) => row.name.trim().toUpperCase()),
+                );
+                const dedupedCustomRows = nextCustomRows.filter((row) => {
+                  const key = row.name.trim().toUpperCase();
+                  return key.length === 0 || !managedNames.has(key);
+                });
+                return {
+                  ...prev,
+                  environment: [...managedRows, ...dedupedCustomRows],
+                };
+              })
             }
           />
         </div>

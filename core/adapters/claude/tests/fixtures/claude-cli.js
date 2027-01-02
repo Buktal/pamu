@@ -411,6 +411,11 @@ if (process.argv.includes("--version")) {
             leakedClaudeCode: process.env.CLAUDECODE ?? null,
             leakedSessionId: process.env.CLAUDE_CODE_SESSION_ID ?? null,
             leakedElectron: process.env.ELECTRON_RUN_AS_NODE ?? null,
+            anthropicModel: process.env.ANTHROPIC_MODEL ?? null,
+            anthropicHaikuModel: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? null,
+            anthropicSonnetModel: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL ?? null,
+            anthropicOpusModel: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL ?? null,
+            claudeSubagentModel: process.env.CLAUDE_CODE_SUBAGENT_MODEL ?? null,
           }),
         );
       } else if (

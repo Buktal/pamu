@@ -23,6 +23,8 @@ import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
   type ApiCredentialsValidationError,
   applyProviderPresetToEnv,
+  CLAUDE_MODEL_MAPPING_FIELDS,
+  clearClaudeModelMappingEnvVars,
   clearEnvVarSecrets,
   clearNonDefaultPresetBaseUrls,
   findOrphanedApiKeyEnvNames,
@@ -248,6 +250,91 @@ function ApiConnectionTestRow({
         </Button>
       }
     />
+  );
+}
+
+// Renders the optional flat 5-tier model mapping rows strictly for Claude API Key mode.
+function ClaudeModelMappingSection({
+  rows,
+  disabled,
+  onChange,
+}: {
+  rows: readonly EnvVarDraftRow[];
+  disabled: boolean;
+  onChange: (nextRows: EnvVarDraftRow[]) => void;
+}) {
+  const { t } = useTranslation();
+  const hasAnyMapping = CLAUDE_MODEL_MAPPING_FIELDS.some(
+    (field) => readPlainEnvVar(rows, field.envName).trim().length > 0,
+  );
+
+  return (
+    <div data-testid="provider-claude-model-mapping" className="px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-base font-medium text-foreground">
+            {t("provider.modelMappingTitle")}
+          </div>
+          <p className="mt-1 text-sm leading-normal text-pretty text-subtle-foreground">
+            {t("provider.modelMappingHint")}
+          </p>
+        </div>
+        {hasAnyMapping && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid="provider-claude-model-mapping-clear-all"
+            disabled={disabled}
+            onClick={() => onChange(clearClaudeModelMappingEnvVars(rows))}
+          >
+            {t("provider.modelMappingClearAll")}
+          </Button>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-col gap-2.5">
+        {CLAUDE_MODEL_MAPPING_FIELDS.map((field) => {
+          const inputId = `provider-claude-model-mapping-${field.id}`;
+          const value = readPlainEnvVar(rows, field.envName);
+          return (
+            <div
+              key={field.envName}
+              className="grid grid-cols-1 items-center gap-x-4 gap-y-1 sm:grid-cols-[minmax(0,1fr)_320px]"
+            >
+              <div className="min-w-0">
+                <label
+                  htmlFor={inputId}
+                  className="block text-sm font-medium text-foreground"
+                >
+                  {t(field.labelKey)}
+                </label>
+                <span className="block truncate font-mono text-xs text-subtle-foreground">
+                  {field.envName}
+                </span>
+              </div>
+              <Input
+                id={inputId}
+                data-testid={`provider-claude-model-mapping-${field.id}`}
+                data-env-name={field.envName}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={disabled}
+                value={value}
+                placeholder={t("provider.modelMappingFieldPlaceholder")}
+                onChange={(event) =>
+                  onChange(
+                    upsertPlainEnvVar(rows, field.envName, event.target.value),
+                  )
+                }
+                className="h-8 w-full border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -496,6 +583,14 @@ export function ProviderApiCredentialsPanel({
           />
         }
       />
+
+      {providerKind === "claude" && (
+        <ClaudeModelMappingSection
+          rows={rows}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      )}
 
       {onTestConnection && (
         <ApiConnectionTestRow

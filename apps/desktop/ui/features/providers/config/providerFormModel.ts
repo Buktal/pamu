@@ -17,18 +17,34 @@ import {
   type EnvVarDraftRow,
   type ProviderInstanceFormDraft,
 } from "./providerFieldSchema";
+import { CLAUDE_MODEL_MAPPING_ENV_KEYS } from "./providerPresets";
 
 // Compiles UI env-var draft rows into ProviderEnvVarPatch[] with strict redaction for sensitive entries.
 export function compileEnvVarPatches(
   rows: readonly EnvVarDraftRow[],
+  options?: {
+    trimAndOmitEmptyKeys?: ReadonlySet<string>;
+  },
 ): ProviderEnvVarPatch[] {
   const seen = new Set<string>();
   const patches: ProviderEnvVarPatch[] = [];
   for (const row of rows) {
     const name = row.name.trim();
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
+    const upperName = name.toUpperCase();
+    if (!name || seen.has(upperName)) continue;
+    seen.add(upperName);
     if (!row.sensitive) {
+      if (options?.trimAndOmitEmptyKeys?.has(upperName)) {
+        const trimmedValue = row.value.trim();
+        if (!trimmedValue) continue;
+        patches.push({
+          name: upperName,
+          sensitive: false,
+          value: trimmedValue,
+          secret: null,
+        });
+        continue;
+      }
       patches.push({
         name,
         sensitive: false,
@@ -63,7 +79,12 @@ export function compileUpdateInstanceInput(
     displayName: draft.displayName.trim() || existing.displayName,
     accentColor: draft.accentColor,
     enabled: draft.enabled,
-    environment: compileEnvVarPatches(draft.environment),
+    environment: compileEnvVarPatches(
+      draft.environment,
+      existing.providerKind === "claude"
+        ? { trimAndOmitEmptyKeys: CLAUDE_MODEL_MAPPING_ENV_KEYS }
+        : undefined,
+    ),
     config,
     apiKey:
       existing.providerKind === "antigravity"
